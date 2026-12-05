@@ -3,8 +3,9 @@
 import { BTN, PROJ, KW, BOOM, PLAYER } from './constants.js';
 import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../fieldkit/core/math.js';
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
+import { trainPlace } from './train.js';
 
-export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9 };
+export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11 };
 export const SEATS_MAX = 6;   // (the snapshot's occupancy bits: 0-3 and 5-6)
 export const isHeli = (type) => !!VDEF[type]?.heli;   // (the attack helicopter and the transport fly alike: stepHeli)
 
@@ -149,6 +150,27 @@ export const VDEF = [
     turret: { seat: 0, pivot: [0, 1.17, 0], barrel: 0.9, rate: 1.2, pitchRate: 1, minPitch: -0.2, maxPitch: 0.35, arc: 1.4 },
     seats: [{ w: 5, pos: [0, 1.3, -0.85], exposed: true, cam: 'gun', onTurret: true, stand: true, sit: 1.3 }],
   },
+  {
+    // 10: the armoured train's locomotive (shared/train.js: it runs on its own along the railway; nobody drives it).
+    // It can't be destroyed; a rider stands in its cab door. Origin: on the rails under its middle.
+    name: 'ARMOURED LOCOMOTIVE', hp: 5000, ground: false, rail: true, invulnerable: true, radius: 1.6,
+    half: [1.5, 1.8, 6.0], cy: 1.8, enterR: 4.5, respawn: 5,
+    seats: [{ w: -1, pos: [0.85, 2.3, -3.6], exposed: true, cam: 'orbit', stand: true, sit: 1.0 }],
+  },
+  {
+    // 11: an armoured wagon: armoured walls round an open deck (soldiers ride in it, trainSolid), a 30 mm gun in a shielded
+    // mount on a raised ring at its front end and a machine gun at its back; it can't be destroyed, but its gunners
+    // stand exposed. Origin: on the rails under its middle.
+    name: 'ARMOURED WAGON', hp: 5000, ground: false, rail: true, invulnerable: true, radius: 1.6,
+    half: [1.5, 1.2, 6.0], cy: 1.2, enterR: 5.5, respawn: 5,
+    turret: { seat: 0, pivot: [0, 2.75, 3.2], barrel: 2.6, rate: 1.3, pitchRate: 1.0, minPitch: -0.14, maxPitch: 0.55 },
+    seats: [
+      { w: 3, pos: [0, 2.35, 2.0], exposed: true, cam: 'turret', onTurret: true, stand: true, sit: 1.2 },
+      { w: 1, pos: [0, 2.15, -4.6], exposed: true, cam: 'gun', stand: true, sit: 1.0 },
+      { w: -1, pos: [-0.8, 1.6, 0], exposed: true, cam: 'orbit', stand: true, sit: 0.45 },
+      { w: -1, pos: [0.8, 1.6, -1.6], exposed: true, cam: 'orbit', stand: true, sit: 0.45 },
+    ],
+  },
 ];
 
 // ---------- cable car cabins ----------
@@ -210,12 +232,13 @@ export function createVehicle(id, type, team, x, y, z, yaw) {
   const v = {
     id, type, team, x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, roll: 0, turret: yaw, gun: 0,
     hp: VDEF[type].hp, onGround: 1, alive: 1, throttle: 0, fuel: 1, w: [],
+    rs: 0, rv: 0, rd: 1, rw: 0, car: 0, line: 0,   // (a train car's: shared/train.js)
   };
   for (let i = 0; i < SEATS_MAX; i++) { const S = VDEF[type].seats[i]; v.w.push({ cd: 0, heat: 0, lock: 0, mag: S && S.w >= 0 ? VW[S.w].mag ?? 0 : 0, reload: 0, alt: 0 }); }
   return v;
 }
 
-const VF = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'onGround', 'alive', 'throttle', 'fuel', 'team', 'type', 'id'];
+const VF = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'onGround', 'alive', 'throttle', 'fuel', 'team', 'type', 'id', 'rs', 'rv', 'rd', 'rw', 'car', 'line'];
 const WF = ['cd', 'heat', 'lock', 'mag', 'reload', 'alt'];
 export function copyVehicle(dst, src) {
   for (const f of VF) dst[f] = src[f];
@@ -232,6 +255,7 @@ export function writeVehFull(w, v) {
   for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle', 'fuel']) w.f32(v[f]);
   w.u8(v.onGround | (v.alive << 1));
   for (let i = 0; i < SEATS_MAX; i++) { const s = v.w[i]; w.f32(s.cd).f32(s.heat).f32(s.lock).u8(s.mag).f32(s.reload).u8(s.alt); }
+  if (VDEF[v.type].rail) w.f32(v.rs).f32(v.rv).i8(v.rd).f32(v.rw).u8(v.car).u8(v.line);   // (a train car: the train's state, which car, which line)
 }
 export function readVehFull(r, v) {
   v.id = r.u8(); v.type = r.u8(); v.team = r.u8();
@@ -239,6 +263,7 @@ export function readVehFull(r, v) {
   const b = r.u8(); v.onGround = b & 1; v.alive = (b >> 1) & 1;
   if (!v.w) v.w = [];
   for (let i = 0; i < SEATS_MAX; i++) { const s = v.w[i] || (v.w[i] = {}); s.cd = r.f32(); s.heat = r.f32(); s.lock = r.f32(); s.mag = r.u8(); s.reload = r.f32(); s.alt = r.u8(); }
+  if (VDEF[v.type].rail) { v.rs = r.f32(); v.rv = r.f32(); v.rd = r.i8(); v.rw = r.f32(); v.car = r.u8(); v.line = r.u8(); }
   return v;
 }
 
@@ -875,6 +900,7 @@ export function stepVehicle(v, inp, map, dt, env, ev = newVehEvent()) {
   const driven = inp !== null;
   const i = inp || NEUTRAL;
   if (VDEF[v.type].cable) { gondolaPlace(v, map, dt); return ev; }
+  if (VDEF[v.type].rail) { trainPlace(v, map, dt); if (driven) stepSeat(v, 0, i, dt, ev); return ev; }   // (the armoured train: shared/train.js; seat 0 lays a wagon's gun)
   if (VDEF[v.type].fixed) { v.vx = v.vy = v.vz = 0; v.onGround = 1; v.throttle = 0; }   // (an emplacement: only its gun moves)
   else if (VDEF[v.type].ground) stepGround(v, i, map, dt, env, ev, driven);
   else if (VDEF[v.type].boat) stepBoat(v, i, map, dt, ev, driven);

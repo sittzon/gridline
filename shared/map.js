@@ -4224,6 +4224,12 @@ export function generateMap(source = 1337) {
     }
   }
 
+  // the railway's way kept clear: no tree or bush whose crown reaches over the train (TRAIN's cars are 3 m wide)
+  for (const rw of railways) {
+    const near = (x, z, m) => { for (let i = 0; i < rw.pts.length; i += 2) { const p = rw.pts[i]; if (Math.abs(p[2] - z) < m + 4 && Math.hypot(p[0] - x, p[2] - z) < m) return true; } return false; };
+    for (let i = trees.length - 1; i >= 0; i--) if (near(trees[i].x, trees[i].z, 2.6 + (trees[i].r || 2) * 0.9)) trees.splice(i, 1);
+    for (let i = bushes.length - 1; i >= 0; i--) if (near(bushes[i].x, bushes[i].z, 2.4)) bushes.splice(i, 1);
+  }
   settleStruts(boxes, bridges, heightAt);   // (struts buried since: a gorge track's fill over the gorge's lip)
   // bridge piers reach the ground under them (a later bridge's end ramp can trim the bank an earlier pier stood on)
   for (const br of bridges) for (const pid of br.piers) {

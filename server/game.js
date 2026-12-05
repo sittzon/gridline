@@ -16,6 +16,7 @@ import {
   rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
+import { trainStart, trainStep, trainPlace, trainSolid, TRAIN_CARS } from '../shared/train.js';
 import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32, rayAABB } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
@@ -45,7 +46,7 @@ const NEUTRAL_INPUT = { seq: 0, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weap
 export const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 'Echo', 'Talon', 'Mako', 'Brick', 'Saber',
   'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Lynx', 'Vega', 'Wolf', 'Zulu', 'Rex',
   'Kilo', 'Ozzy', 'Pike', 'Quill', 'Shade', 'Torch'];
-const RIFLE_VS_VEH = [0.5, 6, 4, 0, 4, 1, 0.6, 4, 5, 5]; // rifle bullet damage per vehicle type (VT order)
+const RIFLE_VS_VEH = [0.5, 6, 4, 0, 4, 1, 0.6, 4, 5, 5, 0, 0]; // rifle bullet damage per vehicle type (VT order)
 const VHIST = 8; // tick, x, y, z, yaw, turret, pitch, roll (the hull's tilt: hullTilt)
 const lsTmp = [0, 0, 0], NO_LEAN = [0, 0, 0], eyeTmp = [0, 0, 0], pelletTmp = [0, 0, 0], guideM = [0, 0, 0], guideA = [0, 0, 0];
 const PHIST = 8; // a soldier's: tick, x, y, z, stance, alive, lean, yaw
@@ -80,8 +81,14 @@ class Player {
 }
 
 export const START_COUNTDOWN = 5;   // s from the commander's START to the battle (the match lobby)
+// the armoured train's cars (shared/train.js), after every other vehicle: wagon, locomotive, wagon on each railway
+function trainSpawns(map) {
+  const out = [];
+  (map.railways || []).forEach((rw, line) => TRAIN_CARS.forEach((type, car) => out.push({ type, team: 0, x: rw.pts[0][0], z: rw.pts[0][2], yaw: 0, line, car })));
+  return out;
+}
 const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type, name.toLowerCase()]));   // a vehicle type's name in levels.js
-const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
+const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50, 50, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
 
 const AWAY_GRACE = 30000;   // ms a human whose connection dropped keeps their place for (a reload resumes it)
 
@@ -152,7 +159,7 @@ export class Game {
     this.wildfire = new Wildfire(this.map);   // trees and bushes lightning set alight, and the fire spreading (server/wildfire.js)
     this.wildfire.onIgnite = (it) => this.evAll().u8(E.BURN).u8(it.kind | 2).u16(it.i).u8(it.dur);
     this.wildfire.onBurnt = (it) => this.evAll().u8(E.BURN).u8(it.kind | 4).u16(it.i).u8(it.dur);
-    this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js)
+    this.trains = null; this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map), ...trainSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js; then the armoured train's cars, shared/train.js)
     this.events = new EventQueue(1024);   // events for everyone
     this.passes = [];   // the transport planes' passes under way (startPasses): { team, tick0, path, next }
     this.passesLeft = 0; this.nextPass = 0;   // the round's mid-round passes still to come, and when the next sets out
@@ -224,7 +231,17 @@ export class Game {
       v.gun = ((this.tick || 0) * DT + sp.track * c.half) % c.period;
       gondolaPlace(v, this.map);
     }
+    if (VDEF[sp.type].rail) {   // a car of the armoured train: the train's state as it stands (its middle at the line's middle on a new map or round)
+      const T = this.trainOf(sp.line);
+      Object.assign(v, { rs: T.rs, rv: T.rv, rd: T.rd, rw: T.rw, car: sp.car, line: sp.line });
+      trainPlace(v, this.map);
+    }
     return v;
+  }
+  // the armoured train on railway `line` (shared/train.js): one state the server steps a tick at a time, its cars copying it
+  trainOf(line) {
+    this.trains ||= [];
+    return this.trains[line] ||= trainStart(this.map, this.map.railways[line]);
   }
 
   // ---------------- player management ----------------
@@ -871,11 +888,11 @@ export class Game {
       if (!(p.outSince >= 0)) { p.outSince = this.tick; if (p.conn) this.evTo(p).u8(E.BOUNDS).u8(SKIRT.guard * 10); continue; }
       if (this.tick - p.outSince < limit) continue;
       p.outSince = -1;
-      if (v && v.type !== VT.GONDOLA) this.guardVehicle(v);
+      if (v && v.type !== VT.GONDOLA && !VDEF[v.type].rail) this.guardVehicle(v);
       else this.kill(p, null, KW.BOUNDS, false);
     }
     for (const v of this.vehicles) {
-      const out = counting && v.alive && v.type !== VT.GONDOLA && outsideCombat(m, v.x, v.z);
+      const out = counting && v.alive && v.type !== VT.GONDOLA && !VDEF[v.type].rail && outsideCombat(m, v.x, v.z);
       if (!out) { v.outSince = -1; continue; }
       if (!(v.outSince >= 0)) v.outSince = this.tick;
       else if (this.tick - v.outSince >= limit && v.occ.every((id) => id < 0)) this.guardVehicle(v);
@@ -944,7 +961,7 @@ export class Game {
       const d = Math.hypot(v.x - s.x, v.z - s.z);
       if (d > D.enterR || Math.abs(v.y - s.y) > 4) continue;
       const occupied = v.occ.some((o, i) => o >= 0 && i < D.seats.length);
-      if (occupied && v.team !== p.team && !D.cable) continue;   // (anyone may ride a cable car)
+      if (occupied && v.team !== p.team && !D.cable && !D.rail) continue;   // (anyone may ride a cable car; the train's seats: trainSeatOk)
       if (!D.seats.some((_, i) => this.takeable(p, v, i))) continue;
       if (d < bd) { bd = d; best = v; }
     }
@@ -954,7 +971,7 @@ export class Game {
     const seat = D.seats.findIndex((_, i) => this.takeable(p, best, i));
     if (best.occ[seat] >= 0) this.yieldSeat(this.players.get(best.occ[seat]), best);
     best.occ[seat] = p.id;
-    if (!best.occ.some((o, i) => o >= 0 && i !== seat) && !D.cable) best.team = p.team;
+    if (!best.occ.some((o, i) => o >= 0 && i !== seat) && !D.cable && !D.rail) best.team = p.team;
     s.veh = best.id; s.seat = seat; s.crouch = 0; s.prone = 0; s.ads = 0; s.reload = 0; s.chute = 0;   // (a canopy packed away: boarded under it, it had stayed open and glided on foot after)
     if (seat === 0) best.stepTick = this.tick;
     this.syncOccupant(p, best);
@@ -982,7 +999,7 @@ export class Game {
     s.vx = v.vx * 0.4; s.vy = 0; s.vz = v.vz * 0.4; s.onGround = 0;
     const agl = pos[1] - this.map.heightAt(pos[0], pos[2]);
     if (!D.ground && agl > 3) p.safeFall = true;   // (a short drop off an aircraft never hurts)
-    s.chute = !D.ground && !D.boat && !D.cable && agl > CHUTE.arm ? 1 : 0;   // the parachute (CHUTE): falling free, it opens on its own
+    s.chute = !D.ground && !D.boat && !D.cable && !D.rail && agl > CHUTE.arm ? 1 : 0;   // the parachute (CHUTE): falling free, it opens on its own
   }
 
   switchSeat(p) {
@@ -1040,6 +1057,7 @@ export class Game {
 
   updateVehicles() {
     const map = this.map;
+    (map.railways || []).forEach((rw, line) => trainStep(this.trainOf(line), map, rw, DT));   // the armoured train: a tick on, then its cars to where it is
     for (const v of this.vehicles) {
       const D = VDEF[v.type];
       if (!v.alive) {
@@ -1049,7 +1067,13 @@ export class Game {
         continue;
       }
       const driver = v.occ[0] >= 0 ? this.players.get(v.occ[0]) : null;
-      if (!driver || this.tick - v.stepTick > 8) this.afterVehicleStep(v, stepVehicle(v, null, map, DT, this.envPhys), !driver);
+      if (D.rail) {   // (the train's state is the server's own; a gunner's input only lays the gun: processInput)
+        const T = this.trainOf(v.line), ox = v.x, oy = v.y, oz = v.z;
+        v.rs = T.rs; v.rv = T.rv; v.rd = T.rd; v.rw = T.rw;
+        trainPlace(v, map);
+        v.vx = (v.x - ox) / DT; v.vy = (v.y - oy) / DT; v.vz = (v.z - oz) / DT;
+        for (const p of this.players.values()) if (p.alive && p.s.veh < 0) trainSolid(p.s, v, PLAYER.radius, PLAYER.height, DT);   // (its hull solid, a wagon's deck to ride on)
+      } else if (!driver || this.tick - v.stepTick > 8) this.afterVehicleStep(v, stepVehicle(v, null, map, DT, this.envPhys), !driver);
       // occupants
       let anyone = false;
       for (let i = 0; i < SEATS_MAX; i++) {
@@ -1060,7 +1084,7 @@ export class Game {
         this.syncOccupant(p, v);
       }
       if (anyone) v.emptySince = this.tick;
-      else if (!D.cable && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
+      else if (!D.cable && !D.rail && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
         this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn); continue; // abandoned: return to depot
       }
       // a boat: swimmers in its way are run down; otherwise its hull is solid and its deck walkable (boatSolid)
@@ -1092,9 +1116,9 @@ export class Game {
       // vehicle vs vehicle: the same chain of hull circles used against walls (jeep 2, tank 3), so long hulls can't
       // overlap end-on; heavier vehicles shove lighter ones, and speed into the other hull is cancelled
       for (const o of this.vehicles) {
-        if (o === v || !o.alive || o.id < v.id || D.cable) continue;
+        if (o === v || !o.alive || o.id < v.id || D.cable || D.rail) continue;
         const OD = VDEF[o.type];
-        if (OD.cable) continue;
+        if (OD.cable || OD.rail) continue;
         if (!OD.ground && !OD.boat && !o.onGround) continue;
         if (!D.ground && !D.boat && !v.onGround) continue;
         if (Math.abs(o.y - v.y) > 3 || Math.hypot(o.x - v.x, o.z - v.z) > (D.len || 9) + (OD.len || 9)) continue;
@@ -1115,7 +1139,7 @@ export class Game {
         }
       }
       // flown or run into one of the archipelago's carriers (out of bounds: carrierBoxes): wrecked on the spot
-      if (!D.cable && (Math.abs(v.x) > this.map.playBound || Math.abs(v.z) > this.map.playBound) && this.inCarrier(v.x, v.y + 1, v.z, 1)) { this.destroyVehicle(v, null); continue; }
+      if (!D.cable && !D.rail && (Math.abs(v.x) > this.map.playBound || Math.abs(v.z) > this.map.playBound) && this.inCarrier(v.x, v.y + 1, v.z, 1)) { this.destroyVehicle(v, null); continue; }
       // driven into deep water (the archipelago's sea): the engine floods - after two seconds under, it's lost
       if (D.ground && !D.cable && WATER_LEVEL - v.y > (D.tracked ? 1.8 : 1.15)) {
         v.flood = (v.flood || 0) + DT;
@@ -1925,7 +1949,7 @@ export class Game {
     let best = null, bd = ABILITY.repairReach;
     for (const v of this.vehicles) {
       const D = VDEF[v.type];
-      if (!v.alive || v.hidden || D.cable || v.team !== p.team || v.hp >= D.hp || Math.hypot(v.vx, v.vz) > ABILITY.repairVehSpeed) continue;
+      if (!v.alive || v.hidden || D.cable || D.rail || v.team !== p.team || v.hp >= D.hp || Math.hypot(v.vx, v.vz) > ABILITY.repairVehSpeed) continue;
       const d = distToVehicle(v, s.x, s.y + 1, s.z) - (v.id === was ? 0.4 : 0);
       if (d < bd) { bd = d; best = v; }
     }
@@ -2250,7 +2274,7 @@ export class Game {
       p.inputs.length = 0; p.lastInput = { ...NEUTRAL_INPUT }; p.prevButtons = 0; p.hist.fill(0);
       p.events.reset();
     }
-    this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js)
+    this.trains = null; this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map), ...trainSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js; then the armoured train's cars, shared/train.js)
     this.botTarget = this.levelBots(); this.balanceBots();   // (each level its own number of bots)
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
     this.passes = [];

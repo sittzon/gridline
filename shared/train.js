@@ -1,0 +1,121 @@
+// The armoured train (shared/map.js RAIL: map.railways): a locomotive between two armoured wagons, running on its own
+// along the railway across the battlefield - out to the buffer stops at one end, a wait, and back - and braking to stop
+// short of where the line is cut (a piece of its track destroyed: map.alive). Each car is a vehicle (VT.TRAIN_LOCO,
+// VT.TRAIN_CAR; shared/vehicles.js) carrying the whole train's state (v.rs: metres along the line of its middle car,
+// v.rv: speed, v.rd: which way, v.rw: s left waiting) and which car it is (v.car 0-2: offset along the line) on which
+// line (v.line), so a gunner aboard predicts it exactly as the server moves it. Lengths along the line are horizontal
+// (Math.sqrt of the squares: the same in every engine).
+
+import { RAIL } from './map.js';
+
+// vmax: m/s; accel / brake: m/s^2 it gathers speed at and stops at; dwell: s it waits at a buffer or a cut before going
+// back; gap: m between the cars' middles; ends: m beyond the train's end cars' middles to their buffers; margin: m it
+// stops short of a cut. car[type]: a car's footprint (l long, w wide), its deck's height over the rails (null: none to
+// stand on), its walls' top and thickness
+export const TRAIN = { vmax: 7, accel: 0.45, brake: 0.8, dwell: 12, gap: 13.5, ends: 6.5, margin: 2,
+  car: { 10: { l: 12, w: 3.0, deck: null, top: 3.6, wall: 0 }, 11: { l: 12, w: 3.0, deck: 1.15, top: 2.0, wall: 0.25 } } };
+export const TRAIN_CARS = [11, 10, 11];   // (wagon, locomotive, wagon: along the line)
+
+// a line's horizontal metres from its first point (worked out once a line)
+export function railCum(rw) {
+  if (!rw._cum) {
+    const P = rw.pts, c = [0];
+    for (let i = 1; i < P.length; i++) { const dx = P[i][0] - P[i - 1][0], dz = P[i][2] - P[i - 1][2]; c.push(c[i - 1] + Math.sqrt(dx * dx + dz * dz)); }
+    rw._cum = c;
+  }
+  return rw._cum;
+}
+// where s metres along the line is -> out [x, y, z, yaw (facing along the line, mat4.compose's), pitch (nose up)]
+export function railAt(rw, s, out = [0, 0, 0, 0, 0]) {
+  const C = railCum(rw), P = rw.pts, n = P.length;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (C[m] <= s) lo = m; else hi = m; }
+  const a = P[lo], b = P[hi], L = C[hi] - C[lo] || 1, u = Math.max(0, Math.min(1, (s - C[lo]) / L));
+  out[0] = a[0] + (b[0] - a[0]) * u; out[1] = a[1] + (b[1] - a[1]) * u; out[2] = a[2] + (b[2] - a[2]) * u;
+  out[3] = Math.atan2(-(b[0] - a[0]), -(b[2] - a[2])); out[4] = Math.atan2(b[1] - a[1], L);
+  return out;
+}
+// how far its middle car may run either way: its end cars' buffers inside the combat line (RAIL.end)
+export function trainLimits(map, rw) {
+  if (rw._lim) return rw._lim;
+  const C = railCum(rw), P = rw.pts, stop = (map.playBound ?? map.half - 12) - RAIL.end, reach = TRAIN.gap + TRAIN.ends;
+  let a = 0, b = P.length - 1;
+  while (a < P.length - 1 && P[a][2] < -stop) a++;
+  while (b > 0 && P[b][2] > stop) b--;
+  rw._lim = [C[a] + reach, C[b] - reach];
+  return rw._lim;
+}
+// the nearest a cut lets the middle car come, running `dir` from s (null: none in its way); a cut under the train
+// itself holds it where it is
+function cutAhead(map, rw, s, dir) {
+  const C = railCum(rw), P = Math.round(RAIL.piece / RAIL.step), reach = TRAIN.gap + TRAIN.ends + TRAIN.margin, alive = map.alive;
+  let best = null;
+  for (let k = 0; k < rw.pieces.length; k++) {
+    if (alive[rw.pieces[k]]) continue;
+    const s0 = C[Math.min(C.length - 1, k * P)], s1 = C[Math.min(C.length - 1, (k + 1) * P)];
+    if (s1 > s - reach && s0 < s + reach) return s;   // (under it)
+    const at = dir > 0 ? s0 - reach : s1 + reach;
+    if ((at - s) * dir >= 0 && (best === null || (at - best) * dir < 0)) best = at;
+  }
+  return best;
+}
+// one step of the train's state T ({ rs, rv, rd, rw }: a car vehicle carries it) on line rw
+export function trainStep(T, map, rw, dt) {
+  if (T.rw > 0) { T.rv = 0; T.rw -= dt; if (T.rw <= 0) { T.rw = 0; T.rd = -T.rd; } return; }
+  const [lo, hi] = trainLimits(map, rw), cut = cutAhead(map, rw, T.rs, T.rd);
+  let stop = T.rd > 0 ? hi : lo;
+  if (cut !== null) stop = T.rd > 0 ? Math.min(stop, cut) : Math.max(stop, cut);
+  const left = (stop - T.rs) * T.rd;
+  if (left <= 0.02 && T.rv <= 0.05) { T.rv = 0; T.rw = TRAIN.dwell; return; }   // (at its buffer, or held by a cut: a wait, then back)
+  const want = Math.min(TRAIN.vmax, Math.sqrt(2 * TRAIN.brake * Math.max(0, left)));
+  T.rv = T.rv < want ? Math.min(want, T.rv + TRAIN.accel * dt) : Math.max(want, T.rv - TRAIN.brake * 2 * dt);
+  T.rs += T.rd * Math.min(T.rv * dt, Math.max(0, left));
+}
+// place car v where the train's state has it (and step that state by dt first)
+const tp = [0, 0, 0, 0, 0];
+export function trainPlace(v, map, dt = 0) {
+  const rw = map.railways?.[v.line];
+  if (!rw) return;
+  if (dt > 0) trainStep(v, map, rw, dt);
+  railAt(rw, v.rs + (v.car - 1) * TRAIN.gap, tp);
+  if (dt > 0) { v.vx = (tp[0] - v.x) / dt; v.vy = (tp[1] - v.y) / dt; v.vz = (tp[2] - v.z) / dt; } else { v.vx = v.vy = v.vz = 0; }
+  v.x = tp[0]; v.y = tp[1]; v.z = tp[2]; v.yaw = tp[3]; v.pitch = tp[4]; v.roll = 0; v.onGround = 1;
+  v.throttle = v.rv > 0.2 ? 1 : 0;
+}
+// a train newly made on line rw at the server's tick: its middle where the line crosses the middle of the map, setting
+// out (each round alike: the same on every map that has one)
+export function trainStart(map, rw) {
+  const [lo, hi] = trainLimits(map, rw);
+  return { rs: (lo + hi) / 2, rv: 0, rd: 1, rw: 0 };
+}
+
+// A car's hull is solid to soldiers on foot, and a wagon's deck inside its armoured walls can be stood on and ridden
+// (as a boat's: boatSolid in vehicles.js); the server for everyone, the client for its own soldier. Returns true if s moved.
+export function trainSolid(s, v, radius = 0.35, height = 1.8, dt = 0) {
+  const R = TRAIN.car[v.type];
+  if (!R || !v.alive || s.veh >= 0) return false;
+  if (s.y > v.y + R.top + 0.6 || s.y + height < v.y - 0.3) return false;
+  const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
+  const dx = s.x - v.x, dz = s.z - v.z, lx = dx * rx + dz * rz, lz = dx * fx + dz * fz, hw = R.w / 2, hl = R.l / 2;
+  const ox = hw + radius - Math.abs(lx), oz = hl + radius - Math.abs(lz);
+  if (ox <= 0 || oz <= 0) return false;
+  const slope = lz * Math.tan(v.pitch || 0);   // (the car's floor follows the line's grade)
+  if (R.deck !== null) {
+    const deck = v.y + slope + R.deck, top = v.y + slope + R.top, iw = hw - R.wall - radius, il = hl - R.wall - radius;
+    if (Math.abs(lx) < hw - R.wall && Math.abs(lz) < hl - R.wall && s.y >= deck - 0.55) {   // aboard (or stepping down into it)
+      if (s.y > deck + 0.06 && s.vy > 0) return false;   // jumping
+      if (s.y < top - 0.2) {   // inside its walls: kept in
+        const cx = Math.max(-iw, Math.min(iw, lx)), cz = Math.max(-il, Math.min(il, lz));
+        if (cx !== lx || cz !== lz) { s.x += rx * (cx - lx) + fx * (cz - lz); s.z += rz * (cx - lx) + fz * (cz - lz); }
+      }
+      if (s.y > deck + 0.3) return true;   // still falling onto it
+      s.y = deck; if (s.vy < 0) s.vy = 0; s.onGround = 1;
+      s.x += (v.vx || 0) * dt; s.z += (v.vz || 0) * dt;
+      return true;
+    }
+    if (s.y >= top - 0.25) return false;   // over its walls (stepping in)
+  }
+  if (ox < oz) { const k = Math.sign(lx || 1) * ox; s.x += rx * k; s.z += rz * k; const vn = s.vx * rx + s.vz * rz; if (vn * k < 0) { s.vx -= rx * vn; s.vz -= rz * vn; } }
+  else { const k = Math.sign(lz || 1) * oz; s.x += fx * k; s.z += fz * k; const vn = s.vx * fx + s.vz * fz; if (vn * k < 0) { s.vx -= fx * vn; s.vz -= fz * vn; } }
+  return true;
+}

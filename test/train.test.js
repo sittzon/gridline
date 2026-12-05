@@ -26,3 +26,64 @@ test('the railway: a graded line along the front, its track in breakable pieces'
   }
   for (const seed of [1337, 42, 18, 20, 7]) assert.equal(createMap(seed).railways, undefined, `${seed}: none`);
 });
+
+import { Game } from '../server/game.js';
+import { TICK_RATE } from '../shared/constants.js';
+import { VT, VDEF, stepVehicle, copyVehicle } from '../shared/vehicles.js';
+import { TRAIN, trainLimits, railCum, trainSolid } from '../shared/train.js';
+
+const seconds = (game, s) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) game.update(); };
+const cars = (game) => game.vehicles.filter((v) => VDEF[v.type].rail);
+
+test('the armoured train runs the line end to end and back, its cars together', () => {
+  const game = new Game({ seed: 44, bots: 0, log: () => {}, weather: 'clear' });
+  const C = cars(game), rw = game.map.railways[0], [lo, hi] = trainLimits(game.map, rw);
+  assert.deepEqual(C.map((v) => v.type), [VT.TRAIN_CAR, VT.TRAIN_LOCO, VT.TRAIN_CAR], 'a locomotive between two wagons');
+  let min = Infinity, max = -Infinity, turns = 0, last = C[0].rd;
+  for (let t = 0; t < 360; t += 0.5) {
+    seconds(game, 0.5);
+    const s = C[1].rs;
+    min = Math.min(min, s); max = Math.max(max, s);
+    if (C[1].rd !== last) { turns++; last = C[1].rd; }
+    assert.ok(C.every((v) => v.rs === s), 'its cars share one state');
+    assert.ok(Math.abs(Math.hypot(C[0].x - C[1].x, C[0].z - C[1].z) - TRAIN.gap) < 0.6, 'coupled');
+    for (const v of C) assert.ok(Math.max(Math.abs(v.x), Math.abs(v.z)) < game.map.playBound, 'inside the combat area');
+  }
+  assert.ok(max > hi - 1 && min < lo + 1 && turns >= 2, `out to both buffers and back (${min.toFixed(0)}..${max.toFixed(0)} of ${lo.toFixed(0)}..${hi.toFixed(0)}, ${turns} turns)`);
+});
+
+test('a cut in the line stops the train short of it; mended, it runs on', () => {
+  const game = new Game({ seed: 44, bots: 0, log: () => {}, weather: 'clear' });
+  const C = cars(game), rw = game.map.railways[0], cum = railCum(rw), P = RAIL.piece / RAIL.step;
+  seconds(game, 8);   // (setting out)
+  const dir = C[1].rd, s = C[1].rs;
+  const [lo, hi] = trainLimits(game.map, rw), k = rw.pieces.findIndex((_, k) => (cum[k * P] - s) * dir > 50 && cum[k * P] > lo + 30 && cum[k * P] < hi - 30);   // a piece some way ahead, short of its buffer
+  game.map.alive[rw.pieces[k]] = 0;
+  const cutAt = dir > 0 ? cum[k * P] : cum[(k + 1) * P];
+  let nearest = Infinity;
+  for (let i = 0; i < 60 * TICK_RATE; i++) {   // (it comes up to the cut, waits, and goes back the way it came)
+    game.update();
+    const gap = (cutAt - (C[1].rs + dir * (TRAIN.gap + TRAIN.ends))) * dir;
+    assert.ok(gap > 0, 'never over the cut');
+    nearest = Math.min(nearest, gap);
+  }
+  assert.ok(nearest < TRAIN.margin + 1, `stopped just short of it (${nearest.toFixed(2)} m)`);
+  // mended, it runs on past where the cut was
+  game.map.alive[rw.pieces[k]] = 1;
+  let past = false;
+  for (let t = 0; t < 240 && !past; t += 1) { seconds(game, 1); past = (C[1].rs - cutAt) * dir > 0; }
+  assert.ok(past, 'on past it once mended');
+});
+
+test('a gunner predicts the train as the server moves it; soldiers ride a wagon\'s deck', () => {
+  const game = new Game({ seed: 44, bots: 0, log: () => {}, weather: 'clear' });
+  const [W] = cars(game);
+  seconds(game, 10);
+  const pred = copyVehicle({}, W);
+  for (let i = 0; i < 120; i++) { game.update(); stepVehicle(pred, null, game.map, 1 / TICK_RATE, {}); }
+  assert.ok(Math.hypot(pred.x - W.x, pred.y - W.y, pred.z - W.z) < 0.01, `within a centimetre (${Math.hypot(pred.x - W.x, pred.z - W.z).toFixed(4)})`);
+  // a soldier dropped onto the deck stands on it and is carried along
+  const s = { x: W.x, y: W.y + 1.4, z: W.z, vx: 0, vy: -1, vz: 0, onGround: 0, veh: -1 };
+  for (let i = 0; i < 30; i++) { game.update(); trainSolid(s, W, 0.35, 1.8, 1 / TICK_RATE); }
+  assert.ok(Math.abs(s.y - (W.y + TRAIN.car[VT.TRAIN_CAR].deck + Math.tan(W.pitch) * 0)) < 0.2 && Math.hypot(s.x - W.x, s.z - W.z) < 1.5, 'standing on its deck, carried along');
+});

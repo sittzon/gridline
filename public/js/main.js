@@ -25,6 +25,7 @@ import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
+import { trainSolid } from '/shared/train.js';
 import { CABLE, PIPE, RAIL, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early.js no longer takes a SyntaxError for a stale cache
@@ -1762,6 +1763,53 @@ function cableTop(rv) {
   const L = map.cableLines?.[map.vehicleSpawns[rv.id]?.line];
   return !!L && Math.hypot(rv.x - L.hi.x, rv.z - L.hi.z) < Math.hypot(rv.x - L.lo.x, rv.z - L.lo.z);
 }
+// ---- the armoured train's cars (shared/train.js; VT.TRAIN_LOCO, VT.TRAIN_CAR): from primitives until its models come
+// (local -Z ahead along the line; the vehicle's z-ahead offsets drawn at -z). A wagon: bogies, a floor, armoured walls
+// round its deck, a raised ring at its front end with the 30 mm gun in its shield laid where its gunner aims (rv.turret,
+// rv.gun), a machine gun on a post at its back. The locomotive: bogies, its long armoured hood and the cab at one end,
+// lamps at both ends at night, its engine's voice. Paint: armour grey-olive, worn
+const TR_ARMOUR = [0.29, 0.3, 0.25], TR_DARK = [0.11, 0.11, 0.1], TR_STEEL = [0.2, 0.2, 0.19];
+const trM = mat4.create(), trG = mat4.create(), trP = [0, 0, 0];
+function drawTrainCar(rv, eye, night, lights, keep, w) {
+  const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]);
+  if (d > 1400 || !w) return;
+  const wagon = rv.type === VT.TRAIN_CAR, far = d > 300;
+  mat4.compose(trM, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, 0, 1, 1, 1);
+  for (const bz of [-4.2, 4.2]) {   // the bogies and their wheels
+    w.box(trM, 0, 0.5, bz, 2.3, 0.6, 2.9, TR_DARK, MAT.METAL);
+    if (!far) for (const ax of [-0.85, 0.85]) for (const sd of [-0.75, 0.75]) w.box(trM, sd, 0.42, bz + ax, 0.14, 0.84, 0.84, TR_STEEL, MAT.METAL);
+  }
+  w.box(trM, 0, 0.95, 0, 2.9, 0.3, 12, TR_DARK, MAT.METAL);   // the frame
+  if (wagon) {
+    w.box(trM, 0, 1.08, 0, 2.9, 0.14, 11.6, [0.25, 0.22, 0.18], MAT.WOOD);   // its deck (1.15)
+    for (const sd of [-1, 1]) w.box(trM, sd * 1.375, 1.575, 0, 0.25, 0.85, 12, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
+    for (const ez of [-5.875, 5.875]) w.box(trM, 0, 1.575, ez, 2.5, 0.85, 0.25, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
+    w.box(trM, 0, 1.75, -3.2, 1.9, 1.2, 1.9, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.4);   // the gun's raised ring
+    // the gun in its shield, laid where it's aimed
+    toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, trP);
+    mat4.compose(trG, trP[0], trP[1], trP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
+    w.box(trG, 0, -0.25, 0, 1.3, 0.25, 1.3, TR_DARK, MAT.METAL);
+    w.box(trG, 0, 0.2, -0.55, 1.5, 1.0, 0.12, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
+    for (const sd of [-0.62, 0.62]) w.box(trG, sd, 0.2, -0.1, 0.1, 0.9, 1.0, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
+    w.box(trG, 0, 0.05, -1.75, 0.13, 0.13, 2.6, TR_STEEL, MAT.METAL);
+    // the machine gun on its post at the back
+    w.box(trM, 0, 1.6, 4.6, 0.14, 1.1, 0.14, TR_DARK, MAT.METAL);
+    w.box(trM, 0, 2.2, 4.3, 0.1, 0.14, 1.0, TR_STEEL, MAT.METAL);
+  } else {
+    w.box(trM, 0, 2.05, -1.4, 2.4, 1.9, 8.6, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // the armoured hood
+    w.box(trM, 0, 3.05, -1.4, 2.0, 0.12, 8.0, TR_DARK, MAT.METAL);   // (its louvred top)
+    w.box(trM, 0, 2.35, 4.1, 3.0, 2.5, 3.4, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // the cab
+    w.box(trM, 0, 3.0, 2.38, 2.2, 0.3, 0.06, TR_DARK, MAT.GLASS);   // (its slit)
+    w.box(trM, 0.6, 3.35, -4.6, 0.35, 0.7, 0.35, TR_DARK, MAT.METAL);   // the exhaust stack
+    const on = night > 0.4 ? 1 : 0;
+    for (const ez of [-5.9, 5.9]) for (const sd of [-0.9, 0.9]) w.box(trM, sd, 1.55, ez, 0.25, 0.25, 0.06, on ? [3, 2.6, 1.8] : [0.6, 0.6, 0.55], on ? MAT.EMISSIVE : MAT.GLASS);
+    if (on && d < 220) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 1.6, (rv.vx * Math.sin(-rv.yaw) + rv.vz * -Math.cos(rv.yaw)) >= 0 ? 7 : -7, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 18, cr: 1, cg: 0.92, cb: 0.75, i: 1.4, keep }); }
+    // its engine: the tank's voice for now, louder under way; its exhaust
+    const sp = Math.hypot(rv.vx || 0, rv.vz || 0);
+    if (d < 220) audio.engine(rv.id, VT.TANK, [rv.x, rv.y + 2, rv.z], 0.35 + Math.min(1, sp / 7) * 0.5, sp, G.frame);
+    if (!G.benchFreeze && d < 600 && Math.random() < 0.25 + sp * 0.08) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0.6, 3.8, 4.6, [0, 0, 0]); fx.convoySmoke(p[0], p[1], p[2], 0.25); }
+  }
+}
 // ---- the cable cars' cabins (alpine; vehicles, VT.GONDOLA): a red cabin with a yellow band and a white roof, open
 // windows all round (the riders sit in view), hung from its grip on the haul cable by a hanger that swings out round
 // the pylons' crossheads; a beacon on the roof, and a lamp inside after dark. Origin: the middle of its floor.
@@ -2867,6 +2915,7 @@ function solidVehiclesPred(p) {
   for (const rv of G.vehicles.values()) {
     if (isHeli(rv.type)) heliPush(p, rv, PLAYER.radius, PLAYER.height);
     else if (rv.type === VT.BOAT) boatSolid(p, rv, PLAYER.radius, PLAYER.height, DT);   // (its deck to stand on, its hull to bump into)
+    else if (VDEF[rv.type].rail) trainSolid(p, rv, PLAYER.radius, PLAYER.height, DT);   // (the armoured train: a wagon's deck to ride, its hulls)
   }
 }
 
@@ -6763,7 +6812,7 @@ function updateVehiclesRender(renderTick, dt) {
       rv.onGround = Q.onGround; rv.throttle = Q.throttle;
     }
     rv.steer += (clamp(wrapAngle(rv.yaw - prevYaw) / Math.max(dt, 1e-3) * 0.5, -0.5, 0.5) - rv.steer) * Math.min(1, dt * 8);
-    if (isHeli(rv.type) || rv.type === VT.GONDOLA) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
+    if (isHeli(rv.type) || rv.type === VT.GONDOLA || VDEF[rv.type].rail) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
     else if (rv.type === VT.BOAT) {   // afloat: its own trim from the sim, plus a little swell (visual only, calmer under way)
       const sw = rv.onGround ? 0 : (0.35 + G.env.windSpeed * 0.06) * (1 - 0.6 * Math.min(1, Math.hypot(rv.vx, rv.vz) / 10)), t = G.time + id * 1.7;
       rv.pitch = rv.pitchS + Math.sin(t * 1.1) * 0.025 * sw; rv.roll = rv.rollS + Math.sin(t * 0.83 + 1) * 0.04 * sw;
@@ -6779,7 +6828,7 @@ function updateVehiclesRender(renderTick, dt) {
     }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
     rv.speed = Math.hypot(rv.vx, rv.vz);
-    if (!isHeli(rv.type) && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed) updateSuspension(rv, fwdSpeed, dt);
+    if (!isHeli(rv.type) && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed && !VDEF[rv.type].rail) updateSuspension(rv, fwdSpeed, dt);
     const spin = fwdSpeed * dt / (VDEF[rv.type].tracked ? 0.3 : 0.42) * -1;
     rv.wheel += spin;
     // jeep handbrake locks the rear wheels dead (our own Space as driver; other jeeps when they slide hard)
@@ -7107,6 +7156,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     const D = VDEF[rv.type];
     const keep = rv === occupiedVehicle;
     if (D.cable) { drawCabin(rv, eye, night, lights, keep, draw ? dyn : null); continue; }
+    if (D.rail) { drawTrainCar(rv, eye, night, lights, keep, draw ? writerFor(rv.x, rv.y + 2, rv.z, 8) : null); continue; }
     // gunner aim for the mounted MG
     const gunSeat = rv.type === VT.HELI ? 1 : 1;
     let gunner = null;
