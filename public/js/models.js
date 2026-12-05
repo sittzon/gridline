@@ -1929,6 +1929,36 @@ export function writeFreighter(w, Q, lod) {
   w.box(dM, 0, 0, 0, 1, 1, 1, FW_DECK, MAT.PAINT, lm('fw_deck'), 0, 0, 0.6);
 }
 
+// The archipelago's hospital ship (shared/medevac.js seaSites; main.js drawMedevac; build_hospital_ship in
+// build_models.py): white with a green band and red crosses, a helideck forward where its medevac helicopter sits.
+// ship: { x, z, yaw }; lamps: night (the helideck's edge lights, the mastheads)
+const HS_WHITE = [0.86, 0.86, 0.83], HS_GREEN = [0.08, 0.36, 0.2], HS_RED = [0.72, 0.06, 0.05], HS_DECK = [0.34, 0.37, 0.35], HS_HELI = [0.28, 0.3, 0.29], HS_ORANGE = [0.95, 0.48, 0.08], hsM = mat4.create();
+export const HS_HELIDECK = [0, 10.4, -46];   // (its middle and top, in the ship: MEDEVAC.sea's deck and heli)
+export function writeHospitalShip(w, ship, lod, lamps) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.hs_hull === undefined) return;
+  mat4.compose(hsM, ship.x, 0, ship.z, ship.yaw, 0, 0, 1, 1, 1);
+  w.box(hsM, 0, 0, 0, 1, 1, 1, HS_WHITE, MAT.PAINT, lm('hs_hull'), 0, 0, 0.15);
+  w.box(hsM, 0, 0, 0, 1, 1, 1, [0.4, 0.1, 0.07], MAT.PAINT, lm('hs_boot'), 0, 0, 0.3);
+  w.box(hsM, 0, 0, 0, 1, 1, 1, HS_GREEN, MAT.PAINT, lm('hs_band'), 0, 0, 0.1);
+  w.box(hsM, 0, 0, 0, 1, 1, 1, HS_DECK, MAT.PAINT, lm('hs_deck'), 0, 0, 0.35);
+  w.box(hsM, 0, 0, 0, 1, 1, 1, HS_WHITE, MAT.PAINT, lm('hs_house'), 0, 0, 0.12);
+  w.box(hsM, 0, 0, 0, 1, 1, 1, HS_RED, MAT.PAINT, lm('hs_red'), 0, 0, 0.05);
+  w.box(hsM, 0, 0, 0, 1, 1, 1, HS_HELI, MAT.METAL, lm('hs_heli'));
+  w.box(hsM, 0, 0, 0, 1, 1, 1, HS_ORANGE, MAT.PAINT, lm('hs_boats'), 0, 0, 0.1);
+  if (!FAR) {
+    w.box(hsM, 0, 0, 0, 1, 1, 1, [0.07, 0.07, 0.08], MAT.METAL, lm('hs_dark'));
+    w.box(hsM, 0, 0, 0, 1, 1, 1, HS_WHITE, MAT.PAINT, lm('hs_rail'), 0, 0, 0.15);
+    w.box(hsM, 0, 0, 0, 1, 1, 1, [0.95, 0.95, 0.93], MAT.CLOTH, MESH.hs_mark);
+  }
+  if (lamps) {   // (the helideck's edge lights, green; the mastheads)
+    const [hx, hy, hz] = HS_HELIDECK;
+    for (let k = 0; k < 12; k++) { const a = k * Math.PI / 6; w.box(hsM, hx + Math.cos(a) * 9.4, hy + 0.12, hz + Math.sin(a) * 9.4, 0.4, 0.2, 0.4, [0.4, 1.4, 0.5], MAT.EMISSIVE); }
+    w.box(hsM, 0, 28.3, -10, 0.6, 0.6, 0.6, [3, 3, 2.8], MAT.EMISSIVE, SPH);
+    w.box(hsM, 0, 9.2, -70.6, 0.5, 0.5, 0.5, [3, 3, 2.8], MAT.EMISSIVE, SPH);
+  }
+}
+
 // The airship (shared/airship.js; build_airship in build_models.py): o: airshipAt's, spin: its propellers' angle,
 // lamps: its navigation lights lit (night)
 const AS_SKIN = [0.74, 0.75, 0.77], AS_BAND = [0.2, 0.2, 0.22], AS_CAR = [0.25, 0.25, 0.26], AS_DARK = [0.06, 0.06, 0.06];
@@ -2033,17 +2063,20 @@ const lcM = mat4.create(), lcR = mat4.create(), LC_DARK = [0.1, 0.11, 0.1], LC_W
 export function writeLandingCraft(w, o, team, lod) {
   const col = LC_PAINT[team] || LC_PAINT[0];
   mat4.compose(lcM, o.x, o.y, o.z, o.yaw, o.pitch || 0, o.roll || 0, 1, 1, 1);
-  w.box(lcM, 0, -0.35, 0.55, 3.2, 1.0, 9.9, col, MAT.PAINT, undefined, 0, 0, 0.5);   // (the hull under the well's floor)
-  for (const sx of [-1, 1]) w.box(lcM, sx * 1.55, 0.55, 0.35, 0.12, 1.4, 10.3, col, MAT.PAINT, undefined, 0, 0, 0.5);   // its sides
-  w.box(lcM, 0, 0.55, 5.45, 3.2, 1.4, 0.12, col, MAT.PAINT, undefined, 0, 0, 0.5);   // the transom
-  w.box(lcM, 0, 0.16, 0.2, 2.98, 0.05, 9.2, LC_WELL, MAT.WOOD);   // the well's floor
-  if (lod < 2) {
-    w.box(lcM, 0, 1.35, 4.35, 1.5, 0.55, 1.4, col, MAT.PAINT, undefined, 0, 0, 0.5);   // the coxswain's station, armoured
-    w.box(lcM, 0, 1.68, 4.35, 0.9, 0.12, 0.6, LC_DARK, MAT.METAL);
-    for (const sx of [-1, 1]) w.box(lcM, sx * 1.1, 1.45, 3.4, 0.12, 0.3, 0.3, LC_DARK, MAT.METAL);   // the gun tubs' mounts
+  joint(lcR, lcM, 0, -0.35, -4.85, 0, -(Math.PI / 2 + 0.22) * (o.ramp || 0), 0);   // the ramp on its hinge at the bow's foot
+  if (MESH.lc_hull !== undefined) {   // (build_landing_craft)
+    LODK = lod; FAR = lod >= 2;
+    w.box(lcM, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm('lc_hull'), 0, 0, 0.5);
+    w.box(lcM, 0, 0, 0, 1, 1, 1, LC_WELL, MAT.WOOD, lm('lc_well'));
+    if (!FAR) w.box(lcM, 0, 0, 0, 1, 1, 1, LC_DARK, MAT.METAL, lm('lc_dark'));
+    w.box(lcR, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm('lc_ramp'), 0, 0, 0.6);
+    return;
   }
-  // the ramp: on its hinge at the bow's foot, standing up closed, lying out forward and a little down open
-  joint(lcR, lcM, 0, -0.35, -4.85, 0, -(Math.PI / 2 + 0.22) * (o.ramp || 0), 0);
+  // (until the meshes are in: boxes)
+  w.box(lcM, 0, -0.35, 0.55, 3.2, 1.0, 9.9, col, MAT.PAINT, undefined, 0, 0, 0.5);
+  for (const sx of [-1, 1]) w.box(lcM, sx * 1.55, 0.55, 0.35, 0.12, 1.4, 10.3, col, MAT.PAINT, undefined, 0, 0, 0.5);
+  w.box(lcM, 0, 0.55, 5.45, 3.2, 1.4, 0.12, col, MAT.PAINT, undefined, 0, 0, 0.5);
+  w.box(lcM, 0, 0.16, 0.2, 2.98, 0.05, 9.2, LC_WELL, MAT.WOOD);
   w.box(lcR, 0, 1.05, 0, 3.1, 2.1, 0.14, col, MAT.PAINT, undefined, 0, 0, 0.6);
 }
 export function writeWarship(w, o, team, lod, aims, recoil) {

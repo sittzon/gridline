@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeLandingCraft, writeMlrs, writeTruck } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -2191,9 +2191,18 @@ function initWorld(level, file = null) {
   convoy.Q = convoySite(map, clearOf); convoy.V = null; convoy.warm = -1;   // the destroyed convoy on a road past the combat area (shared/convoy.js)
   if (convoy.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !convoy.Q.cars.some((c) => Math.hypot(t.x - c.x, t.z - c.z) < 6));
   // each side's field hospital and its medevac's landing zone (shared/medevac.js), clear of the batteries and the convoy too
+  // (on the archipelago its hospital ship, clear of the carriers' lanes, the destroyers' patrols, the port, the oil rig,
+  // the regatta and the freighter)
+  const lanes = carrierCourses(map).map((C) => C.side * C.D);
   med.S = medevacSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
-    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)));
-  med.hist.length = 0; med.prev = null;
+    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8))
+    && !lanes.some((D) => Math.abs(z - D) < r + 40)
+    && !(navy.C || []).some((C) => C && Math.abs(x - C.x) < WARSHIPS.a + WARSHIPS.b + r && Math.abs(z - C.z) < WARSHIPS.b + r)
+    && !(regatta.Q && Math.abs(x - regatta.Q.cx) < REGATTA.a + REGATTA.b + r && Math.abs(z - regatta.Q.cz) < REGATTA.b + r)
+    && !(wreckShip.Q && Math.hypot(x - wreckShip.Q.x, z - wreckShip.Q.z) < r + 80)
+    && !(oilrig.Q && Math.hypot(x - oilrig.Q.x, z - oilrig.Q.z) < r + OILRIG.r)
+    && !(port.Q && Math.sign(x) === port.Q.side && Math.abs(x) > Math.abs(port.Q.shipX) - 40 - r));
+  med.hist.length = 0; med.prev = null; med.amb.length = 0; med.boat.length = 0;
   // each side's rocket artillery (shared/mlrs.js) behind its HQ, clear of the batteries, the convoy and the hospitals
   rkt.S = mlrsSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
     && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20)));
@@ -2204,7 +2213,7 @@ function initWorld(level, file = null) {
     && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25));
   sup.fire = 0;
   if (map.skirt) for (const S of sup.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.z - S.dump.z) > 14 || Math.sign(t.x) !== S.side || Math.abs(t.x) < Math.abs(S.dump.x) - 30);
-  if (map.skirt) for (const S of med.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - S.lz.x, t.z - S.lz.z) > 22 && medLocal(S, t.x, t.z, med.lp).some((v, i) => i ? v < -18 || v > 18 : v < -20 || v > 62));
+  if (map.skirt) for (const S of med.S) if (S && !S.sea) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - S.lz.x, t.z - S.lz.z) > 22 && medLocal(S, t.x, t.z, med.lp).some((v, i) => i ? v < -18 || v > 18 : v < -20 || v > 62));
   night.P = nightPosts(map); night.next = null; flare.F = flareField(map);   // (the night's illumination flares, shared/flares.js)   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
   air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;
   // the archipelago's amphibious landings (shared/landing.js): an outlying island's beaches, each side's run in clear of
@@ -2213,6 +2222,7 @@ function initWorld(level, file = null) {
     for (const C of navy.C || []) if (C && Math.abs(x - C.x) < WARSHIPS.a + WARSHIPS.b + 40 && Math.abs(z - C.z) < WARSHIPS.b + 40) return false;
     if (regatta.Q && Math.abs(x - regatta.Q.cx) < REGATTA.a + REGATTA.b + 40 && Math.abs(z - regatta.Q.cz) < REGATTA.b + 40) return false;
     if (wreckShip.Q && Math.hypot(x - wreckShip.Q.x, z - wreckShip.Q.z) < 110) return false;
+    if (med.S.some((S) => S && S.ship && Math.abs(x - S.ship.x) < 40 && Math.abs(z - S.ship.z) < 110)) return false;   // (the hospital ships)
     if (oilrig.Q && Math.hypot(x - oilrig.Q.x, z - oilrig.Q.z) < OILRIG.r + 40) return false;
     if (port.Q && Math.sign(x) === port.Q.side && Math.abs(x) > Math.abs(port.Q.shipX) - 60 && Math.abs(z) < 300) return false;
     return true;
@@ -3149,7 +3159,7 @@ function drawConvoy(eye, dt) {
 // to the landing zone behind its HQ and back, its rotor wash, a smoke marker popped at the landing zone as it comes in,
 // its sound; the hospital's helipad and ward tents, the ambulances. Where it is from the server's clock, so every
 // client sees the same flights; how often it flies from the tickets its side lost of late (med.hist, medevacRate)
-const med = { S: [null, null], o: [{}, {}], v: [null, null], hist: [], prev: null, lp: [0, 0], amb: [], smoke: [0, 0], wash: [0, 0] };
+const med = { S: [null, null], o: [{}, {}], v: [null, null], hist: [], prev: null, lp: [0, 0], amb: [], boat: [], smoke: [0, 0], wash: [0, 0] };
 // a point in a hospital's own frame: [across (its tents' way), along (toward the landing zone)]
 function medLocal(S, x, z, out) { const dx = x - S.pad.x, dz = z - S.pad.z; out[0] = dx * -S.dz + dz * S.dx; out[1] = dx * S.dx + dz * S.dz; return out; }
 function medWorld(S, a, b) { return [S.pad.x - S.dz * a + S.dx * b, S.pad.z + S.dx * a + S.dz * b]; }
@@ -3212,20 +3222,47 @@ function drawMedevac(eye, dt) {
     if (d < 2200) { const w = writerFor(o.x, o.y + 2, o.z, 9); if (w) writeMedevac(w, v); }
     // its rotor wash on the ground under it, the dust thrown out as it lifts and sets down
     if (o.rotor > 0.4 && o.up < 20 && d < 700 && !G.benchFreeze) {
-      const gy = o.stage === 'pad' ? S.pad.y : o.stage === 'lz' ? S.lz.y : o.y - o.up, k = o.rotor * (1 - o.up / 20);
+      const gy = o.stage === 'pad' ? S.pad.y : o.stage === 'lz' ? S.lz.y - o.up : o.y - o.up, k = o.rotor * (1 - o.up / 20), sea = S.sea && gy < 1;   // (at sea: spray off the water)
       med.wash[team] += dt * 30 * k;
-      for (; med.wash[team] >= 1; med.wash[team]--) fx.downwash(o.x, gy, o.z, Math.min(1, k + 0.15));
+      for (; med.wash[team] >= 1; med.wash[team]--) fx.downwash(o.x, gy, o.z, Math.min(1, k + 0.15), sea);
+    }
+    // at sea, hovering over the boat: the wounded winched up on a stretcher, two lifts
+    if (S.sea && o.stage === 'lz' && d < 1500) {
+      const u = o.u, lift = u < 0.12 ? 1 - u / 0.12 : u < 0.2 ? 0 : u < 0.45 ? (u - 0.2) / 0.25 : u < 0.57 ? 1 - (u - 0.45) / 0.12 : u < 0.65 ? 0 : u < 0.9 ? (u - 0.65) / 0.25 : 1;
+      const cx = Math.cos(o.yaw), sz = -Math.sin(o.yaw), dx = THELI_DOOR[0] + 0.6, top = o.y + 2.6;
+      const wx = o.x + cx * dx, wz = o.z + sz * dx, bot = 0.5 + (top - 1.8 - 0.5) * lift, w = writerFor(wx, (top + bot) / 2, wz, 8);
+      if (w) {
+        mat4.compose(skM, wx, 0, wz, o.yaw, 0, 0, 1, 1, 1);
+        w.box(skM, 0, (top + bot) / 2, 0, 0.04, top - bot, 0.04, [0.1, 0.1, 0.1], MAT.METAL);
+        if (u < 0.9) { w.box(skM, 0, bot - 0.2, 0, 0.6, 0.12, 2.0, [0.3, 0.32, 0.22], MAT.CLOTH); if (u > 0.2 && u < 0.45 || u > 0.65) w.box(skM, 0, bot - 0.05, 0, 0.42, 0.22, 1.7, [0.22, 0.24, 0.2], MAT.CLOTH); }
+      }
     }
     // a smoke marker popped at the landing zone as it comes in, until it's down
     const marking = (o.stage === 'out' && o.u > 0.3) || (o.stage === 'lz' && o.u < 0.4);
     if (marking && d < 1500 && !G.benchFreeze) {
       const ws = G.env.windSpeed || 0;
       med.smoke[team] += dt * 7;
-      for (; med.smoke[team] >= 1; med.smoke[team]--) fx.markerSmoke(S.lz.x + 9, S.lz.y + 0.2, S.lz.z - 4, Math.cos(G.env.windDir) * ws * 0.5, Math.sin(G.env.windDir) * ws * 0.5);
+      const mx = S.sea ? S.lz.x - S.dx * 4 : S.lz.x + 9, my = S.sea ? 1.2 : S.lz.y + 0.2, mz = S.sea ? S.lz.z - S.dz * 4 : S.lz.z - 4;   // (at sea: off the boat's stern)
+      for (; med.smoke[team] >= 1; med.smoke[team]--) fx.markerSmoke(mx, my, mz, Math.cos(G.env.windDir) * ws * 0.5, Math.sin(G.env.windDir) * ws * 0.5);
     }
     if (o.rotor > 0.05 && d < 450) audio.engine('medevac' + team, VT.HELI, [o.x, o.y + 2, o.z], o.up > 1 ? 1 : 0.3, 0, G.frame, v.rotorSpeed);
     // the hospital (still: cached) and the ambulances
     const dh = Math.hypot(S.pad.x - eye[0], S.pad.z - eye[2]);
+    if (S.sea) {   // the hospital ship (still: cached) and the boat bringing the wounded out, rising and falling on the swell
+      const Q = S.ship, ds = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
+      if (ds < 2600) {
+        const lod = ds < 350 ? 0 : ds < 900 ? 1 : 2, w = writerFor(Q.x, 10, Q.z, 75);
+        if (w === dyn) cachedDraw('hospship' + team, `${map.hash || 'med'}|${lod}|${renderer.E.night > 0.5 ? 1 : 0}`, dyn, (ww) => writeHospitalShip(ww, Q, lod, renderer.E.night > 0.5), true);
+      }
+      const db = Math.hypot(S.lz.x - eye[0], S.lz.z - eye[2]);
+      if (db < 2000) {
+        const a = med.boat[team] ||= { x: S.lz.x + Math.cos(S.yaw) * (THELI_DOOR[0] + 0.6), z: S.lz.z - Math.sin(S.yaw) * (THELI_DOOR[0] + 0.6), yaw: S.yaw + 0.5, ramp: 0 };   // (under the helicopter's door, where the stretchers come down)
+        a.y = Math.sin(t * 1.2 + team) * 0.12 - 0.05; a.pitch = Math.sin(t * 0.9 + team) * 0.02; a.roll = Math.sin(t * 1.1 + team * 2) * 0.035;
+        const w = writerFor(a.x, 1, a.z, 7);
+        if (w) writeLandingCraft(w, a, team, db < 300 ? 0 : db < 900 ? 1 : 2);
+      }
+      continue;
+    }
     if (dh < 1800) {
       const lod = dh < 250 ? 0 : dh < 700 ? 1 : 2, w = writerFor(S.pad.x, S.pad.y + 3, S.pad.z + 0, 60);
       if (w === dyn) cachedDraw('hospital' + team, `${map.hash || 'med'}|${lod}|${renderer.E.night > 0.5 ? 1 : 0}`, dyn, (ww) => writeHospital(ww, S, lod), true);

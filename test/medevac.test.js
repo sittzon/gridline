@@ -25,7 +25,35 @@ test('a field hospital behind each HQ and a landing zone past the guard', () => 
     }
   }
   assert.ok(found >= 8, `most land maps have both (${found})`);
-  assert.deepEqual(medevacSites(createMap(42)), [null, null], 'none on the archipelago (sea behind its HQs)');
+});
+
+test("the archipelago's: a hospital ship offshore behind each HQ, its helicopter hovering over a boat past the guard", () => {
+  for (const seed of [42, 133, 8, 5, 1]) {
+    const map = createMap(seed), sites = medevacSites(map);
+    assert.deepEqual(medevacSites(map), sites, `${seed}: the same every time`);
+    for (const S of sites) {
+      assert.ok(S && S.sea, `${seed}: both sides have one`);
+      const hq = map.hqs[S.team], E = map.half + map.skirt.width;
+      assert.equal(Math.sign(S.ship.x), Math.sign(hq.x), `${seed}: behind its own HQ`);
+      assert.ok(Math.abs(S.ship.x) - 12 > map.hardBound, `${seed}: out of anyone's reach`);
+      for (let u = -70; u <= 70; u += 10) assert.ok(drawnGround(map, S.ship.x, S.ship.z + u, S.mean) < -6, `${seed}: anchored in deep water`);
+      const past = Math.abs(S.lz.x) - map.half;
+      assert.ok(past >= MEDEVAC.pick[0] && past <= MEDEVAC.pick[1], `${seed}: the boat past the guard's reach (${past})`);
+      assert.ok(map.heightAt(S.lz.x, S.lz.z) < -2, `${seed}: the boat afloat`);
+      assert.ok(Math.abs(S.pad.z - S.ship.z) < 50 && S.pad.y > 9, 'its helideck on the ship');
+      const T = sortieTime(S);
+      assert.ok(T < MEDEVAC.every);
+      let hovered = false, prev = sortieAt(S, 0, {});
+      for (let t = 0.25; t <= T + 1; t += 0.25) {
+        const o = sortieAt(S, t, {});
+        if (o.stage === 'lz') { hovered = true; assert.ok(Math.abs(o.y - MEDEVAC.sea.hover) < 1e-9 && o.up === MEDEVAC.sea.hover); }
+        assert.ok(o.y >= 0, 'never in the sea');
+        assert.ok(Math.hypot(o.x - prev.x, o.z - prev.z) / 0.25 < 40, 'no jumps');
+        prev = o;
+      }
+      assert.ok(hovered, `${seed}: it hovers over the boat`);
+    }
+  }
 });
 
 test('its flights: off the pad, over the ground, down at the landing zone and back, within its slot', () => {

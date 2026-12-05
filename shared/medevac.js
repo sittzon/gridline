@@ -15,7 +15,13 @@ import { drawnGround } from './skirt.js';
 // its rotor running up or down on the pad (s); speed: its pace over the ground (m/s: its mean over a long leg; a short one is held back by accel); lift / settle: s straight up off the ground before it moves off, straight down after it is there; accel: its most speeding up and slowing down (m/s^2);
 // cruise: how high over the ground under its way it flies (m); load: on the ground at the landing zone (s)
 export const MEDEVAC = { pick: [62, 120], d0: 30, d1: 260, along: 220, step: 15, flat: 3, r: 9, clear: 30, every: 110, spin: 8, speed: 30, cruise: 40, load: 22,
-  lift: 4, settle: 5, accel: 4, base: 0.3, gain: 10 };
+  lift: 4, settle: 5, accel: 4, base: 0.3, gain: 10,
+  // the archipelago's (seaSites): its hospital ship anchored out past the skirt behind the HQ (d0-d1 past its edge,
+  // along its HQ's z within `along`, its hull lying along z in water deeper than `deep` all round it), the helicopter
+  // based on its helideck forward (`deck` m over the sea, `heli` m from amidships toward the bow); the landing zone a
+  // boat bringing the wounded out `pick` past the square, in water at least `wet` deep, the helicopter hovering `hover`
+  // m over it while they're winched up
+  sea: { d0: 40, d1: 320, deep: -7, deck: 10.4, heli: -46, hover: 12, wet: -2.5, keep: 90 } };
 
 // how often a side flies (the share of its slots) when it lost `lost` tickets over the last two minutes, of `start`
 export function medevacRate(lost, start) {
@@ -29,6 +35,7 @@ export function medevacRate(lost, start) {
 // clear(x, z, r): whether a footprint of r there keeps off the other showpieces
 export function medevacSites(map, clear = () => true) {
   if (!map.skirt || !map.hqs || map.hqs.length < 2) return [null, null];
+  if (map.biome === 'islands') return seaSites(map, clear);
   const M = MEDEVAC, E = map.half + map.skirt.width, hb = map.hardBound ?? E, half = map.half;
   let mean = 0, n0 = 0;
   for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
@@ -74,6 +81,45 @@ export function medevacSites(map, clear = () => true) {
   });
 }
 
+// the archipelago's: as medevacSites', each also { ship: { x, z, yaw (its bow toward -Z turned by it: 0 or pi) },
+// hover } - pad the helideck, lz the hover point over the boat (lz.y: the hover's height; the sea is at 0)
+function seaSites(map, clear) {
+  const M = MEDEVAC, Q = M.sea, E = map.half + map.skirt.width, hb = map.hardBound ?? E, half = map.half;
+  let mean = 0, n0 = 0;
+  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
+  mean /= n0;
+  const g = (x, z) => drawnGround(map, x, z, mean);
+  return [0, 1].map((team) => {
+    const hq = map.hqs[team], side = Math.sign(hq.x) || (team ? 1 : -1);
+    let lz = null;
+    for (let p = M.pick[0]; p <= M.pick[1] && !lz; p += 6) for (let dz = 0; dz <= 160 && !lz; dz += 8) for (const sz of dz ? [1, -1] : [1]) {
+      const x = side * (half + p), z = hq.z + sz * dz;
+      if (Math.abs(z) > half - 20) continue;
+      let wet = true;
+      for (const [u, v] of [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8]]) if (g(x + u, z + v) > Q.wet) wet = false;
+      if (!wet || !clear(x, z, 14)) continue;
+      lz = { x, y: Q.hover, z }; break;
+    }
+    if (!lz) return null;
+    let best = null;
+    for (let d = Q.d0; d <= Q.d1; d += M.step) for (let dz = -M.along; dz <= M.along; dz += M.step) {
+      const x = side * (E + d), z = hq.z + dz;
+      if (Math.abs(x) - 14 < hb + 30) continue;
+      let deep = true;
+      for (let u = -75; u <= 75 && deep; u += 15) for (const v of [-14, 0, 14]) if (g(x + v, z + u) > Q.deep) { deep = false; break; }
+      if (!deep || !clear(x, z, Q.keep)) continue;
+      const score = -d - Math.abs(z - lz.z) * 0.5;
+      if (!best || score > best.score) best = { score, x, z };
+    }
+    if (!best) return null;
+    const yaw = lz.z < best.z ? 0 : Math.PI, fz = yaw ? 1 : -1;   // (its helideck, forward, at the end nearer the boat)
+    const pad = { x: best.x, y: Q.deck, z: best.z - fz * Q.heli };
+    const dx = lz.x - pad.x, dz = lz.z - pad.z, L = Math.hypot(dx, dz);
+    return { team, side, pad, lz, L, dx: dx / L, dz: dz / L, clr: M.cruise, yaw: Math.atan2(-dx, -dz), mean, sea: true,
+      ship: { x: best.x, z: best.z, yaw }, hover: Q.hover };
+  });
+}
+
 const ease = (x) => x <= 0 ? 0 : x >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * x);
 // a leg's times (s): lifting `lift` straight up before it moves off, `run` going over (as quick as its pace allows, its
 // speeding up and slowing down held to `accel`), `settle` setting down straight down after it's there
@@ -101,13 +147,13 @@ export function sortieAt(S, tau, o = {}) {
   }
   const t1 = M.spin + T, t2 = t1 + M.load;
   if (tau >= t1 && tau < t2) {   // set down at the landing zone, loading
-    o.x = S.lz.x; o.y = S.lz.y; o.z = S.lz.z; o.yaw = S.yaw; o.up = 0; o.rotor = 1; o.stage = 'lz'; o.u = (tau - t1) / M.load;
+    o.x = S.lz.x; o.y = S.lz.y; o.z = S.lz.z; o.yaw = S.yaw; o.up = S.hover || 0; o.rotor = 1; o.stage = 'lz'; o.u = (tau - t1) / M.load;
     return o;
   }
   const back = tau >= t2, l = back ? tau - t2 : tau - M.spin, u = l / T;
   const at = (ll) => { const [s] = legAt(S, Math.max(0, Math.min(T, ll))); return s; };
   const [s0, h] = legAt(S, l), s = back ? S.L - s0 : s0, k = s / S.L;
-  o.x = S.pad.x + S.dx * s; o.z = S.pad.z + S.dz * s; o.y = S.pad.y + (S.lz.y - S.pad.y) * k + h; o.up = h;
+  o.x = S.pad.x + S.dx * s; o.z = S.pad.z + S.dz * s; o.y = S.pad.y + (S.lz.y - S.pad.y) * k + h; o.up = S.sea ? Math.min(h, o.y) : h;
   // turning about in the hover as it lifts off (it came in facing the way it was going), nose down as it picks up speed
   // and while it cruises, nose up as it flares to set down
   const head = back ? S.yaw + Math.PI : S.yaw;

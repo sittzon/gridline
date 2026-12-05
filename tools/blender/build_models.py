@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_', 'yt_', 'hb_', 'hz_', 'ws_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_', 'yt_', 'hb_', 'hz_', 'ws_', 'hs_', 'lc_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4765,6 +4765,176 @@ def build_warship():
     part('ws_barrel', cyl((0, 0, 0.2), (0, 0, -6.8), 0.19, 0.15, 12), cyl((0, 0, -6.6), (0, 0, -7.1), 0.21, 0.2, 12), box((0, 0, 0.1), (0.75, 0.75, 1.0), 0.05))
     AO['ws_hull'] = (4.0, 0.25)
 
+def build_hospital_ship():
+    """The archipelago's hospital ship (shared/medevac.js MEDEVAC.sea; writeHospitalShip in models.js): 140 m long,
+    20 m in the beam, its origin on its waterline amidships, its bow toward -Z. A hull of its own: a flat deck (sheer
+    rising from 7.6 m amidships to 10.6 at the stem, 8.9 at the stern), sides upright over the waterline amidships and
+    flaring out at the bow, a rounded bilge, a raked stem, a cruiser stern over a counter. hs_hull: the hull; hs_boot:
+    the antifouling under the waterline; hs_band: the green band along its side; hs_deck: the deck's covering; hs_house:
+    the stepped superstructure (three tiers, the bridge with its wings, the raked funnel, the mast), the helideck's posts
+    and beams; hs_rail: railings along the deck's edges; hs_dark: windows, the funnel's top, davits, hawse pipes,
+    bollards, the helideck's safety net and stair; hs_red: the red crosses (on each side twice, on the funnel's sides, on
+    the top tier's roof and the aft deck, each on a white field that is the hull or house itself); hs_boats: the
+    lifeboats and the helideck's touchdown ring; hs_heli: the helideck's surface (top 10.4 m, its middle at z -46);
+    hs_mark: its white H and edge line."""
+    ST = [(-72, 0.3, 5.0, 10.6), (-70, 1.6, 1.0, 10.4), (-66, 4.2, -3.5, 10.0), (-60, 7.0, -6.0, 9.4), (-52, 8.8, -7.0, 8.8),
+          (-40, 9.8, -7.2, 8.2), (-25, 10.0, -7.2, 7.8), (0, 10.0, -7.2, 7.6), (25, 10.0, -7.2, 7.7), (42, 9.8, -7.0, 8.0),
+          (54, 9.0, -5.5, 8.3), (62, 7.8, -2.0, 8.6), (66, 6.8, 0.6, 8.8), (67, 6.4, 1.4, 8.9)]
+    def flare(z): return max(0.0, (-30.0 - z) / 40.0) * 0.09          # (the bow's sides lean out over the waterline)
+    def section(z, a, k, sh, y0, y1, grow):
+        lo, hi = max(k, y0) - grow, min(sh, y1) + grow
+        a += grow
+        f = flare(z)
+        xs = lambda y: a + (f * y if y > 0 else 0.0)
+        r = min(2.4, (hi - lo) * 0.42, a * 0.55)
+        ym = hi - (hi - (lo + r)) * 0.5
+        R = [(0.0, hi), (xs(hi) * 0.5, hi), (xs(hi), hi), (xs(ym), ym)]
+        for th in (0, 30, 60, 90):
+            t = math.radians(th)
+            R.append((a - r + r * math.cos(t), lo + r - r * math.sin(t)))
+        R += [((a - r) * 0.5, lo), (0.0, lo)]
+        L = [(-x, y) for x, y in reversed(R[1:-1])]
+        return [(x, y, z) for x, y in R + L]
+    def hull(y0=-99.0, y1=99.0, grow=0.0, zs=None):
+        rs = [section(z, a, k, sh, y0, y1, grow) for z, a, k, sh in ST if max(k, y0) < min(sh, y1) and (zs is None or zs[0] <= z <= zs[1])]
+        return loft(rs, True, True, sharp=50, name='hull')
+    def deck_at(z):   # the deck's height and half-width at z (between stations)
+        for (z0, a0, k0, s0), (z1, a1, k1, s1) in zip(ST, ST[1:]):
+            if z0 <= z <= z1:
+                u = (z - z0) / (z1 - z0); a, sh = a0 + (a1 - a0) * u, s0 + (s1 - s0) * u
+                return sh, a + flare(z) * sh
+        return ST[-1][3], ST[-1][1]
+    part('hs_hull', hull())
+    part('hs_boot', hull(y1=-0.6, grow=0.04))
+    part('hs_band', hull(1.0, 2.5, 0.03, (-64, 64)))
+    # the deck's covering: a thin layer over the hull's deck, a little in from its edge
+    rs = []
+    for z, a, k, sh in ST[1:-1]:
+        h, w = deck_at(z); w -= 0.25
+        rs.append([(-w, h + 0.04, z), (w, h + 0.04, z), (w, h - 0.2, z), (-w, h - 0.2, z)])
+    part('hs_deck', loft(rs, True, True, sharp=30, name='deck'))
+    H, D, Rd, B, Rl = [], [], [], [], []
+    # the superstructure: three tiers stepping back, the bridge and its wings, the raked funnel, the mast
+    H.append(box((0, 9.0, 2.0), (17.0, 3.6, 56.0), 0.25))
+    H.append(box((0, 12.2, 4.0), (15.5, 2.8, 46.0), 0.2))
+    H.append(box((0, 15.0, -12.0), (13.0, 2.8, 12.0), 0.15))
+    H.append(box((0, 16.3, -16.0), (21.5, 0.3, 3.6), 0.05))                          # the bridge wings' roof
+    for x in (-1, 1): H.append(box((x * 8.6, 15.2, -16.0), (4.2, 1.6, 3.0), 0.08))   # the wings
+    H.append(box((0, 17.6, 14.0), (4.6, 8.4, 7.0), 1.0, seg=3, fn=lambda x, y, z: (x, y, z + y * 0.35)))
+    D.append(box((0, 21.9, 15.55), (4.0, 0.5, 6.4), 0.1))                             # its black top
+    H.append(cyl((0, 16.4, -10.0), (0, 28.0, -10.0), 0.35, 0.22, 10))
+    H.append(box((0, 24.0, -10.0), (6.0, 0.25, 0.3), 0.0))
+    # window bands: the promenade's along each tier, the bridge's all round
+    for x in (-1, 1):
+        D.append(box((x * 8.52, 9.4, 2.0), (0.06, 1.0, 52.0), 0.0))
+        D.append(box((x * 7.77, 12.3, 4.0), (0.06, 0.9, 42.0), 0.0))
+        D.append(box((x * 6.52, 15.3, -12.0), (0.06, 1.1, 10.0), 0.0))
+    D.append(box((0, 9.4, -26.02), (14.0, 1.0, 0.06), 0.0)); D.append(box((0, 12.3, -19.02), (13.0, 0.9, 0.06), 0.0))
+    D.append(box((0, 15.3, -18.02), (12.0, 1.1, 0.06), 0.0)); D.append(box((0, 9.4, 30.02), (14.0, 1.0, 0.06), 0.0))
+    # lifeboats in their davits along the lower tier
+    for x in (-1, 1):
+        for z in (-14.0, -4.0, 6.0, 16.0):
+            B.append(uvsphere((x * 9.6, 11.6, z), (1.15, 0.7, 3.6), 14, 8, fn=lambda X, Y, Zz: (X, max(Y, -0.6) if Y < 0 else Y * 0.4, Zz)))
+            B.append(uvsphere((x * 9.6, 11.9, z), (1.0, 0.6, 3.2), 14, 8, fn=lambda X, Y, Zz: (X, max(Y, 0.0), Zz)))   # (its canopy)
+            for dz in (-2.6, 2.6): D.append(box((x * 9.0, 11.6, z + dz), (1.6, 0.25, 0.25), 0.0)); D.append(box((x * 8.3, 11.0, z + dz), (0.25, 1.6, 0.25), 0.0))
+    # the helideck forward: its surface on beams and posts over the fore deck, the safety net round it, a stair up aft
+    HZ, HY = -46.0, 10.4
+    part('hs_heli', box((0, HY - 0.2, HZ), (20.0, 0.4, 20.0), 0.05))
+    for x in (-7.5, 0.0, 7.5): H.append(box((x, HY - 0.7, HZ), (0.5, 0.6, 20.0), 0.0))
+    for z in (-8.0, 0.0, 8.0):
+        H.append(box((0, HY - 0.7, HZ + z), (20.0, 0.5, 0.4), 0.0))
+        for x in (-7.5, 7.5):
+            dh, _ = deck_at(HZ + z)
+            H.append(box((x, (dh + HY - 0.9) / 2, HZ + z), (0.45, HY - 0.9 - dh + 0.4, 0.45), 0.0))
+    for x, z, rx, rz, wx, wz in ((0, -10.8, 0.18, 0, 20.0, 1.6), (0, 10.8, -0.18, 0, 20.0, 1.6), (-10.8, 0, 0, -0.18, 1.6, 20.0), (10.8, 0, 0, 0.18, 1.6, 20.0)):
+        D.append(box((x, HY - 0.15, HZ + z), (wx, 0.05, wz), 0.0, rot=Matrix.Rotation(rx, 3, 'X') @ Matrix.Rotation(rz, 3, 'Z')))
+    dh, _ = deck_at(HZ + 11)
+    D.append(box((-6.0, (dh + HY) / 2, HZ + 12.6), (1.2, 0.15, math.hypot(HY - dh, 3.2)), 0.0, rot=Matrix.Rotation(-math.atan2(HY - dh, 3.2), 3, 'X')))
+    for i in range(1, 6):
+        u = i / 6
+        D.append(box((-6.0, dh + (HY - dh) * u, HZ + 14.2 - 3.2 * u), (1.2, 0.06, 0.35), 0.0))
+    M = [box((-2.6, HY + 0.02, HZ), (1.4, 0.03, 7.6), 0.0), box((2.6, HY + 0.02, HZ), (1.4, 0.03, 7.6), 0.0), box((0, HY + 0.02, HZ), (3.8, 0.03, 1.4), 0.0)]
+    for x, z, wx, wz in ((0, -9.7, 19.2, 0.3), (0, 9.7, 19.2, 0.3), (-9.7, 0, 0.3, 19.2), (9.7, 0, 0.3, 19.2)): M.append(box((x, HY + 0.02, HZ + z), (wx, 0.03, wz), 0.0))
+    part('hs_mark', *M)
+    for kk in range(24):   # the touchdown ring
+        t = kk / 24 * math.tau
+        B.append(box((math.cos(t) * 6.2, HY + 0.02, HZ + math.sin(t) * 6.2), (0.5, 0.03, 1.7), 0.0, rot=Matrix.Rotation(-t, 3, 'Y')))
+    # red crosses: on each side twice (the sides stand upright there), the funnel's sides, the top tier's roof, the aft deck
+    def cross(c, w, t, axis):
+        if axis == 'x': return [box(c, (t, w * 0.3, w), 0.0), box(c, (t, w, w * 0.3), 0.0)]
+        return [box(c, (w, t, w * 0.3), 0.0), box(c, (w * 0.3, t, w), 0.0)]
+    for x in (-1, 1):
+        for z in (-14.0, 34.0): Rd += cross((x * 10.03, 5.0, z), 4.8, 0.06, 'x')
+        for z in range(-58, 62, 4):   # portholes along the side, clear of the crosses
+            if abs(z + 14) > 5 and abs(z - 34) > 5: D.append(cyl((x * 9.98, 6.4, z), (x * 10.05, 6.4, z), 0.3, 0.3, 8))
+        Rd += cross((x * 2.33, 17.4, 14.0 + 17.4 * 0.35 - 17.6 * 0.35), 2.4, 0.06, 'x')
+    Rd += cross((0, 13.62, 4.0), 10.0, 0.04, 'y')
+    dh, _ = deck_at(52.0)
+    Rd += cross((0, dh + 0.06, 52.0), 9.0, 0.04, 'y')
+    # bollards and hawse pipes, the anchors
+    for x in (-1, 1):
+        for z in (-62.0, -56.0, 44.0, 58.0):
+            dh, w = deck_at(z)
+            D.append(cyl((x * (w - 1.5), dh, z), (x * (w - 1.5), dh + 0.7, z), 0.25, 0.25, 8)); D.append(cyl((x * (w - 1.5), dh, z + 0.8), (x * (w - 1.5), dh + 0.7, z + 0.8), 0.25, 0.25, 8))
+        D.append(cyl((x * 3.6, 6.2, -66.2), (x * 3.0, 6.2, -65.0), 0.55, 0.55, 10))
+        D.append(box((x * 3.75, 5.0, -66.6), (0.5, 1.8, 0.9), 0.08))
+    # railings along the deck's edges: posts every 2.5 m, two rails, from the stem round to the stern
+    pts = []
+    z = -70.5
+    while z <= 66.5:
+        dh, w = deck_at(z); pts.append((w - 0.2, dh, z)); z += 2.5
+    for x in (-1, 1):
+        for (px, py, pz) in pts:
+            if -27.5 < pz < 31.0: continue   # (along the superstructure the deck's edge is the lower tier's walkway: rail it too)
+            Rl.append(box((x * px, py + 0.55, pz), (0.07, 1.1, 0.07), 0.0))
+        for hgt in (0.55, 1.1): Rl.append(tube([(x * px, py + hgt, pz) for px, py, pz in pts], 0.035, N=4, cap=True, sharp=60))
+    part('hs_house', *H); part('hs_dark', *D); part('hs_red', *Rd); part('hs_boats', *B); part('hs_rail', *Rl)
+    AO['hs_hull'] = (4.0, 0.25)
+
+def build_landing_craft():
+    """The landing craft (shared/landing.js; the medevac's boat at sea, shared/medevac.js): an 11 m personnel landing
+    craft, its origin on its waterline amidships, its bow toward -Z. lc_hull: the hull (hard chines, a flat bottom
+    rising to the bow, the open well cut out of it from z -4.9 to 3.3 over its floor at 0.16), the engine house aft, the
+    coxswain's armoured station and the two gun tubs; lc_well: the well's duckboards; lc_dark: the rubbing strakes, the
+    machine guns, the exhausts, the ramp's winch and cables, cleats; lc_ramp: the bow ramp in its hinge's frame (the
+    hinge at (0, -0.35, -4.85) in the boat: standing up closed, its face toward -Z, ribbed on the outside)."""
+    ST = [(-4.85, 1.45, -0.35, 1.34), (-4.3, 1.55, -0.62, 1.3), (-2.8, 1.62, -0.8, 1.26), (2.0, 1.62, -0.86, 1.26), (4.6, 1.6, -0.76, 1.3), (5.45, 1.55, -0.5, 1.32)]
+    def sec(z, b, k, g):
+        R = [(0.0, g), (b * 0.5, g), (b, g), (b * 1.0, 0.3), (b * 0.95, k + 0.3), (b * 0.5, k + 0.1), (0.0, k)]
+        L = [(-x, y) for x, y in reversed(R[1:-1])]
+        return [(x, y, z) for x, y in R + L]
+    hull = loft([sec(*r) for r in ST], True, True, sharp=30, name='lc_hull')
+    cutter = box((0, 1.3, -1.0), (2.94, 2.3, 8.6), 0.0)
+    modifier(hull, 'BOOLEAN', operation='DIFFERENCE', object=cutter, solver='EXACT')
+    apply(hull); COL.objects.unlink(cutter); smooth(hull, 30)
+    Hh = [hull]
+    Hh.append(box((0, 1.78, 4.3), (1.6, 0.95, 1.3), 0.06, fn=lambda x, y, z: (x * (1 - (y + 0.5) * 0.12), y, z + (0.5 - z) * (y + 0.5) * 0.25)))   # the coxswain's station, its plates sloped
+    for x in (-1, 1):
+        tub = cyl((x * 1.05, 1.3, 3.75), (x * 1.05, 1.85, 3.75), 0.48, 0.5, 14)                     # the gun tubs, open on top
+        inner = cyl((x * 1.05, 1.45, 3.75), (x * 1.05, 2.0, 3.75), 0.42, 0.44, 14)
+        modifier(tub, 'BOOLEAN', operation='DIFFERENCE', object=inner, solver='EXACT'); apply(tub); COL.objects.unlink(inner)
+        Hh.append(smooth(tub, 40))
+    W = []
+    for i in range(9): W.append(box((-1.28 + i * 0.32, 0.2, -0.8), (0.24, 0.05, 8.2), 0.0))      # duckboards
+    for z in (-4.0, -0.8, 2.4): W.append(box((0, 0.16, z), (2.9, 0.04, 0.12), 0.0))
+    D = []
+    for x in (-1, 1):
+        D.append(tube([(x * 1.66, 1.16, z) for z in (-4.85, -4.3, -2.8, 2.0, 4.6, 5.45)], 0.07, N=6, sharp=None))
+        D.append(tube([(x * 1.64, 0.35, z) for z in (-4.3, -2.8, 2.0, 4.6)], 0.05, N=6, sharp=None))
+        D.append(cyl((x * 1.05, 2.0, 3.6), (x * 1.05, 2.05, 2.5), 0.05, 0.04, 8)); D.append(box((x * 1.05, 2.0, 3.75), (0.18, 0.22, 0.6), 0.02))   # the guns
+        D.append(cyl((x * 0.9, 1.3, 5.2), (x * 0.9, 1.9, 5.25), 0.07, 0.07, 8))                    # the exhausts
+        D.append(cyl((x * 1.4, 1.34, -4.6), (x * 1.4, 1.5, -4.6), 0.06, 0.06, 8))                  # cleats
+    D.append(box((0, 1.6, 3.35), (0.9, 0.35, 0.4), 0.04))                                        # the winch
+    D.append(cyl((-0.6, 1.6, 3.35), (0.6, 1.6, 3.35), 0.12, 0.12, 10))
+    part('lc_hull', *Hh); part('lc_well', *W); part('lc_dark', *D)
+    Rp = [box((0, 1.05, 0), (3.1, 2.1, 0.14), 0.03)]
+    for x in (-1.0, 0.0, 1.0): Rp.append(box((x, 1.0, -0.13), (0.12, 1.9, 0.12), 0.02))
+    Rp.append(box((0, 1.3, -0.13), (2.9, 0.12, 0.12), 0.02))
+    Rp.append(cyl((-1.5, 0.05, 0.0), (1.5, 0.05, 0.0), 0.09, 0.09, 10))
+    part('lc_ramp', *Rp)
+    AO['lc_hull'] = (1.0, 0.4)
+
+
 def build_balloon():
     """A hot-air balloon (shared/balloons.js BALLOONS), its origin on the basket's floor. hb_gore_a / hb_gore_b: the
     envelope's sixteen gores, alternate ones (each drawn in one of the balloon's two colours), its mouth 4.5 m up, its
@@ -5435,7 +5605,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator, build_yacht, build_balloon, build_howitzer, build_warship]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator, build_yacht, build_balloon, build_howitzer, build_warship, build_hospital_ship, build_landing_craft]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5498,6 +5668,10 @@ elif ONLY == 'howitzer': # the artillery duel's howitzer
     build_howitzer()
 elif ONLY == 'warship':  # the archipelago's destroyers
     build_warship()
+elif ONLY == 'hospital': # the archipelago's hospital ship
+    build_hospital_ship()
+elif ONLY == 'lcraft':   # the landing craft
+    build_landing_craft()
 elif ONLY == 'balloon':  # the hot-air balloon
     build_balloon()
 elif ONLY == 'yacht':    # the regatta's racing yacht
@@ -5650,6 +5824,10 @@ if PREVIEW:
     SETS['skijump'] = [('sj_inrun', (0.85, 0.86, 0.88, 1), Matrix.Translation((0, 70, 0))), ('sj_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((0, 70, 0))), ('sj_judges', (0.7, 0.68, 0.64, 1), Matrix.Translation((30, 0, 120))), ('sj_judges_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((30, 0, 120)))]
     SETS['howitzer'] = [('hz_carriage', (0.33, 0.36, 0.28, 1), None), ('hz_barrel', (0.33, 0.36, 0.28, 1), Matrix.Translation((0, 1.55, 0)) @ Matrix.Rotation(0.55, 4, 'X')), ('hz_dark', (0.1, 0.1, 0.1, 1), None)]
     SETS['warship'] = [('ws_hull', (0.42, 0.45, 0.48, 1), None), ('ws_boot', (0.35, 0.12, 0.1, 1), None), ('ws_super', (0.5, 0.53, 0.56, 1), None), ('ws_dark', (0.08, 0.09, 0.1, 1), None), ('ws_turret', (0.5, 0.53, 0.56, 1), Matrix.Translation((0, 7.6, -36))), ('ws_barrel', (0.45, 0.48, 0.5, 1), Matrix.Translation((0, 9.1, -37.6)) @ Matrix.Rotation(0.2, 4, 'X')), ('ws_turret', (0.5, 0.53, 0.56, 1), Matrix.Translation((0, 5.6, 47)) @ Matrix.Rotation(math.pi, 4, 'Y'))]
+    SETS['hospital'] = [(n, c, None) for n, c in (('hs_hull', (0.88, 0.88, 0.85, 1)), ('hs_boot', (0.45, 0.12, 0.08, 1)), ('hs_band', (0.08, 0.36, 0.2, 1)), ('hs_deck', (0.36, 0.4, 0.38, 1)),
+                                                  ('hs_house', (0.9, 0.9, 0.87, 1)), ('hs_rail', (0.9, 0.9, 0.87, 1)), ('hs_dark', (0.08, 0.08, 0.09, 1)), ('hs_red', (0.72, 0.06, 0.05, 1)),
+                                                  ('hs_boats', (0.95, 0.5, 0.08, 1)), ('hs_heli', (0.3, 0.32, 0.31, 1)), ('hs_mark', (0.95, 0.95, 0.93, 1)))]
+    SETS['lcraft'] = [('lc_hull', (0.25, 0.3, 0.22, 1), None), ('lc_well', (0.4, 0.3, 0.2, 1), None), ('lc_dark', (0.08, 0.08, 0.08, 1), None), ('lc_ramp', (0.25, 0.3, 0.22, 1), Matrix.Translation((0, -0.35, -4.85)) @ Matrix.Rotation(-(math.pi / 2 + 0.22) * 0.6, 4, 'X'))]
     SETS['balloon'] = [('hb_gore_a', (0.85, 0.12, 0.1, 1), None), ('hb_gore_b', (0.98, 0.85, 0.2, 1), None), ('hb_basket', (0.45, 0.32, 0.18, 1), None), ('hb_dark', (0.12, 0.12, 0.12, 1), None)]
     SETS['yacht'] = [('yt_hull', (0.92, 0.92, 0.9, 1), None), ('yt_gear', (0.4, 0.4, 0.42, 1), None), ('yt_sail', (0.95, 0.95, 0.93, 1), Matrix.Translation((0, 0, -1))), ('yt_spin', (0.85, 0.15, 0.1, 1), None)]
     SETS['excavator'] = [('bx_base', (0.82, 0.55, 0.12, 1), None), ('bx_tracks', (0.12, 0.12, 0.12, 1), None), ('bx_body', (0.82, 0.55, 0.12, 1), None), ('bx_body_dark', (0.1, 0.1, 0.1, 1), None), ('bx_wheel', (0.45, 0.3, 0.2, 1), Matrix.Translation((0, 14, -62)))]
@@ -5733,7 +5911,7 @@ if PREVIEW:
         if ONLY == 'plane': views = views[:2] + (('under', (0.35, -0.45, 1.0), 0.55),)
         for view, d, k in views:
             for o in COL.objects: o.hide_render = o not in whole
-            d = Vector(d).normalized(); cc = Vector((0, -1, 7)) if view == 'under' else c if view != 'close' or ONLY == 'boat' else Vector((0, 2.2, 0)) if ONLY == 'cable' else Vector((0, 15, 0))
+            d = Vector(d).normalized(); cc = Vector((0, -1, 7)) if view == 'under' else c if view != 'close' or ONLY in ('boat', 'lcraft') else Vector((0, 2.2, 0)) if ONLY == 'cable' else Vector((0, 15, 0))
             cam.location = cc + d * r * 2.3 * k
             f = (cc - cam.location).normalized(); rt = f.cross(Vector((0, 1, 0))).normalized(); up = rt.cross(f)
             m = Matrix((rt, up, -f)).transposed().to_4x4(); m.translation = cam.location
