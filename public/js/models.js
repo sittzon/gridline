@@ -1698,6 +1698,29 @@ export function writeFighter(w, o, lod, col) {
   if (!FAR) w.box(cM, 0, 0, 0, 1, 1, 1, [0.32, 0.27, 0.12], MAT.GLASS, lm('carrier_jet_glass'));
   for (const sx of [-0.55, 0.55]) w.box(cM, sx, 1.95, 9.2, 0.7, 0.7, 2.6, BURN, MAT.EMISSIVE, SPH);
 }
+// A heavy bomber (shared/bombers.js; build_bomber in build_models.py): o: { x, y, z, yaw, pitch, roll }, team: its
+// side's paint (AIRWAR's colours) and band, spin: its propellers' angle, lamps: navigation lights (night)
+export const BB_PROPS = [[-9.4, 0.19, -4.85], [-4.6, -0.18, -4.85], [4.6, -0.18, -4.85], [9.4, 0.19, -4.85]];
+const BB_MARK = [[0.78, 0.84, 0.95], [0.95, 0.6, 0.18]], BB_GLASS = [0.1, 0.13, 0.16];
+export function writeBomber(w, o, team, lod, col, spin, lamps) {
+  if (MESH.bb_body === undefined) return;
+  LODK = lod; FAR = lod >= 2;
+  mat4.compose(cM, o.x, o.y, o.z, o.yaw, o.pitch || 0, o.roll || 0, 1, 1, 1);
+  w.box(cM, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm('bb_body'), 0, 0, 0.2);
+  w.box(cM, 0, 0, 0, 1, 1, 1, BB_MARK[team] || BB_MARK[0], MAT.PAINT, lm('bb_mark'), 0, 0, 0.1);
+  w.box(cM, 0, 0, 0, 1, 1, 1, BB_GLASS, MAT.GLASS, lm('bb_glass'));
+  w.box(cM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('bb_dark'));
+  if (!FAR) for (let i = 0; i < 4; i++) {
+    const [x, y, z] = BB_PROPS[i];
+    mat4.multiply(dM, cM, mat4.compose(vRoot, x, y, z, 0, 0, spin + i, 1, 1, 1));
+    w.box(dM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, MESH.bb_prop);
+  }
+  if (lamps) {
+    w.box(cM, -15.9, 0.75, -1.8, 0.45, 0.45, 0.45, [3.4, 0.2, 0.15], MAT.EMISSIVE, SPH);
+    w.box(cM, 15.9, 0.75, -1.8, 0.45, 0.45, 0.45, [0.2, 3.0, 0.4], MAT.EMISSIVE, SPH);
+    w.box(cM, 0, 6.1, 10.9, 0.4, 0.4, 0.4, [3, 3, 2.8], MAT.EMISSIVE, SPH);
+  }
+}
 // The hydro dam on the alpine maps (shared/dam.js; build_dam in build_models.py): its wall as 20 m sections along the
 // crest (each reaching 130 m down: the valley hides what's below ground), the spillway's over the deepest part with its
 // gate and the water down its chute, the powerhouse at the foot, the reservoir behind as a sheet of standing water.

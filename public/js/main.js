@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -72,6 +72,7 @@ import { supplySites, truckAt, columnStart, columnTime, SUPPLY } from '/shared/s
 import { mlrsSites, mlrsSalvo, rocketAt, MLRS } from '/shared/mlrs.js';
 import { landingSites, craftAt, troopAt, waveStart, waveTime, LANDING } from '/shared/landing.js';
 import { paradropField, raid as paraRaid, planeAt as raidPlaneAt, jumperAt, PARADROP } from '/shared/paradrop.js';
+import { bomberField, bomberRaid, bomberAt, bombAt, BOMBERS } from '/shared/bombers.js';
 import { medevacSites, sortieAt, sortieStart, sortieTime, medevacRate, MEDEVAC } from '/shared/medevac.js';
 import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
 import { lead as ticketLead, pressRate, burnRate, goes } from '/shared/momentum.js';
@@ -2228,7 +2229,10 @@ function initWorld(level, file = null) {
     return true;
   });
   surf.fire = 0;
-  drop.F = paradropField(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); drop.flak = 0;   // the paradrop raids behind the enemy's lines (shared/paradrop.js)   // the air war (shared/airwar.js): over the airship
+  drop.F = paradropField(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); drop.flak = 0;
+  // the bomber raids on the enemy's rear (shared/bombers.js), high over the airship; never a bomb on a hospital
+  bmb.F = bomberField(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240, (x, z) => med.S.some((S) => S && (S.sea ? Math.abs(x - S.ship.x) < 60 && Math.abs(z - S.ship.z) < 110
+    : Math.hypot(x - S.pad.x, z - S.pad.z) < 110 || Math.hypot(x - S.lz.x, z - S.lz.z) < 50))); bmb.prev = null; bmb.flak = 0;   // the paradrop raids behind the enemy's lines (shared/paradrop.js)   // the air war (shared/airwar.js): over the airship
   if (map.skirt) for (const A of arty.A) if (A) map.skirt.trees = map.skirt.trees.filter((t) => !(Math.abs(t.x - A.x) < 12 && Math.abs(t.z - A.z) < ARTY.guns * ARTY.gap / 2 + 12));
   try {
     if (renderer) renderer.setMap(map);
@@ -3348,6 +3352,71 @@ function drawParadrop(eye, dt) {
     }
   }
 }
+// The bomber raids (shared/bombers.js): a side's heavy bombers in two vics high over the battlefield, the enemy's flak
+// bursting round them as they come over, their bombs falling away from the bays and arcing down ahead of them onto the
+// enemy's rear past the edge, a carpet of bursts walking across the ground (or columns of water at sea) - from the
+// server's clock, so every client sees the same raid; whether a raid goes follows the score (goesOn, kind 10)
+const bmb = { F: null, o: {}, b: {}, prev: null, flak: 0 };
+const BOMB_COL = [0.16, 0.17, 0.14];
+function drawBombers(eye, dt) {
+  const F = bmb.F;
+  if (!F || window.BF?.bombers === false) return;
+  const t = window.BF?.bombersT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, B = BOMBERS, prev = bmb.prev;
+  bmb.prev = t;
+  const jump = prev === null || t < prev || t - prev > 2, night = renderer.E.night > 0.5;   // (a jump of the clock plays no bursts)
+  for (let team = 0; team < 2; team++) {
+    const n = Math.floor((t - team * B.every / 2) / B.every);
+    for (const m of [n - 1, n]) {
+      const R = bomberRaid(F, team, m);
+      if (!R) continue;
+      const s = t - R.t0;
+      if (s < 0 || s > R.end + 15 || (!window.BF?.bombersGo && !goesOn(10, team, m))) continue;
+      // the formation
+      let cx = 0, cy = 0, cz = 0, cn = 0;
+      for (let k = 0; k < B.vic.length; k++) {
+        const o = bomberAt(R, k, s, bmb.o);
+        if (o.gone) continue;
+        cx += o.x; cy += o.y; cz += o.z; cn++;
+        const d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
+        if (d > 3000) continue;
+        o.pitch = 0; o.roll = Math.sin(s * 0.3 + k * 2.1) * 0.03;
+        const w = writerFor(o.x, o.y, o.z, 18);
+        if (w) writeBomber(w, o, team, d < 150 ? 0 : d < 600 ? 1 : 2, AIRWAR.colors[team], s * 26 + k, night);
+      }
+      if (cn) {
+        cx /= cn; cy /= cn; cz /= cn;
+        const d = Math.hypot(cx - eye[0], cy - eye[1], cz - eye[2]), vx = R.dir * B.speed;
+        if (d < 3200) { const toward = d > 1 ? -((cx - eye[0]) * vx) / d : 0; audio.plane?.('bombers' + team, [cx, cy, cz], 343 / (343 - clamp(toward, -200, 200)), d, G.frame, 1.6); }
+        // the enemy's flak while they're over the enemy's half, out past their bombs' last
+        if (cx * R.dir > -60 && Math.abs(cx) < F.hb + 320 && !G.benchFreeze) {
+          bmb.flak += dt * 6;
+          for (; bmb.flak >= 1; bmb.flak--) {
+            const ahead = Math.random() * 2.5, x = cx + vx * ahead + (Math.random() - 0.5) * 150, y = cy + (Math.random() - 0.4) * 70, z = cz + (Math.random() - 0.5) * 130;
+            const fd = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
+            if (fd < 2600) fx.flakBurst(x, y, z);
+            if (fd < 1800 && Math.random() < 0.5) { const pos = [x, y, z]; setTimeout(() => audio.distantBoom?.(pos, fd, 'flak'), fd / 343 * 1000); }
+          }
+        }
+      }
+      // the bombs falling, each along its way
+      const yaw = R.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+      for (let k = 0; k < B.vic.length; k++) for (let j = 0; j < B.bombs; j++) {
+        const b = bombAt(R, k, j, s, bmb.b);
+        if (!b || Math.hypot(b.x - eye[0], b.y - eye[1], b.z - eye[2]) > 1800) continue;
+        mat4.compose(chM, b.x, b.y, b.z, yaw, Math.atan2(b.vy, B.speed), 0, 1, 1, 1);
+        dyn.box(chM, 0, 0, 0, 0.38, 0.38, 1.8, BOMB_COL, MAT.METAL, SHAPE.CAP);
+      }
+      // where they land as the clock passes them: a burst (at sea a column of water), its boom as late as sound takes
+      if (!jump && !G.benchFreeze) for (const h of R.hits) {
+        const at = R.t0 + h[3];
+        if (at <= prev || at > t) continue;
+        const [x, y, z, , sea, , j] = h, d = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
+        if (d < 3000) { if (sea) fx.shellSplash(x, 0, z); else fx.shellBurst(x, y, z); }
+        if (d < 2600 && j % 2 === 0) { const pos = [x, y, z]; setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000); }
+      }
+    }
+  }
+}
 // The archipelago's amphibious landings (shared/landing.js): each side's landing craft running in abreast to the
 // outlying island's beach, grounding, their ramps down and the troops ashore, backing off and heading out again; the
 // enemy's shells throwing up columns of water round them on the way in (on the beach, bursts in the sand) - the
@@ -3892,7 +3961,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -5602,6 +5671,7 @@ function frameBody(now) {
   drawConvoy(eye, dt);
   drawMedevac(eye, dt);
   drawParadrop(eye, dt);
+  drawBombers(eye, dt);
   drawLanding(eye, dt);
   drawMlrs(eye, dt);
   drawSupply(eye, dt);
@@ -8460,6 +8530,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   landingAt() { const e = G.camEye || [0, 0, 0], t = window.BF?.landingT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return surf.S.map((S) => { if (!S) return null; const n = Math.floor((t - S.team * LANDING.every / 2) / LANDING.every), tau = t - waveStart(S.team, n), o = craftAt(S, 1, tau, {}); return { team: S.team, island: [Math.round(S.cx), Math.round(S.cz)], beach: [Math.round(S.boats[1].bx), Math.round(S.boats[1].z)], dist: Math.round(Math.hypot(S.boats[1].bx - e[0], S.boats[1].z - e[2])), n, tau: Math.round(tau), wave: Math.round(waveTime(S)), craft: o && { x: Math.round(o.x), stage: o.stage } }; }); },
   // paradrop: false stops the paradrop raids; paradropT = s plays them as at that moment; paradropGo = true flies every
   // slot (else as the score has it); paradropAt() is the raids under way
+  // bombers: false stops the bomber raids; bombersT = s plays them as at that moment; bombersGo = true sends every slot;
+  // bombersAt() is each side's raid under way: its line, height, where its bombs land and when
+  bombersAt() { const F = bmb.F; if (!F) return 'no raids on this map'; const t = window.BF?.bombersT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return [0, 1].map((team) => { const n = Math.floor((t - team * BOMBERS.every / 2) / BOMBERS.every), R = bomberRaid(F, team, n); return R && { team, n, s: Math.round(t - R.t0), z: Math.round(R.z), y: Math.round(R.y), hits: [Math.round(R.hits[0][0]), Math.round(R.hits[R.hits.length - 1][0])], firstHit: +R.hits[0][3].toFixed(1), next: Math.round(R.t0 + BOMBERS.every - t) }; }); },
   paradropAt() { const F = drop.F; if (!F) return 'no raids on this map'; const t = window.BF?.paradropT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return [0, 1].map((team) => { const n = Math.floor((t - team * PARADROP.every / 2) / PARADROP.every), R = paraRaid(F, team, n); return R && { team, n, s: Math.round(t - R.t0), z: Math.round(R.z), y: Math.round(R.y), land: [Math.round(R.land[0][0]), Math.round(R.land[R.land.length - 1][0])], end: Math.round(R.end), next: Math.round(R.t0 + PARADROP.every - t) }; }); },
   // convoy: false hides the destroyed convoy (its wrecks, fires and cook-offs); BF.convoyAt() is where it lies
   convoyAt() { const Q = convoy.Q, e = G.camEye || [0, 0, 0]; return Q && { team: Q.team, x: Math.round(Q.x), z: Math.round(Q.z), cars: Q.cars.length, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])), first: { x: Math.round(Q.cars[0].x), y: Math.round(Q.cars[0].y), z: Math.round(Q.cars[0].z) } }; },
