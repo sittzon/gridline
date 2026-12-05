@@ -74,6 +74,7 @@ import { landingSites, craftAt, troopAt, waveStart, waveTime, LANDING } from '/s
 import { paradropField, raid as paraRaid, planeAt as raidPlaneAt, jumperAt, PARADROP } from '/shared/paradrop.js';
 import { bomberField, bomberRaid, bomberAt, bombAt, BOMBERS } from '/shared/bombers.js';
 import { kiteSites, kiteStart, kiteAt, fighterAt as kiteFighterAt, observerAt, KITE } from '/shared/kiteballoon.js';
+import { avalancheSites, avalancheStart, siteOf, along as avalancheAlong, avalancheAt, shellAt as avalancheShell, AVALANCHE } from '/shared/avalanche.js';
 import { medevacSites, sortieAt, sortieStart, sortieTime, medevacRate, MEDEVAC } from '/shared/medevac.js';
 import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
 import { lead as ticketLead, pressRate, burnRate, goes } from '/shared/momentum.js';
@@ -2188,6 +2189,7 @@ function initWorld(level, file = null) {
     return true;
   };
   arty.A = artillerySites(map, clearOf);
+  aval.S = avalancheSites(map, clearOf); aval.prev = null;   // the alpine winter maps' avalanches (shared/avalanche.js), on slopes clear of the rest
   arty.prev = null;
   navy.C = warshipCourses(map); navy.prev = null; pulse.d.clear(); flypast.t0 = null; air.down.clear(); air.prev = null;   // the archipelago's naval duel (shared/warships.js): each side's destroyers offshore behind its HQ
   convoy.Q = convoySite(map, clearOf); convoy.V = null; convoy.warm = -1;   // the destroyed convoy on a road past the combat area (shared/convoy.js)
@@ -3519,6 +3521,46 @@ function drawKites(eye, dt) {
     }
   }
 }
+// The alpine winter maps' avalanches (shared/avalanche.js): shells bursting high on a snow slope past the skirt, then the
+// powder avalanche racing down its fall line - a boiling white cloud off its front, snow dust settling along its track,
+// the rumble rolling across the valley - from the server's clock, so every client sees the same
+const aval = { S: [], prev: null, n: -1, ls: 0, dust: 0, o: {}, at: [0, 0, 0, 0, 0], q: [0, 0, 0, 0, 0], sh: [0, 0, 0] };
+function drawAvalanche(eye, dt) {
+  if (!aval.S.length || window.BF?.avalanche === false) return;
+  const t = window.BF?.avalancheT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, A = AVALANCHE, prev = aval.prev;
+  aval.prev = t;
+  const jump = prev === null || t < prev || t - prev > 2, n = Math.floor(t / A.every), t0 = avalancheStart(n), S = siteOf(aval.S, n, map.seed ?? 0);
+  if (!S || G.benchFreeze) return;
+  if (!jump) for (let k = 0; k < A.shells.length; k++) {   // the shells that bring it down, each boom as late as sound takes
+    const at = t0 + A.shells[k];
+    if (prev >= at || t < at) continue;
+    const p = avalancheShell(map, S, n, k, aval.sh), d = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
+    if (d < 3500) fx.shellBurst(p[0], p[1], p[2]);
+    if (d < 3000) { const pos = [p[0], p[1], p[2]]; setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000); }
+  }
+  const o = avalancheAt(S, t - t0, aval.o);
+  if (o.stage === 'flow') {
+    const p = avalancheAlong(S, o.s, aval.at), k = o.v / A.vmax, d = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
+    if (aval.n !== n || t < prev) { aval.n = n; aval.ls = 0; }   // (a new run, or the clock set back)
+    if (d < 3500 && !jump) {
+      // the powder off its front: laid along the way it went since the last frame, a pair every `step` m, so a slow
+      // frame lays the same cloud (spawned only where the front was each frame, it had thinned to nothing at a low rate)
+      for (let i = 0; aval.ls + 1.6 <= o.s && i < 40; i++) {
+        aval.ls += 1.6;
+        const q = avalancheAlong(S, aval.ls, aval.q);
+        fx.powder(q[0], q[1], q[2], q[3] * o.v, q[4] * o.v, k);
+        if ((Math.round(aval.ls / 1.6) & 1) && k > 0.3) fx.powder(q[0], q[1], q[2], q[3] * o.v, q[4] * o.v, k, true);   // (every other step a billow that towers over the ridges)
+      }
+      aval.dust += dt * 5;
+      for (; aval.dust >= 1; aval.dust--) { const q = avalancheAlong(S, Math.random() * o.s, aval.q); fx.snowDust(q[0], q[1], q[2]); }
+    }
+    audio.avalanche?.([p[0], p[1], p[2]], d, G.frame, 0.45 + 0.55 * k);
+  } else if (o.stage === 'settle') {
+    const p = avalancheAlong(S, S.L, aval.at), d = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
+    const fade = 1 - (t - t0 - A.release - o.T) / 6;
+    if (fade > 0) audio.avalanche?.([p[0], p[1], p[2]], d, G.frame, 0.45 * fade);
+  }
+}
 // The archipelago's amphibious landings (shared/landing.js): each side's landing craft running in abreast to the
 // outlying island's beach, grounding, their ramps down and the troops ashore, backing off and heading out again; the
 // enemy's shells throwing up columns of water round them on the way in (on the beach, bursts in the sand) - the
@@ -4063,7 +4105,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -5775,6 +5817,7 @@ function frameBody(now) {
   drawParadrop(eye, dt);
   drawBombers(eye, dt);
   drawKites(eye, dt);
+  drawAvalanche(eye, dt);
   drawLanding(eye, dt);
   drawMlrs(eye, dt);
   drawSupply(eye, dt);
@@ -8633,6 +8676,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   landingAt() { const e = G.camEye || [0, 0, 0], t = window.BF?.landingT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return surf.S.map((S) => { if (!S) return null; const n = Math.floor((t - S.team * LANDING.every / 2) / LANDING.every), tau = t - waveStart(S.team, n), o = craftAt(S, 1, tau, {}); return { team: S.team, island: [Math.round(S.cx), Math.round(S.cz)], beach: [Math.round(S.boats[1].bx), Math.round(S.boats[1].z)], dist: Math.round(Math.hypot(S.boats[1].bx - e[0], S.boats[1].z - e[2])), n, tau: Math.round(tau), wave: Math.round(waveTime(S)), craft: o && { x: Math.round(o.x), stage: o.stage } }; }); },
   // paradrop: false stops the paradrop raids; paradropT = s plays them as at that moment; paradropGo = true flies every
   // slot (else as the score has it); paradropAt() is the raids under way
+  // avalanche: false stops the alpine winter maps' avalanches; avalancheT = s plays them as at that moment; avalancheAt()
+  // is the slopes they run down and the one under way
+  avalancheAt() { if (!aval.S.length) return 'no avalanches on this map'; const t = window.BF?.avalancheT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, n = Math.floor(t / AVALANCHE.every), S = siteOf(aval.S, n, map.seed ?? 0), o = avalancheAt(S, t - avalancheStart(n), {}); return { slopes: aval.S.map((q) => ({ top: q.pts[0].map(Math.round), foot: q.pts[q.pts.length - 1].map(Math.round), L: Math.round(q.L), drop: Math.round(q.drop) })), now: aval.S.indexOf(S), tau: Math.round(t - avalancheStart(n)), stage: o.stage, next: Math.round(avalancheStart(n + 1) - t) }; },
   // kites: false hides the observation balloons; kitesT = s plays them as at that moment; kitesGo = true has the enemy
   // strike every slot; kitesAt() is where each flies and what's happening to it
   kitesAt() { const t = window.BF?.kitesT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return kite.S.map((S) => { if (!S) return null; const n = Math.floor((t - S.team * KITE.every / 2) / KITE.every), tau = t - kiteStart(S.team, n), o = kiteAt(S, tau, !!(window.BF?.kitesGo || goesOn(11, 1 - S.team, n)), {}); return { team: S.team, winch: { x: Math.round(S.winch.x), y: Math.round(S.winch.y), z: Math.round(S.winch.z) }, balloon: { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z) }, tau: Math.round(tau), burning: o.burn >= 0, hitAt: Math.round(kiteStart(S.team, n) + KITE.at) }; }); },

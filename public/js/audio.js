@@ -1377,6 +1377,34 @@ export class Audio extends AudioCore {
     e.air.frequency.setTargetAtTime(Math.max(300, 6000 * Math.exp(-dist / 300)), t, 0.3);
     e.out.gain.setTargetAtTime(0.9, t, 0.5);
   }
+  // an avalanche past the skirt (main.js drawAvalanche): the deep roar of the snow pouring down and a hiss of powder
+  // over it, k: how hard it's running (0..1); kept to something over ~250 Hz at a distance, so a laptop's speakers carry
+  // it. Called every frame it runs, pruned with the engines
+  avalanche(pos, dist, frame, k) {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    this.planes ||= new Map();
+    let e = this.planes.get('avalanche');
+    if (!e) {
+      const { out, pan } = this._voiceOut(90);
+      const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = 3000; air.connect(out);
+      const lowF = ctx.createBiquadFilter(); lowF.type = 'lowpass'; lowF.frequency.value = 260;
+      const lowG = ctx.createGain(); lowG.gain.value = 1.3; lowF.connect(lowG).connect(air);
+      const midF = ctx.createBiquadFilter(); midF.type = 'bandpass'; midF.frequency.value = 520; midF.Q.value = 0.6;
+      const midG = ctx.createGain(); midG.gain.value = 0.7; midF.connect(midG).connect(air);
+      const hissF = ctx.createBiquadFilter(); hissF.type = 'bandpass'; hissF.frequency.value = 1800; hissF.Q.value = 0.5;
+      const hissG = ctx.createGain(); hissG.gain.value = 0.18; hissF.connect(hissG).connect(air);
+      e = { out, pan, air, sources: [this._loop(this.brown, lowF), this._loop(this.brown, midF), this._loop(this.noise, hissF)] };
+      e.out.gain.value = 0;
+      this.planes.set('avalanche', e);
+    }
+    e.frame = frame;
+    const pan = e.pan;
+    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.3); pan.positionY.setTargetAtTime(pos[1], t, 0.3); pan.positionZ.setTargetAtTime(pos[2], t, 0.3); }
+    else pan.setPosition(pos[0], pos[1], pos[2]);
+    e.air.frequency.setTargetAtTime(Math.max(750, 5000 * Math.exp(-dist / 900)), t, 0.3);
+    e.out.gain.setTargetAtTime(2.2 * k, t, 0.8);
+  }
   // the freight train on the viaduct past the skirt (main.js drawRailway): wheels drumming on the rail joints, the diesel's
   // low thrum, its top taken off by the distance. Called every frame the train's near, pruned with the engines
   train(pos, dist, frame) {

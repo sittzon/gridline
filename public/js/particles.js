@@ -483,6 +483,22 @@ export class Effects {
     for (let i = 0; i < 3; i++) this.spawn({ x: x + rnd(-6, 6), y: y + 1, z: z + rnd(-6, 6), vx: rnd(-1, 1), vy: rnd(0.2, 0.8), vz: rnd(-1, 1), type: P_TYPE.SMOKE,
       s0: rnd(8, 12), s1: rnd(18, 26), life: rnd(6, 9), c0: [0.85, 0.89, 0.9], a: 0.35, drag: 0.4, fadeIn: 0.1 });
   }
+  // an avalanche (main.js drawAvalanche): the powder cloud boiling up off its front as it races down the slope (k: how
+  // fast it's going, 0..1; tower: a billow that climbs well over the ridges and treetops, so it's seen from the fight
+  // ~500 m off through the alpine haze - a snow cloud is the haze's own colour, so it's opaque, a: past 1, where smoke
+  // isn't), and the snow dust settling along its track behind it
+  powder(x, y, z, vx, vz, k, tower = false) {
+    if (tower)   // a billow boiling up off the front and climbing over the ridges, lightening as it rises into the sun
+      return this.spawn({ x: x + rnd(-8, 8), y: y + rnd(2, 8), z: z + rnd(-8, 8), vx: vx * rnd(0.3, 0.6) + rnd(-2, 2), vy: rnd(10, 18) * (0.5 + k * 0.6), vz: vz * rnd(0.3, 0.6) + rnd(-2, 2),
+        type: P_TYPE.SMOKE, s0: rnd(20, 30), s1: rnd(90, 130) * (0.7 + k * 0.4), life: rnd(22, 30), c0: [0.36, 0.4, 0.5], c1: [0.86, 0.88, 0.92], a: 2.3, drag: 0.25, grav: 1.1, fadeIn: 0.03, keep: true });
+    // the body of it hugging the slope: shadowed, blue-grey
+    return this.spawn({ x: x + rnd(-6, 6), y: y + rnd(0, 3), z: z + rnd(-6, 6), vx: vx * rnd(0.5, 0.9) + rnd(-3, 3), vy: rnd(4, 9) * (0.4 + k), vz: vz * rnd(0.5, 0.9) + rnd(-3, 3),
+      type: P_TYPE.SMOKE, s0: rnd(14, 22), s1: rnd(45, 70) * (0.7 + k * 0.4), life: rnd(14, 20), c0: [0.3, 0.34, 0.42], c1: [0.68, 0.72, 0.8], a: 1.8, drag: 0.35, grav: 0.5, fadeIn: 0.03, keep: true });
+  }
+  snowDust(x, y, z) {
+    this.spawn({ x: x + rnd(-10, 10), y: y + rnd(0, 2), z: z + rnd(-10, 10), vx: rnd(-1, 1), vy: rnd(0.3, 1.2), vz: rnd(-1, 1), type: P_TYPE.SMOKE,
+      s0: rnd(8, 12), s1: rnd(20, 30), life: rnd(10, 16), c0: [0.78, 0.81, 0.88], a: 0.5, drag: 0.6, fadeIn: 0.1 });
+  }
   // the destroyed convoy (main.js drawConvoy): a burning wreck's smoke, a dark column climbing ~150 m and leaning off
   // downwind; its ammunition cooking off - a flash, sparks and burning fragments flung up, a puff
   convoySmoke(x, y, z, k = 1) {
