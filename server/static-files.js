@@ -6,6 +6,6 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // fieldkit/: only the parts that run in the browser are served (fieldkit/server and the fieldkit/pwa template stay private)
 export const STATIC_MOUNTS = [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx', 'quality'].map((d) => [`/fieldkit/${d}/`, join(ROOT, 'fieldkit', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]];
-export const STATIC_SW = { name: 'gridline', lazy: ['/models/', '/sounds/'], bypass: ['/ws', '/api', '/healthz', '/maps/'] };   // the model and sound files download when the game asks for them; maps are the network's and the HTTP cache's
+export const STATIC_SW = { name: 'gridline', lazy: ['/models/', '/sounds/'], bypass: ['/ws', '/api', '/healthz', '/maps/', '/textures/'] };   // the model and sound files download when the game asks for them; maps are the network's and the HTTP cache's; the HD textures (opt-in) are kept by the page itself (public/js/hdtex.js)
 // compressed copies by content hash (gitignored; STATIC_CACHE moves it, STATIC_CACHE=0 keeps them in memory only)
 export const staticCacheDir = (env = process.env) => (env.STATIC_CACHE === '0' ? null : env.STATIC_CACHE || join(ROOT, '.static-cache'));

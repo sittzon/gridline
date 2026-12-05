@@ -12,6 +12,7 @@ import { selectLights } from './lights.js';
 import { runBench, runStepBench, runReport, runLightTest, measureHere, FLOOR_CONFIGS, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
 import { startTelemetry, telemetryWanted, deviceFacts } from './telemetry.js';
 import { cssSize } from './layout.js';
+import { HdTextures } from './hdtex.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { LobbyScreen } from './lobby.js';
@@ -749,6 +750,21 @@ function applySettings(changed = null) {
   else if (gov && changed) gov.apply(gov.state);
 }
 for (const id of Object.keys(SAVE)) $('#' + id).addEventListener('change', () => applySettings(id));
+// HD textures (hdtex.js): opt-in; downloaded in the background, switched on when complete
+const hdtex = new HdTextures({ touch: input.isTouch });
+function hdUi() {
+  const sel = $('#hdTex'), m = hdtex.manifest;
+  if (m) for (const o of sel.options) if (o.value) o.textContent = `On · ${o.value.toUpperCase()}${o.value === '1k' ? ' (lighter)' : ''} · ${Math.round(m.bytes[o.value] / 1048576)} MB`;
+  sel.value = hdtex.res;
+  $('#hdNote').textContent = hdtex.note();
+  $('#hdRemove').hidden = hdtex.state.phase === 'downloading' || !(hdtex.cachedBytes['2k'] || hdtex.cachedBytes['1k']);
+}
+hdtex.onChange = hdUi;
+hdtex.busy = () => !!G.inGame && !!G.alive;   // (in live play: one file at a time)
+$('#hdTex').addEventListener('change', (e) => hdtex.choose(e.target.value));
+$('#hdRemove').addEventListener('click', () => hdtex.remove());
+hdtex.resume();
+hdUi();
 
 const envPhys = () => ({ wet: G.env.wet });
 // what is drawn: the server's environment, or BF.env({ time, rain, cloud, wet }) over it (dev: compare night and storm
@@ -2388,7 +2404,7 @@ function initWorld(level, file = null) {
   if (map.skirt) for (const A of arty.A) if (A) map.skirt.trees = map.skirt.trees.filter((t) => !(Math.abs(t.x - A.x) < 12 && Math.abs(t.z - A.z) < ARTY.guns * ARTY.gap / 2 + 12));
   try {
     if (renderer) renderer.setMap(map);
-    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.setPostFx(settings.post); renderer.stageMark = pm; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
+    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.setPostFx(settings.post); renderer.stageMark = pm; hdtex.attach(renderer); boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
   }
   catch (e) { graphicsFailed('Graphics init failed: ' + e.message); throw e; }
   fx = new Effects(map);
@@ -9345,7 +9361,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, make: () => makeKillcam(),
+window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and

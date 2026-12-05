@@ -26,3 +26,6 @@ tools/mocap/**/*.webm
 tools/mocap/**/*.mp4
 tools/mocap/**/*.mov
 tools/mocap/**/take-*.json
+
+# the HD texture pack build's downloads (tools/textures/build.js)
+tools/textures/cache/
