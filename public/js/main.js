@@ -68,6 +68,7 @@ import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
+import { dogfightField, fightPlan, fightKill, jetIn, fightStart, DOGFIGHT } from '/shared/dogfight.js';
 import { armourSite, armourBout, tankAt, ARMOUR } from '/shared/armour.js';
 import { villageSite, villageSalvo, houseFire, VILLAGE } from '/shared/village.js';
 import { supplySites, truckAt, columnStart, columnTime, SUPPLY } from '/shared/supply.js';
@@ -2235,6 +2236,7 @@ function initWorld(level, file = null) {
     && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25) && !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40)
     && !kite.S.some((S) => S && Math.hypot(x - S.winch.x, z - S.winch.z) < r + 60) && !(vil.Q && vil.Q.houses.some((H) => Math.hypot(x - H.x, z - H.z) < r + 20))
     && !(map.skirt?.farms || []).some((f) => Math.hypot(x - f.x, z - f.z) < r + 15), vil.Q ? vil.Q.side : 0);
+  dog.F = dogfightField(map); dog.n = -1; dog.prev = null;   // the dogfight over the north or south edge (shared/dogfight.js)
   clash.plans.clear(); clash.prev = null; clash.v.length = 0; clash.acc.length = 0; clash.fl.length = 0;
   if (clash.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !clash.Q.lanes.some((ls) => ls.some((L) => Math.abs(t.z - L.z - ARMOUR.spread / 4) < ARMOUR.spread / 4 + 6 && (t.x - L.fx) * -L.dir > -ARMOUR.back - 8 && (t.x - L.fx) * -L.dir < ARMOUR.rear + 8)));
   vil.prev = null; vil.fire.length = 0; vil.acc.length = 0; vil.fl.length = 0; vil.next = 0;
@@ -4123,7 +4125,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village', 'clash'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village', 'clash', 'dogfight'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -4449,6 +4451,74 @@ function drawClash(eye, dt) {
   }
 }
 function hash01(a, b) { const v = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return v - Math.floor(v); }
+// The dogfight over the edge (shared/dogfight.js): a fighter of each side turning circles round the other out past the
+// north or south edge - vapour off its wingtips in the hard turns, the one behind firing tracer in bursts, the chatter
+// of its guns as late as sound takes - until one is shot down (a burst on it, fire and black smoke as it falls rolling,
+// a fireball where it hits and its wreck burning a while on the horizon) or both break off. Whether a side gets its
+// kill follows the score (goesOn kind 14). From the map, the seed and the server's clock, so every client sees the same
+const dog = { F: null, n: -1, P: null, K: null, prev: null, o: [{}, {}], fire: [false, false], trail: [0, 0], tr: [0, 0], vap: [0, 0], v: [0, 0, 0] };
+const DOG_TRACER = [[12, 5, 1.4], [3, 11, 3.5]];
+function drawDogfight(eye, dt) {
+  const F = dog.F;
+  if (!F || window.BF?.dogfight === false) return;
+  const D = DOGFIGHT, t = window.BF?.dogfightT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = dog.prev;
+  dog.prev = t;
+  const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
+  const n = Math.floor(t / D.every), tau = t - fightStart(n);
+  if (n !== dog.n) { dog.n = n; dog.P = fightPlan(F, n); dog.K = fightKill(F, dog.P, (team) => !!(window.BF?.dogfightGo || goesOn(14, team, n))); }
+  const P = dog.P, K = dog.K, ptau = prev - fightStart(n);
+  if (tau > D.entry + D.fight + D.exit + 1) return;
+  if (K && live) {
+    const th = D.entry + K.uHit, tc = D.entry + K.uCrash;
+    if (ptau < th && th <= tau) {   // the hit: a burst on it
+      const [x, y, z] = K.hit, d = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
+      if (d < 2600) { fx.flakBurst(x, y, z); fx.cookOff(x, y - 1, z); }
+    }
+    if (ptau < tc && tc <= tau) {   // down: a fireball where it hits (a column of water at sea), its wreck burning on the horizon
+      const [x, y, z] = K.crash, d = Math.hypot(x - eye[0], z - eye[2]);
+      if (d < 2600) { if (K.sea) fx.shellSplash(x, 0, z); else fx.shellBurst(x, y, z); }
+      const pos = [x, y, z];
+      if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+      if (!K.sea) horizon.list.push({ x, y, z, k: 0.4, acc: 0, fire: 0, warm: fx.clears || 0, until: G.time + 150, boost: 4, from: G.time });
+    }
+  }
+  let near = null, nd = Infinity;
+  for (const team of [0, 1]) {
+    const o = jetIn(F, P, K, team, tau, dog.o[team]);
+    if (!o) { dog.fire[team] = false; continue; }
+    const d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
+    if (d > 3000) continue;
+    if (d < nd && o.hit < 0) { nd = d; near = o; }
+    const w = writerFor(o.x, o.y, o.z, 10);
+    if (w) writeFighter(w, o, d < 300 ? 0 : d < 900 ? 1 : 2, AIRWAR.colors[team]);
+    if (G.benchFreeze) continue;
+    const sp = Math.hypot(o.vx, o.vy, o.vz) || 1, fx0 = o.vx / sp, fy0 = o.vy / sp, fz0 = o.vz / sp;
+    if (o.hit >= 0) {   // falling: fire and black smoke streaming off it
+      dog.trail[team] += dt * 30;
+      for (; dog.trail[team] >= 1; dog.trail[team]--) { const b = Math.random() * dt; fx.jetTrail(o.x - o.vx * b, o.y - o.vy * b, o.z - o.vz * b); }
+      continue;
+    }
+    if (Math.abs(o.roll) > 0.6 && d < 1800) {   // vapour off its wingtips in the hard turns
+      dog.vap[team] += dt * 16;
+      const rx = Math.cos(o.yaw), rz = -Math.sin(o.yaw), cr = Math.cos(o.roll) * 5, sr = Math.sin(o.roll) * 5;
+      for (; dog.vap[team] >= 1; dog.vap[team]--) for (const s of [-1, 1]) fx.vapour(o.x + rx * cr * s, o.y - sr * s, o.z + rz * cr * s);
+    }
+    if (o.firing) {   // its guns: tracer at where the other will be, the chatter as late as sound takes
+      if (!dog.fire[team] && d < 2800) { const pos = [o.x, o.y, o.z]; setTimeout(() => audio.chatter?.(pos, d, 10, 0.07), d / 343 * 1000); }
+      dog.tr[team] += dt * 18;
+      for (; dog.tr[team] >= 1; dog.tr[team]--) {
+        const ax = o.at[0] - o.x, ay = o.at[1] - o.y, az = o.at[2] - o.z, al = Math.hypot(ax, ay, az) || 1, S = 800, j = 0.03;
+        fx.tracerRound(o.x + fx0 * 7, o.y + fy0 * 7, o.z + fz0 * 7, (ax / al + (Math.random() - 0.5) * j) * S + o.vx, (ay / al + (Math.random() - 0.5) * j) * S + o.vy, (az / al + (Math.random() - 0.5) * j) * S + o.vz, DOG_TRACER[team]);
+      }
+    }
+    dog.fire[team] = o.firing;
+  }
+  if (near && nd < 2600) {   // the nearer one's roar, shifted by how fast it closes on the listener
+    const closing = (near.vx * (eye[0] - near.x) + near.vy * (eye[1] - near.y) + near.vz * (eye[2] - near.z)) / nd;
+    dog.v[0] = near.x; dog.v[1] = near.y; dog.v[2] = near.z;
+    audio.jetRoar?.('dogfight', dog.v, 343 / Math.max(120, 343 - closing), nd * 0.7, G.frame);
+  }
+}
 const castle = { Q: null };
 function drawCastle(eye) {
   const Q = castle.Q;
@@ -6073,6 +6143,7 @@ function frameBody(now) {
   drawAvalanche(eye, dt);
   drawVillage(eye, dt);
   drawClash(eye, dt);
+  drawDogfight(eye, dt);
   drawLanding(eye, dt);
   drawMlrs(eye, dt);
   drawSupply(eye, dt);
@@ -8934,6 +9005,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // avalanche: false stops the alpine winter maps' avalanches; avalancheT = s plays them as at that moment; avalancheAt()
   // is the slopes they run down and the one under way
   avalancheAt() { if (!aval.S.length) return 'no avalanches on this map'; const t = window.BF?.avalancheT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, n = Math.floor(t / AVALANCHE.every), S = siteOf(aval.S, n, map.seed ?? 0), o = avalancheAt(S, t - avalancheStart(n), {}); return { slopes: aval.S.map((q) => ({ top: q.pts[0].map(Math.round), foot: q.pts[q.pts.length - 1].map(Math.round), L: Math.round(q.L), drop: Math.round(q.drop) })), now: aval.S.indexOf(S), tau: Math.round(t - avalancheStart(n)), stage: o.stage, next: Math.round(avalancheStart(n + 1) - t) }; },
+  // dogfight: false hides the dogfight over the edge; dogfightT = s plays it as at that moment; dogfightGo = true lets
+  // either side have its kill; dogfightAt() is where it is and how it ends
+  dogfightAt() { const F = dog.F; if (!F) return 'no dogfight on this map'; const t = window.BF?.dogfightT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, n = Math.floor(t / DOGFIGHT.every), P = fightPlan(F, n), K = n === dog.n ? dog.K : null, e = G.camEye || [0, 0, 0]; return { slot: n, tau: Math.round(t - fightStart(n)), site: { x: Math.round(P.S.cx), y: Math.round(P.S.cy), z: Math.round(P.S.cz) }, firstBehind: P.a, kill: K && { victim: K.victim, hitAt: Math.round(DOGFIGHT.entry + K.uHit), crashAt: Math.round(DOGFIGHT.entry + K.uCrash), crash: K.crash.map(Math.round) }, dist: Math.round(Math.hypot(P.S.cx - e[0], P.S.cz - e[2])) }; },
   // clash: false hides the tank clash on the front; clashT = s plays it as at that moment; clashGo = true has both sides
   // press every bout; clashAt() is where it is and how the bout stands
   clashAt() { const Q = clash.Q; if (!Q) return 'no tank clash on this map'; const t = window.BF?.clashT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, b = Math.floor(t / ARMOUR.every), tau = t - b * ARMOUR.every, P = clashPlan(b); return { x: Math.round(Q.x), z: Math.round(Q.z), bout: b, tau: Math.round(tau), shots: P.shots.filter((s) => s.t <= tau).length, of: P.shots.length, out: P.dead.map((d) => d.filter((x) => x <= tau).length), dist: Math.round(Math.hypot(Q.x - (G.camEye || [0, 0, 0])[0], Q.z - (G.camEye || [0, 0, 0])[2])) }; },

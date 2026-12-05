@@ -451,6 +451,10 @@ export class Effects {
   tracerRound(x, y, z, vx, vy, vz, col) {
     this.spawn({ x, y, z, vx, vy, vz, type: P_TYPE.STREAK, add: 1, s0: 0.7, stretch: 7, life: rnd(3, 4), c0: col, c1: [col[0] * 0.3, col[1] * 0.3, col[2] * 0.3], grav: -9.8, drag: 0.05 });
   }
+  // vapour off a fighter's wingtip in a hard turn (main.js drawDogfight): a thin white wisp, gone in a moment
+  vapour(x, y, z) {
+    this.spawn({ x, y, z, vx: rnd(-0.3, 0.3), vy: rnd(-0.3, 0.3), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.8, s1: rnd(4, 6), life: rnd(1.2, 1.8), c0: [0.95, 0.96, 0.98], a: 0.45, drag: 1.5, fadeIn: 0.05 });
+  }
   // a fighter shot down (main.js drawAirWar): the fire streaming off it and the black smoke it trails as it falls
   jetTrail(x, y, z) {
     this.spawn({ x, y, z, type: P_TYPE.SMOKE, add: 1, s0: rnd(2.5, 4), s1: 0.8, life: rnd(0.25, 0.45), c0: [5, 2.2, 0.5], c1: [1.2, 0.25, 0.04], a: 0.9, drag: 1.5, fadeIn: 0.05 });
