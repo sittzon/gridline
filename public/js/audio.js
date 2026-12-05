@@ -1454,14 +1454,23 @@ export class Audio extends AudioCore {
   distantBoom(pos, dist, kind = 'gun') {
     if (!this._live() || !this.brown) return;
     const ctx = this.ctx, t = ctx.currentTime;
-    const { out, pan } = this._voiceOut(150);
+    const { out, pan } = this._voiceOut(kind === 'flak' ? 150 : 250);   // (a gun's or a shell's: heavy, it carries further)
     if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
     // (the air takes the top off with distance; flak's sharp crack bursting high in the open keeps more of it - dulled as
     // hard as the guns' booms, it was all thump under 150 Hz, which a laptop's or phone's speakers can't play)
     const flak = kind === 'flak', air = ctx.createBiquadFilter(); air.type = 'lowpass';
-    air.frequency.value = flak ? Math.max(700, 4200 * Math.exp(-dist / 1000)) : Math.max(220, 4200 * Math.exp(-dist / 450)); air.connect(out);
+    // (the guns' and bursts' too: dulled to 220 Hz by 1 km, a burst had been all thump, 3 dB over the wind on a laptop's
+    // speakers at 1.2 km - a report and a crump in the middle of the range now carry them, 6-8 dB more over 250 Hz)
+    air.frequency.value = flak ? Math.max(700, 4200 * Math.exp(-dist / 1000)) : Math.max(520, 4200 * Math.exp(-dist / 700)); air.connect(out);
     out.gain.value = kind === 'gun' ? 1.6 : flak ? 1.3 : 1.9;   // (flak: the air war's bursts, smaller and higher)
-    if (kind === 'gun') this._noise(air, t, 0.25, { type: 'bandpass', freq: 700, q: 0.7, gain: 0.9, attack: 0.002, decay: 0.25 });   // the report
+    if (kind === 'gun') {
+      this._noise(air, t, 0.25, { type: 'bandpass', freq: 700, q: 0.7, gain: 2.0, attack: 0.002, decay: 0.25 });   // the report
+      this._noise(air, t + 0.02, 0.6, { type: 'bandpass', freq: 380, q: 0.8, gain: 1.4, attack: 0.004, decay: 0.6 });   // its crump
+    }
+    if (kind === 'burst') {
+      this._noise(air, t, 0.14, { type: 'bandpass', freq: 900, q: 0.8, gain: 1.0, attack: 0.002, decay: 0.14 });   // the shell's crack
+      this._noise(air, t + 0.01, 0.8, { type: 'bandpass', freq: 420, q: 0.7, gain: 2.0, attack: 0.004, decay: 0.8 });   // the crump of it, earth thrown up
+    }
     if (flak) { this._noise(air, t, 0.2, { type: 'bandpass', freq: 650, q: 0.9, gain: 1.6, attack: 0.002, decay: 0.2 }); this._noise(air, t, 0.5, { type: 'bandpass', freq: 380, q: 0.7, gain: 0.8, attack: 0.004, decay: 0.5 }); }   // its crack, and the crump after it
     this._noise(air, t, 1.6, { type: 'lowpass', freq: kind === 'gun' ? 260 : 180, gain: 1.0, attack: 0.01, decay: 1.6, buffer: this.brown });   // the thump
     this._tone(air, t, 0.8, kind === 'gun' ? 62 : kind === 'flak' ? 85 : 46, 24, 0.9);
