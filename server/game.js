@@ -16,7 +16,7 @@ import {
   rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
-import { trainStart, trainStep, trainPlace, trainSolid, TRAIN_CARS, TRAIN } from '../shared/train.js';
+import { trainStart, trainStep, trainPlace, trainSolid, railCut, TRAIN_CARS, TRAIN } from '../shared/train.js';
 import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32, rayAABB } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
@@ -154,7 +154,7 @@ export class Game {
     this.phase = this.started ? 0 : 2;
     this.phaseTimer = 0;
     this.winner = -1;
-    this.destroyed = [];
+    this.destroyed = []; this.railFix = new Map();   // (railFix: a cut piece of track's id -> how far it's mended, mendRail)
     this.lampsBroken = new Set();   // indices into map.lamps whose glass a shot or a blast broke (dark until the round ends)
     this.wildfire = new Wildfire(this.map);   // trees and bushes lightning set alight, and the fire spreading (server/wildfire.js)
     this.wildfire.onIgnite = (it) => this.evAll().u8(E.BURN).u8(it.kind | 2).u16(it.i).u8(it.dur);
@@ -1919,7 +1919,7 @@ export class Game {
         }
       } else if (p.cls === CLASS.ENGINEER) {
         const v = this.repairTarget(p, was, moved);
-        if (!v) { p.repairAcc = 0; continue; }
+        if (!v) { p.repairAcc = 0; this.mendRail(p, moved, dt); continue; }
         const D = VDEF[v.type], add = Math.min(D.hp - v.hp, D.hp * ABILITY.repair * dt);
         v.hp += add; p.repairing = v.id;
         if (add > 0) this.stat(p, 'repaired', add / D.hp * 100);
@@ -1942,6 +1942,32 @@ export class Game {
         }
       }
     }
+  }
+  // an engineer standing still at a cut in the railway (shared/train.js railCut) mends it: TRAIN.fix.secs of work (two
+  // at once, twice as fast), kept if they walk away; once whole, the piece of track is alive again for everyone
+  // (E.RESTORE) and the train runs on over it. The engineer is told how far along it is (E.MEND).
+  mendRail(p, moved, dt) {
+    if (!this.map.railways?.length) return;
+    const s = p.s, b = p.lastInput?.buttons || 0;
+    if ((b & (BTN.FIRE | BTN.ADS | BTN.SPRINT)) || moved > ABILITY.repairStill || s.switchT > 0 || !s.onGround) return;
+    const id = railCut(this.map, s.x, s.y, s.z);
+    if (id < 0) return;
+    const k = (this.railFix.get(id) || 0) + dt / TRAIN.fix.secs;
+    p.repairing = 1000 + id;
+    if (p.conn) this.evTo(p).u8(E.MEND).u8(Math.min(100, Math.round(k * 100)));
+    if (k < 1) { this.railFix.set(id, k); return; }
+    this.railFix.delete(id);
+    this.restoreBox(id);
+    p.score += TRAIN.fix.score; this.stat(p, 'repaired', 50); this.rosterDirty = true;
+  }
+  // a destroyed box whole again (a mended piece of track): alive, its hp back, out of the list a joining client is sent
+  restoreBox(id) {
+    const b = this.map.boxes[id];
+    if (!b || this.map.alive[id]) return;
+    this.map.alive[id] = 1; b.hp = b.maxHp ?? b.hp;
+    const i = this.destroyed.indexOf(id);
+    if (i >= 0) this.destroyed.splice(i, 1);
+    this.evAll().u8(E.RESTORE).u16(id);
   }
   // the damaged friendly vehicle an engineer is at and can work on now (the one already being worked on first)
   repairTarget(p, was, moved) {
@@ -2308,7 +2334,7 @@ export class Game {
     this.spawnDeaths.clear();
     // Events queued since the last snapshot refer to the previous world's box and vehicle IDs.
     this.events.reset();
-    this.destroyed.length = 0;
+    this.destroyed.length = 0; this.railFix.clear();
     this.lampsBroken.clear();
     this.wildfire.reset(this.map);
     this.cratersSent = 0;

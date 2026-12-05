@@ -11,6 +11,7 @@ import { VT, VDEF, seatWorld, distToVehicle, isHeli } from '../shared/vehicles.j
 export const HELI_BOARD = { reach: 25, alt: 3, speed: 4, chance: 0.4, reroll: 20 };
 import { wrapAngle, clamp } from '../fieldkit/core/math.js';
 import { routeToFlag, parkFor } from './routes.js';
+import { railCut, railPieceAt, TRAIN } from '../shared/train.js';
 // where a bot looks for a soldier's body: chest high standing, lower crouched, just off the ground prone
 const bodyY = (st) => (st.prone ? 0.35 : st.crouch ? 0.9 : 1.3);
 
@@ -682,7 +683,18 @@ export class BotBrain {
         const d = Math.hypot(v.x - s.x, v.z - s.z) - (p.callout?.kind === CALLOUT.REPAIR ? 30 : 0);
         if (d < bd) { bd = d; best = v; }
       }
-      if (best) this.job = { kind: 'repair', v: best, until: g.tick + TICK_RATE * 40 };
+      if (best) { this.job = { kind: 'repair', v: best, until: g.tick + TICK_RATE * 40 }; return; }
+      // a cut in the railway (shared/train.js): the side holding the train goes to mend it from further off, anyone near
+      let md = Infinity;
+      (g.map.railways || []).forEach((rw, line) => {
+        const ours = g.holds?.[line]?.owner === p.team;
+        for (const id of rw.pieces) {
+          if (g.map.alive[id]) continue;
+          const at = railPieceAt(g.map, id), d = Math.hypot(at[0] - s.x, at[2] - s.z);
+          if (d < (busy ? 12 : ours ? 120 : 40) && d < md) { md = d; best = id; }
+        }
+      });
+      if (typeof best === 'number') this.job = { kind: 'mend', id: best, until: g.tick + TICK_RATE * 45 };
     }
   }
   // the class gadget (GADGETS) can go now: off cooldown, and fewer than its cap out
@@ -725,6 +737,12 @@ export class BotBrain {
       if (aimed) this.job = null;
       this.push((aimed ? BTN.GADGET : 0) | this.use(false), 0, 0);
       return true;
+    } else if (j.kind === 'mend') {   // a cut in the railway: stand at it until it's whole (mendRail in game.js)
+      if (g.map.alive[j.id]) return drop('done');
+      const at = railPieceAt(g.map, j.id);
+      tx = at[0]; tz = at[2]; d = Math.hypot(tx - s.x, tz - s.z);
+      if ((this.target || this.targetVeh) && d > 12) return drop('fight');
+      near = railCut(g.map, s.x, s.y, s.z, TRAIN.fix.reach - 0.5) === j.id;
     } else {
       const v = j.v, D = VDEF[v.type];
       if (!v.alive || v.team !== p.team) return drop('lost');

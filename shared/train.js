@@ -12,7 +12,10 @@ import { RAIL } from './map.js';
 // back; gap: m between the cars' middles; ends: m beyond the train's end cars' middles to their buffers; margin: m it
 // stops short of a cut. car[type]: a car's footprint (l long, w wide), its deck's height over the rails (null: none to
 // stand on), its walls' top and thickness
+// fix: an engineer mending a cut - within `reach` m of the cut piece's line, standing still, `secs` s alone (two at
+// once twice as fast), `score` for whoever finishes it (server/game.js mendRail)
 export const TRAIN = { vmax: 7, accel: 0.45, brake: 0.8, dwell: 12, gap: 13.5, ends: 6.5, margin: 2,
+  fix: { reach: 2.6, secs: 8, score: 60 },
   car: { 10: { l: 12, w: 3.0, deck: null, top: 3.6, wall: 0 }, 11: { l: 12, w: 3.0, deck: 1.15, top: 2.0, wall: 0.25 } } };
 export const TRAIN_CARS = [11, 10, 11];   // (wagon, locomotive, wagon: along the line)
 
@@ -58,6 +61,34 @@ function cutAhead(map, rw, s, dir) {
     if ((at - s) * dir >= 0 && (best === null || (at - best) * dir < 0)) best = at;
   }
   return best;
+}
+// the cut piece of track (its box id; -1: none) nearest (x, y, z) within `reach` m of its line, on any railway
+export function railCut(map, x, y, z, reach = TRAIN.fix.reach) {
+  const P = Math.round(RAIL.piece / RAIL.step), alive = map.alive;
+  let best = -1, bd = reach;
+  for (const rw of map.railways || []) {
+    const pts = rw.pts;
+    for (let k = 0; k < rw.pieces.length; k++) {
+      if (alive[rw.pieces[k]]) continue;
+      for (let i = k * P; i < Math.min(pts.length - 1, (k + 1) * P); i++) {
+        const a = pts[i], b = pts[i + 1], ex = b[0] - a[0], ez = b[2] - a[2], L2 = ex * ex + ez * ez || 1;
+        const u = Math.max(0, Math.min(1, ((x - a[0]) * ex + (z - a[2]) * ez) / L2));
+        if (Math.abs(y - (a[1] + (b[1] - a[1]) * u)) > 2.5) continue;
+        const dx = a[0] + ex * u - x, dz = a[2] + ez * u - z, d = Math.sqrt(dx * dx + dz * dz);
+        if (d < bd) { bd = d; best = rw.pieces[k]; }
+      }
+    }
+  }
+  return best;
+}
+// where a piece of track is (its middle on the line): for the bots walking to a cut and the client's work sparks
+export function railPieceAt(map, id) {
+  const P = Math.round(RAIL.piece / RAIL.step);
+  for (const rw of map.railways || []) {
+    const k = rw.pieces.indexOf(id);
+    if (k >= 0) return rw.pts[Math.min(rw.pts.length - 1, k * P + (P >> 1))];
+  }
+  return null;
 }
 // one step of the train's state T ({ rs, rv, rd, rw }: a car vehicle carries it) on line rw
 export function trainStep(T, map, rw, dt) {

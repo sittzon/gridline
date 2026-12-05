@@ -25,7 +25,7 @@ import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { trainSolid, TRAIN } from '/shared/train.js';
+import { trainSolid, railCut, railPieceAt, TRAIN } from '/shared/train.js';
 import { CABLE, PIPE, RAIL, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early.js no longer takes a SyntaxError for a stale cache
@@ -5067,6 +5067,13 @@ function onEvents(r) {
         G.events.push({ tick, type, ids, fell });
         break;
       }
+      case E.RESTORE: {   // a cut piece of the railway's track mended (shared/train.js): the train's way is open again at once, the track shown whole on the timeline
+        const id = r.u16();
+        if (map) map.alive[id] = 1;
+        G.events.push({ tick, type, id });
+        break;
+      }
+      case E.MEND: G.mend = { k: r.u8() / 100, t: G.time }; break;   // (to us: how far our work on a cut has got, ownRepair)
       case E.DOOR: {   // collision follows at once, and the leaf starts to swing
         const di = r.u16(), how = r.u8(), open = how > 0, d = map?.doors[di];   // (1: into the house, 2: out of it)
         if (d) { setDoor(map, d, open, how === 2 ? -1 : 1); audio.door(doorMid(d), open); }
@@ -5183,7 +5190,7 @@ function onEvents(r) {
       case E.SMOKE: G.events.push({ tick, type, x: r.pos(), y: r.pos(), z: r.pos() }); break;   // a smoke grenade popped (its cloud: smokeScreens)
       case E.RESET: {
         if (map) resetWorldState();
-        G.events.remove((e) => e.type === E.DESTROY || e.type === E.EXPLODE);
+        G.events.remove((e) => e.type === E.DESTROY || e.type === E.EXPLODE || e.type === E.RESTORE);
         break;
       }
       default: console.warn('unknown event', type); return;
@@ -5382,6 +5389,10 @@ function processEvents(renderTick) {
         fx.lampShatter(h[0], h[1] + g, h[2], G.lampsOn);
         audio.lampBreak([h[0], h[1] + g, h[2]]);
       }
+    } else if (e.type === E.RESTORE) {   // the mended track shown whole (drawTrack keys on visAlive), a last knock on it
+      G.visAlive[e.id] = 1;
+      const at = railPieceAt(map, e.id);
+      if (at && !quiet) workStroke(at[0], at[1], at[2], 0, [at[0], at[1] + 0.3, at[2]]);
     } else if (e.type === E.DESTROY) {
       for (const id of e.ids) mastAlert(map.boxes[id], true);
       let pipeFire = false;
@@ -7916,6 +7927,8 @@ function promptText(s, inVeh) {
   }
   const door = doorAt(map, s);
   if (door) return [act('E', door.open ? 'Close door' : 'Open door', 'door')];
+  // an engineer at a cut in the railway, not at it yet: how it's mended (mendRail in game.js)
+  if (settings.cls === CLASS.ENGINEER && map.railways?.length && !G.remote.get(G.myId)?.repairing && railCut(map, s.x, s.y, s.z) >= 0) return [{ info: 'Stand still here to mend the railway' }];
   // beside an ammo crate and short of reserves or grenades: reload resupplies
   const short = s.grenades < GRENADE.count || s.reserve[0] < weaponIn(s, 0).reserve || s.reserve[1] < WEAPONS[1].reserve;
   for (const a of map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius && short) return [act('R', 'Resupply from the ammo crate', 'resupply')];
@@ -7932,6 +7945,7 @@ function ownRepair(s, inVeh, dt) {
     if (k0 < 0.25 && G.toolK >= 0.25) workStroke(s.x, s.y, s.z, input.yaw, null);
   } else G.toolK = 0;
   if (!working) return null;
+  if (G.mend && G.time - G.mend.t < 0.5) return { name: 'RAILWAY', hp: G.mend.k };   // (a cut in the railway: E.MEND)
   let best = null, bd = ABILITY.repairReach + 0.6;
   for (const rv of G.vehicles.values()) {
     if (!rv.alive || rv.team !== G.team) continue;
@@ -8492,7 +8506,7 @@ function watchBar() {
 const CLASS_ROLE = [
   '<b>RIFLEMAN</b> · rifle, launcher, grenades. Squadmates near you are kept supplied with ammo.',
   () => `<b>MEDIC</b> · heals teammates near you; ${kbd('Q')} throws a first aid kit; ${kbd('E')} beside a fallen teammate revives them.`,
-  '<b>ENGINEER</b> · stand at a damaged friendly vehicle, not firing or aiming, and the tools come out: you repair it.',
+  '<b>ENGINEER</b> · stand at a damaged friendly vehicle (or a cut in the railway), not firing or aiming, and the tools come out: you repair it.',
 ];
 function pickClass(c) {
   settings.cls = c; try { localStorage.setItem('bf.class', String(c)); } catch { /* no storage */ }

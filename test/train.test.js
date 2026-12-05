@@ -127,3 +127,30 @@ test('the train is taken by the soldiers aboard it, its guns are its holders\', 
   game.spawn(a, TRAIN_SPAWN);
   assert.ok(game.aboard(a, 0), 'deployed aboard');
 });
+
+import { BOOM, KW, CLASS, WEAPONS } from '../shared/constants.js';
+import { railCut, railPieceAt } from '../shared/train.js';
+test('a rocket cuts the line; an engineer standing at the cut mends it', () => {
+  const game = new Game({ seed: 44, bots: 1, log: () => {}, weather: 'clear' });
+  seconds(game, 1);
+  const [p] = [...game.players.values()];
+  p.bot = null; p.lastInput = { ...p.lastInput, buttons: 0 }; p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255);
+  const C = cars(game), rw = game.map.railways[0], cum = railCum(rw), P = RAIL.piece / RAIL.step, [lo, hi] = trainLimits(game.map, rw);
+  const k = rw.pieces.findIndex((_, k) => (cum[k * P] - C[1].rs) * C[1].rd > 60 && cum[k * P] > lo + 30 && cum[k * P] < hi - 30), id = rw.pieces[k];
+  const at = railPieceAt(game.map, id), W = WEAPONS[1];
+  game.explode(at[0], at[1] + 0.2, at[2], BOOM.ROCKET, W.radius, W.dmg, W.blockDmg, W.blockRadius, -1, KW.LAUNCHER, null, W.vehDmg, -1);
+  assert.equal(game.map.alive[id], 0, 'a rocket on the track cuts it');
+  assert.ok(game.destroyed.includes(id));
+  // the engineer stands still beside the cut, and the work goes on until it's whole
+  const q = p.s; q.x = at[0] + 1; q.z = at[2]; q.y = game.map.heightAt(q.x, q.z); q.vx = q.vy = q.vz = 0;
+  assert.equal(railCut(game.map, q.x, q.y, q.z), id, 'at the cut');
+  const sent = [];
+  const ev = game.evAll.bind(game);
+  game.evAll = () => { const w = ev(); const u8 = w.u8.bind(w); w.u8 = (v) => { if (v === E.RESTORE) sent.push(v); return u8(v); }; return w; };
+  for (let i = 0; i < (TRAIN.fix.secs + 3) * TICK_RATE && !game.map.alive[id]; i++) { q.x = at[0] + 1; q.z = at[2]; game.update(); }
+  game.evAll = ev;
+  assert.equal(game.map.alive[id], 1, 'mended');
+  assert.ok(!game.destroyed.includes(id), 'out of what a joining client is told is gone');
+  assert.equal(sent.length, 1, 'E.RESTORE sent');
+  assert.equal(game.map.boxes[id].hp, game.map.boxes[id].maxHp);
+});
