@@ -82,6 +82,7 @@ export class Pacer {
     this.limit = 0;   // an outside limit's frame interval (ms), 0: none
     this.fitted = false;   // the last window's estimate came from the grid fit
     this.window = [];      // the last window's intervals in order (ms, for telemetry)
+    this.calls = []; this.drawnAt = 0; this.pace = { frames: 0, late: 0, gate: 0, none: 0, log: [] };
     this.stamps = []; this.raws = []; this.last = 0; this.slowerSeen = 0; this.fasterSeen = 0; this.fasterEst = 0; this.muchSlower = 0; this.due = 0;
   }
   // the interval frames can come at: the refresh, or the outside limit
@@ -172,8 +173,29 @@ export class Pacer {
   gate(now, fps) {
     if (!(fps > 0)) return true;
     const iv = 1000 / fps;
-    if (now < this.due - this.vsync * 0.5) return false;
+    if (now < this.due - this.vsync * 0.5) { this.calls.push(now); return false; }
+    this.note(now, iv);
     this.due = now - this.due > iv ? now + iv : this.due + iv;
     return true;
   }
+  // What came before each late frame, for telemetry (takePace): a drawn frame more than a third of a refresh past
+  // its slot is late, and the callbacks since the last drawn one tell why - 'gate': the gate turned one away that
+  // came less than a refresh (less 2 ms) before the due time (its timestamp early, so the frame waited a refresh more:
+  // the refresh before the due one would read a whole refresh early, or later); 'none': the
+  // browser called back no sooner (a refresh the page or the system lost). `log` keeps the first few: the due time and
+  // each callback after the last frame, in ms from it (a callback turned away as a number, the frame drawn last).
+  note(now, iv) {
+    const P = this.pace, prev = this.drawnAt, due = this.due, calls = this.calls;
+    this.drawnAt = now; this.calls = [];
+    if (!prev || now - prev > 250) return;
+    P.frames++;
+    if (now - prev <= iv + this.vsync * 0.35) return;
+    P.late++;
+    const near = calls.filter((t) => t > due - this.vsync + 2);
+    if (near.length) P.gate++; else P.none++;
+    const r = (t) => Math.round((t - prev) * 10) / 10;
+    if (P.log.length < 24) P.log.push({ due: r(due), calls: [...calls.map(r), r(now)], why: near.length ? 'gate' : 'none' });
+  }
+  // the late frames since the last call, and why (see note); starts a new count
+  takePace() { const P = this.pace; this.pace = { frames: 0, late: 0, gate: 0, none: 0, log: [] }; return P; }
 }

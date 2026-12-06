@@ -347,3 +347,15 @@ test('governor: a step never quiet enough to climb from checks a cheaper one, an
   lostRefreshes(G, 25, 240);
   assert.equal(G.g, 0, `climbed to the top step (${G.g}: ${G.why})`);
 });
+
+test('pacer: late frames are told apart - a callback turned away early, or none came', () => {
+  const p = new Pacer();
+  // 30 fps on 60 Hz: on time, then a callback 10 ms early turned away (its frame a refresh late), then a refresh lost
+  const V = 1000 / 60, stamps = [1, 2, 3, 4, 5, 6, 7].map((k) => k * V);
+  stamps.push(8 * V - 10, 9 * V, 10 * V, 11 * V, 13 * V, 14 * V, 15 * V);
+  for (const t of stamps) p.gate(t, 30);
+  const P = p.takePace();
+  assert.deepEqual([P.late, P.gate, P.none], [2, 1, 1]);
+  assert.equal(P.log[0].why, 'gate');
+  assert.equal(p.takePace().late, 0);
+});
