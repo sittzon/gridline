@@ -69,7 +69,7 @@ test('Intel D3D11 desktop Auto reaches zero MSAA and drops near grass before 80%
 test('steps a device measured no cheaper are left out, over its views and runs', () => {
   // an iPhone's two full benchmarks (town, field; ms per frame, the phone list's steps in order): the four lowest steps
   // came out at 9-11 ms, and which was dearest changed from run to run
-  const defs = GPU_STEPS.phone.steps.map((st) => st.join(' '));
+  const defs = GPU_STEPS.tablet.steps.map((st) => st.join(' '));   // (the phone's list before its two top steps)
   const table = (ms) => ms.map((frame, i) => ({ def: defs[i], frame }));
   const run1 = [table([18.4, 15.2, 13.2, 11.0, 10.7, 10.3, 10.0, 10.7, 10.9, 8.8]), table([25.4, 18.9, 17.7, 14.2, 13.3, 11.2, 10.0, 10.7, 10.9, 9.6])];
   const run2 = [table([19.6, 15.7, 14.1, 11.6, 11.2, 9.6, 10.4, 10.8, 8.1, 10.1]), table([25.8, 19.0, 18.0, 14.2, 13.4, 11.1, 8.8, 8.5, 10.1, 11.0])];
