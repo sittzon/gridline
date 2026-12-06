@@ -546,6 +546,15 @@ export async function timePrograms(names = Object.keys(PROGRAMS)) {
   return out;
 }
 
+// one instance (BOX_STRIDE 20 floats) copied: a subarray view and set() for each had made a new object per instance
+function copy20(dst, d, src, o) {
+  dst[d] = src[o]; dst[d + 1] = src[o + 1]; dst[d + 2] = src[o + 2]; dst[d + 3] = src[o + 3]; dst[d + 4] = src[o + 4];
+  dst[d + 5] = src[o + 5]; dst[d + 6] = src[o + 6]; dst[d + 7] = src[o + 7]; dst[d + 8] = src[o + 8]; dst[d + 9] = src[o + 9];
+  dst[d + 10] = src[o + 10]; dst[d + 11] = src[o + 11]; dst[d + 12] = src[o + 12]; dst[d + 13] = src[o + 13]; dst[d + 14] = src[o + 14];
+  dst[d + 15] = src[o + 15]; dst[d + 16] = src[o + 16]; dst[d + 17] = src[o + 17]; dst[d + 18] = src[o + 18]; dst[d + 19] = src[o + 19];
+}
+const byD2 = (a, b) => a.d2 - b.d2;
+const UP3 = [0, 1, 0];
 export class Renderer {
   constructor(canvas, map, qualityName = 'high', title = false) {
     this.overlay = new Float32Array(4);   // the level editor's terrain overlays (shaders.js editorOverlay)
@@ -837,7 +846,11 @@ export class Renderer {
     const gl = this.gl;
     this.boneI = (this.boneI + 1) % this.boneTexes.length; this.boneTex = this.boneTexes[this.boneI];   // the next in turn (see initCharacters)
     gl.bindTexture(gl.TEXTURE_2D, this.boneTex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.chars.nb * 3, fc.vm ? 64 : Math.min(64, fc.rows), gl.RGBA, gl.FLOAT, fc.palette);   // row 63: first-person arms
+    // the soldiers' rows, and row 63 (the first-person arms) on its own: uploading 0..63 whole for the arms had sent
+    // every unused row between, ~200 KB a frame in play whatever the number of soldiers
+    const W = this.chars.nb * 3, rows = Math.min(fc.vm ? 63 : 64, fc.rows || 0);
+    if (rows) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, rows, gl.RGBA, gl.FLOAT, fc.palette);
+    if (fc.vm) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 63, W, 1, gl.RGBA, gl.FLOAT, fc.palette, 63 * W * 4);
   }
 
   // title: start in the title screen's view (titlePreset), so the first shadow map and render targets are the small ones
@@ -2205,6 +2218,7 @@ export class Renderer {
         const set = this.propSets[name]; if (!set || set.n >= set.capacity) return;
         (set.bld ||= new Int16Array(set.capacity))[set.n] = bi;   // (its house, for culling the furniture from far outside)
         const o = set.n * BOX_STRIDE; set.data.set(m, o);
+        (set.sc && set.sc.length === set.capacity ? set.sc : (set.sc = new Float32Array(set.capacity)))[set.n] = Math.hypot(m[0], m[1], m[2]);   // (its scale, for cullStatic)
         const k = 0.85 + h * 0.3;
         if (mat === 24) set.data[o + 11] = h;   // per-instance seed for the container's markings (vInfo)
         else if (mat === 0) set.data[o + 11] = 1000 + p.y;   // plaster (the lighthouse, the chapel): a kept-up wall whose floor is the prop's foot (vInfo, as BOX_FS reads a building's)
@@ -2258,13 +2272,14 @@ export class Renderer {
   cullStatic() {
     if (this.skip?.recull) this.staticDirtyCull = true;   // BF.bench 'recull': culled and uploaded again every frame, as when the camera moves
     const cp = this.camPos, S = BOX_STRIDE, AROUND = 1.5;   // only what the view frustum sees (the cached shadow map has its own full lists)
-    const moved = !this.cullAt || Math.hypot(cp[0] - this.cullAt[0], cp[1] - this.cullAt[1], cp[2] - this.cullAt[2]) > 0.75 ||
+    const moved = !this.cullAt || (cp[0] - this.cullAt[0]) ** 2 + (cp[1] - this.cullAt[1]) ** 2 + (cp[2] - this.cullAt[2]) ** 2 > 0.5625 ||
       Math.abs(this.view[2] - this.cullAt[3]) + Math.abs(this.view[6] - this.cullAt[4]) + Math.abs(this.view[10] - this.cullAt[5]) > 0.03 ||
       this.h !== this.cullAt[6];   // (the render size: what's too small to see)
     const skipKey = (this.skip?.cellOrder ? 1 : 0) | (this.skip?.interiors ? 2 : 0) | (this.skip?.smallCull ? 4 : 0) | (this.skip?.propLod ? 8 : 0) | (this.skip?.bagBoxes ? 16 : 0);   // (BF.bench switches that change the cull)
     if (!moved && !this.staticDirtyCull && skipKey === this.cullSkip) return;
     this.cullSkip = skipKey;
-    this.cullAt = [cp[0], cp[1], cp[2], this.view[2], this.view[6], this.view[10], this.h];
+    const ca = this.cullAt || (this.cullAt = new Float64Array(7));   // (filled in place: a new array each recull)
+    ca[0] = cp[0]; ca[1] = cp[1]; ca[2] = cp[2]; ca[3] = this.view[2]; ca[4] = this.view[6]; ca[5] = this.view[10]; ca[6] = this.h;
     // pixels per radian at the render height, for what's too small to see (SMALL_PX; BF.bench 'smallCull' draws it all)
     const pxk = this.skip?.smallCull ? 0 : this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2));
     this.staticDirtyCull = false;
@@ -2276,20 +2291,20 @@ export class Renderer {
     const far = this.bagFar || (this.bagFar = new Float32Array(this.staticBagBoxes.capacity * S));
     let nh = 0, nl = 0, nf = 0;
     for (const id of this.bagWalls || []) {
-      const w = id * S, wx = L.inst[w + 12], wy = L.inst[w + 13], wz = L.inst[w + 14], wd = Math.hypot(wx - cp[0], wy - cp[1], wz - cp[2]);
+      const w = id * S, wx = L.inst[w + 12], wy = L.inst[w + 13], wz = L.inst[w + 14], wd = Math.sqrt((wx - cp[0]) ** 2 + (wy - cp[1]) ** 2 + (wz - cp[2]) ** 2);
       if (wd > 320) continue;
       if (wd > BAG_FAR) {   // the segment's plain box
         if (vis && !vis[id]) continue;
-        if (nf < this.staticBagBoxes.capacity && this.sphereVisible(wx, wy, wz, 1)) { far.set(L.inst.subarray(w, w + S), nf * S); nf++; }
+        if (nf < this.staticBagBoxes.capacity && this.sphereVisible(wx, wy, wz, 1)) { copy20(far, nf * S, L.inst, w); nf++; }
         continue;
       }
       for (let i = sl.bagOff[id], e = i + sl.bagLen[id]; i < e; i++) {
         const o = i * S, x = src[o + 12], y = src[o + 13], z = src[o + 14];
-        const d = Math.hypot(x - cp[0], y - cp[1], z - cp[2]);
+        const d2 = (x - cp[0]) ** 2 + (y - cp[1]) ** 2 + (z - cp[2]) ** 2;
         const inView = this.sphereVisible(x, y, z, 0.6);
-        if (!inView && d > AROUND) continue;
-        if (inView && d < BAG_NEAR) { hi.set(src.subarray(o, o + S), nh * S); nh++; }
-        else { lo.set(src.subarray(o, o + S), nl * S); nl++; }
+        if (!inView && d2 > AROUND * AROUND) continue;
+        if (inView && d2 < BAG_NEAR * BAG_NEAR) { copy20(hi, nh * S, src, o); nh++; }
+        else { copy20(lo, nl * S, src, o); nl++; }
       }
     }
     this.uploadInstances(this.staticBags, hi, nh);
@@ -2300,7 +2315,8 @@ export class Renderer {
       // test) instead of being drawn over it (at 1080p in East Glen's town at night the static pass was ~8 ms)
       const P = this.planes, d2 = (c) => (c.c[0] - cp[0]) ** 2 + (c.c[2] - cp[2]) ** 2;
       if (this.cellOrderOf !== this.staticChunks) { this.cellOrderOf = this.staticChunks; this.cellOrder = this.staticChunks.slice(); }
-      const cells = this.skip?.cellOrder ? this.staticChunks : this.cellOrder.sort((a, b) => d2(a) - d2(b));
+      if (!this.skip?.cellOrder) for (const c of this.cellOrder) c.d2 = d2(c);   // (each cell's distance once, not twice a comparison)
+      const cells = this.skip?.cellOrder ? this.staticChunks : this.cellOrder.sort(byD2);
       const k = cullCells(cells, this.staticSorted, this.staticView, S, (x, y, z, r) => sphereVisible(P, x, y, z, r), pxk ? (c) => cellTake(c, cp, pxk, SMALL_PX) : null);
       this.uploadInstances(this.staticBoxesView, this.staticView, k);
     }
@@ -2311,22 +2327,26 @@ export class Renderer {
     // pixels across at which a prop drops to its middle and far mesh (BF.bench 'propLod': full detail everywhere)
     const lk = this.qualityName === 'low' ? 1.8 : this.qualityName === 'medium' ? 1.25 : 1, pk = this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2));
     const px0 = PROP_LOD_PX[0] * lk, px1 = PROP_LOD_PX[1] * lk, levels = !this.skip?.propLod;
-    for (const [name, set] of Object.entries(this.propSets)) {
+    for (const name in this.propSets) {
+      const set = this.propSets[name];
       const maxD = PROP_DIST[name] || 220, r0 = (this.meshRadius[name] || 1) * 1.05;
       const out = set.cull || (set.cull = new Float32Array(set.data.length)), lv = levels ? this.propLevels(name, set) : null;
+      const SC = set.sc;   // (each instance's scale, kept by writeProps: it doesn't change between rewrites)
       let k = 0, k1 = 0, k2 = 0;
       for (let i = 0; i < set.n; i++) {
         const o = i * S, x = set.data[o + 12], y = set.data[o + 13], z = set.data[o + 14];
-        const sc = Math.hypot(set.data[o], set.data[o + 1], set.data[o + 2]);
-        const d = Math.hypot(x - cp[0], y - cp[1], z - cp[2]);
-        if (d > maxD + r0 * sc || (pxk && r0 * sc * 2 * pxk < SMALL_PX * d)) continue;   // (too far, or too small to see)
+        const sc = SC ? SC[i] : Math.hypot(set.data[o], set.data[o + 1], set.data[o + 2]);
+        const dd = (x - cp[0]) ** 2 + (y - cp[1]) ** 2 + (z - cp[2]) ** 2, reach = maxD + r0 * sc;
+        if (dd > reach * reach) continue;   // (too far)
+        const d = Math.sqrt(dd);
+        if (pxk && r0 * sc * 2 * pxk < SMALL_PX * d) continue;   // (too small to see)
         const bi = set.bld ? set.bld[i] : -1;
         if (bi >= 0 && bi !== camB && d > INTERIOR_DIST && intact && intact[bi] && !this.skip?.interiors) continue;
         if (d > AROUND && !this.sphereVisible(x, y, z, r0 * sc)) continue;
         const px = d > 1 ? (r0 * sc * 2 * pk) / d : Infinity;
-        if (!lv || px > px0) { out.set(set.data.subarray(o, o + S), k * S); k++; }
-        else if (px > px1) { lv.o1.set(set.data.subarray(o, o + S), k1 * S); k1++; }
-        else { lv.o2.set(set.data.subarray(o, o + S), k2 * S); k2++; }
+        if (!lv || px > px0) { copy20(out, k * S, set.data, o); k++; }
+        else if (px > px1) { copy20(lv.o1, k1 * S, set.data, o); k1++; }
+        else { copy20(lv.o2, k2 * S, set.data, o); k2++; }
       }
       this.uploadInstances(set, out, k);
       if (set.lv) { this.uploadInstances(set.lv.s1, set.lv.o1, k1); this.uploadInstances(set.lv.s2, set.lv.o2, k2); }   // (none taken while 'propLod' is on: emptied)
@@ -2931,6 +2951,8 @@ export class Renderer {
   }
 
   sphereVisible(x, y, z, r) { return sphereVisible(this.planes, x, y, z, r); }
+  // the whole sphere inside the view frustum (every plane at least r off it, on its inner side)
+  sphereInside(x, y, z, r) { const P = this.planes; for (let i = 0; i < 6; i++) if (P[i * 4] * x + P[i * 4 + 1] * y + P[i * 4 + 2] * z + P[i * 4 + 3] < r) return false; return true; }
 
   // fill foliage instance buffers; mode 'main' (frustum+distance, near/far LOD) or 'shadow' (LOD mesh around shadow centre)
   // the main pass's trees and bushes: those in view, the largest on screen at the near mesh (TREE_NEAR_K)
@@ -2943,17 +2965,23 @@ export class Renderer {
       const f = this.foliage[g];
       const maxD = (f.type === 3 ? this.q.bushDist : this.q.treeDist) * (1 + this.overhead * 1.5);
       const cells = f.cellsOf === f.list ? f.cells : this.foliageCells(f);
+      const maxD2 = maxD * maxD;
       for (const C of cells) {
-        if (Math.hypot(C.x - cam[0], C.z - cam[2]) > maxD + C.r) continue;   // (a whole cell out of reach or out of view)
+        const cx = C.x - cam[0], cz = C.z - cam[2], cd = Math.sqrt(cx * cx + cz * cz);
+        if (cd > maxD + C.r) continue;   // (a whole cell out of reach or out of view)
         if (!this.sphereVisible(C.x, C.y, C.z, C.r)) continue;
+        // a cell wholly in the frustum and wholly in reach: none of its trees needs testing on its own (squared distances
+        // where one does: Math.hypot twice and a frustum test a tree, every frame, had been most of r.foliage)
+        const inside = this.sphereInside(C.x, C.y, C.z, C.rIn), near = cd + C.rXZ < maxD;
         for (const t of C.list) {
-          const d = Math.hypot(t.x - cam[0], t.z - cam[2]), hh = t.h * 0.55;
-          if (d > maxD || !this.sphereVisible(t.x, t.y + hh, t.z, t.h * 0.6 + t.r)) continue;
+          const tx = t.x - cam[0], tz = t.z - cam[2], d2 = tx * tx + tz * tz, hh = t.h * 0.55;
+          if (!near && d2 > maxD2) continue;
+          if (!inside && !this.sphereVisible(t.x, t.y + hh, t.z, t.h * 0.6 + t.r)) continue;
           let s;
           if (t.fall > 0) s = Infinity;   // (falling: always the near mesh)
-          else if (ring) s = d < (f.type === 3 ? lodDist * 0.5 : lodDist) ? Infinity : 0;
+          else if (ring) { const L = f.type === 3 ? lodDist * 0.5 : lodDist; s = d2 < L * L ? Infinity : 0; }
           else {
-            const d3 = Math.max(1, Math.hypot(t.x - cam[0], t.y + hh - cam[1], t.z - cam[2])), px = ((t.h * 0.6 + t.r) * 2 * pk) / d3;
+            const ty = t.y + hh - cam[1], d3 = Math.max(1, Math.sqrt(d2 + ty * ty)), px = ((t.h * 0.6 + t.r) * 2 * pk) / d3;
             s = px < TREE_NEAR_MIN_PX ? 0 : t.near ? px * TREE_NEAR_KEEP : px;
           }
           if (n >= V.s.length) { const s2 = new Float32Array(V.s.length * 2); s2.set(V.s); V.s = s2; V.sort = new Float32Array(s2.length); }
@@ -3032,7 +3060,18 @@ export class Renderer {
       c.x0 = Math.min(c.x0, t.x - e); c.x1 = Math.max(c.x1, t.x + e); c.z0 = Math.min(c.z0, t.z - e); c.z1 = Math.max(c.z1, t.z + e);
       c.y0 = Math.min(c.y0, t.y - 1); c.y1 = Math.max(c.y1, t.y + t.h + t.r);
     }
-    f.cells = [...byKey.values()].map((c) => ({ list: c.list, x: (c.x0 + c.x1) / 2, y: (c.y0 + c.y1) / 2, z: (c.z0 + c.z1) / 2, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2 }));
+    f.cells = [...byKey.values()].map((c) => {
+      const x = (c.x0 + c.x1) / 2, y = (c.y0 + c.y1) / 2, z = (c.z0 + c.z1) / 2;
+      // rIn: the sphere round the cell holding every tree's own culling sphere (cullFoliageMain: a cell wholly in the
+      // frustum by it needs no test of its trees), and rXZ: how far out its trees stand across the ground
+      let rIn = 0, rXZ = 0;
+      for (const t of c.list) {
+        const ty = t.y + t.h * 0.55, tr = t.h * 0.6 + t.r;
+        rIn = Math.max(rIn, Math.hypot(t.x - x, ty - y, t.z - z) + tr);
+        rXZ = Math.max(rXZ, Math.hypot(t.x - x, t.z - z));
+      }
+      return { list: c.list, x, y, z, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2, rIn, rXZ };
+    });
     f.cellsOf = f.list;
     return f.cells;
   }
@@ -3180,19 +3219,22 @@ export class Renderer {
     // the light looks at the map's middle (its 700 m of depth covers the map), or at shadowOrigin when that's set (dev: the
     // model lab's studio stands 2 km off the map, out of that depth)
     const O = this.shadowOrigin || ORIGIN3;
-    mat4.lookAt(this.lightView, [O[0] + D[0] * 320, O[1] + D[1] * 320, O[2] + D[2] * 320], O, [0, 1, 0]);
+    const LE = this._lightEye || (this._lightEye = [0, 0, 0]);
+    LE[0] = O[0] + D[0] * 320; LE[1] = O[1] + D[1] * 320; LE[2] = O[2] + D[2] * 320;
+    mat4.lookAt(this.lightView, LE, O, UP3);
     const cx = cam.pos[0] + fwd[0] * 35, cz = cam.pos[2] + fwd[2] * 35, cy = lerp(cam.pos[1], 4, this.overhead);
     const lv = this.lightView;
     let lx = lv[0] * cx + lv[4] * cy + lv[8] * cz + lv[12], ly = lv[1] * cx + lv[5] * cy + lv[9] * cz + lv[13];
     const texel = (2 * R) / this.shadowSize, snap = this.overhead > 0 ? texel : texel * 64;
     lx = Math.round(lx / snap) * snap; ly = Math.round(ly / snap) * snap;
-    const key = `${lx.toFixed(3)},${ly.toFixed(3)},${R.toFixed(2)},${D.join(',')}`;
-    if (key !== this.shadowKey) {
+    // (the key as numbers compared in place: it had been a string of three toFixed and a join, every frame)
+    const kx = Math.round(lx * 1000), ky = Math.round(ly * 1000), kr = Math.round(R * 100), SK = this._shadowKey || (this._shadowKey = new Float64Array(6).fill(NaN));
+    if (SK[0] !== kx || SK[1] !== ky || SK[2] !== kr || SK[3] !== D[0] || SK[4] !== D[1] || SK[5] !== D[2]) {
       // a re-cast for the light itself (the sun moved on, or the view's reach changed) moves every shadow edge at once:
       // keep the old maps and fade the new ones in over them (SHADOW_FADE s) instead of popping. The camera's snapping
       // steps keep the texel grid where it was, so they change nothing to see and just re-cast.
-      const lightKey = `${R.toFixed(2)},${D.join(',')}`;
-      if (this.shadowC && this.shadowLightKey && lightKey !== this.shadowLightKey) {
+      const lightChanged = SK[2] !== kr || SK[3] !== D[0] || SK[4] !== D[1] || SK[5] !== D[2];
+      if (this.shadowC && this.shadowLightKey && lightChanged) {
         [this.shadowStaticTex, this.shadowPrevStaticTex] = [this.shadowPrevStaticTex, this.shadowStaticTex];
         [this.shadowStaticFbo, this.shadowPrevStaticFbo] = [this.shadowPrevStaticFbo, this.shadowStaticFbo];
         this.lightVPPrev.set(this.lightVP); this.shadowMatPrev.set(this.shadowMat);
@@ -3205,8 +3247,9 @@ export class Renderer {
         this.shadowFadeLen = this.q.shortFade && !low ? SHADOW_FADE : Math.min(SHADOW_FADE_MAX, Math.max(SHADOW_FADE, this.shadowStepTime ?? SHADOW_FADE_MAX));
         this.shadowFadeAt = this.time;
       }
-      this.shadowLightKey = lightKey;
-      this.shadowKey = key; this.shadowStaticDirty = true; this.shadowMoved = true;
+      this.shadowLightKey = true;
+      SK[0] = kx; SK[1] = ky; SK[2] = kr; SK[3] = D[0]; SK[4] = D[1]; SK[5] = D[2];
+      this.shadowKey = SK; this.shadowStaticDirty = true; this.shadowMoved = true;
     }
     this.shadowRect = [lx, ly, R];
     mat4.ortho(this.lightProj, lx - R, lx + R, ly - R, ly + R, 1, 700);

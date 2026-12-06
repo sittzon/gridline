@@ -469,10 +469,11 @@ export function animate(rig, p, st, dt, aimOut) {
   sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT) * (1 - sw), null, only);
   sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT * (1 - sw), null, only);
   if (sw > 0.001) sampleInto(rig, C.walk, st.stepPh || 0, ground * stand * sw, null, only);
-  for (const [g, wb] of [[gW, wWalk], [gR, wRun], [gS, wSpr]]) {
-    const w = ground * stand * k * wb / wsum;
-    if (w > 1e-4) { sampleInto(rig, g.c[0], ph, w * g.w[0], null, only); sampleInto(rig, g.c[1], ph, w * g.w[1], null, only); }
-  }
+  // (the walk, run and sprint written out: a loop over [[g, w], ...] made four arrays and an iterator a soldier a frame)
+  const gk = ground * stand * k / wsum;
+  let w = gk * wWalk; if (w > 1e-4) { sampleInto(rig, gW.c[0], ph, w * gW.w[0], null, only); sampleInto(rig, gW.c[1], ph, w * gW.w[1], null, only); }
+  w = gk * wRun; if (w > 1e-4) { sampleInto(rig, gR.c[0], ph, w * gR.w[0], null, only); sampleInto(rig, gR.c[1], ph, w * gR.w[1], null, only); }
+  w = gk * wSpr; if (w > 1e-4) { sampleInto(rig, gS.c[0], ph, w * gS.w[0], null, only); sampleInto(rig, gS.c[1], ph, w * gS.w[1], null, only); }
   const kc = Math.min(1, sv / 0.5);
   const swc = (st.stepW || 0) * (1 - kc) * 0.6 * (1 - landC);
   sampleInto(rig, C.crouch, still(C.crouch), ground * cr * (1 - kc) * (1 - swc), null, only);
@@ -495,7 +496,8 @@ export function animate(rig, p, st, dt, aimOut) {
     sampleInto(rig, C.grip, 0, 1, rig.fingerMask);
     // a hand opened (p.openR / openL 0..1: cupped round a grenade, spread as it's thrown): its fingers eased from
     // the grip toward their rest pose, which is the flat hand (the quats are normalised below)
-    for (const [o, side] of [[p.openR || 0, 'r'], [p.openL || 0, 'l']]) {
+    for (let h = 0; h < 2; h++) {
+      const o = (h ? p.openL : p.openR) || 0, side = h ? 'l' : 'r';
       if (o <= 0.001) continue;
       const F = (rig.fingerSide ||= { l: rig.fingers.filter((i) => rig.def.bones[i].name.endsWith('_l')), r: rig.fingers.filter((i) => rig.def.bones[i].name.endsWith('_r')) })[side];
       for (let k = 0; k < F.length; k++) { const b = F[k] * 4, R = rig.rot; R[b] *= 1 - o; R[b + 1] *= 1 - o; R[b + 2] *= 1 - o; R[b + 3] = R[b + 3] * (1 - o) + o; }
@@ -737,22 +739,25 @@ function armSide(rig, side, grip, wrist0, G) {
 // from the ground at the soldier's own point (ground(x, z, y) -> height), the hips lowered by the lower foot's share
 // so the legs can reach, the knees solved by two-bone IK in the plane they bend in, and each foot tipped toward the
 // slope under it (normal(x, z) -> [nx, ny, nz], or null). k: how much (0..1, faded in and out by the caller).
-const _hip = V(), _knee = V(), _ank = V(), _tg = V(), _pole = V(), _fr = M(), _nrm = [V(), V()];
+const _hip = V(), _knee = V(), _ank = V(), _tg = V(), _pole = V(), _fr = M(), _nrm = [V(), V()], _off = [0, 0];
 export function footIK(rig, y0, ground, normal, k) {
   if (k <= 0.001) return;
-  const I = rig.index, sides = ['l', 'r'], off = [0, 0];
+  const I = rig.index, off = _off;
+  // (each leg's bones looked up once a rig: 'thigh_' + s and the like had been ~8 strings built a soldier a frame)
+  const legs = rig.legBones || (rig.legBones = ['l', 'r'].map((s) => [s, I['thigh_' + s], I['calf_' + s], I['foot_' + s]]));
   for (let j = 0; j < 2; j++) {
-    const A = rig.world[I['foot_' + sides[j]]];
+    const A = rig.world[legs[j][3]];
     off[j] = Math.max(-0.42, Math.min(0.42, ground(A[12], A[14], y0) - y0));
     const n = normal && normal(A[12], A[14]), N = _nrm[j];   // (asked right after its ground: whether it stands on a box)
     if (n) { N[0] = n[0]; N[1] = n[1]; N[2] = n[2]; } else { N[0] = 0; N[1] = 1; N[2] = 0; }
   }
   const drop = Math.max(-0.42, Math.min(0.08, Math.min(off[0], off[1]))) * k;
   if (Math.abs(drop) > 1e-4) {   // (the whole body down with the hips: a translation of every bone below the root)
-    for (let i = 0; i < rig.nb; i++) if (rig.parent[i] >= 0 || i === I.pelvis) rig.world[i][13] += drop;
+    if (rig.reduced) { for (let q = 0, B = rig.body; q < B.length; q++) { const i = B[q]; if (rig.parent[i] >= 0 || i === I.pelvis) rig.world[i][13] += drop; } }   // (a body mesh reads no other bone)
+    else for (let i = 0; i < rig.nb; i++) if (rig.parent[i] >= 0 || i === I.pelvis) rig.world[i][13] += drop;
   }
   for (let j = 0; j < 2; j++) {
-    const s = sides[j], iT = I['thigh_' + s], iC = I['calf_' + s], iF = I['foot_' + s];
+    const [s, iT, iC, iF] = legs[j];
     const T = rig.world[iT], Cm = rig.world[iC], F = rig.world[iF];
     _hip[0] = T[12]; _hip[1] = T[13]; _hip[2] = T[14];
     _knee[0] = Cm[12]; _knee[1] = Cm[13]; _knee[2] = Cm[14];

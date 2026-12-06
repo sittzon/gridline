@@ -40,7 +40,16 @@ let FAR = false;
 // level of detail for Blender meshes: 0 full, 1 mid (`<name>_l1`), 2 far (`<name>_l2`); set per vehicle / held weapon
 let LODK = 0;
 const LOD_SUF = ['', '_l1', '_l2'];
-const lm = (name) => MESH[name + LOD_SUF[LODK]] ?? MESH[name];
+// (each level's answers kept by name: the name + suffix had been a new string and a lookup on every call, thousands a
+// frame - weapons, vehicles, showpieces; meshesChanged() forgets them when the mesh packs move names to better levels)
+const LM = [new Map(), new Map(), new Map()];
+const lm = (name) => {
+  const m = LM[LODK];
+  let v = m.get(name);
+  if (v === undefined) { v = MESH[name + LOD_SUF[LODK]] ?? MESH[name]; m.set(name, v === undefined ? -1 : v); return v; }
+  return v === -1 ? undefined : v;
+};
+export function meshesChanged() { for (const m of LM) m.clear(); }
 function mulInto(out, a, b) {
   const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3], a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
   const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11], a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
@@ -73,12 +82,36 @@ export class ShapeWriter {
   box(parent, ox, oy, oz, sx, sy, sz, col, mat, shape = BOX, tx = 0, ty = 0, info = 0) {
     const b = this.buckets[shape] || this.bucket(shape);
     if (b.n >= b.cap) return;
-    mat4.compose(T, ox, oy, oz, 0, 0, 0, sx, sy, sz);
-    const o = b.n * BOX_STRIDE;
-    mulInto(A, parent, T);
-    A[3] = tx; A[7] = ty; A[11] = info;
-    b.data.set(A, o);
-    b.data[o + 16] = col[0]; b.data[o + 17] = col[1]; b.data[o + 18] = col[2]; b.data[o + 19] = mat;
+    // parent * T(o) * S(s) written straight into the instance: the columns scaled and the origin carried through - the
+    // same sums, in the same order, as composing T (no turn: its zeros add nothing) and the full product, without 6
+    // trig calls, 64 multiplies and a copy (thousands a frame: vehicles, wires, weapons, the showpieces). The scale and
+    // offset rounded to f32 as T held them
+    const d = b.data, o = b.n * BOX_STRIDE, p = parent, fr = Math.fround;
+    const kx = fr(sx), ky = fr(sy), kz = fr(sz), qx = fr(ox), qy = fr(oy), qz = fr(oz);
+    d[o] = p[0] * kx; d[o + 1] = p[1] * kx; d[o + 2] = p[2] * kx; d[o + 3] = tx;
+    d[o + 4] = p[4] * ky; d[o + 5] = p[5] * ky; d[o + 6] = p[6] * ky; d[o + 7] = ty;
+    d[o + 8] = p[8] * kz; d[o + 9] = p[9] * kz; d[o + 10] = p[10] * kz; d[o + 11] = info;
+    d[o + 12] = p[0] * qx + p[4] * qy + p[8] * qz + p[12];
+    d[o + 13] = p[1] * qx + p[5] * qy + p[9] * qz + p[13];
+    d[o + 14] = p[2] * qx + p[6] * qy + p[10] * qz + p[14];
+    d[o + 15] = p[3] * qx + p[7] * qy + p[11] * qz + p[15];
+    d[o + 16] = col[0]; d[o + 17] = col[1]; d[o + 18] = col[2]; d[o + 19] = mat;
+    b.n++;
+  }
+  // a rod of radius r from the middle (mx, my, mz) along d = (dx, dy, dz), its length |d| (a box along its local Z, as
+  // compose with yaw atan2(-dx, -dz) and pitch atan2(dy, |dxz|) and box(.., r * 2?, ...) would lay it - written straight
+  // from the direction: two square roots instead of trig and two matrix products. The wires' segments, ~1,600 a frame)
+  rod(mx, my, mz, dx, dy, dz, w, col, mat, shape = BOX) {
+    const b = this.buckets[shape] || this.bucket(shape);
+    if (b.n >= b.cap) return;
+    const h2 = dx * dx + dz * dz, h = Math.sqrt(h2), L = Math.sqrt(h2 + dy * dy) || 1e-6;
+    const cy = h > 1e-9 ? -dz / h : 1, sy = h > 1e-9 ? -dx / h : 0, cp = h / L, sp = dy / L;
+    const d = b.data, o = b.n * BOX_STRIDE;
+    d[o] = cy * w; d[o + 1] = 0; d[o + 2] = -sy * w; d[o + 3] = 0;
+    d[o + 4] = sy * sp * w; d[o + 5] = cp * w; d[o + 6] = cy * sp * w; d[o + 7] = 0;
+    d[o + 8] = sy * cp * L; d[o + 9] = -sp * L; d[o + 10] = cy * cp * L; d[o + 11] = 0;
+    d[o + 12] = mx; d[o + 13] = my; d[o + 14] = mz; d[o + 15] = 1;
+    d[o + 16] = col[0]; d[o + 17] = col[1]; d[o + 18] = col[2]; d[o + 19] = mat;
     b.n++;
   }
   raw(m, col, mat, shape = BOX) {   // (shape: the unit primitive m stretches - SHAPE.CYL / CAP run along local Y)
@@ -1320,6 +1353,9 @@ function trackPath(C) {   // C: the circles the track wraps, in order: [z, y, ra
 // runs in the far one), 42 triangles a link; their shadows from tank_link_l2, one box
 function trackLinks(w, parent, TRACK_PATH, x, s, col, mat) {
   let k = 0;
+  const b = w.bucket(MESH.tank_link), d = b.data, p = parent;
+  const p0 = p[0], p1 = p[1], p2 = p[2], p4 = p[4], p5 = p[5], p6 = p[6], p8 = p[8], p9 = p[9], p10 = p[10];
+  const ox = p0 * x + p[12], oy = p1 * x + p[13], oz = p2 * x + p[14];   // (the track's own x carried through once)
   s = ((s % TRACK_PATH.pitch) + TRACK_PATH.pitch) % TRACK_PATH.pitch;
   for (let i = 0; i < TRACK_PATH.count; i++, s += TRACK_PATH.pitch) {
     while (k < TRACK_PATH.segs.length - 1 && s > TRACK_PATH.segs[k].s0 + TRACK_PATH.segs[k].len) k++;
@@ -1327,11 +1363,21 @@ function trackLinks(w, parent, TRACK_PATH, x, s, col, mat) {
     let z, y, psi;
     if (g.line) { z = g.p0[0] + (g.p1[0] - g.p0[0]) * t; y = g.p0[1] + (g.p1[1] - g.p0[1]) * t; psi = g.psi; }
     else { psi = g.pin + (g.pout - g.pin) * t; z = g.c[0] + g.c[2] * Math.sin(psi); y = g.c[1] - g.c[2] * Math.cos(psi); }
-    joint(vSub, parent, x, y, z, 0, -psi, 0);
     // neighbouring links overlap round the wheels with their sides in one plane, which z-fights: every other link is
     // a few millimetres wider (and the odd one out of an odd count halfway), so no two neighbours share a side plane
     const wx = (i & 1) ? 1.012 : (i === TRACK_PATH.count - 1 && i > 0) ? 1.006 : 1;
-    w.box(vSub, 0, 0, 0, wx, 1, 1, col, mat, MESH.tank_link);   // (the link itself in both bands: its _l2 is the shadow pass's)
+    // parent * T(x, y, z) * Rx(-psi) * S(wx, 1, 1), written straight into the instance (the link itself in both bands:
+    // its _l2 is the shadow pass's): a turn about X alone is one cos and one sin - composing it in full, then the
+    // product, then box's own compose and product, had been ~25 trig calls and two 64-multiply products a link, ~160
+    // links a tank, every frame for each crewed or moving tank and IFV near enough
+    if (b.n >= b.cap) break;
+    const c = Math.cos(psi), sn = Math.sin(psi), o = b.n * BOX_STRIDE;
+    d[o] = p0 * wx; d[o + 1] = p1 * wx; d[o + 2] = p2 * wx; d[o + 3] = 0;
+    d[o + 4] = p4 * c - p8 * sn; d[o + 5] = p5 * c - p9 * sn; d[o + 6] = p6 * c - p10 * sn; d[o + 7] = 0;
+    d[o + 8] = p4 * sn + p8 * c; d[o + 9] = p5 * sn + p9 * c; d[o + 10] = p6 * sn + p10 * c; d[o + 11] = 0;
+    d[o + 12] = ox + p4 * y + p8 * z; d[o + 13] = oy + p5 * y + p9 * z; d[o + 14] = oz + p6 * y + p10 * z; d[o + 15] = 1;
+    d[o + 16] = col[0]; d[o + 17] = col[1]; d[o + 18] = col[2]; d[o + 19] = mat;
+    b.n++;
   }
 }
 // ---- the newer vehicles (docs/aaa-plan.md Stage 3; build_apc / build_aa / build_transport / build_emplacements in

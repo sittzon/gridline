@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -396,11 +396,21 @@ async function streamDetail() {
 // installs a pack's meshes, one pack at a time (the streamed ones and the scenery's lazy ones share the queue)
 let installing = Promise.resolve();
 function installPack(meshes) {
-  installing = installing.then(async () => {
-    const moved = await renderer.installMeshes(meshes);
-    if (moved.length) { instCache.clear(); G.staticDirty = true; G.staticFull = 'meshes'; }   // (what was cached or built with the meshes before them)
-  });
+  installing = installing.then(async () => meshesMoved(await renderer.installMeshes(meshes)));
   return installing;
+}
+// meshes moved to better levels (installMeshes' names): what was cached with the old ones is redone. The buildings'
+// static instances don't use meshes - only whether a prop has any (a container is a box until its mesh comes) - so a
+// full static rebuild (the cell sort: 30-50 ms on an iPhone) runs only when a prop's first mesh arrived; otherwise only
+// the prop sets, which installMeshes made again at their new meshes, are refilled. Every pack had forced a full one
+// (~160 a week in telemetry, each one 4-5 of them at a page load)
+function meshesMoved(moved) {
+  if (!moved.length) return moved;
+  instCache.clear(); meshesChanged();
+  const L = renderer.boxLooks;
+  if (!L || L.props !== Object.keys(renderer.propSets).length) { G.staticDirty = true; G.staticFull = 'meshes'; }
+  else renderer.refreshProps();
+  return moved;
 }
 // The scenery past the edge comes in packs of its own (tools/blender/model-packs.js SHOW_GROUPS: lazy, left out of the
 // stream), fetched for the biome being played once the far levels are in - every biome's had cost every client ~2 MB
@@ -792,7 +802,7 @@ function applySettings(changed = null) {
   SAVE[changed]?.();
   audio.setVolume(settings.volume);
   if (renderer) renderer.titleLight = settings.gfx === 'auto';   // (the title's light view is Auto's; a preset picked by hand shows there as chosen)
-  if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; G.staticFull = 'quality'; }   // static rebuild: sandbags are bags or boxes per preset
+  if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; }   // (a patch: the static instances read only the sandbag style from the preset, and patchStatic rebuilds in full itself when that flips - 'looks changed'; medium to high had forced a full one for nothing)
   if (gov && ['quality', 'fpsCap', 'resMode', 'prefer'].includes(changed)) { const P = gpuPolicy(); renderer.maxScale = targetScale(P); gov.setPolicy(P); }   // (and its step over whatever setQuality reset)
   else if (gov && changed) gov.apply(gov.state);
 }
@@ -1340,47 +1350,52 @@ function drawWires(dt, eye) {
   if (!wireSpans) {
     // map.powerSpans: pole to pole, pole to a house's eaves, house to house; each end held up by a box (the pole's
     // collider, the wall block the insulator is fixed to) and gone with it
-    wireSpans = (map.powerSpans || []).map((sp) => ({ a: sp.a, b: sp.b, boxes: sp.boxes, ph: Math.random() * 6.28, kick: 0, cable: !!sp.cable, guy: !!sp.guy }));
+    // what doesn't change is worked out once a span (its middle, length, sag, the line across it, each wire's ends);
+    // it had been again every frame for hundreds of spans
+    wireSpans = (map.powerSpans || []).map((sp) => {
+      const a = sp.a, b = sp.b, span = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1e-3, ends = [];
+      for (let side = -1; side <= 1; side += 2) {   // two wires, spread by each end's crossarm (0.55 m) or wall insulators
+        const sa = side * (a[4] ?? 0.55), sb = side * (b[4] ?? 0.55);
+        ends.push([a[0] + Math.cos(a[3]) * sa, a[1] + 0.17, a[2] - Math.sin(a[3]) * sa, b[0] + Math.cos(b[3]) * sb, b[1] + 0.17, b[2] - Math.sin(b[3]) * sb]);
+      }
+      return { a, b, boxes: sp.boxes, ph: Math.random() * 6.28, kick: 0, cable: !!sp.cable, guy: !!sp.guy,
+        mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2, mz: (a[2] + b[2]) / 2, span, sag: span * 0.035, nx: -(b[2] - a[2]) / span, nz: (b[0] - a[0]) / span, ends };
+    });
   }
   for (let i = wireKicks.length - 1; i >= 0; i--) if ((wireKicks[i].t += dt) > 0.2) wireKicks.splice(i, 1);
   const wind = (G.env.windSpeed || 0) * (0.5 + G.env.rain * 0.8);
   wireHelis.length = 0;   // helicopters with their rotors up to speed (their downwash shakes the wires), once a frame
   for (const v of G.vehicles.values()) if (isHeli(v.type) && v.rotorSpeed > 10) wireHelis.push(v);
+  const reach = 170 * cpu.c.dressK, reach2 = reach * reach;
   for (const sp of wireSpans) {
     if (!G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;   // a felled pole or a shot-away wall drops its spans
-    const mx = (sp.a[0] + sp.b[0]) / 2, mz = (sp.a[2] + sp.b[2]) / 2;
-    if (Math.hypot(mx - eye[0], mz - eye[2]) > (sp.cable ? 420 : 170 * cpu.c.dressK)) continue;   // the cable car's haul cables carry far
+    const mx = sp.mx, mz = sp.mz, ex = mx - eye[0], ez = mz - eye[2];
+    if (ex * ex + ez * ez > (sp.cable ? 420 * 420 : reach2)) continue;   // the cable car's haul cables carry far
     if (sp.guy) {   // a line's end: one taut guy wire from under the crossarm to its stake (both held by the pole)
-      const out = writerFor(mx, (sp.a[1] + sp.b[1]) / 2, mz, 5); if (!out) continue;
-      const dx = sp.b[0] - sp.a[0], dy = sp.b[1] - sp.a[1], dz = sp.b[2] - sp.a[2], L = Math.hypot(dx, dy, dz);
-      mat4.compose(wireM, mx, (sp.a[1] + sp.b[1]) / 2, mz, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), 0, 1, 1, 1);
-      out.box(wireM, 0, 0, 0, 0.014, 0.014, L, WIRE_COL, MAT.METAL);
+      const out = writerFor(mx, sp.my, mz, 5); if (!out) continue;
+      const dx = sp.b[0] - sp.a[0], dy = sp.b[1] - sp.a[1], dz = sp.b[2] - sp.a[2];
+      out.rod(mx, sp.my, mz, dx, dy, dz, 0.014, WIRE_COL, MAT.METAL);
       mat4.compose(wireM, sp.b[0], sp.b[1] + 0.06, sp.b[2], Math.atan2(-dx, -dz), 0, 0, 1, 1, 1);   // the stake's head
       out.box(wireM, 0, 0, 0, 0.09, 0.12, 0.09, GUY_STAKE, MAT.METAL);
       continue;
     }
-    for (const k of wireKicks) { const d = Math.hypot(k.x - mx, k.z - mz); if (d < 45) sp.kick = Math.max(sp.kick, k.k * (1 - d / 45)); }
+    for (const k of wireKicks) { const dx = k.x - mx, dz = k.z - mz, d2 = dx * dx + dz * dz; if (d2 < 2025) sp.kick = Math.max(sp.kick, k.k * (1 - Math.sqrt(d2) / 45)); }
     let heli = 0;
-    for (const v of wireHelis) { const d = Math.hypot(v.x - mx, v.z - mz), alt = v.y - sp.a[1]; if (d < 30 && alt < 25) heli = Math.max(heli, (1 - d / 30) * (1 - Math.max(0, alt) / 25)); }
+    for (const v of wireHelis) { const dx = v.x - mx, dz = v.z - mz, d2 = dx * dx + dz * dz, alt = v.y - sp.a[1]; if (d2 < 900 && alt < 25) heli = Math.max(heli, (1 - Math.sqrt(d2) / 30) * (1 - Math.max(0, alt) / 25)); }
     sp.kick *= Math.exp(-dt * 0.9);
     const amp = sp.cable ? 0 : 0.012 * wind + heli * 0.6 + sp.kick * 0.9;   // (the haul cables are taut under their cabins)
-    const span = Math.hypot(sp.b[0] - sp.a[0], sp.b[2] - sp.a[2]), sag = span * 0.035;
-    // out of view: none (near ones still cast their shadows); each segment's points are worked out in place, not as
-    // new arrays (hundreds of spans, 16 segments each, every frame)
-    const out = writerFor(mx, (sp.a[1] + sp.b[1]) / 2, mz, span / 2 + 1); if (!out) continue;
-    const nx = -(sp.b[2] - sp.a[2]) / span, nz = (sp.b[0] - sp.a[0]) / span;   // sideways, across the line
-    for (let side = -1; side <= 1; side += 2) {   // two wires, spread by each end's crossarm (0.55 m) or wall insulators
-      const sa = side * (sp.a[4] ?? 0.55), sb = side * (sp.b[4] ?? 0.55);
-      const x0 = sp.a[0] + Math.cos(sp.a[3]) * sa, y0 = sp.a[1] + 0.17, z0 = sp.a[2] - Math.sin(sp.a[3]) * sa;
-      const x1 = sp.b[0] + Math.cos(sp.b[3]) * sb, y1 = sp.b[1] + 0.17, z1 = sp.b[2] - Math.sin(sp.b[3]) * sb;
-      const swing = Math.sin(G.time * (1.2 + heli * 6) + sp.ph + side) * amp + Math.sin(G.time * 3.1 + sp.ph * 2) * amp * 0.25;
+    const sag = sp.sag, nx = sp.nx, nz = sp.nz, r = sp.cable ? 0.04 : 0.018;
+    // out of view: none (near ones still cast their shadows); each segment written straight from its direction (rod)
+    const out = writerFor(mx, sp.my, mz, sp.span / 2 + 1); if (!out) continue;
+    const sw2 = amp ? Math.sin(G.time * 3.1 + sp.ph * 2) * amp * 0.25 : 0;   // (the faster sway, the same on both wires)
+    for (let w = 0; w < 2; w++) {
+      const [x0, y0, z0, x1, y1, z1] = sp.ends[w], side = w ? 1 : -1;
+      const swing = amp ? Math.sin(G.time * (1.2 + heli * 6) + sp.ph + side) * amp + sw2 : 0, drop = sag + Math.abs(swing) * 0.3;
       let px = x0, py = y0, pz = z0;
       for (let k = 1; k <= 8; k++) {
         const t = k / 8, shape = 4 * t * (1 - t);
-        const cx = x0 + (x1 - x0) * t + nx * swing * shape, cy = y0 + (y1 - y0) * t - (sag + Math.abs(swing) * 0.3) * shape, cz = z0 + (z1 - z0) * t + nz * swing * shape;
-        const dx = cx - px, dy = cy - py, dz = cz - pz, L = Math.hypot(dx, dy, dz);
-        mat4.compose(wireM, (cx + px) / 2, (cy + py) / 2, (cz + pz) / 2, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), 0, 1, 1, 1);
-        out.box(wireM, 0, 0, 0, sp.cable ? 0.04 : 0.018, sp.cable ? 0.04 : 0.018, L, WIRE_COL, MAT.METAL);
+        const cx = x0 + (x1 - x0) * t + nx * swing * shape, cy = y0 + (y1 - y0) * t - drop * shape, cz = z0 + (z1 - z0) * t + nz * swing * shape;
+        out.rod((cx + px) / 2, (cy + py) / 2, (cz + pz) / 2, cx - px, cy - py, cz - pz, r, WIRE_COL, MAT.METAL);
         px = cx; py = cy; pz = cz;
       }
     }
@@ -6591,7 +6606,7 @@ function frameBody(now) {
     if (camVeh !== G.camVehPrev) {
       if (camVeh >= 0) input.adsLatch = false;
       // (board: one's own soldier drawn climbing in from where they stood, or out from the seat - boardingSoldier)
-      if (camVeh >= 0 && G.camVehPrev < 0) { G.camTrans = fromNow('enter', 0.65, 0.22); if (G.selfFoot) G.camTrans.board = { t0: G.time, from: G.selfFoot }; }
+      if (camVeh >= 0 && G.camVehPrev < 0) { G.camTrans = fromNow('enter', 0.65, 0.22); if (G.selfFoot) G.camTrans.board = { t0: G.time, from: { pos: G.selfFoot.pos.slice(), yaw: G.selfFoot.yaw } }; }
       else if (camVeh < 0 && G.camVehPrev >= 0) { G.camTrans = fromNow('exit', 0.55, 0.3); if (G.selfSeat) G.camTrans.board = { t0: G.time, from: G.selfSeat, veh: G.selfSeat.veh, seat: G.selfSeat.seat }; }
       else G.camTrans = fromNow('seat', 0.4, 0.12);   // straight from one vehicle to another
     } else if (camVeh >= 0 && s.seat !== G.camSeatPrev) G.camTrans = fromNow('seat', 0.4, 0.12);   // seat switch
@@ -6694,7 +6709,7 @@ function frameBody(now) {
     if (p.spotted > 0) p.spotted -= dt;
     if (p.stabT > 0) p.stabT = Math.max(0, p.stabT - dt / 0.38);
     if (p.veh >= 0) {
-      if (p.rideVeh !== p.veh) { p.board = p.alive && p.foot && G.time - p.foot.t < 0.3 && G.vehicles.get(p.veh) ? { t0: G.time, from: p.foot } : null; p.rideVeh = p.veh; }
+      if (p.rideVeh !== p.veh) { p.board = p.alive && p.foot && G.time - p.foot.t < 0.3 && G.vehicles.get(p.veh) ? { t0: G.time, from: { t: p.foot.t, pos: p.foot.pos.slice(), yaw: p.foot.yaw } } : null; p.rideVeh = p.veh; }   // (a copy: p.foot is filled in place)
       if (p.board && boardingSoldier(p, ro, true)) continue;
       p.board = null;
       writeRider(p, p.yaw, p.pitch);
@@ -6705,7 +6720,7 @@ function frameBody(now) {
     if (p.rideVeh >= 0) { p.board = p.alive && p.seatAt && G.time - p.seatAt.t < 0.3 ? { t0: G.time, from: { pos: p.seatAt.pos.slice(), yaw: p.seatAt.yaw }, veh: p.seatAt.veh, seat: p.seatAt.seat } : null; p.rideVeh = -1; }
     if (p.board && p.alive && boardingSoldier(p, ro, false)) continue;
     p.board = null;
-    if (p.alive) p.foot = { t: G.time, pos: [p.x, p.y, p.z], yaw: p.yaw };
+    if (p.alive) { const f = p.foot || (p.foot = { t: 0, pos: [0, 0, 0], yaw: 0 }); f.t = G.time; f.pos[0] = p.x; f.pos[1] = p.y; f.pos[2] = p.z; f.yaw = p.yaw; }   // (in place: two new objects a soldier a frame had gone to the garbage)
     // (cut into the fall: the death clip opens on the hit itself, which a 0.45 s fade had kept to a tenth of its size)
     const dead = p.alive ? 0 : Math.min(1, (G.time - (p.deadAt || G.time - 1)) / 0.15);
     // the server keeps a dead player where they died: a body killed mid-air (jumping, falling, bailing out of a
@@ -6713,7 +6728,7 @@ function frameBody(now) {
     let by = p.y;
     if (!p.alive) { by = fallingBody(p, dt); } else p.body = null;
     const a = soldierArgs.get(p) || (soldierArgs.set(p, {}), soldierArgs.get(p));   // (each player's own: no field carried over from another)
-    Object.assign(a, p); a.y = by; a.dead = dead; a.seated = false; a.cls = ro ? ro.cls : 0; a.far = Math.hypot(p.x - eye[0], p.z - eye[2]) > 55;   // (seated: boardingSoldier shares this object, and a ride ended by death, with no climb-out, left it seated)
+    Object.assign(a, p); a.y = by; a.dead = dead; a.seated = false; a.cls = ro ? ro.cls : 0; a.far = (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2 > 3025;   // (seated: boardingSoldier shares this object, and a ride ended by death, with no climb-out, left it seated)
     drawSoldier(a, p.id);
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
@@ -6742,7 +6757,7 @@ function frameBody(now) {
     Object.assign(me, { id: G.myId, board: CTb.board, veh: s.veh, seat: s.seat, x: s.x, y: s.y, z: s.z, yaw: input.yaw, pitch: 0, alive: 1, team: G.team, weapon: s.weapon, reload: 0, ads: false, sprint: false, prone: false });
     boardingSoldier(me, G.roster.get(G.myId), CTb.kind === 'enter', CTb.dur, eye);
   } else if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
-  if (G.alive && !inVeh && s.veh < 0) G.selfFoot = { pos: [s.x, s.y, s.z], yaw: input.yaw };
+  if (G.alive && !inVeh && s.veh < 0) { const f = G.selfFoot || (G.selfFoot = { pos: [0, 0, 0], yaw: 0 }); f.pos[0] = s.x; f.pos[1] = s.y; f.pos[2] = s.z; f.yaw = input.yaw; }
   else if (inVeh) G.selfSeat = { pos: riderFeet(inVeh, s.seat, G.selfSeat?.pos || [0, 0, 0]), yaw: inVeh.yaw, veh: s.veh, seat: s.seat };
   // own body, once the death cam pulls away from it
   if (!G.alive && G.deathCam > 1.8 + DEATH_EXTRA && G.death && !G.death.inVeh && !kcPlaying) {
@@ -7491,9 +7506,25 @@ function writeRider(p, yaw, pitch) {
   }, typeof p.id === 'number' ? p.id : 'rider' + p.id);   // (a soldier's own pose state: boarding and riding blend across)
 }
 
-const tmpM = mat4.create();
+const tmpM = mat4.create(), seatOf = new Map();
 // everything writeVehicle reads that changes from frame to frame, to the millimetre / milliradian (cachedDraw's key)
 const r3 = (x) => Math.round((x || 0) * 1000);
+// the same key as numbers, compared in place (vehicleTok): it had been a ~60-character string built for every parked
+// vehicle every frame, dozens of them. -> a count that moves on when anything in it changed (cachedDraw's key)
+const VK_N = 32;
+function vehicleTok(v) {
+  const k = v._kk || (v._kk = new Int32Array(VK_N)), S = v.susp, d = v.doorAims;
+  let i = 0, diff = false;
+  const put = (x) => { if (k[i] !== x) { k[i] = x; diff = true; } i++; };
+  put(v.type); put((v.make ?? v.team) | 0); put(v.team | 0); put(v.lod | 0); put(v.far ? 1 : 0);
+  put(r3(v.x)); put(r3(v.y)); put(r3(v.z)); put(r3(v.yaw)); put(r3(v.pitch)); put(r3(v.roll)); put(r3(v.bob));
+  put(S ? r3(S.h) : -1e9); put(S ? r3(S.p) : 0); put(S ? r3(S.r) : 0);
+  put(r3(v.turret)); put(r3(v.gun)); put(r3(v.wheel)); put(r3(v.wheelRear)); put(r3(v.steer)); put(r3(v.rotor)); put(v.lights ? 1 : 0);
+  put(r3(v.mgYaw)); put(r3(v.mgPitch)); put(r3(v.recoil)); put(r3(v.stab)); put(r3(v.radar)); put(v.hasRocket ? 1 : 0);
+  for (let j = 0; j < 2; j++) { const a = d?.[j]; put(a ? r3(a.yaw) : -1e9); put(a ? r3(a.pitch) : 0); }
+  if (diff || v._kv === undefined) { v._kv = (v._kv || 0) + 1; v._miss = (v._miss || 0) + 1; } else v._miss = 0;
+  return v._kv;
+}
 function vehicleKey(v) {
   const S = v.susp, d = v.doorAims;
   return `${v.type},${v.make ?? v.team},${v.team},${v.lod},${v.far ? 1 : 0},${r3(v.x)},${r3(v.y)},${r3(v.z)},${r3(v.yaw)},${r3(v.pitch)},${r3(v.roll)},${r3(v.bob)},${S ? `${r3(S.h)},${r3(S.p)},${r3(S.r)}` : '-'},`
@@ -7513,6 +7544,9 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     const vw = draw && writerFor(h.v.x, h.v.y + 1.5, h.v.z, isHeli(h.v.type) ? 8 : 4.5);
     if (vw) writeVehicle(vw, h.v);
   }
+  // who sits where, once a frame (veh * 8 + seat): each vehicle had searched every soldier for its gunners
+  seatOf.clear();
+  for (const p of G.remote.values()) if (p.veh >= 0 && !seatOf.has(p.veh * 8 + p.seat)) seatOf.set(p.veh * 8 + p.seat, p);
   for (const rv of G.vehicles.values()) {
     const D = VDEF[rv.type];
     const keep = rv === occupiedVehicle;
@@ -7521,7 +7555,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
       if (rv.type === VT.TRAIN_CAR) {
         let g = null;
         if (G.pred.veh === rv.id && G.pred.seat === 1) g = { yaw: input.yaw, pitch: input.pitch };
-        else for (const p of G.remote.values()) if (p.veh === rv.id && p.seat === 1) { g = p; break; }
+        else g = seatOf.get(rv.id * 8 + 1) || null;
         g ||= window.BF?.debugRiders?.find((d) => d.veh === rv.id && d.seat === 1) || null;
         const a = seatAim(rv, 1, g ? g.yaw : rv.yaw + Math.PI / 2, g ? g.pitch : 0, trAim);
         rv.mgYaw = Math.atan2(-a[0], -a[2]); rv.mgPitch = Math.asin(clamp(a[1], -1, 1));
@@ -7533,7 +7567,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     const gunSeat = rv.type === VT.HELI ? 1 : 1;
     let gunner = null;
     if (G.pred.veh === rv.id && G.pred.seat === gunSeat) gunner = { yaw: input.yaw, pitch: input.pitch };
-    else for (const p of G.remote.values()) if (p.veh === rv.id && p.seat === gunSeat) { gunner = p; break; }
+    else gunner = seatOf.get(rv.id * 8 + gunSeat) || null;
     gunner ||= window.BF?.debugRiders?.find((d) => d.veh === rv.id && d.seat === gunSeat) || null;   // dev hook
     rv.mgYaw = gunner ? gunner.yaw : (rv.type === VT.TANK ? rv.turret : rv.yaw);
     if (rv.type === VT.TRANSPORT) {   // the transport's two door gunners (seats 1, 2): each gun where its gunner aims
@@ -7542,7 +7576,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
         const seat = i + 1;
         let a = null;
         if (G.pred.veh === rv.id && G.pred.seat === seat) a = { yaw: input.yaw, pitch: input.pitch };
-        else for (const p of G.remote.values()) if (p.veh === rv.id && p.seat === seat) { a = p; break; }
+        else a = seatOf.get(rv.id * 8 + seat) || null;
         if (a) { const d = seatAim(rv, seat, a.yaw, a.pitch, doorTmp); rv.doorAims[i] = { yaw: Math.atan2(-d[0], -d[2]), pitch: Math.asin(clamp(d[1], -1, 1)) }; }
         else rv.doorAims[i] = null;
       }
@@ -7554,7 +7588,9 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     // an empty vehicle standing still, past full detail (the aerials' pennants are only gathered there), is the same
     // instances frame after frame: kept and copied while nothing that draws it changes (vehicleKey). On an iPhone the
     // vehicles were ~9% of the page's JavaScript, nearly all the dozens parked at the depots.
-    if (vw) { if (!keep && rv.alive && !rv.occ && rv.lod > 0 && window.BF?.vehCache !== false) cachedDraw(`veh${rv.id}${vw === dyn ? '' : 's'}`, vehicleKey(rv), vw, (w) => writeVehicle(w, rv)); else writeVehicle(vw, rv); }
+    // (a vehicle whose key changed three frames running - a boat bobbing at its jetty - is drawn directly: caching it
+    // every frame cost more than drawing it)
+    if (vw) { if (!keep && rv.alive && !rv.occ && rv.lod > 0 && window.BF?.vehCache !== false) { const tok = vehicleTok(rv); if (rv._miss > 2) writeVehicle(vw, rv); else cachedDraw(`veh${rv.id}${vw === dyn ? '' : 's'}`, tok, vw, (w) => writeVehicle(w, rv)); } else writeVehicle(vw, rv); }
     pm('vehicles.draw');
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
     if (!rv.alive && rv.plumeOnLanding) {   // a downed helicopter: fire and smoke trail while it falls, then a plume where it lands
@@ -9477,9 +9513,7 @@ window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { 
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and
   // what was cached or built with the old ones redone; returns the names that moved
   async installMeshes(meshes) {
-    const moved = await renderer.installMeshes(meshes);
-    if (moved.length) { instCache.clear(); G.staticDirty = true; G.staticFull = 'meshes'; }
-    return moved;
+    return meshesMoved(await renderer.installMeshes(meshes));
   },
   // BF.faces: every soldier's own face (faces.js); BF.faces.off = true draws them all as before, to compare
   faces: faceCfg,
