@@ -126,3 +126,23 @@ test('snapRefresh: an interval snaps to the nearest common display rate within 5
   assert.equal(snapRefresh(12.5), 12.5, 'no common rate near: as measured');
   assert.equal(snapRefresh(13.5), 1000 / 75, 'the nearest: 75 Hz, not 72');
 });
+
+test('buildSizedCells: the same sorted instances, cells, sizes and perm as buildCells then sortCellsBySize', async () => {
+  const { buildSizedCells } = await import('../gfx/cull.js');
+  const S = 20, n = 5000, data = new Float32Array(n * S);
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+  for (let i = 0; i < n; i++) {
+    const o = i * S, k = rnd() < 0.3 ? 1 : rnd() * 4;   // (many alike: ties keep their input order)
+    data[o] = k; data[o + 5] = rnd() < 0.5 ? k : rnd() * 3; data[o + 10] = rnd() * 2;
+    data[o + 12] = (rnd() - 0.5) * 900; data[o + 13] = rnd() * 20; data[o + 14] = (rnd() - 0.5) * 900; data[o + 15] = 1; data[o + 16] = i;
+  }
+  for (const measure of [undefined, shownSize]) {
+    const p1 = new Int32Array(n), a = buildCells(data, n, S, 32, new Float32Array(n * S), p1);
+    sortCellsBySize(a.sorted, a.cells, S, n, p1, measure);
+    const p2 = new Int32Array(n), b = buildSizedCells(data, n, S, 32, new Float32Array(n * S), p2, measure);
+    assert.deepEqual([...b.sorted], [...a.sorted]);
+    assert.deepEqual([...p2], [...p1]);
+    assert.equal(b.cells.length, a.cells.length);
+    a.cells.forEach((c, i) => { const d = b.cells[i]; assert.equal(d.off, c.off); assert.equal(d.n, c.n); assert.deepEqual(d.c, c.c); assert.equal(d.r, c.r); assert.deepEqual([...d.sizes], [...c.sizes]); });
+  }
+});

@@ -15,7 +15,7 @@ import { farGround, ringLoops } from '/shared/skirt.js';
 import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
-import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds, sortCellsBySize, cellTake, fitsSlot, shownSize, diameter } from '/fieldkit/gfx/cull.js';
+import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cellContainsInstance, refitCellBounds, cellTake, fitsSlot, shownSize, diameter } from '/fieldkit/gfx/cull.js';
 import { deviceClass, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
 import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
@@ -2018,11 +2018,11 @@ export class Renderer {
     // sort into 32 m cells so the frustum test (cullStatic) is per cell and each visible cell is one contiguous copy
     { if (!this.sortedBuf || this.sortedBuf.length < n * S) this.sortedBuf = new Float32Array(Math.ceil(n * 1.1) * S);   // (kept: sorted into, not made anew per rebuild)
       if (!sl.perm || sl.perm.length < n) { sl.perm = new Int32Array(Math.ceil(n * 1.1)); sl.cellOf = new Int32Array(Math.ceil(n * 1.1)); }
-      const { sorted, cells } = buildCells(data, n, S, 32, this.sortedBuf, sl.perm);
       // largest first in each cell, by what each covers (a thin piece counts as thin): cullStatic takes only what's big
-      // enough to see (sizeMeasure 'diameter': by bounding sphere, the cautious measure, to compare)
+      // enough to see (sizeMeasure 'diameter': by bounding sphere, the cautious measure, to compare). buildSizedCells:
+      // buildCells then sortCellsBySize in one, the same result with one copy of each instance and no sort per cell
       this.cellMeasure = this.sizeMeasure === 'diameter' ? diameter : shownSize;
-      sortCellsBySize(sorted, cells, S, n, sl.perm, this.cellMeasure);
+      const { sorted, cells } = buildSizedCells(data, n, S, 32, this.sortedBuf, sl.perm, this.cellMeasure);
       this.staticSorted = sorted; this.staticChunks = cells;
       // where everything landed: each box's slot, each extra group's slots, and each slot's cell
       for (let id = 0; id < NB; id++) if (sl.box[id] >= 0) sl.box[id] = sl.perm[sl.box[id]];

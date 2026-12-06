@@ -135,6 +135,60 @@ export function sortCellsBySize(sorted, cells, stride, n, perm = null, measure =
   }
   if (perm) for (let i = 0; i < n; i++) perm[i] = to[perm[i]];
 }
+// buildCells and sortCellsBySize in one: each instance's cell and size worked out from data as it stands, the order
+// found on indices alone (a radix sort by size over all of them, then dealt into the cells: size descending, ties in
+// input order, as sortCellsBySize's keys sort), and the instances copied once, straight into `out` - the pair copies
+// every instance three times (into the cells, out to a scratch array by size, back again) and sorts each cell.
+// Gives the same sorted data, cells (off, n, c, r, sizes) and perm as buildCells then sortCellsBySize; c.sizes are views
+// into one array. out: required (n * stride at least); perm: optional, as buildCells'
+const SC = { slot: new Int32Array(0), order: new Int32Array(0), tmp: new Int32Array(0), ks: new Uint32Array(0), cnt: new Int32Array(65536) };   // (scratch, kept between calls)
+export function buildSizedCells(data, n, stride, cell = 32, out, perm = null, measure = diameter) {
+  const S = stride;
+  if (SC.slot.length < n) { const m = Math.ceil(n * 1.2); SC.slot = new Int32Array(m); SC.order = new Int32Array(m); }
+  const slot = SC.slot, sizes = new Float32Array(n);   // (the cells' sizes: theirs to keep, one array)
+  const index = new Map(), counts = [], keys = [], touched = [];
+  for (let i = 0; i < n; i++) {
+    const cz = Math.floor(data[i * S + 14] / cell), cx = Math.floor(data[i * S + 12] / cell), k = cz * 4096 + cx;
+    let c;
+    if (cx >= -GRID_HALF && cx < GRID_HALF && cz >= -GRID_HALF && cz < GRID_HALF) {
+      const t = (cz + GRID_HALF) * GRID_N + cx + GRID_HALF;
+      c = CELL_OF[t];
+      if (c < 0) { c = CELL_OF[t] = counts.length; touched.push(t); keys.push(k); counts.push(0); }
+    } else {
+      c = index.get(k);
+      if (c === undefined) { c = counts.length; index.set(k, c); keys.push(k); counts.push(0); }
+    }
+    slot[i] = c; counts[c]++;
+  }
+  for (const t of touched) CELL_OF[t] = -1;
+  const corder = keys.map((_, c) => c).sort((a, b) => keys[a] - keys[b]), next = new Int32Array(counts.length), cells = [], byC = new Array(counts.length);
+  let off = 0;
+  for (const c of corder) { next[c] = off; cells.push(byC[c] = { key: keys[c], off, n: counts[c], min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }); off += counts[c]; }
+  // the order without comparisons: every instance's size key (its float32 bits inverted, so larger first) radix-sorted
+  // over all of them at once in two stable 16-bit passes, then dealt into the cells in that order (stable again) - so
+  // each cell's run is size descending with ties in input order, as sortCellsBySize's keys sort them. A native sort
+  // per cell had been most of a rebuild's cell step
+  const ks = SC.ks.length >= n ? SC.ks : (SC.ks = new Uint32Array(Math.ceil(n * 1.2))), a = SC.order, b2 = SC.tmp.length >= n ? SC.tmp : (SC.tmp = new Int32Array(Math.ceil(n * 1.2)));
+  for (let i = 0; i < n; i++) { SIZE_BITS[0] = measure(data, i * S); ks[i] = 0xffffffff - SIZE_U32[0]; a[i] = i; }
+  const cnt = SC.cnt;
+  for (let pass = 0, src = a, dst = b2; pass < 2; pass++, [src, dst] = [dst, src]) {
+    const sh = pass * 16;
+    cnt.fill(0);
+    for (let i = 0; i < n; i++) cnt[(ks[src[i]] >>> sh) & 0xffff]++;
+    for (let i = 0, t = 0; i < 65536; i++) { const c = cnt[i]; cnt[i] = t; t += c; }
+    for (let i = 0; i < n; i++) { const v = src[i]; dst[cnt[(ks[v] >>> sh) & 0xffff]++] = v; }
+  }   // (two passes: the order is back in a)
+  for (let j = 0; j < n; j++) {
+    const i = a[j], c = slot[i], at = next[c]++, bc = byC[c], d = at * S, o = i * S;
+    for (let q = 0; q < S; q++) out[d + q] = data[o + q];
+    SIZE_U32[0] = 0xffffffff - ks[i]; sizes[at] = SIZE_BITS[0];
+    if (perm) perm[i] = at;
+    includeInstance(bc, data, o);
+  }
+  for (const bc of cells) { bc.sizes = sizes.subarray(bc.off, bc.off + bc.n); finishCellBounds(bc); }
+  return { sorted: out, cells };
+}
+
 // How many of a size-sorted cell's instances are at least minPx across for a camera at cp with `k` pixels per radian
 // (render height / (2 tan(fov / 2))): measured at the nearest point of the cell's sphere, so never too few. A cell
 // without sizes (unsorted, or patched with something bigger than its slot) is taken whole.

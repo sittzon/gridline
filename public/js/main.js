@@ -582,8 +582,10 @@ function drawSoldier(p, key) {
       const off = act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0;
       mat4.compose(aimM, mx + sy * kb + cy * (side - off * 0.12), my + 0.035 - off * 0.1, mz + cy * kb - sy * (side - off * 0.12), p.yaw + st.runT * 0.45 + ready * 0.1 + off * 0.5, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12 - off * 0.8, ready * 0.1 + off * 0.3, 1, 1, 1);
     }
-    const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
-    const hw = writeHeldWeapon(ww || dynShadow, aimM, heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK));
+    const ww = writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK);
+    const mark = instMark(hwW);
+    const hw = writeHeldWeapon(hwW, aimM, hargs);
+    instKeep(st, hwW, mark, hargs);   // (what it wrote, kept: the frames between this soldier's updates move it along, carryPose)
     if ((act.k === 1 || act.k === 3) && !p.seated && !working) throwHand(ww || dynShadow, hw, act, mx, my, mz, p, dist > 30);
     armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL, hw.frames);
     (st.aim ||= new Float32Array(16)).set(aimM); st.armed = true;
@@ -604,11 +606,55 @@ function carryPose(p, st, rig, def, dist, lod) {
   out.set(st.pal, o);
   for (let k = o; k < o + len; k += 12) { out[k + 3] += dx; out[k + 7] += dy; out[k + 11] += dz; }
   if (st.armed && p.weapon !== undefined) {
-    const m = carryAim; m.set(st.aim); m[12] += dx; m[13] += dy; m[14] += dz;
-    const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
-    writeHeldWeapon(ww || dynShadow, m, heldArgs(p, -1, !ww || ww === dynShadow || dist > 30, dist > 9));   // (no reload pose between full updates, as before)
+    const ww = writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, far = !ww || ww === dynShadow || dist > 30, mid = dist > 9;
+    // the weapon as the last full update wrote it, moved along (its instances copied, the soldier's travel added): it
+    // had been put together again every frame - a dozen meshes, joints and mesh names a soldier - just to move it
+    if (!instReplay(st, hwW, p, far, mid, dx, dy, dz)) {
+      const m = carryAim; m.set(st.aim); m[12] += dx; m[13] += dy; m[14] += dz;
+      writeHeldWeapon(hwW, m, heldArgs(p, -1, far, mid));   // (no reload pose between full updates, as before)
+    }
   }
   pushSoldierRow(p, def, lod);
+}
+// a soldier's held weapon kept between its full updates (instKeep after writeHeldWeapon, instReplay in carryPose): its
+// instances by mesh, and what they were written for (the writer, the weapon, its attachments, the detail)
+const MARK = { n: new Int32Array(64), len: 0 };
+function instMark(w) {
+  if (MARK.n.length < w.buckets.length) MARK.n = new Int32Array(w.buckets.length * 2);
+  for (let k = 0; k < w.buckets.length; k++) MARK.n[k] = w.buckets[k].n;
+  MARK.len = w.buckets.length;
+  return MARK;
+}
+function instKeep(st, w, mark, h) {
+  const K = st.wk || (st.wk = { data: new Float32Array(64 * BOX_STRIDE), parts: [], np: 0, w: null });
+  let used = 0; K.np = 0;
+  for (let k = 0; k < w.buckets.length; k++) {
+    const b = w.buckets[k], n0 = k < mark.len ? mark.n[k] : 0, m = b.n - n0;
+    if (m <= 0) continue;
+    if (K.data.length < (used + m) * BOX_STRIDE) { const d = new Float32Array((used + m) * BOX_STRIDE * 2); d.set(K.data.subarray(0, used * BOX_STRIDE)); K.data = d; }
+    K.data.set(b.data.subarray(n0 * BOX_STRIDE, b.n * BOX_STRIDE), used * BOX_STRIDE);
+    const P = K.parts[K.np] || (K.parts[K.np] = [0, 0, 0]); P[0] = k; P[1] = used; P[2] = m; K.np++;
+    used += m;
+  }
+  K.w = w; K.weapon = h.weapon; K.prim = h.prim; K.att = h.att; K.far = h.far; K.mid = h.mid; K.tool = h.tool;
+  K.plain = h.reloadP < 0 && !(h.stabT > 0) && h.tool < 0;   // (a reload, a stab or a tool at work moves the gun: drawn again then)
+}
+function instReplay(st, w, p, far, mid, dx, dy, dz) {
+  const K = st.wk;
+  if (!K || !K.plain || K.w !== w || K.far !== far || K.mid !== mid || K.weapon !== p.weapon || K.prim !== (p.prim || 0) || K.att !== (p.att || 0) || p.stabT > 0 || p.reload) return false;
+  for (let j = 0; j < K.np; j++) {
+    const [k, at, m] = K.parts[j], b = w.bucket(k);
+    if (b.n + m > b.cap) continue;
+    const d = b.data, src = K.data;
+    let o = b.n * BOX_STRIDE;
+    for (let i = at; i < at + m; i++, o += BOX_STRIDE) {
+      const s0 = i * BOX_STRIDE;
+      for (let q = 0; q < BOX_STRIDE; q++) d[o + q] = src[s0 + q];
+      d[o + 12] += dx; d[o + 13] += dy; d[o + 14] += dz;
+    }
+    b.n += m;
+  }
+  return true;
 }
 const carryAim = new Float32Array(16), rowPool = [], classDefs = [], animArgs = {}, heldArg = {};
 // a class's character for a side: the Kessar Republic's (team 1) is its own build, <class>_k (build_characters.py
@@ -7255,10 +7301,11 @@ function updateSuspension(rv, fwdSpeed, dt) {
 // Only the arm triangles are drawn (renderer view-model pass), from bone-palette row 63.
 const fpRoot = mat4.create(), fpOff = mat4.create(), fpState = {};
 let fpReach = 0;
+const fpArgs = { root: null, noFace: true, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0, openL: 0 }, fpWl = [0, 0, 0], fpGrip = new Float32Array(16), fpFore = new Float32Array(16), fpFrames = { r: null, l: null, exact: true }, fpVm = { cls: '', row: 63, team: 0 };
 function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls, team } - the model lab's first-person view)
   const def = classDef(who?.cls ?? settings.cls ?? 0, who?.team ?? G.team);   // (the side's own build: classDef)
   if (!def) return;
-  const key = 'fp_' + def.name, rig = charRigs[key] || (charRigs[key] = new Rig(def, CHARS));
+  const key = def.fpKey || (def.fpKey = 'fp_' + def.name), rig = charRigs[key] || (charRigs[key] = new Rig(def, CHARS));
   const sh = rig.shoulderRest, K = 1.2;                     // first-person arms are drawn 20 % up (the view model sits far forward)
   rig.ikScale = K;
   mat4.compose(fpRoot, eye[0], eye[1], eye[2], yaw, pitch, 0, 1, 1, 1);
@@ -7269,12 +7316,19 @@ function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls
   mat4.compose(fpOff, -sh[0] * K, -0.32 - sh[1] * K + fpReach * 0.04, -0.1 - sh[2] * K + fpReach * 0.26, 0, 0, 0, K, K, K);
   mat4.multiply(fpRoot, fpRoot, fpOff);
   const tu = h.throwU ?? -1;   // (the left hand lobbing: cupped round it, spread as it goes, closing on the gun again)
-  animate(rig, { root: fpRoot, noFace: true, x: eye[0], y: eye[1], z: eye[2], yaw, pitch: 0, speed: 0, openL: tu >= 0 && tu < 1 ? handOpen(tu, 0.2, 0.55) : 0 }, fpState, G.frameDt || 0.016);
+  // (its arguments, the IK's inputs and the frame's note in objects of their own, filled in place: they had been
+  // eight new objects and arrays a frame)
+  const A = fpArgs; A.root = fpRoot; A.x = eye[0]; A.y = eye[1]; A.z = eye[2]; A.yaw = yaw; A.openL = tu >= 0 && tu < 1 ? handOpen(tu, 0.2, 0.55) : 0;
+  animate(rig, A, fpState, G.frameDt || 0.016);
   // knife: no left-hand grip, so the left arm hangs down out of view
-  const wl = h.wristL || [fpRoot[12] - fpRoot[0] * 0.25 - fpRoot[4] * 0.6, fpRoot[13] - fpRoot[1] * 0.25 - fpRoot[5] * 0.6, fpRoot[14] - fpRoot[2] * 0.25 - fpRoot[6] * 0.6];
-  armIK(rig, h.grip.slice(), h.fore ? h.fore.slice() : fpRoot.slice(), h.wristR, wl, h.frames ? { r: h.frames.r, l: h.frames.l, exact: true } : FP_GRIP);   // (the view model's hands as tuned, FP_GRIP; the pistol's fitted frames, its own)
+  let wl = h.wristL;
+  if (!wl) { wl = fpWl; wl[0] = fpRoot[12] - fpRoot[0] * 0.25 - fpRoot[4] * 0.6; wl[1] = fpRoot[13] - fpRoot[1] * 0.25 - fpRoot[5] * 0.6; wl[2] = fpRoot[14] - fpRoot[2] * 0.25 - fpRoot[6] * 0.6; }
+  fpGrip.set(h.grip); fpFore.set(h.fore || fpRoot);
+  let fr = FP_GRIP;
+  if (h.frames) { fr = fpFrames; fr.r = h.frames.r; fr.l = h.frames.l; }
+  armIK(rig, fpGrip, fpFore, h.wristR, wl, fr);   // (the view model's hands as tuned, FP_GRIP; the pistol's fitted frames, its own)
   writePalette(rig, charFrame.palette, 63 * CHARS.nb * 12);
-  charFrame.vm = { cls: def.name, row: 63, team: who?.team ?? G.team };
+  const vm = fpVm; vm.cls = def.name; vm.row = 63; vm.team = who?.team ?? G.team; charFrame.vm = vm;
 }
 
 // a dead body falls under gravity until it lands on a floor, a deck or the ground below where it died
