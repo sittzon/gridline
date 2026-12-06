@@ -1413,8 +1413,26 @@ function drawWires(dt, eye) {
   wireHelis.length = 0;   // helicopters with their rotors up to speed (their downwash shakes the wires), once a frame
   for (const v of G.vehicles.values()) if (isHeli(v.type) && v.rotorSpeed > 10) wireHelis.push(v);
   const reach = 170 * cpu.c.dressK, reach2 = reach * reach;
+  // the cable cars' haul cables are taut and still: drawn once and kept (still: culled to the view instance by
+  // instance and cast into the cached shadow), made again only when one of their ends goes or comes back
+  let cableKey = 0, cables = 0;
+  for (let i = 0; i < wireSpans.length; i++) { const sp = wireSpans[i]; if (sp.cable) { cables++; if (G.visAlive[sp.boxes[0]] && G.visAlive[sp.boxes[1]]) cableKey += i + 1; } }
+  if (cables) cachedDraw('wires.cable', cableKey, dyn, (w) => {
+    for (const sp of wireSpans) {
+      if (!sp.cable || !G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;
+      for (let j = 0; j < 2; j++) {
+        const [x0, y0, z0, x1, y1, z1] = sp.ends[j];
+        let px = x0, py = y0, pz = z0;
+        for (let k = 1; k <= 8; k++) {
+          const t = k / 8, shape = 4 * t * (1 - t), cx = x0 + (x1 - x0) * t, cy = y0 + (y1 - y0) * t - sp.sag * shape, cz = z0 + (z1 - z0) * t;
+          w.rod((cx + px) / 2, (cy + py) / 2, (cz + pz) / 2, cx - px, cy - py, cz - pz, 0.04, WIRE_COL, MAT.METAL);
+          px = cx; py = cy; pz = cz;
+        }
+      }
+    }
+  }, true);
   for (const sp of wireSpans) {
-    if (!G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;   // a felled pole or a shot-away wall drops its spans
+    if (sp.cable || !G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;   // a felled pole or a shot-away wall drops its spans (the cables: above)
     const mx = sp.mx, mz = sp.mz, ex = mx - eye[0], ez = mz - eye[2];
     if (ex * ex + ez * ez > (sp.cable ? 420 * 420 : reach2)) continue;   // the cable car's haul cables carry far
     if (sp.guy) {   // a line's end: one taut guy wire from under the crossarm to its stake (both held by the pole)
@@ -7301,7 +7319,7 @@ function updateSuspension(rv, fwdSpeed, dt) {
 // Only the arm triangles are drawn (renderer view-model pass), from bone-palette row 63.
 const fpRoot = mat4.create(), fpOff = mat4.create(), fpState = {};
 let fpReach = 0;
-const fpArgs = { root: null, noFace: true, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0, openL: 0 }, fpWl = [0, 0, 0], fpGrip = new Float32Array(16), fpFore = new Float32Array(16), fpFrames = { r: null, l: null, exact: true }, fpVm = { cls: '', row: 63, team: 0 };
+const fpArgs = { root: null, noFace: true, arms: true, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0, openL: 0 }, fpWl = [0, 0, 0], fpGrip = new Float32Array(16), fpFore = new Float32Array(16), fpFrames = { r: null, l: null, exact: true }, fpVm = { cls: '', row: 63, team: 0 };
 function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls, team } - the model lab's first-person view)
   const def = classDef(who?.cls ?? settings.cls ?? 0, who?.team ?? G.team);   // (the side's own build: classDef)
   if (!def) return;

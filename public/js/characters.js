@@ -42,6 +42,13 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       if (armBone[dominant(a)] && armBone[dominant(b)] && armBone[dominant(d)]) keep.push(a, b, d);
     }
     classes[name].arms = { idx: L0.u32 ? new Uint32Array(keep) : new Uint16Array(keep), count: keep.length, u32: L0.u32 };
+    // the bones those triangles' vertices are weighted to at all, and every bone above them (forward kinematics runs
+    // down from the root): the first-person arms are animated on these alone (animate's p.arms), ~half the skeleton -
+    // legs, neck, head and face had been posed every frame for a mesh that never reads them
+    const used = new Uint8Array(c.bones.length);
+    for (const v of keep) for (let k = 0; k < 4; k++) if (V[v * 32 + 28 + k] > 0) used[V[v * 32 + 24 + k]] = 1;
+    for (let i = c.bones.length - 1; i >= 0; i--) if (used[i]) for (let j = c.bones[i].parent; j >= 0 && !used[j]; j = c.bones[j].parent) used[j] = 1;
+    classes[name].armBones = Int16Array.from(c.bones.flatMap((b, i) => (used[i] ? [i] : [])));
     // the eyeballs' centres in the rest pose (a sphere fitted to each eye's vertices, material 5: their mean sits
     // well forward, the hidden back of the ball having been culled): the skin shader places the face's shading and
     // paint round them (SKIN_FS uEyeL / uEyeR)
@@ -457,8 +464,9 @@ export function animate(rig, p, st, dt, aimOut) {
     st.deadT = (st.deadT || 0) + dt;
   } else st.deadT = 0;
   // --- blend (p.body: the body bones alone, for a mesh skinned to them - Rig.body)
-  const only = p.body ? rig.body : null;
-  rig.reduced = !!only;
+  // (p.arms: the first-person arms' bones alone, def.armBones - their fingers' grip pass included)
+  const armsOnly = !!(p.arms && rig.def.armBones), only = armsOnly ? rig.def.armBones : p.body ? rig.body : null;
+  rig.reduced = !!only && !armsOnly; rig.armsOnly = armsOnly;
   rig.loc.fill(0); rig.rot.fill(0);
   const ph = st.phase, k = Math.min(1, sv / 0.6);
   const dead = p.dead || 0, alive = 1 - dead, mvClip = st.mvW > 0.001 && C[MOVE_CLIPS[st.mvK]], free = mvClip ? 1 - st.mvW : 1;
@@ -490,7 +498,7 @@ export function animate(rig, p, st, dt, aimOut) {
   if (dead > 0) { const dc = st.deathClip || C.death; sampleInto(rig, dc, Math.min(1, st.deadT / (0.95 * dc.frames / 40)), dead, null, only); }   // (0.95 s for a 40-frame clip, the others in proportion)
   }
   // fingers: grip pose on top of everything (weights there are zero in every other clip; a body mesh has it baked in)
-  if (!only) {
+  if (!only || armsOnly) {
     if (!rig.fingerMask) { rig.fingerMask = rig.def.bones.map((b) => /^(index|middle|ring|pinky|thumb)/.test(b.name)); rig.fingers = Int16Array.from(rig.fingerMask.flatMap((f, i) => (f ? [i] : []))); }
     for (let k = 0, F = rig.fingers; k < F.length; k++) { const i = F[k], a = i * 3, b = i * 4; rig.loc[a] = rig.loc[a + 1] = rig.loc[a + 2] = 0; rig.rot[b] = rig.rot[b + 1] = rig.rot[b + 2] = rig.rot[b + 3] = 0; }
     sampleInto(rig, C.grip, 0, 1, rig.fingerMask);
@@ -795,7 +803,7 @@ export function boneMat(rig, name) { return rig.world[rig.index[name]]; }
 
 // skinning palette: per bone the top 3 rows of world * invBind (12 floats) into out at offset
 export function writePalette(rig, out, off) {   // (straight into out: only the 12 products kept, row by row)
-  const bones = rig.def.bones, only = rig.reduced ? rig.body : null;   // (a body mesh reads no other bone: theirs are left as they were)
+  const bones = rig.def.bones, only = rig.reduced ? rig.body : rig.armsOnly ? rig.def.armBones : null;   // (a body mesh reads no other bone, nor the arms' mesh: theirs are left as they were)
   for (let k = 0, n = only ? only.length : rig.nb; k < n; k++) {
     const i = only ? only[k] : k, W = rig.world[i], B = bones[i].invBind, o = off + i * 12;
     for (let r = 0; r < 3; r++) {
