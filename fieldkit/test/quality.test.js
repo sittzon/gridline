@@ -323,3 +323,27 @@ test('meter: 30 fps on 60 Hz with callbacks wobbling off the refresh, each long 
   for (const dt of [33, 50, 33, 33, 50, 33, 33, 33, 50, 33, 33, 33]) { t += dt; m2.push(t, dt, 4); }
   assert.equal(m2.take(t + 600, 1000 / 30, 1000 / 60).late, 3);
 });
+
+// frames straight into the governor: every one `slot` ms but a refresh lost on every `every`-th, whatever the step
+function lostRefreshes(G, every, secs) {
+  clock.now = 0;
+  for (let i = 1; clock.now < secs * 1000; i++) { const dt = i % every ? 1000 / 30 : 1000 / 20; clock.now += dt; G.frame(dt, 4); }
+}
+
+test('governor: a refresh lost now and then at every step (an iPhone at 30 fps) is noise, and Auto still climbs', () => {
+  // ~5% of frames a refresh late (50 ms, not made up) whatever the step: Auto had read it as pressure at its lowest
+  // step and never tried a better one
+  const G = gov({ device: 'phone', pins: () => ({ fps: 30 }) });
+  G.g = G.P.steps.length - 1;
+  lostRefreshes(G, 19, 240);
+  assert.equal(G.g, 0, `climbed to the top step (${G.g}: ${G.why})`);
+});
+
+test('governor: a step never quiet enough to climb from checks a cheaper one, and climbs once that is as late', () => {
+  // settled where its lateness (4%) wasn't enough to step down, with nothing cheaper ever seen to tell that it's the
+  // device's, not the step's
+  const G = gov({ device: 'phone', pins: () => ({ fps: 30 }) });
+  G.g = G.P.steps.length - 3;
+  lostRefreshes(G, 25, 240);
+  assert.equal(G.g, 0, `climbed to the top step (${G.g}: ${G.why})`);
+});
