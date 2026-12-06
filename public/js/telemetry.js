@@ -121,10 +121,13 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
     if (!gpuWas && r.gpu.ext) { r.gpu.ms = {}; r.gpu.on = true; }   // (where the browser has the timer: not Safari)
     const lt = longTasks, lm = longMs;
     try {
-      const s = await watchSample(ctx.watch(), seconds);
+      const B = window.BF, showWas = B?.profShow;
+      if (B) B.profShow = true;   // (each showpiece's CPU in the sample, showMs: measured on the phones, not inferred)
+      let s;
+      try { s = await watchSample(ctx.watch(), seconds); } finally { if (B) B.profShow = showWas; }
       pending.push({
         t: Math.round((performance.now() - t0) / 1000), mode: ctx.mode(), ...s, frames: takeFrames(),
-        longTasks: longTasks - lt, longTaskMs: Math.round(longMs - lm), cpuLevel: ctx.cpuLevel(), preset: r.qualityName, relief: r.relief || 0, rebuilds: ctx.rebuilds?.(),
+        longTasks: longTasks - lt, longTaskMs: Math.round(longMs - lm), cpuLevel: ctx.cpuLevel(), scenery: ctx.scenery?.(), preset: r.qualityName, relief: r.relief || 0, rebuilds: ctx.rebuilds?.(),
         net: ctx.net(), visible: document.visibilityState, ...(gpuFrame ? { gpuFrame } : {}), power: power(), cpuProbe: cpuProbe(),
       });
       if (pending.length > MAX_PENDING) pending.shift();

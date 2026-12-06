@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FrameProfiler, BootLog } from '../devtools/profiler.js';
-import { loadMeshes, streamMeshes } from '../assets/meshes.js';
+import { loadMeshes, streamMeshes, loadPack } from '../assets/meshes.js';
 
 test('frame profiler: off costs nothing and records nothing; on, stages per frame', async () => {
   const p = new FrameProfiler();
@@ -57,4 +57,24 @@ test('mesh packs: streamed one pack at a time in the manifest\'s order, each mes
   assert.deepEqual(seen, [[0, 'far', ['tree_l2'], 7], [1, 'near', ['tree'], 9]]);
   const all = await loadMeshes('/m/', { json: res(JSON.stringify(manifest)), packs: { 'a.bin': res(one(7)), 'b.bin': res(one(9)) } });
   assert.deepEqual(Object.keys(all).sort(), ['tree', 'tree_l2']);
+});
+
+test('mesh packs: a lazy pack is left out of the stream and fetched by loadPack; loadMeshes takes it too', async () => {
+  const one = (x) => { const v = new Float32Array([x, 0, 0, 0, 1, 0, 1]), i = new Uint16Array([0, 0]), b = new Uint8Array(v.byteLength + i.byteLength); b.set(new Uint8Array(v.buffer)); b.set(new Uint8Array(i.buffer), v.byteLength); return b; };
+  const e = (p) => ({ p, vo: 0, vc: 1, io: 28, ic: 2, min: [0, 0, 0], max: [1, 1, 1] });
+  const manifest = { packs: [{ name: 'far', file: 'a.bin' }, { name: 'extra', file: 'c.bin', lazy: true }, { name: 'near', file: 'b.bin' }], meshes: { tree: e(0), ship: e(1), rock: e(2) } };
+  const files = { 'a.bin': one(1), 'b.bin': one(2), 'c.bin': one(3) }, asked = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => { const f = url.split('/').pop(); asked.push(f); return f === 'models.json' ? new Response(JSON.stringify(manifest)) : new Response(files[f]); };
+  try {
+    const seen = []; let got = null;
+    const M = await streamMeshes('/m/', (meshes, pack) => { seen.push([pack.name, Object.keys(meshes)]); }, null, { onManifest: (m) => { got = m; } });
+    assert.deepEqual(seen, [['far', ['tree']], ['near', ['rock']]]);
+    assert.ok(got && !asked.includes('c.bin'), 'the manifest handed over; the lazy pack not fetched');
+    const lazy = await loadPack('/m/', M, 'extra');
+    assert.deepEqual(Object.keys(lazy), ['ship']);
+    assert.equal(lazy.ship.verts[0], 3);
+    assert.equal(await loadPack('/m/', M, 'none'), null);
+    assert.deepEqual(Object.keys(await loadMeshes('/m/')).sort(), ['rock', 'ship', 'tree']);
+  } finally { globalThis.fetch = real; }
 });

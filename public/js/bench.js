@@ -329,7 +329,12 @@ function viewOf(G, renderer) {
 // (also what telemetry.js sends)
 export async function watchSample({ G, renderer, gov, fx, profile, quality }, seconds = 3) {
   renderer.gpu.take?.();   // (the per-frame sums start now)
-  const p = await profile(seconds), cpu = Object.entries(p.msPerFrame);
+  const p = await profile(seconds);
+  // each showpiece's own CPU (main.js spm, 'sp.<name>', while BF.profShow is on: telemetry's samples turn it on) taken
+  // out into showMs and summed back into 'showpieces', as it reads without them
+  const showMs = {};
+  for (const k of Object.keys(p.msPerFrame)) if (k.startsWith('sp.')) { const v = p.msPerFrame[k]; delete p.msPerFrame[k]; if (v >= 0.005) showMs[k.slice(3)] = r2(v); p.msPerFrame.showpieces = r2((p.msPerFrame.showpieces || 0) + v); }
+  const cpu = Object.entries(p.msPerFrame).sort((a, b) => b[1] - a[1]);
   const gpu = Object.entries(renderer.gpu.ms || {}).sort((a, b) => b[1] - a[1]), per = renderer.gpu.take?.();
   const perFrame = per?.frames ? Object.entries(per.perFrame).sort((a, b) => b[1] - a[1]) : [];
   return {
@@ -351,6 +356,7 @@ export async function watchSample({ G, renderer, gov, fx, profile, quality }, se
       destroyed: G.visAlive ? G.visAlive.reduce((a, v) => a + (v ? 0 : 1), 0) : 0, falling: renderer.falling?.size ?? 0,
       soldiers: G.remote.size, vehicles: G.vehicles.size, events: G.events?.length ?? G.events?.queue?.length ?? null, lights: renderer.numLights, staticBoxes: renderer.staticBoxesView?.count ?? 0 },
     msPerFrame: p.msPerFrame,
+    ...(Object.keys(showMs).length ? { showMs } : {}),
   };
 }
 

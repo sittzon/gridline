@@ -42,21 +42,37 @@ export class Effects {
     if (this.density < 1 && !o.add && !o.type && !o.keep && Math.random() > this.density) return null;   // (keep: a smoke screen, gameplay - never thinned)
     // Weather has its own budget so it cannot displace smoke or spend the CPU level's smoke allowance.
     if (!weather && !o.add && !o.type && !o.keep && this.p.length - this.weatherCount >= this.budget) return null;
-    // keepMax (a phone's): the kept ones - smoke screens, rocket trails, plumes - have a ceiling of their own there (an
-    // iPhone's fights had 4,000+ alive); counted by update(), and here as they're added
-    if (o.keep && this.keepMax && this.keepN >= this.keepMax) return null;
-    if (o.keep) this.keepN = (this.keepN || 0) + 1;
+    // keepMax (a phone's): the kept ones - smoke screens - have a ceiling of their own there (an iPhone's fights had
+    // 4,000+ alive); counted by update(), and here as they're added. Scenery that's kept (o.scene: rocket trails, an
+    // avalanche's powder) counts against sceneMax instead, never against the smoke screens' room, and never takes a
+    // live particle's slot: sharing the one ceiling, a rocket salvo past the edge had left a phone's smoke grenade thin
+    // or missing - soldiers it hid from everyone else in plain sight there
+    const scene = !!o.scene;
+    if (scene) {
+      if (this.sceneMax && this.sceneN >= this.sceneMax) return null;
+      this.sceneN = (this.sceneN || 0) + 1;
+    } else if (o.keep) {
+      if (this.keepMax && this.keepN >= this.keepMax) return null;
+      this.keepN = (this.keepN || 0) + 1;
+    }
     let q = this.free.pop();
     if (!q) {
+      if (scene) return null;
       const ambient = this.weatherCount ? this.p.findIndex((p) => p.weather) : -1;
       if (ambient >= 0) { q = this.p.splice(ambient, 1)[0]; this.weatherCount--; }
-      else { q = this.p.shift(); if (!q) return null; }
+      else {
+        // the oldest that isn't gameplay smoke gives way (a smoke screen's puff is taken only when there's nothing else)
+        let i = 0;
+        while (i < this.p.length && this.p[i].keep && !this.p[i].scene) i++;
+        if (i >= this.p.length) i = 0;
+        q = this.p.splice(i, 1)[0]; if (!q) return null;
+      }
     }
     q.weather = weather;
     if (weather) this.weatherCount++;
     q.x = o.x; q.y = o.y; q.z = o.z;
     q.vx = o.vx || 0; q.vy = o.vy || 0; q.vz = o.vz || 0;
-    q.life = 0; q.max = o.life || 1; q.gone = false; q.keep = !!o.keep;
+    q.life = 0; q.max = o.life || 1; q.gone = false; q.keep = !!o.keep || scene; q.scene = scene;
     q.s0 = o.s0 ?? 1; q.s1 = o.s1 ?? q.s0;
     // (colours copied into the particle's own arrays: it keeps nothing of the caller's, so callers may pass constants)
     const c0 = o.c0 || WHITE, c1 = o.c1 || c0, a = q.c0, b = q.c1 !== a ? q.c1 : (q.c1 = [1, 1, 1]);
@@ -474,7 +490,7 @@ export class Effects {
     this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 2.2 * k, s1: 2.2 * k, life, c0: [14, 7, 2], a: 1 });
   }
   mlrsTrail(x, y, z, vx, vy, vz, k = 1) {   // (k: how much longer each puff, laid that much further apart - a lower effect level thins it evenly: dropped at random, its ribbon fell into dashes)
-    this.spawn({ keep: true, x, y, z, vx: vx * 0.04 + rnd(-0.4, 0.4), vy: vy * 0.04 + rnd(-0.2, 0.5), vz: vz * 0.04 + rnd(-0.4, 0.4), type: P_TYPE.SMOKE, s0: rnd(2.6, 3.4), s1: rnd(9, 13), stretch: 4 * k, life: rnd(5, 7), c0: [0.62, 0.6, 0.57], c1: [0.78, 0.78, 0.77], a: 0.5, drag: 0.5, fadeIn: 0.02 });   // (stretch: drawn 8 m long along the rocket's way, one every ~6 m, so they run together)
+    this.spawn({ keep: true, scene: true, x, y, z, vx: vx * 0.04 + rnd(-0.4, 0.4), vy: vy * 0.04 + rnd(-0.2, 0.5), vz: vz * 0.04 + rnd(-0.4, 0.4), type: P_TYPE.SMOKE, s0: rnd(2.6, 3.4), s1: rnd(9, 13), stretch: 4 * k, life: rnd(5, 7), c0: [0.62, 0.6, 0.57], c1: [0.78, 0.78, 0.77], a: 0.5, drag: 0.5, fadeIn: 0.02 });   // (stretch: drawn 8 m long along the rocket's way, one every ~6 m, so they run together)
   }
   // a smoke grenade popped to mark a landing zone (main.js drawMedevac): thick green smoke welling up and drifting off
   // with the wind (wx, wz)
@@ -498,10 +514,10 @@ export class Effects {
   powder(x, y, z, vx, vz, k, tower = false) {
     if (tower)   // a billow boiling up off the front and climbing over the ridges, lightening as it rises into the sun
       return this.spawn({ x: x + rnd(-8, 8), y: y + rnd(2, 8), z: z + rnd(-8, 8), vx: vx * rnd(0.3, 0.6) + rnd(-2, 2), vy: rnd(10, 18) * (0.5 + k * 0.6), vz: vz * rnd(0.3, 0.6) + rnd(-2, 2),
-        type: P_TYPE.SMOKE, s0: rnd(20, 30), s1: rnd(90, 130) * (0.7 + k * 0.4), life: rnd(22, 30), c0: [0.36, 0.4, 0.5], c1: [0.86, 0.88, 0.92], a: 2.3, drag: 0.25, grav: 1.1, fadeIn: 0.03, keep: true });
+        type: P_TYPE.SMOKE, s0: rnd(20, 30), s1: rnd(90, 130) * (0.7 + k * 0.4), life: rnd(22, 30), c0: [0.36, 0.4, 0.5], c1: [0.86, 0.88, 0.92], a: 2.3, drag: 0.25, grav: 1.1, fadeIn: 0.03, keep: true, scene: true });
     // the body of it hugging the slope: shadowed, blue-grey
     return this.spawn({ x: x + rnd(-6, 6), y: y + rnd(0, 3), z: z + rnd(-6, 6), vx: vx * rnd(0.5, 0.9) + rnd(-3, 3), vy: rnd(4, 9) * (0.4 + k), vz: vz * rnd(0.5, 0.9) + rnd(-3, 3),
-      type: P_TYPE.SMOKE, s0: rnd(14, 22), s1: rnd(45, 70) * (0.7 + k * 0.4), life: rnd(14, 20), c0: [0.3, 0.34, 0.42], c1: [0.68, 0.72, 0.8], a: 1.8, drag: 0.35, grav: 0.5, fadeIn: 0.03, keep: true });
+      type: P_TYPE.SMOKE, s0: rnd(14, 22), s1: rnd(45, 70) * (0.7 + k * 0.4), life: rnd(14, 20), c0: [0.3, 0.34, 0.42], c1: [0.68, 0.72, 0.8], a: 1.8, drag: 0.35, grav: 0.5, fadeIn: 0.03, keep: true, scene: true });
   }
   snowDust(x, y, z) {
     this.spawn({ x: x + rnd(-10, 10), y: y + rnd(0, 2), z: z + rnd(-10, 10), vx: rnd(-1, 1), vy: rnd(0.3, 1.2), vz: rnd(-1, 1), type: P_TYPE.SMOKE,
@@ -705,11 +721,11 @@ export class Effects {
     const wx = wind ? wind[0] * wind[2] : 0, wz = wind ? wind[1] * wind[2] : 0;
     const wk = 1 - Math.exp(-dt * 0.6), fk = 1 - Math.exp(-dt * 2.2);
     const T = (this.t = (this.t || 0) + dt), ws = wind ? wind[2] : 0;
-    let gone = 0, excessWeather = Math.max(0, this.weatherCount - this.weatherBudget), keepN = 0;
+    let gone = 0, excessWeather = Math.max(0, this.weatherCount - this.weatherBudget), keepN = 0, sceneN = 0;
     for (let i = this.p.length - 1; i >= 0; i--) {
       const q = this.p[i];
       q.life += dt;
-      if (q.keep && q.life < q.max) keepN++;
+      if (q.keep && q.life < q.max) { if (q.scene) sceneN++; else keepN++; }
       if (q.life >= q.max || (q.weather && excessWeather > 0)) {
         if (q.weather) {
           this.weatherCount--;
@@ -742,7 +758,7 @@ export class Effects {
       q.rot += q.rv * dt;
       if (q.grav < -1 && q.type === P_TYPE.STREAK) { const g = map.heightAt(q.x, q.z); if (q.y < g) { q.y = g; q.vy *= -0.3; q.vx *= 0.5; q.vz *= 0.5; } }
     }
-    this.keepN = keepN;
+    this.keepN = keepN; this.sceneN = sceneN;
     if (gone) {   // the spent ones out in one pass, in order (a splice each was O(n) per particle; smoke draws in spawn order)
       let j = 0;
       for (const q of this.p) if (!q.gone) this.p[j++] = q;

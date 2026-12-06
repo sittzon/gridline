@@ -1,8 +1,8 @@
 // Gridline client entry point.
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
-import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE } from './models.js';
+import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -376,12 +376,11 @@ async function streamDetail() {
   const gear = new Promise((res) => { firstPack = res; });
   streamMeshes(undefined, async (meshes, pack, k) => {
     boot(`meshes ${pack.name} downloaded`);
-    const moved = await renderer.installMeshes(meshes);
-    if (moved.length) { instCache.clear(); G.staticDirty = true; G.staticFull = 'meshes'; }   // (what was cached or built with the meshes before them)
+    await installPack(meshes);
     boot(`meshes ${pack.name} installed`);
-    if (k === 0) firstPack();
+    if (k === 0) { firstPack(); showMeshes.far = true; loadShowMeshes(); }   // (the biome's scenery after the far levels: the battlefield first)
     if (pack.name === new URLSearchParams(location.search).get('meshes')) await new Promise(() => {});   // dev: ?meshes=far stops after that pack (what a slow connection shows meanwhile)
-  }, detailFiles.meshes).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => firstPack());
+  }, detailFiles.meshes, { onManifest: (m) => { showMeshes.manifest = m; } }).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => firstPack());
   try {
     const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps() })
       .then((c) => { boot('characters downloaded'); return c; })]);
@@ -393,6 +392,31 @@ async function streamDetail() {
   // the startup timeline, once a page load (npm run telemetry prints it as 'startup', per device; warm = from the
   // service worker's cache)
   telemetry?.event('boot', { warm: !!navigator.serviceWorker?.controller, steps: Object.fromEntries(bootLog.map(([k, t]) => [k.replace(/ \(.*\)/, ''), t])), firstFrame: G.firstStages, audio: { ...audioStart } });
+}
+// installs a pack's meshes, one pack at a time (the streamed ones and the scenery's lazy ones share the queue)
+let installing = Promise.resolve();
+function installPack(meshes) {
+  installing = installing.then(async () => {
+    const moved = await renderer.installMeshes(meshes);
+    if (moved.length) { instCache.clear(); G.staticDirty = true; G.staticFull = 'meshes'; }   // (what was cached or built with the meshes before them)
+  });
+  return installing;
+}
+// The scenery past the edge comes in packs of its own (tools/blender/model-packs.js SHOW_GROUPS: lazy, left out of the
+// stream), fetched for the biome being played once the far levels are in - every biome's had cost every client ~2 MB
+// at load, a quarter of the far levels. The model lab's page (meta gl-meshes all) takes them all.
+const SHOW_PACKS = { countryside: ['all', 'land', 'countryside'], desert: ['all', 'land', 'desert'], alpineWinter: ['all', 'land', 'alpine'], alpineSummer: ['all', 'land', 'alpine'], islands: ['all', 'islands'] };
+const showMeshes = { manifest: null, far: false, asked: new Set(), all: document.querySelector('meta[name="gl-meshes"]')?.content === 'all' };
+function loadShowMeshes() {
+  const M = showMeshes.manifest;
+  if (!M || !showMeshes.far || !map || !renderer) return;
+  const want = showMeshes.all ? Object.values(SHOW_PACKS).flat() : SHOW_PACKS[map.biome] || SHOW_PACKS.countryside;
+  for (const g of want) {
+    const name = 'show-' + g;
+    if (showMeshes.asked.has(name) || !M.packs?.some((p) => p.name === name)) continue;
+    showMeshes.asked.add(name);
+    loadPack(undefined, M, name).then((meshes) => meshes && installPack(meshes)).then(() => boot(`meshes ${name} installed`), (e) => { showMeshes.asked.delete(name); console.warn('scenery meshes unavailable:', e?.message || e); });
+  }
 }
 // the soldiers' maps at 1024 (phones and tablets) or 2048; ?smallmaps=1 / =0 picks either on any device (to compare)
 function smallMaps() { const q = new URLSearchParams(location.search).get('smallmaps'); return q === null ? deviceClass() !== 'desktop' : q !== '0'; }
@@ -631,6 +655,18 @@ function postFxStored() {
   }
   return o;
 }
+// Scenery tiers (docs/showpieces-review.md): 0 the solid ones, always drawn (they're met in play); 1 what's seen from
+// the fight most - the landmarks on the horizon and the war past the edge as three pieces (the artillery duel, the air
+// war, the burning village); 2 the rest that's often in sight; 3 what's rarely seen from where anyone fights, and the
+// war's pieces that repeat the others (kite balloons, paradrops, supply columns, medevac, the destroyed convoy).
+// Settings > Graphics > Scenery: full 3, standard 2 (a desktop's Auto), reduced 1 (a phone's or tablet's Auto: the
+// fight comes first there), off 0 (landmarks only)
+const SCENERY_TIER = { carrier: 0, dam: 0, plant: 0, refinery: 0, rocket: 0, wreck: 0,
+  airship: 1, turbines: 1, castle: 1, plumes: 1, artillery: 1, airwar: 1, village: 1,
+  telescope: 2, railway: 2, solar: 2, freighter: 2, oilrig: 2, excavator: 2, warships: 2, landing: 2, mlrs: 2, bombers: 2, clash: 2, dogfight: 2, avalanche: 2, nightwar: 2, flares: 2,
+  port: 3, skijump: 3, chairlift: 3, waterfall: 3, gliders: 3, balloons: 3, regatta: 3, seaconvoy: 3, convoy: 3, medevac: 3, paradrop: 3, supply: 3, kites: 3 };
+const SCENERY_LEVEL = { off: 0, reduced: 1, standard: 2, full: 3 };
+function sceneryChoice() { return settings.scenery === 'auto' || !(settings.scenery in SCENERY_LEVEL) ? (deviceClass() === 'desktop' ? 'standard' : 'reduced') : settings.scenery; }
 const settings = {
   name: localStorage.getItem('bf.name') || `Recruit${Math.floor(Math.random() * 900 + 100)}`,
   // Graphics, frame rate and resolution are Auto unless the player pinned one (gl.auto.*, written only when that
@@ -650,6 +686,9 @@ const settings = {
   resMode: localStorage.getItem('gl.auto.res') || 'auto',
   // what Auto leans to: balanced, smooth (frame rate first), sharp (resolution first), battery (30 fps, lighter)
   prefer: ['balanced', 'smooth', 'sharp', 'battery'].includes(localStorage.getItem('gl.auto.prefer')) ? localStorage.getItem('gl.auto.prefer') : 'balanced',
+  // the scenery past the edge (showOff, SCENERY_TIER): auto (standard on a desktop, reduced on a phone or tablet), full,
+  // standard, reduced or off (the landmarks alone)
+  scenery: ['auto', 'full', 'standard', 'reduced', 'off'].includes(localStorage.getItem('gl.scenery')) ? localStorage.getItem('gl.scenery') : 'auto',
 };
 settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
 $('#name').value = settings.name;
@@ -664,6 +703,13 @@ $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
 $('#grain').checked = settings.grain;
+$('#scenery').value = settings.scenery;
+// what the scenery choice draws, said under it (Auto names the level it picked)
+function sceneryNote() {
+  const c = sceneryChoice(), tiers = Object.values(SCENERY_TIER), n = tiers.filter((t) => t > 0 && t <= SCENERY_LEVEL[c]).length, all = tiers.filter((t) => t > 0).length;
+  $('#sceneryNote').textContent = `${settings.scenery === 'auto' ? `Auto: ${c} · ` : ''}${n} of ${all} pieces of scenery and the war past the edge${c === 'reduced' ? ' (the fight comes first)' : ''}; the landmarks you can walk into always show`;
+}
+sceneryNote();
 for (const [id, k, kind] of POST_FX) $('#' + id)[kind === 'select' ? 'value' : 'checked'] = settings.post[k];
 if (input.isTouch) $('#fpsCap option[value="40"]')?.remove();   // phones and tablets: 30 or 60 (Auto picks between them)
 $('#fpsCap').value = String(settings.fpsCap);
@@ -728,11 +774,12 @@ const SAVE = {
   vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
+  scenery: () => localStorage.setItem('gl.scenery', settings.scenery),
 };
 for (const [id, k, kind] of POST_FX) SAVE[id] = () => localStorage.setItem('gl.post.' + k, kind === 'select' ? settings.post[k] : settings.post[k] ? '1' : '0');
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; soundHint();
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
   for (const [id, k, kind] of POST_FX) settings.post[k] = kind === 'select' ? $('#' + id).value : $('#' + id).checked;
   renderer?.setPostFx(settings.post);
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
@@ -2365,7 +2412,8 @@ function initWorld(level, file = null) {
   // each side's field hospital and its medevac's landing zone (shared/medevac.js), clear of the batteries and the convoy too
   // (on the archipelago its hospital ship, clear of the carriers' lanes, the destroyers' patrols, the port, the oil rig,
   // the regatta and the freighter)
-  const lanes = carrierCourses(map).map((C) => C.side * C.D);
+  const courses = carrierCourses(map), lanes = courses.map((C) => C.side * C.D);   // (worked out once here: three times, it had been ~5 ms of a map's load)
+  carriers.map = map; carriers.list = courses.map((C) => ({ C, pose: {}, jet: {}, args: {}, launched: -1, wakeAcc: 0 }));
   med.S = medevacSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
     && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8))
     && !lanes.some((D) => Math.abs(z - D) < r + 40)
@@ -2415,7 +2463,7 @@ function initWorld(level, file = null) {
   air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;
   // the archipelago's amphibious landings (shared/landing.js): an outlying island's beaches, each side's run in clear of
   // the carriers' lanes, the destroyers' patrols, the regatta, the freighter, the port and the oil rig
-  surf.S = landingSites(map, carrierCourses(map).map((C) => C.side * C.D), (x, z) => {
+  surf.S = landingSites(map, lanes, (x, z) => {
     for (const C of navy.C || []) if (C && Math.abs(x - C.x) < WARSHIPS.a + WARSHIPS.b + 40 && Math.abs(z - C.z) < WARSHIPS.b + 40) return false;
     if (regatta.Q && Math.abs(x - regatta.Q.cx) < REGATTA.a + REGATTA.b + 40 && Math.abs(z - regatta.Q.cz) < REGATTA.b + 40) return false;
     if (wreckShip.Q && Math.hypot(x - wreckShip.Q.x, z - wreckShip.Q.z) < 110) return false;
@@ -2441,6 +2489,7 @@ function initWorld(level, file = null) {
   markShelfWalls();
   hud.initFlags(map);
   drawContours();
+  loadShowMeshes();   // (the new biome's scenery, if not here yet)
   if (first) boot('world ready');
 }
 
@@ -3198,7 +3247,7 @@ function drawPlanes(eye, dt) {
     // its four turboprops, heard from far off: the speed toward us bends their pitch (Doppler)
     planeVel[0] = o.vx; planeVel[1] = o.vy; planeVel[2] = o.vz;
     const toward = d > 1 ? -((o.x - eye[0]) * o.vx + (o.y - eye[1]) * o.vy + (o.z - eye[2]) * o.vz) / d : 0;
-    audio.plane?.(team, [o.x, o.y, o.z], 343 / (343 - clamp(toward, -200, 200)), d, G.frame);
+    if (d < 3200) audio.plane?.(team, [o.x, o.y, o.z], 343 / (343 - clamp(toward, -200, 200)), d, G.frame);   // (out of hearing past 3.2 km: the bombers' gate)
   }
   for (const b of window.BF?.debugPlanes || []) {   // (dev: BF.debugPlanes = [{ x, y, z, yaw, pitch, roll, team, ramp, lod }])
     writePlane(dyn, { prop: G.time * 27, beacon: (G.time % 1.2) < 0.12, ...b, lod: b.lod ?? 0 });
@@ -3213,7 +3262,7 @@ function drawCarrier(eye, dt) {
     carriers.map = map;
     carriers.list = (map?.hqs ? carrierCourses(map) : []).map((C) => ({ C, pose: {}, jet: {}, args: {}, launched: -1, wakeAcc: 0 }));
   }
-  if (window.BF?.carrier === false) return;
+  if (showOff('carrier')) return;
   const t = window.BF?.carrierT ?? (G.renderTick ?? 0) / TICK_RATE;   // (BF.carrierT: a fixed moment, to look at them anywhere along their lines or at a launch)
   for (const K of carriers.list) drawOneCarrier(K, t, eye, dt);
 }
@@ -3254,11 +3303,13 @@ function drawOneCarrier(K, t, eye, dt) {
 const dam = { D: null, mistAcc: 0 }, damFoot = [0, 0, 0];
 function drawDam(eye, dt) {
   const D = dam.D;
-  if (!D || window.BF?.dam === false) return;
+  if (!D || showOff('dam')) return;
   const d = Math.hypot(D.x - eye[0], D.deepZ - eye[2]);
   if (d > 1700) return;
   const w = writerFor(D.x + D.side * 500, D.crest - 30, (D.zL + D.zR) / 2, 950);   // (one sphere round the wall, its foot and the reservoir out into the haze)
-  if (w) writeDam(w, D, d < 300 ? 0 : d < 700 ? 1 : 2, renderer.E.night > 0.35);
+  // (drawn once a level of detail and kept, still: up to ~200 instances with its lake had been worked out every frame)
+  const lod = d < 300 ? 0 : d < 700 ? 1 : 2, lit = renderer.E.night > 0.35;
+  if (w) cachedDraw('dam', `${lod}|${lit}|${w === dyn ? 'd' : 's'}`, w, (ww) => writeDam(ww, D, lod, lit), w === dyn);
   // the spillway's foot: where its water meets the valley floor, toward the map
   const depth = D.crest - D.floor, foot = 3 + DAM.slope * Math.max(0, depth - 6.5);
   damFoot[0] = D.x - D.side * foot; damFoot[1] = D.floor + 1; damFoot[2] = D.deepZ;
@@ -3274,12 +3325,13 @@ function drawDam(eye, dt) {
 const plant = { P: null, acc: 0 };
 function drawPlant(eye, dt) {
   const P = plant.P;
-  if (!P || window.BF?.plant === false) return;
+  if (!P || showOff('plant')) return;
   const d = Math.hypot(P.x - eye[0], P.z - eye[2]);
   if (d > 1700) return;
   const w = writerFor(P.x, 60, P.z, 200);
   const blink = (G.time % 1.6) < 0.5;
-  if (w) writePlant(w, P, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35, blink);
+  const lod = d < 350 ? 0 : d < 800 ? 1 : 2, lit = renderer.E.night > 0.35;
+  if (w) { cachedDraw('plant', `${lod}|${lit}|${w === dyn ? 'd' : 's'}`, w, (ww) => writePlant(ww, P, lod, lit, false), w === dyn); if (blink) writePlantLamps(w, P); }   // (kept; only its lamps blink)
   if (d < 1400 && !G.benchFreeze && !(window.BF?.plantSteam === false)) {   // (the plumes stand high: seen from far, so drawn whether the station is in view or not)
     plant.acc += dt * 3;
     const n = Math.floor(plant.acc); plant.acc -= n;
@@ -3294,12 +3346,13 @@ function drawPlant(eye, dt) {
 const refinery = { Q: null, acc: 0 };
 function drawRefinery(eye, dt) {
   const Q = refinery.Q;
-  if (!Q || window.BF?.refinery === false) return;
+  if (!Q || showOff('refinery')) return;
   const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
   if (d > 1700) return;
   const flick = 0.5 + 0.5 * Math.sin(G.time * 13.1) * Math.sin(G.time * 7.3 + 1.1);
   const w = writerFor(Q.x, 40, Q.z, 200);
-  if (w) writeRefinery(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35, (G.time % 1.6) < 0.5, flick);
+  const lod = d < 350 ? 0 : d < 800 ? 1 : 2, lit = renderer.E.night > 0.35;
+  if (w) { cachedDraw('refinery', `${lod}|${lit}|${w === dyn ? 'd' : 's'}`, w, (ww) => writeRefinery(ww, Q, lod, lit, false, null), w === dyn); writeRefineryLive(w, Q, (G.time % 1.6) < 0.5, flick); }   // (kept; its lamps and flame live)
   if (d < 1400 && !G.benchFreeze) {   // (the flame stands high: seen from far)
     refinery.acc += dt * 26;
     const n = Math.floor(refinery.acc); refinery.acc -= n;
@@ -3311,11 +3364,12 @@ function drawRefinery(eye, dt) {
 const jump = { Q: null };
 function drawSkijump(eye) {
   const Q = jump.Q;
-  if (!Q || window.BF?.skijump === false) return;
+  if (!Q || showOff('skijump')) return;
   const mx = Q.x + Q.dx * 80, mz = Q.z + Q.dz * 80, d = Math.hypot(mx - eye[0], mz - eye[2]);
   if (d > 1700) return;
   const w = writerFor(mx, Q.y - 30, mz, 140);
-  if (w) writeSkijump(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35);
+  const lod = d < 350 ? 0 : d < 800 ? 1 : 2, lit = renderer.E.night > 0.35;
+  if (w) cachedDraw('skijump', `${lod}|${lit}|${w === dyn ? 'd' : 's'}`, w, (ww) => writeSkijump(ww, Q, lod, lit), w === dyn);
 }
 // The night war behind the lines (shared/searchlights.js): at night each side's searchlights sweep the sky on the
 // server's clock (every client sees the same sweeps) - onto the enemy's fighters while they're over its half - and its
@@ -3448,7 +3502,7 @@ function drawMedevac(eye, dt) {
       const mx = S.sea ? S.lz.x - S.dx * 4 : S.lz.x + 9, my = S.sea ? 1.2 : S.lz.y + 0.2, mz = S.sea ? S.lz.z - S.dz * 4 : S.lz.z - 4;   // (at sea: off the boat's stern)
       for (; med.smoke[team] >= 1; med.smoke[team]--) fx.markerSmoke(mx, my, mz, Math.cos(G.env.windDir) * ws * 0.5, Math.sin(G.env.windDir) * ws * 0.5);
     }
-    if (o.rotor > 0.05 && d < 450) audio.engine('medevac' + team, VT.HELI, [o.x, o.y + 2, o.z], o.up > 1 ? 1 : 0.3, 0, G.frame, v.rotorSpeed);
+    if (o.rotor > 0.05 && d < 450 && sceneEngine('medevac' + team)) audio.engine('medevac' + team, VT.HELI, [o.x, o.y + 2, o.z], o.up > 1 ? 1 : 0.3, 0, G.frame, v.rotorSpeed);
     // the hospital (still: cached) and the ambulances
     const dh = Math.hypot(S.pad.x - eye[0], S.pad.z - eye[2]);
     if (S.sea) {   // the hospital ship (still: cached) and the boat bringing the wounded out, rising and falling on the swell
@@ -3787,7 +3841,7 @@ function drawLanding(eye, dt) {
           surf.wake[i] += dt * (6 + 22 * kk);
           for (; surf.wake[i] >= 1; surf.wake[i]--) fx.boatWake(o.x + fx2 * 5, o.z + fz2 * 5, o.x - fx2 * 5.5, o.z - fz2 * 5.5, rx * 1.6, rz * 1.6, vx, vz, kk);
         }
-        if (k === 1 && d < 320) audio.engine('landing' + team, VT.BOAT, [o.x, 1, o.z], o.stage === 'beach' ? 0.15 : 0.4 + sp / L.vFar * 0.6, sp, G.frame);
+        if (k === 1 && d < 320 && sceneEngine('landing' + team)) audio.engine('landing' + team, VT.BOAT, [o.x, 1, o.z], o.stage === 'beach' ? 0.15 : 0.4 + sp / L.vFar * 0.6, sp, G.frame);
         // its section ashore
         for (let j = 0; j < L.troops; j++) {
           const q = troopAt(S, k, j, tau, surf.tr);
@@ -3932,7 +3986,7 @@ function drawSupply(eye, dt) {
       }
       if (d < nearD) { nearD = d; near = { x: o.x, y: a.y, z: o.z, v: o.v }; }
     }
-    if (near && nearD < 260) audio.engine('supply' + team, VT.JEEP, [near.x, near.y + 1.5, near.z], near.v > 0.5 ? 0.6 : 0.1, near.v, G.frame);
+    if (near && nearD < 260 && sceneEngine('supply' + team)) audio.engine('supply' + team, VT.JEEP, [near.x, near.y + 1.5, near.z], near.v > 0.5 ? 0.6 : 0.1, near.v, G.frame);
     // the enemy's shells now and then round the column near the dump: more of them the further ahead the enemy is
     if (under && !G.benchFreeze) {
       sup.fire += dt * 0.12 * pressRate(sideLead(1 - team));
@@ -4280,7 +4334,7 @@ function drawExcavator(eye, dt) {
 const oilrig = { Q: null, acc: 0 };
 function drawOilrig(eye, dt) {
   const Q = oilrig.Q;
-  if (!Q || window.BF?.oilrig === false) return;
+  if (!Q || showOff('oilrig')) return;
   const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
   if (d > 1800) return;
   const flick = 0.5 + 0.5 * Math.sin(G.time * 11.7) * Math.sin(G.time * 6.9 + 0.4);
@@ -4304,7 +4358,10 @@ function drawOilrig(eye, dt) {
 const PHONE_LOW_OFF = new Set(['gliders', 'plumes', 'regatta', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village', 'clash', 'dogfight', 'seaconvoy', 'excavator', 'chairlift', 'waterfall']);
 function showOff(name) {
   const v = window.BF?.[name];
-  return v === false || (v !== true && PHONE_LOW_OFF.has(name) && deviceClass() !== 'desktop' && renderer?.qualityName === 'low');
+  if (v === false) return true;
+  if (v === true) return false;
+  if ((SCENERY_TIER[name] ?? 0) > SCENERY_LEVEL[sceneryChoice()]) return true;
+  return settings.scenery === 'auto' && PHONE_LOW_OFF.has(name) && deviceClass() !== 'desktop' && renderer?.qualityName === 'low';
 }
 const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village', 'clash', 'dogfight', 'seaconvoy'];
 const horizon = { list: [] };
@@ -4779,7 +4836,7 @@ function drawSeaConvoy(eye, dt) {
 const castle = { Q: null };
 function drawCastle(eye) {
   const Q = castle.Q;
-  if (!Q || window.BF?.castle === false) return;
+  if (!Q || showOff('castle')) return;
   const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
   if (d > 1700) return;
   const w = writerFor(Q.x, Q.y, Q.z, 50);
@@ -4790,7 +4847,7 @@ function drawCastle(eye) {
 const solar = { Q: null };
 function drawSolar(eye) {
   const Q = solar.Q;
-  if (!Q || window.BF?.solar === false) return;
+  if (!Q || showOff('solar')) return;
   const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
   if (d > 1800) return;
   const sun = renderer.E.sun, glow = Math.max(0, Math.min(1, (sun[1] - 0.02) / 0.15)) * (1 - (G.env.rain || 0) * 0.6);
@@ -4798,8 +4855,9 @@ function drawSolar(eye) {
   if (w) writeSolarTower(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, glow, renderer.E.night > 0.35 && (G.time % 2) < 0.6);
   const fw = writerFor(Q.x, Q.y + 10, Q.z, SOLAR.r1 + 10);
   if (!fw) return;
-  // the sun in steps of ~0.01 rad (a mirror's light moves twice that on the receiver: well inside its 7 m at 200 m)
-  const near = d < 500 ? 260 : 0, key = `${Math.round(Math.atan2(sun[0], sun[2]) * 100)}|${Math.round(sun[1] * 100)}|${near ? eyeCell(eye) : '-'}|${fw === dyn ? 'd' : 's'}`;
+  // the sun in steps of ~0.03 rad (each a re-cast of the cached shadow map, every ~7 s of a 24-minute day; at 0.01 it
+  // had been every ~2 s. A mirror turned 0.015 rad off its aim is no difference anyone sees from the fight)
+  const near = d < 500 ? 260 : 0, key = `${Math.round(Math.atan2(sun[0], sun[2]) * 33)}|${Math.round(sun[1] * 33)}|${near ? eyeCell(eye) : '-'}|${fw === dyn ? 'd' : 's'}`;
   cachedDraw('solar', key, fw, (ww) => writeSolarField(ww, Q, sun, eye, near), fw === dyn);
 }
 // The archipelago's container port (shared/port.js): the yard, its stacks and the ship worked out once a level of
@@ -4807,13 +4865,13 @@ function drawSolar(eye) {
 const port = { Q: null };
 function drawPort(eye) {
   const Q = port.Q;
-  if (!Q || window.BF?.port === false) return;
+  if (!Q || showOff('port')) return;
   const mx = Q.x + Q.side * PORT.D / 2, d = Math.hypot(mx - eye[0], eye[2]);
   if (d > 1700) return;
   const lod = d < 350 ? 0 : d < 800 ? 1 : 2;
   const w = writerFor(mx, 20, 0, PORT.L / 2 + 30);
   if (!w) return;
-  cachedDraw('port', `${lod}${w === dyn ? 'd' : 's'}`, w, (ww) => writePortYard(ww, Q, lod));
+  cachedDraw('port', `${lod}${w === dyn ? 'd' : 's'}`, w, (ww) => writePortYard(ww, Q, lod), w === dyn);   // (still: ~1,900 containers culled to the view and in the cached shadow, not copied whole every frame)
   const t = window.BF?.portT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE;
   writePortCranes(w, Q, lod, t, renderer.E.night > 0.35 && (G.time % 2) < 0.6);
 }
@@ -4822,7 +4880,7 @@ function drawPort(eye) {
 const rail = { Q: null, T: { cars: [] } };
 function drawRailway(eye) {
   const Q = rail.Q;
-  if (!Q || window.BF?.railway === false) return;
+  if (!Q || showOff('railway')) return;
   const dx = Math.abs(Q.x - eye[0]);
   if (dx > 1700) return;
   const R = RAILWAY, per = 4, n = Q.spans.length;
@@ -4845,7 +4903,7 @@ function drawRailway(eye) {
 const airship = { C: null, o: {}, spin: 0 };
 function drawAirship(eye, dt) {
   const C = airship.C;
-  if (!C || window.BF?.airship === false) return;
+  if (!C || showOff('airship')) return;
   const t = window.BF?.airshipT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, o = airshipAt(C, t, airship.o);
   const d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
   if (d > 1800) return;
@@ -4858,7 +4916,7 @@ function drawAirship(eye, dt) {
 const wreckShip = { Q: null, acc: 0 };
 function drawFreighter(eye, dt) {
   const Q = wreckShip.Q;
-  if (!Q || window.BF?.freighter === false) return;
+  if (!Q || showOff('freighter')) return;
   const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
   if (d > 1700) return;
   const w = writerFor(Q.x, 8, Q.z, 72);
@@ -4873,7 +4931,7 @@ function drawFreighter(eye, dt) {
 const scope = { S: null };
 function drawTelescope(eye) {
   const S = scope.S;
-  if (!S || window.BF?.telescope === false) return;
+  if (!S || showOff('telescope')) return;
   const d = Math.hypot(S.x - eye[0], S.z - eye[2]);
   if (d > 1700) return;
   const w = writerFor(S.x, S.y + 30, S.z, 32);
@@ -4885,7 +4943,7 @@ function drawTelescope(eye) {
 // with it (stopped in a calm, a little apart from each other), their red lamps blinking at night
 const farm = { list: [], yaw: null, spin: 0, rate: 0 };
 function drawTurbines(eye, dt) {
-  if (!farm.list.length || window.BF?.turbines === false) return;
+  if (!farm.list.length || showOff('turbines')) return;
   const ws = G.env.windSpeed || 0, wd = G.env.windDir || 0;
   const want = Math.atan2(Math.cos(wd), Math.sin(wd));   // (the hub upwind: the wind's travel is (cos, sin) of its direction)
   farm.yaw = farm.yaw === null ? want : lerpAngle(farm.yaw, want, Math.min(1, dt * 0.05));
@@ -4893,18 +4951,22 @@ function drawTurbines(eye, dt) {
   farm.rate += (rpm * Math.PI / 30 - farm.rate) * Math.min(1, dt * 0.2);
   if (!G.benchFreeze) farm.spin = (farm.spin + farm.rate * dt) % (Math.PI * 2);
   const night = renderer.E.night > 0.35, lamp = night ? (G.time % 2) < 0.6 : false;
+  farm.i = 0;
   for (const t of farm.list) {
-    const d = Math.hypot(t.x - eye[0], t.z - eye[2]);
+    const d = Math.hypot(t.x - eye[0], t.z - eye[2]), i = farm.i++;
     if (d > 1700) continue;
     const w = writerFor(t.x, (t.sea ? TURBINES.deck : t.y) + TURBINES.hub, t.z, TURBINES.R + 6);
-    if (w) writeTurbine(w, t, d < 250 ? 0 : d < 600 ? 1 : 2, farm.yaw + t.phase * 0.08, farm.spin + t.phase, lamp);
+    if (!w) continue;
+    const lod = d < 250 ? 0 : d < 600 ? 1 : 2;
+    cachedDraw('turbine' + i, `${lod}|${w === dyn ? 'd' : 's'}`, w, (ww) => writeTurbine(ww, t, lod, null), w === dyn);   // (the tower and its pile kept, still)
+    writeTurbineHead(w, t, lod, farm.yaw + t.phase * 0.08, farm.spin + t.phase, lamp);   // (the head turning with the wind, the rotor with it)
   }
 }
 // The crashed airliner (shared/wreck.js): its pieces, and smoke still curling off the forward section's torn end now and then
 const wreck = { acc: 0 };
 function drawWreck(eye, dt) {
   const W = map.wreck;
-  if (!W || window.BF?.wreck === false) return;
+  if (!W || showOff('wreck')) return;
   const mx = W.x + W.c * 28, mz = W.z - W.s * 28, d = Math.hypot(mx - eye[0], mz - eye[2]);
   if (d > 900) return;
   const w = writerFor(mx, (W.y.aft || 0) + 3, mz, 40);
@@ -4927,17 +4989,25 @@ function launchRocket(delay = ROCKET.ignite) {   // (t0: when it's released, ROC
   if (!rocket.Q || rocket.t0 !== null) return;
   rocket.t0 = G.time + delay + ROCKET.hold; rocket.heard = false;
 }
+// may scenery take an engine voice? (audio.engine has 8, the players' vehicles' too: scenery takes one only while 3 stay
+// free - a medevac, landing craft and supply column had taken three of them from the fight)
+function sceneEngine(key) { return !audio.engines || audio.engines.has(key) || audio.engines.size < 5; }
 function drawRocket(eye, dt) {
   const Q = rocket.Q;
   rocket.light = null;
-  if (!Q || window.BF?.rocket === false) return;
+  if (!Q || showOff('rocket')) return;
   const t = window.BF?.rocketT ?? (rocket.t0 === null ? null : G.time - rocket.t0);
   const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
   if (d > 1800 && t === null) return;
   const flick = 0.5 + 0.5 * Math.sin(G.time * 31.7) * Math.sin(G.time * 17.3 + 0.7);
   const w = writerFor(Q.x, 60, Q.z, t !== null && t > 0 ? 6000 : 140);   // (in flight: wherever it's got to)
   const R = ROCKET, [dx, dz] = Q.down;
-  const out = w ? writeRocket(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35, (G.time % 1.6) < 0.5, t, flick) : null;
+  const lod = d < 350 ? 0 : d < 800 ? 1 : 2, lit = renderer.E.night > 0.35, blink = (G.time % 1.6) < 0.5;
+  let out = null;
+  if (w && t === null) {   // (standing: the site and its rocket drawn once and kept, still; only the lamps blink)
+    cachedDraw('rocketsite', `${lod}|${lit}|${w === dyn ? 'd' : 's'}`, w, (ww) => writeRocket(ww, Q, lod, lit, false, null, 1), w === dyn);
+    if (blink) writeRocketLamps(w, Q);
+  } else if (w) out = writeRocket(w, Q, lod, lit, blink, t, flick);
   if (G.benchFreeze) return;
   const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws, wz = Math.sin(G.env.windDir) * ws, [x0, y0, z0] = Q.deck;
   if (t === null || t < -R.hold) {   // standing: boil-off off the upper stage's vent, drifting downwind
@@ -4949,7 +5019,11 @@ function drawRocket(eye, dt) {
   const L = out && t > 0 ? out : null, n = out ? out.nozzle : [x0, y0, z0];
   // the light of the flame, on the pad and the ground round it
   if (out) rocket.light = { x: n[0], y: n[1] - 6, z: n[2], r: 160 + Math.min(200, out.up), cr: 1, cg: 0.72, cb: 0.4, i: 6 * (0.85 + 0.15 * flick) * Math.min(1, (t + R.hold) / 0.8), keep: true };
-  // the exhaust: in the first seconds down the trench and out of its mouth, then round the pad, then a trail behind
+  // the exhaust: in the first seconds down the trench and out of its mouth, then round the pad, then a trail behind -
+  // laid only while the rocket is within the far plane (it leaves it ~25 s up; laid on to R.gone, ~2,700 puffs a
+  // round had gone up out of anyone's sight); nothing left to lay once it's past and the pad's smoke is done
+  const trailSeen = Math.hypot(n[0] - eye[0], n[1] - eye[1], n[2] - eye[2]) < 1450;
+  if (!trailSeen && t >= 8) return;
   rocket.trail += dt * (t < 6 ? 40 : 22);
   for (; rocket.trail >= 1; rocket.trail--) {
     if (t < 8) {
@@ -4957,7 +5031,7 @@ function drawRocket(eye, dt) {
       fx.launchSmoke(x0 + dx * mouth + -dz * s * 6, y0 - R.deck + 2, z0 + dz * mouth + dx * s * 6, dx * 26 + -dz * s * 6, 6, dz * 26 + dx * s * 6, 1);   // (out of the trench's mouth, downrange)
       if (Math.random() < 0.5) { const a = Math.random() * Math.PI * 2; fx.launchSmoke(x0 + Math.cos(a) * 16, y0 - 4, z0 + Math.sin(a) * 16, Math.cos(a) * 9, 3, Math.sin(a) * 9, 0.8); }   // (rolling off the pad all round)
     }
-    if (L && L.up > 6) fx.launchTrail(n[0], n[1], n[2], -out.dir[0] * 30, -out.dir[1] * 30, -out.dir[2] * 30, wx, wz, Math.min(1, L.up / 300));
+    if (L && L.up > 6 && trailSeen) fx.launchTrail(n[0], n[1], n[2], -out.dir[0] * 30, -out.dir[1] * 30, -out.dir[2] * 30, wx, wz, Math.min(1, L.up / 300));
   }
 }
 function drawChutes(dt) {
@@ -6029,6 +6103,9 @@ const prof = new FrameProfiler();
 // says where its time went (frameStages, notes()): the profiler runs a few seconds in twenty, and the slowest frames
 // phones sent from a party session - 100-1500 ms of the page's own work - fell outside it with nothing to say.
 const frameStages = { t: 0, cur: new Map() };
+// a showpiece's own CPU in BF.prof, as 'sp.<name>' (while profiling with BF.profShow = true - telemetry's samples set it, showMs; their sum is
+// then the 'showpieces' stage, which keeps only what's after the last of them)
+function spm(label) { if (prof.on && window.BF?.profShow) prof.mark('sp.' + label); }
 function pm(label) {
   const t = performance.now(), fs = frameStages;
   fs.cur.set(label, (fs.cur.get(label) || 0) + t - fs.t); fs.t = t;
@@ -6561,50 +6638,51 @@ function frameBody(now) {
   if (kcPlaying) drawKillcamSoldiers(G.kc, eye);
   drawChutes(dt);
   pm('dyn.setup');
-  // the showpieces (their CPU: BF.prof's 'showpieces'; their frame cost one by one: BF.showTest)
-  drawPlanes(eye, dt);
-  drawCarrier(eye, dt);
-  drawDam(eye, dt);
-  drawPlant(eye, dt);
-  drawRefinery(eye, dt);
-  drawRocket(eye, dt);
-  drawWreck(eye, dt);
-  drawTurbines(eye, dt);
-  drawTelescope(eye);
-  drawFreighter(eye, dt);
-  drawAirship(eye, dt);
-  drawRailway(eye);
-  drawPort(eye);
-  drawSkijump(eye);
-  drawSolar(eye);
-  drawCastle(eye);
-  drawGliders(eye);
-  drawPlumes(eye, dt);
-  drawOilrig(eye, dt);
-  drawExcavator(eye, dt);
-  drawChairlift(eye);
-  drawRegatta(eye);
-  drawWaterfall(eye, dt);
-  drawBalloons(eye);
-  drawArtillery(eye);
-  drawWarships(eye, dt);
-  drawAirWar(eye, dt);
-  drawFlypast(eye, dt);
-  drawNightWar(eye, dt);
-  drawFlares(eye, dt);
-  drawConvoy(eye, dt);
-  drawMedevac(eye, dt);
-  drawParadrop(eye, dt);
-  drawBombers(eye, dt);
-  drawKites(eye, dt);
-  drawAvalanche(eye, dt);
-  drawVillage(eye, dt);
-  drawClash(eye, dt);
-  drawDogfight(eye, dt);
-  drawSeaConvoy(eye, dt);
-  drawLanding(eye, dt);
-  drawMlrs(eye, dt);
-  drawSupply(eye, dt);
+  // the showpieces (their CPU: BF.prof's 'showpieces', one by one with BF.profShow = true - spm; their frame cost one by
+  // one: BF.showTest)
+  drawPlanes(eye, dt); spm('Planes');
+  drawCarrier(eye, dt); spm('Carrier');
+  drawDam(eye, dt); spm('Dam');
+  drawPlant(eye, dt); spm('Plant');
+  drawRefinery(eye, dt); spm('Refinery');
+  drawRocket(eye, dt); spm('Rocket');
+  drawWreck(eye, dt); spm('Wreck');
+  drawTurbines(eye, dt); spm('Turbines');
+  drawTelescope(eye); spm('Telescope');
+  drawFreighter(eye, dt); spm('Freighter');
+  drawAirship(eye, dt); spm('Airship');
+  drawRailway(eye); spm('Railway');
+  drawPort(eye); spm('Port');
+  drawSkijump(eye); spm('Skijump');
+  drawSolar(eye); spm('Solar');
+  drawCastle(eye); spm('Castle');
+  drawGliders(eye); spm('Gliders');
+  drawPlumes(eye, dt); spm('Plumes');
+  drawOilrig(eye, dt); spm('Oilrig');
+  drawExcavator(eye, dt); spm('Excavator');
+  drawChairlift(eye); spm('Chairlift');
+  drawRegatta(eye); spm('Regatta');
+  drawWaterfall(eye, dt); spm('Waterfall');
+  drawBalloons(eye); spm('Balloons');
+  drawArtillery(eye); spm('Artillery');
+  drawWarships(eye, dt); spm('Warships');
+  drawAirWar(eye, dt); spm('AirWar');
+  drawFlypast(eye, dt); spm('Flypast');
+  drawNightWar(eye, dt); spm('NightWar');
+  drawFlares(eye, dt); spm('Flares');
+  drawConvoy(eye, dt); spm('Convoy');
+  drawMedevac(eye, dt); spm('Medevac');
+  drawParadrop(eye, dt); spm('Paradrop');
+  drawBombers(eye, dt); spm('Bombers');
+  drawKites(eye, dt); spm('Kites');
+  drawAvalanche(eye, dt); spm('Avalanche');
+  drawVillage(eye, dt); spm('Village');
+  drawClash(eye, dt); spm('Clash');
+  drawDogfight(eye, dt); spm('Dogfight');
+  drawSeaConvoy(eye, dt); spm('SeaConvoy');
+  drawLanding(eye, dt); spm('Landing');
+  drawMlrs(eye, dt); spm('Mlrs');
+  drawSupply(eye, dt); spm('Supply');
   pm('showpieces');
   const others = [];
   for (const p of G.remote.values()) {
@@ -6748,6 +6826,7 @@ function frameBody(now) {
   pm('v.rest');
   fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(fx.max * cpu.c.budget);
   fx.keepMax = deviceClass() === 'desktop' ? 0 : Math.max(330, Math.round(450 * cpu.c.budget));   // (a phone's kept particles: room for ~6 smoke screens at once - smoke hides soldiers from a phone's player as from anyone's)
+  fx.sceneMax = deviceClass() === 'desktop' ? 0 : Math.round(500 * cpu.c.budget);   // (the scenery's kept particles - rocket trails, powder - a ceiling of their own, apart from the smoke screens')
   fx.update(dt, renderer.E.wind);
   pm('v.particles');
   // falling building blocks that hit the ground
@@ -9221,6 +9300,7 @@ boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(
 // performance telemetry from this device to the server, outside the game protocol (telemetry.js, server/telemetry.js;
 // ?telemetry=0 turns it off here, TELEMETRY=0 on the server for everyone)
 var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
+  scenery: () => sceneryChoice(),
   ready: () => !!(renderer && map && fx && gov), busy: () => prof.on || !!G.benchHook || !!G.benching || !!window.BF?.camOverride || !!window.BF?.watch?.last?.running,
   renderer: () => renderer, gov: () => gov, cpuLevel: () => cpu.level, gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass, protocol: PROTOCOL_VERSION,
   watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),

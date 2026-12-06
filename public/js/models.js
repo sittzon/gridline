@@ -1783,7 +1783,7 @@ export function writePlant(w, P, lod, lights, blink) {
     if (p.kind === 'tower') {
       w.box(dM, 0, 0, 0, 1, 1, 1, PL_CONC, MAT.CONCRETE, lm('plant_tower'), 0, 0, LANDMARK);
       w.box(dM, 0, 0, 0, 1, 1, 1, DARK, MAT.RUBBER, lm('plant_tower_dark'), 0, 0, LANDMARK);
-      if (blink) for (const a of [0, 2.1, 4.2]) w.box(dM, Math.cos(a) * 27.3, 113.4, Math.sin(a) * 27.3, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH);   // (the rim's warning lamps)
+      if (blink) plantTowerLamps(w);   // (the rim's warning lamps)
     } else if (p.kind === 'hall') {
       w.box(dM, 0, 0, 0, 1, 1, 1, PL_HALL, MAT.CONCRETE, lm('plant_hall'), 0, 0, LANDMARK);
       w.box(dM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('plant_hall_dark'), 0, 0, LANDMARK);
@@ -1793,8 +1793,21 @@ export function writePlant(w, P, lod, lights, blink) {
       w.box(dM, 0, 0, 0, 1, 1, 1, PL_WHITE, MAT.CONCRETE, lm('plant_chimney'), 0, 0, LANDMARK);
       w.box(dM, 0, 0, 0, 1, 1, 1, PL_RED, MAT.PAINT, lm('plant_bands'), 0, 0, -1.3);
       if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('plant_chimney_gear'), 0, 0, LANDMARK);
-      if (blink) { w.box(dM, 0, 154.6, 0, 1.0, 1.0, 1.0, PL_LAMP, MAT.EMISSIVE, SPH); w.box(dM, 4.2, 89, 0, 0.8, 0.8, 0.8, PL_LAMP, MAT.EMISSIVE, SPH); }
+      if (blink) plantChimneyLamps(w);
     }
+  }
+}
+function plantTowerLamps(w) { for (const a of [0, 2.1, 4.2]) w.box(dM, Math.cos(a) * 27.3, 113.4, Math.sin(a) * 27.3, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH); }
+function plantChimneyLamps(w) { w.box(dM, 0, 154.6, 0, 1.0, 1.0, 1.0, PL_LAMP, MAT.EMISSIVE, SPH); w.box(dM, 4.2, 89, 0, 0.8, 0.8, 0.8, PL_LAMP, MAT.EMISSIVE, SPH); }
+// the station's warning lamps alone (main.js drawPlant: the station itself is drawn once and kept, cachedDraw - only
+// these blink)
+export function writePlantLamps(w, P) {
+  if (MESH.plant_tower === undefined) return;
+  const S = P.scale ?? 1;
+  for (const p of P.parts) {
+    if (p.kind === 'hall') continue;
+    mat4.compose(dM, p.x, p.y, p.z, P.yaw, 0, 0, S, S, S);
+    if (p.kind === 'tower') plantTowerLamps(w); else plantChimneyLamps(w);
   }
 }
 
@@ -1818,8 +1831,19 @@ export function writeRefinery(w, Q, lod, lights, blink, flame) {
     mat4.compose(dM, p.x, p.y, p.z, Q.yaw + (p.yaw || 0), 0, 0, p.s, p.s, p.s);
     for (const [name, col, info, near] of RF_MESH[p.kind]) if (!(near && FAR)) w.box(dM, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm(name), 0, 0, info);
     if (p.kind === 'column' && blink) w.box(dM, 0, 60, 0, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH);
-    if (p.kind === 'flare') w.box(dM, 0, 77.5, 0, 1.6 + flame * 0.8, 2.2 + flame * 1.6, 1.6 + flame * 0.8, [4 + flame * 3, 1.6 + flame, 0.3], MAT.EMISSIVE, SPH);   // (the flame's hot core over the tip)
+    if (p.kind === 'flare' && flame !== null) w.box(dM, 0, 77.5, 0, 1.6 + flame * 0.8, 2.2 + flame * 1.6, 1.6 + flame * 0.8, [4 + flame * 3, 1.6 + flame, 0.3], MAT.EMISSIVE, SPH);   // (the flame's hot core over the tip)
     if (p.kind === 'heater' && lights) w.box(dM, 0, 3.2, 6.5, 26, 1.2, 0.1, [2.4, 0.9, 0.3], MAT.EMISSIVE);   // (its burners glowing through the sight ports)
+  }
+}
+// the refinery's moving part alone - the columns' blinking lamps and the flare's flickering core (main.js drawRefinery:
+// the rest is drawn once and kept, cachedDraw)
+export function writeRefineryLive(w, Q, blink, flame) {
+  if (MESH.ref_column === undefined) return;
+  for (const p of Q.parts) {
+    if (p.kind !== 'flare' && !(blink && p.kind === 'column')) continue;
+    mat4.compose(dM, p.x, p.y, p.z, Q.yaw + (p.yaw || 0), 0, 0, p.s, p.s, p.s);
+    if (p.kind === 'column') w.box(dM, 0, 60, 0, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH);
+    else w.box(dM, 0, 77.5, 0, 1.6 + flame * 0.8, 2.2 + flame * 1.6, 1.6 + flame * 0.8, [4 + flame * 3, 1.6 + flame, 0.3], MAT.EMISSIVE, SPH);
   }
 }
 
@@ -1894,6 +1918,18 @@ export function writeRocket(w, Q, lod, lights, blink, t = null, flick = 1) {
   return rocketOut;
 }
 
+// the launch site's blinking lamps alone (main.js drawRocket: the site with its rocket standing is drawn once and kept)
+export function writeRocketLamps(w, Q) {
+  if (MESH.lp_pad === undefined) return;
+  const R = ROCKET, F = R.foot;
+  for (const p of Q.parts) {
+    if (p.kind !== 'tower' && p.kind !== 'mast') continue;
+    mat4.compose(dM, p.x, p.y, p.z, Q.yaw, 0, 0, p.s, p.s, p.s);
+    if (p.kind === 'tower') w.box(dM, 0, F + 1 + R.TOWER + 3.4, 0, 0.8, 0.8, 0.8, PL_LAMP, MAT.EMISSIVE, SPH);
+    else w.box(dM, 0, F + 90.4, 0, 0.6, 0.6, 0.6, PL_LAMP, MAT.EMISSIVE, SPH);
+  }
+}
+
 // The crashed airliner (shared/wreck.js; build_airliner in build_models.py): each piece at its place along the furrow,
 // on the lowest ground under it. Q: wreckSite's
 const AW_WHITE = [0.86, 0.86, 0.84], AW_DARK = [0.08, 0.08, 0.09], AW_LIVERY = [0.12, 0.28, 0.52], AW_WING = [0.7, 0.71, 0.73];
@@ -1925,6 +1961,14 @@ export function writeTurbine(w, t, lod, yaw, spin, lamp) {
   }
   mat4.compose(wtM, t.x, foot, t.z, 0, 0, 0, 1, 1, 1);
   w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_tower'), 0, 0, 0.15);
+  if (yaw !== null) writeTurbineHead(w, t, lod, yaw, spin, lamp);
+}
+// a turbine's nacelle, hub and blades alone (main.js drawTurbines: the towers are drawn once and kept, cachedDraw;
+// these turn with the wind)
+export function writeTurbineHead(w, t, lod, yaw, spin, lamp) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.wt_tower === undefined) return;
+  const H = TURBINES.hub, foot = t.sea ? TURBINES.deck : t.y;
   mat4.compose(wtM, t.x, foot + H, t.z, yaw, 0, 0, 1, 1, 1);
   w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_nacelle'), 0, 0, 0.15);
   w.box(wtM, 0, 1.9, -4.2, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_hub'), 0, 0, 0.1);

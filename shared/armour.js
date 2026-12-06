@@ -36,15 +36,20 @@ export function armourSite(map, clear = () => true, avoid = 0) {
   let mean = 0, n0 = 0;
   for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
   mean /= n0;
-  const g = (x, z) => drawnGround(map, x, z, mean);
+  // (the search asks the same points again and again - a candidate 20 m along tests the lanes the last one did, shifted
+  // by two of its 10 m steps - so the ground and each point's verdict are kept: 120-350 ms at a map's load had been
+  // ~90% repeats; the same answers, the same site)
+  const gk = new Map(), okk = new Map();
+  const g = (x, z) => { const k = x * 65536 + z; let h = gk.get(k); if (h === undefined) gk.set(k, (h = drawnGround(map, x, z, mean))); return h; };
   const mid = (map.hqs[0].x + map.hqs[1].x) / 2, dir0 = Math.sign(map.hqs[1].x - map.hqs[0].x) || 1;   // (team 0 fires toward team 1's side)
-  const ok = (x, z) => {   // somewhere a tank can drive: dry, not steep, out of reach, clear of the rest
+  const test = (x, z) => {   // somewhere a tank can drive: dry, not steep, out of reach, clear of the rest
     if (Math.max(Math.abs(x), Math.abs(z)) < hb + 15) return false;
     const h = g(x, z);
     if (h < 0.6) return false;
     if (Math.hypot(g(x + 5, z) - g(x - 5, z), g(x, z + 5) - g(x, z - 5)) / 10 > A.slope) return false;
     return clear(x, z, 15);
   };
+  const ok = (x, z) => { const k = x * 65536 + z; let v = okk.get(k); if (v === undefined) okk.set(k, (v = test(x, z))); return v; };
   let best = null;
   for (const side of avoid ? [-avoid, avoid] : [-1, 1]) {
     for (let d = A.d0 + A.spread; d <= A.d1 - A.spread; d += 15) for (let dx = -A.along; dx <= A.along; dx += 20) {

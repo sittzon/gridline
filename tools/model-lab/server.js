@@ -202,7 +202,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
         const tag = '<script type="module" src="/js/main.js"></script>', html = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
         if (!html.includes(tag) || !html.includes('</head>')) throw new Error('public/index.html: where the game’s script is added has changed');
         res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        return res.end(html.replace('</head>', '<meta name="gl-music" content="off">\n<link rel="stylesheet" href="/lab/lab.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/lab/lab.js"></script>`));
+        return res.end(html.replace('</head>', '<meta name="gl-music" content="off">\n<meta name="gl-meshes" content="all">\n<link rel="stylesheet" href="/lab/lab.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/lab/lab.js"></script>`));
       }
       if (path.startsWith('/lab/out/shots/')) {   // a screenshot, to show beside its note
         const f = path.slice(15);

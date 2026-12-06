@@ -64,7 +64,7 @@ relative imports resolve the same in Node and the browser. Serve everything exce
   per device, `gpuName`), `trace.js` (`TraceRecorder`, `replay`), `sim.js` (a modelled device for tests and benches).
   Use: `tick(now)` every rAF, `if (!shouldDraw(now)) return`, then `frame(dt, work, { hold })` after the frame.
   Both games run on it (the older `gfx/adaptive.js` `AdaptiveQuality` is gone).
-- `assets/meshes.js`: `loadMeshes`, a mesh pack (manifest + one binary; detail levels as `_l1` / `_l2`).
+- `assets/meshes.js`: `loadMeshes`, a mesh pack (manifest + one binary; detail levels as `_l1` / `_l2`); `streamMeshes` pack by pack, skipping packs marked `lazy`, which `loadPack` fetches on request.
 - `devtools/profiler.js`: `FrameProfiler` (ms per frame by stage, free while off), `BootLog`.
 
 ## Writing a game on it

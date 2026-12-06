@@ -74,6 +74,9 @@ const summary = [...groups.values()].map((g) => {
     frameP50: median(play.map((s) => s.frames?.p50).filter((v) => v != null)),
     frameP95: median(play.map((s) => s.frames?.p95).filter((v) => v != null)), frameP99: median(play.map((s) => s.frames?.p99).filter((v) => v != null)),
     hitchesPerMin: mins ? play.reduce((a, s) => a + (s.frames?.hitches || 0), 0) / mins : null,
+    // each showpiece's own CPU a frame (showMs, from the samples that carry it) and the scenery level they played at
+    showTop: Object.entries(play.reduce((a, s) => { for (const [k, v] of Object.entries(s.showMs || {})) (a[k] ||= []).push(v); return a; }, {})).map(([k, v]) => [k, median(v)]).sort((a, b) => b[1] - a[1]).slice(0, 8),
+    scenery: mode(play.map((s) => s.scenery).filter(Boolean)),
     cpuMs: median(play.map((s) => s.cpuMs)), cpuTop: top(cpu, 6), renderTop: topR(cpu, 6), gpuTop: top(gpu, 6), gpuFrameTop: top(gpuF, 6),
     gpuFrameMs: median(play.map((s) => s.gpuFrameMs).filter((v) => v != null)),
     heapMB: median(play.map((s) => s.heapMB).filter((v) => v != null)), longTasksPerMin: mins ? play.reduce((a, s) => a + (s.longTasks || 0), 0) / mins : null,
@@ -148,6 +151,7 @@ for (const d of summary) {
   if (!d.playing) console.log('  (title screen only: the battle in the background)');
   console.log(`  fps ${r1(d.fps)} · frame p50 ${d.frameP50} ms, p95 ${d.frameP95}, p99 ${d.frameP99} · ${r1(d.hitchesPerMin)} hitches/min · CPU ${r1(d.cpuMs)} ms/frame${d.heapMB ? ` · heap ${d.heapMB} MB` : ''}${d.longTasksPerMin != null && d.longTasksPerMin > 0 ? ` · ${r1(d.longTasksPerMin)} long tasks/min` : ''}`);
   console.log(`  CPU stages   ${d.cpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}`);
+  if (d.showTop.length) console.log(`  showpieces   ${d.scenery ? `(${d.scenery}) ` : ''}${d.showTop.map(([k, v]) => `${k} ${v}`).join('  ')}`);
   if (d.renderTop.length) console.log(`  render CPU   ${d.renderTop.map(([k, v]) => `${k.slice(2)} ${r1(v)}`).join('  ')}`);
   if (d.gpuFrameTop.length) console.log(`  GPU a frame  ${r1(d.gpuFrameMs)} ms: ${d.gpuFrameTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}   (each pass's time per frame: one that runs now and then counts that often)`);
   if (d.gpuTop.length) console.log(`  GPU passes   ${d.gpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}   (when each runs)`);

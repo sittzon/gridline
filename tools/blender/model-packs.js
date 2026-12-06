@@ -10,10 +10,23 @@
 //   mid   the middle levels (_l1)
 //   near  every other full mesh (vehicles, structures and props up close)
 // Until a mesh's own level has arrived the game draws the best one it has (renderer.installMeshes).
+// After them, the scenery past the edge in packs of its own, every level of a mesh together, fetched only for the
+// biome being played (lazy: streamMeshes skips them; main.js loadShowMeshes asks for its biome's, SHOW_PACKS):
+//   show-all          on every biome (wind turbines, bombers)
+//   show-land         every biome but the archipelago (airship, viaduct and train, howitzers, kite balloons)
+//   show-countryside, show-desert, show-alpine, show-islands   each biome's own
+// The solid showpieces (carrier and its jet, dam, power station, refinery, launch site, the wreck) stay in the packs
+// above: they're met in play, and the transport plane carries the airdrop
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const PACKS = ['far', 'arms', 'mid', 'near'];
+// a scenery mesh's pack group, by its name's prefix (each listed group a pack 'show-<group>'); the game's SHOW_PACKS in
+// main.js names which a biome loads
+export const SHOW_GROUPS = { all: ['wt', 'bb'], land: ['as', 'vd', 'tr', 'hz', 'kb'], countryside: ['ca'], desert: ['cs', 'bx'], alpine: ['rt', 'sj', 'hb'],
+  islands: ['fw', 'pt', 'or', 'yt', 'ws', 'hs', 'lc'] };
+const GROUP_OF = new Map(Object.entries(SHOW_GROUPS).flatMap(([g, l]) => l.map((pre) => [pre, g])));
+export const groupOf = (name) => GROUP_OF.get(name.split('_')[0]) ?? null;
 const ARMS = /^(rifle|mag|gun_|att_|launcher|rocket|knife|grenade|hand_)/;
 export function packOf(name, names) {
   const base = name.replace(/_l[12]$/, ''), levels = names.has(base + '_l1') || names.has(base + '_l2');
@@ -41,15 +54,15 @@ export function readModels(dir) {
 // write meshes ([name, entry, { v, i }] in the order wanted within each pack) as packs into dir: models.json, one
 // models-<pack>.bin each; a models.bin left from the one-binary layout is removed. extra: other manifest fields kept
 export function writeModels(dir, list, extra = {}) {
-  const names = new Set(list.map(([n]) => n));
-  const parts = PACKS.map(() => []), len = PACKS.map(() => 0), meshes = {};
+  const names = new Set(list.map(([n]) => n)), groups = Object.keys(SHOW_GROUPS), all = [...PACKS, ...groups.map((g) => 'show-' + g)];
+  const parts = all.map(() => []), len = all.map(() => 0), meshes = {};
   for (const [name, e, d] of list) {
-    const p = packOf(name, names), add = (buf) => { const at = len[p]; parts[p].push(buf); len[p] += buf.length; const pad = (4 - (len[p] % 4)) % 4; if (pad) { parts[p].push(Buffer.alloc(pad)); len[p] += pad; } return at; };
+    const g = groupOf(name), p = g ? PACKS.length + groups.indexOf(g) : packOf(name, names), add = (buf) => { const at = len[p]; parts[p].push(buf); len[p] += buf.length; const pad = (4 - (len[p] % 4)) % 4; if (pad) { parts[p].push(Buffer.alloc(pad)); len[p] += pad; } return at; };
     const { p: _p, vo: _v, io: _i, ...rest } = e;
     const vo = add(d.v), io = add(d.i);
     meshes[name] = { ...rest, p, vo, io };
   }
-  const packs = PACKS.map((name, k) => ({ name, file: `models-${name}.bin`, bytes: len[k] }));
+  const packs = all.map((name, k) => ({ name, file: `models-${name}.bin`, bytes: len[k], ...(k >= PACKS.length ? { lazy: true } : {}) }));
   packs.forEach((pk, k) => writeFileSync(join(dir, pk.file), Buffer.concat(parts[k])));
   const { meshes: _m, packs: _p, ...keep } = extra;
   writeFileSync(join(dir, 'models.json'), JSON.stringify({ ...keep, packs, meshes }));
