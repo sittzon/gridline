@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
+import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged } from './models.js';
@@ -771,9 +771,8 @@ if (input.isTouch) $('#fpsCap option[value="40"]')?.remove();   // phones and ta
 $('#fpsCap').value = String(settings.fpsCap);
 $('#resMode').value = settings.resMode;
 // The resolution setting as an absolute render scale (renderer.absScale: the device class's pixel budget at up to 2
-// device pixels per CSS pixel): a percentage of that budget, or a named resolution ('1080p': that many lines, in the
-// display's shape)
-const absDpr = () => Math.min(window.devicePixelRatio || 1, 2);
+// device pixels per CSS pixel, a phone 3 - absDpr): a percentage of that budget, or a named resolution ('1080p': that
+// many lines' worth of pixels, in the display's shape; a phone's ceiling)
 function modeScale(mode) {
   const d = absDpr();
   return resScale(mode, Math.round(innerWidth * d), Math.round(innerHeight * d));
@@ -786,7 +785,7 @@ function resLabels() {
     const s = modeScale(o.value);
     o.textContent = o.value === 'auto' ? `Auto · up to ${at(top)}` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(s * 100)}% · ${at(s)}`;
   }
-  $('#resMode').title = `100% is ${deviceClass() === 'phone' ? '720p' : deviceClass() === 'tablet' ? '1080p' : '1440p'}'s worth of pixels on this ${deviceClass()}, or the display's own size if smaller`;
+  $('#resMode').title = `100% is ${deviceClass() === 'phone' ? '720p' : deviceClass() === 'tablet' ? '1080p' : '1440p'}'s worth of pixels on this ${deviceClass()}${deviceClass() === 'phone' ? ', and 1080p its ceiling' : ''}, or the display's own size if smaller`;
 }
 resLabels();
 addEventListener('resize', resLabels);
@@ -8283,6 +8282,9 @@ function gpuPolicy() {
       return !seen.has(key) && seen.add(key);
     });
   }
+  // Sharpness, with both dials on Auto: the resolution held and the effects given up first - down the effects at the
+  // top resolution, then down the resolutions at the lightest effects - so climbing back, the resolution comes first
+  if (settings.prefer === 'sharp' && settings.gfx === 'auto' && settings.resMode === 'auto') steps = sharpFirst(base.steps);
   const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n) };
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
   if (settings.prefer === 'smooth') P.keep = n - 1;                                  // any step before the frame rate drops
@@ -8299,6 +8301,13 @@ function gpuPolicy() {
     return !!b && (Math.min(a.msaa, renderer.maxSamples) !== Math.min(b.msaa, renderer.maxSamples) || a.shadow !== b.shadow || (fitTargets() && st[0] > P.steps[i + 1][0]));   // (a phone's targets grow with the size: targetScale)
   });
   return P;
+}
+// a step list resolution first: every effect level in the list's order at its top scale, then its lower scales at
+// the lightest effects
+function sharpFirst(steps) {
+  const scales = [...new Set(steps.map((st) => st[0]))].sort((a, b) => b - a), seen = new Set(), effects = [];
+  for (const [, ...e] of steps) { const key = e.join(' '); if (!seen.has(key)) { seen.add(key); effects.push(e); } }
+  return [...effects.map((e) => [scales[0], ...e]), ...scales.slice(1).map((sc) => [sc, ...effects[effects.length - 1]])];
 }
 // The render targets' and the canvas's size. On a desktop, the top step's: a resolution step only moves the viewport
 // and allocates nothing. On a phone or tablet, the step in use's: their GPUs are tiled, and loading and storing whole
@@ -8317,7 +8326,7 @@ function startGovernor() {
     device, policy, cpuLevels: 5, maxFps: 60, fractionalCap: device === 'desktop',
     safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
     pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
-    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}` }),
+    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps2` }),   // (steps2: the phone list grew to its 1080p ceiling)
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
     // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
     onExternal: (fps) => {

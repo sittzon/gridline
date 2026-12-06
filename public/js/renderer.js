@@ -16,9 +16,9 @@ import { Program, glContext, makePrograms, startPrograms, takeEarly, programsRea
 import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
 import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cellContainsInstance, refitCellBounds, cellTake, fitsSlot, shownSize, diameter } from '/fieldkit/gfx/cull.js';
-import { deviceClass, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
+import { deviceClass, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
-export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
+export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
 // Blender meshes on the GPU: [pos int16 x3, unused int16, normal int8 x3, ao int8] - 12 bytes a vertex against the
@@ -2523,9 +2523,9 @@ export class Renderer {
     const samples = this.taa ? 1 : Math.min(q.msaa, this.maxSamples);   // (TAA does the anti-aliasing)
     const up = this.taa ? this.upscale || 1 : 1;   // output pixels per render pixel a side (TAA's upscaling)
     // absScale (the governor's absolute steps): the device class's pixel budget at up to 2 device pixels per CSS
-    // pixel, whatever the preset; maxScale the largest it will ask for. Otherwise the preset's density and scale
-    // times dynScale (auto resolution).
-    const abs = this.absScale != null, { dpr, scale } = abs ? { dpr: Math.min(window.devicePixelRatio || 1, 2), scale: 1 } : presetDensity(q);
+    // pixel (a phone 3: absDpr), whatever the preset; maxScale the largest it will ask for. Otherwise the preset's
+    // density and scale times dynScale (auto resolution).
+    const abs = this.absScale != null, { dpr, scale } = abs ? { dpr: absDpr(), scale: 1 } : presetDensity(q);
     const cs = cssSize(this.canvas), cw = Math.max(1, Math.round(cs.w * dpr)), ch = Math.max(1, Math.round(cs.h * dpr));
     const upK = this.taa ? this.upscale || 1 : 1;   // (TAA's upscale: rendered that much smaller a side, shown at the size it would have been)
     const [w, h] = this.benchSize || renderSize(cw, ch, scale * (abs ? this.absScale : this.dynScale) / upK);   // benchSize: a fixed size for BF.bench()

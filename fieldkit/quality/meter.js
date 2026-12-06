@@ -29,18 +29,24 @@ export class Meter {
     const tol = Math.min(vsync, slot) * 0.35, k = slot / vsync, even = Math.abs(k - Math.round(k)) < 0.05;
     const one = even ? slot + tol : Math.ceil(k) * vsync + tol;
     const n = W.length;
-    let late = 0, drift = 0;
+    // spikes: frames so long (2.5 slots, at least 100 ms) they're a hitch - a stall on a shot, a compile, an
+    // allocation - not a GPU a step too slow, whose frames slip a refresh or two
+    const spike = Math.max(slot * 2.5, 100);
+    let late = 0, drift = 0, spikes = 0;
     for (const [dt] of W) {
-      if (dt > one) late++;
+      if (dt > one) { late++; if (dt > spike) spikes++; }
       else if (!even) drift += dt - slot;
     }
     if (!even && drift > vsync + tol) late = Math.max(late, Math.round(drift / slot));
     const mid = quantile(W.map((f) => f[0]), 0.5), work = quantile(W.map((f) => f[1]), 0.7);
     const steady = W.filter((f) => Math.abs(f[0] - mid) < Math.max(2, mid * 0.04)).length / n;
-    this.hist.push([late, n]); if (this.hist.length > this.history) this.hist.shift();
-    const L = this.hist.reduce((a, h) => [a[0] + h[0], a[1] + h[1]], [0, 0]);
+    this.hist.push([late, n, spikes]); if (this.hist.length > this.history) this.hist.shift();
+    const L = this.hist.reduce((a, h) => [a[0] + h[0], a[1] + h[1], a[2] + h[2]], [0, 0, 0]);
     // pressure: now (over 22% late, at least three frames) or over the last few windows (over 6%, at least five)
     const fast = late >= 3 && late / n > 0.22, slow = this.hist.length >= 4 && L[0] >= 5 && L[0] / L[1] > 0.06;
-    return { n, late, share: late / n, longShare: L[1] ? L[0] / L[1] : 0, fast, slow, miss: fast || slow, mid, work, steady, frames: W };
+    // (without the spikes: what judges a step up - an isolated hitch in a trial isn't the step's cost)
+    const slipped = late - spikes;
+    return { n, late, spikes, steadyLate: slipped, steadyFast: slipped >= 3 && slipped / n > 0.22, share: late / n, longShare: L[1] ? L[0] / L[1] : 0,
+      steadyLongShare: L[1] ? (L[0] - L[2]) / L[1] : 0, fast, slow, miss: fast || slow, mid, work, steady, frames: W };
   }
 }

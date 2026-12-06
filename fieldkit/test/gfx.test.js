@@ -118,6 +118,10 @@ test('resolution: a pixel budget in the display shape, named resolutions as scal
   assert.deepEqual(renderSize(2532, 1170, 1, 'phone'), [1412, 653], 'a phone: 1280x720 worth of pixels, in its own shape');
   assert.ok(Math.abs(resScale('1080p', 3840, 2160, 'desktop') - 0.75) < 1e-9);
   assert.equal(resScale('0.8', 3840, 2160, 'desktop'), 0.8);
+  // a phone's 1080p is its ceiling, past its 100% (720p's worth): an iPhone at 3x gets 1080p's worth in its shape
+  assert.ok(Math.abs(resScale('1080p', 2532, 1170, 'phone') - 1.5) < 1e-9);
+  assert.deepEqual(renderSize(2532, 1170, resScale('1080p', 2532, 1170, 'phone'), 'phone'), [2118, 979]);
+  assert.ok(resScale('1080p', 3840, 2160, 'tablet') <= 1, 'a tablet stays within its budget');
 });
 
 test('snapRefresh: an interval snaps to the nearest common display rate within 5%', () => {

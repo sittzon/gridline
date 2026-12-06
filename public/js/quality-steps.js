@@ -7,24 +7,27 @@
 // Phones (docs/adaptive-plan.md, render pixels per CSS pixel on an iPhone 12 in brackets): P9 shafts and 2x MSAA, P8
 // grass, full terrain shading and bloom [2.0], P7 today's Low [2.0], P6 today's Low [1.67], P5 readability (shadows
 // and clouds kept, the rest light) [1.67], P4 the same [1.42 - today's 100%], P3 minimum effects [1.42], P2 [1.2],
-// P1 [1.0] - the floor for 60 - and P0 [0.8], only at 30. Tablets the same. Desktops alternate: a little resolution,
+// P1 [1.0] - the floor for 60 - and P0 [0.8], only at 30. A phone's list starts higher, up to its ceiling of 1080p's
+// worth of pixels (1.5, at up to 3 device pixels per CSS pixel: RES_CEILING): an iPhone held 30 fps at 1413x652 with
+// pixels to spare while Auto sat at 678x313. Tablets keep the list without them. Desktops alternate: a little resolution,
 // the cheap-to-lose effects, more resolution, MSAA, the rest, then half.
 //
 // keep: the worst step allowed before the frame rate drops a tier; trial: where a faster rate is tried and a slower
 // one starts; start: a first run's step. Steps whose upgrade reallocates (MSAA or shadow map size) are
 // found by the game (allocates) and only climbed into at safe moments.
-const PHONE = [
+const TABLET = [
   [1.2, 'medium', 0], [1.2, 'medium', 3], [1.2, 'low', 0], [1.0, 'low', 0], [1.0, 'low', 4],
   [0.85, 'low', 4], [0.85, 'low', 7], [0.72, 'low', 7], [0.6, 'low', 7], [0.48, 'low', 8],
 ];
+const PHONE = [[1.5, 'medium', 0], [1.35, 'medium', 0], ...TABLET];
 const DESKTOP = [
   [1, 'high', 0], [0.9, 'high', 0], [0.9, 'high', 1], [0.8, 'high', 1], [0.8, 'high', 2], [0.8, 'high', 3],
   [0.8, 'high', 3, true], [0.7, 'high', 4, true], [0.7, 'high', 5], [0.62, 'high', 5],
   [0.62, 'high', 6], [0.62, 'high', 7], [0.55, 'high', 7], [0.5, 'high', 8],
 ];
 export const GPU_STEPS = {
-  phone: { steps: PHONE, keep: 8, trial: 5, start: 6, cpuAtGpuFloor: 3 },
-  tablet: { steps: PHONE, keep: 8, trial: 5, start: 5 },
+  phone: { steps: PHONE, keep: 10, trial: 7, start: 7, cpuAtGpuFloor: 3 },
+  tablet: { steps: TABLET, keep: 8, trial: 5, start: 5 },
   desktop: { steps: DESKTOP, keep: 12, trial: 7, start: 4 },
 };
 

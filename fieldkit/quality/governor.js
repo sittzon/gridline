@@ -5,7 +5,8 @@
 //   frame timings -> Meter (pressure, work, steadiness) -> classify (ok / cpu / gpu / outside limit) -> one move
 //
 // Rules: down fast (severe pressure acts within a window, and may skip steps), up carefully (two quiet windows, then
-// one step, judged over the next few; a failed trial doubles that step's wait, 5 s to 3 min, a passed one clears it).
+// one step, judged over the next few; a failed trial doubles that step's wait, 5 s to 3 min, a passed one clears it;
+// a hitch's lone spike - 2.5 slots or 100 ms - neither fails a trial nor holds the next one back).
 // CPU-bound (the page's own work over 85% of the slot): a CPU level down, at the last a frame-rate tier down; never
 // the resolution. GPU-bound: a GPU step down, at the tier's floor (policy.keep) a tier down, starting that tier at
 // policy.trial. A move on one track that buys nothing, twice, sends the next moves to the other track for a while. Back up a
@@ -134,8 +135,8 @@ export class QualityGovernor {
     // a trial running: did the step up cost frames?
     if (this.trial) {
       const t = this.trial;
-      t.late += w.late; t.of += w.n;
-      if (w.fast || (t.late >= 3 && t.late / t.of > 0.06)) {
+      t.late += w.steadyLate; t.of += w.n;   // (a hitch's spike isn't the step's cost: frames slipping again and again are)
+      if (w.steadyFast || (t.late >= 3 && t.late / t.of > 0.06)) {
         this.k = t.k; this.g = t.g; this.c = t.c; this.trial = null; this.fail(t.key);
         this.why = `trial ${t.key} failed`; this.restart(); this.push('revert');
         return;
@@ -185,7 +186,7 @@ export class QualityGovernor {
     }
     // no pressure: after two quiet windows, one trial step up
     this.lastMove = null;
-    if (++this.good < 2 || w.longShare > 0.03) return;
+    if (++this.good < 2 || w.steadyLongShare > 0.03) return;
     const begin = (key, need, why, f) => { this.trial = { key, k: this.k, g: this.g, c: this.c, n: 0, need, late: 0, of: 0 }; f(); this.why = why; this.restart(); this.push('try ' + key); };
     // back up a tier: if the work, less what the CPU levels still in hand would save, fits 80% of the faster slot
     if (this.k > 0 && !pins.fps && this.can('rate')) {

@@ -299,3 +299,14 @@ test('pacer: Chrome on a 120 Hz Mac, its refreshes in early / late pairs, is nev
   assert.equal(Math.round(1000 / q.vsync), 120);
   assert.deepEqual(q.tiers().map(Math.round), [60, 40, 30]);
 });
+
+test('governor: hitches about once a second (shots in a fight) neither fail nor hold back its climbs', () => {
+  // an iPhone at 30 fps with a GPU to spare, one long frame (150-400 ms: a stall on a shot) about every second - over
+  // 3% of the frames, so a step up had waited for quiet that never came and Auto sat at its lowest step all game
+  let next = 1;
+  const D = { ...phone, cpu: (e, t) => { if (t >= next) { next = t + 0.8 + 0.4 * ((t * 7.3) % 1); return 150 + 250 * ((t * 3.1) % 1); } return 7; }, gpu: () => 8 };
+  const G = gov({ device: 'phone', pins: () => ({ fps: 30 }) });
+  G.g = G.P.steps.length - 1;
+  run(D, G, 120);
+  assert.equal(G.g, 0, `climbed to the top step (${G.g}: ${G.why})`);
+});
