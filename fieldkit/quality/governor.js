@@ -11,7 +11,8 @@
 // CPU-bound (the page's own work over 85% of the slot): a CPU level down, at the last a frame-rate tier down; never
 // the resolution. GPU-bound: a GPU step down, at the tier's floor (policy.keep) a tier down, starting that tier at
 // policy.trial. A move on one track that buys nothing, twice, sends the next moves to the other track for a while. Back up a
-// tier when the work measured, less what the CPU levels taken would give back, fits 80% of the faster slot.
+// tier when the work measured, less what the CPU levels taken would give back, fits 80% of the faster slot (a policy
+// with rateLast - the picture first - only from the best GPU step).
 // Steady intervals well over the slot with light work look like an outside limit (power saving) or a GPU holding
 // every frame: a probe at the lowest GPU step tells them apart, and an outside limit becomes the pace (pacer.limit).
 // The same probe runs when the browser never calls back faster than about the slot, though frames come unevenly
@@ -217,7 +218,9 @@ export class QualityGovernor {
     this.blocked = 0;
     const begin = (key, need, why, f) => { this.trial = { key, k: this.k, g: this.g, c: this.c, n: 0, need, late: 0, of: 0 }; f(); this.why = why; this.restart(); this.push('try ' + key); };
     // back up a tier: if the work, less what the CPU levels still in hand would save, fits 80% of the faster slot
-    if (this.k > 0 && !pins.fps && this.can('rate')) {
+    // (a policy that puts the picture first - P.rateLast, Auto preferring sharpness - tries it only from the best step:
+    // a faster rate starts lower down the list, and the climb back up the steps comes first)
+    if (this.k > 0 && !pins.fps && this.can('rate') && (!this.P.rateLast || this.g === 0 || pins.gpu != null)) {
       const faster = 1000 / T[this.k - 1], spare = pins.cpu != null ? 0 : this.cpuMax - this.c;
       if (w.work * (1 - this.cpuGain) ** spare < faster * 0.8) {
         return begin('rate', 4, 'headroom for a faster rate', () => {

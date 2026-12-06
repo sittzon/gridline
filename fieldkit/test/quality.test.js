@@ -1,7 +1,7 @@
 // The quality governor (fieldkit/quality/) on modelled devices (sim.js) and recorded traces
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QualityGovernor, Pacer, Meter, fitRefresh, deviceProfile, TraceRecorder, replay } from '../quality/index.js';
+import { QualityGovernor, Pacer, Meter, fitRefresh, deviceProfile, TraceRecorder, replay, policyFor } from '../quality/index.js';
 import { play, governorController } from '../quality/sim.js';
 
 const clock = { now: 0 };
@@ -369,4 +369,20 @@ test('meter: 30 fps on 60 Hz whose callbacks come at uneven times, losing no tim
   const m2 = new Meter(); t = 0;
   for (const dt of [33, 40, 27, 33, 50, 33, 33, 33, 40, 26, 33, 42, 24, 33, 33]) { t += dt; m2.push(t, dt, 4); }
   assert.ok(m2.take(t + 600, 1000 / 30, 1000 / 60).late >= 1);
+});
+
+test('governor: putting the picture first (rateLast), it climbs the steps before it tries a faster rate', () => {
+  // a phone at 30 fps that can't hold 60 at any step: with Sharpness preferred, every step up comes before the first
+  // try at 60; otherwise the rate is tried first
+  const D = { ...phone, gpu: () => 20 };
+  const order = (rateLast) => {
+    const P = { ...policyFor('phone'), rateLast };
+    const G = gov({ device: 'phone', policy: P }); G.k = 1; G.g = P.steps.length - 1;
+    run(D, G, 120);
+    return G.log.filter((l) => l.what.startsWith('try ')).map((l) => l.what.slice(4));
+  };
+  const sharp = order(true), firstRate = sharp.indexOf('rate');
+  assert.ok(firstRate > 0 && sharp.slice(0, firstRate).every((k) => k[0] !== 'r'), sharp.join(' '));
+  assert.ok(sharp.slice(0, firstRate).filter((k) => k[0] === 'g').length >= policyFor('phone').steps.length - 1, `every step first: ${sharp.join(' ')}`);
+  assert.equal(order(false)[0], 'rate');
 });

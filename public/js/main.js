@@ -8289,6 +8289,7 @@ function gpuPolicy() {
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
   if (settings.prefer === 'smooth') P.keep = n - 1;                                  // any step before the frame rate drops
   if (settings.prefer === 'sharp') P.keep = Math.min(P.keep, fit(Math.round(base.steps.length * 0.45), base.steps.length, n));   // a lower rate sooner
+  if (settings.prefer === 'sharp') P.rateLast = true;                               // and a faster rate tried only from the best picture
   if (settings.prefer === 'battery') {                                               // no better than the middle of the list
     const mid = Math.floor(n / 2);
     P.steps = steps.slice(mid); P.keep = P.steps.length - 1; P.trial = 0; P.start = 0;
