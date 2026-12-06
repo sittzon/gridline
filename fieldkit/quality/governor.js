@@ -137,7 +137,7 @@ export class QualityGovernor {
     if (!this.trial && !this.probe) { const h = (this.lateBy[this.g] ||= []); h.push((w.steadyLate ?? w.late ?? 0) / (w.n || 1)); if (h.length > 12) h.shift(); }
     const noise = this.noise;
     // (what the window that decided showed, kept with the move in the log: late frames of all, the long share, work)
-    this.seen = { late: w.late, of: w.n, long: Math.round((w.longShare ?? 0) * 1000) / 1000, work: Math.round((w.work ?? 0) * 10) / 10, noise: Math.round(noise * 1000) / 1000 };
+    this.seen = { late: w.late, of: w.n, long: Math.round((w.longShare ?? 0) * 1000) / 1000, work: Math.round((w.work ?? 0) * 10) / 10, noise: Math.round(noise * 1000) / 1000, slong: Math.round((w.steadyLongShare ?? 0) * 1000) / 1000, debt: Math.round(this.meter.debt ?? 0) };
     const pins = this.applyPins(), T = this.pacer.tiers(), last = this.k >= T.length - 1, slot = this.slot;
     // the outside-limit probe: did the lowest GPU step change the pace?
     if (this.probe) {

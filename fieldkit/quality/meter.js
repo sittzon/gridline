@@ -48,11 +48,14 @@ export class Meter {
     // times (an iPhone at 30 fps on 60 Hz averaged 21 ms between callbacks, 4-34 ms apart), so its frames came 25 and
     // 40 ms apart, not 33 and 33, 15-20% of them read late - and still 600 frames every 20 s. `debt` is the time the
     // frames ran over their slots, half of it carried to the next window (an early window pays back at most a
-    // refresh): under three quarters of a refresh, only the window's spikes count. Frames slow window after window (iOS
-    // Low Power Mode's 35-45 ms) build it up, and are judged frame by frame.
+    // refresh): under a refresh and a half, only the window's spikes count - a window that ends just after a frame that
+    // came 13 ms late carries 13 ms with nothing lost (three quarters of a refresh had counted a third of an iPhone's
+    // windows at 30 fps, and its Auto never climbed off the floor). Frames slow window after window (iOS Low Power
+    // Mode's 35-45 ms; a step whose frames slip a refresh one time in sixteen) build it past that, and are judged
+    // frame by frame.
     if (even) {
       this.debt = Math.max(-vsync, this.debt * 0.5 + W.reduce((a, f) => a + f[0], 0) - n * slot);
-      if (late > spikes && this.debt <= vsync * 0.75) late = spikes;
+      if (late > spikes && this.debt <= vsync * 1.5) late = spikes;
     }
     const mid = quantile(W.map((f) => f[0]), 0.5), work = quantile(W.map((f) => f[1]), 0.7);
     const steady = W.filter((f) => Math.abs(f[0] - mid) < Math.max(2, mid * 0.04)).length / n;

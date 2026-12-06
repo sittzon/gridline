@@ -365,10 +365,14 @@ test('meter: 30 fps on 60 Hz whose callbacks come at uneven times, losing no tim
   const m = new Meter(); let t = 0;
   for (const dt of [33, 40, 27, 33, 41, 25, 33, 33, 40, 26, 33, 42, 24, 33, 33]) { t += dt; m.push(t, dt, 4); }
   assert.equal(m.take(t + 600, 1000 / 30, 1000 / 60).late, 0);
-  // the same with a refresh lost: late
-  const m2 = new Meter(); t = 0;
-  for (const dt of [33, 40, 27, 33, 50, 33, 33, 33, 40, 26, 33, 42, 24, 33, 33]) { t += dt; m2.push(t, dt, 4); }
-  assert.ok(m2.take(t + 600, 1000 / 30, 1000 / 60).late >= 1);
+  // the same with two refreshes lost in every window: late from the second (one lost refresh alone, as a window ending
+  // just after a late frame, isn't judged)
+  const m2 = new Meter(); t = 0; let late = 0;
+  for (let k = 0; k < 3; k++) {
+    for (const dt of [33, 40, 27, 33, 50, 33, 33, 50, 40, 26, 33, 42, 24, 33, 33]) { t += dt; m2.push(t, dt, 4); }
+    t += 1; late += m2.take(t + 600, 1000 / 30, 1000 / 60).late;
+  }
+  assert.ok(late >= 2, `late ${late}`);
 });
 
 test('governor: putting the picture first (rateLast), it climbs the steps before it tries a faster rate', () => {
