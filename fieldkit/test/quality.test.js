@@ -386,3 +386,14 @@ test('governor: putting the picture first (rateLast), it climbs the steps before
   assert.ok(sharp.slice(0, firstRate).filter((k) => k[0] === 'g').length >= policyFor('phone').steps.length - 1, `every step first: ${sharp.join(' ')}`);
   assert.equal(order(false)[0], 'rate');
 });
+
+test('governor: a step up that reallocates waits for a safe moment, and with none coming climbs after 20 s', () => {
+  // a phone, every step up in size reallocating its targets, a player who never dies
+  const P = { ...policyFor('phone') }; P.alloc = P.steps.map(() => true);
+  const G = gov({ device: 'phone', policy: P, pins: () => ({ fps: 30 }), safe: () => false });
+  G.g = P.steps.length - 1;
+  run({ ...phone, gpu: () => 8 }, G, 60);
+  const tries = G.log.filter((l) => l.what.startsWith('try g'));
+  assert.ok(tries.length >= 2, `climbed (${G.g}: ${G.why})`);
+  assert.ok(tries[0].t >= 20000, `not before 20 s (${tries[0].t})`);
+});

@@ -78,7 +78,7 @@ export class QualityGovernor {
     if (this.c < floor && this.pins()?.cpu == null) this.c = floor;
     this.log.push({ t: Math.round(this.now), what, why: this.why, fps: Math.round(this.fps * 10) / 10, gpu: this.g, cpu: this.c, ...this.seen });
     if (this.log.length > 60) this.log.shift();
-    this.changedAt = this.now;
+    this.changedAt = this.now; this.allocSince = null;
     this.apply(this.state);
   }
   // a new step list (the player pinned or freed a dial): the same place in it, proportionally, and fresh judgement
@@ -232,7 +232,11 @@ export class QualityGovernor {
     }
     if (pins.cpu == null && this.c > this.cpuFloor && w.work * (1 + this.cpuGain) < slot * 0.78 && this.can('c' + this.c)) return begin('c' + this.c, 2, 'cpu headroom', () => this.c--);
     // (a step up that reallocates - P.alloc[i]: going to step i allocates buffers, a long frame - waits for a moment
-    // the game says is safe: dead, a menu, the map)
-    if (pins.gpu == null && this.g > 0 && this.can('g' + this.g) && (!this.P.alloc?.[this.g - 1] || this.safe())) return begin('g' + this.g, 2, 'gpu headroom', () => this.g--);
+    // the game says is safe: dead, a menu, the map - or, none coming, 20 s: a phone's every step up in size
+    // reallocates its targets, and a player who didn't die sat at the lowest step all game)
+    if (pins.gpu == null && this.g > 0 && this.can('g' + this.g)) {
+      const waited = now - (this.allocSince ??= now);
+      if (!this.P.alloc?.[this.g - 1] || this.safe() || waited > 20000) return begin('g' + this.g, 2, 'gpu headroom', () => this.g--);
+    }
   }
 }
