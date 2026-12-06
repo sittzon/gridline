@@ -359,3 +359,14 @@ test('pacer: late frames are told apart - a callback turned away early, or none 
   assert.equal(P.log[0].why, 'gate');
   assert.equal(p.takePace().late, 0);
 });
+
+test('meter: 30 fps on 60 Hz whose callbacks come at uneven times, losing no time over the window, is on time', () => {
+  // an iPhone's frames: 25 and 40 ms apart now and then, 600 of them every 20 s
+  const m = new Meter(); let t = 0;
+  for (const dt of [33, 40, 27, 33, 41, 25, 33, 33, 40, 26, 33, 42, 24, 33, 33]) { t += dt; m.push(t, dt, 4); }
+  assert.equal(m.take(t + 600, 1000 / 30, 1000 / 60).late, 0);
+  // the same with a refresh lost: late
+  const m2 = new Meter(); t = 0;
+  for (const dt of [33, 40, 27, 33, 50, 33, 33, 33, 40, 26, 33, 42, 24, 33, 33]) { t += dt; m2.push(t, dt, 4); }
+  assert.ok(m2.take(t + 600, 1000 / 30, 1000 / 60).late >= 1);
+});

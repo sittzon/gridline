@@ -8,9 +8,9 @@ const quantile = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Ma
 export class Meter {
   constructor({ windowMs = 500, minFrames = 10, history = 8 } = {}) {
     Object.assign(this, { windowMs, minFrames, history });
-    this.frames = []; this.t0 = 0; this.hist = [];
+    this.frames = []; this.t0 = 0; this.hist = []; this.debt = 0;
   }
-  clear() { this.frames = []; this.hist = []; }
+  clear() { this.frames = []; this.hist = []; this.debt = 0; }
   // one drawn frame: dt the interval since the last drawn one (ms), work the page's own work in it (ms)
   push(now, dt, work) {
     if (!this.frames.length && !this.t0) this.t0 = now;
@@ -44,6 +44,16 @@ export class Meter {
       } else if (!even) drift += dt - slot;
     }
     if (!even && drift > vsync + tol) late = Math.max(late, Math.round(drift / slot));
+    // On an even ratio, frames that lose no time over the last few windows lose no frame: iOS calls back at uneven
+    // times (an iPhone at 30 fps on 60 Hz averaged 21 ms between callbacks, 4-34 ms apart), so its frames came 25 and
+    // 40 ms apart, not 33 and 33, 15-20% of them read late - and still 600 frames every 20 s. `debt` is the time the
+    // frames ran over their slots, half of it carried to the next window (an early window pays back at most a
+    // refresh): under three quarters of a refresh, only the window's spikes count. Frames slow window after window (iOS
+    // Low Power Mode's 35-45 ms) build it up, and are judged frame by frame.
+    if (even) {
+      this.debt = Math.max(-vsync, this.debt * 0.5 + W.reduce((a, f) => a + f[0], 0) - n * slot);
+      if (late > spikes && this.debt <= vsync * 0.75) late = spikes;
+    }
     const mid = quantile(W.map((f) => f[0]), 0.5), work = quantile(W.map((f) => f[1]), 0.7);
     const steady = W.filter((f) => Math.abs(f[0] - mid) < Math.max(2, mid * 0.04)).length / n;
     this.hist.push([late, n, spikes]); if (this.hist.length > this.history) this.hist.shift();

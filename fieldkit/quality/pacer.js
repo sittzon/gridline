@@ -126,7 +126,9 @@ export class Pacer {
     this.fitted = !!fit; if (fit) est = fit;
     this.raws = [];
     let moved = null;
-    if (this.limit && byIntervals < this.limit * 0.8) { this.limit = 0; moved = 'lifted'; }
+    // (and only by the intervals themselves: under a cap, frames taking 35-45 ms aren't multiples of 33.3, and the
+    // multiples rule above read them as a 60 Hz refresh and lifted a cap still there)
+    if (this.limit && byIntervals < this.limit * 0.8 && lo < this.limit * 0.8) { this.limit = 0; moved = 'lifted'; }
     // Faster: once three windows in a row agree on it. Taken from one window, a jittery one (Safari's timestamps while
     // the GPU is busy) read a 60 Hz display as 90 Hz, and nothing below brought it back. And only when the intervals
     // say faster too: the grid fit's window is at least 2 ms, nearly half of a 240 Hz refresh, so callbacks a few ms
