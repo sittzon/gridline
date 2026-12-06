@@ -14,8 +14,12 @@ const CACHE = `${NAME}-${VERSION}`, LAZY_CACHE = `${NAME}-lazy`;
 const lazyKey = (path) => `${path}?v=${TAGS[path]}`;
 const under = (path, prefixes) => prefixes.some((p) => path.startsWith(p));
 
+// Every copy the worker keeps is asked of the server, never taken from the browser's HTTP cache: a proxy in front
+// (Cloudflare's browser cache TTL) had turned the host's no-cache into four hours' max-age, and a new build's worker
+// filled its cache with the files the phone already held - the old build's, for hours after a deploy.
+const fresh = (path) => new Request(path, { cache: 'no-cache' });
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.filter((path) => !under(path, LAZY) && !under(path, BYPASS)))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.filter((path) => !under(path, LAZY) && !under(path, BYPASS)).map(fresh))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -39,7 +43,7 @@ self.addEventListener('fetch', (e) => {
       const hit = await lazy.match(key);
       if (hit) return hit;
       try {
-        const res = await fetch(req);
+        const res = await fetch(fresh(url.pathname));
         if (res.ok && res.status === 200) lazy.put(key, res.clone());
         return res;
       } catch { return new Response('Offline', { status: 503 }); }
@@ -52,7 +56,7 @@ self.addEventListener('fetch', (e) => {
     const hit = await cache.match(key);
     if (hit) return hit;
     try {
-      const res = await fetch(req);
+      const res = await fetch(req.mode === 'navigate' ? req : fresh(url.pathname + url.search));
       if (res.ok && ASSETS.includes(url.pathname)) cache.put(key, res.clone());
       return res;
     } catch {

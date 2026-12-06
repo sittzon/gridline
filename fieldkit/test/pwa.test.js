@@ -24,7 +24,7 @@ function runWorker(src) {
   const ctx = {
     self: { addEventListener: (t, f) => { listeners[t] = f; }, skipWaiting: () => {}, clients: { claim: async () => {} } },
     caches: { open: async () => cache, keys: async () => [], delete: async () => {} },
-    location: { origin: 'https://game.test' }, URL, Response: class { constructor(b, o) { this.status = o?.status; } static error() { return 'error'; } },
+    location: { origin: 'https://game.test' }, URL, Request: class { constructor(u, o) { this.url = u; this.cache = o?.cache; } }, Response: class { constructor(b, o) { this.status = o?.status; } static error() { return 'error'; } },
     fetch: async () => ({ ok: true, clone() { return this; } }),
   };
   vm.runInNewContext(src, ctx);
@@ -41,7 +41,8 @@ test('service worker: built from the template with the config, lazy and bypassed
     assert.match(src, /"name":"toy"/);
     const { listeners, added } = runWorker(src);
     let waited; listeners.install({ waitUntil: (p) => { waited = p; } }); await waited;
-    assert.deepEqual(added.sort(), ['/', '/app.js', '/index.html'], 'lazy /big/ left out of the install, sw.js itself too');
+    assert.deepEqual(added.map((r) => r.url).sort(), ['/', '/app.js', '/index.html'], 'lazy /big/ left out of the install, sw.js itself too');
+    assert.ok(added.every((r) => r.cache === 'no-cache'), "asked of the server, never the browser's HTTP cache");
     let answered = 0;
     const fetchEvt = (path, mode = 'cors') => ({ request: { method: 'GET', url: 'https://game.test' + path, mode }, respondWith: () => { answered++; } });
     listeners.fetch(fetchEvt('/net/socket')); assert.equal(answered, 0, 'bypassed prefix: not answered');
@@ -87,7 +88,7 @@ test('service worker: lazy files live in their own cache, kept across versions w
     const ctx = {
       self: { addEventListener: (t, f) => { listeners[t] = f; }, skipWaiting: () => {}, clients: { claim: async () => {} } },
       caches: { open: async (n) => { opened.push(n); return store(n); }, keys: async () => [...stores.keys(), 'toy-old'], delete: async (k) => { deleted.push(k); } },
-      location: { origin: 'https://game.test' }, URL, Response: class { constructor(b, o) { this.status = o?.status; } },
+      location: { origin: 'https://game.test' }, URL, Request: class { constructor(u, o) { this.url = u; this.cache = o?.cache; } }, Response: class { constructor(b, o) { this.status = o?.status; } },
       fetch: async () => ({ ok: true, status: 200, clone() { return this; } }),
     };
     vm.runInNewContext(make().body.toString(), ctx);
