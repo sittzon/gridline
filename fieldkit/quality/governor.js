@@ -75,7 +75,7 @@ export class QualityGovernor {
   push(what) {
     const floor = this.cpuFloor;
     if (this.c < floor && this.pins()?.cpu == null) this.c = floor;
-    this.log.push({ t: Math.round(this.now), what, why: this.why, fps: Math.round(this.fps * 10) / 10, gpu: this.g, cpu: this.c });
+    this.log.push({ t: Math.round(this.now), what, why: this.why, fps: Math.round(this.fps * 10) / 10, gpu: this.g, cpu: this.c, ...this.seen });
     if (this.log.length > 60) this.log.shift();
     this.changedAt = this.now;
     this.apply(this.state);
@@ -135,6 +135,8 @@ export class QualityGovernor {
   decide(w, now) {
     if (!this.trial && !this.probe) { const h = (this.lateBy[this.g] ||= []); h.push((w.steadyLate ?? w.late ?? 0) / (w.n || 1)); if (h.length > 12) h.shift(); }
     const noise = this.noise;
+    // (what the window that decided showed, kept with the move in the log: late frames of all, the long share, work)
+    this.seen = { late: w.late, of: w.n, long: Math.round((w.longShare ?? 0) * 1000) / 1000, work: Math.round((w.work ?? 0) * 10) / 10, noise: Math.round(noise * 1000) / 1000 };
     const pins = this.applyPins(), T = this.pacer.tiers(), last = this.k >= T.length - 1, slot = this.slot;
     // the outside-limit probe: did the lowest GPU step change the pace?
     if (this.probe) {
@@ -154,7 +156,7 @@ export class QualityGovernor {
       t.late += w.steadyLate; t.of += w.n;   // (a hitch's spike isn't the step's cost: frames slipping again and again are)
       if (w.steadyFast || (t.late >= 3 && t.late / t.of > Math.max(0.06, noise * 2))) {
         this.k = t.k; this.g = t.g; this.c = t.c; this.trial = null; this.fail(t.key);
-        this.why = `trial ${t.key} failed`; this.restart(); this.push('revert');
+        this.why = `trial ${t.key} failed`; this.seen = { ...this.seen, trialLate: t.late, trialOf: t.of }; this.restart(); this.push('revert');
         return;
       }
       if (++t.n < t.need) return;
