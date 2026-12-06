@@ -119,10 +119,13 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
   if (!dev) preload();
   else log(`[http] ${files.size} static files (dev mode, uncached)`);
 
-  // version = hash of every asset, so a deploy that changes any file installs a new worker and a fresh cache
+  // version = hash of every asset and the template, so a deploy that changes any file or the worker itself installs a
+  // new worker and a fresh cache (the template wasn't in it: a fixed worker kept the old one's version and ETag, and a
+  // proxy revalidating it kept serving the old worker's body)
   function buildServiceWorker() {
     const assets = [...files.keys()].filter((u) => u !== swPath).sort();
-    const h = createHash('sha1');
+    const template = readFileSync(swConf.template, 'utf8');
+    const h = createHash('sha1').update(template);
     for (const u of assets) h.update(u + (dev ? statSync(files.get(u)).mtimeMs : cache.get(u).etag));
     const version = h.digest('hex').slice(0, 12);
     const { name, lazy, bypass, shell } = swConf;
@@ -131,7 +134,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     const tags = {};
     for (const u of assets) if (lazy.some((p) => u.startsWith(p))) tags[u] = createHash('sha1').update(String(dev ? statSync(files.get(u)).mtimeMs : cache.get(u).etag)).digest('hex').slice(0, 12);
     const config = JSON.stringify({ name, version, assets: ['/', ...assets], lazy, bypass, shell, tags });
-    const src = readFileSync(swConf.template, 'utf8').replace('__CONFIG__', () => config);
+    const src = template.replace('__CONFIG__', () => config);
     const body = Buffer.from(src);
     return { body, type: MIME['.js'], etag: `"${version}"`, gz: gzipSync(body), br: brotliCompressSync(body) };
   }
