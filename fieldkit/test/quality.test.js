@@ -401,3 +401,13 @@ test('governor: a step up that reallocates waits for a safe moment, and with non
   assert.ok(tries.length >= 2, `climbed (${G.g}: ${G.why})`);
   assert.ok(tries[0].t >= 20000, `not before 20 s (${tries[0].t})`);
 });
+
+test('pacer: an iPhone at 30 fps, its callbacks scattered 3-34 ms apart, stays on its 60 Hz refresh', () => {
+  // windows from a real session that read the display as 67, 75, 100 Hz (and 111 Hz in play: Auto paced to 37 fps)
+  const windows = [[16,26,28,13,29,32,26,13,24,26,15,40,29,24,28,13,29,27,32,12,34,34,34,30,33,33,33,26,35,34,35,32,27,3,29,3,30,4,31,4,31,32,5,23,6,17,28,29,23,4,25,8,26,8,28,5,31,3,36,41],[28,5,30,4,28,5,26,8,33,37,32,30,32,6,33,38,31,29,27,6,25,8,24,10,22,11,24,10,27,6,32,44,33,35,27,28,27,9,24,8,24,13,26,25,16,26,37,32,27,15,43,34,30,29,22,24,12,27,6,25],[6,31,23,13,29,5,29,4,28,6,30,35,30,5,31,25,11,29,19,17,28,5,23,10,27,7,28,5,30,27,10,32,30,31,7,32,25,10,30,29,8,28,26,13,33,31,31,32,6,30,33,35,24,12,26,7,26,8,26,7],[28,15,8,22,23,26,7,19,15,25,14,12,22,16,13,24,22,5,27,23,22,12,27,15,8,18,16,29,19,20,15,25,25,24,26,17,16,23,27,15,3,14,25,27,25,16,9,25,17,8,24,10,24,24,22,13,31,20,24,29]];
+  for (const iv of windows) {
+    const p = new Pacer(); let t = 1000; p.tick(t);
+    for (let rep = 0; rep < 6; rep++) for (const d of iv) { t += d; p.tick(t); }
+    assert.ok(Math.abs(p.vsync - 1000 / 60) < 0.01, `read ${(1000 / p.vsync).toFixed(1)} Hz`);
+  }
+});

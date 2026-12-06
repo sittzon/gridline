@@ -133,7 +133,10 @@ export class Pacer {
     // the GPU is busy) read a 60 Hz display as 90 Hz, and nothing below brought it back. And only when the intervals
     // say faster too: the grid fit's window is at least 2 ms, nearly half of a 240 Hz refresh, so callbacks a few ms
     // off their 120 Hz grid under load (Chrome on a 120 Hz Mac, the GPU busy) fitted 240 while every interval was 8.3.
-    if (est < this.vsync * 0.97 && byIntervals < this.vsync * 0.97) {
+    // And only to a refresh most intervals are whole multiples of: an iPhone at 30 fps calls back at scattered times
+    // (3-34 ms apart, averaging ~21), and a window of them read its 60 Hz display as 67, 75, 100 or 111 Hz - three in
+    // a row agreed now and then, and Auto paced to 37 fps (111 / 3) and dropped the picture to its floor to hold it.
+    if (est < this.vsync * 0.97 && byIntervals < this.vsync * 0.97 && off(est) <= 0.25) {
       this.fasterSeen = this.fasterEst && Math.abs(est / this.fasterEst - 1) < 0.03 ? this.fasterSeen + 1 : 1;
       this.fasterEst = est; this.slowerSeen = 0; this.muchSlower = 0;
       if (this.fasterSeen >= 3) { this.vsync = est; this.fasterSeen = 0; this.fasterEst = 0; return moved || 'faster'; }
