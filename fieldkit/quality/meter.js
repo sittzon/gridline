@@ -32,10 +32,16 @@ export class Meter {
     // spikes: frames so long (2.5 slots, at least 100 ms) they're a hitch - a stall on a shot, a compile, an
     // allocation - not a GPU a step too slow, whose frames slip a refresh or two
     const spike = Math.max(slot * 2.5, 100);
+    // A long interval the next one makes up for (together within two slots) is the callback's timestamp wobbling, not
+    // a frame missed: an iPhone's callbacks come up to ~13 ms off the refresh, so at 30 fps 5-8% of its frames read 40-46
+    // ms followed by 20-26 - on time, two by two - and Auto stepped down to its floor for them and never climbed back
     let late = 0, drift = 0, spikes = 0;
-    for (const [dt] of W) {
-      if (dt > one) { late++; if (dt > spike) spikes++; }
-      else if (!even) drift += dt - slot;
+    for (let i = 0; i < n; i++) {
+      const dt = W[i][0];
+      if (dt > one) {
+        if (even && dt <= slot + vsync + tol && i + 1 < n && dt + W[i + 1][0] <= 2 * slot + tol) continue;
+        late++; if (dt > spike) spikes++;
+      } else if (!even) drift += dt - slot;
     }
     if (!even && drift > vsync + tol) late = Math.max(late, Math.round(drift / slot));
     const mid = quantile(W.map((f) => f[0]), 0.5), work = quantile(W.map((f) => f[1]), 0.7);

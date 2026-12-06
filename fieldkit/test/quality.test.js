@@ -310,3 +310,16 @@ test('governor: hitches about once a second (shots in a fight) neither fail nor 
   run(D, G, 120);
   assert.equal(G.g, 0, `climbed to the top step (${G.g}: ${G.why})`);
 });
+
+test('meter: 30 fps on 60 Hz with callbacks wobbling off the refresh, each long one made up by the next, is on time', () => {
+  // an iPhone's frames at 30 fps: now and then 40-46 ms then 20-26, the pair on time; a real miss (50 ms, the next
+  // on time) still counts
+  const m = new Meter(); let t = 0;
+  const wobble = [33, 44, 22, 33, 33, 41, 25, 33, 46, 20, 33, 33];
+  for (const dt of [...wobble, ...wobble]) { t += dt; m.push(t, dt, 4); }
+  const w = m.take(t + 600, 1000 / 30, 1000 / 60);
+  assert.equal(w.late, 0);
+  const m2 = new Meter(); t = 0;
+  for (const dt of [33, 50, 33, 33, 50, 33, 33, 33, 50, 33, 33, 33]) { t += dt; m2.push(t, dt, 4); }
+  assert.equal(m2.take(t + 600, 1000 / 30, 1000 / 60).late, 3);
+});
