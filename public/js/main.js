@@ -8129,7 +8129,16 @@ function vehicleHudInfo(rv) {
   const seats = D.seats.map((_, i) => (i === seat ? 2 : (rv.occ >> i) & 1 ? 1 : 0));
   const fuel = isHeli(rv.type) && G.predVeh ? G.predVeh.fuel ?? 1 : null;
   return { name: D.name, hp: rv.hp, weapon: D.cable ? ((rv.vy || 0) > 0.2 ? 'UP TO THE MAST' : (rv.vy || 0) < -0.2 ? 'DOWN TO THE VALLEY' : cableTop(rv) ? 'AT THE TOP STATION' : 'AT THE VALLEY STATION') : weapon, ammo, bar, barCol, seats, fuel, cable: !!D.cable,
-    labels: D.rail ? D.seats.map((q) => (q.w < 0 ? 'RIDE' : q.w === 1 ? 'MG' : '30MM')) : null };   // (the armoured train's: nobody drives it)
+    labels: seatLabels(D) };
+}
+// the vehicle panel's name for each seat, from what the seat does: the armoured train's by its guns (nobody drives
+// it), an emplacement's one seat its gun, a cable car's seats numbered; otherwise the first seat drives (and, in a tank,
+// an IFV or the AA gun, fires the main gun too), a seat with a weapon of its own is a gunner's, the rest ride
+function seatLabels(D) {
+  if (D.rail) return D.seats.map((q) => (q.w < 0 ? 'RIDE' : q.w === 1 ? 'MG' : '30MM'));
+  if (D.cable) return D.seats.map((_, i) => 'SEAT ' + (i + 1));
+  if (D.fixed) return D.seats.map(() => 'GUN');
+  return D.seats.map((q, i) => (i === 0 ? (D.heli ? 'PILOT' : 'DRIVE') : q.w >= 0 ? 'GUN' : 'SEAT ' + (i + 1)));
 }
 
 function aimMarker(rv) {
