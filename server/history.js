@@ -187,6 +187,8 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
       rounds.delete(match.id);
       append(finishRound(r, t, info.why || 'tickets', { ...standing(r, game), winner, ...(info.tickets ? { tickets: [...info.tickets] } : {}) }));
     },
+    // the rounds a player has finished in this session so far (shared/ranks.js: their level as it stands mid-session)
+    sessionRounds(p, match) { return p && match ? open.get(keyOf(p, match))?.rounds ?? [] : []; },
     // every minute: the open sessions' and rounds' numbers, and the checkpoint a crash falls back on
     checkpoint(matches = []) {
       const t = now();

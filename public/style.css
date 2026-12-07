@@ -140,6 +140,25 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 .friendsCard .pcUse input { text-transform: none; letter-spacing: .02em; }
 .friendsCard .frLink { font-size: 11px; word-break: break-all; }
 #scoreboard small.fr { color: var(--accent); }
+/* levels (shared/ranks.js): a small badge before a name; the leaderboards' table */
+.lv { display: inline-block; min-width: 1.7em; padding: 0 3px; margin-right: 5px; border: 1px solid var(--line); border-radius: 3px; font-size: 10px; line-height: 1.4; text-align: center; color: var(--accent); font-variant-numeric: tabular-nums; }
+#boardBox { text-align: left; border-top: 1px solid var(--line); padding-top: 10px; flex-shrink: 0; }
+#boardBox summary { cursor: pointer; letter-spacing: .16em; font-size: 12px; color: var(--dim); text-transform: uppercase; }
+.leadersCard .lbPick { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.leadersCard .lbPick select { flex: 1 1 30%; min-width: 0; font-size: 12px; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); padding: 3px; }
+.leadersCard .lbTable { width: 100%; border-collapse: collapse; font-size: 12px; color: var(--fg); }
+.leadersCard .lbTable th { text-align: left; font-weight: 400; color: var(--dim); font-size: 11px; padding: 2px 4px; }
+.leadersCard .lbTable td { padding: 3px 4px; border-top: 1px solid var(--line); }
+.leadersCard .lbTable .num { text-align: right; font-variant-numeric: tabular-nums; }
+.leadersCard .lbTable .dim { color: var(--dim); }
+.leadersCard .lbTable tr.me td { color: var(--accent); }
+.leadersCard .lbTable tr.gap td { border: 0; color: var(--dim); text-align: center; }
+.leadersCard .note, .leadersCard .pcTag { font-size: 12px; color: var(--dim); }
+.leadersCard .pcTag { font-size: 11px; color: var(--faint); margin-left: 2px; }
+.profileCard .pcLevel { margin: 8px 0 4px; font-size: 13px; color: var(--fg); }
+.profileCard .pcBar { height: 4px; background: var(--line); margin: 4px 0 2px; }
+.profileCard .pcBar i { display: block; height: 100%; background: var(--accent); }
+
 #playedBefore { margin: 6px 0 0; font-size: 12px; color: var(--dim); text-align: left; }
 button.link { background: none; border: 0; padding: 0; color: var(--accent, #e6c34d); cursor: pointer; font: inherit; text-decoration: underline; }
 #settings summary { cursor: pointer; letter-spacing: .16em; font-size: 12px; color: var(--dim); text-transform: uppercase; }

@@ -176,6 +176,7 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
         if (r.level != null) p.levels[r.level] = (p.levels[r.level] || 0) + 1;
         for (const [k, v] of Object.entries(r.st || {})) p.st[k] = r1((p.st[k] || 0) + v);
         p.best.score = Math.max(p.best.score, r.score || 0); p.best.kills = Math.max(p.best.kills, r.kills || 0);
+        p.best.longest = Math.max(p.best.longest || 0, r.st?.longest || 0); p.best.streak = Math.max(p.best.streak || 0, r.st?.bestLife || 0);   // (bests kept as bests: st sums them)
       }
       if (!(s.rounds?.length)) { p.kills += s.kills || 0; p.deaths += s.deaths || 0; p.score += s.score || 0; }   // (a session from before rounds were kept)
       store(s.pid, p);
@@ -232,6 +233,8 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
     },
     // a player's friends map ({ pid: [name, time, state] })
     friendsOf(pid) { return this.get(pid)?.doc?.friends?.[0] ?? {}; },
+    // every profile this server has a record of (as scanned at start and kept since: server/leaders.js all time)
+    pids() { return [...indexed.keys()]; },
     // who has asked to be this player's friend (or is one): the profiles whose map has them as FRIEND
     wanting(pid) { return [...(wants.get(pid) ?? [])]; },
     // the profiles here called this with this tag (Magnus·a3f9)

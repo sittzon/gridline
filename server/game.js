@@ -78,6 +78,7 @@ class Player {
     this.joinedAt = Date.now(); this.ip = '';   // (the match commander's queue goes by join order)
     this.heardAt = Date.now();   // the last message from its client (Game.dropSilent)
     this.pid = '';   // the player's profile (server/profiles.js): its public key, proven at the join; '' for none
+    this.level = 0;  // their level on this server (shared/ranks.js; server/lobby.js levelOf), 0 for none: in the roster
     this.lastActive = Date.now();   // the last time this human did anything: moved, aimed, pressed, deployed, wrote (IDLE)
     this.playMs = 0;   // the time they've played here: in a round, alive or active within IDLE.play (the play history counts it)
   }
@@ -137,6 +138,7 @@ export class Game {
     this.roundsToWin = Math.max(0, Math.min(5, roundsToWin | 0));
     this.series = [0, 0]; this.matchWinner = -1; this.onMatchOver = null; this.matchDone = false;
     this.onSession = null;   // (kind 'join' | 'away' | 'back' | 'team' | 'leave', player, why): a human's play session (server/history.js, wired by the lobby)
+    this.levelOf = null;        // (player) -> their level (server/lobby.js), set at the join
     this.onFriend = null;       // (player or viewer, JSON): an act about friends (server/friends.js, wired by the lobby)
     this.onProfileDoc = null;   // (player, JSON): a profile's document changed (server/profiles.js saveDoc, wired by the lobby)
     this.onRound = null;     // (kind 'start' | 'end' | 'close', info): the rounds played (server/history.js; 'end': { winner, tickets, why })
@@ -525,6 +527,9 @@ export class Game {
     this.rosterDirty = true;
   }
 
+  // a line in the chat feed to one player alone (from the server)
+  say(p, text) { if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str(text); }
+
   // the same profile joined from somewhere else (server/lobby.js takeOver): this one is signed out of the match
   replaced(p) {
     if (p.conn) { const ws = p.conn; p.conn = null; try { this.sendKick(ws, 'You’re playing on another device'); } catch { /* socket gone */ } }
@@ -572,6 +577,7 @@ export class Game {
       p.device = dev;
       p.pid = pid || '';
       if (p.pid && this.mutedPids.has(p.pid)) p.muted = true;
+      p.level = this.levelOf?.(p) || 0;
       this.joinFriend(p, withPid);
       this.onSession?.('join', p);
     }
@@ -2564,7 +2570,7 @@ export class Game {
     const w = new Writer(64 * this.players.size + 8);
     w.u8(S.ROSTER).u8(this.players.size);
     for (const p of this.players.values()) {
-      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8((p.bot ? 1 : 0) | (p.id === this.commander ? 2 : 0) | (this.isLeader(p) ? 4 : 0)).u8(p.cls).u8(p.squad).u16(p.medals || 0);   // (bit 1: the match commander; bit 2: the squad's leader; then the medals' bits, MEDALS)
+      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8((p.bot ? 1 : 0) | (p.id === this.commander ? 2 : 0) | (this.isLeader(p) ? 4 : 0)).u8(p.cls).u8(p.squad).u16(p.medals || 0).u8(Math.min(255, p.level || 0));   // (bit 1: the match commander; bit 2: the squad's leader; then the medals' bits, MEDALS; then the level, shared/ranks.js, 0 for none)
     }
     target.conn.send(w.bytes());
   }

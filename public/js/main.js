@@ -29,6 +29,7 @@ import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { renderProfileCards, openCodeEntry } from './profile-card.js';
 import { profile as playerProfile, takeCodeFromAddress } from './profile.js';
 import { FriendsUI, takeInviteFromAddress } from './friends.js';
+import { LeadersUI } from './leaders.js';
 import { trainSolid, railCut, railPieceAt, TRAIN } from '/shared/train.js';
 import { CABLE, PIPE, RAIL, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
@@ -7050,7 +7051,7 @@ function frameBody(now) {
   if (!hud.el.deploy.hidden) {
     $('#requestRevive').hidden = !canRequestRevive();
     const waitInfo = waitingPanel() ?? airdropWait();
-    hud.drawDeploy(hudView('deploy', { map, others, waitInfo }), renderer);
+    hud.drawDeploy(hudView('deploy', { map, others, waitInfo, vehiclesList: vehList }), renderer);
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
   }
   watchBar();
@@ -8977,6 +8978,7 @@ for (const b of document.querySelectorAll('#pause .tabs button')) b.addEventList
   for (const t of document.querySelectorAll('#pause .tab')) t.hidden = t.dataset.tab !== b.dataset.tab;
   if (b.dataset.tab === 'profile') showProfile();
   if (b.dataset.tab === 'friends') friendsUI.render();
+  if (b.dataset.tab === 'ranks') leadersUI.load();
   putScroll();
 });
 // Friends (public/js/friends.js, server/friends.js): the title's Friends box and the pause menu's Friends tab; Join goes
@@ -8988,6 +8990,9 @@ const friendsUI = new FriendsUI({
   notify: (text) => hud.notice(text.toUpperCase(), '#f2c14e', 3.5, 2),
 });
 $('#friendsBox').addEventListener('toggle', () => { if ($('#friendsBox').open) friendsUI.render(); });
+// the leaderboards (public/js/leaders.js, server/leaders.js): the title's Leaderboards box and the pause menu's Ranks tab
+const leadersUI = new LeadersUI({ pid: () => playerProfile.ensure(), friends: () => (friendsUI.data?.friends || []).map((f) => f.pid) });
+$('#boardBox').addEventListener('toggle', () => { if ($('#boardBox').open) leadersUI.load(); });
 { const inv = takeInviteFromAddress(); if (inv) { friendsUI.act({ op: 'redeem', token: inv }); $('#friendsBox').open = true; } }
 // the Profile card (public/js/profile-card.js): on the title's Profile box opening and the pause menu's tab
 function showProfile() { renderProfileCards($('#name').value.trim().slice(0, 16) || settings.name, { home: APP_HOME }); }

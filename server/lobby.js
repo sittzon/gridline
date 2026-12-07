@@ -15,6 +15,7 @@
 import { randomInt, randomBytes } from 'node:crypto';
 import { checkProof, checkMove, PID } from './profiles.js';
 import { Friends } from './friends.js';
+import { xpOf, levelOf, rankOf } from '../shared/ranks.js';
 import { MapFiles } from './maps.js';
 import { savedMapsIn, readSavedMapOffThread, savedMapStamp } from './library.js';
 import { Game, sanitizeName } from './game.js';
@@ -89,7 +90,8 @@ export class Lobby {
     };
     this.matches.set(id, match);
     game.onSession = (kind, p, why) => this.history?.session(kind, p, match, why);
-    game.onRound = (kind, info) => this.history?.round(kind, match, info);
+    game.onRound = (kind, info) => { this.history?.round(kind, match, info); if (kind === 'end') this.levels(match, true); };
+    game.levelOf = (p) => this.levelOf(p, match);
     game.onProfileDoc = (p, json) => { this.profiles?.saveDoc(p.pid, json); this.friends?.push(new Set([p.pid])); };
     game.onFriend = (p, json) => this.friends?.op(p, match, json);
     if (game.started && game.phase === 0) this.history?.round('start', match);   // (its first round is under way already)
@@ -376,6 +378,25 @@ export class Lobby {
     if (!match) return this.kick(ws, 'No battle is running');
     if (!viewer && !resume && this.humans() >= this.caps.humans) return this.kick(ws, 'Server is full');
     this.enter(match, ws, ip, h, creator);
+  }
+
+  // A player's level (shared/ranks.js): their record here and the rounds finished in this session so far. 0: none
+  levelOf(p, match) {
+    if (!p?.pid || !this.profiles) return 0;
+    const rec = this.profiles.get(p.pid), t = { score: rec?.score || 0, wins: rec?.wins || 0, medals: rec?.medals || 0 };
+    for (const r of this.history?.sessionRounds(p, match) ?? []) { t.score += r.score || 0; t.wins += r.result === 'win' ? 1 : 0; t.medals += r.medals || 0; }
+    return levelOf(xpOf(t));
+  }
+  // every human's level again as a round ends (the roster shows it); a level gained is told to them
+  levels(match, tell = false) {
+    const g = match.game;
+    for (const p of g.players.values()) {
+      if (p.bot || !p.pid) continue;
+      const was = p.level || 0, now = this.levelOf(p, match);
+      if (now === was) continue;
+      p.level = now; g.rosterDirty = true;
+      if (tell && was && now > was && p.conn) g.say(p, `Promoted: level ${now} · ${rankOf(now)}`);
+    }
   }
 
   // S.CHALLENGE, and the C.PROVE that must answer it: the profile's signature of this server's id and a fresh nonce

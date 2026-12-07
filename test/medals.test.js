@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { MEDALS, MEDAL_MVP, TICK_RATE, KW } from '../shared/constants.js';
-import { E, Reader } from '../shared/protocol.js';
+import { E, Reader, readRosterEntry } from '../shared/protocol.js';
 
 const bit = (id) => 1 << MEDALS.findIndex((m) => m.id === id);
 function pair() {
@@ -72,9 +72,6 @@ test('the roster carries each soldier\'s medal bits', () => {
   game.sendRoster(a);
   const r = new Reader(msg); r.u8();
   const n = r.u8(), got = new Map();
-  for (let i = 0; i < n; i++) {
-    const id = r.u8(); r.u8(); r.str(); r.u16(); r.u16(); r.i16(); r.u16(); r.u8(); r.u8(); r.u8();
-    got.set(id, r.u16());
-  }
+  for (let i = 0; i < n; i++) { const e = readRosterEntry(r); got.set(e.id, e.medals); }   // (the shared reader: the entry's other fields move)
   assert.equal(got.get(a.id), a.medals);
 });

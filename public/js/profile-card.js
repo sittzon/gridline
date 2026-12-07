@@ -7,6 +7,11 @@
 // there). In the desktop app the code is the app's own, shown only on its own pages (public/js/profile.js canSeeCode).
 import { profile } from './profile.js';
 import { drawQr } from '/fieldkit/client/qr.js';
+import { levelLabel } from '/shared/levels.js';
+
+const CLASSES = ['Rifleman', 'Medic', 'Engineer'];
+const COUNT_NAMES = { heads: 'Headshots', knife: 'Knife kills', vehicles: 'Vehicles destroyed', revives: 'Revives', healed: 'Health given', repaired: 'Repairs', resupplies: 'Ammo given', spots: 'Spots', masts: 'Masts toppled' };
+const mapName = (k) => { try { return levelLabel(/^\d+$/.test(k) ? Number(k) : k); } catch { return String(k); } };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 let last = { at: 0, data: null };
@@ -42,13 +47,25 @@ export async function renderProfileCards(name, { home = false, fresh = false } =
     const kd = rec.deaths ? (rec.kills / rec.deaths).toFixed(2) : String(rec.kills);
     const since = new Date(rec.first).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
     const row = (k, v) => `<div class="pcRow"><span>${k}</span><b>${v}</b></div>`;
-    body = '<div class="sect">On this server</div>'
+    const S = rec.standing;
+    body = (S ? `<div class="pcLevel"><span class="lv">${S.level}</span>${esc(S.rank)}</div><div class="pcBar"><i style="width:${Math.round(S.into * 100)}%"></i></div><p class="note">${S.xp.toLocaleString()} XP · ${(S.to - S.xp).toLocaleString()} to level ${S.level + 1}</p>` : '')
+      + '<div class="sect">On this server</div>'
       + row('Rounds', `${rec.rounds} · ${rec.wins} won · ${rec.losses} lost`)
       + row('Kills / deaths', `${rec.kills} / ${rec.deaths} · ${kd}`)
       + row('Score', `${rec.score} · best round ${rec.best?.score ?? 0}`)
       + row('Flags captured', rec.captures ?? 0)
       + row('Medals', rec.medals)
       + row('Played', `${rec.hours} h since ${since}`);
+    // the career: how long as each class, the maps played most, what else they've done, their bests
+    const cs = rec.classSecs || [], csum = cs.reduce((a, b) => a + b, 0);
+    if (csum > 0) body += '<div class="sect">Classes</div>' + CLASSES.map((c, i) => row(c, `${Math.round((cs[i] || 0) / 360) / 10} h · ${Math.round(100 * (cs[i] || 0) / csum)}%`)).join('');
+    const maps = Object.entries(rec.levels || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    if (maps.length) body += '<div class="sect">Maps</div>' + maps.map(([k, n]) => row(esc(mapName(k)), `${n} round${n === 1 ? '' : 's'}`)).join('');
+    const counts = Object.entries(rec.counts || {}).filter(([k, v]) => v > 0 && COUNT_NAMES[k]);
+    if (counts.length) body += '<div class="sect">Service</div>' + counts.map(([k, v]) => row(COUNT_NAMES[k], v.toLocaleString())).join('');
+    const b = rec.best || {};
+    body += '<div class="sect">Bests</div>' + row('Round score', b.score || 0) + row('Kills in a round', b.kills || 0)
+      + (b.longest ? row('Longest kill', `${Math.round(b.longest)} m`) : '') + (b.streak ? row('Kills in one life', b.streak) : '');
   }
   const code = await codeSection(data, home);
   const foot = `<p class="note">Your profile is kept in ${where}. Each server keeps its own record of you.</p>`;

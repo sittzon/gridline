@@ -182,7 +182,7 @@ export function readWelcome(r) {
 export function readRosterEntry(r) {
   const id = r.u8(), team = r.u8(), base = r.str(), kills = r.u16(), deaths = r.u16(), score = r.i16(), ping = r.u16(), f = r.u8();
   const cmd = (f >> 1) & 1;
-  return { id, team, name: cmd ? `${base} [CMD]` : base, base, kills, deaths, score, ping, bot: f & 1, cmd, leader: (f >> 2) & 1, cls: r.u8(), squad: r.u8(), medals: r.u16() };   // (medals: a bit per MEDALS entry earned this round)
+  return { id, team, name: cmd ? `${base} [CMD]` : base, base, kills, deaths, score, ping, bot: f & 1, cmd, leader: (f >> 2) & 1, cls: r.u8(), squad: r.u8(), medals: r.u16(), level: r.u8() };   // (medals: a bit per MEDALS entry earned this round; level: shared/ranks.js, 0 for none)
 }
 
 export const readMapOffer = (r) => ({ hash: r.str(), size: r.u32() });

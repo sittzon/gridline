@@ -22,6 +22,8 @@ import { startDiscovery, DISCOVERY_PORT } from './discovery.js';
 import { startAdminWeb } from './admin-web.js';
 import { createHistory } from './history.js';
 import { createProfiles } from './profiles.js';
+import { createLeaders } from './leaders.js';
+import { standing } from '../shared/ranks.js';
 import { buildInfo } from './build-info.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -81,7 +83,8 @@ const idleMs = Math.max(0, Number(env.IDLE_PAUSE ?? 15)) * 1000;
 const profiles = createProfiles({ dir: env.PROFILES_DIR || join(ROOT, 'profiles'), enabled: env.PROFILES !== '0', log });
 const history = createHistory({ dir: env.HISTORY_DIR || join(ROOT, 'history'), enabled: env.HISTORY !== '0', log, onFinish: (s) => profiles.record(s) });
 profiles.prune(); setInterval(() => profiles.prune(), 86400000).unref();
-const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir, idleMs, history, profiles });   // (any saved map in maps/ can be chosen for a new match)
+const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir, idleMs, history, profiles });
+const leaders = createLeaders({ history, profiles });   // the leaderboards (server/leaders.js): /api/leaders   // (any saved map in maps/ can be chosen for a new match)
 const game = (() => { try { return new Game({ ...houseOptions, maps: lobby.maps }); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
 lobby.add(game, { house: true });
 
@@ -142,9 +145,12 @@ function historyFor(q) {
 }
 
 // what a profile's record shows its player (server/profiles.js): totals, no device or other names
+// (and the career: level and rank, time as each class, rounds on each map, the counting stats, the bests)
+const COUNTS = ['heads', 'knife', 'vehicles', 'revives', 'healed', 'repaired', 'resupplies', 'captures', 'spots', 'masts'];
 function publicRecord(p) {
   return { name: p.name, first: p.first, last: p.last, sessions: p.sessions, hours: Math.round(p.secs / 360) / 10, rounds: p.rounds, wins: p.wins, losses: p.losses, draws: p.draws,
-    kills: p.kills, deaths: p.deaths, score: p.score, captures: p.st?.captures ?? 0, medals: p.medals, classSecs: p.classSecs, best: p.best };
+    kills: p.kills, deaths: p.deaths, score: p.score, captures: p.st?.captures ?? 0, medals: p.medals, classSecs: p.classSecs, best: p.best,
+    standing: standing(p), levels: p.levels || {}, counts: Object.fromEntries(COUNTS.map((k) => [k, Math.round(p.st?.[k] || 0)])) };
 }
 
 function handleRequest(req, res) {
@@ -180,6 +186,12 @@ function handleRequest(req, res) {
     const local = /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '') && !req.headers['x-forwarded-for'];
     const lan = local && HOST !== '127.0.0.1' && HOST !== 'localhost' ? lanAddresses(PORT) : [];
     return sendJson(res, 200, { kept: profiles.enabled, record: p && !p.movedTo ? publicRecord(p) : null, lan }, SECURITY_HEADERS);
+  }
+  // a leaderboard (server/leaders.js): ?board=week|season|all &sort=xp|sph|win|kd|kills &map= &cls= &pid= (the asker's
+  // own row) &pids=a,b (a friends board: those alone)
+  if (pathname === '/api/leaders') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    return sendJson(res, 200, leaders({ board: q.get('board'), sort: q.get('sort'), map: q.get('map'), cls: q.get('cls'), pid: q.get('pid'), pids: q.get('pids') ? q.get('pids').split(',') : null, limit: q.get('limit') }), SECURITY_HEADERS);
   }
   if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list(), ...lobby.levelChoices() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes), and the maps a match can be made on
   if (pathname.startsWith('/maps/')) return lobby.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)

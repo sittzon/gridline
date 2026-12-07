@@ -60,12 +60,14 @@ function mastIcon(ctx, x, y, h, col) {
   ctx.restore();
 }
 const SQUAD_COLOR = '#b6db85';
+// the vehicles a view has: the list handed in, else the game's own (the deploy screen's callers pass the state as it is)
+const vehiclesOf = (g) => g.vehiclesList || (g.vehicles?.values ? [...g.vehicles.values()] : []);
 // the squad on the maps: each squadmate alive, where they are - their vehicle's place if they're riding one
 function squadmates(g) {
   const out = [];
   for (const p of g.others || []) {
     if (!p.alive || p.team !== g.team || p.squad !== g.squad || p.id === g.myId) continue;
-    const v = p.veh >= 0 ? (g.vehiclesList || []).find((q) => q.id === p.veh) : null;
+    const v = p.veh >= 0 ? vehiclesOf(g).find((q) => q.id === p.veh) : null;
     out.push(v ? { x: v.x, y: v.y, z: v.z, name: p.name || '', veh: true } : { x: p.x, y: p.y, z: p.z, name: p.name || '', veh: false });
   }
   return out;
@@ -986,14 +988,14 @@ export class Hud {
     if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait });
     (g.holds || []).forEach((h, li) => {   // the armoured train our side holds: aboard it (game.js spawn)
       if (h.owner !== g.team) return;
-      const v = (g.vehiclesList || []).find((q) => q.alive && q.type === 10 && (q.line ?? 0) === li);
+      const v = vehiclesOf(g).find((q) => q.alive && q.type === 10 && (q.line ?? 0) === li);
       if (v) pts.push({ id: TRAIN_SPAWN, x: v.x, y: v.y + 1.2, z: v.z, mate: 'Armoured train', contested: !!h.contested });
     });
     // squadmates: on foot somewhere safe, or in a vehicle with a free seat (the server's spawnSafe says which: game.js
     // safeSquadMate), into that seat
     for (const o of g.others || g.remote.values()) {
       if (!o.spawnSafe || !o.alive || o.team !== g.team || o.squad !== g.squad || o.id === g.myId) continue;
-      const v = o.veh >= 0 ? (g.vehiclesList || []).find((q) => q.id === o.veh) : null;
+      const v = o.veh >= 0 ? vehiclesOf(g).find((q) => q.id === o.veh) : null;
       if (o.veh >= 0 && !v) continue;
       const kind = v ? MATE_RIDES[v.type] || 'vehicle' : '';
       pts.push({ id: SQUAD_SPAWN + o.id, x: v ? v.x : o.x, y: v ? v.y : o.y, z: v ? v.z : o.z, mate: v ? `${o.name || 'squadmate'}’s ${kind}` : o.name || 'squadmate', veh: !!v });
@@ -1013,7 +1015,7 @@ export class Hud {
     if (!on) return;
     const cols = [0, 1].map((t) => {
       const ps = [...g.roster.values()].filter((p) => p.team === t).sort((a, b) => b.score - a.score);
-      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}${g.friendIds?.has(p.id) ? ' <small class="fr">FRIEND</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td class="medals">${ribbons(p.medals)}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
+      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${p.level ? `<span class="lv">${p.level}</span>` : ''}${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}${g.friendIds?.has(p.id) ? ' <small class="fr">FRIEND</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td class="medals">${ribbons(p.medals)}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
       const humans = ps.filter((p) => !p.bot).length;
       return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <em>${ps.length} ${ps.length === 1 ? 'player' : 'players'}${humans && humans < ps.length ? ` · ${humans} human` : ''}</em><span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Medals</th><th>Ping</th></tr>${rows}</table></div>`;
     });
