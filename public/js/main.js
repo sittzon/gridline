@@ -9340,6 +9340,8 @@ net.adoptEarly(self.GL_EARLY);   // (the map file early.js has been fetching sin
 startSpectating();
 (self.GL_EARLY?.status ?? fetch('/api/status').then((r) => r.json())).then((s) => {
   $('#serverInfo').textContent = `${s.humans} online · ${s.players} soldiers · ${s.vehicles} vehicles in battle`;
+  const b = s.build, bi = $('#buildInfo');   // which commit the server runs (server/build-info.js)
+  if (b?.short) { bi.textContent = `build ${b.branch ? `${b.branch} · ` : ''}${b.short}`; bi.title = b.commit; bi.hidden = false; }
   const hh = typeof s.time === 'number' ? `${String(Math.floor(s.time)).padStart(2, '0')}:${String(Math.floor((s.time % 1) * 60)).padStart(2, '0')}` : '--:--';
   const rain = s.rain || 0, cloud = typeof s.cloud === 'number' ? s.cloud : rain > 0 ? 0.95 : 0.3;
   const sky = skyWord(rain, cloud, s.biome);

@@ -1,5 +1,9 @@
 node_modules
 .git
+# ...but for the three pieces server/build-info.js reads: which commit the image was built from (the title shows it)
+!.git/HEAD
+!.git/refs/heads
+!.git/packed-refs
 test
 **/test
 **/*.md

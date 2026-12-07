@@ -15,6 +15,11 @@ COPY shared ./shared
 COPY fieldkit ./fieldkit
 COPY public ./public
 COPY maps ./maps
+# which commit this is built from (server/build-info.js, shown on the title): HEAD and the branch refs, nothing else of
+# .git (.dockerignore); packed-ref[s] is a pattern so the copy doesn't fail where there's none. GIT_COMMIT / GIT_BRANCH
+# set at run time win, for a build made without .git
+COPY .git/HEAD .git/packed-ref[s] ./.git/
+COPY .git/refs/heads ./.git/refs/heads
 COPY tools/precompress.js ./tools/
 # the commanders: the terminal one, run inside the container (docker exec -it gridline node tools/commander.js: its
 # admin commands are answered only from loopback, which a port published through Docker or a proxy never is), and the

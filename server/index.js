@@ -21,8 +21,10 @@ import { STATIC_MOUNTS, STATIC_SW, staticCacheDir } from './static-files.js';
 import { startDiscovery, DISCOVERY_PORT } from './discovery.js';
 import { startAdminWeb } from './admin-web.js';
 import { createHistory } from './history.js';
+import { buildInfo } from './build-info.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const BUILD = buildInfo(ROOT);   // the git commit and branch this server runs (server/build-info.js; the title shows it)
 const env = process.env;
 const PORT = Number(env.PORT || 8080);
 const HOST = env.HOST || '0.0.0.0';
@@ -154,7 +156,7 @@ function handleRequest(req, res) {
   if (pathname === '/api/telemetry') return telemetry.route(req, res);
   if (pathname === '/api/status') {   // the house match, or ?match=<id> (a private one with &code=): the next map a client fetches during the round-end card
     const q = new URL(req.url, 'http://x').searchParams, id = q.get('match');
-    if (!id) return sendJson(res, 200, game.info(), SECURITY_HEADERS);
+    if (!id) return sendJson(res, 200, { ...game.info(), build: BUILD }, SECURITY_HEADERS);
     const m = lobby.matches.get(Number(id));
     if (!m || (!m.public && String(q.get('code') || '').toUpperCase() !== m.code)) return sendJson(res, 404, { error: 'no such match' }, SECURITY_HEADERS);
     return sendJson(res, 200, m.game.info(), SECURITY_HEADERS);
@@ -189,7 +191,7 @@ setInterval(() => {
   game.stats.bytesOut = 0; game.stats.bytesFull = 0; game.stats.bytesSnap = 0;
 }, 60000).unref();
 
-server.listen(PORT, HOST, () => log(`[http] Gridline listening on http://${HOST}:${PORT}`));
+server.listen(PORT, HOST, () => log(`[http] Gridline listening on http://${HOST}:${PORT}${BUILD.short ? ` (build ${BUILD.branch ? BUILD.branch + ' ' : ''}${BUILD.short})` : ''}`));
 // the web commander (server/admin-web.js, tools/web-commander/): ADMIN_PORT, on ADMIN_HOST (default HOST); signed in
 // with the admin secret. Never route it through the public proxy (in Docker: publish it on 127.0.0.1 only).
 if (env.ADMIN_PORT && Number(env.ADMIN_PORT) === PORT) { console.error('gridline: ADMIN_PORT must differ from PORT (the web commander has a port of its own)'); process.exit(1); }
