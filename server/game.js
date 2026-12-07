@@ -76,6 +76,7 @@ class Player {
     this.events = new EventQueue(256);   // events for this player alone (fieldkit/server/session.js)
     this.msgBudget = MSG_BURST; this.chatBudget = 3;
     this.joinedAt = Date.now(); this.ip = '';   // (the match commander's queue goes by join order)
+    this.heardAt = Date.now();   // the last message from its client (Game.dropSilent)
   }
   get alive() { return this.s.alive === 1; }
 }
@@ -91,6 +92,11 @@ const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type
 const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50, 50, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
 
 const AWAY_GRACE = 30000;   // ms a human whose connection dropped keeps their place for (a reload resumes it)
+// ms a socket that has the map may go without a message of the game's own (its client pings every second and
+// confirms every snapshot) before it's let go as dropped. The socket's own liveness pings aren't enough: a phone's
+// browser answers them from its network process with the page suspended (screen locked, app in the background), so
+// a phone left on the game had stayed in its match - and in the play history - all night.
+const SILENT_MS = 45000;
 
 // the carriers' solid parts in the hull's frame (build_carrier: the hull, its bow narrower, the flight deck, the island)
 const CARRIER_SOLID = [[-20, -11, -120, 20, 18.5, 148], [-12, -8, -150, 12, 18.5, -120], [-41, 17.2, -159, 36, 19.6, 153], [26, 19.6, 6, 35, 62, 41]];
@@ -292,6 +298,7 @@ export class Game {
   // session closed: history.js). Every tick, and also while the match is paused for want of anyone connected (the
   // Lobby's idle pause stops update(): the last one to close their browser had stayed in, away, for good)
   dropAway(now = Date.now()) {
+    this.dropSilent(now);
     let n = 0;
     for (const p of [...this.players.values()]) {
       if (p.bot || p.conn || !p.disconnectedAt || now - p.disconnectedAt <= AWAY_GRACE) continue;
@@ -302,6 +309,16 @@ export class Game {
     }
     if (n) this.balanceBots();
     return n;
+  }
+  // sockets whose page has gone quiet (SILENT_MS): closed, so a player is away as if the connection had dropped (the
+  // grace still lets a phone woken in time resume) and a title-screen viewer no longer keeps the match unpaused
+  dropSilent(now = Date.now()) {
+    for (const p of [...this.players.values(), ...this.spectators]) {
+      if (p.bot || p.passive || !p.conn || !p.ready || now - p.heardAt <= SILENT_MS) continue;
+      this.log(`[net] ${p.spectator ? 'viewer' : p.name} silent ${Math.round((now - p.heardAt) / 1000)} s: let go`);
+      try { p.conn.close(4010, 'no response'); } catch { /* ignore */ }   // (its 'close' handler marks it away)
+      if (p.conn) { p.conn = null; if (p.spectator) this.spectators.delete(p); else { p.disconnectedAt = now; this.onSession?.('away', p); } }   // (a socket that didn't say so)
+    }
   }
   humans() { let n = 0; for (const p of this.players.values()) if (!p.bot) n++; return n; }
   // anyone connected to this battle: a player's or a title-screen viewer's socket (a player away within the resume
@@ -368,6 +385,7 @@ export class Game {
       try {
         const r = new Reader(data);
         const type = r.u8();
+        if (player && player.conn === ws) player.heardAt = Date.now();
         if (!player) {
           if (type !== C.HELLO) return ws.close(4001, 'expected hello');
           const h = readHello(r);
@@ -501,7 +519,7 @@ export class Game {
       p.device = dev;
       this.onSession?.('join', p);
     }
-    p.conn = ws;
+    p.conn = ws; p.heardAt = Date.now();
     p.disconnectedAt = 0;
     p.inputs.length = 0;
     p.ip = ip;
@@ -531,7 +549,7 @@ export class Game {
   }
   confirmMap(p, hash) {
     if (p.ready || !p.conn || hash !== this.mapFile.hash) return;   // (a stale one: the round moved on meanwhile)
-    p.ready = true;
+    p.ready = true; p.heardAt = Date.now();
     this.sendWelcome(p);
     if (this.tick < p.kitReady || this.gadgetsOut(p)) this.sendKits(p);   // (a page loaded afresh: its gadget's cooldown and what's out)
     // a tool looking on at a battle nobody else is connected to (paused, or about to be: server/lobby.js idleMs) gets

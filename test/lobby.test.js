@@ -533,3 +533,33 @@ test('lobby: a player who closes their browser in a paused match still leaves it
   assert.ok(!game.players.has(ann.id), 'let go although the match is paused');
   assert.deepEqual(sessions.at(-1)?.slice(0, 2), ['leave', 'Ann'], 'the session closed');
 });
+
+test('lobby: a socket whose page has gone quiet (a phone locked with the game open) is let go, and the player leaves after the grace', async () => {
+  const lobby = new Lobby({ log: quiet, idleMs: 40 });
+  const game = new Game({ seed: 7, bots: 2, maps: lobby.maps, log: quiet });
+  lobby.add(game, { house: true });
+  const sessions = [];
+  game.onSession = (kind, p, why) => sessions.push([kind, p.name, why]);
+  const ws = connect(lobby, 'Ann', { house: true });
+  await until(() => ws.last(S.MATCH));
+  ws.recv(mapReady(game.mapFile.hash));
+  const viewer = connect(lobby, '', { house: true });   // a title screen on another phone, locked too
+  await until(() => viewer.last(S.MATCH));
+  viewer.recv(mapReady(game.mapFile.hash));
+  const ann = [...game.players.values()].find((p) => p.name === 'Ann');
+  assert.ok(ann?.ready && game.spectators.size === 1);
+  lobby.update();
+  assert.equal(ws.closed, null, 'heard from just now: kept');
+  // the socket stays up (its pings are answered for it) but the page says nothing
+  ann.heardAt -= 46000; for (const v of game.spectators) v.heardAt -= 46000;
+  lobby.update();
+  assert.equal(ws.closed, 4010, 'the quiet socket is closed');
+  assert.equal(viewer.closed, 4010);
+  assert.equal(game.spectators.size, 0, 'the viewer no longer keeps the match watched');
+  assert.deepEqual(sessions.at(-1)?.slice(0, 2), ['away', 'Ann']);
+  assert.ok(game.players.has(ann.id), 'kept through the grace: a phone woken in time resumes');
+  ann.disconnectedAt -= 31000;
+  lobby.update();
+  assert.ok(!game.players.has(ann.id), 'gone once the grace is up');
+  assert.deepEqual(sessions.at(-1)?.slice(0, 2), ['leave', 'Ann'], 'the session closed');
+});
