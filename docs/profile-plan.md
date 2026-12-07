@@ -1,6 +1,6 @@
 # Player profiles, friends and ranks: plan
 
-Status: step 1 (the quiet profile) built 2026-12-07: keys on the device and in the desktop app, the signed hello, one place at a time, bans and mutes by profile, the profile on the history's sessions, the per-profile records in `server/profiles.js` on their own Docker volume, pruning, and the Profile card on the title and in the pause menu. The *Played before? Enter your profile code* line waits for step 2, which brings the code. The play history it builds on is in place (`server/history.js`: sessions made of rounds, a record per round, the device played on).
+Status: steps 1 and 2 built (2026-12-07). Step 1, the quiet profile: keys on the device and in the desktop app, the signed hello, one place at a time, bans and mutes by profile, the profile on the history's sessions, the per-profile records in `server/profiles.js` on their own Docker volume, pruning, the Profile card on the title and in the pause menu. Step 2, the profile code: codes (`shared/profile-code.js`), Reveal / Copy / Use a code / New code on the card, *Played before?* on a new profile's title, Play on another device with its QR code (`fieldkit/client/qr.js`) and `#profile=` link, records moved to a new code's key and the old key refused, the profile document synced through servers, the desktop app's code on its own pages only. Not built yet: the one-time *note your profile code* nudge. The play history it builds on is in place (`server/history.js`: sessions made of rounds, a record per round, the device played on).
 
 ## What is asked
 
@@ -12,7 +12,7 @@ Status: step 1 (the quiet profile) built 2026-12-07: keys on the device and in t
 
 ## The idea in one paragraph
 
-A profile is a key pair made quietly on the player's device the first time they deploy. The public key is their player ID; each server records stats under it. The private key never leaves the player's devices except as the **profile code**, a few words the player can write down or carry to another device with a QR code. Servers check a signature, so they never learn the code. Each server keeps its own record of each player. Friends are mutual and kept in the profile; each server shows which friends are on it.
+A profile is a key pair made quietly on the player's device the first time they deploy. The public key is their player ID; each server records stats under it. The private key never leaves the player's devices except as the **profile code**, a short code the player can write down or carry to another device with a QR code. Servers check a signature, so they never learn the code. Each server keeps its own record of each player. Friends are mutual and kept in the profile; each server shows which friends are on it.
 
 ## For the player who just plays: nothing to do
 
@@ -24,9 +24,9 @@ A profile is a key pair made quietly on the player's device the first time they 
 ## The profile code
 
 - Shown on the Profile card, hidden behind **Reveal**, with **Copy** and **New code**.
-- Four or five words (`amber-falcon-river-north`): 32 bytes of key seed as words from a fixed list, with a check word so a typo is caught rather than giving someone else's profile.
+- `K7QM-2XPA-9RTV-HC`: 64 random bits as 13 characters of Crockford's base32 and a check character (no I, L, O or U; case, spaces and dashes don't matter, O reads as 0 and I / L as 1), so a typo is caught rather than giving someone else's profile. The profile's key is made from the code (SHA-512 of it under a label): the code is all there is to carry. 64 bits is far past guessing for a game profile (millions of core-years at a scalar multiplication each), and short enough to type; words were planned, but a key worth having needs ~6 words from a 2048-word list. A profile made before codes (step 1's random key) gets a code at once, its old key kept to hand its record on.
 - **Use a code** on any Profile card: that device becomes that profile.
-- After a few matches the game nudges once: *"Keep your progress: note your profile code."*
+- After a few matches the game nudges once: *"Keep your progress: note your profile code."* (not built yet)
 - **New code** makes a new key. The old key signs a short *moved to* note; the next time the player joins a server that knows the old key, the server moves their record across and stops accepting the old key. A leaked code is fixed this way.
 
 ### Playing on another device
@@ -120,7 +120,7 @@ Every server ranks its own players: each server vouches only for what it saw.
 
 ## Build order
 
-1. **The quiet profile.** Keys made on first deploy (IndexedDB, the app's store), the signed hello (with the pure-JS fallback), `pid` on players and in history, `server/profiles.js` with totals, kept on its own Docker volume and checked to survive a redeploy, one place at a time, mutes and bans by profile, the Profile card (*your record on this server*), the *Played before?* line, pruning throwaway profiles.
+1. **The quiet profile.** Keys made on first deploy (local storage, the app's store), the signed hello (with the pure-JS fallback), `pid` on players and in history, `server/profiles.js` with totals, kept on its own Docker volume and checked to survive a redeploy, one place at a time, mutes and bans by profile, the Profile card (*your record on this server*), the *Played before?* line, pruning throwaway profiles.
 2. **The profile code.** Show, copy, use a code, new code (with the *moved to* note), **Play on another device** with the QR code and the LAN address, the profile document synced through servers.
 3. **Friends.** Requests from the roster, by tag and by invite link; the Friends panel with presence and Join; joining a friend's squad; appear offline, block, remove.
 4. **Ranks and leaderboards.** XP and levels, the boards (and the friends board) on the title and in the menu, the career page.
@@ -132,7 +132,7 @@ Every server ranks its own players: each server vouches only for what it saw.
 Your profile is made the first time you play, and it keeps your name, loadouts, rank and record.
 
 **Your profile code**
-Under **Profile** you'll find your profile code, a few words like `amber-falcon-river-north`. Enter it on another device or server to play as yourself there. Keep it private: anyone who has your code can play as you. If it gets out, choose **New code**.
+Under **Profile** you'll find your profile code, a short code like `K7QM-2XPA-9RTV-HC`. Enter it on another device or server to play as yourself there. Keep it private: anyone who has your code can play as you. If it gets out, choose **New code**.
 
 **Playing on another device**
 Open **Profile** and choose **Play on another device**, then scan the QR code with the other device's camera. The game opens there, already signed in as you. If the other device has no camera, type your profile code into its **Profile** card instead. You can only play in one place at a time. If you join from a second device, the first one is signed out of the match.

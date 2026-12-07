@@ -8,5 +8,12 @@ contextBridge.exposeInMainWorld('gridlineApp', {
   playLocal: (musicAt) => ipcRenderer.invoke('gl:play-local', musicAt),
   // the player's profile, the app's for every server (main.cjs profile): its public key, and signatures of what a
   // server asks it to sign (the page never sees the key)
-  profile: { pid: ipcRenderer.sendSync('gl:profile-key'), sign: (msg) => ipcRenderer.invoke('gl:profile-sign', msg) },
+  profile: {
+    key: () => ipcRenderer.sendSync('gl:profile-key'),   // { pid, moves, trusted }
+    sign: (msg) => ipcRenderer.invoke('gl:profile-sign', msg),
+    // the code itself and changing it: answered only for the app's own pages (main.cjs trusted)
+    code: () => ipcRenderer.invoke('gl:profile-code'),
+    use: (code) => ipcRenderer.invoke('gl:profile-use', code),
+    renew: () => ipcRenderer.invoke('gl:profile-renew'),
+  },
 });

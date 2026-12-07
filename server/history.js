@@ -115,6 +115,7 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
   const keyOf = (p, match) => `${match.id}:${p.id}:${p.joinedAt}`;
   const device = (s, p) => { if (p.device) { s.device = deviceName(p.device); s.form = deviceForm(p.device); } };
   const update = (s, p, t) => {
+    if (p.pid) s.pid = p.pid;   // (a page reloaded under a new profile code: the session is the new key's)
     s.name = p.name; s.team = p.team; device(s, p); if (s.cur) touch(s.cur, p, t);
     if (s.play0 != null && p.playMs != null) s.played = Math.max(0, Math.round((p.playMs - s.play0) / 1000));   // (p.playMs: server/game.js IDLE)
   };

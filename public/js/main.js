@@ -26,7 +26,8 @@ import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { renderProfileCards } from './profile-card.js';
+import { renderProfileCards, openCodeEntry } from './profile-card.js';
+import { profile as playerProfile, takeCodeFromAddress } from './profile.js';
 import { trainSolid, railCut, railPieceAt, TRAIN } from '/shared/train.js';
 import { CABLE, PIPE, RAIL, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
@@ -8777,8 +8778,10 @@ const CLASS_ROLE = [
   () => `<b>MEDIC</b> · heals teammates near you; ${kbd('Q')} throws a first aid kit; ${kbd('E')} beside a fallen teammate revives them.`,
   '<b>ENGINEER</b> · stand at a damaged friendly vehicle (or a cut in the railway), not firing or aiming, and the tools come out: you repair it.',
 ];
-function pickClass(c) {
+// (byPlayer: the player picked it - it goes into their profile document, public/js/profile.js, and follows them)
+function pickClass(c, byPlayer = false) {
   settings.cls = c; try { localStorage.setItem('bf.class', String(c)); } catch { /* no storage */ }
+  if (byPlayer) playerProfile.touch('cls', c);
   for (const b of document.querySelectorAll('#classPick button')) b.classList.toggle('on', Number(b.dataset.cls) === c);
   const role = CLASS_ROLE[c]; hud.setClassRole(typeof role === 'function' ? role() : role || '');
   showWeapons();
@@ -8795,6 +8798,7 @@ function showAttachments(prim) {
   for (const b of el.querySelectorAll('button')) b.addEventListener('click', () => {
     const parts = attParts(attachFor(prim, settings.att[prim])); parts[Number(b.dataset.k)] = Number(b.dataset.i);
     settings.att[prim] = attachFor(prim, attByte(...parts)); try { localStorage.setItem('gl.att.' + prim, String(settings.att[prim])); } catch { /* no storage */ }
+    playerProfile.touch('att', settings.att.slice());
     showWeapons();
   });
 }
@@ -8802,14 +8806,26 @@ const statBar = (v) => '▮'.repeat(Math.max(1, Math.min(5, Math.round(v)))).pad
 function showWeapons() {
   const c = settings.cls, cur = primaryFor(c, settings.prim[c]), el = $('#weaponPick');
   el.innerHTML = LOADOUTS[c].map((i) => `<button data-prim="${i}"${i === cur ? ' class="on"' : ''}>${PRIMARIES[i].short}<small>${PRIMARIES[i].role}</small></button>`).join('');
-  for (const b of el.querySelectorAll('button')) b.addEventListener('click', () => { settings.prim[c] = Number(b.dataset.prim); try { localStorage.setItem('gl.prim.' + c, b.dataset.prim); } catch { /* no storage */ } showWeapons(); });
+  for (const b of el.querySelectorAll('button')) b.addEventListener('click', () => { settings.prim[c] = Number(b.dataset.prim); try { localStorage.setItem('gl.prim.' + c, b.dataset.prim); } catch { /* no storage */ } playerProfile.touch('prim', settings.prim.slice()); showWeapons(); });
   // its handling, against the AR-7: rate of fire, damage close, reach (where it falls off), control (spread and recoil)
   showAttachments(cur);
   const W = primaryWith(cur, settings.att[cur] || 0), R = PRIMARIES[0];
   const rate = 3 * R.interval / W.interval, dmg = 3 * W.dmgNear * (W.pellets || 1) / R.dmgNear, reach = 3 * W.farRange / R.farRange, ctrl = 3 * Math.sqrt((R.spreadAds * R.recoil) / (W.spreadAds * W.recoil));
   $('#weaponRole').innerHTML = `<b>${W.name}</b> · ${W.mag} ${W.pellets ? `shells of ${W.pellets} pellets` : 'rounds'}${W.auto ? '' : ', semi-automatic'} · rate ${statBar(rate)} damage ${statBar(dmg)} reach ${statBar(reach)} control ${statBar(ctrl)}`;
 }
-for (const b of document.querySelectorAll('#classPick button')) b.addEventListener('click', () => pickClass(Number(b.dataset.cls)));
+for (const b of document.querySelectorAll('#classPick button')) b.addEventListener('click', () => pickClass(Number(b.dataset.cls), true));
+// The profile document (public/js/profile.js): what a server has newer than this device - from another device of the
+// same profile - is taken: the callsign, the class and each class's primary and attachments
+playerProfile.onDoc = (f) => {
+  try {
+    if (typeof f.name === 'string' && f.name) { settings.name = f.name; $('#name').value = f.name; localStorage.setItem('bf.name', f.name); }
+    if (Array.isArray(f.prim)) f.prim.slice(0, 3).forEach((v, c) => { if (LOADOUTS[c]?.includes(v)) { settings.prim[c] = v; localStorage.setItem('gl.prim.' + c, String(v)); } });
+    if (Array.isArray(f.att)) f.att.slice(0, PRIMARIES.length).forEach((v, i) => { if (Number.isInteger(v)) { settings.att[i] = v; localStorage.setItem('gl.att.' + i, String(v)); } });
+  } catch { /* no storage: this page's life only */ }
+  if (Number.isInteger(f.cls) && f.cls >= 0 && f.cls <= 2) pickClass(f.cls); else showWeapons();
+};
+playerProfile.onTouch = () => net.sendDoc();
+$('#name').addEventListener('change', () => { const v = $('#name').value.trim().slice(0, 16); if (v) playerProfile.touch('name', v); });
 pickClass(Number((() => { try { return localStorage.getItem('bf.class'); } catch { return 0; } })()) || 0);
 // kill confirmation: banner with multi-kill and streak, plus a rising two-note sting
 const MULTI = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'MULTI KILL'];
@@ -9322,6 +9338,18 @@ async function playLocal() {
   $('#menuMsg').textContent = 'Starting the server…';
   const r = await APP.playLocal(music.position).catch((e) => ({ ok: false, error: e.message }));
   if (!r.ok) { $('#menuMsg').textContent = r.error; $('#play').disabled = false; }
+}
+// A profile handed over by another device's QR code (#profile=<code>, public/js/profile.js): this device plays as it.
+// A brand-new profile here (never joined from this page) is asked, once on the title, whether the player has one already.
+{
+  const handed = takeCodeFromAddress();
+  if (handed) playerProfile.use(handed).then((ok) => {
+    $('#menuMsg').textContent = ok ? `You’re playing as your profile ·${playerProfile.tag}` : 'That profile link didn’t work: its code is wrong.';
+    if (ok) try { localStorage.setItem('gl.profile.joined', '1'); } catch { /* none */ }
+  });
+  let joined = !!handed; try { joined ||= !!localStorage.getItem('gl.profile.joined'); } catch { /* none */ }
+  $('#playedBefore').hidden = joined || !playerProfile.canSeeCode;
+  $('#enterCode').addEventListener('click', () => { $('#playedBefore').hidden = true; openCodeEntry(); $('#profileBox').open = true; showProfile(); setTimeout(() => document.querySelector('#profileBox [data-in="code"]')?.focus(), 300); });
 }
 // (#play&m=<seconds>,<ms>: the home page's score was that far in at that time; it carries on from there, plus the load)
 const PLAY_ON_LOAD = !APP_HOME && /^#play(&|$)/.test(location.hash);

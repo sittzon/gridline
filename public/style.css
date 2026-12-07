@@ -118,6 +118,16 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 .profileCard .pcRow { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--dim); margin: 3px 0; }
 .profileCard .pcRow b { color: var(--fg); font-weight: 400; text-align: right; }
 .profileCard .note { font-size: 12px; color: var(--dim); margin: 6px 0; }
+.profileCard .pcCode { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.profileCard .pcCode code { flex: 1; font-size: 14px; letter-spacing: .08em; color: var(--fg); user-select: all; }
+.profileCard .pcActs { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.profileCard .pcUse { display: flex; gap: 6px; margin: 6px 0; }
+.profileCard .pcUse input { flex: 1; min-width: 0; font-size: 14px; letter-spacing: .06em; text-transform: uppercase; }
+.profileCard .pcQr { text-align: center; margin: 8px 0; }
+.profileCard .pcQr canvas { width: 180px; height: 180px; image-rendering: pixelated; background: #fff; }
+.profileCard .pcMsg { color: var(--fg); }
+#playedBefore { margin: 6px 0 0; font-size: 12px; color: var(--dim); text-align: left; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent, #e6c34d); cursor: pointer; font: inherit; text-decoration: underline; }
 #settings summary { cursor: pointer; letter-spacing: .16em; font-size: 12px; color: var(--dim); text-transform: uppercase; }
 #menuMsg { min-height: 1.2em; font-size: 13px; color: var(--accent); }
 .padOnly { display: none !important; }

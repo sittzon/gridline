@@ -33,6 +33,8 @@ The URL tree mirrors the file tree (`/core/`, `/wire/`, `/client/`, ...; a game 
 relative imports resolve the same in Node and the browser. Serve everything except `server/`, `pwa/` and `test/`.
 
 - `core/math.js`: clamp / lerp / angles, `mulberry32` (seeded RNG), noise, `mat4`, `rayAABB`.
+- `client/qr.js`: a minimal QR code encoder (byte mode, level M, versions 1-10: up to 213 bytes, enough for a URL):
+  `qrMatrix(text)`, `drawQr(canvas, text, px)`.
 - `core/ed25519.js`: Ed25519 signing (RFC 8032) and SHA-512 in plain JavaScript, for pages where `crypto.subtle`
   is missing (it exists only on secure pages: https and localhost): `keyPair`, `publicKey`, `sign`, `sha512`. Signing
   only (a server verifies with Node's crypto), not constant-time: a player's own key on their own device.

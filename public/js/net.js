@@ -4,7 +4,7 @@
 // The map handshake is here too: the server names the map it built (S.MAP), this downloads that file (or has it
 // already) and confirms (C.MAP), and only then come WELCOME and the world. The client never generates the map.
 import { Connection } from '/fieldkit/client/connection.js';
-import { C, S, Writer, writeInput, writeJoin, readMatch, readWelcome, ackMessage, readMapOffer, mapReady, mapPath, writeLongStr, proofMessage } from '/shared/protocol.js';
+import { C, S, Writer, writeInput, writeJoin, readMatch, readWelcome, ackMessage, readMapOffer, mapReady, mapPath, writeLongStr, readLongStr, proofMessage } from '/shared/protocol.js';
 import { profile } from './profile.js';
 import { PROTOCOL_VERSION, TICK_RATE, SNAPSHOT_EVERY } from '/shared/constants.js';
 
@@ -34,7 +34,12 @@ export class Net extends Connection {
     let device = '';
     if (!this.spectate) try { device = JSON.stringify(this.h.device?.() ?? null); } catch { /* none */ }
     writeLongStr(w, device === 'null' ? '' : device);
-    if (!this.spectate) w.str(profile.ensure());   // the player's profile: the server asks it to prove itself (S.CHALLENGE)
+    if (!this.spectate) {   // the player's profile: the server asks it to prove itself (S.CHALLENGE); its earlier keys hand their records on
+      w.str(profile.ensure());
+      const moves = profile.moves().slice(0, 4);
+      w.u8(moves.length);
+      for (const m of moves) w.str(m.from).raw(m.sig);
+    }
     return w.bytes();
   }
   // the server's challenge to the profile in the hello: its signature of the server's id and nonce (C.PROVE)
@@ -45,8 +50,16 @@ export class Net extends Connection {
       if (ws === this.ws && ws.readyState === 1) ws.send(new Writer(72).u8(C.PROVE).raw(sig).bytes());
     } catch (e) { console.warn(`[net] profile: ${e.message}`); }
   }
+  // the profile document to the server (C.PROFILE): at every welcome, and when it changes while playing (it keeps
+  // the newest of each field)
+  sendDoc() {
+    if (this.spectate || !Object.keys(profile.doc).length || this.ws?.readyState !== 1) return;
+    this.ws.send(writeLongStr(new Writer(512).u8(C.PROFILE), JSON.stringify(profile.doc)).bytes());
+  }
   readWelcome(r) {
     this.loading = false;
+    this.sendDoc();
+    if (!this.spectate) try { localStorage.setItem('gl.profile.joined', '1'); } catch { /* none */ }   // (the title's "Played before?" is for a profile that never joined)
     const { hash } = this.offer;
     return { ...readWelcome(r), map: { hash, bytes: this.files.get(hash) } };
   }
@@ -56,6 +69,7 @@ export class Net extends Connection {
     switch (type) {
       case S.MATCH: this.match = readMatch(r); this.h.match?.(this.match); break;
       case S.CHALLENGE: this.prove(r.str(), r.str()); break;
+      case S.PROFILE: { let doc = null; try { doc = JSON.parse(readLongStr(r)); } catch { /* not ours */ } if (doc) profile.merge(doc); break; }
       case S.OFFER: { const secs = r.u8(); this.h.offer?.(secs, r.str()); break; }
       case S.MAP: this.takeMap(readMapOffer(r)); break;
       case S.EVENTS: this.h.events(r); break;

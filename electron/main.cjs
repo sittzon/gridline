@@ -230,30 +230,58 @@ function openConnect() {
   discovery?.scan();   // fresh answers while the window comes up
 }
 
-// The player's profile (docs/profile-plan.md): one key for every server this app opens, kept in the user data folder
-// (profile.json, the seed encrypted with the system's keychain where there is one) and never handed to a page: a
-// page gets the public key and asks for signatures (game-preload.cjs gridlineApp.profile)
-let profileKey = null;
-function profile() {
-  if (profileKey) return profileKey;
-  const file = path.join(app.getPath('userData'), 'profile.json'), sealed = safeStorage.isEncryptionAvailable();
-  let seed = null;
-  try {
-    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
-    seed = Buffer.from(j.sealed ? safeStorage.decryptString(Buffer.from(j.seed, 'base64')) : j.seed, 'base64');
-  } catch { /* none yet */ }
-  if (!seed || seed.length !== 32) {
-    seed = crypto.randomBytes(32);
-    const raw = seed.toString('base64');
-    fs.writeFileSync(file + '.tmp', JSON.stringify(sealed ? { sealed: 1, seed: safeStorage.encryptString(raw).toString('base64') } : { seed: raw }), { mode: 0o600 });
-    fs.renameSync(file + '.tmp', file);
-  }
-  const key = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
-  profileKey = { key, pid: crypto.createPublicKey(key).export({ format: 'jwk' }).x };
-  return profileKey;
+// The player's profile (docs/profile-plan.md): one for every server this app opens, kept in the user data folder
+// (profile.json, sealed with the system's keychain where there is one). It is a profile code (shared/profile-code.js),
+// and its key is made from the code. A page gets the public key and signatures (game-preload.cjs gridlineApp.profile);
+// only the app's own pages - its home and the server on this computer - may see the code, use another or make a new
+// one. Earlier keys (a replaced code, a profile from before codes) are kept to hand their records on (moves).
+let codeLib = null;   // shared/profile-code.js, loaded as the app starts (an ES module)
+let profileState = null, profileKeys = null;
+const PKCS8 = Buffer.from('302e020100300506032b657004220420', 'hex');
+const keyOf = (seed) => { const key = crypto.createPrivateKey({ key: Buffer.concat([PKCS8, Buffer.from(seed)]), format: 'der', type: 'pkcs8' }); return { key, pid: crypto.createPublicKey(key).export({ format: 'jwk' }).x }; };
+const profileFile = () => path.join(app.getPath('userData'), 'profile.json');
+function saveProfile(st) {
+  const raw = JSON.stringify(st), sealed = safeStorage.isEncryptionAvailable();
+  fs.writeFileSync(profileFile() + '.tmp', JSON.stringify(sealed ? { sealed: 2, data: safeStorage.encryptString(raw).toString('base64') } : { data: raw }), { mode: 0o600 });
+  fs.renameSync(profileFile() + '.tmp', profileFile());
 }
-ipcMain.on('gl:profile-key', (e) => { try { e.returnValue = profile().pid; } catch (err) { console.warn(`[app] profile: ${err.message}`); e.returnValue = ''; } });
+function profile() {
+  if (profileKeys) return profileKeys;
+  let st = null;
+  try {
+    const j = JSON.parse(fs.readFileSync(profileFile(), 'utf8'));
+    if (j.seed) st = { old: [Buffer.from(j.sealed ? safeStorage.decryptString(Buffer.from(j.seed, 'base64')) : j.seed, 'base64').toString('base64url')] };   // (from before codes)
+    else st = JSON.parse(j.sealed ? safeStorage.decryptString(Buffer.from(j.data, 'base64')) : j.data);
+  } catch { /* none yet */ }
+  if (!st?.code || !codeLib.normalCode(st.code)) { st = { code: codeLib.newCode(), old: st?.old || [] }; saveProfile(st); }
+  profileState = st;
+  const me = keyOf(codeLib.seedOf(st.code));
+  const moves = (st.old || []).slice(0, 3).map((s) => ({ from: keyOf(Buffer.from(s, 'base64url')).pid, sig: new Uint8Array(crypto.sign(null, Buffer.from(`gridline-move\n${me.pid}`), keyOf(Buffer.from(s, 'base64url')).key)) }));
+  return (profileKeys = { ...me, moves });
+}
+// a page the app itself serves: its home, or the server on this computer
+const trusted = (e) => { try { const o = new URL(e.senderFrame.url).origin; return o === homeUrl || (!!localUrl && o === new URL(localUrl).origin); } catch { return false; } };
+ipcMain.on('gl:profile-key', (e) => {
+  try { const k = profile(); e.returnValue = { pid: k.pid, moves: k.moves, trusted: trusted(e) }; }
+  catch (err) { console.warn(`[app] profile: ${err.message}`); e.returnValue = { pid: '', moves: [], trusted: false }; }
+});
 ipcMain.handle('gl:profile-sign', (_e, msg) => new Uint8Array(crypto.sign(null, Buffer.from(msg), profile().key)));
+ipcMain.handle('gl:profile-code', (e) => (trusted(e) ? (profile(), profileState.code) : null));
+ipcMain.handle('gl:profile-use', (e, text) => {
+  const code = trusted(e) && codeLib.normalCode(text);
+  if (!code) return false;
+  profile();
+  if (code !== profileState.code) { saveProfile({ code, old: [] }); profileKeys = null; }   // (this app's profile until now stays its own)
+  return true;
+});
+ipcMain.handle('gl:profile-renew', (e) => {
+  if (!trusted(e)) return false;
+  profile();
+  const was = codeLib.seedOf(profileState.code);
+  saveProfile({ code: codeLib.newCode(), old: [Buffer.from(was).toString('base64url'), ...(profileState.old || [])].slice(0, 3) });
+  profileKeys = null;
+  return true;
+});
 
 // connect.html asks through connect-preload.cjs
 ipcMain.handle('gl:servers', () => ({ ...readPrefs(), found: discovery?.list() ?? [], lan: lanAllowed(), lanLocked: lanForced() !== null, lanUrls: lanUrls(), current: current === localUrl ? LOCAL : current }));
@@ -320,6 +348,7 @@ function buildMenu() {
 }
 
 app.whenReady().then(async () => {
+  codeLib = await import(require('node:url').pathToFileURL(path.join(ROOT, 'shared', 'profile-code.js')).href);   // (the profile code: one format everywhere)
   // our own local server answers too: leave it out (it's "Play on This Computer")
   const own = (addr) => addr === '127.0.0.1' || Object.values(os.networkInterfaces()).flat().some((a) => a && a.address === addr);
   discovery = startDiscovery({

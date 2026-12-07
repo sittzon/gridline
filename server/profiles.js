@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from '
 import { readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes, createPublicKey, verify } from 'node:crypto';
-import { proofMessage } from '../shared/protocol.js';
+import { proofMessage, moveMessage } from '../shared/protocol.js';
 import { playedOf } from './history.js';
 
 const DAY = 86400000;
@@ -29,6 +29,35 @@ export function checkProof(pid, serverId, nonce, sig) {
     const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: pid }, format: 'jwk' });
     return verify(null, proofMessage(serverId, nonce), key, sig);
   } catch { return false; }
+}
+
+// an earlier key's signature handing its record on to the player's new key (shared/protocol.js moveMessage)
+export function checkMove(from, to, sig) {
+  if (!PID.test(from) || !PID.test(to) || from === to || !sig || sig.length !== 64) return false;
+  try { return verify(null, moveMessage(to), createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: from }, format: 'jwk' }), sig); }
+  catch { return false; }
+}
+
+// The profile document: what the player has chosen, which follows them between devices through the servers they
+// play on (each field with when it was last changed; the newest wins). What a field may hold:
+const DOC = {
+  name: (v) => typeof v === 'string' && v.length <= 16,
+  cls: (v) => Number.isInteger(v) && v >= 0 && v <= 2,
+  prim: (v) => Array.isArray(v) && v.length <= 3 && v.every((x) => Number.isInteger(x) && x >= 0 && x < 32),
+  att: (v) => Array.isArray(v) && v.length <= 16 && v.every((x) => Number.isInteger(x) && x >= 0 && x < 256),
+};
+export const DOC_FIELDS = Object.keys(DOC);
+// doc, as sent (JSON, or parsed) -> its valid fields as { field: [value, time] } (times past now + a minute refused)
+export function cleanDoc(raw, now = Date.now()) {
+  let d = raw;
+  if (typeof d === 'string') { if (d.length > 4096) return {}; try { d = JSON.parse(d); } catch { return {}; } }
+  const out = {};
+  if (!d || typeof d !== 'object') return out;
+  for (const [k, ok] of Object.entries(DOC)) {
+    const f = d[k];
+    if (Array.isArray(f) && f.length === 2 && Number.isFinite(f[1]) && f[1] > 0 && f[1] <= now + 60000 && ok(f[0])) out[k] = [f[0], f[1]];
+  }
+  return out;
 }
 
 export function createProfiles({ dir, enabled = true, log = console.log, now = () => Date.now(), pruneDays = 30, throwaway = 600 } = {}) {
@@ -70,12 +99,21 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
     kills: 0, deaths: 0, score: 0, medals: 0, classSecs: [0, 0, 0], levels: {}, st: {}, best: { score: 0, kills: 0 },
   });
 
+  const store = (pid, p) => {
+    cache.set(pid, p);
+    if (!writable) return;
+    try { save(join(players, pid + '.json'), p); }
+    catch (e) { log(`[profiles] can't save ${pid} (${e.code || e.message})`); }
+  };
+  const sum = (a, b) => (a || 0) + (b || 0);
+
   return {
     get enabled() { return writable; },
     get serverId() { return serverId; },
     // a finished session of the play history (server/history.js): added to its profile's totals
     record(s) {
       if (!s || !PID.test(s.pid ?? '')) return;
+      for (let hops = 0; hops < 4 && load(s.pid)?.movedTo; hops++) s = { ...s, pid: load(s.pid).movedTo };   // (a replaced key's play is its new key's)
       const t = s.end ?? now(), p = load(s.pid) ?? fresh(s.pid, s.start ?? t);
       p.first = Math.min(p.first, s.start ?? t); p.last = Math.max(p.last, t);
       if (s.name) {
@@ -95,10 +133,43 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
         p.best.score = Math.max(p.best.score, r.score || 0); p.best.kills = Math.max(p.best.kills, r.kills || 0);
       }
       if (!(s.rounds?.length)) { p.kills += s.kills || 0; p.deaths += s.deaths || 0; p.score += s.score || 0; }   // (a session from before rounds were kept)
-      cache.set(s.pid, p);
-      if (!writable) return;
-      try { save(join(players, s.pid + '.json'), p); }
-      catch (e) { log(`[profiles] can't save ${s.pid} (${e.code || e.message})`); }
+      store(s.pid, p);
+    },
+    // the key a replaced one moved to (its record handed on: move), or null
+    movedTo(pid) { return this.get(pid)?.movedTo ?? null; },
+    // an earlier key's record handed on to the player's new key (checked: checkMove), the old key refused after
+    move(from, to) {
+      if (!PID.test(from) || !PID.test(to) || from === to) return false;
+      const a = load(from);
+      if (!a || a.movedTo) return false;
+      const t = now(), b = load(to) ?? fresh(to, a.first);
+      for (const k of ['sessions', 'secs', 'rounds', 'wins', 'losses', 'draws', 'left', 'kills', 'deaths', 'score', 'medals']) b[k] = sum(b[k], a[k]);
+      b.first = Math.min(b.first, a.first); b.last = Math.max(b.last, a.last);
+      b.classSecs = b.classSecs.map((v, i) => sum(v, a.classSecs?.[i]));
+      for (const [k, v] of Object.entries(a.levels || {})) b.levels[k] = sum(b.levels[k], v);
+      for (const [k, v] of Object.entries(a.st || {})) b.st[k] = r1(sum(b.st[k], v));
+      b.best = { score: Math.max(b.best.score, a.best?.score || 0), kills: Math.max(b.best.kills, a.best?.kills || 0) };
+      b.names = Object.fromEntries(Object.entries({ ...a.names, ...b.names }).sort((x, y) => y[1] - x[1]).slice(0, MAX_NAMES));
+      if (!b.name) b.name = a.name;
+      if (!b.device) { b.device = a.device; b.form = a.form; }
+      const doc = { ...(a.doc || {}) };   // (each field the newer of the two)
+      for (const [k, f] of Object.entries(b.doc || {})) if (!doc[k] || f[1] > doc[k][1]) doc[k] = f;
+      b.doc = doc;
+      store(to, b);
+      store(from, { pid: from, movedTo: to, first: a.first, last: t, secs: 0 });   // (kept: the old key is refused, not made fresh)
+      log(`[profiles] ${from.slice(0, 6)}… moved to ${to.slice(0, 6)}…`);
+      return true;
+    },
+    // the profile document as this server has it ({} for none)
+    doc(pid) { return this.get(pid)?.doc ?? {}; },
+    // a player's document merged in, field by field, the newest kept. -> the merged document
+    saveDoc(pid, raw) {
+      if (!PID.test(pid ?? '')) return {};
+      const incoming = cleanDoc(raw, now()), p = load(pid) ?? fresh(pid, now()), d = { ...(p.doc || {}) };
+      let changed = false;
+      for (const [k, f] of Object.entries(incoming)) if (!d[k] || f[1] > d[k][1]) { d[k] = f; changed = true; }
+      if (changed) { p.doc = d; store(pid, p); }
+      return d;
     },
     // the record as this server has it (null: never seen, or not kept here)
     get(pid) { return PID.test(pid ?? '') ? load(pid) : null; },
@@ -112,7 +183,7 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
           if (!f.endsWith('.json')) continue;
           try {
             const p = JSON.parse(await readFile(join(players, f), 'utf8'));
-            if (p.secs < throwaway && p.last < cut) { await unlink(join(players, f)); cache.delete(p.pid); n++; }
+            if (!p.movedTo && p.secs < throwaway && p.last < cut) { await unlink(join(players, f)); cache.delete(p.pid); n++; }
           } catch { /* unreadable: left for a person to look at */ }
         }
       } catch (e) { log(`[profiles] prune failed (${e.code || e.message})`); }

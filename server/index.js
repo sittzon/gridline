@@ -175,7 +175,11 @@ function handleRequest(req, res) {
   // a profile's record on this server (the title's Profile card): what it's played here, nothing more
   if (pathname === '/api/profile') {
     const p = profiles.get(new URL(req.url, 'http://x').searchParams.get('pid'));
-    return sendJson(res, 200, { kept: profiles.enabled, record: p && publicRecord(p) }, SECURITY_HEADERS);
+    // the addresses another device on the LAN reaches this server by (Play on another device's QR code), only to a page
+    // on this machine itself - not through a proxy, and not when this server listens on loopback alone
+    const local = /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '') && !req.headers['x-forwarded-for'];
+    const lan = local && HOST !== '127.0.0.1' && HOST !== 'localhost' ? lanAddresses(PORT) : [];
+    return sendJson(res, 200, { kept: profiles.enabled, record: p && !p.movedTo ? publicRecord(p) : null, lan }, SECURITY_HEADERS);
   }
   if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list(), ...lobby.levelChoices() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes), and the maps a match can be made on
   if (pathname.startsWith('/maps/')) return lobby.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)

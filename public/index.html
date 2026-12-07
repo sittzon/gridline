@@ -17,9 +17,10 @@
   <link rel="preload" href="/poster.webp" as="image" fetchpriority="high">
   <!-- the whole module graph at once (node tools/preload-list.js --write; test/startup.test.js checks it) -->
   <link rel="modulepreload" href="/fieldkit/client/snapshots.js">
-  <link rel="modulepreload" href="/fieldkit/core/ed25519.js">
   <link rel="modulepreload" href="/fieldkit/audio/core.js">
   <link rel="modulepreload" href="/fieldkit/client/connection.js">
+  <link rel="modulepreload" href="/fieldkit/client/qr.js">
+  <link rel="modulepreload" href="/fieldkit/core/ed25519.js">
   <link rel="modulepreload" href="/fieldkit/gfx/cull.js">
   <link rel="modulepreload" href="/fieldkit/gfx/device.js">
   <link rel="modulepreload" href="/fieldkit/gfx/geometry.js">
@@ -34,12 +35,12 @@
   <link rel="modulepreload" href="/fieldkit/wire/codec.js">
   <link rel="modulepreload" href="/fieldkit/wire/delta.js">
   <link rel="modulepreload" href="/js/medals.js">
-  <link rel="modulepreload" href="/js/profile.js">
   <link rel="modulepreload" href="/js/roadtex.js">
   <link rel="modulepreload" href="/js/shaders.js">
   <link rel="modulepreload" href="/shared/gen/countryside.js">
   <link rel="modulepreload" href="/shared/names.js">
   <link rel="modulepreload" href="/shared/placed.js">
+  <link rel="modulepreload" href="/shared/profile-code.js">
   <link rel="modulepreload" href="/fieldkit/assets/meshes.js">
   <link rel="modulepreload" href="/fieldkit/audio/music.js">
   <link rel="modulepreload" href="/fieldkit/audio/samples.js">
@@ -69,6 +70,7 @@
   <link rel="modulepreload" href="/js/net.js">
   <link rel="modulepreload" href="/js/particles.js">
   <link rel="modulepreload" href="/js/profile-card.js">
+  <link rel="modulepreload" href="/js/profile.js">
   <link rel="modulepreload" href="/js/quality-steps.js">
   <link rel="modulepreload" href="/js/renderer.js">
   <link rel="modulepreload" href="/js/telemetry.js">
@@ -279,6 +281,7 @@
       <button id="play" class="primary" data-pad="9">PLAY</button>
       <div id="menuMsg"></div>
       <div id="padLegend" class="padOnly"></div>
+      <p id="playedBefore" class="note" hidden>Played before? <button class="link" id="enterCode">Enter your profile code</button></p>
       <details id="profileBox">
         <summary>Profile</summary>
         <div class="profileCard"></div>

@@ -13,12 +13,12 @@
 // Limits (caps): matches running, humans across all matches, the bots every match wants added up, map builds under
 // way at once; per address, one player-made match open and a few made in a while, and a few wrong codes a minute.
 import { randomInt, randomBytes } from 'node:crypto';
-import { checkProof, PID } from './profiles.js';
+import { checkProof, checkMove, PID } from './profiles.js';
 import { MapFiles } from './maps.js';
 import { savedMapsIn, readSavedMapOffThread, savedMapStamp } from './library.js';
 import { Game, sanitizeName } from './game.js';
 import { parseRules, gameOptions, rulesBots } from './rules.js';
-import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG, writeMatchRules } from '../shared/protocol.js';
+import { C, S, Writer, Reader, readHello, writeLongStr, JOIN, MATCH_FLAG, writeMatchRules } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, TEAM_NAMES } from '../shared/constants.js';
 import { levelDefinition, parseLevelKey, isSavedMap, levelLabel } from '../shared/levels.js';
 
@@ -88,6 +88,7 @@ export class Lobby {
     this.matches.set(id, match);
     game.onSession = (kind, p, why) => this.history?.session(kind, p, match, why);
     game.onRound = (kind, info) => this.history?.round(kind, match, info);
+    game.onProfileDoc = (p, json) => this.profiles?.saveDoc(p.pid, json);
     if (game.started && game.phase === 0) this.history?.round('start', match);   // (its first round is under way already)
     game.onMatchOver = (w) => this.end(match, `${TEAM_NAMES[w]} won the match ${game.series[w]}–${game.series[1 - w]}`);   // after the match-won card: everyone back to the title
     if (!house) {   // a player-made match has a match commander (server/commands.js): the lobby's part of their commands
@@ -336,6 +337,14 @@ export class Lobby {
     if (viewer || !h.pid) h.pid = '';
     else if (!(await this.prove(ws, h.pid))) return this.kick(ws, 'Could not check your profile — reload the page');
     if (!ws.open) return;
+    if (h.pid) {
+      // its earlier keys' records handed on to it (a New code, or a profile made before codes), then: a key that was
+      // replaced is refused, and the player gets their profile document as this server has it
+      for (const m of h.moves || []) if (checkMove(m.from, h.pid, m.sig)) this.profiles?.move(m.from, h.pid);
+      if (this.profiles?.movedTo(h.pid)) return this.kick(ws, 'This profile code was replaced by a newer one — use your new code');
+      const doc = this.profiles?.doc(h.pid);
+      if (doc && Object.keys(doc).length) ws.send(writeLongStr(new Writer(256).u8(S.PROFILE), JSON.stringify(doc)).bytes());
+    }
     let match = null, creator = false;
     // a reload or a dropped connection: back to the match the player is in (unless they asked for another)
     if (!viewer && h.token) for (const m of this.matches.values()) if (m.game.hasToken(h.token)) { match = m; break; }

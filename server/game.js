@@ -137,6 +137,7 @@ export class Game {
     this.roundsToWin = Math.max(0, Math.min(5, roundsToWin | 0));
     this.series = [0, 0]; this.matchWinner = -1; this.onMatchOver = null; this.matchDone = false;
     this.onSession = null;   // (kind 'join' | 'away' | 'back' | 'team' | 'leave', player, why): a human's play session (server/history.js, wired by the lobby)
+    this.onProfileDoc = null;   // (player, JSON): a profile's document changed (server/profiles.js saveDoc, wired by the lobby)
     this.onRound = null;     // (kind 'start' | 'end' | 'close', info): the rounds played (server/history.js; 'end': { winner, tickets, why })
     // the match commander (server/commands.js; player-made matches only: the lobby sets commandable and matchHooks)
     this.commandable = false; this.commander = -1; this.commandOffer = null; this.handoverDue = false;
@@ -531,6 +532,7 @@ export class Game {
       if (p.conn && p.conn !== ws) { try { p.conn.close(4004, 'replaced by new session'); } catch { /* ignore */ } }
       p.name = name;
       if (dev) p.device = dev;
+      if (pid && pid !== p.pid) { p.pid = pid; this.onSession?.('profile', p); }   // (a page reloaded under a new code: what it plays from now on is the new key's)
       if (p.disconnectedAt) this.onSession?.('back', p);
       p.lastActive = Date.now();
       this.log(`[net] ${name} resumed session (${ip})`);
@@ -745,6 +747,7 @@ export class Game {
         break;
       }
       case C.OFFER: this.answerOffer(p, r.u8() === 1); break;
+      case C.PROFILE: { const text = readLongStr(r); if (p.pid) this.onProfileDoc?.(p, text); break; }   // (the player's profile document: server/profiles.js saveDoc)
       case C.VOTE: { const i = r.u8(); if (this.vote?.open && i < this.vote.options.length) this.vote.votes.set(p.id, i); break; }   // (one each; a change replaces it)
       default: throw new Error('unknown message');
     }
