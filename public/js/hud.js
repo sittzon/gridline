@@ -90,6 +90,14 @@ export const kbd = (k) => { const l = keyLabel(k); return `<kbd${l.pad ? ` class
 // one notice at a time: a higher-priority message never gets stepped on by a lower one
 // (0 chatter, 1 team news, 2 personal, 3 objective)
 
+// A toast's entrance played again from the start (fading in from `from`) with the Web Animations API: taking the class
+// off, reading offsetWidth and putting it back had forced a style and layout of the whole page mid-frame each time.
+function pop(el, from, ms, easing) {
+  el.getAnimations?.().forEach((a) => { if (a.id === 'pop') a.cancel(); });
+  const a = el.animate?.([{ opacity: 0, transform: from }, { opacity: 1, transform: 'translate(-50%, 0)' }], { duration: ms, easing });
+  if (a) a.id = 'pop';
+}
+
 export class Hud {
   constructor() {
     this.el = {
@@ -120,6 +128,10 @@ export class Hud {
     this.vitals = { hp: { v: -1, t: -99 }, ammo: { v: '', t: -99 } };
     this.flagPrev = [];
     this.coachEl = $('#coach');
+    // The canvases' sizes are measured now, at load, not on their first draw: there the first clientWidth forced a
+    // style and layout of the whole page, the deploy screen just shown with it (~22 ms on an M1, ~40-75 on an iPhone,
+    // the frame the deploy screen opens). One hidden now reads 0 and its ResizeObserver puts it right once it shows.
+    for (const c of [this.el.overlay, this.el.mini, this.el.deployMap, $('#lobbyMap'), $('#bigmap canvas')]) if (c) cssSize(c);
   }
 
   set(key, el, value, prop = 'textContent') {
@@ -402,7 +414,7 @@ export class Hud {
     const M = this.medalQ?.shift();
     if (!M) return;
     el.innerHTML = `<div class="glow"></div><div class="art">${medalSvg(M.id, 50)}</div><div><small>MEDAL EARNED</small><b>${M.name}</b><span>${M.desc}</span></div>`;
-    el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+    el.classList.add('on'); pop(el, 'translate(-50%, -10px)', 350, 'cubic-bezier(.2, 1.4, .4, 1)');
     this.medalT = 3.2;
     this.onMedalShown?.(M);
   }
@@ -413,7 +425,7 @@ export class Hud {
     }
     const n = this.el.notice;
     n.textContent = text; n.style.color = color;
-    n.classList.remove('on'); void n.offsetWidth; n.classList.add('on');
+    n.classList.add('on'); pop(n, 'translate(-50%, 8px)', 200, 'ease-out');
     this.noticeT = time; this.noticePrio = prio;
   }
   // coach line: a few key hints shown at spawn until the player has used them
