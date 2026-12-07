@@ -23,6 +23,8 @@ import { startAdminWeb } from './admin-web.js';
 import { createHistory } from './history.js';
 import { createProfiles } from './profiles.js';
 import { createLeaders } from './leaders.js';
+import { checkProof } from './profiles.js';
+import { randomBytes } from 'node:crypto';
 import { standing } from '../shared/ranks.js';
 import { buildInfo } from './build-info.js';
 
@@ -153,6 +155,35 @@ function publicRecord(p) {
     standing: standing(p), levels: p.levels || {}, counts: Object.fromEntries(COUNTS.map((k) => [k, Math.round(p.st?.[k] || 0)])) };
 }
 
+// ---- presence for another server's page (the desktop app), proven as a join is (server/profiles.js checkProof)
+const presenceNonces = new Map(), presenceHits = new Map();   // nonce -> until; address -> [times]
+function presenceChallenge() {
+  const t = Date.now();
+  for (const [k, until] of presenceNonces) if (until < t) presenceNonces.delete(k);
+  if (presenceNonces.size > 2000) presenceNonces.delete(presenceNonces.keys().next().value);
+  const nonce = randomBytes(16).toString('base64url');
+  presenceNonces.set(nonce, t + 60000);
+  return { server: lobby.serverId, nonce };
+}
+function presenceRoute(req, res) {
+  const ip = req.socket.remoteAddress || '', t = Date.now(), hits = (presenceHits.get(ip) || []).filter((x) => t - x < 60000);
+  if (hits.push(t) > 30) return sendJson(res, 429, { error: 'slow down' });
+  presenceHits.set(ip, hits);
+  if (presenceHits.size > 5000) presenceHits.delete(presenceHits.keys().next().value);
+  let body = '';
+  req.on('data', (d) => { body += d; if (body.length > 2048) req.destroy(); });
+  req.on('end', () => {
+    let q; try { q = JSON.parse(body); } catch { return sendJson(res, 400, { error: 'bad request' }); }
+    const until = presenceNonces.get(q?.nonce);
+    presenceNonces.delete(q?.nonce);
+    const sig = typeof q?.sig === 'string' ? Buffer.from(q.sig, 'base64url') : null;
+    if (!until || until < Date.now() || !checkProof(q.pid, lobby.serverId, q.nonce, sig)) return sendJson(res, 403, { error: 'not proven' });
+    const fr = lobby.friends;
+    const friends = fr ? fr.view(q.pid, fr.online()).friends.filter((f) => f.on).map((f) => ({ name: f.name, tag: f.tag, on: f.on, matchName: f.matchName ?? null, team: f.team ?? null, squad: f.squad ?? null })) : [];
+    return sendJson(res, 200, { friends }, SECURITY_HEADERS);
+  });
+}
+
 function handleRequest(req, res) {
   const pathname = requestPath(req);
   if (pathname === null) { res.writeHead(400); return res.end(); }
@@ -193,6 +224,11 @@ function handleRequest(req, res) {
     const q = new URL(req.url, 'http://x').searchParams;
     return sendJson(res, 200, leaders({ board: q.get('board'), sort: q.get('sort'), map: q.get('map'), cls: q.get('cls'), pid: q.get('pid'), pids: q.get('pids') ? q.get('pids').split(',') : null, limit: q.get('limit') }), SECURITY_HEADERS);
   }
+  // presence for a player on another server (the desktop app asking the LAN's servers: electron/main.cjs lanFriends):
+  // GET .../challenge -> { server, nonce }; POST with { pid, nonce, sig } (the profile's signature, as at a join) ->
+  // the asker's mutual friends on this server now, where they are (none hidden)
+  if (pathname === '/api/presence/challenge' && req.method === 'GET') return sendJson(res, 200, presenceChallenge(), SECURITY_HEADERS);
+  if (pathname === '/api/presence' && req.method === 'POST') return presenceRoute(req, res);
   if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list(), ...lobby.levelChoices() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes), and the maps a match can be made on
   if (pathname.startsWith('/maps/')) return lobby.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)
   statics.serve(req, res, pathname);

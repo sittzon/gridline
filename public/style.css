@@ -132,6 +132,7 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 .friendsCard .frRow { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: var(--fg); margin: 4px 0; }
 .friendsCard .frRow small { display: block; font-size: 11px; color: var(--dim); }
 .friendsCard .frRow.on .frName { color: var(--accent); }
+.friendsCard .frRow small.you { display: inline; color: var(--accent); }
 .friendsCard .frBtns { display: flex; gap: 4px; flex-shrink: 0; }
 .friendsCard .frName { color: var(--fg); text-decoration: none; }
 .friendsCard .frMore { display: flex; gap: 6px; margin: 0 0 6px 10px; }

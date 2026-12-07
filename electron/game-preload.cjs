@@ -16,4 +16,7 @@ contextBridge.exposeInMainWorld('gridlineApp', {
     use: (code) => ipcRenderer.invoke('gl:profile-use', code),
     renew: () => ipcRenderer.invoke('gl:profile-renew'),
   },
+  // friends on other servers on the network (main.cjs lanFriends; the app's own pages only), and going to one
+  lanFriends: () => ipcRenderer.invoke('gl:lan-friends'),
+  goTo: (url) => ipcRenderer.invoke('gl:go', url),
 });

@@ -284,7 +284,39 @@ ipcMain.handle('gl:profile-renew', (e) => {
 });
 
 // connect.html asks through connect-preload.cjs
-ipcMain.handle('gl:servers', () => ({ ...readPrefs(), found: discovery?.list() ?? [], lan: lanAllowed(), lanLocked: lanForced() !== null, lanUrls: lanUrls(), current: current === localUrl ? LOCAL : current }));
+// Friends on the network (docs/profile-plan.md step 5): every LAN_EVERY ms, each Gridline server found on the network -
+// and the one on this computer while it runs - is asked which of this profile's friends are on it (server/index.js
+// /api/presence: a challenge, signed as a join is; it answers only for mutual friends who aren't hidden). Shown in the
+// connect window beside each server and on the app's own pages' Friends box, with a way to go there.
+const LAN_EVERY = 15000;
+let lanFriends = [], lanTimer = null, protoLib = null;   // [{ url, name, friends: [{ name, tag, on, matchName, team, squad }] }]
+async function askFor(url, name) {
+  try {
+    const ch = await (await fetch(`${url}/api/presence/challenge`, { signal: AbortSignal.timeout(3000) })).json();
+    if (typeof ch?.server !== 'string' || typeof ch?.nonce !== 'string') return null;
+    const sig = crypto.sign(null, Buffer.from(protoLib.proofMessage(ch.server, ch.nonce)), profile().key).toString('base64url');
+    const r = await fetch(`${url}/api/presence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pid: profile().pid, nonce: ch.nonce, sig }), signal: AbortSignal.timeout(3000) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return { url, name, friends: Array.isArray(j?.friends) ? j.friends.slice(0, 50) : [] };
+  } catch { return null; }
+}
+async function pollLanFriends() {
+  if (!protoLib || !codeLib) return;
+  const targets = (discovery?.list() ?? []).map((f) => [f.url, f.name]);
+  if (localUrl) targets.push([localUrl, 'This computer']);
+  const got = (await Promise.all(targets.map(([u, n]) => askFor(u, n)))).filter(Boolean);
+  const before = JSON.stringify(lanFriends);
+  lanFriends = got;
+  if (JSON.stringify(lanFriends) !== before) connectWin?.webContents.send('gl:changed');
+}
+ipcMain.handle('gl:lan-friends', (e) => (trusted(e) ? lanFriends.filter((s) => s.friends.length) : []));
+ipcMain.handle('gl:go', async (e, url) => {   // (an app page's Go: to a server on the network a friend is on)
+  if (!trusted(e)) return { ok: false };
+  try { await go(normalise(String(url))); return { ok: true }; } catch (err) { return { ok: false, error: err.message }; }
+});
+
+ipcMain.handle('gl:servers', () => ({ ...readPrefs(), found: (discovery?.list() ?? []).map((f) => ({ ...f, friends: lanFriends.find((s) => s.url === f.url)?.friends ?? [] })), lan: lanAllowed(), lanLocked: lanForced() !== null, lanUrls: lanUrls(), current: current === localUrl ? LOCAL : current }));
 ipcMain.handle('gl:lan', (_e, on) => setLan(!!on));
 ipcMain.handle('gl:open-connect', () => openConnect());
 // home's PLAY LOCALLY: the server on this computer, its page opening straight on the match list (#play)
@@ -349,6 +381,8 @@ function buildMenu() {
 
 app.whenReady().then(async () => {
   codeLib = await import(require('node:url').pathToFileURL(path.join(ROOT, 'shared', 'profile-code.js')).href);   // (the profile code: one format everywhere)
+  protoLib = await import(require('node:url').pathToFileURL(path.join(ROOT, 'shared', 'protocol.js')).href);   // (proofMessage: presence on the network)
+  lanTimer = setInterval(pollLanFriends, LAN_EVERY); setTimeout(pollLanFriends, 3000);
   // our own local server answers too: leave it out (it's "Play on This Computer")
   const own = (addr) => addr === '127.0.0.1' || Object.values(os.networkInterfaces()).flat().some((a) => a && a.address === addr);
   discovery = startDiscovery({

@@ -142,3 +142,95 @@ test('joining a friend: a new player and one back within the grace period both l
   for (let i = 0; i < SQUAD_SIZE; i++) { const k = newKey(), q = game.attach(sock(), '', `F${i}`, 'x', '', k.pid, ka.pid); if (i === SQUAD_SIZE - 1) { assert.equal(q.team, a.team); assert.notEqual(q.squad, a.squad); } }
   game.close?.();
 });
+
+test('a party: invited and accepted on the title; its leader goes into a match and the member is sent after them, into their squad', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gl-party-')), env = { PROFILES_DIR: join(dir, 'profiles'), HISTORY_DIR: join(dir, 'history') };
+  const srv = await startServer(env);
+  const all = [];
+  const open = (...a) => { const c = client(srv.port, ...a); all.push(c); return c; };
+  try {
+    const ka = newKey(), kb = newKey();
+    // friends first (an invite link), both on the title
+    const a = open(ka, { name: 'Ada', viewer: true }), b = open(kb, { name: 'Bo', viewer: true });
+    await a.until((c) => c.friends); await b.until((c) => c.friends);
+    a.act({ op: 'invite' });
+    const token = (await a.until((c) => c.friends.invite && c.friends)).invite;
+    b.act({ op: 'redeem', token });
+    await a.until((c) => c.friends.friends.find((f) => f.pid === kb.pid));
+    // the party
+    a.act({ op: 'party-invite', pid: kb.pid });
+    const inv = await b.until((c) => c.friends.partyInvites?.find((i) => i.from === 'Ada'));
+    assert.ok((await a.until((c) => c.friends.party?.pending.length && c.friends)).party.lead, 'Ada leads, Bo invited');
+    b.act({ op: 'party-accept', id: inv.id });
+    const party = (await a.until((c) => c.friends.party?.members.length === 2 && c.friends)).party;
+    assert.deepEqual(party.members.map((m) => [m.name, m.leader]), [['Ada', true], ['Bo', false]]);
+    // Ada goes into a match: Bo, on the title, is told to follow her
+    const ap = open(ka, { name: 'Ada' });
+    await ap.until((c) => c.welcome);
+    const follow = (await b.until((c) => c.friends.follow && c.friends)).follow;
+    assert.equal(follow.leader, ka.pid);
+    // as the page does: join that match with Ada as the friend to join - her side and squad
+    const bp = open(kb, { name: 'Bo', withPid: ka.pid });
+    const adaSeen = await bp.until((c) => c.friends?.party?.members.find((m) => m.pid === ka.pid && m.here));
+    const boSeen = await ap.until((c) => c.friends?.party?.members.find((m) => m.pid === kb.pid && m.here));
+    assert.deepEqual([boSeen.team, boSeen.squad], [adaSeen.team, adaSeen.squad]);
+    // Bo leaves the party: it ends (Ada alone, no one invited)
+    bp.act({ op: 'party-leave' });
+    await ap.until((c) => c.friends && !c.friends.party);
+  } finally {
+    for (const c of all) try { c.ws.close(); } catch { /* gone */ }
+    await stop(srv.proc); rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('joining a friend whose squad is full of bots: a bot moves to another squad to make room', async () => {
+  const { Game } = await import('../server/game.js');
+  const { SQUAD_SIZE } = await import('../shared/constants.js');
+  const game = new Game({ seed: 7, bots: 12, log: () => {} });
+  const sock = () => ({ open: true, send() {}, close() {}, on() {}, off() {} });
+  const ka = newKey(), a = game.attach(sock(), '', 'Ada', 'x', '', ka.pid);
+  // fill Ada's squad with bots
+  for (const q of game.players.values()) if (q.bot && q.team === a.team) { const n = [...game.players.values()].filter((x) => x.team === a.team && x.squad === a.squad).length; if (n < SQUAD_SIZE) game.assignSquad(q, a.team, a.squad); }
+  assert.equal([...game.players.values()].filter((x) => x.team === a.team && x.squad === a.squad).length, SQUAD_SIZE, 'full');
+  const b = game.attach(sock(), '', 'Bo', 'x', '', newKey().pid, ka.pid);
+  assert.deepEqual([b.team, b.squad], [a.team, a.squad], 'Bo in Ada’s squad');
+  assert.equal([...game.players.values()].filter((x) => x.team === a.team && x.squad === a.squad).length, SQUAD_SIZE, 'a bot made room');
+});
+
+test('presence for the desktop app: a signed request sees its friends on this server; a wrong one is refused; hidden ones stay hidden', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gl-presence-')), env = { PROFILES_DIR: join(dir, 'profiles'), HISTORY_DIR: join(dir, 'history') };
+  const srv = await startServer(env);
+  const all = [];
+  try {
+    const ka = newKey(), kb = newKey(), base = `http://127.0.0.1:${srv.port}`;
+    const a = client(srv.port, ka, { name: 'Ada' }), b = client(srv.port, kb, { name: 'Bo', viewer: true }); all.push(a, b);
+    await a.until((c) => c.welcome && c.friends); await b.until((c) => c.friends);
+    a.act({ op: 'invite' });
+    const token = (await a.until((c) => c.friends.invite && c.friends)).invite;
+    b.act({ op: 'redeem', token });
+    await a.until((c) => c.friends.friends.find((f) => f.pid === kb.pid));
+    b.ws.close();
+    // Bo's app asks this server, signing as he would at a join
+    const ask = async (key, signer = key) => {
+      const ch = await (await fetch(`${base}/api/presence/challenge`)).json();
+      const sig = Buffer.from(sign(signer.seed, proofMessage(ch.server, ch.nonce))).toString('base64url');
+      const r = await fetch(`${base}/api/presence`, { method: 'POST', body: JSON.stringify({ pid: key.pid, nonce: ch.nonce, sig }) });
+      return { status: r.status, body: await r.json() };
+    };
+    const ok = await ask(kb);
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.body.friends.map((f) => [f.name, f.on]), [['Ada', 'play']]);
+    assert.equal((await ask(kb, newKey())).status, 403, 'someone else’s signature');
+    // a nonce is good once
+    const ch = await (await fetch(`${base}/api/presence/challenge`)).json(), sig = Buffer.from(sign(kb.seed, proofMessage(ch.server, ch.nonce))).toString('base64url');
+    const once = () => fetch(`${base}/api/presence`, { method: 'POST', body: JSON.stringify({ pid: kb.pid, nonce: ch.nonce, sig }) }).then((r) => r.status);
+    assert.deepEqual([await once(), await once()], [200, 403]);
+    // Ada appears offline: Bo's app doesn't see her
+    a.act({ op: 'hidden', on: true });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual((await ask(kb)).body.friends, []);
+  } finally {
+    for (const c of all) try { c.ws.close(); } catch { /* gone */ }
+    await stop(srv.proc); rmSync(dir, { recursive: true, force: true });
+  }
+});

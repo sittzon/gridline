@@ -33,6 +33,7 @@
   .srv b { font-weight: 600; }
   .srv small { color: var(--dim); font-size: 12px; }
   .now { color: var(--yellow); font-size: 11px; margin-left: 6px; letter-spacing: .1em; }
+  small.friends { display: block; color: #f2c14e; margin-top: 2px; }
 </style>
 </head>
 <body>
@@ -83,6 +84,11 @@
       const d = document.createElement('small');
       d.textContent = `${f.map || 'Gridline'} · ${f.humans} ${f.humans === 1 ? 'player' : 'players'}${f.max ? ` of ${f.max}` : ''} · ${f.url.replace('http://', '')}`;
       b.append(t, d);
+      if (f.friends?.length) {   // (friends on it: main.cjs lanFriends)
+        const fr = document.createElement('small'); fr.className = 'friends';
+        fr.textContent = 'Friends here: ' + f.friends.map((x) => x.name + (x.on === 'play' && x.matchName ? ` (${x.matchName})` : '')).join(', ');
+        b.append(fr);
+      }
       b.onclick = () => connect(f.url, f.name);
       li.append(b); return li;
     }));

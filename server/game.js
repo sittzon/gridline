@@ -522,7 +522,12 @@ export class Game {
     const friend = withPid && [...this.players.values()].find((q) => q !== p && !q.bot && q.pid === withPid);
     if (!friend || (friend.team === p.team && friend.squad === p.squad)) return;
     if (friend.team !== p.team) this.movePlayer(p, friend.team);
-    if (!this.assignSquad(p, friend.team, friend.squad)) this.evTo(p).u8(E.CHAT).u8(255).str(`${friend.name}’s squad is full: you’re on their side`);
+    if (!this.assignSquad(p, friend.team, friend.squad)) {
+      // their squad full: a bot in it makes room (to another squad of its side), else they're on the friend's side
+      const bot = [...this.players.values()].find((q) => q.bot && q.team === friend.team && q.squad === friend.squad);
+      const moved = bot && SQUAD_NAMES.some((_, i) => i !== friend.squad && this.assignSquad(bot, bot.team, i));
+      if (!(moved && this.assignSquad(p, friend.team, friend.squad))) this.say(p, `${friend.name}’s squad is full: you’re on their side`);
+    }
     this.balanceBots();
     this.rosterDirty = true;
   }

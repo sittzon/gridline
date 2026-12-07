@@ -347,7 +347,10 @@ export class Lobby {
       // its earlier keys' records handed on to it (a New code, or a profile made before codes), then: a key that was
       // replaced is refused, and the player gets their profile document as this server has it
       for (const m of h.moves || []) if (checkMove(m.from, h.pid, m.sig)) this.profiles?.move(m.from, h.pid);
-      if (this.profiles?.movedTo(h.pid)) { if (!viewer) return this.kick(ws, 'This profile code was replaced by a newer one — use your new code'); h.pid = ''; }   // (a title screen just watches without it)
+      if (this.profiles?.movedTo(h.pid)) {   // (a title screen just watches without it, and its Friends box says why)
+        if (!viewer) return this.kick(ws, 'This profile code was replaced by a newer one — use your new code');
+        h.pid = ''; ws.send(writeLongStr(new Writer(64).u8(S.FRIENDS), JSON.stringify({ replaced: true })).bytes());
+      }
       const doc = h.pid && this.profiles?.doc(h.pid);
       if (doc && Object.keys(doc).length) ws.send(writeLongStr(new Writer(256).u8(S.PROFILE), JSON.stringify(doc)).bytes());
     }
@@ -434,6 +437,7 @@ export class Lobby {
     ws.send(this.matchMessage(match, creator));
     const p = match.game.handleConnection(ws, ip, hello);
     if (creator && p && match.game.canCommand(p)) match.game.setCommander(p);   // whoever made the match commands it
+    if (p && hello.pid && !(hello.flags & 1)) this.friends?.joined(hello.pid, match);   // (a party's leader takes the party along: server/friends.js)
   }
   matchMessage(match, creator = false) {
     const flags = (match.public ? MATCH_FLAG.PUBLIC : 0) | (match.house ? MATCH_FLAG.HOUSE : 0) | (creator ? MATCH_FLAG.CREATOR : 0) | (match.rules ? MATCH_FLAG.RULES : 0);

@@ -8981,6 +8981,8 @@ for (const b of document.querySelectorAll('#pause .tabs button')) b.addEventList
   if (b.dataset.tab === 'ranks') leadersUI.load();
   putScroll();
 });
+// the callsign a title screen's connection carries (friends see who's on the title: server/friends.js)
+function titleName() { try { return ($('#name').value.trim() || settings.name || '').slice(0, 16); } catch { return ''; } }
 // Friends (public/js/friends.js, server/friends.js): the title's Friends box and the pause menu's Friends tab; Join goes
 // into a friend's match, on their side and in their squad (C.HELLO's friend)
 const friendsUI = new FriendsUI({
@@ -8988,7 +8990,10 @@ const friendsUI = new FriendsUI({
   join: (f) => { net.withPid = f.pid; lobby.h.deploy(f.code ? { kind: JOIN.CODE, code: f.code } : { kind: JOIN.ID, id: f.match }); },
   inGame: () => G.inGame,
   notify: (text) => hud.notice(text.toUpperCase(), '#f2c14e', 3.5, 2),
+  home: !!self.gridlineApp?.home, goTo: self.gridlineApp?.goTo ? (url) => self.gridlineApp.goTo(url) : null,   // (APP is declared further down)
 });
+// the desktop app: friends on other servers on the network (main.cjs lanFriends; its own pages only)
+if (self.gridlineApp?.lanFriends) { const ask = () => self.gridlineApp.lanFriends().then((l) => friendsUI.setLan(l)).catch(() => {}); ask(); setInterval(ask, 15000); }
 $('#friendsBox').addEventListener('toggle', () => { if ($('#friendsBox').open) friendsUI.render(); });
 // the leaderboards (public/js/leaders.js, server/leaders.js): the title's Leaderboards box and the pause menu's Ranks tab
 const leadersUI = new LeadersUI({ pid: () => playerProfile.ensure(), friends: () => (friendsUI.data?.friends || []).map((f) => f.pid) });
@@ -9050,7 +9055,7 @@ function finishLeave() {
   G.toTitle = null;
   $('#menu').hidden = false; $('#menuMsg').textContent = '';
   G.holdView = performance.now();
-  net.connect('', true);
+  net.connect(titleName(), true);
 }
 // the flight: a high view (the deploy overview) comes down on the deploy dive's log curve, a low one (the soldier's
 // eyes) rises in an arc; eased in and out either way
@@ -9144,7 +9149,7 @@ async function switchWatch(id, dir = 1) {
     net.join = { kind: JOIN.ID, id };
     if (G.spectating && G.snapA) G.holdView = performance.now();   // the last frame stays up under the capture while the new match comes in
     G.spectating = true;
-    net.connect('', true);
+    net.connect(titleName(), true);
     if (!captured) lobby.setLoading(null);
   };
   if (G.spectating && G.snapA) G.captureNext = () => go(captureLobbyView());   // (on the next frame drawn)
@@ -9381,7 +9386,7 @@ if (PLAY_ON_LOAD) {
 function startSpectating() {
   if (APP_HOME || G.inGame || G.spectating || net.state !== 'idle' || document.hidden) return;
   G.spectating = true;
-  net.connect('', true);
+  net.connect(titleName(), true);
 }
 document.addEventListener('visibilitychange', () => {   // a background tab doesn't keep a viewer socket open
   if (G.inGame) return;
