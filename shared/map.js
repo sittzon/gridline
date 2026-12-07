@@ -154,8 +154,9 @@ export const turnXZ = (a, b, yaw) => { const c = Math.cos(yaw), s = Math.sin(yaw
 // off the HQs' middle x; hq: how near an HQ it may pass; tries: lines tried; clear: m it keeps off flag squares;
 // bridge: m the ground may fall under it before it's carried on a deck; span / cut: the most of it that may be on a
 // deck, the deepest cutting (else no line on that map); end: m inside the combat line its buffers stand; swing: the
-// least it swings sideways across the combat area (a gentle curve, never dead straight)
-export const RAIL = { swing: 25, step: 2, piece: 6, half: 1.6, hp: 150, grade: 0.045, radius: 230, wander: 45, off: 80, hq: 55, tries: 160, clear: 6, bridge: 5, span: 0.3, cut: 9, end: 14 };
+// least it swings sideways across the combat area (a gentle curve, never dead straight); under: m the rails may stand
+// over the ground as graded under the bed (1.6x that under its middle) before that stretch is put on the deck too
+export const RAIL = { swing: 25, step: 2, piece: 6, half: 1.6, hp: 150, grade: 0.045, radius: 230, wander: 45, off: 80, hq: 55, tries: 160, clear: 6, bridge: 5, span: 0.3, cut: 9, end: 14, under: 1 };
 export const PIPE = { r: 0.17, bend: 0.4, lift: 0.55, riser: 0.9, piece: 3, hp: 150 };
 // A pipe's heights along its line, smoothed in place: ys[i] starts at what point i needs (PIPE.lift over the highest
 // ground near it), fixed[i] holds a point where it is (a dive under a road, a branch's end on the header). Smoothed
@@ -3008,7 +3009,10 @@ export function generateMap(source = 1337) {
       // one - which had left the bed uncut wherever the line ran near water, the track sunk up to 6 m in the land: a
       // cutting can't dam anything, so the bed is cut anywhere, never below the waterline, and filled by the roads' rule)
       const roads = gradeFree(0, bridges.length, guard), siteW = (x, z) => sites.reduce((w, st) => Math.min(w, smoothstep(st.inner - 4, st.inner, Math.hypot(x - st.x, z - st.z))), 1);
-      const free = (x, z, h, to) => (to < h ? siteW(x, z) * guard(x, z) * smoothstep(0.85, 1.1, to) : roads(x, z, h));   // (a cut kept over the waterline, wet(): 0.8)
+      // (and filled the same way: the roads' rule refused any fill within 22-32 m of water or on ground under 2 m, and had
+      // left the track up to 4 m in the air beside an oasis or a river with nothing under it - an embankment along a
+      // shore dams nothing: only ground in the water, wet(), is never raised; the crossing itself is on the deck)
+      const free = (x, z, h, to) => siteW(x, z) * guard(x, z) * (to < h ? smoothstep(0.85, 1.1, to) : smoothstep(0.8, 0.95, h));   // (a cut kept over the waterline, wet(): 0.8)
       const weight = new Float32Array(N * N), target = new Float32Array(N * N), near = new Float32Array(N * N).fill(1e9);
       for (let i = 0; i < n; i++) {
         if (deck[i] === true) continue;   // (where the deck reaches onto a bank, the bank is cut to it too)
@@ -3026,7 +3030,22 @@ export function generateMap(source = 1337) {
           if (wv > 0 && d < near[o]) { near[o] = d; target[o] = prof[i] + edgeHill(cx, cz); }
         }
       }
-      for (let j = 0; j < N; j++) for (let q = 0; q < N; q++) { const o = j * N + q; if (weight[o] > 0) heights[o] = lerp(heights[o], target[o], weight[o] * free(-HALF + q * CELL, -HALF + j * CELL, heights[o], target[o])); }
+      // (never filled up past the deck's underside beside a crossing: a bank point's fill reaches a few cells out, and
+      // had raised the ground by a river's bank over the rails on the deck next to it)
+      const cap = new Float32Array(N * N).fill(1e9);
+      for (let i = 0; i < n; i++) {
+        if (deck[i] !== true) continue;
+        const [px, pz] = pts[i], r = RL.half + 1.2;
+        for (let j = Math.max(0, Math.floor((pz - r + HALF) / CELL)); j <= Math.min(MAP_RES, Math.ceil((pz + r + HALF) / CELL)); j++)
+          for (let q = Math.max(0, Math.floor((px - r + HALF) / CELL)); q <= Math.min(MAP_RES, Math.ceil((px + r + HALF) / CELL)); q++) {
+            const cx = -HALF + q * CELL, cz = -HALF + j * CELL, o = j * N + q;
+            if (Math.hypot(cx - px, cz - pz) < r) cap[o] = Math.min(cap[o], prof[i] + edgeHill(cx, cz) - 0.9);
+          }
+      }
+      for (let j = 0; j < N; j++) for (let q = 0; q < N; q++) {
+        const o = j * N + q;
+        if (weight[o] > 0) { const was = heights[o]; heights[o] = lerp(was, target[o], weight[o] * free(-HALF + q * CELL, -HALF + j * CELL, was, target[o])); if (heights[o] > was) heights[o] = Math.min(heights[o], Math.max(was, cap[o])); }
+      }
       // the track's height: its bed as graded, or its deck; then the deck and its piers, and the breakable pieces
       const ys = prof.slice();   // (on its profile: where the bed couldn't be graded right up to it - by a flag square, a road, a bank - the ballast takes up the difference)
       // and where the ground was kept over it (beside a road, a prop, the waterline), the track lifted clear of it, eased
@@ -3043,16 +3062,27 @@ export function generateMap(source = 1337) {
         for (let i = 1; i < n; i++) lift[i] = Math.max(lift[i], lift[i - 1] - st);
         for (let i = n - 2; i >= 0; i--) lift[i] = Math.max(lift[i], lift[i + 1] - st);
         for (let i = 0; i < n; i++) ys[i] += lift[i]; }
+      // and where the ground as graded still falls away under it (kept by a flag square or what's built, or the shore's
+      // ground under the waterline), carried on the deck too: never rails in the air with nothing under them
+      { const low = pts.map(([x, z], i) => {
+          if (deck[i] === true || Math.abs(z) > HALF - RL.half) return false;
+          const gs = [-RL.half, 0, RL.half].map((k) => heightAt(x + k, z) - edgeHill(x + k, z));
+          return ys[i] - Math.max(...gs) > RAIL.under || ys[i] - gs[1] > RAIL.under * 1.6;
+        });
+        for (let i = 0; i < n; i++) if (low[i]) deck[i] = true;
+        for (let i = 0; i < n; i++) if (deck[i] !== true && (deck[i - 1] === true || deck[i + 1] === true)) deck[i] = 2; }
       const pieces = [], P = Math.round(RL.piece / RL.step);
       for (let i = 0; i < n - 1; i++) if (deck[i] === true && deck[i + 1]) {   // the deck: a slab a step long, piers every 6 steps
-        const [ax, az] = pts[i], [bx, bz] = pts[i + 1], y = Math.min(ys[i], ys[i + 1]) + edgeHill(ax, az);   // (built where the edge hills still stand: easeEdge brings it down with them)
-        boxes[addBox(Math.min(ax, bx) - RL.half - 0.6, y - 0.9, Math.min(az, bz) - 0.05, Math.max(ax, bx) + RL.half + 0.6, y - 0.12, Math.max(az, bz) + 0.05, KIND.LANDMARK, 0)].surface = 'concrete';
-        if (i % 6 === 0) { const gy = heightAt(ax, az) - 0.6; if (gy < y - 1.4) boxes[addBox(ax - 0.8, gy, az - 0.8, ax + 0.8, y - 0.9, az + 0.8, KIND.LANDMARK, 0)].surface = 'concrete'; }
+        const [ax, az] = pts[i], [bx, bz] = pts[i + 1], yf = Math.min(ys[i], ys[i + 1]), y = yf + edgeHill(ax, az);   // (built where the edge hills still stand; set to the rails once they're off, railSeat)
+        const slab = boxes[addBox(Math.min(ax, bx) - RL.half - 0.6, y - 0.9, Math.min(az, bz) - 0.05, Math.max(ax, bx) + RL.half + 0.6, y - 0.12, Math.max(az, bz) + 0.05, KIND.LANDMARK, 0)];
+        slab.surface = 'concrete'; railSeat.set(slab, { y0: yf - 0.9, y1: yf - 0.12 });
+        if (i % 6 === 0) { const gy = heightAt(ax, az) - 0.6; if (gy < y - 1.4) { const pier = boxes[addBox(ax - 0.8, gy, az - 0.8, ax + 0.8, y - 0.9, az + 0.8, KIND.LANDMARK, 0)]; pier.surface = 'concrete'; railSeat.set(pier, { at: [ax, az], y1: yf - 0.9 }); } }
       }
       for (let i = 0; i + 1 < n; i += P) {   // (its track in pieces: explosives cut it, an engineer mends it)
         const j = Math.min(n - 1, i + P), xs = pts.slice(i, j + 1).map((q) => q[0]), zs = pts.slice(i, j + 1).map((q) => q[1]), yy = ys.slice(i, j + 1).map((y, k) => y + edgeHill(xs[k], zs[k]));
         const id = addBox(Math.min(...xs) - RL.half, Math.min(...yy) - 0.6, Math.min(...zs), Math.max(...xs) + RL.half, Math.max(...yy) + 0.02, Math.max(...zs), KIND.LANDMARK, RL.hp);
         Object.assign(boxes[id], { ghost: true, rocketOnly: true, surface: 'stone' });
+        railSeat.set(boxes[id], { y0: Math.min(...ys.slice(i, j + 1)) - 0.6, y1: Math.max(...ys.slice(i, j + 1)) + 0.02 });
         pieces.push(id);
       }
       railways.push({ pts: pts.map(([x, z], i) => [x, ys[i], z]), deck: deck.map((d) => (d ? 1 : 0)), pieces });
@@ -4307,9 +4337,20 @@ export function generateMap(source = 1337) {
     boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, jetties, viaducts, roads, props, powerSpans, bridges, vehOnly,
   }, rawHeight, edgeHill);
 }
+// the railway's boxes and the heights they're set to once the edge hills are off ({ y0, y1 }, or a pier's { at, y1 }:
+// down to the ground there): kept beside the boxes, not on them, so the map's data keeps its shape
+const railSeat = new WeakMap();
 // the edge hills off, and the land beyond the square (shared/skirt.js): the generator's own terrain carried on out
 function withSkirt(data, raw, hill) {
   easeEdge(data, hill);
+  // the railway's deck, piers and pieces set to its rails and the ground as they end up: easeEdge lowers a box by how
+  // far the ground under it came down, which over water (held at its floor) is less than the hill - a deck by the
+  // combat line had been left up to 1.5 m over the rails, its pieces with it, and no engineer could reach a cut there
+  for (const b of data.boxes) {
+    const s = railSeat.get(b);
+    if (!s) continue;
+    b.max[1] = s.y1; b.min[1] = s.at ? Math.min(s.y1 - 0.5, raw(s.at[0], s.at[1]) - hill(s.at[0], s.at[1]) - 0.6) : s.y0;
+  }
   data.skirt = buildSkirt(data, (x, z) => raw(x, z) - hill(x, z));
   seatOutside(data);
   return data;

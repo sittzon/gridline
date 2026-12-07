@@ -90,6 +90,30 @@ export function railPieceAt(map, id) {
   }
   return null;
 }
+// where to walk to mend piece id from (x, y, z): the piece itself on the ground; on the deck, up onto it first - from
+// below, the nearer end of the deck inside the combat area (where the line comes down onto the ground), then along the
+// line a few steps at a time (the bots, server/bots.js: they had stood on the ground under a cut in the deck for good);
+// cars: the train's [x, z]s - an end with the train standing on the deck between it and the cut is taken only if both are
+export function railMendGoal(map, id, x, y, z, cars = []) {
+  const P = Math.round(RAIL.piece / RAIL.step);
+  for (const rw of map.railways || []) {
+    const k = rw.pieces.indexOf(id);
+    if (k < 0) continue;
+    const pts = rw.pts, n = pts.length, m = Math.min(n - 1, k * P + (P >> 1)), at = pts[m];
+    if (!rw.deck?.[m]) return at;
+    let i0 = 0, bd = Infinity;
+    for (let i = 0; i < n; i++) { const d = Math.hypot(pts[i][0] - x, pts[i][2] - z); if (d < bd) { bd = d; i0 = i; } }
+    if (bd < RAIL.half + 1.5 && Math.abs(y - pts[i0][1]) < 1.6) return Math.abs(m - i0) <= 3 ? at : pts[i0 + Math.sign(m - i0) * 3];   // (up on it: along the line)
+    const end = (dir) => { let i = m; while (i + dir >= 0 && i + dir < n && rw.deck[i]) i += dir; return Math.abs(pts[i][2]) < map.playBound && !rw.deck[i] ? i : -1; };
+    const ends = [end(-1), end(1)].filter((i) => i >= 0);
+    if (!ends.length) return at;
+    const near = (q) => { let b = 0, e = Infinity; for (let i = 0; i < n; i++) { const d = Math.hypot(pts[i][0] - q[0], pts[i][2] - q[1]); if (d < e) { e = d; b = i; } } return e < 4 ? b : -1; };
+    const on = cars.map(near).filter((i) => i >= 0), L = TRAIN.car[11].l / 2 / RAIL.step + 1;   // (a car's line index, and half a car in steps)
+    const cost = (i) => Math.hypot(pts[i][0] - x, pts[i][2] - z) + Math.abs(i - m) * RAIL.step + (on.some((c) => c >= Math.min(i, m) - L && c <= Math.max(i, m) + L) ? 1000 : 0);
+    return pts[ends.reduce((a, b) => (cost(b) < cost(a) ? b : a))];
+  }
+  return null;
+}
 // one step of the train's state T ({ rs, rv, rd, rw }: a car vehicle carries it) on line rw
 export function trainStep(T, map, rw, dt) {
   if (T.rw > 0) { T.rv = 0; T.rw -= dt; if (T.rw <= 0) { T.rw = 0; T.rd = -T.rd; } return; }

@@ -32,16 +32,20 @@ function cableLine(ctx, a, b, col, w, cabins = []) {
 }
 // the railway along the front and the armoured train on it (shared/map.js RAIL, shared/train.js) on a map: the line
 // dark with ties, the train's cars in the colour of whoever holds it, seen by everyone. P: world (x, z) -> canvas [x, y];
-// lw: the line's width in canvas units
+// lw: the line's width in canvas units. P is also given the height (the deploy sheet projects the live view) and may
+// return null for a point off it
 function trainOnMap(ctx, g, P, lw) {
   (g.map.railways || []).forEach((rw, li) => {
     ctx.strokeStyle = 'rgba(30,28,26,.85)'; ctx.lineWidth = lw; ctx.beginPath();
-    rw.pts.forEach((q, i) => { const [x, y] = P(q[0], q[2]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    let on = false;
+    for (const q of rw.pts) { const c = P(q[0], q[2], q[1]); if (!c) { on = false; continue; } if (on) ctx.lineTo(c[0], c[1]); else ctx.moveTo(c[0], c[1]); on = true; }
     ctx.stroke();
     const col = ownerCss(g.holds?.[li]?.owner ?? -1);
-    for (const v of g.vehiclesList || []) {
+    for (const v of vehiclesOf(g)) {
       if (!v.alive || v.type < 10 || (v.line ?? 0) !== li) continue;
-      const [x, y] = P(v.x, v.z), [x2, y2] = P(v.x - Math.sin(v.yaw) * 5.5, v.z - Math.cos(v.yaw) * 5.5);
+      const a = P(v.x, v.z, v.y + 2), b = P(v.x - Math.sin(v.yaw) * 5.5, v.z - Math.cos(v.yaw) * 5.5, v.y + 2);
+      if (!a || !b) continue;
+      const [x, y] = a, [x2, y2] = b;
       ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.lineWidth = lw * 3.2; ctx.beginPath(); ctx.moveTo(2 * x - x2, 2 * y - y2); ctx.lineTo(x2, y2); ctx.stroke();
       ctx.strokeStyle = col; ctx.lineWidth = lw * 2.2; ctx.beginPath(); ctx.moveTo(2 * x - x2, 2 * y - y2); ctx.lineTo(x2, y2); ctx.stroke();
     }
@@ -844,6 +848,8 @@ export class Hud {
       const a = P(L.lo.x, L.pts[0][1] - 5, L.lo.z), b = P(L.hi.x, L.hi.y, L.hi.z);
       if (a && b) cableLine(ctx, [a.x, a.y], [b.x, b.y], TEAM_CSS[L.team], 2.4);
     }
+    // the railway and the armoured train, in the colour of whoever holds it (its deploy point is marked with the flags')
+    trainOnMap(ctx, g, (x, z, y) => { const r = P(x, y ?? g.map.heightAt(x, z), z); return r ? [r.x, r.y] : null; }, Math.max(1.5, 1.6 * pxPerM));
     // capture zones
     g.map.flags.forEach((f, i) => {
       const c = P(f.x, f.y, f.z); if (!c) return;

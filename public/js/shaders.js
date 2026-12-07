@@ -1412,9 +1412,9 @@ void main(){
     alb *= 0.72 + 0.4 * n1 + 0.15 * n2;
     alb *= 1.0 - 0.18 * smoothstep(0.45, 0.55, fract(wp.y * 1.7 + n1 * 0.8));                      // strata bands
     alb = mix(alb, alb * 0.45, (1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.3 + wp.y) - 0.5))) * 0.7);   // cracks
-    float up = smoothstep(0.35, 0.85, n.y);
+    float up = smoothstep(0.35, 0.85, n.y) * (abs(vInfo - 7.5) < 0.25 ? 0.0 : 1.0);   // (info 7.5: a railway's ballast - loose stone, nothing grows on it)
     alb = mix(alb, vec3(0.2, 0.24, 0.1) * (0.8 + 0.4 * n2), up * smoothstep(0.45, 0.7, vnoise(wp.xz * 1.9 + 3.0)) * 0.75);   // moss
-    alb = mix(alb, vec3(0.55, 0.55, 0.42), smoothstep(0.72, 0.8, vnoise(wp.xz * 4.0 + wp.y * 3.0)) * 0.35);              // pale lichen
+    alb = mix(alb, vec3(0.55, 0.55, 0.42), smoothstep(0.72, 0.8, vnoise(wp.xz * 4.0 + wp.y * 3.0)) * 0.35 * (abs(vInfo - 7.5) < 0.25 ? 0.0 : 1.0));   // pale lichen
     spec = 0.04; gloss = 10.0;
   } else if (mat == 18) { // timber: grain along the piece's longest local axis, knots, scuffed edges, grime
     vec3 q = vLocal * vScale;

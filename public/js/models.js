@@ -1526,7 +1526,7 @@ function tankChassis(w, v, K, paint, A, dead) {
     for (let k = 0; k < K.wheels; k++) tankWheel(w, R, sx * 1.45, K.wy, K.w0 + k * K.dw, sx, v.wheel * 0.66 / K.wd, K.wd, 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, K.p + '_wheel');
     tankWheel(w, R, sx * 1.45, K.idler[1], K.idler[0], sx, v.wheel, K.idler[2], 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, 'tank_wheel');        // idler
     tankWheel(w, R, sx * 1.45, K.sprocket[1], K.sprocket[0], sx, v.wheel, K.sprocket[2], 0.52, dead ? DARK : STEEL, steelM, DARK, steelM, 'tank_sprocket');   // drive sprocket
-    if (LODK > 1) {    // the far band: plain runs
+    if (LODK > 1 || MESH.tank_link === undefined) {    // the far band, or before the link's mesh has loaded: plain runs
       w.box(R, sx * 1.45, 1.04, 0, 0.6, 0.06, 6.0, trk, trkM);
       w.box(R, sx * 1.45, 0.03, 0, 0.6, 0.06, 5.0, trk, trkM);
     } else trackLinks(w, R, K.path, sx * 1.45, s, trk, trkM);

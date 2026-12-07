@@ -193,3 +193,100 @@ test('the wagons face out, their guns at the train\'s ends; its holders fire the
   assert.ok(Math.abs(back) >= WAGON_MG.clear - 1e-6, 'not back over the locomotive');
   assert.ok(fire(W2.yaw + Math.PI / 2, 0) > 0, 'the machine gun fires');
 });
+
+// Never rails in the air: under every point of the line in the combat area, the ground as graded or its deck (the
+// roads' rule had refused fill near water and on low ground, and left 140 m of seed 19's and 85's track up to 4 m
+// over the ground with nothing under it); and every piece can be mended from where a soldier stands (on the ground
+// or the deck - set to the rails once the edge hills are off: by the combat line it had stood 1.5 m over them)
+import { railMendGoal } from '../shared/train.js';
+const standY = (map, x, y, z) => {   // the ground, or the top of a solid box under y + 1.5 (a deck)
+  let g = map.heightAt(x, z);
+  for (const b of map.queryBoxes(x - 0.05, y - 6, z - 0.05, x + 0.05, y + 1.5, z + 0.05, [])) if (!b.ghost && map.alive[b.id] && b.max[1] > g && b.max[1] <= y + 1.5) g = b.max[1];
+  return g;
+};
+test('the track never stands in the air, and every piece of it can be mended from where a soldier stands', () => {
+  for (const seed of [19, 85, 79, 60]) {
+    const map = createMap(seed), rw = map.railways[0];
+    rw.pts.forEach(([x, y, z], i) => {
+      if (Math.abs(z) > map.playBound) return;
+      // (deck 1 is the deck or the bank it reaches onto: on the bank the ground, on the deck its slab)
+      const g = Math.max(...[-RAIL.half, 0, RAIL.half].map((o) => map.heightAt(x + o, z))), under = rw.deck[i] ? standY(map, x, y, z) : g;
+      assert.ok(y - under <= RAIL.under * 1.6 + 0.05, `${seed}: something under the rails at z ${z} (${(y - under).toFixed(1)} m)`);
+      if (rw.deck[i] && under > map.heightAt(x, z) + 0.3) assert.ok(y - under >= 0 && y - under < 0.5, `${seed}: the deck just under the rails at z ${z} (${(y - under).toFixed(2)} m)`);
+    });
+    for (const id of rw.pieces) {
+      const at = railPieceAt(map, id);
+      if (Math.abs(at[2]) > map.playBound) continue;
+      map.alive[id] = 0;
+      let ok = false;
+      for (let a = 0; a < 16 && !ok; a++) { const x = at[0] + Math.cos(a * Math.PI / 8) * 1.5, z = at[2] + Math.sin(a * Math.PI / 8) * 1.5; ok = railCut(map, x, standY(map, x, at[1], z), z) === id; }
+      map.alive[id] = 1;
+      assert.ok(ok, `${seed}: piece ${rw.pieces.indexOf(id)} can be mended`);
+    }
+  }
+});
+
+// A bot engineer at a cut in the deck climbs onto it from its end and mends it (they had stood on the ground under
+// the cut for good)
+test('a bot engineer goes up onto the deck to mend a cut in it', () => {
+  const game = new Game({ seed: 55, bots: 1, log: () => {}, weather: 'clear' });
+  seconds(game, 1);
+  const [p] = [...game.players.values()], rw = game.map.railways[0], P = RAIL.piece / RAIL.step;
+  p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255);
+  // a piece of the deck over dry ground, the train away from it
+  const C = cars(game);
+  const k = rw.pieces.findIndex((id, k) => { const m = k * P + (P >> 1), [x, y, z] = rw.pts[m]; return rw.deck[m] && rw.deck[m - 1] && rw.deck[m + 1] && Math.abs(z) < game.map.playBound - 20 && game.map.heightAt(x, z) > 0.6 && y - game.map.heightAt(x, z) > 3 && C.every((v) => Math.hypot(v.x - x, v.z - z) > 40); });
+  assert.ok(k >= 0, 'a deck piece over dry ground');
+  const id = rw.pieces[k], at = railPieceAt(game.map, id), W = WEAPONS[1];
+  game.explode(at[0], at[1] + 0.2, at[2], BOOM.ROCKET, W.radius, W.dmg, W.blockDmg, W.blockRadius, -1, KW.LAUNCHER, null, W.vehDmg, -1);
+  assert.equal(game.map.alive[id], 0, 'cut');
+  // stood on the ground under it
+  const q = p.s, side = [3, -3, 2, -2, 4, -4].find((o) => { const x = at[0] + o, g = game.map.heightAt(x, at[2]); return g > 0.6 && railCut(game.map, x, g, at[2]) !== id; });   // (on dry ground, out of reach: wading under it, a bot had drowned)
+  assert.ok(side !== undefined, 'dry ground beside it');
+  q.x = at[0] + side; q.z = at[2]; q.y = game.map.heightAt(q.x, q.z); q.vx = q.vy = q.vz = 0;
+  assert.notEqual(railCut(game.map, q.x, q.y, q.z), id, 'out of reach under the deck');
+  const goal = railMendGoal(game.map, id, q.x, q.y, q.z);
+  assert.ok(Math.hypot(goal[0] - at[0], goal[2] - at[2]) > 6, 'sent to the deck\'s end first');
+  p.bot.wantVeh = null;   // (not on its way to a vehicle: that comes before class work)
+  let t = 0;
+  for (; t < 90 * TICK_RATE && !game.map.alive[id]; t++) { if (p.bot.wantVeh && !p.bot.job) p.bot.wantVeh = null; game.update(); }
+  assert.equal(game.map.alive[id], 1, `mended by the bot (it ended at ${q.x.toFixed(0)}, ${q.y.toFixed(1)}, ${q.z.toFixed(0)})`);
+});
+
+// Not from a car's deck over the track: a piece cut under a wagon (the train stopped at another cut) was within reach
+// of an engineer up on its deck, 1.15 m over the rails, who mended it from behind its armour
+test('a cut is mended from the track, never from aboard the train over it', () => {
+  const game = new Game({ seed: 44, bots: 1, log: () => {}, weather: 'clear' });
+  seconds(game, 1);
+  const [p] = [...game.players.values()];
+  p.bot = null; p.lastInput = { ...p.lastInput, buttons: 0 }; p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255);
+  const q = p.s, C = cars(game), rw = game.map.railways[0], cum = railCum(rw), P = RAIL.piece / RAIL.step, [lo, hi] = trainLimits(game.map, rw);
+  const away = (x, z) => { q.x = x + 40; q.z = z; q.y = game.map.heightAt(q.x, q.z) + 0.05; q.vx = q.vy = q.vz = 0; };
+  for (let i = 0; i < 7 * TICK_RATE; i++) { away(C[1].x, C[1].z); game.update(); }   // (setting out)
+  const dir = C[1].rd, k = rw.pieces.findIndex((_, k) => (cum[k * P] - C[1].rs) * dir > 50 && cum[k * P] > lo + 30 && cum[k * P] < hi - 30), id = rw.pieces[k];
+  const at = railPieceAt(game.map, id), W = WEAPONS[1];
+  game.explode(at[0], at[1] + 0.2, at[2], BOOM.ROCKET, W.radius, W.dmg, W.blockDmg, W.blockRadius, -1, KW.LAUNCHER, null, W.vehDmg, -1);
+  assert.equal(game.map.alive[id], 0, 'cut');
+  for (const o of rw.pieces) if (o !== id && !game.map.alive[o]) game.restoreBox(o);   // (just the one: the blast can take its neighbour too)
+  // the train runs up to it and stops (out of the way meanwhile)
+  const cutAt = dir > 0 ? cum[k * P] : cum[(k + 1) * P], gap = () => (cutAt - (C[1].rs + dir * (TRAIN.gap + TRAIN.ends))) * dir;
+  for (let i = 0; i < 40 * TICK_RATE && !(Math.abs(C[1].rv) < 0.01 && gap() < 4); i++) { away(at[0], at[2]); game.update(); }
+  assert.ok(Math.abs(C[1].rv) < 0.01 && gap() < 4, `stopped short of the cut (${gap().toFixed(1)} m)`);
+  // a piece under the leading wagon cut too, and an engineer up on its deck over it: within reach (the deck 1.15 m over
+  // the rails), but aboard - never mended from there
+  const lead = [C[0], C[2]].sort((a, b) => Math.hypot(a.x - at[0], a.z - at[2]) - Math.hypot(b.x - at[0], b.z - at[2]))[0];
+  const under = rw.pieces.find((o) => { const c = railPieceAt(game.map, o); return Math.hypot(c[0] - lead.x, c[2] - lead.z) < 3; });
+  assert.ok(under !== undefined && under !== id, 'a piece under the wagon');
+  game.map.alive[under] = 0; game.destroyed.push(under);
+  const u = railPieceAt(game.map, under);
+  const onDeck = () => { q.x = u[0]; q.z = u[2]; q.y = lead.y + TRAIN.car[11].deck + 0.01; q.vx = q.vy = q.vz = 0; };
+  onDeck();
+  assert.ok(game.aboard(p, 0), 'aboard');
+  assert.equal(railCut(game.map, q.x, q.y, q.z), under, 'within reach of the cut under it');
+  for (let i = 0; i < (TRAIN.fix.secs + 2) * TICK_RATE; i++) { onDeck(); game.update(); }
+  assert.equal(game.map.alive[under], 0, 'not mended from the deck');
+  // down beside the track, it is (and the one ahead, at it)
+  const beside = (c) => { const sx = -Math.cos(lead.yaw) * 2.1, sz = Math.sin(lead.yaw) * 2.1; q.x = c[0] + sx; q.z = c[2] + sz; q.y = game.map.heightAt(q.x, q.z); q.vx = q.vy = q.vz = 0; };
+  for (let i = 0; i < (TRAIN.fix.secs + 3) * TICK_RATE && !game.map.alive[under]; i++) { beside(u); game.update(); }
+  assert.equal(game.map.alive[under], 1, 'mended from beside the track');
+});

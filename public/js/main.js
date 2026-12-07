@@ -1786,7 +1786,10 @@ const rlM = mat4.create();
 function railSeg(w, a, b, sleepers, torn) {   // one stretch of track from point a to b ([x, y, z])
   const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dz) || 1, yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(dy, L);
   mat4.compose(rlM, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, yaw, pitch, 0, 1, 1, 1);
-  w.box(rlM, 0, -0.22, 0, 3.2, 0.44, L + 0.05, torn ? [0.24, 0.22, 0.2] : RAIL_BALLAST, MAT.ROCK);
+  // (whole, its top 6 cm over the rails' line, so the sleepers sit in it - level with the ground as graded, they had
+  // looked laid on the bare earth; cut, it's churned down level. Info 7.5: no moss on it)
+  if (torn) w.box(rlM, 0, -0.22, 0, 3.2, 0.44, L + 0.05, [0.24, 0.22, 0.2], MAT.ROCK, undefined, 0, 0, 7.5);
+  else { w.box(rlM, 0, -0.19, 0, 2.9, 0.5, L + 0.05, RAIL_BALLAST, MAT.ROCK, undefined, 0, 0, 7.5); w.box(rlM, 0, -0.24, 0, 3.6, 0.36, L + 0.05, RAIL_BALLAST, MAT.ROCK, undefined, 0, 0, 7.5); }
   if (torn) return;
   if (sleepers) for (let s = -L / 2 + 0.32; s < L / 2; s += 0.65) w.box(rlM, 0, 0.05, s, 2.4, 0.13, 0.22, RAIL_SLEEPER, MAT.WOOD);
   for (const sd of [-1, 1]) w.box(rlM, sd * RAIL_GAUGE, 0.18, 0, 0.08, 0.14, L + 0.02, RAIL_STEEL, MAT.METAL);
@@ -1917,7 +1920,7 @@ function cableTop(rv) {
 // (local -Z ahead along the line; the vehicle's z-ahead offsets drawn at -z). A wagon: bogies, a floor, armoured walls
 // round its deck, a raised ring at its front end with the 30 mm gun in its shield laid where its gunner aims (rv.turret,
 // rv.gun), a machine gun on a post at its back. The locomotive: bogies, its long armoured hood and the cab at one end,
-// lamps at both ends at night, its engine's voice. Paint: armour grey-olive, worn
+// lamps at both ends, its engine's voice. Paint: armour grey-olive, worn
 const TR_ARMOUR = [0.29, 0.3, 0.25], TR_DARK = [0.11, 0.11, 0.1], TR_STEEL = [0.2, 0.2, 0.19];
 const trM = mat4.create(), trG = mat4.create(), trP = [0, 0, 0];
 const trAim = [0, 0, 0];
@@ -1983,10 +1986,17 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
       w.box(trM, 0.6, 3.35, -4.6, 0.35, 0.7, 0.35, TR_DARK, MAT.METAL);   // the exhaust stack
     }
   }
+  // lamps at the train's two ends - each wagon's outer end (its front, -z: the wagons face out, the locomotive between
+  // them, whose own lamps are hidden in the gaps): a pair of headlamps lit white the way it runs, throwing its light
+  // ahead, red markers the other; the locomotive's lit too, between the cars
+  const on = night > 0.4 ? 1 : 0, ahead = (rv.vx || 0) * -Math.sin(rv.yaw) + (rv.vz || 0) * -Math.cos(rv.yaw);
+  if (wagon) {
+    const head = ahead > 0.2, lit = head ? [3, 2.6, 1.8] : [2.4, 0.15, 0.08];
+    for (const sd of [-0.95, 0.95]) w.box(trM, sd, 1.75, -6.07, 0.24, 0.24, 0.08, on ? lit : [0.6, 0.6, 0.55], on ? MAT.EMISSIVE : MAT.GLASS);   // (up on its end wall: its buffers stand out to 6.45 m below)
+    if (on && head && d < 220) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 1.2, 9, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 20, cr: 1, cg: 0.92, cb: 0.75, i: 1.4, keep }); }
+  }
   if (!wagon) {
-    const on = night > 0.4 ? 1 : 0;
     for (const ez of [-5.9, 5.9]) for (const sd of [-0.9, 0.9]) w.box(trM, sd, 1.55, ez, 0.25, 0.25, 0.06, on ? [3, 2.6, 1.8] : [0.6, 0.6, 0.55], on ? MAT.EMISSIVE : MAT.GLASS);
-    if (on && d < 220) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 1.6, (rv.vx * Math.sin(-rv.yaw) + rv.vz * -Math.cos(rv.yaw)) >= 0 ? 7 : -7, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 18, cr: 1, cg: 0.92, cb: 0.75, i: 1.4, keep }); }
     // its diesel and its wheels over the joints (audio.train: the freight train's voice, following its speed), the brakes
     // squealing as it slows to a stop; its exhaust
     const sp = Math.hypot(rv.vx || 0, rv.vz || 0), slowing = sp < (rv.lastSp ?? sp) - 0.002 && sp < 2.5 && sp > 0.15;

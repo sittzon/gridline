@@ -1153,7 +1153,7 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: 'abf3e925', '42@countryside': '821e5b8d', 7: '18bfb9c3', '99@countryside': 'de083830', 2024: 'ec6d1c4b' };   // (2024: a railway along the front, shared/map.js RAIL - refreshed for its bed graded clear of the land and a curve required. Refreshed for seeded shapes - 1337 kept classic - and then for the land beyond the combat area: the edge hills off the finished ground, the skirt, shared/skirt.js; then for the signature props on seeded levels; then for power lines joined to the nearest pole, ended with guy wires)
+  const GOLDEN = { 1337: 'abf3e925', '42@countryside': '821e5b8d', 7: '18bfb9c3', '99@countryside': 'de083830', 2024: '1d146718' };   // (2024: a railway along the front, shared/map.js RAIL - refreshed for its bed graded clear of the land and a curve required, then for its bed filled by the shore and a deck wherever the ground still falls away under it. Refreshed for seeded shapes - 1337 kept classic - and then for the land beyond the combat area: the edge hills off the finished ground, the skirt, shared/skirt.js; then for the signature props on seeded levels; then for power lines joined to the nearest pole, ended with guy wires)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
 });
 

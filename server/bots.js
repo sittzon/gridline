@@ -11,7 +11,7 @@ import { VT, VDEF, seatWorld, distToVehicle, isHeli } from '../shared/vehicles.j
 export const HELI_BOARD = { reach: 25, alt: 3, speed: 4, chance: 0.4, reroll: 20 };
 import { wrapAngle, clamp } from '../fieldkit/core/math.js';
 import { routeToFlag, parkFor } from './routes.js';
-import { railCut, railPieceAt, TRAIN } from '../shared/train.js';
+import { railCut, railPieceAt, railMendGoal, TRAIN } from '../shared/train.js';
 // where a bot looks for a soldier's body: chest high standing, lower crouched, just off the ground prone
 const bodyY = (st) => (st.prone ? 0.35 : st.crouch ? 0.9 : 1.3);
 
@@ -739,8 +739,8 @@ export class BotBrain {
       return true;
     } else if (j.kind === 'mend') {   // a cut in the railway: stand at it until it's whole (mendRail in game.js)
       if (g.map.alive[j.id]) return drop('done');
-      const at = railPieceAt(g.map, j.id);
-      tx = at[0]; tz = at[2]; d = Math.hypot(tx - s.x, tz - s.z);
+      const at = railPieceAt(g.map, j.id), go = railMendGoal(g.map, j.id, s.x, s.y, s.z, g.vehicles.filter((v) => VDEF[v.type].rail).map((v) => [v.x, v.z]));   // (a cut in the deck: up onto it first)
+      tx = go[0]; tz = go[2]; d = Math.hypot(at[0] - s.x, at[2] - s.z);
       if ((this.target || this.targetVeh) && d > 12) return drop('fight');
       near = railCut(g.map, s.x, s.y, s.z, TRAIN.fix.reach - 0.5) === j.id;
     } else {

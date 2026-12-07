@@ -2047,7 +2047,7 @@ export class Game {
     const s = p.s, b = p.lastInput?.buttons || 0;
     if ((b & (BTN.FIRE | BTN.ADS | BTN.SPRINT)) || moved > ABILITY.repairStill || s.switchT > 0 || !s.onGround) return;
     const id = railCut(this.map, s.x, s.y, s.z);
-    if (id < 0) return;
+    if (id < 0 || this.map.railways.some((_, line) => this.aboard(p, line))) return;   // (from the track, never from a car's deck over it)
     const k = (this.railFix.get(id) || 0) + dt / TRAIN.fix.secs;
     p.repairing = 1000 + id;
     if (p.conn) this.evTo(p).u8(E.MEND).u8(Math.min(100, Math.round(k * 100)));

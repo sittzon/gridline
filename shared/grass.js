@@ -41,6 +41,12 @@ export function grassCover(map, x, z) {
     if (r.infantry) continue;
     for (let i = 0; i < r.pts.length; i += 2) { const q = r.pts[i]; if (Math.abs(q[0] - x) < 2.6 && Math.abs(q[1] - z) < 2.6 && Math.hypot(q[0] - x, q[1] - z) < 2.4) return 0; }
   }
+  for (const rw of map.railways || []) {                                             // the railway's ballast: bare
+    const P = rw.pts;   // (every 2 m, edge to edge along z, z rising: the nearest few by z)
+    let lo = 0, hi = P.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (P[m][2] < z) lo = m; else hi = m; }
+    for (let i = Math.max(0, lo - 2); i <= Math.min(P.length - 1, hi + 2); i++) if (Math.hypot(P[i][0] - x, P[i][2] - z) < 2.3) return 0;
+  }
   for (const c of map.craters || []) if (Math.hypot(c[0] - x, c[1] - z) < c[2] * 1.2) return 0;   // churned earth
   for (const t of map.trees || []) {                                                  // the forest floor under a canopy
     const dx = t.x - x, dz = t.z - z;
