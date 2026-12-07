@@ -15,11 +15,14 @@ COPY shared ./shared
 COPY fieldkit ./fieldkit
 COPY public ./public
 COPY maps ./maps
-# which commit this is built from (server/build-info.js, shown on the title): HEAD and the branch refs, nothing else of
-# .git (.dockerignore); packed-ref[s] is a pattern so the copy doesn't fail where there's none. GIT_COMMIT / GIT_BRANCH
-# set at run time win, for a build made without .git
-COPY .git/HEAD .git/packed-ref[s] ./.git/
-COPY .git/refs/heads ./.git/refs/heads
+# which commit this is built from (server/build-info.js, shown on the title): passed in as build args, since no part of
+# .git goes into the image (in a git worktree .git is a file, so copying its refs fails). docker-compose.yml passes them
+# from the shell: GIT_COMMIT=$(git rev-parse HEAD) GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD) docker compose up -d --build
+# Left empty, the title shows no build.
+ARG GIT_COMMIT=""
+ARG GIT_BRANCH=""
+ENV GIT_COMMIT=$GIT_COMMIT \
+    GIT_BRANCH=$GIT_BRANCH
 COPY tools/precompress.js ./tools/
 # the commanders: the terminal one, run inside the container (docker exec -it gridline node tools/commander.js: its
 # admin commands are answered only from loopback, which a port published through Docker or a proxy never is), and the

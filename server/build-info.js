@@ -1,7 +1,7 @@
 // Which build this server runs: the git commit and branch, shown on the title (`/api/status`'s `build`). Read once at
 // start from the checkout's own .git files (no git binary, no child process): HEAD, then the branch's ref, loose or in
-// packed-refs. The Docker image has only those three pieces of .git (Dockerfile, .dockerignore), so the container knows
-// the commit it was built from. GIT_COMMIT / GIT_BRANCH, when set, win (a deploy that builds without .git).
+// packed-refs. GIT_COMMIT / GIT_BRANCH, when set, win: the Docker image has no .git and gets them as build args
+// (Dockerfile, docker-compose.yml).
 
 import { readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';

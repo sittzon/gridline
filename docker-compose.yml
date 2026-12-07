@@ -1,6 +1,10 @@
 services:
   gridline:
-    build: .
+    build:
+      context: .
+      args:   # the build the title shows (server/build-info.js); from the shell, see the Dockerfile
+        GIT_COMMIT: ${GIT_COMMIT:-}
+        GIT_BRANCH: ${GIT_BRANCH:-}
     image: gridline:latest
     container_name: gridline
     restart: unless-stopped
