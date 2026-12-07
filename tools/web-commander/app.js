@@ -344,9 +344,9 @@ function renderHistory() {
   const R = $('hRecent');
   R.replaceChildren(h('tr', null, [h('th', null, 'from'), h('th', null, 'name'), h('th', 'num', 'played'), h('th', null, 'map'), h('th', 'num', 'K/D'), h('th', 'num', 'score'), h('th', null, 'ended'), h('th', null, 'device')]));
   for (const s of d.recent) {
-    const tr = h('tr', null, [h('td', 'dim', when(s.start)), h('td', 'name', s.name), h('td', 'num', dur(s.secs)), h('td', 'dim', s.level ? levelLabel(s.level).toLowerCase().replace(/^\d+ · /, '') : ''), h('td', 'num', `${s.kills ?? 0}/${s.deaths ?? 0}`), h('td', 'num', s.score ?? 0), h('td', s.live ? 'live' : 'dim', s.live ? 'playing' : s.why || ''), h('td', 'dim', devShort(s.device))]);
+    const tr = h('tr', null, [h('td', 'dim', when(s.start)), h('td', 'name', s.name), h('td', 'num', dur(s.play ?? s.secs)), h('td', 'dim', s.level ? levelLabel(s.level).toLowerCase().replace(/^\d+ · /, '') : ''), h('td', 'num', `${s.kills ?? 0}/${s.deaths ?? 0}`), h('td', 'num', s.score ?? 0), h('td', s.live ? 'live' : 'dim', s.live ? 'playing' : s.why || ''), h('td', 'dim', devShort(s.device))]);
     tr.title = `${s.name}${s.device ? ` · ${s.device}` : ''} · ${s.matchName}${s.house ? '' : ' (player-made)'} · ${new Date(s.start).toLocaleString()} – ${s.live ? 'now' : new Date(s.end).toLocaleTimeString()}${s.away > 60 ? ` · ${dur(s.away)} of it away (dropped, came back)` : ''}`
-      + (s.rounds || []).map((r) => `\n  ${r.level ? levelLabel(r.level).replace(/^\d+ · /, '') : ''} · ${TEAM_NAMES[r.team] ?? ''} · ${r.result} · ${r.kills}/${r.deaths} · ${r.score} pts · ${dur(r.secs)}`).join('');
+      + (s.rounds || []).map((r) => `\n  ${r.level ? levelLabel(r.level).replace(/^\d+ · /, '') : ''} · ${TEAM_NAMES[r.team] ?? ''} · ${r.result} · ${r.kills}/${r.deaths} · ${r.score} pts · ${r.played != null ? `played ${dur(r.played)} of ${dur(r.secs)}` : dur(r.secs)}`).join('');
     R.append(tr);
   }
   if (!d.recent.length) R.append(h('tr', null, h('td', 'dim', 'no sessions in this range')));

@@ -146,3 +146,30 @@ test('devices: a session keeps what it was played on, described as the telemetry
     assert.equal(r.players.find((p) => p.name === 'Ada').device, sa.device);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('idle: a stint sat through without playing gets no result, and the hours count only what was played', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gl-history-')), clock = { t: T0 };
+  try {
+    const h = createHistory({ dir, now: () => clock.t, log: () => {} });
+    const p = player(1, 'Phone', T0, { playMs: 0 }), m = match(1, [p]);
+    h.session('join', p, m);
+    h.round('start', m);
+    clock.t = T0 + 20 * 60000; p.playMs = 15 * 60000; p.kills = 3;   // played 15 of its 20 minutes
+    h.round('end', m, { winner: 0 });
+    p.kills = 0; h.round('start', m);   // (the game zeroes the scores each round)
+    clock.t = T0 + 40 * 60000;   // the phone put down: nothing played, still connected
+    h.round('end', m, { winner: 1 });
+    h.round('start', m);
+    clock.t = T0 + 60 * 60000;
+    h.session('leave', p, m, 'idle');
+    const [s] = read(dir).filter((r) => r.type === 'session');
+    assert.deepEqual(s.rounds.map((r) => [r.result, r.played]), [['win', 900], ['idle', 0], ['idle', 0]]);
+    assert.equal(s.secs, 3600); assert.equal(s.played, 900);
+    const r = summarize(read(dir), { days: 7, now: T0 + 2 * H });
+    const pl = r.players[0];
+    assert.deepEqual([pl.rounds, pl.wins, pl.losses], [1, 1, 0], 'the idle rounds are neither won nor lost');
+    assert.equal(r.totals.hours, 0.3, 'its 15 minutes played, not the hour it was connected');
+    assert.equal(r.byHour.reduce((a, b) => a + b, 0), 0.3, 'the hours of day are play too');
+    assert.equal(summarize([{ name: 'Old', start: T0, end: T0 + H, secs: 3600, away: 600 }], { days: 7, now: T0 + 2 * H }).players[0].secs, 3000, 'a record from before: its length less its time away');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

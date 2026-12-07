@@ -319,7 +319,7 @@ function historyLines(w, maxRows) {
   if (nR > 0) {
     add();
     hdr('LATEST SESSIONS');
-    for (const s of d.recent.slice(0, nR)) add(fg(DIM) + when(s.start).padEnd(12) + fg(TEXT) + pad(s.name, 14) + dur(s.secs).padStart(6) + fg(DIM) + '  ' + pad(s.level ? levelLabel(s.level).toLowerCase() : '', 22) + fg(TEXT) + `${s.kills ?? 0}/${s.deaths ?? 0}`.padStart(7) + fg(DIM) + (s.rounds ? ` ${s.rounds.map((r) => ({ win: 'W', loss: 'L', draw: 'D' })[r.result] || '·').join('')}`.padEnd(6) : '      ') + fg(s.live ? [140, 200, 120] : DIM) + '  ' + pad(s.live ? 'playing' : s.why || '', 12) + fg(DIM) + devShort(s.device));
+    for (const s of d.recent.slice(0, nR)) add(fg(DIM) + when(s.start).padEnd(12) + fg(TEXT) + pad(s.name, 14) + dur(s.play ?? s.secs).padStart(6) + fg(DIM) + '  ' + pad(s.level ? levelLabel(s.level).toLowerCase() : '', 22) + fg(TEXT) + `${s.kills ?? 0}/${s.deaths ?? 0}`.padStart(7) + fg(DIM) + (s.rounds ? ` ${s.rounds.map((r) => ({ win: 'W', loss: 'L', draw: 'D' })[r.result] || '·').join('')}`.padEnd(6) : '      ') + fg(s.live ? [140, 200, 120] : DIM) + '  ' + pad(s.live ? 'playing' : s.why || '', 12) + fg(DIM) + devShort(s.device));
   }
   return L;
 }

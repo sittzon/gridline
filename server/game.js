@@ -77,6 +77,8 @@ class Player {
     this.msgBudget = MSG_BURST; this.chatBudget = 3;
     this.joinedAt = Date.now(); this.ip = '';   // (the match commander's queue goes by join order)
     this.heardAt = Date.now();   // the last message from its client (Game.dropSilent)
+    this.lastActive = Date.now();   // the last time this human did anything: moved, aimed, pressed, deployed, wrote (IDLE)
+    this.playMs = 0;   // the time they've played here: in a round, alive or active within IDLE.play (the play history counts it)
   }
   get alive() { return this.s.alive === 1; }
 }
@@ -97,6 +99,13 @@ const AWAY_GRACE = 30000;   // ms a human whose connection dropped keeps their p
 // browser answers them from its network process with the page suspended (screen locked, app in the background), so
 // a phone left on the game had stayed in its match - and in the play history - all night.
 const SILENT_MS = 45000;
+
+// A human whose page stays awake but who does nothing - a phone left on the deploy screen, a tab in view that nobody
+// touches - keeps pinging and confirming snapshots, so dropSilent never lets them go. So what counts is what they do
+// (p.lastActive): their play time (p.playMs, the play history's hours) runs only while they're alive or did something
+// within `play` ms, and after `afk` ms of nothing in a round they're taken out of the match (a match lobby waiting for
+// its start, and the round-end card, don't count).
+export const IDLE = { play: 60000, afk: 300000 };
 
 // the carriers' solid parts in the hull's frame (build_carrier: the hull, its bow narrower, the flight deck, the island)
 const CARRIER_SOLID = [[-20, -11, -120, 20, 18.5, 148], [-12, -8, -150, 12, 18.5, -120], [-41, 17.2, -159, 36, 19.6, 153], [26, 19.6, 6, 35, 62, 41]];
@@ -301,6 +310,14 @@ export class Game {
     this.dropSilent(now);
     let n = 0;
     for (const p of [...this.players.values()]) {
+      if (!p.bot && p.conn && this.phase === 0 && now - p.lastActive > IDLE.afk) {   // connected but gone (IDLE)
+        this.log(`[net] ${p.name} removed for inactivity`);
+        this.chat(-1, `${p.name} left (inactive)`);
+        try { this.sendKick(p.conn, 'Removed for inactivity'); } catch { /* ignore */ }
+        this.removePlayer(p, 'idle');
+        n++;
+        continue;
+      }
       if (p.bot || p.conn || !p.disconnectedAt || now - p.disconnectedAt <= AWAY_GRACE) continue;
       this.log(`[net] ${p.name} timed out`);
       this.chat(-1, `${p.name} left`);
@@ -502,6 +519,7 @@ export class Game {
       p.name = name;
       if (dev) p.device = dev;
       if (p.disconnectedAt) this.onSession?.('back', p);
+      p.lastActive = Date.now();
       this.log(`[net] ${name} resumed session (${ip})`);
     } else {
       if ((token && this.bans.tokens.has(token)) || (this.bans.ips.get(ip) ?? 0) > Date.now()) { this.sendKick(ws, 'You were removed from this match'); return null; }
@@ -640,6 +658,7 @@ export class Game {
   orderPaid(q, pts) { q.score += pts; this.aid(q, AID.ORDER, this.squadLeader(q.team, q.squad), pts); this.stat(q, 'orders'); this.rosterDirty = true; }
 
   onMessage(p, type, r) {
+    if (type !== C.INPUT && type !== C.ACK && type !== C.PING) p.lastActive = Date.now();   // (deploying, chat, team, squad, callouts, commands, votes: someone's there)
     switch (type) {
       case C.INPUT: {
         const n = r.u8();
@@ -650,6 +669,8 @@ export class Game {
           if (inp.seq <= p.lastQueuedSeq) continue;
           inp.buttons &= 0x1fff;   // (the buttons BTN names: up to LEAN_R)
           inp.yaw = wrapAngle(inp.yaw);
+          const q = p.inputs[p.inputs.length - 1] || p.lastInput;   // (an idle client's inputs repeat: only a change is someone there)
+          if (inp.buttons !== q.buttons || inp.mx !== q.mx || inp.mz !== q.mz || inp.weapon !== q.weapon || Math.abs(inp.yaw - q.yaw) > 1e-3 || Math.abs(inp.pitch - q.pitch) > 1e-3) p.lastActive = Date.now();
           p.lastQueuedSeq = inp.seq;
           p.inputs.push(inp);
         }
@@ -826,6 +847,7 @@ export class Game {
     for (const v of this.spectators) v.msgBudget = Math.min(MSG_BURST, v.msgBudget + MSG_RATE / TICK_RATE);
     this.dropAway(now);
     for (const p of this.players.values()) {
+      if (!p.bot && p.conn && this.phase === 0 && (p.alive || now - p.lastActive < IDLE.play)) p.playMs += 1000 / TICK_RATE;
       p.msgBudget = Math.min(MSG_BURST, p.msgBudget + MSG_RATE / TICK_RATE);
       if (this.tick % TICK_RATE === 0) p.chatBudget = Math.min(3, p.chatBudget + 1);
       if (p.bot) p.bot.think();

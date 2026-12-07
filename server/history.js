@@ -32,6 +32,13 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const ST_SKIP = new Set(['burst', 'life']);   // newStats' working fields
 const bits = (v) => { let n = 0; for (; v; v &= v - 1) n++; return n; };
 const UNFINISHED = new Set(['match ended', 'server stopped']);
+// a stint played for less than this (seconds of p.playMs: alive, or doing something - server/game.js IDLE) gets no
+// result: a phone left on the deploy screen or in the background sat through rounds and was counted as losing them
+export const IDLE_STINT = 30;
+// what a session was played for: its `played` (the stints' play time), else (a record from before) its length less away
+// a stint that was there but not played (its play time known and short, nothing scored)
+const idle = (c) => c.played != null && c.played < IDLE_STINT && !c.kills && !c.deaths && !c.score;
+export const playedOf = (s) => (Number.isFinite(s.played) ? s.played : Math.max(0, (s.secs || 0) - (s.away || 0)));
 
 export function createHistory({ dir, enabled = true, log = console.log, keepDays = 400, now = () => Date.now() } = {}) {
   const open = new Map();     // session key -> the session as it stands (its `cur` stint: the round it's in)
@@ -64,12 +71,13 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
   // ---- stints: a session's part of one round
   function openStint(s, p, round, t) {
     round.players.add(s.who);
-    s.cur = { round: round.id, level: round.level, joined: t, team: p.team, switches: 0, classSecs: [0, 0, 0], t, cls: p.cls, kills: 0, deaths: 0, score: 0, medals: 0, st: {} };
+    s.cur = { round: round.id, level: round.level, joined: t, team: p.team, switches: 0, classSecs: [0, 0, 0], t, cls: p.cls, play0: p.playMs ?? null, kills: 0, deaths: 0, score: 0, medals: 0, st: {} };
   }
   function touch(c, p, t) {   // the stint's numbers from the player as they stand now
     if (p.team !== c.team) { c.switches++; c.team = p.team; }
     if (c.cls >= 0 && c.cls < 3) c.classSecs[c.cls] += Math.max(0, t - c.t) / 1000;   // (the time since the last look, to the class it had then)
     c.t = t; c.cls = p.cls;
+    if (c.play0 != null && p.playMs != null) c.played = Math.max(0, Math.round((p.playMs - c.play0) / 1000));   // (a game that keeps no play time: unknown)
     c.kills = p.kills | 0; c.deaths = p.deaths | 0; c.score = p.score | 0; c.medals = bits(p.medals | 0);
     const st = {};
     for (const [k, v] of Object.entries(p.st || {})) if (!ST_SKIP.has(k) && typeof v === 'number' && v) st[k] = r1(v);
@@ -78,18 +86,18 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
   function closeStint(s, t, result) {
     const c = s.cur; if (!c) return;
     s.cur = null;
-    const { t: _t, cls: _c, ...rest } = c;
-    s.rounds.push({ ...rest, left: t, secs: Math.round((t - c.joined) / 1000), result, classSecs: c.classSecs.map(Math.round) });
+    const { t: _t, cls: _c, play0: _p, ...rest } = c;
+    s.rounds.push({ ...rest, left: t, secs: Math.round((t - c.joined) / 1000), result: idle(c) ? 'idle' : result, classSecs: c.classSecs.map(Math.round) });
   }
   const resultFor = (team, winner) => (winner === 2 ? 'draw' : winner === team ? 'win' : 'loss');
 
   function finish(s, end, why) {
     const away = s.away + (s.awaySince ? Math.max(0, end - s.awaySince) : 0);
-    const list = s.cur ? [...s.rounds, { ...s.cur, t: undefined, left: end, secs: Math.round((end - s.cur.joined) / 1000), result: 'unfinished', classSecs: s.cur.classSecs.map(Math.round) }] : s.rounds;
+    const list = s.cur ? [...s.rounds, { ...s.cur, t: undefined, play0: undefined, left: end, secs: Math.round((end - s.cur.joined) / 1000), result: idle(s.cur) ? 'idle' : 'unfinished', classSecs: s.cur.classSecs.map(Math.round) }] : s.rounds;
     const sum = (k) => list.reduce((a, r) => a + (r[k] || 0), 0);
     const last = list[list.length - 1];
     return {
-      type: 'session', start: s.start, end, secs: Math.round((end - s.start) / 1000), away: Math.round(away / 1000), name: s.name, device: s.device ?? null, form: s.form ?? null,
+      type: 'session', start: s.start, end, secs: Math.round((end - s.start) / 1000), ...(s.played != null ? { played: s.played } : {}), away: Math.round(away / 1000), name: s.name, device: s.device ?? null, form: s.form ?? null,
       match: s.match, matchName: s.matchName, house: s.house, level: last?.level ?? s.level, team: last?.team ?? s.team,
       kills: sum('kills'), deaths: sum('deaths'), score: sum('score'), why, rounds: list.map(({ t, cls, ...r }) => r),
     };
@@ -104,7 +112,10 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
   }
   const keyOf = (p, match) => `${match.id}:${p.id}:${p.joinedAt}`;
   const device = (s, p) => { if (p.device) { s.device = deviceName(p.device); s.form = deviceForm(p.device); } };
-  const update = (s, p, t) => { s.name = p.name; s.team = p.team; device(s, p); if (s.cur) touch(s.cur, p, t); };
+  const update = (s, p, t) => {
+    s.name = p.name; s.team = p.team; device(s, p); if (s.cur) touch(s.cur, p, t);
+    if (s.play0 != null && p.playMs != null) s.played = Math.max(0, Math.round((p.playMs - s.play0) / 1000));   // (p.playMs: server/game.js IDLE)
+  };
   const counts = (game) => {
     const humans = [0, 0], bots = [0, 0];
     for (const p of game?.players?.values?.() ?? []) (p.bot ? bots : humans)[p.team & 1]++;
@@ -119,6 +130,7 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
   // the round a match is in: ended by its 'end', or put aside (a reset, the match closing) unfinished
   function dropRound(match, t, why) {
     const r = rounds.get(match.id); if (!r) return;
+    for (const p of match.game?.players?.values?.() ?? []) { const s = !p.bot && open.get(keyOf(p, match)); if (s) update(s, p, t); }   // (their play time as it stands)
     for (const s of open.values()) if (s.match === match.id && s.cur) closeStint(s, t, 'unfinished');
     rounds.delete(match.id);
     append(finishRound(r, t, why, standing(r, match.game)));
@@ -133,7 +145,7 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
       const key = keyOf(p, match), t = now();
       let s = open.get(key);
       if (kind === 'join') {
-        s = { start: p.joinedAt || t, away: 0, awaySince: 0, match: match.id, matchName: match.name, house: !!match.house, level: match.game?.map?.level ?? null, name: p.name, device: null, form: null, team: p.team, who: key, rounds: [], cur: null };
+        s = { start: p.joinedAt || t, away: 0, awaySince: 0, match: match.id, matchName: match.name, house: !!match.house, level: match.game?.map?.level ?? null, name: p.name, device: null, form: null, team: p.team, who: key, rounds: [], cur: null, play0: p.playMs ?? null, played: p.playMs != null ? 0 : null };
         device(s, p);
         open.set(key, s);
         const r = rounds.get(match.id);
@@ -230,7 +242,12 @@ export function summarize(list, { days = 30, now = Date.now(), tz = 0 } = {}) {
   const from = now - days * DAY, off = tz * 60000;
   const local = (t) => new Date(t + off);
   const dayKey = (t) => local(t).toISOString().slice(0, 10);
-  const S = list.filter((s) => isSession(s) && s.end >= from).map((s) => ({ ...s, start: Math.max(s.start, from) }));
+  // `play`: the seconds played in what's left of the session after `from` (its played share of its length: the time
+  // connected but idle - a phone in the background, the deploy screen sat on - isn't play; playedOf)
+  const S = list.filter((s) => isSession(s) && s.end >= from).map((s) => {
+    const len = Math.max(1, s.end - s.start), start = Math.max(s.start, from), share = Math.min(1, playedOf(s) * 1000 / len);
+    return { ...s, start, play: share * (s.end - start) / 1000, share };
+  });
   const R = list.filter((r) => r.type === 'round' && r.end >= from);
   // how many were on at once: a sweep over the sessions' starts and ends
   const ev = [];
@@ -251,7 +268,7 @@ export function summarize(list, { days = 30, now = Date.now(), tz = 0 } = {}) {
     const d0 = byDay.get(dayKey(s.start)); if (d0) { d0.sessions++; d0.names.add(s.name.toLowerCase()); }
     for (let t = s.start; t < s.end;) {
       const L = local(t), hourEnd = t + (3600000 - (L.getUTCMinutes() * 60000 + L.getUTCSeconds() * 1000 + L.getUTCMilliseconds()));
-      const e = Math.min(s.end, hourEnd), secs = (e - t) / 1000;
+      const e = Math.min(s.end, hourEnd), secs = s.share * (e - t) / 1000;
       hours[L.getUTCHours()] += secs / 3600;
       const d = byDay.get(dayKey(t)); if (d) { d.secs += secs; d.names.add(s.name.toLowerCase()); }
       t = e;
@@ -263,8 +280,8 @@ export function summarize(list, { days = 30, now = Date.now(), tz = 0 } = {}) {
   const players = new Map();
   for (const s of S) {
     const k = s.name.toLowerCase(), p = players.get(k) ?? { name: s.name, device: null, form: null, devices: new Set(), sessions: 0, secs: 0, kills: 0, deaths: 0, score: 0, rounds: 0, wins: 0, losses: 0, draws: 0, first: s.start, last: s.end, live: false };
-    p.sessions++; p.secs += s.secs; p.kills += s.kills || 0; p.deaths += s.deaths || 0; p.score += s.score || 0;
-    for (const r of s.rounds || []) { p.rounds++; if (r.result === 'win') p.wins++; else if (r.result === 'loss') p.losses++; else if (r.result === 'draw') p.draws++; }
+    p.sessions++; p.secs += s.play; p.kills += s.kills || 0; p.deaths += s.deaths || 0; p.score += s.score || 0;
+    for (const r of s.rounds || []) { if (r.result === 'idle') continue; p.rounds++; if (r.result === 'win') p.wins++; else if (r.result === 'loss') p.losses++; else if (r.result === 'draw') p.draws++; }
     if (s.device) p.devices.add(s.device);
     p.first = Math.min(p.first, s.start); if (s.end >= p.last) { p.last = s.end; p.name = s.name; if (s.device) { p.device = s.device; p.form = s.form; } }
     if (s.live) p.live = true;
@@ -275,13 +292,13 @@ export function summarize(list, { days = 30, now = Date.now(), tz = 0 } = {}) {
     const m = new Map();
     for (const s of S) {
       const k = keyOf(s), d = m.get(k) ?? { key: k, sessions: 0, names: new Set(), secs: 0 };
-      d.sessions++; d.names.add(s.name.toLowerCase()); d.secs += s.secs;
+      d.sessions++; d.names.add(s.name.toLowerCase()); d.secs += s.play;
       m.set(k, d);
     }
     return [...m.values()].sort((a, b) => b.secs - a.secs).map((d) => ({ key: d.key, sessions: d.sessions, players: d.names.size, hours: r1(d.secs / 3600) }));
   };
-  const lens = S.filter((s) => !s.live).map((s) => s.secs).sort((a, b) => a - b);
-  const total = S.reduce((a, s) => a + s.secs, 0);
+  const lens = S.filter((s) => !s.live).map((s) => s.play).sort((a, b) => a - b);
+  const total = S.reduce((a, s) => a + s.play, 0);
   const finished = R.filter((r) => !r.live && r.winner != null);
   return {
     days, from, to: now, tz,
