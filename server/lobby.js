@@ -14,6 +14,7 @@
 // way at once; per address, one player-made match open and a few made in a while, and a few wrong codes a minute.
 import { randomInt, randomBytes } from 'node:crypto';
 import { checkProof, checkMove, PID } from './profiles.js';
+import { Friends } from './friends.js';
 import { MapFiles } from './maps.js';
 import { savedMapsIn, readSavedMapOffThread, savedMapStamp } from './library.js';
 import { Game, sanitizeName } from './game.js';
@@ -58,6 +59,7 @@ export class Lobby {
     this.history = history;   // play sessions on disk (server/history.js): each match's humans joining and leaving
     this.profiles = profiles;   // players' profiles (server/profiles.js): this server's id, which a profile's proof is bound to
     this.serverId = profiles?.serverId ?? randomBytes(12).toString('base64url');
+    this.friends = profiles ? new Friends({ lobby: this, profiles, log }) : null;   // who's whose friend, and where they are (server/friends.js)
     this.mapsDir = mapsDir;   // saved maps (maps/<slug>.glmap) a match may be made on: any there, read when chosen
     this.maps = maps;
     this.log = log;
@@ -88,7 +90,8 @@ export class Lobby {
     this.matches.set(id, match);
     game.onSession = (kind, p, why) => this.history?.session(kind, p, match, why);
     game.onRound = (kind, info) => this.history?.round(kind, match, info);
-    game.onProfileDoc = (p, json) => this.profiles?.saveDoc(p.pid, json);
+    game.onProfileDoc = (p, json) => { this.profiles?.saveDoc(p.pid, json); this.friends?.push(new Set([p.pid])); };
+    game.onFriend = (p, json) => this.friends?.op(p, match, json);
     if (game.started && game.phase === 0) this.history?.round('start', match);   // (its first round is under way already)
     game.onMatchOver = (w) => this.end(match, `${TEAM_NAMES[w]} won the match ${game.series[w]}–${game.series[1 - w]}`);   // after the match-won card: everyone back to the title
     if (!house) {   // a player-made match has a match commander (server/commands.js): the lobby's part of their commands
@@ -266,6 +269,7 @@ export class Lobby {
       }
     }
     if (++this.ticks % SWEEP_TICKS === 0) this.sweep();
+    if (this.friends && this.ticks % 120 === 0) this.friends.push();   // (presence: what changed, every two seconds)
   }
 
   // whether a match waits for someone to connect (idleMs): it pauses once nobody has been connected that long, and
@@ -334,15 +338,15 @@ export class Lobby {
     if (h.version !== PROTOCOL_VERSION) return this.kick(ws, 'Client out of date — reload the page');
     const viewer = !!(h.flags & 1), { join } = h;
     // a profile proves it's theirs before anything else (docs/profile-plan.md); a viewer's is never asked for
-    if (viewer || !h.pid) h.pid = '';
+    if ((viewer && (h.flags & 2)) || !h.pid) h.pid = '';   // (a passive viewer - a tool - has none; a title screen may)
     else if (!(await this.prove(ws, h.pid))) return this.kick(ws, 'Could not check your profile — reload the page');
     if (!ws.open) return;
     if (h.pid) {
       // its earlier keys' records handed on to it (a New code, or a profile made before codes), then: a key that was
       // replaced is refused, and the player gets their profile document as this server has it
       for (const m of h.moves || []) if (checkMove(m.from, h.pid, m.sig)) this.profiles?.move(m.from, h.pid);
-      if (this.profiles?.movedTo(h.pid)) return this.kick(ws, 'This profile code was replaced by a newer one — use your new code');
-      const doc = this.profiles?.doc(h.pid);
+      if (this.profiles?.movedTo(h.pid)) { if (!viewer) return this.kick(ws, 'This profile code was replaced by a newer one — use your new code'); h.pid = ''; }   // (a title screen just watches without it)
+      const doc = h.pid && this.profiles?.doc(h.pid);
       if (doc && Object.keys(doc).length) ws.send(writeLongStr(new Writer(256).u8(S.PROFILE), JSON.stringify(doc)).bytes());
     }
     let match = null, creator = false;
@@ -405,7 +409,7 @@ export class Lobby {
   }
 
   enter(match, ws, ip, hello, creator = false) {
-    this.takeOver(hello.pid, hello.token);
+    if (!(hello.flags & 1)) this.takeOver(hello.pid, hello.token);   // (a title screen looking on isn't playing)
     ws.send(this.matchMessage(match, creator));
     const p = match.game.handleConnection(ws, ip, hello);
     if (creator && p && match.game.canCommand(p)) match.game.setCommander(p);   // whoever made the match commands it

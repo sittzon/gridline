@@ -9,6 +9,8 @@ const GADGET_ICON = { SMOKE: '☁', KIT: '✚', MINE: '◉' };
 import { ribbonBar, medalSvg } from './medals.js';
 import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, TRAIN_SPAWN, MEDALS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
+// what a squadmate's vehicle is called in the deploy list ("In Anna's tank"), by type (shared/vehicles.js VT)
+const MATE_RIDES = ['tank', 'jeep', 'helicopter', 'cable car', 'patrol boat', 'IFV', 'AA gun', 'transport helicopter', 'HMG nest', 'TOW launcher'];
 
 const $ = (s) => document.querySelector(s);
 export const TEAM_CSS = ['#4aa3ff', '#ff7a2e'];
@@ -58,6 +60,16 @@ function mastIcon(ctx, x, y, h, col) {
   ctx.restore();
 }
 const SQUAD_COLOR = '#b6db85';
+// the squad on the maps: each squadmate alive, where they are - their vehicle's place if they're riding one
+function squadmates(g) {
+  const out = [];
+  for (const p of g.others || []) {
+    if (!p.alive || p.team !== g.team || p.squad !== g.squad || p.id === g.myId) continue;
+    const v = p.veh >= 0 ? (g.vehiclesList || []).find((q) => q.id === p.veh) : null;
+    out.push(v ? { x: v.x, y: v.y, z: v.z, name: p.name || '', veh: true } : { x: p.x, y: p.y, z: p.z, name: p.name || '', veh: false });
+  }
+  return out;
+}
 const bigRange = () => 2 * PLAY_BOUND + 20;
 // the combat area's line (map.playBound: past it the server gives 10 s to come back, shared/skirt.js) on a map: a
 // dashed danger-red square through pts (its four corners on the canvas), the land beyond it shaded
@@ -215,12 +227,15 @@ export class Hud {
   updateSquads(g) {
     const counts = SQUAD_NAMES.map(() => 0);
     for (const p of g.roster.values()) if (p.team === g.team) counts[p.squad]++;
-    const options = SQUAD_NAMES.map((name, id) => [name, id]).filter(([, id]) => id === g.squad || counts[id] < SQUAD_SIZE);
-    const key = [g.team, g.squad, ...counts].join(',');
+    // a squad with a friend in it comes first, named by them (public/js/friends.js: g.friendIds)
+    const pals = SQUAD_NAMES.map(() => []);
+    for (const p of g.roster.values()) if (p.team === g.team && g.friendIds?.has(p.id)) pals[p.squad].push(p.name);
+    const options = SQUAD_NAMES.map((name, id) => [name, id]).filter(([, id]) => id === g.squad || counts[id] < SQUAD_SIZE).sort((a, b) => (pals[b[1]].length > 0) - (pals[a[1]].length > 0));
+    const key = [g.team, g.squad, ...counts, ...pals.map((x) => x.join('+'))].join(',');
     const select = $('#squadPick');
     if (this.cache.squads !== key) {
       this.cache.squads = key;
-      select.replaceChildren(...options.map(([name, id]) => new Option(name + ' · ' + counts[id] + '/' + SQUAD_SIZE, id)));
+      select.replaceChildren(...options.map(([name, id]) => new Option(name + ' · ' + counts[id] + '/' + SQUAD_SIZE + (pals[id].length ? ' · ' + pals[id].join(', ') : ''), id)));
     }
     select.value = String(g.squad);
   }
@@ -676,6 +691,14 @@ export class Hud {
       ctx.fillStyle = p.team !== g.team ? '#ff3b30' : p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.2 * u;
       ctx.beginPath(); ctx.arc(x, y, 3 * u, 0, 7); ctx.fill(); ctx.stroke();
     }
+    // the squad, marked out: a bigger dot ringed light, a ring round the vehicle a squadmate rides, and their names
+    ctx.font = `600 ${11 * u}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const m of squadmates(g)) {
+      const [x, y] = P(m.x, m.z);
+      if (m.veh) { ctx.strokeStyle = SQUAD_COLOR; ctx.lineWidth = 2 * u; ctx.beginPath(); ctx.arc(x, y, 7 * u, 0, 7); ctx.stroke(); }
+      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.3 * u; ctx.beginPath(); ctx.arc(x, y, 4.2 * u, 0, 7); ctx.fill(); ctx.stroke(); }
+      if (m.name) { ctx.lineWidth = 3 * u; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(m.name, x, y - 11 * u); ctx.fillStyle = SQUAD_COLOR; ctx.fillText(m.name, x, y - 11 * u); }
+    }
     for (const mark of g.marks.values()) {
       const [x, y] = P(mark.x, mark.z);
       ctx.fillStyle = markColor(mark.kind, mark.order); ctx.font = `bold ${15 * u}px system-ui`;
@@ -738,6 +761,11 @@ export class Hud {
       if (p.team !== g.team && !(p.spotted > 0)) continue;
       ctx.fillStyle = p.team !== g.team ? '#ff3b30' : p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team];
       ctx.beginPath(); ctx.arc(p.x, p.z, 2.6 / scale * 2, 0, 7); ctx.fill();
+    }
+    // the squad, marked out: a bigger dot ringed light, a ring round the vehicle a squadmate rides
+    for (const m of squadmates(g)) {
+      if (m.veh) { ctx.strokeStyle = SQUAD_COLOR; ctx.lineWidth = 1.8 / scale; ctx.beginPath(); ctx.arc(m.x, m.z, 6 / scale, 0, 7); ctx.stroke(); }
+      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.2 / scale; ctx.beginPath(); ctx.arc(m.x, m.z, 3.6 / scale, 0, 7); ctx.fill(); ctx.stroke(); }
     }
     ctx.restore();
     // flag letters (unrotated text)
@@ -864,12 +892,19 @@ export class Hud {
     if (!pts.some((p) => p.id === this.selectedSpawn)) this.selectedSpawn = this.nearestSpawn(g, g.deathPos);
     this.spawnListDom(g, pts);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    // teammates
+    // teammates; the squad marked out - a bigger dot ringed light, a ring round a vehicle one rides, their names
     for (const p of g.others) {
-      if (!p.alive || p.team !== g.team) continue;
+      if (!p.alive || p.team !== g.team || p.squad === g.squad || p.veh >= 0) continue;
       const c = P(p.x, p.y, p.z); if (!c) continue;
-      ctx.fillStyle = p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
+      ctx.fillStyle = TEAM_CSS[g.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(c.x, c.y, 3.5, 0, 7); ctx.fill(); ctx.stroke();
+    }
+    ctx.font = '600 11px system-ui, sans-serif';
+    for (const m of squadmates(g)) {
+      const c = P(m.x, m.y, m.z); if (!c) continue;
+      if (m.veh) { ctx.strokeStyle = SQUAD_COLOR; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(c.x, c.y, 8, 0, 7); ctx.stroke(); }
+      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(c.x, c.y, 5, 0, 7); ctx.fill(); ctx.stroke(); }
+      if (m.name) { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(m.name, c.x, c.y + 15); ctx.fillStyle = SQUAD_COLOR; ctx.fillText(m.name, c.x, c.y + 15); }
     }
     // our side's transport plane: its drop zone along its track, dashed, an arrowhead the way it flies
     const dz = g.airdrop?.line;
@@ -928,7 +963,7 @@ export class Hud {
     el.innerHTML = pts.map((p) => {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
-      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : `On ${p.mate}`;
+      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
       if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}${fresh ? ' fresh' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
       if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
       return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
@@ -954,9 +989,14 @@ export class Hud {
       const v = (g.vehiclesList || []).find((q) => q.alive && q.type === 10 && (q.line ?? 0) === li);
       if (v) pts.push({ id: TRAIN_SPAWN, x: v.x, y: v.y + 1.2, z: v.z, mate: 'Armoured train', contested: !!h.contested });
     });
+    // squadmates: on foot somewhere safe, or in a vehicle with a free seat (the server's spawnSafe says which: game.js
+    // safeSquadMate), into that seat
     for (const o of g.others || g.remote.values()) {
-      if (!o.spawnSafe || !o.alive || o.team !== g.team || o.squad !== g.squad || o.veh >= 0 || o.id === g.myId) continue;
-      pts.push({ id: SQUAD_SPAWN + o.id, x: o.x, y: o.y, z: o.z, mate: o.name || 'squadmate' });
+      if (!o.spawnSafe || !o.alive || o.team !== g.team || o.squad !== g.squad || o.id === g.myId) continue;
+      const v = o.veh >= 0 ? (g.vehiclesList || []).find((q) => q.id === o.veh) : null;
+      if (o.veh >= 0 && !v) continue;
+      const kind = v ? MATE_RIDES[v.type] || 'vehicle' : '';
+      pts.push({ id: SQUAD_SPAWN + o.id, x: v ? v.x : o.x, y: v ? v.y : o.y, z: v ? v.z : o.z, mate: v ? `${o.name || 'squadmate'}’s ${kind}` : o.name || 'squadmate', veh: !!v });
     }
     return pts;
   }
@@ -973,7 +1013,7 @@ export class Hud {
     if (!on) return;
     const cols = [0, 1].map((t) => {
       const ps = [...g.roster.values()].filter((p) => p.team === t).sort((a, b) => b.score - a.score);
-      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td class="medals">${ribbons(p.medals)}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
+      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}${g.friendIds?.has(p.id) ? ' <small class="fr">FRIEND</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td class="medals">${ribbons(p.medals)}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
       const humans = ps.filter((p) => !p.bot).length;
       return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <em>${ps.length} ${ps.length === 1 ? 'player' : 'players'}${humans && humans < ps.length ? ` · ${humans} human` : ''}</em><span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Medals</th><th>Ping</th></tr>${rows}</table></div>`;
     });

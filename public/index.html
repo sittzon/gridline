@@ -58,6 +58,7 @@
   <link rel="modulepreload" href="/js/command.js">
   <link rel="modulepreload" href="/js/detail.js">
   <link rel="modulepreload" href="/js/faces.js">
+  <link rel="modulepreload" href="/js/friends.js">
   <link rel="modulepreload" href="/js/hdtex.js">
   <link rel="modulepreload" href="/js/houses.js">
   <link rel="modulepreload" href="/js/hud.js">
@@ -246,8 +247,9 @@
     <div class="panel reg small">
       <h2>PAUSED</h2>
       <button id="resume" class="primary" data-pad="1">RESUME</button>
-      <nav class="tabs"><button data-tab="controls" data-pad="4">Controls</button><button data-tab="settings" class="on" data-pad="5">Settings</button><button data-tab="profile" id="profileTabBtn">Profile</button><button data-tab="match" id="matchTabBtn" hidden>Match</button></nav>
+      <nav class="tabs"><button data-tab="controls" data-pad="4">Controls</button><button data-tab="settings" class="on" data-pad="5">Settings</button><button data-tab="profile" id="profileTabBtn">Profile</button><button data-tab="friends">Friends <span class="friendsCount"></span></button><button data-tab="match" id="matchTabBtn" hidden>Match</button></nav>
       <div class="tab profileCard" data-tab="profile" hidden></div>
+      <div class="tab friendsCard" data-tab="friends" hidden></div>
       <div id="controlsSheet" class="tab" data-tab="controls" hidden></div>
       <div id="matchSheet" class="tab" data-tab="match" hidden>
         <p class="note">You command this match. Everything you do here is announced in chat; <b>/help</b> in chat lists the same commands.</p>
@@ -285,6 +287,10 @@
       <details id="profileBox">
         <summary>Profile</summary>
         <div class="profileCard"></div>
+      </details>
+      <details id="friendsBox">
+        <summary>Friends <span class="friendsCount"></span></summary>
+        <div class="friendsCard"></div>
       </details>
       <details id="settings">
         <summary data-pad="3">Settings</summary>

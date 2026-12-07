@@ -114,18 +114,32 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 #profileBox { text-align: left; border-top: 1px solid var(--line); padding-top: 10px; flex-shrink: 0; }
 #profileBox summary { cursor: pointer; letter-spacing: .16em; font-size: 12px; color: var(--dim); text-transform: uppercase; }
 .profileCard .pcName { font-size: 15px; margin: 8px 0 2px; color: var(--fg); }
-.profileCard .pcTag { color: var(--faint); margin-left: 2px; font-size: 12px; }
+.profileCard .pcTag, .friendsCard .pcTag { color: var(--faint); margin-left: 2px; font-size: 12px; }
 .profileCard .pcRow { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--dim); margin: 3px 0; }
 .profileCard .pcRow b { color: var(--fg); font-weight: 400; text-align: right; }
-.profileCard .note { font-size: 12px; color: var(--dim); margin: 6px 0; }
-.profileCard .pcCode { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
-.profileCard .pcCode code { flex: 1; font-size: 14px; letter-spacing: .08em; color: var(--fg); user-select: all; }
-.profileCard .pcActs { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
-.profileCard .pcUse { display: flex; gap: 6px; margin: 6px 0; }
-.profileCard .pcUse input { flex: 1; min-width: 0; font-size: 14px; letter-spacing: .06em; text-transform: uppercase; }
-.profileCard .pcQr { text-align: center; margin: 8px 0; }
-.profileCard .pcQr canvas { width: 180px; height: 180px; image-rendering: pixelated; background: #fff; }
-.profileCard .pcMsg { color: var(--fg); }
+.profileCard .note, .friendsCard .note { font-size: 12px; color: var(--dim); margin: 6px 0; }
+.profileCard .pcCode, .friendsCard .pcCode { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.profileCard .pcCode code, .friendsCard .pcCode code { flex: 1; font-size: 14px; letter-spacing: .08em; color: var(--fg); user-select: all; }
+.profileCard .pcActs, .friendsCard .pcActs { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.profileCard .pcUse, .friendsCard .pcUse { display: flex; gap: 6px; margin: 6px 0; }
+.profileCard .pcUse input, .friendsCard .pcUse input { flex: 1; min-width: 0; font-size: 14px; letter-spacing: .06em; text-transform: uppercase; }
+.profileCard .pcQr, .friendsCard .pcQr { text-align: center; margin: 8px 0; }
+.profileCard .pcQr canvas, .friendsCard .pcQr canvas { width: 180px; height: 180px; image-rendering: pixelated; background: #fff; }
+.profileCard .pcMsg, .friendsCard .pcMsg { color: var(--fg); }
+#friendsBox { text-align: left; border-top: 1px solid var(--line); padding-top: 10px; flex-shrink: 0; }
+#friendsBox summary { cursor: pointer; letter-spacing: .16em; font-size: 12px; color: var(--dim); text-transform: uppercase; }
+.friendsCount { color: var(--accent); letter-spacing: .05em; text-transform: none; }
+.friendsCard .frRow { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: var(--fg); margin: 4px 0; }
+.friendsCard .frRow small { display: block; font-size: 11px; color: var(--dim); }
+.friendsCard .frRow.on .frName { color: var(--accent); }
+.friendsCard .frBtns { display: flex; gap: 4px; flex-shrink: 0; }
+.friendsCard .frName { color: var(--fg); text-decoration: none; }
+.friendsCard .frMore { display: flex; gap: 6px; margin: 0 0 6px 10px; }
+#menu .friendsCard .frHide, .friendsCard .frHide { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 12px; letter-spacing: .04em; text-transform: none; color: var(--dim); margin: 10px 0 4px; }
+.friendsCard .frHide input { width: auto; margin: 0; }
+.friendsCard .pcUse input { text-transform: none; letter-spacing: .02em; }
+.friendsCard .frLink { font-size: 11px; word-break: break-all; }
+#scoreboard small.fr { color: var(--accent); }
 #playedBefore { margin: 6px 0 0; font-size: 12px; color: var(--dim); text-align: left; }
 button.link { background: none; border: 0; padding: 0; color: var(--accent, #e6c34d); cursor: pointer; font: inherit; text-decoration: underline; }
 #settings summary { cursor: pointer; letter-spacing: .16em; font-size: 12px; color: var(--dim); text-transform: uppercase; }

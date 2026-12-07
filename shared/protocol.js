@@ -1,12 +1,12 @@
 // Compact binary protocol. Every message starts with a u8 type.
-export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8, SQUAD: 9, CALLOUT: 10, ACK: 11, MAP: 12, CMD: 13, OFFER: 14, VOTE: 15, PROVE: 16, PROFILE: 17 };   // VOTE: u8 the map voted for (the snapshot's vote, in order)
+export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8, SQUAD: 9, CALLOUT: 10, ACK: 11, MAP: 12, CMD: 13, OFFER: 14, VOTE: 15, PROVE: 16, PROFILE: 17, FRIEND: 18 };   // VOTE: u8 the map voted for (the snapshot's vote, in order)
 // The match commander (server/commands.js): C.CMD long str (writeLongStr) JSON command ({ cmd, ... }, as the admin route takes them; the
 // answer comes back as a chat line to them alone). S.OFFER u8 seconds to answer (0: the offer is gone), str why;
 // C.OFFER u8 1 accept / 0 decline. The roster's flags byte: bit 0 a bot, bit 1 the match commander. C.HELLO's flags:
 // bit 0 a viewer; bit 1 (with it) a passive one - a tool looking on (tools/commander.js), which doesn't count as anyone
 // connected, so a match paused for want of anyone (server/lobby.js idleMs) stays paused.
 export const HELLO_FLAG = { VIEWER: 1, PASSIVE: 2 };
-export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6, CALLOUT: 7, DELTA: 8, MAP: 9, MATCH: 10, OFFER: 11, CHALLENGE: 12, PROFILE: 13 };
+export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6, CALLOUT: 7, DELTA: 8, MAP: 9, MATCH: 10, OFFER: 11, CHALLENGE: 12, PROFILE: 13, FRIENDS: 14 };
 // A player's profile (docs/profile-plan.md, server/profiles.js): C.HELLO may end with str its public key (Ed25519,
 // base64url). The server then answers S.CHALLENGE (str this server's id, str a fresh nonce) before anything else, and
 // the client C.PROVE: 64 bytes, its signature of proofMessage(server id, nonce). A hello without a key joins as
@@ -15,6 +15,9 @@ export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK:
 // moveMessage(the new key): the server moves that key's record to the new one and stops taking the old (protocol 125).
 // The profile document - name, class, loadouts, attachments, kept per field with when it was changed: S.PROFILE (long
 // str JSON) the newest this server has, after the proof; C.PROFILE (long str JSON) the client's, whenever it changes.
+// Friends (server/friends.js): C.FRIEND (long str JSON { op, ... }) from a player or a title-screen viewer with a profile;
+// S.FRIENDS (long str JSON) their friends, requests and who's where, whenever it changes. After the moves C.HELLO may
+// name a friend to join (str their key): a new player goes to that friend's side and squad (protocol 126).
 // Which match (server/lobby.js, docs/multi-match-plan.md). C.HELLO is u16 version, str token, str name, u8 flags
 // (bit 0: a viewer), then what to join (and after it, the device: readHello): u8 JOIN kind and its argument (none for HOUSE; u16 id; str code; str rules
 // as JSON for CREATE). A hello without it joins the house match, and a resume token finds its own match whatever
@@ -65,7 +68,7 @@ export function readHello(r) {
   const device = r.left >= 2 ? readLongStr(r) : '';
   const pid = r.left ? r.str() : '', moves = [];
   for (let n = r.left ? Math.min(r.u8(), 4) : 0; n > 0; n--) { const from = r.str(); r.need(64); moves.push({ from, sig: r.u.slice(r.o, r.o + 64) }); r.o += 64; }
-  return { version, token, name, flags, join, device, pid, moves };
+  return { version, token, name, flags, join, device, pid, moves, with: r.left ? r.str() : '' };
 }
 // what a profile signs to prove itself to a server: bound to that server's id, so a signature given to one server
 // can't be passed on to log in somewhere else, and to its nonce, so it can't be used twice

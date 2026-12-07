@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { BotBrain } from '../server/bots.js';
-import { CALLOUT, SPOT, ORDER, BEACON_SPAWN, PROJ, CLASS, TICK_RATE, BOOM, KW } from '../shared/constants.js';
+import { CALLOUT, SPOT, ORDER, BEACON_SPAWN, SQUAD_SPAWN, PROJ, CLASS, TICK_RATE, BOOM, KW } from '../shared/constants.js';
+import { VDEF, VT } from '../shared/vehicles.js';
 
 const seconds = (game, s) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) game.update(); };
 function openGround(game) {
@@ -117,4 +118,31 @@ test('a shell that wrecks two spawn beacons as it bursts leaves the projectiles 
   assert.doesNotThrow(() => game.updateProjectiles());
   assert.equal(bursts, 1, 'the shell bursts once');
   assert.ok(!game.projectiles.some((p) => p.id === 950 || p.type === PROJ.BEACON && p.team === 1), 'the shell and both beacons gone');
+});
+
+test('spawning on a squadmate in a vehicle seats you in a free seat of it; a full one, or a cable car, is no spawn', () => {
+  const { game, a, b } = trio();
+  const tank = game.vehicles.find((v) => v.type === VT.TANK && v.alive);
+  for (const v of game.vehicles) for (let i = 0; i < v.occ.length; i++) if (v.occ[i] === a.id || v.occ[i] === b.id) v.occ[i] = -1;
+  tank.occ.fill(-1); tank.team = 0;
+  Object.assign(a.s, { x: tank.x, y: tank.y, z: tank.z });
+  assert.ok(game.tryEnter(a), 'a climbs into the tank');
+  a.lastDamageTick = -9999;
+  assert.ok(game.safeSquadMate(a), 'a squadmate in a vehicle with room is somewhere to spawn');
+  b.s.alive = 0; b.health = 0;
+  game.spawn(b, SQUAD_SPAWN + a.id);
+  assert.equal(b.s.veh, tank.id, 'b deploys into the tank');
+  assert.notEqual(b.s.seat, a.s.seat);
+  assert.equal(tank.occ[b.s.seat], b.id);
+  assert.ok(b.alive);
+  // full: no seat left, so a is no spawn point, and b goes to the nearest base instead
+  game.leaveVehicle(b, true); b.s.alive = 0; b.health = 0;
+  for (let i = 0; i < VDEF[tank.type].seats.length; i++) if (tank.occ[i] < 0) tank.occ[i] = 99;
+  assert.equal(game.safeSquadMate(a), false);
+  game.spawn(b, SQUAD_SPAWN + a.id);
+  assert.equal(b.s.veh, -1, 'not into a full vehicle');
+  // hurt just now: not a spawn
+  for (let i = 0; i < tank.occ.length; i++) if (tank.occ[i] === 99) tank.occ[i] = -1;
+  a.lastDamageTick = game.tick;
+  assert.equal(game.safeSquadMate(a), false);
 });

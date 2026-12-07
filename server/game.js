@@ -137,6 +137,7 @@ export class Game {
     this.roundsToWin = Math.max(0, Math.min(5, roundsToWin | 0));
     this.series = [0, 0]; this.matchWinner = -1; this.onMatchOver = null; this.matchDone = false;
     this.onSession = null;   // (kind 'join' | 'away' | 'back' | 'team' | 'leave', player, why): a human's play session (server/history.js, wired by the lobby)
+    this.onFriend = null;       // (player or viewer, JSON): an act about friends (server/friends.js, wired by the lobby)
     this.onProfileDoc = null;   // (player, JSON): a profile's document changed (server/profiles.js saveDoc, wired by the lobby)
     this.onRound = null;     // (kind 'start' | 'end' | 'close', info): the rounds played (server/history.js; 'end': { winner, tickets, why })
     // the match commander (server/commands.js; player-made matches only: the lobby sets commandable and matchHooks)
@@ -419,7 +420,7 @@ export class Game {
           return ws.close(4008, 'rate limit');
         }
         if (type === C.MAP) { if (player.conn === ws) this.confirmMap(player, r.str()); return; }   // (not from a socket a resume replaced)
-        if (player.spectator) { if (type === C.PING || type === C.ACK) this.onMessage(player, type, r); return; }   // a viewer can only ping (and confirm snapshots)
+        if (player.spectator) { if (type === C.PING || type === C.ACK) this.onMessage(player, type, r); else if (type === C.FRIEND && player.pid) this.onFriend?.(player, readLongStr(r)); return; }   // a viewer can only ping (and confirm snapshots), and with a profile see to its friends
         if (!player.ready && type !== C.PING) return;   // until it has the map, whatever it says is about another world
         this.onMessage(player, type, r);
       } catch (e) {
@@ -440,7 +441,12 @@ export class Game {
     if (hello) player = this.admit(ws, ip, hello);
     return player;
   }
-  admit(ws, ip, hello) { return hello.flags & HELLO_FLAG.VIEWER ? this.attachSpectator(ws, ip, !!(hello.flags & HELLO_FLAG.PASSIVE)) : this.attach(ws, hello.token, hello.name, ip, hello.device, hello.pid); }
+  admit(ws, ip, hello) {
+    if (!(hello.flags & HELLO_FLAG.VIEWER)) return this.attach(ws, hello.token, hello.name, ip, hello.device, hello.pid, hello.with);
+    const v = this.attachSpectator(ws, ip, !!(hello.flags & HELLO_FLAG.PASSIVE));
+    if (v && hello.pid) { v.pid = hello.pid; v.name = sanitizeName(hello.name) || ''; }   // (a title screen with a profile: its friends see it on)
+    return v;
+  }
   // the human this resume token belongs to, if they're in this match (server/lobby.js: a reload lands back in it)
   hasToken(token) {
     if (!token) return false;
@@ -507,6 +513,18 @@ export class Game {
     return { counts: this.teamCounts(), moved };
   }
 
+  // A player joining a friend (server/friends.js Join: C.HELLO's friend) goes to their side and into their squad; with
+  // the squad full, onto their side, and told so. A soldier on the field changing sides dies and redeploys, as a
+  // player's own switch does.
+  joinFriend(p, withPid) {
+    const friend = withPid && [...this.players.values()].find((q) => q !== p && !q.bot && q.pid === withPid);
+    if (!friend || (friend.team === p.team && friend.squad === p.squad)) return;
+    if (friend.team !== p.team) this.movePlayer(p, friend.team);
+    if (!this.assignSquad(p, friend.team, friend.squad)) this.evTo(p).u8(E.CHAT).u8(255).str(`${friend.name}’s squad is full: you’re on their side`);
+    this.balanceBots();
+    this.rosterDirty = true;
+  }
+
   // the same profile joined from somewhere else (server/lobby.js takeOver): this one is signed out of the match
   replaced(p) {
     if (p.conn) { const ws = p.conn; p.conn = null; try { this.sendKick(ws, 'You’re playing on another device'); } catch { /* socket gone */ } }
@@ -524,7 +542,8 @@ export class Game {
 
   // device: the JSON its hello ended with (shared/device.js), kept on the player for the play history
   // pid: the profile it proved (server/lobby.js), '' for none
-  attach(ws, token, rawName, ip, device = '', pid = '') {
+  // withPid: a friend to join (their side and squad, if there's room)
+  attach(ws, token, rawName, ip, device = '', pid = '', withPid = '') {
     const name = sanitizeName(rawName) || 'Soldier', dev = cleanDevice(device);
     let p = null;
     if (token) for (const q of this.players.values()) if (!q.bot && q.token === token) { p = q; break; }
@@ -533,6 +552,7 @@ export class Game {
       p.name = name;
       if (dev) p.device = dev;
       if (pid && pid !== p.pid) { p.pid = pid; this.onSession?.('profile', p); }   // (a page reloaded under a new code: what it plays from now on is the new key's)
+      this.joinFriend(p, withPid);   // (back within the grace period after leaving, to join a friend: their side and squad all the same)
       if (p.disconnectedAt) this.onSession?.('back', p);
       p.lastActive = Date.now();
       this.log(`[net] ${name} resumed session (${ip})`);
@@ -552,6 +572,7 @@ export class Game {
       p.device = dev;
       p.pid = pid || '';
       if (p.pid && this.mutedPids.has(p.pid)) p.muted = true;
+      this.joinFriend(p, withPid);
       this.onSession?.('join', p);
     }
     p.conn = ws; p.heardAt = Date.now();
@@ -747,7 +768,8 @@ export class Game {
         break;
       }
       case C.OFFER: this.answerOffer(p, r.u8() === 1); break;
-      case C.PROFILE: { const text = readLongStr(r); if (p.pid) this.onProfileDoc?.(p, text); break; }   // (the player's profile document: server/profiles.js saveDoc)
+      case C.PROFILE: { const text = readLongStr(r); if (p.pid) this.onProfileDoc?.(p, text); break; }
+      case C.FRIEND: { const text = readLongStr(r); if (p.pid) this.onFriend?.(p, text); break; }   // (server/friends.js)   // (the player's profile document: server/profiles.js saveDoc)
       case C.VOTE: { const i = r.u8(); if (this.vote?.open && i < this.vote.options.length) this.vote.votes.set(p.id, i); break; }   // (one each; a change replaces it)
       default: throw new Error('unknown message');
     }
@@ -2080,7 +2102,8 @@ export class Game {
 
   safeSquadMate(p) {
     const s = p.s;
-    if (!p.alive || p.disconnectedAt || !s.onGround || s.veh >= 0 ||
+    if (s.veh >= 0) return !!this.mateSeat(p);   // (in a vehicle: a free seat in it - game.js spawn - whatever's outside)
+    if (!p.alive || p.disconnectedAt || !s.onGround ||
         this.tick - Math.max(p.lastDamageTick, p.lastFireTick) < ABILITY.squadSafe * TICK_RATE) return false;
     for (const enemy of this.players.values()) {
       if (!enemy.alive || enemy.team === p.team) continue;
@@ -2088,6 +2111,18 @@ export class Game {
       if (d < SPAWN_SAFE.mateNear || (d < SPAWN_SAFE.mateSeen && this.map.visible(s.x, s.y + eyeHeight(s), s.z, e.x, e.y + eyeHeight(e), e.z))) return false;
     }
     return true;
+  }
+
+  // A squadmate's vehicle with room: alive, not a cable car or the armoured train (they have their own ways in), the
+  // squadmate not hurt in the last few seconds (ABILITY.squadSafe), and a free seat - for joiner, one they may take
+  // (takeable: the train's guns its holders'), else any. -> the seat, or null
+  mateSeat(mate, joiner = null) {
+    const v = this.vehicles[mate.s.veh];
+    if (!mate.alive || mate.disconnectedAt || !v?.alive || v.hidden || this.tick - mate.lastDamageTick < ABILITY.squadSafe * TICK_RATE) return null;
+    const D = VDEF[v.type];
+    if (D.cable || D.rail) return null;
+    for (let i = 0; i < D.seats.length; i++) if (v.occ[i] < 0 && (!joiner || this.takeable(joiner, v, i))) return i;
+    return null;
   }
 
   squadAnchor(p, choice) {
@@ -2190,7 +2225,19 @@ export class Game {
       }
     }
     const mate = this.squadAnchor(p, choice);
-    if (mate) {
+    if (mate && mate.s.veh >= 0) {   // into a free seat of the squadmate's vehicle
+      const v = this.vehicles[mate.s.veh], seat = this.mateSeat(mate, p);
+      if (seat !== null) {
+        this.deployAt(p, v.x, v.y, v.z, v.yaw);
+        const s = p.s;
+        v.occ[seat] = p.id;
+        s.veh = v.id; s.seat = seat; s.crouch = 0; s.prone = 0; s.ads = 0; s.reload = 0; s.chute = 0; s.onGround = 0;
+        if (seat === 0) v.stepTick = this.tick;
+        this.syncOccupant(p, v);
+        return;
+      }
+    }
+    if (mate && mate.s.veh < 0) {
       const ms = mate.s, sin = Math.sin(ms.yaw), cos = Math.cos(ms.yaw);
       for (const [back, side] of [[1.6, 0], [1.4, 1], [1.4, -1], [0.4, 1.4], [0.4, -1.4]]) {
         const x = ms.x + sin * back + cos * side, z = ms.z + cos * back - sin * side;

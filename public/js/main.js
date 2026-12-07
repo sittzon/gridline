@@ -28,6 +28,7 @@ import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { renderProfileCards, openCodeEntry } from './profile-card.js';
 import { profile as playerProfile, takeCodeFromAddress } from './profile.js';
+import { FriendsUI, takeInviteFromAddress } from './friends.js';
 import { trainSolid, railCut, railPieceAt, TRAIN } from '/shared/train.js';
 import { CABLE, PIPE, RAIL, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
@@ -959,6 +960,7 @@ function startRoadJob(hash, bytes) {
 Renderer.roadJob = (m, S) => roadJobs.get(m.hash)?.then((r) => (r && r.S === S ? r.v : null)) ?? null;
 const net = new Net({
   mapArrived: startRoadJob,
+  friends: (d) => { friendsUI.update(d); G.friendIds = friendsUI.ids; },   // (public/js/friends.js)
   device: () => deviceFacts({ gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass }),   // (the play history's sessions: shared/device.js)
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
   // menu stays live, and the renderer then starts without stalling behind the compiles
@@ -971,6 +973,7 @@ const net = new Net({
   },
   welcome(w) {
     if (!map) boot('welcome received');
+    if (!w.spectate) $('#playedBefore').hidden = true;   // (joined: no longer a new profile here)
     const keepSpec = w.spectate && G.holdView ? G.spec : null;   // after Leave match: the title watches on from the shot it flew to
     const newRound = G.round !== w.round || map?.hash !== w.map.hash;   // (by what the map is: a restarted server may build another under the same key)
     if (!map || newRound) initWorld(w.level, w.map);
@@ -8973,8 +8976,19 @@ for (const b of document.querySelectorAll('#pause .tabs button')) b.addEventList
   for (const x of document.querySelectorAll('#pause .tabs button')) x.classList.toggle('on', x === b);
   for (const t of document.querySelectorAll('#pause .tab')) t.hidden = t.dataset.tab !== b.dataset.tab;
   if (b.dataset.tab === 'profile') showProfile();
+  if (b.dataset.tab === 'friends') friendsUI.render();
   putScroll();
 });
+// Friends (public/js/friends.js, server/friends.js): the title's Friends box and the pause menu's Friends tab; Join goes
+// into a friend's match, on their side and in their squad (C.HELLO's friend)
+const friendsUI = new FriendsUI({
+  send: (op) => net.sendFriend(op),
+  join: (f) => { net.withPid = f.pid; lobby.h.deploy(f.code ? { kind: JOIN.CODE, code: f.code } : { kind: JOIN.ID, id: f.match }); },
+  inGame: () => G.inGame,
+  notify: (text) => hud.notice(text.toUpperCase(), '#f2c14e', 3.5, 2),
+});
+$('#friendsBox').addEventListener('toggle', () => { if ($('#friendsBox').open) friendsUI.render(); });
+{ const inv = takeInviteFromAddress(); if (inv) { friendsUI.act({ op: 'redeem', token: inv }); $('#friendsBox').open = true; } }
 // the Profile card (public/js/profile-card.js): on the title's Profile box opening and the pause menu's tab
 function showProfile() { renderProfileCards($('#name').value.trim().slice(0, 16) || settings.name, { home: APP_HOME }); }
 $('#profileBox').addEventListener('toggle', () => { if ($('#profileBox').open) showProfile(); });

@@ -45,8 +45,30 @@ const DOC = {
   cls: (v) => Number.isInteger(v) && v >= 0 && v <= 2,
   prim: (v) => Array.isArray(v) && v.length <= 3 && v.every((x) => Number.isInteger(x) && x >= 0 && x < 32),
   att: (v) => Array.isArray(v) && v.length <= 16 && v.every((x) => Number.isInteger(x) && x >= 0 && x < 256),
+  hidden: (v) => typeof v === 'boolean',   // appear offline: friends don't see this player on
+  // friends (step 3): { pid: [name, time, state] }, state FRIEND (want to be friends: theirs too makes it mutual),
+  // NONE (removed, or a request declined) or BLOCKED; merged entry by entry, the newer kept
+  friends: (v) => !!v && typeof v === 'object' && !Array.isArray(v),
 };
 export const DOC_FIELDS = Object.keys(DOC);
+export const FRIEND = 1, NONE = 0, BLOCKED = 2, MAX_FRIENDS = 200;
+// the four hex characters shown after a name (Magnus·a3f9): the key's first two bytes, as the client shows them
+export const tagOf = (pid) => Buffer.from(pid, 'base64url').subarray(0, 2).toString('hex');
+const cleanFriends = (v, now) => {
+  const out = {};
+  for (const [pid, e] of Object.entries(v || {}).slice(0, MAX_FRIENDS * 2)) {
+    if (PID.test(pid) && Array.isArray(e) && e.length === 3 && typeof e[0] === 'string' && e[0].length <= 16 && Number.isFinite(e[1]) && e[1] > 0 && e[1] <= now + 60000 && [NONE, FRIEND, BLOCKED].includes(e[2])) out[pid] = [e[0], e[1], e[2]];
+  }
+  return out;
+};
+// one field of two documents together: the newer; friends entry by entry
+function mergeField(k, a, b) {
+  if (!a) return b; if (!b) return a;
+  if (k !== 'friends') return b[1] > a[1] ? b : a;
+  const m = { ...a[0] };
+  for (const [pid, e] of Object.entries(b[0])) if (!m[pid] || e[1] > m[pid][1]) m[pid] = e;
+  return [m, Math.max(a[1], b[1])];
+}
 // doc, as sent (JSON, or parsed) -> its valid fields as { field: [value, time] } (times past now + a minute refused)
 export function cleanDoc(raw, now = Date.now()) {
   let d = raw;
@@ -55,7 +77,7 @@ export function cleanDoc(raw, now = Date.now()) {
   if (!d || typeof d !== 'object') return out;
   for (const [k, ok] of Object.entries(DOC)) {
     const f = d[k];
-    if (Array.isArray(f) && f.length === 2 && Number.isFinite(f[1]) && f[1] > 0 && f[1] <= now + 60000 && ok(f[0])) out[k] = [f[0], f[1]];
+    if (Array.isArray(f) && f.length === 2 && Number.isFinite(f[1]) && f[1] > 0 && f[1] <= now + 60000 && ok(f[0])) out[k] = [k === 'friends' ? cleanFriends(f[0], now) : f[0], f[1]];
   }
   return out;
 }
@@ -90,6 +112,7 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
       }
     }
     cache.set(pid, rec);
+    if (rec && !indexed.has(pid)) index(rec);
     if (cache.size > 2000) cache.delete(cache.keys().next().value);   // (the oldest looked at)
     return rec;
   }
@@ -99,6 +122,27 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
     kills: 0, deaths: 0, score: 0, medals: 0, classSecs: [0, 0, 0], levels: {}, st: {}, best: { score: 0, kills: 0 },
   });
 
+  // in memory, from every record (the scan at start and each day: prune) and kept up as they change: who asks whom
+  // (requests come to a player whatever server the asker played on last), the tags, the invite tokens
+  const wants = new Map(), tags = new Map(), invites = new Map(), indexed = new Map();   // indexed: pid -> what it put in
+  const addTo = (m, k, v) => { let s = m.get(k); if (!s) m.set(k, (s = new Set())); s.add(v); };
+  function unindex(pid) {
+    const was = indexed.get(pid); if (!was) return;
+    for (const t of was.wants) wants.get(t)?.delete(pid);
+    if (was.tag) tags.get(was.tag)?.delete(pid);
+    for (const k of was.invites) invites.delete(k);
+    indexed.delete(pid);
+  }
+  function index(p) {
+    if (!p?.pid) return;
+    unindex(p.pid);
+    if (p.movedTo) return;
+    const was = { wants: [], tag: tagOf(p.pid), invites: Object.keys(p.invites || {}) };
+    for (const [t, e] of Object.entries(p.doc?.friends?.[0] || {})) if (e[2] === FRIEND) { addTo(wants, t, p.pid); was.wants.push(t); }
+    addTo(tags, was.tag, p.pid);
+    for (const k of was.invites) invites.set(k, p.pid);
+    indexed.set(p.pid, was);
+  }
   const store = (pid, p) => {
     cache.set(pid, p);
     if (!writable) return;
@@ -122,6 +166,7 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
         p.names = Object.fromEntries(ns);
       }
       if (s.device) { p.device = s.device; p.form = s.form ?? p.form; }
+      if (!indexed.has(s.pid)) index(p);
       p.sessions++; p.secs += playedOf(s);   // (the time really played: server/history.js)
       for (const r of s.rounds || []) {
         p.rounds++;
@@ -152,11 +197,11 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
       b.names = Object.fromEntries(Object.entries({ ...a.names, ...b.names }).sort((x, y) => y[1] - x[1]).slice(0, MAX_NAMES));
       if (!b.name) b.name = a.name;
       if (!b.device) { b.device = a.device; b.form = a.form; }
-      const doc = { ...(a.doc || {}) };   // (each field the newer of the two)
-      for (const [k, f] of Object.entries(b.doc || {})) if (!doc[k] || f[1] > doc[k][1]) doc[k] = f;
+      const doc = { ...(a.doc || {}) };   // (each field the newer of the two; friends entry by entry)
+      for (const [k, f] of Object.entries(b.doc || {})) doc[k] = mergeField(k, doc[k], f);
       b.doc = doc;
-      store(to, b);
-      store(from, { pid: from, movedTo: to, first: a.first, last: t, secs: 0 });   // (kept: the old key is refused, not made fresh)
+      store(to, b); index(b);
+      store(from, { pid: from, movedTo: to, first: a.first, last: t, secs: 0 }); unindex(from);   // (kept: the old key is refused, not made fresh)
       log(`[profiles] ${from.slice(0, 6)}… moved to ${to.slice(0, 6)}…`);
       return true;
     },
@@ -167,13 +212,50 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
       if (!PID.test(pid ?? '')) return {};
       const incoming = cleanDoc(raw, now()), p = load(pid) ?? fresh(pid, now()), d = { ...(p.doc || {}) };
       let changed = false;
-      for (const [k, f] of Object.entries(incoming)) if (!d[k] || f[1] > d[k][1]) { d[k] = f; changed = true; }
-      if (changed) { p.doc = d; store(pid, p); }
+      for (const [k, f] of Object.entries(incoming)) { const m = mergeField(k, d[k], f); if (JSON.stringify(m) !== JSON.stringify(d[k])) { d[k] = m; changed = true; } }
+      if (changed) { p.doc = d; store(pid, p); index(p); }
       return d;
+    },
+    // ---- friends (docs/profile-plan.md step 3, server/friends.js)
+    // a player's entry for another set here (their own act: asked, accepted, declined, removed, blocked), as if their
+    // document had said so just now. -> the document
+    setFriend(pid, other, name, state) {
+      if (!PID.test(pid ?? '') || !PID.test(other ?? '') || pid === other) return null;
+      const t = now(), p = load(pid) ?? fresh(pid, t), d = { ...(p.doc || {}) };
+      const map = { ...(d.friends?.[0] || {}) };
+      map[other] = [String(name || map[other]?.[0] || '').slice(0, 16), Math.max(t, (map[other]?.[1] || 0) + 1), state];
+      const live = Object.entries(map);
+      if (live.length > MAX_FRIENDS * 2) for (const [k] of live.filter(([, e]) => e[2] === NONE).sort((a, b) => a[1][1] - b[1][1]).slice(0, live.length - MAX_FRIENDS * 2)) delete map[k];   // (the oldest removed ones go first)
+      d.friends = [map, Math.max(t, d.friends?.[1] || 0)];
+      p.doc = d; store(pid, p); index(p);
+      return d;
+    },
+    // a player's friends map ({ pid: [name, time, state] })
+    friendsOf(pid) { return this.get(pid)?.doc?.friends?.[0] ?? {}; },
+    // who has asked to be this player's friend (or is one): the profiles whose map has them as FRIEND
+    wanting(pid) { return [...(wants.get(pid) ?? [])]; },
+    // the profiles here called this with this tag (Magnus·a3f9)
+    byTag(name, tag) {
+      const n = String(name || '').trim().toLowerCase();
+      return [...(tags.get(String(tag || '').toLowerCase()) ?? [])].filter((pid) => (load(pid)?.name || load(pid)?.doc?.name?.[0] || '').toLowerCase() === n);
+    },
+    // an invite link's token (a week, a few at a time): whoever redeems it and this player become friends
+    invite(pid) {
+      if (!PID.test(pid ?? '')) return null;
+      const t = now(), p = load(pid) ?? fresh(pid, t), token = randomBytes(9).toString('base64url');
+      p.invites = Object.fromEntries(Object.entries(p.invites || {}).filter(([, until]) => until > t).slice(-4));
+      p.invites[token] = t + 7 * DAY;
+      store(pid, p); index(p);
+      return token;
+    },
+    // the player an invite token was made by (null: no such token, or out of date)
+    invitedBy(token) {
+      const pid = invites.get(String(token || ''));
+      return pid && (load(pid)?.invites?.[token] ?? 0) > now() ? pid : null;
     },
     // the record as this server has it (null: never seen, or not kept here)
     get(pid) { return PID.test(pid ?? '') ? load(pid) : null; },
-    // forget the throwaway profiles: little play, not back in a while. -> how many
+    // forget the throwaway profiles: little play, not back in a while, no friends (and index the rest). -> how many
     async prune() {
       if (!writable) return 0;
       const cut = now() - pruneDays * DAY;
@@ -183,7 +265,8 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
           if (!f.endsWith('.json')) continue;
           try {
             const p = JSON.parse(await readFile(join(players, f), 'utf8'));
-            if (!p.movedTo && p.secs < throwaway && p.last < cut) { await unlink(join(players, f)); cache.delete(p.pid); n++; }
+            if (!p.movedTo && p.secs < throwaway && p.last < cut && !Object.keys(p.doc?.friends?.[0] || {}).length) { await unlink(join(players, f)); cache.delete(p.pid); unindex(p.pid); n++; }
+            else if (!indexed.has(p.pid)) index(cache.get(p.pid) ?? p);
           } catch { /* unreadable: left for a person to look at */ }
         }
       } catch (e) { log(`[profiles] prune failed (${e.code || e.message})`); }

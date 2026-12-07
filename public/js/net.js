@@ -34,12 +34,13 @@ export class Net extends Connection {
     let device = '';
     if (!this.spectate) try { device = JSON.stringify(this.h.device?.() ?? null); } catch { /* none */ }
     writeLongStr(w, device === 'null' ? '' : device);
-    if (!this.spectate) {   // the player's profile: the server asks it to prove itself (S.CHALLENGE); its earlier keys hand their records on
-      w.str(profile.ensure());
-      const moves = profile.moves().slice(0, 4);
-      w.u8(moves.length);
-      for (const m of moves) w.str(m.from).raw(m.sig);
-    }
+    // the player's profile - the title screen's too, for its friends: the server asks it to prove itself (S.CHALLENGE);
+    // its earlier keys hand their records on; then the friend to join, if any (their side and squad)
+    w.str(profile.ensure());
+    const moves = profile.moves().slice(0, 4);
+    w.u8(moves.length);
+    for (const m of moves) w.str(m.from).raw(m.sig);
+    w.str(this.spectate ? '' : this.withPid || '');
     return w.bytes();
   }
   // the server's challenge to the profile in the hello: its signature of the server's id and nonce (C.PROVE)
@@ -56,8 +57,11 @@ export class Net extends Connection {
     if (this.spectate || !Object.keys(profile.doc).length || this.ws?.readyState !== 1) return;
     this.ws.send(writeLongStr(new Writer(512).u8(C.PROFILE), JSON.stringify(profile.doc)).bytes());
   }
+  // an act about friends (server/friends.js)
+  sendFriend(op) { if (this.ws?.readyState === 1) this.ws.send(writeLongStr(new Writer(256).u8(C.FRIEND), JSON.stringify(op)).bytes()); }
   readWelcome(r) {
     this.loading = false;
+    if (!this.spectate) this.withPid = '';   // (the friend was joined: the next join is the player's own choice)
     this.sendDoc();
     if (!this.spectate) try { localStorage.setItem('gl.profile.joined', '1'); } catch { /* none */ }   // (the title's "Played before?" is for a profile that never joined)
     const { hash } = this.offer;
@@ -69,6 +73,7 @@ export class Net extends Connection {
     switch (type) {
       case S.MATCH: this.match = readMatch(r); this.h.match?.(this.match); break;
       case S.CHALLENGE: this.prove(r.str(), r.str()); break;
+      case S.FRIENDS: { let d = null; try { d = JSON.parse(readLongStr(r)); } catch { /* not ours */ } if (d) this.h.friends?.(d); break; }
       case S.PROFILE: { let doc = null; try { doc = JSON.parse(readLongStr(r)); } catch { /* not ours */ } if (doc) profile.merge(doc); break; }
       case S.OFFER: { const secs = r.u8(); this.h.offer?.(secs, r.str()); break; }
       case S.MAP: this.takeMap(readMapOffer(r)); break;
