@@ -23,7 +23,7 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'gridline-prediction-'));
   writeFileSync(join(dir, 'proving-ground.glmap'), saveLevel('1337', 'proving-ground').bytes);
   await Promise.all(SERVERS.map(({ env }, i) => {
-    const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, HISTORY: '0', PORT: String(BASE + i), HOST: '127.0.0.1', BOTS: '0', BOT_FILL: '0', MAPS_DIR: dir, ADMIN_TOKEN: 'prediction-test-only-token', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, HISTORY: '0', PROFILES: '0', PORT: String(BASE + i), HOST: '127.0.0.1', BOTS: '0', BOT_FILL: '0', MAPS_DIR: dir, ADMIN_TOKEN: 'prediction-test-only-token', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     procs.push(proc);
     return new Promise((res, rej) => { proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }); proc.on('exit', (c) => rej(new Error(`server exited ${c}`))); });
   }));

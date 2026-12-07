@@ -23,6 +23,7 @@ services:
     volumes:
       - telemetry:/app/telemetry   # device performance samples (server/telemetry.js; TELEMETRY: "0" turns them off)
       - history:/app/history       # who played, when and how long (server/history.js; the commanders' History view)
+      - profiles:/app/profiles     # players' profiles and records (server/profiles.js): kept across redeploys; `docker compose down -v` deletes them
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     deploy:
@@ -33,3 +34,4 @@ services:
 volumes:
   telemetry:
   history:
+  profiles:

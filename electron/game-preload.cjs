@@ -6,4 +6,7 @@ contextBridge.exposeInMainWorld('gridlineApp', {
   home: !!homeArg && location.origin === homeArg.slice('--gl-home='.length),
   joinServer: () => ipcRenderer.invoke('gl:open-connect'),
   playLocal: (musicAt) => ipcRenderer.invoke('gl:play-local', musicAt),
+  // the player's profile, the app's for every server (main.cjs profile): its public key, and signatures of what a
+  // server asks it to sign (the page never sees the key)
+  profile: { pid: ipcRenderer.sendSync('gl:profile-key'), sign: (msg) => ipcRenderer.invoke('gl:profile-sign', msg) },
 });

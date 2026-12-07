@@ -26,6 +26,7 @@ import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
+import { renderProfileCards } from './profile-card.js';
 import { trainSolid, railCut, railPieceAt, TRAIN } from '/shared/train.js';
 import { CABLE, PIPE, RAIL, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
@@ -8955,8 +8956,12 @@ for (const b of document.querySelectorAll('#pause .tabs button')) b.addEventList
   keepScroll();
   for (const x of document.querySelectorAll('#pause .tabs button')) x.classList.toggle('on', x === b);
   for (const t of document.querySelectorAll('#pause .tab')) t.hidden = t.dataset.tab !== b.dataset.tab;
+  if (b.dataset.tab === 'profile') showProfile();
   putScroll();
 });
+// the Profile card (public/js/profile-card.js): on the title's Profile box opening and the pause menu's tab
+function showProfile() { renderProfileCards($('#name').value.trim().slice(0, 16) || settings.name, { home: APP_HOME }); }
+$('#profileBox').addEventListener('toggle', () => { if ($('#profileBox').open) showProfile(); });
 $('#resume').addEventListener('click', () => closeMenu());
 // The pause menu keeps the mouse captured when it can: P opens it with the game's own pointer, so going back to the
 // fight needs no new pointer-lock request (Safari shows a "pointer is hidden" banner on every request). Only Esc,

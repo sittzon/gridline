@@ -16,4 +16,5 @@ maps/*.glproject
 telemetry
 **/.DS_Store
 history
+profiles
 .env

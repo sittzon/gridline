@@ -77,6 +77,7 @@ class Player {
     this.msgBudget = MSG_BURST; this.chatBudget = 3;
     this.joinedAt = Date.now(); this.ip = '';   // (the match commander's queue goes by join order)
     this.heardAt = Date.now();   // the last message from its client (Game.dropSilent)
+    this.pid = '';   // the player's profile (server/profiles.js): its public key, proven at the join; '' for none
     this.lastActive = Date.now();   // the last time this human did anything: moved, aimed, pressed, deployed, wrote (IDLE)
     this.playMs = 0;   // the time they've played here: in a round, alive or active within IDLE.play (the play history counts it)
   }
@@ -141,7 +142,8 @@ export class Game {
     this.commandable = false; this.commander = -1; this.commandOffer = null; this.handoverDue = false;
     this.matchHooks = null; this.onNoCommander = null; this.heavyAt = 0;
     this.vote = null;   // the next-map vote on the round-end card: { options: [level keys], votes: Map(player id -> option), open }
-    this.bans = { tokens: new Set(), ips: new Map() };   // kicked by the commander: the token for the match's life, the address a while   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
+    this.bans = { tokens: new Set(), ips: new Map(), pids: new Set() };   // kicked by the commander: the token and profile for the match's life, the address a while   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
+    this.mutedPids = new Set();   // muted profiles: a rejoin is still muted
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
     this.maps = maps || new MapFiles();   // what this server built, as the clients get it (server/maps.js; one store for every match: server/lobby.js)
@@ -437,7 +439,7 @@ export class Game {
     if (hello) player = this.admit(ws, ip, hello);
     return player;
   }
-  admit(ws, ip, hello) { return hello.flags & HELLO_FLAG.VIEWER ? this.attachSpectator(ws, ip, !!(hello.flags & HELLO_FLAG.PASSIVE)) : this.attach(ws, hello.token, hello.name, ip, hello.device); }
+  admit(ws, ip, hello) { return hello.flags & HELLO_FLAG.VIEWER ? this.attachSpectator(ws, ip, !!(hello.flags & HELLO_FLAG.PASSIVE)) : this.attach(ws, hello.token, hello.name, ip, hello.device, hello.pid); }
   // the human this resume token belongs to, if they're in this match (server/lobby.js: a reload lands back in it)
   hasToken(token) {
     if (!token) return false;
@@ -450,7 +452,7 @@ export class Game {
   kick(id, reason = 'Kicked by server admin', { ban = false } = {}) {
     const p = this.players.get(id);
     if (!p) return null;
-    if (ban) { if (p.token) this.bans.tokens.add(p.token); if (p.ip) this.bans.ips.set(p.ip, Date.now() + 10 * 60000); }   // (the address only a while: others may share it)
+    if (ban) { if (p.token) this.bans.tokens.add(p.token); if (p.pid) this.bans.pids.add(p.pid); if (p.ip) this.bans.ips.set(p.ip, Date.now() + 10 * 60000); }   // (the address only a while: others may share it)
     if (p.conn) { const ws = p.conn; p.conn = null; try { this.sendKick(ws, reason); } catch { /* socket gone */ } }
     this.removePlayer(p, 'kicked');
     this.log(`[admin] kicked ${p.name}${p.bot ? ' (bot)' : ''}`);
@@ -467,6 +469,7 @@ export class Game {
     const p = this.players.get(id);
     if (!p || p.bot) return null;
     p.muted = on === null ? !p.muted : !!on;
+    if (p.pid) { if (p.muted) this.mutedPids.add(p.pid); else this.mutedPids.delete(p.pid); }
     this.log(`[admin] ${p.muted ? 'muted' : 'unmuted'} ${p.name}`);
     if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str(p.muted ? `You are muted by ${by}` : 'You can chat again');
     return { name: p.name, muted: p.muted };
@@ -503,6 +506,15 @@ export class Game {
     return { counts: this.teamCounts(), moved };
   }
 
+  // the same profile joined from somewhere else (server/lobby.js takeOver): this one is signed out of the match
+  replaced(p) {
+    if (p.conn) { const ws = p.conn; p.conn = null; try { this.sendKick(ws, 'You’re playing on another device'); } catch { /* socket gone */ } }
+    this.removePlayer(p, 'another device');
+    this.log(`[net] ${p.name} is playing on another device`);
+    this.balanceBots();
+    this.rosterDirty = true;
+  }
+
   sendKick(ws, reason) {
     const w = new Writer(64); w.u8(S.KICK).str(reason);
     ws.send(w.bytes());
@@ -510,7 +522,8 @@ export class Game {
   }
 
   // device: the JSON its hello ended with (shared/device.js), kept on the player for the play history
-  attach(ws, token, rawName, ip, device = '') {
+  // pid: the profile it proved (server/lobby.js), '' for none
+  attach(ws, token, rawName, ip, device = '', pid = '') {
     const name = sanitizeName(rawName) || 'Soldier', dev = cleanDevice(device);
     let p = null;
     if (token) for (const q of this.players.values()) if (!q.bot && q.token === token) { p = q; break; }
@@ -522,7 +535,7 @@ export class Game {
       p.lastActive = Date.now();
       this.log(`[net] ${name} resumed session (${ip})`);
     } else {
-      if ((token && this.bans.tokens.has(token)) || (this.bans.ips.get(ip) ?? 0) > Date.now()) { this.sendKick(ws, 'You were removed from this match'); return null; }
+      if ((token && this.bans.tokens.has(token)) || (pid && this.bans.pids.has(pid)) || (this.bans.ips.get(ip) ?? 0) > Date.now()) { this.sendKick(ws, 'You were removed from this match'); return null; }
       if (this.humans() >= this.maxPlayers) { this.sendKick(ws, 'Server is full'); return null; }
       if (this.allocId() < 0) {
         const bot = [...this.players.values()].find((q) => q.bot);
@@ -535,6 +548,8 @@ export class Game {
       this.chat(-1, `${name} joined ${TEAM_NAMES[p.team]}`);
       p.fresh = true;
       p.device = dev;
+      p.pid = pid || '';
+      if (p.pid && this.mutedPids.has(p.pid)) p.muted = true;
       this.onSession?.('join', p);
     }
     p.conn = ws; p.heardAt = Date.now();

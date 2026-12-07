@@ -1,6 +1,6 @@
 # Player profiles, friends and ranks: plan
 
-Status: planned (2026-12-07), nothing built yet. The play history it builds on is in place (`server/history.js`: sessions made of rounds, a record per round, the device played on).
+Status: step 1 (the quiet profile) built 2026-12-07: keys on the device and in the desktop app, the signed hello, one place at a time, bans and mutes by profile, the profile on the history's sessions, the per-profile records in `server/profiles.js` on their own Docker volume, pruning, and the Profile card on the title and in the pause menu. The *Played before? Enter your profile code* line waits for step 2, which brings the code. The play history it builds on is in place (`server/history.js`: sessions made of rounds, a record per round, the device played on).
 
 ## What is asked
 
@@ -50,7 +50,7 @@ A profile plays in one place at a time. Joining from a second device takes over 
 
 | Where | What |
 |---|---|
-| **The browser** | the profile (key and settings), in IndexedDB. Kept separately per server address (each address is its own origin), so a browser player enters their code once per new server. A different browser, or a private tab, starts with nothing. |
+| **The browser** | the profile (key and settings), in local storage (`gl.profile`). Kept separately per server address (each address is its own origin), so a browser player enters their code once per new server. A different browser, or a private tab, starts with nothing. |
 | **A private tab** | storage wiped when the tab closes: without a code a throwaway profile; with the code, yourself for that session and nothing left behind. The right way to play on someone else's computer. |
 | **The desktop app** | the profile in its user data folder (encrypted with Electron's `safeStorage`), used for every server the app opens through `game-preload.cjs` (`gridlineApp.profile.sign(payload)`: pages get signatures, never the key). No code needed in the app. |
 | **A server** | `profiles/` beside `history/` (gitignored, a Docker volume; `PROFILES_DIR`, `PROFILES=0` off): one record per public key, below. It must outlive the server: see *Kept across redeployments*. |

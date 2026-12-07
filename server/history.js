@@ -40,7 +40,8 @@ export const IDLE_STINT = 30;
 const idle = (c) => c.played != null && c.played < IDLE_STINT && !c.kills && !c.deaths && !c.score;
 export const playedOf = (s) => (Number.isFinite(s.played) ? s.played : Math.max(0, (s.secs || 0) - (s.away || 0)));
 
-export function createHistory({ dir, enabled = true, log = console.log, keepDays = 400, now = () => Date.now() } = {}) {
+// onFinish(session): every finished session record, written or not (server/profiles.js sums them per profile)
+export function createHistory({ dir, enabled = true, log = console.log, keepDays = 400, now = () => Date.now(), onFinish = null } = {}) {
   const open = new Map();     // session key -> the session as it stands (its `cur` stint: the round it's in)
   const rounds = new Map();   // match id -> the round it's playing
   let writable = enabled && !!dir;
@@ -49,6 +50,7 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
     catch (e) { writable = false; log(`[history] off: can't write ${dir} (${e.code || e.message})`); }
   }
   const append = (rec) => {
+    if (rec.type === 'session' && onFinish) try { onFinish(rec); } catch (e) { log(`[history] onFinish failed: ${e.message}`); }
     if (!writable) return;
     try { appendFileSync(join(dir, `sessions-${MONTH(rec.end)}.jsonl`), JSON.stringify(rec) + '\n'); }
     catch (e) { writable = false; log(`[history] off: can't write ${dir} (${e.code || e.message})`); }
@@ -97,7 +99,7 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
     const sum = (k) => list.reduce((a, r) => a + (r[k] || 0), 0);
     const last = list[list.length - 1];
     return {
-      type: 'session', start: s.start, end, secs: Math.round((end - s.start) / 1000), ...(s.played != null ? { played: s.played } : {}), away: Math.round(away / 1000), name: s.name, device: s.device ?? null, form: s.form ?? null,
+      type: 'session', start: s.start, end, secs: Math.round((end - s.start) / 1000), ...(s.played != null ? { played: s.played } : {}), away: Math.round(away / 1000), name: s.name, pid: s.pid || null, device: s.device ?? null, form: s.form ?? null,
       match: s.match, matchName: s.matchName, house: s.house, level: last?.level ?? s.level, team: last?.team ?? s.team,
       kills: sum('kills'), deaths: sum('deaths'), score: sum('score'), why, rounds: list.map(({ t, cls, ...r }) => r),
     };
@@ -145,7 +147,7 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
       const key = keyOf(p, match), t = now();
       let s = open.get(key);
       if (kind === 'join') {
-        s = { start: p.joinedAt || t, away: 0, awaySince: 0, match: match.id, matchName: match.name, house: !!match.house, level: match.game?.map?.level ?? null, name: p.name, device: null, form: null, team: p.team, who: key, rounds: [], cur: null, play0: p.playMs ?? null, played: p.playMs != null ? 0 : null };
+        s = { start: p.joinedAt || t, away: 0, awaySince: 0, match: match.id, matchName: match.name, house: !!match.house, level: match.game?.map?.level ?? null, name: p.name, pid: p.pid || null, device: null, form: null, team: p.team, who: key, rounds: [], cur: null, play0: p.playMs ?? null, played: p.playMs != null ? 0 : null };
         device(s, p);
         open.set(key, s);
         const r = rounds.get(match.id);
@@ -235,6 +237,8 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
 }
 
 const isSession = (r) => !r.type || r.type === 'session';
+// who a session's player is: their profile, else (unverified) their name
+const who = (s) => (s.pid ? s.pid : 'name:' + String(s.name || '').toLowerCase());
 
 // The review: totals, day by day, by hour of day, the players, the latest sessions, and the rounds by map. tz: the
 // viewer's offset from UTC in minutes (Date's getTimezoneOffset, negated), so days and hours are the viewer's own.
@@ -265,24 +269,26 @@ export function summarize(list, { days = 30, now = Date.now(), tz = 0 } = {}) {
   for (let t = now - (days - 1) * DAY; t <= now; t += DAY) byDay.set(dayKey(t), { day: dayKey(t), sessions: 0, names: new Set(), secs: 0, peak: 0, rounds: 0 });
   const hours = Array.from({ length: 24 }, () => 0);   // player-hours by hour of day
   for (const s of S) {
-    const d0 = byDay.get(dayKey(s.start)); if (d0) { d0.sessions++; d0.names.add(s.name.toLowerCase()); }
+    const d0 = byDay.get(dayKey(s.start)); if (d0) { d0.sessions++; d0.names.add(who(s)); }
     for (let t = s.start; t < s.end;) {
       const L = local(t), hourEnd = t + (3600000 - (L.getUTCMinutes() * 60000 + L.getUTCSeconds() * 1000 + L.getUTCMilliseconds()));
       const e = Math.min(s.end, hourEnd), secs = s.share * (e - t) / 1000;
       hours[L.getUTCHours()] += secs / 3600;
-      const d = byDay.get(dayKey(t)); if (d) { d.secs += secs; d.names.add(s.name.toLowerCase()); }
+      const d = byDay.get(dayKey(t)); if (d) { d.secs += secs; d.names.add(who(s)); }
       t = e;
     }
   }
   for (const r of R) { if (r.live || r.winner == null) continue; const d = byDay.get(dayKey(r.end)); if (d) d.rounds++; }
   for (const [k, v] of Object.entries(dayPeak)) { const d = byDay.get(k); if (d) d.peak = v; }
-  // the players: by name; wins and losses from the rounds they played in
+  // the players: by profile (a session without one, from before profiles or an old client, by its name: unverified);
+  // wins and losses from the rounds they played in
   const players = new Map();
   for (const s of S) {
-    const k = s.name.toLowerCase(), p = players.get(k) ?? { name: s.name, device: null, form: null, devices: new Set(), sessions: 0, secs: 0, kills: 0, deaths: 0, score: 0, rounds: 0, wins: 0, losses: 0, draws: 0, first: s.start, last: s.end, live: false };
+    const k = who(s), p = players.get(k) ?? { name: s.name, pid: s.pid || null, names: new Set(), device: null, form: null, devices: new Set(), sessions: 0, secs: 0, kills: 0, deaths: 0, score: 0, rounds: 0, wins: 0, losses: 0, draws: 0, first: s.start, last: s.end, live: false };
     p.sessions++; p.secs += s.play; p.kills += s.kills || 0; p.deaths += s.deaths || 0; p.score += s.score || 0;
     for (const r of s.rounds || []) { if (r.result === 'idle') continue; p.rounds++; if (r.result === 'win') p.wins++; else if (r.result === 'loss') p.losses++; else if (r.result === 'draw') p.draws++; }
     if (s.device) p.devices.add(s.device);
+    p.names.add(s.name);
     p.first = Math.min(p.first, s.start); if (s.end >= p.last) { p.last = s.end; p.name = s.name; if (s.device) { p.device = s.device; p.form = s.form; } }
     if (s.live) p.live = true;
     players.set(k, p);
@@ -292,7 +298,7 @@ export function summarize(list, { days = 30, now = Date.now(), tz = 0 } = {}) {
     const m = new Map();
     for (const s of S) {
       const k = keyOf(s), d = m.get(k) ?? { key: k, sessions: 0, names: new Set(), secs: 0 };
-      d.sessions++; d.names.add(s.name.toLowerCase()); d.secs += s.play;
+      d.sessions++; d.names.add(who(s)); d.secs += s.play;
       m.set(k, d);
     }
     return [...m.values()].sort((a, b) => b.secs - a.secs).map((d) => ({ key: d.key, sessions: d.sessions, players: d.names.size, hours: r1(d.secs / 3600) }));
@@ -305,7 +311,7 @@ export function summarize(list, { days = 30, now = Date.now(), tz = 0 } = {}) {
     totals: { sessions: S.length, players: players.size, hours: r1(total / 3600), meanMin: S.length ? r1(total / S.length / 60) : 0, medianMin: lens.length ? r1(lens[lens.length >> 1] / 60) : 0, peak, peakAt, online: S.filter((s) => s.live).length, rounds: finished.length },
     byDay: [...byDay.values()].map((d) => ({ day: d.day, sessions: d.sessions, players: d.names.size, hours: r1(d.secs / 3600), peak: d.peak, rounds: d.rounds })),
     byHour: hours.map((h) => r1(h)),
-    players: [...players.values()].sort((a, b) => b.secs - a.secs).map((p) => ({ ...p, devices: [...p.devices], hours: r1(p.secs / 3600) })),
+    players: [...players.values()].sort((a, b) => b.secs - a.secs).map((p) => ({ ...p, devices: [...p.devices], names: [...p.names], verified: !!p.pid, hours: r1(p.secs / 3600) })),
     forms: tallyBy((s) => s.form || 'unknown'),
     devices: tallyBy((s) => (s.device ? s.device.split(' · ').slice(0, 3).join(' · ') : 'unknown')),
     recent: S.slice().sort((a, b) => b.end - a.end).slice(0, 40),

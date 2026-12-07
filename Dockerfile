@@ -31,7 +31,8 @@ COPY tools/web-commander ./tools/web-commander
 RUN node tools/precompress.js
 # performance telemetry (server/telemetry.js) is written here: a volume in docker-compose.yml (the root is read-only)
 # and the play history (server/history.js: who played, when, how long; the commanders' History view)
-RUN mkdir -p /app/telemetry /app/history && chown node /app/telemetry /app/history
+# and players' profiles (server/profiles.js), which must outlive the container: their own volume
+RUN mkdir -p /app/telemetry /app/history /app/profiles && chown node /app/telemetry /app/history /app/profiles
 
 USER node
 EXPOSE 8080

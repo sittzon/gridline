@@ -147,7 +147,7 @@ test('a crater queued when a client joins is dug once, not twice', () => {
 const PORT = 20000 + Math.floor(Math.random() * 1000);
 let proc;
 before(async () => {
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, HISTORY: '0', PORT: String(PORT), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVEL: '1337', ADMIN_TOKEN: 'maps-test-only-token-0123' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, HISTORY: '0', PROFILES: '0', PORT: String(PORT), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVEL: '1337', ADMIN_TOKEN: 'maps-test-only-token-0123' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((res, rej) => { proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }); proc.on('exit', (c) => rej(new Error(`server exited ${c}`))); });
 });
 after(() => proc.kill('SIGTERM'));

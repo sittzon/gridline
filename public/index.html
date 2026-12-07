@@ -17,6 +17,7 @@
   <link rel="preload" href="/poster.webp" as="image" fetchpriority="high">
   <!-- the whole module graph at once (node tools/preload-list.js --write; test/startup.test.js checks it) -->
   <link rel="modulepreload" href="/fieldkit/client/snapshots.js">
+  <link rel="modulepreload" href="/fieldkit/core/ed25519.js">
   <link rel="modulepreload" href="/fieldkit/audio/core.js">
   <link rel="modulepreload" href="/fieldkit/client/connection.js">
   <link rel="modulepreload" href="/fieldkit/gfx/cull.js">
@@ -33,6 +34,7 @@
   <link rel="modulepreload" href="/fieldkit/wire/codec.js">
   <link rel="modulepreload" href="/fieldkit/wire/delta.js">
   <link rel="modulepreload" href="/js/medals.js">
+  <link rel="modulepreload" href="/js/profile.js">
   <link rel="modulepreload" href="/js/roadtex.js">
   <link rel="modulepreload" href="/js/shaders.js">
   <link rel="modulepreload" href="/shared/gen/countryside.js">
@@ -66,6 +68,7 @@
   <link rel="modulepreload" href="/js/models.js">
   <link rel="modulepreload" href="/js/net.js">
   <link rel="modulepreload" href="/js/particles.js">
+  <link rel="modulepreload" href="/js/profile-card.js">
   <link rel="modulepreload" href="/js/quality-steps.js">
   <link rel="modulepreload" href="/js/renderer.js">
   <link rel="modulepreload" href="/js/telemetry.js">
@@ -241,7 +244,8 @@
     <div class="panel reg small">
       <h2>PAUSED</h2>
       <button id="resume" class="primary" data-pad="1">RESUME</button>
-      <nav class="tabs"><button data-tab="controls" data-pad="4">Controls</button><button data-tab="settings" class="on" data-pad="5">Settings</button><button data-tab="match" id="matchTabBtn" hidden>Match</button></nav>
+      <nav class="tabs"><button data-tab="controls" data-pad="4">Controls</button><button data-tab="settings" class="on" data-pad="5">Settings</button><button data-tab="profile" id="profileTabBtn">Profile</button><button data-tab="match" id="matchTabBtn" hidden>Match</button></nav>
+      <div class="tab profileCard" data-tab="profile" hidden></div>
       <div id="controlsSheet" class="tab" data-tab="controls" hidden></div>
       <div id="matchSheet" class="tab" data-tab="match" hidden>
         <p class="note">You command this match. Everything you do here is announced in chat; <b>/help</b> in chat lists the same commands.</p>
@@ -275,6 +279,10 @@
       <button id="play" class="primary" data-pad="9">PLAY</button>
       <div id="menuMsg"></div>
       <div id="padLegend" class="padOnly"></div>
+      <details id="profileBox">
+        <summary>Profile</summary>
+        <div class="profileCard"></div>
+      </details>
       <details id="settings">
         <summary data-pad="3">Settings</summary>
         <div class="sect">Graphics</div>

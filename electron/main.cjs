@@ -10,7 +10,7 @@
 // server that LAN players can join answers) and listed under Server > On the Network and in the connect window.
 // Server > Connect to server… switches at any time; recent servers are kept in the user data folder (servers.json).
 // Any of the server's env vars (BOTS, SEEDS, LEVEL, ...) pass through to the local one.
-const { app, BrowserWindow, Menu, shell, utilityProcess, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, shell, utilityProcess, dialog, ipcMain, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -133,6 +133,7 @@ function startLocal() {
       HOST: host,
       TELEMETRY_DIR: process.env.TELEMETRY_DIR || path.join(data, 'telemetry'),
       HISTORY_DIR: process.env.HISTORY_DIR || path.join(data, 'history'),
+      PROFILES_DIR: process.env.PROFILES_DIR || path.join(data, 'profiles'),
       ADMIN_TOKEN: process.env.ADMIN_TOKEN || crypto.randomBytes(24).toString('hex'),
       SERVER_NAME: process.env.SERVER_NAME || computerName(),   // what others' apps list it as (server/discovery.js)
     };
@@ -228,6 +229,31 @@ function openConnect() {
   connectWin.loadFile(path.join(__dirname, 'connect.html'));
   discovery?.scan();   // fresh answers while the window comes up
 }
+
+// The player's profile (docs/profile-plan.md): one key for every server this app opens, kept in the user data folder
+// (profile.json, the seed encrypted with the system's keychain where there is one) and never handed to a page: a
+// page gets the public key and asks for signatures (game-preload.cjs gridlineApp.profile)
+let profileKey = null;
+function profile() {
+  if (profileKey) return profileKey;
+  const file = path.join(app.getPath('userData'), 'profile.json'), sealed = safeStorage.isEncryptionAvailable();
+  let seed = null;
+  try {
+    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+    seed = Buffer.from(j.sealed ? safeStorage.decryptString(Buffer.from(j.seed, 'base64')) : j.seed, 'base64');
+  } catch { /* none yet */ }
+  if (!seed || seed.length !== 32) {
+    seed = crypto.randomBytes(32);
+    const raw = seed.toString('base64');
+    fs.writeFileSync(file + '.tmp', JSON.stringify(sealed ? { sealed: 1, seed: safeStorage.encryptString(raw).toString('base64') } : { seed: raw }), { mode: 0o600 });
+    fs.renameSync(file + '.tmp', file);
+  }
+  const key = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]), format: 'der', type: 'pkcs8' });
+  profileKey = { key, pid: crypto.createPublicKey(key).export({ format: 'jwk' }).x };
+  return profileKey;
+}
+ipcMain.on('gl:profile-key', (e) => { try { e.returnValue = profile().pid; } catch (err) { console.warn(`[app] profile: ${err.message}`); e.returnValue = ''; } });
+ipcMain.handle('gl:profile-sign', (_e, msg) => new Uint8Array(crypto.sign(null, Buffer.from(msg), profile().key)));
 
 // connect.html asks through connect-preload.cjs
 ipcMain.handle('gl:servers', () => ({ ...readPrefs(), found: discovery?.list() ?? [], lan: lanAllowed(), lanLocked: lanForced() !== null, lanUrls: lanUrls(), current: current === localUrl ? LOCAL : current }));

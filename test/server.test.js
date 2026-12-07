@@ -13,7 +13,7 @@ const ADMIN_TOKEN = randomBytes(24).toString('base64url');
 let proc;
 
 before(async () => {
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, HISTORY: '0', PORT: String(PORT), BOTS: '6', ADMIN_TOKEN }, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, HISTORY: '0', PROFILES: '0', PORT: String(PORT), BOTS: '6', ADMIN_TOKEN }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((res, rej) => {
     proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); });
     proc.on('exit', (c) => rej(new Error('server exited ' + c)));

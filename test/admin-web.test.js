@@ -21,7 +21,7 @@ let proc, cookie;
 const HISTORY_DIR = mkdtempSync(join(tmpdir(), 'gl-history-'));
 
 before(async () => {
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), ADMIN_PORT: String(ADMIN), HOST: '127.0.0.1', BOTS: '4', ADMIN_TOKEN, DISCOVERY: '0', HISTORY_DIR }, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), ADMIN_PORT: String(ADMIN), HOST: '127.0.0.1', BOTS: '4', ADMIN_TOKEN, DISCOVERY: '0', HISTORY_DIR, PROFILES: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((res, rej) => {
     let out = '';
     proc.stdout.on('data', (d) => { out += d; if (out.includes('listening') && out.includes('web commander on')) res(); });

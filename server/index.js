@@ -21,6 +21,7 @@ import { STATIC_MOUNTS, STATIC_SW, staticCacheDir } from './static-files.js';
 import { startDiscovery, DISCOVERY_PORT } from './discovery.js';
 import { startAdminWeb } from './admin-web.js';
 import { createHistory } from './history.js';
+import { createProfiles } from './profiles.js';
 import { buildInfo } from './build-info.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -75,8 +76,12 @@ const caps = Object.fromEntries(Object.entries({ matches: cap('MAX_MATCHES'), hu
 // until someone connects (default 15; 0 keeps every battle running)
 const idleMs = Math.max(0, Number(env.IDLE_PAUSE ?? 15)) * 1000;
 // who played, when and how long (server/history.js): the commanders' History view. HISTORY_DIR moves it, HISTORY=0 off
-const history = createHistory({ dir: env.HISTORY_DIR || join(ROOT, 'history'), enabled: env.HISTORY !== '0', log });
-const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir, idleMs, history });   // (any saved map in maps/ can be chosen for a new match)
+// players' profiles (server/profiles.js, docs/profile-plan.md): a record per profile, summed from the finished sessions.
+// PROFILES_DIR moves it (a Docker volume: it must outlive the container), PROFILES=0 off
+const profiles = createProfiles({ dir: env.PROFILES_DIR || join(ROOT, 'profiles'), enabled: env.PROFILES !== '0', log });
+const history = createHistory({ dir: env.HISTORY_DIR || join(ROOT, 'history'), enabled: env.HISTORY !== '0', log, onFinish: (s) => profiles.record(s) });
+profiles.prune(); setInterval(() => profiles.prune(), 86400000).unref();
+const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir, idleMs, history, profiles });   // (any saved map in maps/ can be chosen for a new match)
 const game = (() => { try { return new Game({ ...houseOptions, maps: lobby.maps }); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
 lobby.add(game, { house: true });
 
@@ -136,6 +141,12 @@ function historyFor(q) {
   return { enabled: history.enabled, ...history.summary({ days, tz }) };
 }
 
+// what a profile's record shows its player (server/profiles.js): totals, no device or other names
+function publicRecord(p) {
+  return { name: p.name, first: p.first, last: p.last, sessions: p.sessions, hours: Math.round(p.secs / 360) / 10, rounds: p.rounds, wins: p.wins, losses: p.losses, draws: p.draws,
+    kills: p.kills, deaths: p.deaths, score: p.score, captures: p.st?.captures ?? 0, medals: p.medals, classSecs: p.classSecs, best: p.best };
+}
+
 function handleRequest(req, res) {
   const pathname = requestPath(req);
   if (pathname === null) { res.writeHead(400); return res.end(); }
@@ -160,6 +171,11 @@ function handleRequest(req, res) {
     const m = lobby.matches.get(Number(id));
     if (!m || (!m.public && String(q.get('code') || '').toUpperCase() !== m.code)) return sendJson(res, 404, { error: 'no such match' }, SECURITY_HEADERS);
     return sendJson(res, 200, m.game.info(), SECURITY_HEADERS);
+  }
+  // a profile's record on this server (the title's Profile card): what it's played here, nothing more
+  if (pathname === '/api/profile') {
+    const p = profiles.get(new URL(req.url, 'http://x').searchParams.get('pid'));
+    return sendJson(res, 200, { kept: profiles.enabled, record: p && publicRecord(p) }, SECURITY_HEADERS);
   }
   if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list(), ...lobby.levelChoices() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes), and the maps a match can be made on
   if (pathname.startsWith('/maps/')) return lobby.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)

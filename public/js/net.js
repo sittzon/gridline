@@ -4,7 +4,8 @@
 // The map handshake is here too: the server names the map it built (S.MAP), this downloads that file (or has it
 // already) and confirms (C.MAP), and only then come WELCOME and the world. The client never generates the map.
 import { Connection } from '/fieldkit/client/connection.js';
-import { C, S, Writer, writeInput, writeJoin, readMatch, readWelcome, ackMessage, readMapOffer, mapReady, mapPath, writeLongStr } from '/shared/protocol.js';
+import { C, S, Writer, writeInput, writeJoin, readMatch, readWelcome, ackMessage, readMapOffer, mapReady, mapPath, writeLongStr, proofMessage } from '/shared/protocol.js';
+import { profile } from './profile.js';
 import { PROTOCOL_VERSION, TICK_RATE, SNAPSHOT_EVERY } from '/shared/constants.js';
 
 const KEEP_MAPS = 2;       // files kept in memory: the title screen's is the join's, a round restarts on the same one
@@ -32,7 +33,17 @@ export class Net extends Connection {
     const w = writeJoin(new Writer(1200).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0), this.join);
     let device = '';
     if (!this.spectate) try { device = JSON.stringify(this.h.device?.() ?? null); } catch { /* none */ }
-    return writeLongStr(w, device === 'null' ? '' : device).bytes();
+    writeLongStr(w, device === 'null' ? '' : device);
+    if (!this.spectate) w.str(profile.ensure());   // the player's profile: the server asks it to prove itself (S.CHALLENGE)
+    return w.bytes();
+  }
+  // the server's challenge to the profile in the hello: its signature of the server's id and nonce (C.PROVE)
+  async prove(serverId, nonce) {
+    const ws = this.ws;
+    try {
+      const sig = await profile.sign(proofMessage(serverId, nonce));
+      if (ws === this.ws && ws.readyState === 1) ws.send(new Writer(72).u8(C.PROVE).raw(sig).bytes());
+    } catch (e) { console.warn(`[net] profile: ${e.message}`); }
   }
   readWelcome(r) {
     this.loading = false;
@@ -44,6 +55,7 @@ export class Net extends Connection {
   message(type, r) {
     switch (type) {
       case S.MATCH: this.match = readMatch(r); this.h.match?.(this.match); break;
+      case S.CHALLENGE: this.prove(r.str(), r.str()); break;
       case S.OFFER: { const secs = r.u8(); this.h.offer?.(secs, r.str()); break; }
       case S.MAP: this.takeMap(readMapOffer(r)); break;
       case S.EVENTS: this.h.events(r); break;

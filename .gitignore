@@ -13,6 +13,7 @@ telemetry
 maps/.autosave.glproject
 maps/.autosave.glproject.*.tmp
 history/
+profiles/
 
 # this server's docker compose settings and secrets
 .env

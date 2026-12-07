@@ -12,7 +12,8 @@
 //
 // Limits (caps): matches running, humans across all matches, the bots every match wants added up, map builds under
 // way at once; per address, one player-made match open and a few made in a while, and a few wrong codes a minute.
-import { randomInt } from 'node:crypto';
+import { randomInt, randomBytes } from 'node:crypto';
+import { checkProof, PID } from './profiles.js';
 import { MapFiles } from './maps.js';
 import { savedMapsIn, readSavedMapOffThread, savedMapStamp } from './library.js';
 import { Game, sanitizeName } from './game.js';
@@ -52,9 +53,11 @@ const SWEEP_TICKS = 60;
 export class Lobby {
   // idleMs: a match nobody has been connected to (no player's socket, no viewer) for this long stops being stepped until
   // someone connects - bots, clock and weather wait where they were - so an empty server idles (0: always stepped)
-  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null, mapsDir = null, idleMs = 0, history = null } = {}) {
+  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null, mapsDir = null, idleMs = 0, history = null, profiles = null } = {}) {
     this.idleMs = idleMs;
     this.history = history;   // play sessions on disk (server/history.js): each match's humans joining and leaving
+    this.profiles = profiles;   // players' profiles (server/profiles.js): this server's id, which a profile's proof is bound to
+    this.serverId = profiles?.serverId ?? randomBytes(12).toString('base64url');
     this.mapsDir = mapsDir;   // saved maps (maps/<slug>.glmap) a match may be made on: any there, read when chosen
     this.maps = maps;
     this.log = log;
@@ -329,6 +332,10 @@ export class Lobby {
   async route(ws, ip, h) {
     if (h.version !== PROTOCOL_VERSION) return this.kick(ws, 'Client out of date — reload the page');
     const viewer = !!(h.flags & 1), { join } = h;
+    // a profile proves it's theirs before anything else (docs/profile-plan.md); a viewer's is never asked for
+    if (viewer || !h.pid) h.pid = '';
+    else if (!(await this.prove(ws, h.pid))) return this.kick(ws, 'Could not check your profile — reload the page');
+    if (!ws.open) return;
     let match = null, creator = false;
     // a reload or a dropped connection: back to the match the player is in (unless they asked for another)
     if (!viewer && h.token) for (const m of this.matches.values()) if (m.game.hasToken(h.token)) { match = m; break; }
@@ -358,7 +365,38 @@ export class Lobby {
     this.enter(match, ws, ip, h, creator);
   }
 
+  // S.CHALLENGE, and the C.PROVE that must answer it: the profile's signature of this server's id and a fresh nonce
+  prove(ws, pid) {
+    if (!PID.test(pid)) return Promise.resolve(false);
+    const nonce = randomBytes(16).toString('base64url');
+    return new Promise((resolve) => {
+      const done = (ok) => { clearTimeout(timer); ws.off('message', answer); resolve(ok); };
+      const timer = setTimeout(() => done(false), 8000);
+      const answer = (data, binary) => {
+        if (!binary) return done(false);
+        try {
+          const r = new Reader(data);
+          if (r.u8() !== C.PROVE) return done(false);
+          r.need(64);
+          done(checkProof(pid, this.serverId, nonce, r.u.slice(r.o, r.o + 64)));
+        } catch { done(false); }
+      };
+      ws.on('message', answer);
+      ws.on('close', () => done(false));
+      try { ws.send(new Writer(96).u8(S.CHALLENGE).str(this.serverId).str(nonce).bytes()); } catch { done(false); }
+    });
+  }
+  // One place at a time: a profile joining from somewhere new takes over from where it was (its resume token, the
+  // same page reloading, is the same place)
+  takeOver(pid, token) {
+    if (!pid) return;
+    for (const m of this.matches.values()) {
+      for (const q of [...m.game.players.values()]) if (!q.bot && q.pid === pid && !(token && q.token === token)) m.game.replaced(q);
+    }
+  }
+
   enter(match, ws, ip, hello, creator = false) {
+    this.takeOver(hello.pid, hello.token);
     ws.send(this.matchMessage(match, creator));
     const p = match.game.handleConnection(ws, ip, hello);
     if (creator && p && match.game.canCommand(p)) match.game.setCommander(p);   // whoever made the match commands it
