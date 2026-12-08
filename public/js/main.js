@@ -231,8 +231,8 @@ function cachedDraw(id, key, w, fn, still = false) {
   if (key === null) { instCache.delete(id); fn(w); return; }
   let c = instCache.get(id);
   if (c && c.key === key && !still) {
-    for (const [k, d] of c.parts) {
-      const b = w.bucket(k), n = d.length / BOX_STRIDE;
+    for (let pi = 0; pi < c.parts.length; pi++) {
+      const k = c.parts[pi][0], d = c.parts[pi][1], b = w.bucket(k), n = d.length / BOX_STRIDE;
       if (b.n + n > b.cap) continue;
       b.data.set(d, b.n * BOX_STRIDE); b.n += n;
     }
@@ -270,21 +270,17 @@ function instSpheres(parts) {
 // a still group's instances in the view frustum into dynView, in runs (one copy per run of visible ones)
 function copyVisible(c) {
   const all = !renderer || !renderer.planes;
-  c.parts.forEach(([k, d], pi) => {
-    const b = dynView.bucket(k), s = c.spheres[pi], n = d.length / BOX_STRIDE;
+  for (let pi = 0; pi < c.parts.length; pi++) {
+    const k = c.parts[pi][0], d = c.parts[pi][1], b = dynView.bucket(k), s = c.spheres[pi], n = d.length / BOX_STRIDE;
     let run = -1;
-    const flush = (end) => {
-      if (run < 0) return;
-      const m = Math.min(end - run, b.cap - b.n);
-      if (m > 0) { b.data.set(d.subarray(run * BOX_STRIDE, (run + m) * BOX_STRIDE), b.n * BOX_STRIDE); b.n += m; }
+    for (let i = 0; i <= n; i++) {
+      if (i < n && (all || renderer.sphereVisible(s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3]))) { if (run < 0) run = i; continue; }
+      if (run < 0) continue;
+      const m = Math.min(i - run, b.cap - b.n);   // (the run up to here, as far as the bucket holds)
+      if (m > 0) { copyF32(b.data, b.n * BOX_STRIDE, d, run * BOX_STRIDE, (run + m) * BOX_STRIDE); b.n += m; }
       run = -1;
-    };
-    for (let i = 0; i < n; i++) {
-      if (all || renderer.sphereVisible(s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3])) { if (run < 0) run = i; }
-      else flush(i);
     }
-    flush(n);
-  });
+  }
 }
 // once a frame, after everything is drawn: the still groups this frame drew, as the shadow cache's instances - built
 // again (and a new version for the renderer) only when they differ from last frame's
@@ -495,6 +491,17 @@ function footGround(x, z, y) {
 }
 function footNormal(x, z) { return footOnBox ? FOOT_UP : map.normalAt(x, z, footN); }
 const charState = new Map(), charRigs = {}, soldierArgs = new WeakMap();
+// A soldier's animation state (charState: what animate and drawSoldier keep between frames), every field in one order.
+// Added as they came up, 31 states had 14 shapes and animate, the largest function a frame runs, was megamorphic
+// throughout. undefined where animate tells "not yet" apart: footYaw, dir, phase, clock, lastYaw
+function newCharState(posePhase) {
+  return {
+    posePhase, poseInterval: 0, poseTick: 0, seen: 0, dtAcc: 0, state: 0, def: null, pal: null, at: null, aim: null, wk: null, armed: false, ikK: 0, runT: 0, reloadT0: 0,
+    crouchT: 0, proneT: 0, airT: 0, aimT: 0, sitT: 0, mvW: 0, mvK: 0, mvU: 0, v: 0, acc: 0, fallV: 0, inAir: false, land: 0, landT: 0, landK: 0,
+    footYaw: undefined, turnStep: false, aimStill: 0, stepPh: 0, lastYaw: undefined, stepW: 0, twist: 0, dir: undefined, lean: 0,
+    phase: undefined, clock: undefined, deathClip: null, deadT: 0,
+  };
+}
 const aimM = mat4.create();
 function drawSoldier(p, key) {
   if (!CHARS || charFrame.rows >= 63 || window.BF?.primitiveSoldiers) {   // row 63: first-person arms
@@ -507,7 +514,7 @@ function drawSoldier(p, key) {
   const def = classDef(cls, p.team);
   const rig = charRigs[def.name] || (charRigs[def.name] = new Rig(def, CHARS));
   let st = charState.get(key);
-  if (!st) { st = { posePhase: ((charState.size + 1) * 0.37) % 1 }; charState.set(key, st); }
+  if (!st) { st = newCharState(((charState.size + 1) * 0.37) % 1); charState.set(key, st); }
   st.seen = G.time;
   const dead = p.dead || 0;
   // Animation detail (the CPU level, detail.js): a full skeleton (clips, IK, weapon) at the full rate up close; further
@@ -629,6 +636,8 @@ function instMark(w) {
   MARK.len = w.buckets.length;
   return MARK;
 }
+// src[s0, s1) into dst at d: a few instances' floats, a soldier at a time - set(subarray()) made a view object for each
+function copyF32(dst, d, src, s0, s1) { for (let i = s0; i < s1; i++, d++) dst[d] = src[i]; }
 function instKeep(st, w, mark, h) {
   const K = st.wk || (st.wk = { data: new Float32Array(64 * BOX_STRIDE), parts: [], np: 0, w: null });
   let used = 0; K.np = 0;
@@ -636,7 +645,7 @@ function instKeep(st, w, mark, h) {
     const b = w.buckets[k], n0 = k < mark.len ? mark.n[k] : 0, m = b.n - n0;
     if (m <= 0) continue;
     if (K.data.length < (used + m) * BOX_STRIDE) { const d = new Float32Array((used + m) * BOX_STRIDE * 2); d.set(K.data.subarray(0, used * BOX_STRIDE)); K.data = d; }
-    K.data.set(b.data.subarray(n0 * BOX_STRIDE, b.n * BOX_STRIDE), used * BOX_STRIDE);
+    copyF32(K.data, used * BOX_STRIDE, b.data, n0 * BOX_STRIDE, b.n * BOX_STRIDE);
     const P = K.parts[K.np] || (K.parts[K.np] = [0, 0, 0]); P[0] = k; P[1] = used; P[2] = m; K.np++;
     used += m;
   }
@@ -647,7 +656,7 @@ function instReplay(st, w, p, far, mid, dx, dy, dz) {
   const K = st.wk;
   if (!K || !K.plain || K.w !== w || K.far !== far || K.mid !== mid || K.weapon !== p.weapon || K.prim !== (p.prim || 0) || K.att !== (p.att || 0) || p.stabT > 0 || p.reload) return false;
   for (let j = 0; j < K.np; j++) {
-    const [k, at, m] = K.parts[j], b = w.bucket(k);
+    const P = K.parts[j], k = P[0], at = P[1], m = P[2], b = w.bucket(k);
     if (b.n + m > b.cap) continue;
     const d = b.data, src = K.data;
     let o = b.n * BOX_STRIDE;
@@ -878,7 +887,7 @@ const envPhys = () => ({ wet: G.env.wet });
 // What the HUD is handed each frame: the game state with a few extras over it. A copy of G ({ ...G, ... }: well over
 // a hundred fields) was made 3-5 times a frame; a view per call has G as its prototype, so reads fall through to the
 // live state and only the extras are set (the HUD keeps none of it). One view per call: their extras differ.
-const hudViews = {};
+const hudViews = {}, hudGrenades = [], hudVehicles = [];
 function hudView(name, extras) { return Object.assign(hudViews[name] ||= Object.create(G), extras); }
 // The sun's hour as drawn. Snapshots carry the hour in hundredths (`readEnv`): a step every 0.6 s of a 24-minute day,
 // ~2 s round dawn and dusk where the server's clock slows (`clockRate` in server/environment.js). A low sun hopped at
@@ -1365,14 +1374,17 @@ function updateBirds(dt, eye) {
 // ---- furniture gets bumped: soldiers walking into a chair, table or bed shove it a little (client-side, visual) ----
 const FURN = { chair: [0.22, 0.22, 1.0], table: [0.65, 0.38, 0.45], bed: [0.48, 1.0, 0.15], armchair: [0.45, 0.43, 0.35], sofa: [0.95, 0.43, 0.12], crate: [0.31, 0.31, 0.3] };   // half extents x/z, how easily it moves
 let furniture = null;
+const furnMovers = [], furnQ = [];
 function nudgeFurniture(dt, eye) {
   if (!furniture) furniture = map.props.filter((p) => FURN[p.t]);
-  const movers = [];
+  const movers = furnMovers;
+  movers.length = 0;
   if (G.alive && G.pred.veh < 0) movers.push(G.pred);
-  for (const p of G.remote.values()) if (p.alive && p.veh < 0 && Math.hypot(p.x - eye[0], p.z - eye[2]) < 25) movers.push(p);
-  let moved = false;
+  for (const p of G.remote.values()) if (p.alive && p.veh < 0 && (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2 < 625) movers.push(p);
+  const moved = propsMoved; moved.length = 0;
+  if (!movers.length) { if (furnShadowAt && G.time > furnShadowAt) { furnShadowAt = 0; renderer.shadowStaticDirty = true; } return; }
   for (const f of furniture) {
-    const [hx, hz, give] = FURN[f.t];
+    const F = FURN[f.t], hx = F[0], hz = F[1], give = F[2];
     for (const s of movers) {
       if (Math.abs(s.y - f.y) > 1.2 || Math.abs(s.x - f.x) > 2.5 || Math.abs(s.z - f.z) > 2.5) continue;
       // soldier circle vs the piece's footprint, in the piece's frame
@@ -1384,14 +1396,20 @@ function nudgeFurniture(dt, eye) {
       const wx = nx * c + nz * sn, wz = -nx * sn + nz * c;
       const tx = f.x + wx * pen, tz = f.z + wz * pen;
       const ext = Math.max(hx, hz) * 0.7;
-      if (map.queryBoxes(tx - ext, f.y + 0.3, tz - ext, tx + ext, f.y + 1.0, tz + ext, []).some((b) => b.kind === KIND.WALL || b.kind === KIND.PROP)) continue;   // never through walls
+      let wall = false;
+      for (const b of map.queryBoxes(tx - ext, f.y + 0.3, tz - ext, tx + ext, f.y + 1.0, tz + ext, furnQ)) if (b.kind === KIND.WALL || b.kind === KIND.PROP) { wall = true; break; }
+      if (wall) continue;   // never through walls
       f.x = tx; f.z = tz;
       f.yaw += (qx * nz - qz * nx) * pen * 0.6 / Math.max(hx, hz);            // off-centre bumps turn it a little
-      moved = true;
+      if (!moved.includes(f)) moved.push(f);
     }
   }
-  if (moved) renderer.refreshProps();
+  // only the pieces bumped, and the cached shadow map not re-cast for a chair nudged indoors each frame: once, when
+  // they've been still half a second
+  if (moved.length) { renderer.patchProps(moved, false); furnShadowAt = G.time + 0.5; }
+  else if (furnShadowAt && G.time > furnShadowAt) { furnShadowAt = 0; renderer.shadowStaticDirty = true; }
 }
+let furnShadowAt = 0;
 
 // ---- telephone wires: sagging spans that sway in the wind, whip under a helicopter's downwash and swing from blasts ----
 const wireKicks = [], wireHelis = [];   // { x, z, t, k } recent explosions
@@ -1426,7 +1444,7 @@ function drawWires(dt, eye) {
     for (const sp of wireSpans) {
       if (!sp.cable || !G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;
       for (let j = 0; j < 2; j++) {
-        const [x0, y0, z0, x1, y1, z1] = sp.ends[j];
+        const E = sp.ends[j], x0 = E[0], y0 = E[1], z0 = E[2], x1 = E[3], y1 = E[4], z1 = E[5];
         let px = x0, py = y0, pz = z0;
         for (let k = 1; k <= 8; k++) {
           const t = k / 8, shape = 4 * t * (1 - t), cx = x0 + (x1 - x0) * t, cy = y0 + (y1 - y0) * t - sp.sag * shape, cz = z0 + (z1 - z0) * t;
@@ -1458,7 +1476,7 @@ function drawWires(dt, eye) {
     const out = writerFor(mx, sp.my, mz, sp.span / 2 + 1); if (!out) continue;
     const sw2 = amp ? Math.sin(G.time * 3.1 + sp.ph * 2) * amp * 0.25 : 0;   // (the faster sway, the same on both wires)
     for (let w = 0; w < 2; w++) {
-      const [x0, y0, z0, x1, y1, z1] = sp.ends[w], side = w ? 1 : -1;
+      const E = sp.ends[w], x0 = E[0], y0 = E[1], z0 = E[2], x1 = E[3], y1 = E[4], z1 = E[5], side = w ? 1 : -1;
       const swing = amp ? Math.sin(G.time * (1.2 + heli * 6) + sp.ph + side) * amp + sw2 : 0, drop = sag + Math.abs(swing) * 0.3;
       let px = x0, py = y0, pz = z0;
       for (let k = 1; k <= 8; k++) {
@@ -2109,7 +2127,9 @@ function checkShelves(initial) {
 function updateToppling(dt) {
   if (!shelvesChecked && G.inGame) { checkShelves(true); shelvesChecked = true; renderer.refreshProps(); }
   if (!toppling.size) return;
+  const moved = propsMoved; moved.length = 0;
   for (const p of toppling) {
+    moved.push(p);
     p.fallV += dt * (2 + 9 * Math.abs(Math.sin(p.tilt)));   // slow start, then it goes
     p.tilt += p.fallV * dt;
     if (p.tilt >= Math.PI / 2) {
@@ -2117,8 +2137,9 @@ function updateToppling(dt) {
       audio.crumble([p.x, p.y, p.z]); fx.impact(p.x + Math.sin(p.yaw) * 1.5, p.y + 0.1, p.z + Math.cos(p.yaw) * 1.5, 0, 1, 0, 2, [0.45, 0.4, 0.33]);
     }
   }
-  renderer.refreshProps();
+  renderer.patchProps(moved);   // (only those moving: renderer.patchProps)
 }
+const propsMoved = [];
 
 // ---- vehicles flatten signposts: a sign hit by a moving vehicle falls over in the direction it was struck ----
 let signs = null;
@@ -2207,7 +2228,9 @@ function drawFallenLamps(dt) {
 }
 function knockSigns(dt) {
   if (!signsFalling.size) return;
+  const moved = propsMoved; moved.length = 0;
   for (const sg of signsFalling) {
+    moved.push(sg);
     sg.fallV += dt * (sg.grav || 9) * Math.cos(sg.tilt);   // gravity pulls harder the further it leans
     sg.tilt -= sg.fallV * dt;
     if (sg.tilt <= -Math.PI / 2 + 0.06) {
@@ -2217,7 +2240,7 @@ function knockSigns(dt) {
       if (sg.len) { audio.impact([sg.x - Math.sin(sg.fallYaw) * L * 0.6, sg.y, sg.z - Math.cos(sg.fallYaw) * L * 0.6], 0); G.shake = Math.min(1.2, (G.shake || 0) + 0.15 * Math.max(0, 1 - Math.hypot(sg.x - G.pred.x, sg.z - G.pred.z) / 25)); }
     }
   }
-  renderer.refreshProps();
+  renderer.patchProps(moved);   // (a pole that isn't a prop: patchProps does the full refresh)
 }
 // ---- containers shoved by blasts: the collider moves at once (map.moveBox), the prop skids there, rocking ----
 const shoved = [];
@@ -2236,8 +2259,10 @@ function shoveProp(id, x0, y0, z0) {
 }
 function updateShoved(dt) {
   if (!shoved.length) return;
+  const moved = propsMoved; moved.length = 0;
   for (let i = shoved.length - 1; i >= 0; i--) {
     const sv = shoved[i], p = sv.p;
+    moved.push(p);
     sv.t += dt;
     const u = Math.min(1, sv.t / sv.dur), e = 1 - (1 - u) * (1 - u);   // fast off the mark, grinding to a stop
     p.x = sv.from[0] + (sv.to[0] - sv.from[0]) * e; p.z = sv.from[2] + (sv.to[2] - sv.from[2]) * e;
@@ -2246,7 +2271,7 @@ function updateShoved(dt) {
     if (Math.random() < dt * 14 && u < 0.9) fx.impact(p.x, p.y + 0.1, p.z, 0, 1, 0, 1, [0.36, 0.32, 0.26]);   // dust along the drag
     if (u >= 1) { shoved.splice(i, 1); renderer.shadowStaticDirty = true; }   // (where it came to rest: the cached shadow map re-cast)
   }
-  renderer.refreshProps();
+  renderer.patchProps(moved);
 }
 // ---- props knocked loose by vehicles (client-side visuals; the collider is gone on both sides) ----
 // Oil barrels fly along the vehicle's path, bounce with a clang and roll onto their side. Round hay bales are shoved
@@ -3022,39 +3047,56 @@ function onSnapshot(r) {
   for (let i = 0; i < nf; i++) { const o = r.i8(), c = r.i8() / 127; if (G.flags[i]) { G.flags[i].owner = o >= 3 ? o - 4 : o; G.flags[i].contested = o >= 3; G.flags[i].cap = c; } }
   const nh = r.u8();   // the armoured train's hold on each railway (shared/train.js), as a flag's
   for (let i = 0; i < nh; i++) { const o = r.i8(), c = r.i8() / 127, h = G.holds[i] ||= { owner: -1, cap: 0 }; h.owner = o >= 3 ? o - 4 : o; h.contested = o >= 3; h.cap = c; }
-  const players = new Map();
+  // the snapshot, its maps and their entries: reused from the one the interpolation buffer last let go of (snapPool),
+  // each entry with every field in one order. Decoded afresh, ~70 objects 20 times a second lived the buffer's two
+  // seconds - long enough to be promoted, the largest share of what the major GC had to sweep
+  // (its maps aren't cleared - clear() makes a new table - but set again key by key, and what this one lacks deleted
+  // after: dropStale)
+  const S = snapPool.pop() || { tick: 0, players: new Map(), vehicles: new Map(), projs: new Map(), pp: [], vp: [], jp: [], nv: 0 };
+  S.tick = tick;
   const np = r.u8();
   for (let i = 0; i < np; i++) {
     const id = r.u8(), bits = r.u8();
-    const p = {
-      id, alive: bits & 1, team: (bits >> 1) & 1, crouch: (bits >> 2) & 1, ads: (bits >> 3) & 1, firing: (bits >> 4) & 1, reload: (bits >> 5) & 1, sprint: (bits >> 6) & 1,
-      x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i16() / 20000, health: r.u8(), weapon: r.u8(),
-    };
-    p.prim = p.weapon >> 2; p.weapon &= 3;   // (the primary in bits 2-7: PRIMARIES)
+    const p = S.pp[i] || (S.pp[i] = { id: 0, alive: 0, team: 0, crouch: 0, ads: 0, firing: 0, reload: 0, sprint: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, health: 0, weapon: 0,
+      prim: 0, veh: -1, seat: 0, prone: 0, spawnSafe: false, repairing: 0, mv: 0, chute: 0, lean: 0, att: 0 });
+    p.id = id; p.alive = bits & 1; p.team = (bits >> 1) & 1; p.crouch = (bits >> 2) & 1; p.ads = (bits >> 3) & 1; p.firing = (bits >> 4) & 1; p.reload = (bits >> 5) & 1; p.sprint = (bits >> 6) & 1;
+    p.x = r.pos(); p.y = r.pos(); p.z = r.pos(); p.yaw = (r.u16() / 65535) * Math.PI * 2 - Math.PI; p.pitch = r.i16() / 20000; p.health = r.u8();
+    const w = r.u8(); p.prim = w >> 2; p.weapon = w & 3;   // (the primary in bits 2-7: PRIMARIES)
     const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1; p.mv = (stance >> 3) & 3; p.chute = (stance >> 5) & 1; p.lean = r.i8() / 127; p.att = r.u8();
-    players.set(id, p);
+    S.players.set(id, p);
   }
-  const vehicles = new Map();
+  dropStale(S.players, S.pp, np);
   const nv = r.u8();
   for (let i = 0; i < nv; i++) {
     const id = r.u8(), b = r.u8();
-    const v = {
-      id, type: b & 3, team: (b >> 2) & 1, alive: (b >> 3) & 1, burning: (b >> 4) & 1, onGround: (b >> 5) & 1, alt: (b >> 6) & 1, make: (b >> 7) & 1,
-      x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i8() / 100, roll: r.i8() / 100,
-      turret: (r.u16() / 65535) * Math.PI * 2 - Math.PI, gun: r.i16() / 10000, hp: r.u8() / 255, occ: r.u8(), throttle: r.i8() / 127,
-      vx: r.i16() / 64, vy: r.i16() / 64, vz: r.i16() / 64,
-    };
+    const v = S.vp[i] || (S.vp[i] = { id: 0, type: 0, team: 0, alive: 0, burning: 0, onGround: 0, alt: 0, make: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
+      turret: 0, gun: 0, hp: 0, occ: 0, throttle: 0, vx: 0, vy: 0, vz: 0 });
+    v.id = id; v.type = b & 3; v.team = (b >> 2) & 1; v.alive = (b >> 3) & 1; v.burning = (b >> 4) & 1; v.onGround = (b >> 5) & 1; v.alt = (b >> 6) & 1; v.make = (b >> 7) & 1;
+    v.x = r.pos(); v.y = r.pos(); v.z = r.pos(); v.yaw = (r.u16() / 65535) * Math.PI * 2 - Math.PI; v.pitch = r.i8() / 100; v.roll = r.i8() / 100;
+    v.turret = (r.u16() / 65535) * Math.PI * 2 - Math.PI; v.gun = r.i16() / 10000; v.hp = r.u8() / 255; v.occ = r.u8(); v.throttle = r.i8() / 127;
+    v.vx = r.i16() / 64; v.vy = r.i16() / 64; v.vz = r.i16() / 64;
     v.type |= (((v.occ >> 4) & 1) << 2) | (((v.occ >> 7) & 1) << 3); v.occ = (v.occ & 15) | (((v.occ >> 5) & 3) << 4);   // (the type's third and fourth bits ride in the occupancy byte, bits 4 and 7; seats 4-5 in bits 5-6: rv.occ is then a plain bit per seat)
-    vehicles.set(id, v);
+    S.vehicles.set(id, v);
   }
-  const projs = new Map();
+  dropStale(S.vehicles, S.vp, nv); S.nv = nv;
   const npr = r.u8();
   for (let i = 0; i < npr; i++) {
-    const id = r.u16(), tb = r.u8(), type = tb & 0x7f, team = tb >> 7;   // (bit 7: the thrower's team - a mine's band)
-    projs.set(id, { id, type, team, x: r.pos(), y: r.pos(), z: r.pos(), vx: r.i16() / 32, vy: r.i16() / 32, vz: r.i16() / 32 });
+    const id = r.u16(), tb = r.u8();   // (bit 7: the thrower's team - a mine's band)
+    const q = S.jp[i] || (S.jp[i] = { id: 0, type: 0, team: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 });
+    q.id = id; q.type = tb & 0x7f; q.team = tb >> 7; q.x = r.pos(); q.y = r.pos(); q.z = r.pos(); q.vx = r.i16() / 32; q.vy = r.i16() / 32; q.vz = r.i16() / 32;
+    S.projs.set(id, q);
   }
-  net.pushSnapshot({ tick, players, vehicles, projs });
+  dropStale(S.projs, S.jp, npr);
+  const gone = net.pushSnapshot(S);
+  if (gone && gone !== G.snapA && gone !== G.snapB && snapPool.length < 4) snapPool.push(gone);   // (one still drawn from is left to the GC)
   reconcile(ack);
+}
+const snapPool = [];
+// a reused snapshot's map after decoding into it: the first n of `pool` are this snapshot's entries; any key whose
+// value isn't one of them under its own id is left over from the snapshot it was before, and goes
+function dropStale(m, pool, n) {
+  if (m.size === n) return;   // (every key set this time: the n entries' ids are distinct)
+  for (const [k, v] of m) { const i = pool.indexOf(v); if (i < 0 || i >= n || v.id !== k) m.delete(k); }
 }
 
 // a landed helicopter is solid (the server pushes everyone out of it too; doing it here keeps our own soldier from
@@ -3110,8 +3152,8 @@ function drawPrints(eye) {
 function solidVehiclesPred(p) {
   if (p.veh >= 0 || !p.alive) return;
   // parked tanks and jeeps: exactly as the server does it, from the newest snapshot's pose (not the drawn one, which is interpolated)
-  const latest = net.snaps[net.snaps.length - 1];
-  if (latest) for (const v of latest.vehicles.values()) parkedPush(p, v);
+  const latest = net.snaps[net.snaps.length - 1];   // (its vehicles in the order the wire has them: vp, nv - a reused snapshot's map keeps its old keys' order)
+  if (latest) for (let i = 0; i < latest.nv; i++) parkedPush(p, latest.vp[i]);
   for (const rv of G.vehicles.values()) {
     if (isHeli(rv.type)) heliPush(p, rv, PLAYER.radius, PLAYER.height);
     else if (rv.type === VT.BOAT) boatSolid(p, rv, PLAYER.radius, PLAYER.height, DT);   // (its deck to stand on, its hull to bump into)
@@ -3205,29 +3247,40 @@ function reconcile(ack) {
 const KC = { keep: 7, every: 3, fly: 1.15, flyFar: 0.55, before: 2.4, after: 0.35, slowFrom: 0.55, slow: 0.35, rise: 1.3, start: 0.78 };   // (start: in the death cam's time less DEATH_EXTRA - the fall's end)   // s; every in ticks
 const kcRing = [], kcSelf = [], kcShots = [];
 let kcLastTick = -1;
-const KC_FIELDS = ['x', 'y', 'z', 'yaw', 'pitch', 'speed', 'vx', 'vz', 'vy', 'crouch', 'prone', 'weapon', 'prim', 'att', 'alive', 'veh', 'lean', 'ads', 'sprint', 'reload', 'team', 'mv', 'mvAt'];
 function kcRecord(eye) {
   if (!G.inGame || net.spectate || (G.kc && !G.kc.over)) return;   // (not while a replay plays: it reads what's kept)
   const rt = G.renderTick ?? 0;
   if (rt - kcLastTick < KC.every) return;
   kcLastTick = rt;
+  // what falls out of the window is kept for reuse (kcFrames, kcSoldiers, kcSelves): seven seconds of copies, made
+  // afresh, were all promoted to the old generation before they went (the second largest share of a major GC's sweep)
   const keep = KC.keep * TICK_RATE, cut = rt - keep;
-  while (kcRing.length && kcRing[0].tick < cut) kcRing.shift();
-  while (kcSelf.length && kcSelf[0].tick < net.serverTick() - keep) kcSelf.shift();
+  while (kcRing.length && kcRing[0].tick < cut) { const f = kcRing.shift(); for (const o of f.list) kcSoldiers.push(o); f.list.length = 0; kcFrames.push(f); }
+  while (kcSelf.length && kcSelf[0].tick < net.serverTick() - keep) kcSelves.push(kcSelf.shift());
   while (kcShots.length && kcShots[0].tick < cut) kcShots.shift();
-  const list = [];
+  const f = kcFrames.pop() || { tick: 0, list: [] };
+  f.tick = rt;
   for (const p of G.remote.values()) {
-    if (p.id === G.myId || Math.hypot(p.x - eye[0], p.z - eye[2]) > 260) continue;
-    const o = { id: p.id, cls: G.roster.get(p.id)?.cls ?? 0 };
-    for (const k of KC_FIELDS) o[k] = p[k];
-    list.push(o);
+    if (p.id === G.myId || (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2 > 260 * 260) continue;
+    const o = kcSoldiers.pop() || kcSoldier();
+    o.id = p.id; o.cls = G.roster.get(p.id)?.cls ?? 0;
+    o.x = p.x; o.y = p.y; o.z = p.z; o.yaw = p.yaw; o.pitch = p.pitch; o.speed = p.speed; o.vx = p.vx; o.vz = p.vz; o.vy = p.vy;
+    o.crouch = p.crouch; o.prone = p.prone; o.weapon = p.weapon; o.prim = p.prim; o.att = p.att; o.alive = p.alive; o.veh = p.veh; o.lean = p.lean;
+    o.ads = p.ads; o.sprint = p.sprint; o.reload = p.reload; o.team = p.team; o.mv = p.mv; o.mvAt = p.mvAt;
+    f.list.push(o);
   }
-  kcRing.push({ tick: rt, list });
+  kcRing.push(f);
   if (G.alive) {
-    const s = G.pred;
-    kcSelf.push({ tick: net.serverTick(), x: s.x, y: s.y, z: s.z, yaw: input.yaw, pitch: input.pitch, crouch: s.crouch, prone: s.prone, weapon: s.weapon, prim: s.prim || 0, att: s.att || 0, speed: Math.hypot(s.vx, s.vz), vx: s.vx, vz: s.vz, vy: s.vy, veh: s.veh, alive: 1, team: G.team, lean: s.lean || 0, cls: settings.cls ?? 0 });
+    const s = G.pred, o = kcSelves.pop() || { tick: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, crouch: 0, prone: 0, weapon: 0, prim: 0, att: 0, speed: 0, vx: 0, vz: 0, vy: 0, veh: -1, alive: 1, team: 0, lean: 0, cls: 0 };
+    o.tick = net.serverTick(); o.x = s.x; o.y = s.y; o.z = s.z; o.yaw = input.yaw; o.pitch = input.pitch; o.crouch = s.crouch; o.prone = s.prone; o.weapon = s.weapon; o.prim = s.prim || 0; o.att = s.att || 0;
+    o.speed = Math.sqrt(s.vx * s.vx + s.vz * s.vz); o.vx = s.vx; o.vz = s.vz; o.vy = s.vy; o.veh = s.veh; o.alive = 1; o.team = G.team; o.lean = s.lean || 0; o.cls = settings.cls ?? 0;
+    kcSelf.push(o);
   }
 }
+const kcFrames = [], kcSoldiers = [], kcSelves = [];
+// a kept soldier (what the replay draws a soldier from), its fields in one order
+const kcSoldier = () => ({ id: 0, cls: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0, vx: 0, vz: 0, vy: 0, crouch: 0, prone: 0, weapon: 0, prim: 0, att: 0,
+  alive: 0, veh: -1, lean: 0, ads: 0, sprint: 0, reload: 0, team: 0, mv: 0, mvAt: undefined });
 // a soldier at replay tick R: between the two kept samples either side (angles the short way round)
 const kcOut = new Map();
 function kcAt(ring, R, id, out) {
@@ -4707,7 +4760,7 @@ function clashPlan(b) {
 }
 function clashTank(i, team) {
   return clash.v[i] ||= { id: -1, type: VT.TANK, team, make: team, alive: 1, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, turret: 0, gun: 0, wheel: 0, steer: 0,
-    mgYaw: 0, mgPitch: 0, bob: 0, lights: false, rotor: 0, rotorSpeed: 0, susp: null, occ: 0 };
+    mgYaw: 0, mgPitch: 0, bob: 0, lights: false, rotor: 0, rotorSpeed: 0, susp: null, occ: 0, tiltX: NaN, tiltZ: NaN, tiltYaw: NaN, tiltMap: null };
 }
 function drawClash(eye, dt) {
   const Q = clash.Q;
@@ -4720,7 +4773,8 @@ function drawClash(eye, dt) {
   // each shot: its flash and boom; where it lands, a flight later
   if (live) {
     const p0 = prev - b * A.every;
-    for (const s of P.shots) {
+    for (let j = 0; j < P.shots.length; j++) {
+      const s = P.shots[j];
       if (p0 < s.t && s.t <= tau) {
         tankAt(Q, s.team, s.k, s.t, P, o);
         const L = Q.lanes[s.team][s.k], dx = L.dir, mz = [o.x + dx * 6.1, o.y + 2.2, o.z], d = Math.hypot(mz[0] - eye[0], mz[2] - eye[2]);
@@ -4747,21 +4801,27 @@ function drawClash(eye, dt) {
   if (warm) clash.warm = fx.clears || 0;
   const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws * 0.6, wz = Math.sin(G.env.windDir) * ws * 0.6;
   let i = 0;
-  for (const [pb, Pl, at] of [[b - 1, b > 0 ? clashPlan(b - 1) : null, A.every], [b, P, tau]]) {
+  for (let bout = 0; bout < 2; bout++) {   // the last bout's (its wrecks), then this one's
+    const pb = bout ? b : b - 1, Pl = bout ? P : b > 0 ? clashPlan(b - 1) : null, at = bout ? tau : A.every;
     if (!Pl) { i += 2 * A.tanks; continue; }
-    for (const team of [0, 1]) for (let k = 0; k < A.tanks; k++, i++) {
+    for (let team = 0; team < 2; team++) for (let k = 0; k < A.tanks; k++, i++) {
       tankAt(Q, team, k, at, Pl, o);
       if (o.gone || (pb < b && o.dead < 0)) continue;
       const v = clashTank(i, team), d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
       // its gun on the tank it last shot at (else straight ahead)
       let aim = null;
-      for (const s of Pl.shots) { if (s.t > Math.min(at, o.dead >= 0 ? at - o.dead : at)) break; if (s.team === team && s.k === k) aim = s.tk; }
+      const upTo = o.dead >= 0 && at - o.dead < at ? at - o.dead : at, shots = Pl.shots;
+      for (let j = 0; j < shots.length; j++) { const s = shots[j]; if (s.t > upTo) break; if (s.team === team && s.k === k) aim = s.tk; }
       let turret = o.yaw;
       if (aim !== null) { tankAt(Q, 1 - team, aim, at, Pl, e); turret = Math.atan2(-(e.x - o.x), -(e.z - o.z)); }
       v.wheel += o.speed * dt * (pb === b ? 1 : 0);
       v.x = o.x; v.y = o.y; v.z = o.z; v.yaw = o.yaw; v.turret = turret; v.alive = o.dead < 0 ? 1 : 0;
-      const g = (dx, dz) => drawnGround(map, o.x + dx, o.z + dz, Q.mean);
-      v.pitch = Math.atan2(g(-Math.sin(o.yaw) * 3, 0) - g(Math.sin(o.yaw) * 3, 0), 6); v.roll = Math.atan2(g(0, 3) - g(0, -3), 6) * Math.sign(-Math.sin(o.yaw));
+      if (v.tiltX !== o.x || v.tiltZ !== o.z || v.tiltYaw !== o.yaw || v.tiltMap !== map) {   // the ground's tilt under it: again only once it has moved (most of the time a wreck)
+        v.tiltX = o.x; v.tiltZ = o.z; v.tiltYaw = o.yaw; v.tiltMap = map;
+        const sy = Math.sin(o.yaw) * 3, mean = Q.mean;
+        v.pitch = Math.atan2(drawnGround(map, o.x - sy, o.z, mean) - drawnGround(map, o.x + sy, o.z, mean), 6);
+        v.roll = Math.atan2(drawnGround(map, o.x, o.z + 3, mean) - drawnGround(map, o.x, o.z - 3, mean), 6) * Math.sign(-Math.sin(o.yaw));
+      }
       v.lod = vehLod(d); v.far = v.lod >= 2;
       const w = d < 2400 ? writerFor(v.x, v.y + 1.5, v.z, 4.5) : null;
       if (w) writeVehicle(w, v);
@@ -6196,20 +6256,30 @@ const prof = new FrameProfiler();
 // Every frame also times its own stages, outside the profiler (a clock read per mark), so a hitch in telemetry's log
 // says where its time went (frameStages, notes()): the profiler runs a few seconds in twenty, and the slowest frames
 // phones sent from a party session - 100-1500 ms of the page's own work - fell outside it with nothing to say.
-const frameStages = { t: 0, cur: new Map() };
+// (cur: label -> { v: ms this frame, seq: the frame it's from }, kept: a Map cleared each frame makes a new table, and
+// a number set as a Map's value is boxed - ~50 of each a frame, for nothing most frames)
+const frameStages = { t: 0, seq: 0, cur: new Map() };
 // a showpiece's own CPU in BF.prof, as 'sp.<name>' (while profiling with BF.profShow = true - telemetry's samples set it, showMs; their sum is
 // then the 'showpieces' stage, which keeps only what's after the last of them)
 function spm(label) { if (prof.on && window.BF?.profShow) prof.mark('sp.' + label); }
+function stageAdd(label, ms) {
+  const fs = frameStages;
+  let h = fs.cur.get(label);
+  if (!h) fs.cur.set(label, h = { v: 0, seq: -1 });
+  if (h.seq !== fs.seq) { h.seq = fs.seq; h.v = 0; }
+  h.v += ms;
+}
 function pm(label) {
   const t = performance.now(), fs = frameStages;
-  fs.cur.set(label, (fs.cur.get(label) || 0) + t - fs.t); fs.t = t;
+  stageAdd(label, t - fs.t); fs.t = t;
   if (prof.on) prof.mark(label);
 }
 // a frame's stages of 3 ms or more, slowest first, for a hitch's entry (the time after the last mark: 'unmarked')
 function slowStages() {
   const fs = frameStages, out = {}, tail = performance.now() - fs.t;
-  if (tail >= 3) fs.cur.set('unmarked', (fs.cur.get('unmarked') || 0) + tail);
-  for (const [k, v] of [...fs.cur].sort((x, y) => y[1] - x[1])) { if (v < 3) break; out[k] = Math.round(v * 10) / 10; }
+  if (tail >= 3) stageAdd('unmarked', tail);
+  const now = [...fs.cur].filter(([, h]) => h.seq === fs.seq).map(([k, h]) => [k, h.v]);
+  for (const [k, v] of now.sort((x, y) => y[1] - x[1])) { if (v < 3) break; out[k] = Math.round(v * 10) / 10; }
   return out;
 }
 const profile = (seconds = 5) => prof.run(seconds, { start: (acc) => { renderer.prof = acc; }, stop: () => { renderer.prof = null; } });
@@ -6248,8 +6318,8 @@ function gpuProbe({ frames = 6, warm = 2, repeat = 4, timeout = 4000 } = {}) {
 function frame(now) {
   requestAnimationFrame(frame);
   const t0 = performance.now();
-  { const n = frameNotes; [n.prev, n.cur] = [n.cur, n.prev]; n.cur.clear(); }
-  frameStages.cur.clear(); frameStages.t = t0;
+  { const n = frameNotes, c = n.prev; n.prev = n.cur; n.cur = c; if (c.size) c.clear(); }   // (an empty Map isn't cleared: clear() makes it a new table)
+  frameStages.seq++; frameStages.t = t0;
   try { frameBody(now); } finally {
     if (renderer && renderer.reallocs !== frameNotes.reallocs) { note('render targets reallocated'); frameNotes.reallocs = renderer.reallocs; }
     if (fx) { const d = fx.count - frameNotes.parts; if (d > 150) note('particles +', d); frameNotes.parts = fx.count; }
@@ -6793,7 +6863,7 @@ function frameBody(now) {
       p.board = null;
       writeRider(p, p.yaw, p.pitch);
       const rv = G.vehicles.get(p.veh);
-      if (rv && rv.alive) p.seatAt = { t: G.time, pos: riderFeet(rv, p.seat, p.seatAt?.pos || [0, 0, 0]), yaw: rv.yaw, veh: p.veh, seat: p.seat };
+      if (rv && rv.alive) { const q = p.seatAt || (p.seatAt = { t: 0, pos: [0, 0, 0], yaw: 0, veh: 0, seat: 0 }); q.t = G.time; riderFeet(rv, p.seat, q.pos); q.yaw = rv.yaw; q.veh = p.veh; q.seat = p.seat; }   // (in place: the board's copy takes pos.slice())
       continue;
     }
     if (p.rideVeh >= 0) { p.board = p.alive && p.seatAt && G.time - p.seatAt.t < 0.3 ? { t0: G.time, from: { pos: p.seatAt.pos.slice(), yaw: p.seatAt.yaw }, veh: p.seatAt.veh, seat: p.seatAt.seat } : null; p.rideVeh = -1; }
@@ -7051,9 +7121,10 @@ function frameBody(now) {
   const repair = ownRepair(s, inVeh, dt);
   const outLeft = G.outUntil > 0 && G.alive ? Math.max(0, G.outUntil - performance.now() / 1000) : -1;   // (E.BOUNDS)
   hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped }));
-  const grenades = [];
+  const grenades = hudGrenades, vehList = hudVehicles;   // (kept lists, filled again each frame: the HUD only reads them)
+  grenades.length = 0; vehList.length = 0;
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
-  const vehList = [...G.vehicles.values()];
+  for (const v of G.vehicles.values()) vehList.push(v);
   hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }), renderer);
   if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
   // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
@@ -7164,20 +7235,36 @@ function renderMenu(dt) {
 }
 
 let remoteStamp = 0;
+// A soldier as the client keeps it (G.remote): every field it ever gets, in one order, so all of them share one hidden
+// class. Added as they came up (a throw, a flinch, a ride, a fall), 24 soldiers had 20 shapes, and everything that
+// reads them - drawing, animating, the HUD, the killcam - ran megamorphic and was thrown away for it ('wrong map').
+// undefined where a reader tells "never" apart (flinchAt, throwAt, mvAt, foot, rideVeh, flinchK, fallVar)
+function newRemote(id, pa) {
+  return {
+    id, walk: Math.random() * 6, speed: 0, spotted: 0, deadAt: 0, x: pa.x, y: pa.y, z: pa.z, alive: pa.alive, seenStamp: 0,
+    vx: 0, vz: 0, vy: 0, yaw: 0, pitch: 0, lean: 0, team: 0, crouch: 0, prone: 0, weapon: 0, prim: 0, att: 0, reload: 0, health: 0, ads: 0, sprint: 0,
+    veh: -1, seat: 0, spawnSafe: false, repairing: 0, squad: undefined, exposed: false, name: '', mv: 0, mvAt: undefined, chute: 0, chuteAt: 0, chuteYaw: 0,
+    stepAcc: 0, stepSide: 0, toolK: 0, stabT: 0, shotAt: 0, shotN: 0, throwAt: undefined, throwWhat: undefined,
+    flinchAt: undefined, flinchK: undefined, flinchX: 0, flinchZ: 0, flinchSide: 0, fallVar: undefined,
+    board: null, rideVeh: undefined, seatAt: null, foot: undefined, body: null,
+  };
+}
+const projPool = [];
 function updateRemote(renderTick, dt) {
   const smp = net.sample(renderTick);
   if (!smp) return;
-  const [a, b, t] = smp;
+  const a = smp[0], b = smp[1], t = smp[2];
   const stamp = (remoteStamp = (remoteStamp + 1) % 1e9);   // (which players this frame saw: a stamp on each, not a new Set)
-  for (const [id, pa] of a.players) {
-    const pb = b.players.get(id) || pa;
+  for (const pa of a.players.values()) {
+    const id = pa.id, pb = b.players.get(id) || pa;
     let r = G.remote.get(id);
-    if (!r) { r = { id, walk: Math.random() * 6, speed: 0, spotted: 0, deadAt: 0, x: pa.x, y: pa.y, z: pa.z, alive: pa.alive }; G.remote.set(id, r); }
+    if (!r) { r = newRemote(id, pa); G.remote.set(id, r); }
     r.seenStamp = stamp;
-    const teleport = Math.hypot(pb.x - pa.x, pb.z - pa.z) > 8 || pa.alive !== pb.alive || pa.veh !== pb.veh;
+    const jx = pb.x - pa.x, jz = pb.z - pa.z;
+    const teleport = jx * jx + jz * jz > 64 || pa.alive !== pb.alive || pa.veh !== pb.veh;
     const tt = teleport ? (t < 0.5 ? 0 : 1) : t;
     const nx = lerp(pa.x, pb.x, tt), ny = lerp(pa.y, pb.y, tt), nz = lerp(pa.z, pb.z, tt);
-    const sp = dt > 0 ? Math.hypot(nx - r.x, nz - r.z) / dt : 0;
+    const mx = nx - r.x, mz = nz - r.z, sp = dt > 0 ? Math.sqrt(mx * mx + mz * mz) / dt : 0;
     r.speed += ((sp > 20 ? 0 : sp) - r.speed) * Math.min(1, dt * 10);
     r.walk += dt * r.speed * 1.9;
     const wasAlive = r.alive;
@@ -7192,7 +7279,7 @@ function updateRemote(renderTick, dt) {
     if (mv !== (r.mv || 0)) { if (mv) { r.mvAt = G.time; if (id !== G.myId) moveSound(mv, [r.x, r.y, r.z]); } r.mv = mv; }
     const ch = src.alive && src.veh < 0 ? src.chute || 0 : 0;   // under an open canopy (CHUTE): drawChutes
     if (ch !== (r.chute || 0)) { if (ch) { r.chuteAt = G.time; r.chuteYaw = r.yaw; if (id !== G.myId) audio.chute([r.x, r.y, r.z]); } r.chute = ch; }
-    r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.prim = src.prim; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
+    r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.prim = src.prim; r.att = src.att; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
     r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.repairing = src.alive && src.veh < 0 ? src.repairing : 0; r.squad = G.roster.get(id)?.squad;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
     if (r.alive) { r.deadAt = 0; if (!wasAlive) r.fallVar = null; }   // (fallVar: set by E.KILL, which arrives before the interpolated snapshot shows the death)
@@ -7211,29 +7298,45 @@ function updateRemote(renderTick, dt) {
       }
     }
   }
-  for (const [id, r] of G.remote) if (r.seenStamp !== stamp) G.remote.delete(id);
-  G.projs = [];
-  for (const [id, pa] of a.projs) {
-    const pb = b.projs.get(id);
-    const p = pb ? { type: pa.type, team: pa.team, x: lerp(pa.x, pb.x, t), y: lerp(pa.y, pb.y, t), z: lerp(pa.z, pb.z, t), vx: pb.vx, vy: pb.vy, vz: pb.vz }
-      : { type: pa.type, team: pa.team, x: pa.x + pa.vx * (renderTick - a.tick) * DT, y: pa.y + pa.vy * (renderTick - a.tick) * DT, z: pa.z + pa.vz * (renderTick - a.tick) * DT, vx: pa.vx, vy: pa.vy, vz: pa.vz };
-    p.id = id;
-    G.projs.push(p);
+  for (const r of G.remote.values()) if (r.seenStamp !== stamp) G.remote.delete(r.id);
+  // the projectiles drawn this frame: kept objects, filled in place (a new list and an object each a frame had been garbage)
+  const P = G.projs;
+  P.length = 0;
+  for (const pa of a.projs.values()) {
+    const pb = b.projs.get(pa.id), p = projPool[P.length] || (projPool[P.length] = { type: 0, team: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, id: 0 });
+    p.type = pa.type; p.team = pa.team; p.id = pa.id;
+    if (pb) { p.x = lerp(pa.x, pb.x, t); p.y = lerp(pa.y, pb.y, t); p.z = lerp(pa.z, pb.z, t); p.vx = pb.vx; p.vy = pb.vy; p.vz = pb.vz; }
+    else { const k = (renderTick - a.tick) * DT; p.x = pa.x + pa.vx * k; p.y = pa.y + pa.vy * k; p.z = pa.z + pa.vz * k; p.vx = pa.vx; p.vy = pa.vy; p.vz = pa.vz; }
+    P.push(p);
   }
   G.snapA = a; G.snapB = b; G.snapT = t;
 }
 
 let vehStamp = 0;
+// A vehicle as the client keeps it (G.vehicles): every field it gets, in one order, as newRemote's soldiers (26
+// vehicles had 7 shapes). It starts where the snapshot has it; alive stays undefined until the first frame sets it
+// (leaveHulk's test), and the fields read with ?? stay undefined (mgYaw, mgPitch, lod, _kv)
+function newVehicle(id, va) {
+  return {
+    id, wheel: 0, rotor: 0, rotorSpeed: 0, recoil: 0, spotted: 0, lastSplat: null, steer: 0, seenStamp: 0,
+    x: va.x, y: va.y, z: va.z, yaw: va.yaw, turret: 0, gun: 0, vx: 0, vy: 0, vz: 0, pitchS: 0, rollS: 0,
+    type: va.type, team: 0, make: 0, alive: undefined, burning: 0, onGround: 0, hp: 0, occ: 0, throttle: 0,
+    tiltAt: null, tilt: null, pitch: 0, roll: 0, bob: 0, speed: 0, susp: null, hb: false, wheelRear: 0, radar: 0, occupied: false,
+    mgYaw: undefined, mgPitch: undefined, doorAims: null, lights: false, lod: undefined, far: false, _kk: null, _kv: undefined, _miss: 0,
+    skidPrev: null, slip: 0, skidW: null, destroyedAt: 0, shotN: 0,
+  };
+}
 function updateVehiclesRender(renderTick, dt) {
   const a = G.snapA, b = G.snapB, t = G.snapT;
   if (!a) return;
   const stamp = (vehStamp = (vehStamp + 1) % 1e9);   // (which vehicles this frame saw: a stamp on each, not a new Set a frame)
-  for (const [id, va] of a.vehicles) {
-    const vb = b.vehicles.get(id) || va;
+  for (const va of a.vehicles.values()) {
+    const id = va.id, vb = b.vehicles.get(id) || va;
     let rv = G.vehicles.get(id);
-    if (!rv || rv.type !== va.type) { rv = { id, wheel: 0, rotor: 0, rotorSpeed: 0, recoil: 0, spotted: 0, lastSplat: null, steer: 0 }; G.vehicles.set(id, rv); }
+    if (!rv || rv.type !== va.type) { rv = newVehicle(id, va); G.vehicles.set(id, rv); }
     rv.seenStamp = stamp;
-    const jump = Math.hypot(vb.x - va.x, vb.z - va.z) > 25 || va.alive !== vb.alive;
+    const jx = vb.x - va.x, jz = vb.z - va.z;
+    const jump = jx * jx + jz * jz > 625 || va.alive !== vb.alive;
     const tt = jump ? (t < 0.5 ? 0 : 1) : t;
     // respawned in the same snapshot its wreck went: leave the hulk (rv still holds last frame's wreck pose)
     if (rv.alive === 0 && (tt < 0.5 ? va : vb).alive && rv.x !== undefined) leaveHulk(rv);
@@ -7285,7 +7388,7 @@ function updateVehiclesRender(renderTick, dt) {
     if (rv.spotted > 0) rv.spotted -= dt;
     rv.occupied = rv.occ !== 0;
   }
-  for (const [id, rv] of G.vehicles) if (rv.seenStamp !== stamp) { if (!rv.alive) leaveHulk(rv); G.vehicles.delete(id); }   // wreck hidden ahead of the respawn
+  for (const rv of G.vehicles.values()) if (rv.seenStamp !== stamp) { if (!rv.alive) leaveHulk(rv); G.vehicles.delete(rv.id); }   // wreck hidden ahead of the respawn
   // riders' exposure for local hit prediction
   for (const p of G.remote.values()) {
     if (p.veh < 0) { p.exposed = false; continue; }

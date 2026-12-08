@@ -181,6 +181,6 @@ export class Connection {
     return Math.min(20, base + (this.jitter / this.tickMs) * 2.5);
   }
 
-  pushSnapshot(snap) { this.buffer.push(snap); }
+  pushSnapshot(snap) { return this.buffer.push(snap); }   // (the snapshot let go of, to reuse: SnapshotBuffer.push)
   sample(renderTick) { return this.buffer.sample(renderTick); }
 }

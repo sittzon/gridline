@@ -4,12 +4,15 @@ export class SnapshotBuffer {
   constructor(keep = 40) { this.keep = keep; this.list = []; }
   clear() { this.list.length = 0; }
 
-  // snap: { tick, ... } (whatever the game decoded)
+  // snap: { tick, ... } (whatever the game decoded). Returns the snapshot it let go of - the one pushed, refused as
+  // out of order or a duplicate, or the oldest kept - or null, so a game may reuse it (they live ~`keep` snapshots,
+  // long enough to be promoted to the old generation: decoded afresh each time, they were the bulk of what a major GC
+  // had to sweep)
   push(snap) {
     const s = this.list;
-    if (s.length && snap.tick <= s[s.length - 1].tick) return; // out of order / duplicate
+    if (s.length && snap.tick <= s[s.length - 1].tick) return snap; // out of order / duplicate
     s.push(snap);
-    while (s.length > this.keep) s.shift();
+    return s.length > this.keep ? s.shift() : null;
   }
 
   // [a, b, t]: the two snapshots around renderTick and how far between them (0..1); held at the ends

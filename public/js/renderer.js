@@ -1265,7 +1265,10 @@ export class Renderer {
         const ref = FOLIAGE_REF[t.type];
         t.sy = t.h / ref.h;
         t.sxz = t.sy * clamp(t.r / ref.r / t.sy, 0.75, 1.3);
-        t.fall = t.fallTarget = t.fallDir = 0; t.burn = 0;
+        // every field the client gives a tree, in one order (knocked down: fallV, bounced; alight: fire; culled: near),
+        // so each group has one or two shapes (skirt trees lack boxId) - added as they came, it had five, and
+        // cullFoliageMain kept being thrown away for it ('wrong map')
+        t.fallDir = 0; t.fallTarget = 0; t.fall = 0; t.burn = 0; t.fallV = 0; t.bounced = false; t.fire = null; t.near = false;
       }
       for (const mesh of meshes) {
         mesh.count = 0;
@@ -2203,40 +2206,77 @@ export class Renderer {
   writeProps(visible) {
     const m = this.propM || (this.propM = mat4.create());
     this.propVis = visible;
+    const slots = this.propSlots || (this.propSlots = new Map());   // each prop's instances: [set's name, n, col, mat, ...] (patchProps)
+    slots.clear();
     for (const set of Object.values(this.propSets)) set.n = 0;
     for (const p of this.map.props || []) {
       if (p.broken || (p.boxId >= 0 && !visible[p.boxId] && p.fallYaw === undefined) || (p.support >= 0 && !visible[p.support])) continue;   // broken: smashed into debris
       const look = PROP_LOOK[p.t]; if (!look) continue;
-      if (p.fallYaw !== undefined) {   // knocked over in some direction (signs hit by vehicles): tilt about the base along fallYaw
-        const A = this.propA || (this.propA = mat4.create()), B = this.propB || (this.propB = mat4.create());
-        mat4.compose(A, p.x, p.y, p.z, p.fallYaw, p.tilt || 0, 0, 1, 1, 1);
-        mat4.compose(B, 0, 0, 0, p.yaw - p.fallYaw, 0, 0, p.s, p.s, p.s);
-        mat4.multiply(m, A, B);
-      } else if (p.tilt) {   // toppling forward about the front bottom edge (local z = -pv), e.g. a shelf that lost its wall
-        const pv = p.pivot || 0.18, oy = -pv * Math.sin(p.tilt), oz = -pv + pv * Math.cos(p.tilt);
-        mat4.compose(m, p.x + Math.sin(p.yaw) * oz, p.y + oy, p.z + Math.cos(p.yaw) * oz, p.yaw, p.tilt, 0, p.s, p.s, p.s);
-      } else mat4.compose(m, p.x, p.y, p.z, p.yaw, 0, 0, p.s, p.s, p.s);
+      this.propMatrix(p, m);
       if (p.h === undefined) p.h = Math.abs(Math.sin(p.x * 12.9898 + p.z * 78.233)) * 43758.5453 % 1;   // fixed per prop, even if it is moved
-      const h = p.h;
-      const bi = this.propBuilding(p);
-      const write = (name, col, mat) => {
-        const set = this.propSets[name]; if (!set || set.n >= set.capacity) return;
-        (set.bld ||= new Int16Array(set.capacity))[set.n] = bi;   // (its house, for culling the furniture from far outside)
-        const o = set.n * BOX_STRIDE; set.data.set(m, o);
-        (set.sc && set.sc.length === set.capacity ? set.sc : (set.sc = new Float32Array(set.capacity)))[set.n] = Math.hypot(m[0], m[1], m[2]);   // (its scale, for cullStatic)
-        const k = 0.85 + h * 0.3;
-        if (mat === 24) set.data[o + 11] = h;   // per-instance seed for the container's markings (vInfo)
-        else if (mat === 0) set.data[o + 11] = 1000 + p.y;   // plaster (the lighthouse, the chapel): a kept-up wall whose floor is the prop's foot (vInfo, as BOX_FS reads a building's)
-        else if (mat === 26) set.data[o + 11] = Math.min(1, (look.wear ?? 0.3) * (0.7 + h * 0.6));   // painted steel's wear (vInfo), a little different per prop
-        set.data[o + 16] = col[0] * k; set.data[o + 17] = col[1] * k; set.data[o + 18] = col[2] * k; set.data[o + 19] = mat; set.n++;
-      };
-      write(p.t, look.cols[Math.floor(h * look.cols.length)], look.mat);
-      for (const [name, col, mat] of look.with || []) write(name, col, mat);
+      const h = p.h, bi = this.propBuilding(p), sl = [];
+      this.writePropSlot(p, look, m, p.t, look.cols[Math.floor(h * look.cols.length)], look.mat, bi, sl);
+      for (const [name, col, mat] of look.with || []) this.writePropSlot(p, look, m, name, col, mat, bi, sl);
+      if (sl.length) slots.set(p, sl);
     }
     this.updateIntact(visible);
     this.staticDirtyCull = true;   // uploaded per frame by cullStatic
     for (const set of Object.values(this.propSets)) this.uploadInstances(set.all, set.data, set.n);
     this.shadowStaticDirty = true;
+  }
+  // where a prop is drawn: knocked over, toppling or standing
+  propMatrix(p, m) {
+    if (p.fallYaw !== undefined) {   // knocked over in some direction (signs hit by vehicles): tilt about the base along fallYaw
+      const A = this.propA || (this.propA = mat4.create()), B = this.propB || (this.propB = mat4.create());
+      mat4.compose(A, p.x, p.y, p.z, p.fallYaw, p.tilt || 0, 0, 1, 1, 1);
+      mat4.compose(B, 0, 0, 0, p.yaw - p.fallYaw, 0, 0, p.s, p.s, p.s);
+      mat4.multiply(m, A, B);
+    } else if (p.tilt) {   // toppling forward about the front bottom edge (local z = -pv), e.g. a shelf that lost its wall
+      const pv = p.pivot || 0.18, oy = -pv * Math.sin(p.tilt), oz = -pv + pv * Math.cos(p.tilt);
+      mat4.compose(m, p.x + Math.sin(p.yaw) * oz, p.y + oy, p.z + Math.cos(p.yaw) * oz, p.yaw, p.tilt, 0, p.s, p.s, p.s);
+    } else mat4.compose(m, p.x, p.y, p.z, p.yaw, 0, 0, p.s, p.s, p.s);
+    return m;
+  }
+  // one of a prop's instances (its own mesh, or one it comes `with`) into its set; at slot n when patching, else the
+  // next (sl: the slots it took, kept for patchProps)
+  writePropSlot(p, look, m, name, col, mat, bi, sl, at = -1, setAt = null) {
+    const set = setAt || this.propSets[name]; if (!set) return;
+    const n = at >= 0 ? at : set.n;
+    if (n >= set.capacity) return;
+    (set.bld ||= new Int16Array(set.capacity))[n] = bi;   // (its house, for culling the furniture from far outside)
+    const o = n * BOX_STRIDE, h = p.h; set.data.set(m, o);
+    (set.sc && set.sc.length === set.capacity ? set.sc : (set.sc = new Float32Array(set.capacity)))[n] = Math.hypot(m[0], m[1], m[2]);   // (its scale, for cullStatic)
+    const k = 0.85 + h * 0.3;
+    if (mat === 24) set.data[o + 11] = h;   // per-instance seed for the container's markings (vInfo)
+    else if (mat === 0) set.data[o + 11] = 1000 + p.y;   // plaster (the lighthouse, the chapel): a kept-up wall whose floor is the prop's foot (vInfo, as BOX_FS reads a building's)
+    else if (mat === 26) set.data[o + 11] = Math.min(1, (look.wear ?? 0.3) * (0.7 + h * 0.6));   // painted steel's wear (vInfo), a little different per prop
+    set.data[o + 16] = col[0] * k; set.data[o + 17] = col[1] * k; set.data[o + 18] = col[2] * k; set.data[o + 19] = mat;
+    if (at < 0) { set.n++; sl?.push(name, n, col, mat); }
+  }
+  // Props that only moved (furniture bumped, a sign or shelf falling, a container skidding): their instances written
+  // again where they are, the sets they're in uploaded, nothing else. A full writeProps - every prop on the map, the
+  // cached shadow map re-cast - had run every frame any of them moved (~0.5 ms on an M1, several times a second with
+  // soldiers walking through furnished houses). shadow: re-cast the cached shadow map too. Falls back to writeProps for
+  // a prop it has no slots for (hidden at the last full write)
+  patchProps(list, shadow = true) {
+    if (!list.length) return;
+    const slots = this.propSlots, m = this.propM;
+    if (!slots || !m || !this.propVis) return this.refreshProps();
+    const touched = this.propTouched || (this.propTouched = new Set());
+    touched.clear();
+    for (const p of list) {
+      const sl = slots.get(p), look = PROP_LOOK[p.t];
+      if (!sl || !look) return this.refreshProps();
+      this.propMatrix(p, m);
+      for (let i = 0; i < sl.length; i += 4) {
+        const set = this.propSets[sl[i]], n = sl[i + 1];
+        if (!set || n >= set.n) return this.refreshProps();   // (the sets made again since: installMeshes)
+        this.writePropSlot(p, look, m, null, sl[i + 2], sl[i + 3], set.bld[n], null, n, set); touched.add(set);
+      }
+    }
+    for (const set of touched) this.uploadInstances(set.all, set.data, set.n);
+    this.staticDirtyCull = true;
+    if (shadow) this.shadowStaticDirty = true;
   }
 
   // which houses stand whole: a ruin, or a house with a wall shot away, shows its rooms from anywhere
@@ -2919,7 +2959,7 @@ export class Renderer {
       for (let tx = 0; tx <= tiles; tx++) {
         let k = 0;
         if (tx < tiles) {
-          const mx = bx + (tx * T + T * 0.5) * spacing, mz = bz + (z0 + h * 0.5) * spacing, dc = Math.hypot(mx - cx, mz - cz);
+          const mx = bx + (tx * T + T * 0.5) * spacing, mz = bz + (z0 + h * 0.5) * spacing, dc = Math.sqrt((mx - cx) * (mx - cx) + (mz - cz) * (mz - cz));
           let vis = false;
           if (dc - half * 1.42 < reach) {
             if (dc < half * 1.45) vis = true;   // the tile under the viewer is always drawn (no edge case right under the camera)
@@ -2930,7 +2970,7 @@ export class Renderer {
               let lo_ = hm, hi = hm;
               for (let c = 0; c < 4; c++) { const y = this.map.heightAt(mx + (c & 1 ? half : -half), mz + (c & 2 ? half : -half)); if (y < lo_) lo_ = y; if (y > hi) hi = y; }   // (the corners, no arrays: ~1000 tiles a frame)
               const vy = (hi - lo_) * 0.5 + 0.7;
-              vis = this.sphereVisible(mx, (lo_ + hi) * 0.5 + 0.5, mz, Math.hypot(half * 1.42, vy) + 0.5);
+              vis = this.sphereVisible(mx, (lo_ + hi) * 0.5 + 0.5, mz, Math.sqrt(half * half * 2.0164 + vy * vy) + 0.5);
             }
           }
           if (vis) k = lo && dc - half > loDist ? 2 : mid && dc - half > midDist ? 3 : 1;
@@ -3044,7 +3084,7 @@ export class Renderer {
           toNear = d < lodD || t.fall > 0;
         } else {
           if (Math.abs(t.x - cx) > R + t.h || Math.abs(t.z - cz) > R + t.h) continue;
-          if (f.type === 3 && Math.hypot(t.x - cam[0], t.z - cam[2]) > maxD) continue;
+          if (f.type === 3 && (t.x - cam[0]) ** 2 + (t.z - cam[2]) ** 2 > maxD * maxD) continue;
         }
         const m = toNear ? near : far;
         const D = m.data, o = (toNear ? nn++ : nf++) * TREE_STRIDE;

@@ -434,17 +434,24 @@ export function drawnGround(map, x, z, mean = 0) {
   const half = map.half, W = map.skirt?.width ?? 0;
   const d = Math.max(Math.abs(x), Math.abs(z)) - half;
   if (d <= W) return map.heightAt(x, z);
-  const L = ringLoops(W);
+  const L = loopsOf(W);
   let i = 0;
   while (i + 2 < L.length && L[i + 1][0] < d) i++;
   // the point's share of the way round its square (the ring zips its loops by it), as the ring lays its vertices
   const m = Math.max(Math.abs(x), Math.abs(z)), side = z <= -m + 1e-9 && Math.abs(z) >= Math.abs(x) ? 0 : x >= m - 1e-9 ? 1 : z >= m - 1e-9 ? 2 : 3;
   const u = side === 0 ? x : side === 1 ? z : side === 2 ? -x : -z, t = (side + (u + m) / (2 * m)) / 4;
-  const onLoop = ([dl, sp]) => {
-    const r = half + dl, n = Math.max(1, Math.round((2 * r) / sp)), f = t * 4 * n, k0 = Math.floor(f) % (4 * n), k1 = (k0 + 1) % (4 * n), w = f - Math.floor(f);
-    const at = (k) => { const s = Math.floor(k / n), v = -r + ((k % n) / n) * 2 * r; const [px, pz] = s === 0 ? [v, -r] : s === 1 ? [r, v] : s === 2 ? [-v, r] : [-r, -v]; return farGround(map, px, pz, mean); };
-    return at(k0) * (1 - w) + at(k1) * w;
-  };
   const a = L[i], b = L[i + 1], f = Math.max(0, Math.min(1, (d - a[0]) / (b[0] - a[0])));
-  return onLoop(a) * (1 - f) + onLoop(b) * f;
+  return onLoop(map, half, a[0], a[1], t, mean) * (1 - f) + onLoop(map, half, b[0], b[1], t, mean) * f;
+}
+// (drawnGround's parts, with nothing made per call: the scenery past the edge asks it every frame - the tank clash
+// for each tank - and its loops' lists, closures and pairs had been ~1.5 MB/s of garbage)
+const loopsByW = new Map();
+const loopsOf = (W) => loopsByW.get(W) || (loopsByW.set(W, ringLoops(W)), loopsByW.get(W));
+function onLoop(map, half, dl, sp, t, mean) {
+  const r = half + dl, n = Math.max(1, Math.round((2 * r) / sp)), f = t * 4 * n, k0 = Math.floor(f) % (4 * n), k1 = (k0 + 1) % (4 * n), w = f - Math.floor(f);
+  return loopVertex(map, r, n, k0, mean) * (1 - w) + loopVertex(map, r, n, k1, mean) * w;
+}
+function loopVertex(map, r, n, k, mean) {
+  const s = Math.floor(k / n), v = -r + ((k % n) / n) * 2 * r;
+  return s === 0 ? farGround(map, v, -r, mean) : s === 1 ? farGround(map, r, v, mean) : s === 2 ? farGround(map, -v, r, mean) : farGround(map, -r, -v, mean);
 }
