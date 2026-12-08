@@ -48,6 +48,7 @@ export const PART_STRIDE = 16;
 // The soft puffs go to the half-resolution target once they'd cover this many screens between them (overdraw):
 // below it the half path's fixed cost (a depth copy, its downsample, the composite) isn't paid back
 export const HALF_COVER = 3;   // (M1 Pro, 1080p: it pays from ~3 screens - 14 m from a smoke cloud - and costs ~0.1 ms below 1.5)
+const CLOTH_SIZE = [2.6, 1.6], PASSES3 = [0, 1, 2], PASSES2 = [0, 1];
 export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27, POLISH: 28 };   // PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info). POLISH: a glossy floor mirroring the sky (dev: the model lab's studio plate)
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
@@ -1060,12 +1061,19 @@ export class Renderer {
       const meshes = [0, 1].map((lod) => {
         const geo = foliageGeometry(type, 7 + type, lod);
         const vao = mkVAO();
-        buf(geo); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32);
+        const vb = buf(geo); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32);
         const data = new Float32Array(cap * TREE_STRIDE);
         const ib = buf(data.byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
         attr(4, 4, TREE_STRIDE * 4, 0, 1); attr(5, 4, TREE_STRIDE * 4, 16, 1);
+        // and the shadow pass's instances in a buffer of their own (sib, svao, scount): culled into the one buffer, the
+        // main pass's cull wrote over the instances the shadow pass had just drawn from - a tiled GPU's driver (Safari on
+        // Metal) waits for those draws or copies the buffer, every frame
+        const svao = mkVAO();
+        gl.bindBuffer(gl.ARRAY_BUFFER, vb); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32);
+        const sib = buf(data.byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+        attr(4, 4, TREE_STRIDE * 4, 0, 1); attr(5, 4, TREE_STRIDE * 4, 16, 1);
         gl.bindVertexArray(null);
-        return { vao, ib, data, verts: geo.length / 10, count: 0 };
+        return { vao, ib, svao, sib, data, verts: geo.length / 10, count: 0, scount: 0 };
       });
       return { type, list: [], meshes };
     });
@@ -1133,15 +1141,31 @@ export class Renderer {
     this.parts.ib = buf(new Float32Array(this.parts.capacity * PART_STRIDE).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
     for (let i = 0; i < 4; i++) attr(1 + i, 4, PART_STRIDE * 4, i * 16, 1);
     gl.bindVertexArray(null);
+    // the first-person weapon's particles (its muzzle flash and smoke, f.vmParts: 64 at most) in a buffer of their own:
+    // written over the start of the world's particle buffer after the world's particles had been drawn from it, a
+    // tiled GPU's driver (Safari on Metal) had to wait for those draws or copy the buffer, every frame with a shot in it
+    this.vmPartsGL = { vao: mkVAO(), capacity: 64 };
+    buf(quad); attr(0, 2, 8, 0);
+    this.vmPartsGL.ib = buf(this.vmPartsGL.capacity * PART_STRIDE * 4, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+    for (let i = 0; i < 4; i++) attr(1 + i, 4, PART_STRIDE * 4, i * 16, 1);
+    gl.bindVertexArray(null);
 
     this.rainVAO = mkVAO();
     buf(quad); attr(0, 2, 8, 0);
     gl.bindVertexArray(null);
 
-    this.decals = { vao: mkVAO(), capacity: DECAL_MAX, count: 0 };
-    buf(quad); attr(0, 2, 8, 0);
-    this.decals.ib = buf(new Float32Array(DECAL_MAX * 12).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
-    for (let i = 0; i < 3; i++) attr(1 + i, 4, 48, i * 16, 1);
+    // three instance buffers used in turn (setDecals), as the bones' textures are: rewriting the one the last frames drew
+    // from made a tiled GPU's driver (Safari on Metal) wait for them, on every frame a bullet hole was added
+    this.decals = { capacity: DECAL_MAX, count: 0, sets: [], at: 0 };
+    const quadBuf = buf(quad);
+    for (let k = 0; k < 3; k++) {
+      const vao = mkVAO();
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf); attr(0, 2, 8, 0);
+      const ib = buf(new Float32Array(DECAL_MAX * 12).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+      for (let i = 0; i < 3; i++) attr(1 + i, 4, 48, i * 16, 1);
+      this.decals.sets.push({ vao, ib });
+    }
+    this.decals.vao = this.decals.sets[0].vao;
     gl.bindVertexArray(null);
 
     this.splatVAO = mkVAO();
@@ -1271,11 +1295,10 @@ export class Renderer {
         t.fallDir = 0; t.fallTarget = 0; t.fall = 0; t.burn = 0; t.fallV = 0; t.bounced = false; t.fire = null; t.near = false;
       }
       for (const mesh of meshes) {
-        mesh.count = 0;
+        mesh.count = 0; mesh.scount = 0;
         if (mesh.data.length >= list.length * TREE_STRIDE) continue;
         mesh.data = new Float32Array(list.length * TREE_STRIDE);
-        gl.bindBuffer(gl.ARRAY_BUFFER, mesh.ib);
-        gl.bufferData(gl.ARRAY_BUFFER, mesh.data.byteLength, gl.DYNAMIC_DRAW);
+        for (const b of [mesh.ib, mesh.sib]) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, mesh.data.byteLength, gl.DYNAMIC_DRAW); }
       }
     }
     this.falling.clear();
@@ -2924,17 +2947,17 @@ export class Renderer {
   // shadow: for the shadow map (only the cloths its area reaches), else the main pass (only those in view). Every cloth
   // on the map - the flags', the radio masts' - had been drawn in every pass, a draw each (seen with the level
   // editor's player camera)
-  drawFlagCloths(p, cloths, shadow = false) {
+  drawFlagCloths(p, cloths, shadow = false) {   // (CLOTH_SIZE, _anchor: no arrays made per cloth per pass)
     if (!cloths || !cloths.length) return;
     const gl = this.gl, sc = this.shadowC;
     gl.bindVertexArray(this.flagCloth.vao);
     p.f('uTime', this.time);
     for (const c of cloths) {
-      const sz = c.size || [2.6, 1.6];
+      const sz = c.size || CLOTH_SIZE, an = this._anchor || (this._anchor = [0, 0, 0]);
       // round the cloth: from the anchor along its direction and down, with room for its flutter
       const x = c.x + c.dir[0] * sz[0] * 0.5, y = c.y - sz[1] * 0.5, z = c.z + c.dir[1] * sz[0] * 0.5, r = Math.hypot(sz[0], sz[1]) * 0.5 + 0.8;
       if (shadow ? sc && Math.hypot(x - sc[0], z - sc[1]) > sc[2] * 1.42 + r : !this.sphereVisible(x, y, z, r)) continue;
-      p.v2('uSize', sz[0], sz[1]).v3('uAnchor', [c.x, c.y, c.z]).v2('uDir', c.dir[0], c.dir[1]).f('uFlagWind', c.wind).f('uPhase', c.phase).v3('uFlagCol', c.col).i('uEmblem', c.emblem)
+      p.v2('uSize', sz[0], sz[1]).v3('uAnchor', (an[0] = c.x, an[1] = c.y, an[2] = c.z, an)).v2('uDir', c.dir[0], c.dir[1]).f('uFlagWind', c.wind).f('uPhase', c.phase).v3('uFlagCol', c.col).i('uEmblem', c.emblem)
         .i('uLetter', c.letter ?? -1).f('uPulse', c.pulse || 0);
       gl.drawArrays(gl.TRIANGLES, 0, this.flagCloth.count);
       this.stats.draws++;
@@ -2995,8 +3018,10 @@ export class Renderer {
     const gl = this.gl;
     this.decals.count = Math.min(count, this.decals.capacity);
     if (!this.decals.count) return;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.decals.ib);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, this.decals.count * 12);
+    const D = this.decals, set = D.sets[D.at = (D.at + 1) % D.sets.length];   // (the next of the three: see the constructor)
+    gl.bindBuffer(gl.ARRAY_BUFFER, set.ib);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, D.count * 12);
+    D.vao = set.vao;
   }
 
   sphereVisible(x, y, z, r) { return sphereVisible(this.planes, x, y, z, r); }
@@ -3092,8 +3117,8 @@ export class Renderer {
         D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fallDir;
       }
       }
-      near.count = nn; far.count = nf;
-      for (const m of f.meshes) if (m.count) { gl.bindBuffer(gl.ARRAY_BUFFER, m.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.data, 0, m.count * TREE_STRIDE); }
+      near.scount = nn; far.scount = nf;
+      for (const m of f.meshes) if (m.scount) { gl.bindBuffer(gl.ARRAY_BUFFER, m.sib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.data, 0, m.scount * TREE_STRIDE); }
     }
   }
   // A foliage group's trees in 32 m cells, each with a bounding sphere round its trees (a fallen tree reaches its
@@ -3124,18 +3149,19 @@ export class Renderer {
     f.cellsOf = f.list;
     return f.cells;
   }
-  drawFoliage(p) {
+  drawFoliage(p, shadow = false) {   // (shadow: the instances cullFoliage('shadow') laid)
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.leafTex); p.i('uLeafTex', 3);
     for (const f of this.foliage) {
       const lc = this.leafColors[f.type];
       p.v3('uLeafColor', lc[0]).v3('uLeafColor2', lc[1]);
       for (const m of f.meshes) {
-        if (!m.count || (this.skip?.farTrees && m !== f.meshes[0])) continue;   // (BF.bench 'farTrees': without the low-card trees - what impostors could save at most)
-        if (this.lodLive && p !== this.programs.treeD) this.lodTint(p, m === f.meshes[0] ? 0 : 2, 'foliage', m.count);   // (near cards, or the low-card mesh)
-        gl.bindVertexArray(m.vao);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, m.verts, m.count);
-        this.stats.draws++; this.stats.tris += (m.verts / 3) * m.count;
+        const count = shadow ? m.scount : m.count;
+        if (!count || (this.skip?.farTrees && m !== f.meshes[0])) continue;   // (BF.bench 'farTrees': without the low-card trees - what impostors could save at most)
+        if (this.lodLive && p !== this.programs.treeD) this.lodTint(p, m === f.meshes[0] ? 0 : 2, 'foliage', count);   // (near cards, or the low-card mesh)
+        gl.bindVertexArray(shadow ? m.svao : m.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, m.verts, count);
+        this.stats.draws++; this.stats.tris += (m.verts / 3) * count;
       }
     }
   }
@@ -3300,12 +3326,12 @@ export class Renderer {
       SK[0] = kx; SK[1] = ky; SK[2] = kr; SK[3] = D[0]; SK[4] = D[1]; SK[5] = D[2];
       this.shadowKey = SK; this.shadowStaticDirty = true; this.shadowMoved = true;
     }
-    this.shadowRect = [lx, ly, R];
+    const SR = this.shadowRect = (this._sr ||= [0, 0, 0]); SR[0] = lx; SR[1] = ly; SR[2] = R;   // (kept arrays: null still forces a re-cast)
     mat4.ortho(this.lightProj, lx - R, lx + R, ly - R, ly + R, 1, 700);
     mat4.multiply(this.lightVP, this.lightProj, this.lightView);
     const bias = SHADOW_BIAS;
     mat4.multiply(this.shadowMat, bias, this.lightVP);
-    this.shadowC = [cx, cz, R];
+    const SC = this.shadowC = (this._sc ||= [0, 0, 0]); SC[0] = cx; SC[1] = cz; SC[2] = R;
     }
 
     // lights (point + spot)
@@ -3393,7 +3419,7 @@ export class Renderer {
     this.cullFoliage('shadow', this.shadowC[0], this.shadowC[1], this.shadowC[2] * 1.1);
     P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet).f('uCut', 0.5);
     { const lb = P.treeD.u('uBenders[0]'); if (lb) gl.uniform4fv(lb, this.benders); }
-    this.drawFoliage(P.treeD);
+    this.drawFoliage(P.treeD, true);
     // fading from the previous light: its map gets this frame's moving casters too (so soldiers, vehicles and swaying
     // trees don't fade out and back), drawn with its camera over its static cache
     this.shadowFade = this.shadowFadeAt < 0 ? 1 : Math.min(1, (this.time - this.shadowFadeAt) / (this.shadowFadeLen || SHADOW_FADE));
@@ -3414,7 +3440,7 @@ export class Renderer {
       P.flagD.use().m4('uViewProj', this.lightVP);
       this.drawFlagCloths(P.flagD, f.cloths, true);
       P.treeD.use().m4('uViewProj', this.lightVP).f('uCut', 0.5);
-      this.drawFoliage(P.treeD);
+      this.drawFoliage(P.treeD, true);
       this.lightVP = VP;
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
@@ -3468,7 +3494,7 @@ export class Renderer {
     if (sk.terrainShade) { P.terrainD.use().m4('uViewProj', this.viewProj); this.bindHeightF(P.terrainD); gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) { this.drawTerrainChunks(null); this.drawSmoothPatch(P.terrainD); } }   // BF.bench: same triangles, trivial shading
     // (a third pass: the land beyond the combat area, the ring, with the terrain's own variant - the lite one alone
     // drew a lighter band from the map's edge on: ~0.5 ms less from the overview on an M1 Pro, but a seam)
-    else for (const lamps of this.terrainLamps()) for (const pass of this.ring && !sk.skirt ? [0, 1, 2] : [0, 1]) {
+    else for (const lamps of this.terrainLamps()) for (const pass of this.ring && !sk.skirt ? PASSES3 : PASSES2) {
       const pads = pass === 1, ringPass = pass === 2, li = lite;
       // (lamps: the chunks, patch and ring a lamp reaches, in the variant with them; the rest without, T_NOLAMPS)
       if (ringPass ? this.lampRing !== lamps : !this.lampChunksIn(pads, lamps)) continue;
@@ -3679,13 +3705,14 @@ export class Renderer {
       }
       if (f.vmParts && f.vmParts.count) {
         gl.disable(gl.CULL_FACE);
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.vmParts.data, 0, f.vmParts.count * PART_STRIDE);
+        const vc = Math.min(f.vmParts.count, this.vmPartsGL.capacity);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.vmPartsGL.ib);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.vmParts.data, 0, vc * PART_STRIDE);
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
         P.part.use(); this.setCommon(P.part, this.vmViewProj);
         P.part.v3('uCamRight', this.camRight).v3('uCamUp', this.camUp);
-        gl.bindVertexArray(this.parts.vao);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, f.vmParts.count);
+        gl.bindVertexArray(this.vmPartsGL.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, vc);
         gl.disable(gl.BLEND); gl.depthMask(true);
       }
     }

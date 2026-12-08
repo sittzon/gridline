@@ -84,6 +84,9 @@ float cloudShadow(vec3 wp){
   float thr = mix(0.66, 0.36, uCloud);
   return 1.0 - smoothstep(thr, thr + 0.16, cl) * 0.72 * k;
 }
+// (textureLod: the shadow maps have one level, so it reads what texture() would, but it isn't a gradient op - in a loop
+// under a branch one is, and ANGLE on Direct3D then flattens every branch round it, in every shader that calls this:
+// both kernels of both maps paid for per pixel, and BOX_FS's compile went to 23-35 s)
 float shadowTap(highp sampler2DShadow S, mat4 M, vec3 wp, vec3 n){
   vec4 sc = M * vec4(wp + n * 0.12, 1.0);
   vec3 p = sc.xyz;
@@ -92,11 +95,11 @@ float shadowTap(highp sampler2DShadow S, mat4 M, vec3 wp, vec3 n){
   float spread = 1.2 + uCloud * 2.5;
   if (uShadowSoft > 0.5) {
     for (int x = 0; x < 4; x++) for (int y = 0; y < 4; y++)
-      s += texture(S, vec3(p.xy + (vec2(x, y) - 1.5) * (uShadowTexel * spread * 0.75), p.z - 0.0006));
+      s += textureLod(S, vec3(p.xy + (vec2(x, y) - 1.5) * (uShadowTexel * spread * 0.75), p.z - 0.0006), 0.0);
     s /= 16.0;
   } else {
     for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++)
-      s += texture(S, vec3(p.xy + vec2(x, y) * uShadowTexel * spread, p.z - 0.0006));
+      s += textureLod(S, vec3(p.xy + vec2(x, y) * uShadowTexel * spread, p.z - 0.0006), 0.0);
     s /= 9.0;
   }
   vec2 e = abs(p.xy - 0.5) * 2.0;
@@ -993,6 +996,9 @@ void main(){
   vec2 ed = min(luv, lsz - luv);
   float edge = uRound > 0.5 ? 0.0 : 1.0 - smoothstep(0.0, 0.06, min(ed.x, ed.y));
   vec2 fdx = dFdx(fuv), fdy = dFdy(fuv);   // (the HD pack's taps, below: taken here, where every pixel runs)
+  // (and the container's and bridge deck's: a derivative under the material branches is a gradient op there, and ANGLE
+  // on Direct3D flattens the whole chain round it - every material's noise run for every pixel)
+  vec3 dLx = dFdx(vLocal), dLy = dFdy(vLocal), dWx = dFdx(wp), dWy = dFdy(wp);
   if (mat == 0) { // plaster over brick: chips, base band, run-off, soot, bullet pocks, relief
     bool clad = vInfo > 50000.0;                                                 // a barn: weatherboarding over a stone plinth
     vec3 tint0 = alb;                                                            // the boards' own colour
@@ -1339,7 +1345,7 @@ void main(){
     // drips down the panels, scraped bare metal, stencilled ID codes, mud low down. q = mesh space (m): x along, y up, z across
     vec3 q = vLocal - 0.5;
     float seed = vInfo * 91.7;
-    vec3 dqx = dFdx(q), dqy = dFdy(q), dwx = dFdx(wp), dwy = dFdy(wp);
+    vec3 dqx = dLx, dqy = dLy, dwx = dWx, dwy = dWy;   // (q's derivatives are vLocal's: hoisted out of the branches above)
     vec3 ln = cross(dqx, dqy);
     ln = dot(ln, ln) > 1e-20 ? normalize(ln) * sign(dot(cross(dwx, dwy), n) + 1e-9) : vec3(0.0, 1.0, 0.0);
     vec3 aln = abs(ln);
@@ -1485,7 +1491,7 @@ void main(){
     float pz = q.z + vInfo, pw = 0.24, pid = floor(pz / pw), pf = fract(pz / pw);
     // board pattern footprint: how many boards one pixel spans. Gaps, nails and board-to-board tone are filtered to
     // their average as it grows, so a distant deck reads as timber instead of shimmering stripes.
-    float fw = fwidth(pz / pw), far = smoothstep(0.12, 0.45, fw);
+    float fw = (abs(dLx.z) + abs(dLy.z)) * vScale.z / pw, far = smoothstep(0.12, 0.45, fw);   // (fwidth(pz / pw): vScale and vInfo are the instance's)
     float h = mix(hash12(vec2(pid, 7.3)), 0.5, far), h2 = mix(hash12(vec2(pid, 1.9)), 0.5, far), h3 = mix(hash12(vec2(pid, 4.1)), 0.5, far);
     float jog = (h3 - 0.5) * 0.04;                                        // boards don't quite line up
     float gx = q.x * 1.3 + h * 37.0;
@@ -2983,9 +2989,12 @@ uniform vec4 uMotion;      // x: the turn's share of a frame's motion blurred (s
 out vec4 o;
 // each target's share of its texture and the furthest uv inside it (see DOWN_FS): reads stay in the part drawn
 uniform vec4 uSceneVp, uBloomVp, uRaysVp;   // xy: scale, zw: the clamp (1 - half a texel)
-vec4 tScene(vec2 u){ return texture(uScene, clamp(u, 1.0 - uSceneVp.zw, uSceneVp.zw) * uSceneVp.xy); }
-vec4 tBloom(vec2 u){ return texture(uBloom, clamp(u, 1.0 - uBloomVp.zw, uBloomVp.zw) * uBloomVp.xy); }
-vec4 tRays(vec2 u){ return texture(uRays, clamp(u, 1.0 - uRaysVp.zw, uRaysVp.zw) * uRaysVp.xy); }
+// (textureLod 0: these targets have one level each. texture() is a gradient op, and every effect below reads them under
+// a branch, many in loops: ANGLE on Direct3D flattens those, so motion blur's and tilt-shift's taps ran on every pixel
+// with the effects off)
+vec4 tScene(vec2 u){ return textureLod(uScene, clamp(u, 1.0 - uSceneVp.zw, uSceneVp.zw) * uSceneVp.xy, 0.0); }
+vec4 tBloom(vec2 u){ return textureLod(uBloom, clamp(u, 1.0 - uBloomVp.zw, uBloomVp.zw) * uBloomVp.xy, 0.0); }
+vec4 tRays(vec2 u){ return textureLod(uRays, clamp(u, 1.0 - uRaysVp.zw, uRaysVp.zw) * uRaysVp.xy, 0.0); }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 // Rain on the lens. Beads: splashes that appear at random and shrink as they dry. Runners: a few bigger drops that
@@ -3124,12 +3133,12 @@ void main(){
   if (uRayCol.r + uRayCol.g + uRayCol.b > 0.0) {
     // shafts, slightly blurred on the way up from their low resolution
     float r = tRays(vUV).r * 0.5 + (tRays(vUV + uTexel * vec2(2.5, 1.5)).r + tRays(vUV - uTexel * vec2(2.5, 1.5)).r) * 0.25;
-    c += uRayCol * r * texture(uSunVis, vec2(0.5)).r;   // only as strong as the sun is visible (SUNVIS_FS)
+    c += uRayCol * r * textureLod(uSunVis, vec2(0.5), 0.0).r;   // only as strong as the sun is visible (SUNVIS_FS)
   }
   if (uSunFlare.z > 0.0) {
     // lens flare: a soft anamorphic streak through the sun and a few ghosts mirrored across the centre
     vec2 sp = uSunFlare.xy, toC = 0.5 - sp;
-    float vis = texture(uSunVis, vec2(0.5)).g;   // how much of the sun is in open sky (SUNVIS_FS)
+    float vis = textureLod(uSunVis, vec2(0.5), 0.0).g;   // how much of the sun is in open sky (SUNVIS_FS)
     vec2 q = (uv - sp) * vec2(uAspect, 1.0);
     vec3 fl = vec3(1.0, 0.85, 0.7) * exp(-abs(q.y) * 220.0) * exp(-abs(q.x) * 3.5) * 0.6;
     fl += vec3(1.0, 0.9, 0.75) * exp(-dot(q, q) * 90.0) * 0.35;

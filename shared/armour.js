@@ -105,9 +105,6 @@ export function tankAt(Q, team, k, tau, P, o = {}) {
   const A = ARMOUR, L = Q.lanes[team][k], b0 = A.arrive + k * A.stagger + hash(P.b ?? 0, team * 7 + k, 3) * 6, tr = A.rear / A.speed;
   const td = P.dead[team][k];
   const lz = L.z + ((P.b ?? 0) % 2) * A.spread / 2;   // (every other bout's lanes between the last's: its wrecks lie between them)
-  const pos = (u) => {   // along its lane: u m short of its firing spot (toward its rear)
-    o.x = L.fx - L.dir * u; o.z = lz;
-  };
   const at = Math.min(tau, td);
   let u, v = 0;
   o.gone = false; o.dead = tau >= td ? tau - td : -1;
@@ -122,7 +119,7 @@ export function tankAt(Q, team, k, tau, P, o = {}) {
     if (u > A.rear) o.gone = o.dead < 0;
   }
   if (o.dead >= 0) v = 0;
-  pos(u);
+  o.x = L.fx - L.dir * u; o.z = lz;   // along its lane: u m short of its firing spot (toward its rear)
   o.yaw = L.dir > 0 ? -Math.PI / 2 : Math.PI / 2;   // (facing the enemy: forward along +x is a yaw of -pi/2)
   o.speed = v;
   o.y = drawnGround(Q.map, o.x, o.z, Q.mean);

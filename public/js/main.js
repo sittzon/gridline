@@ -701,7 +701,7 @@ function pushSoldierRow(p, def, lod) {
 // the title screen draws lighter than the setting (titlePreset: low, medium on a desktop), soldiers and vehicles too
 const viewQuality = () => (G.inGame || settings.gfx !== 'auto' ? renderer?.stepPreset || settings.quality : titlePreset(settings.quality));   // (a preset picked by hand shows on the title too)
 const vehLod = (d) => { const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK; return d < 20 * k ? 0 : d < 56 * k ? 1 : 2; };
-const VM_PARTS = new Float32Array(64 * 16);
+const VM_PARTS = new Float32Array(64 * 16), VM_MUZZLE = [0, 0, 0];
 let vmPartCount = 0;
 const flagUniform = new Float32Array(24);   // up to 6 flags (map.js places 4-6); see uFlags in shaders.js
 const benders = new Float32Array(16);
@@ -1509,11 +1509,18 @@ const unit3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], scale3 = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 // a frame whose Z runs along d (any X square to it)
 function along(d) { const Z = unit3(d), ref = Math.abs(Z[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], X = unit3(cross3(ref, Z)); return [X, cross3(Z, X), Z]; }
+const RD_X = [0, 0, 0], RD_Y = [0, 0, 0], RD_Z = [0, 0, 0], RD_T = [0, 0, 0];
 function rod(a, b, r, col, mat = MAT.METAL, wear = 0) {   // a cylinder from a to b (wear: MAT.PAINT's)
-  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(d[0], d[1], d[2]);
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz);
   if (L < 1e-3) return;
-  const [X, Y, Z] = along(d);
-  basis(pipeM, X, Y, Z, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]);
+  // along(d), in scratch vectors: the pumpjacks' arms and the cable lines' rods call this every frame
+  const zl = L || 1, zx = dx / zl, zy = dy / zl, zz = dz / zl;
+  const up = Math.abs(zy) < 0.9, cx = up ? zz : 0, cy = up ? 0 : -zz, cz = up ? -zx : zy;   // cross(ref, Z): ref [0, 1, 0] or [1, 0, 0]
+  const xl = Math.hypot(cx, cy, cz) || 1, xx = cx / xl, xy = cy / xl, xz = cz / xl;
+  RD_X[0] = xx; RD_X[1] = xy; RD_X[2] = xz; RD_Z[0] = zx; RD_Z[1] = zy; RD_Z[2] = zz;
+  RD_Y[0] = zy * xz - zz * xy; RD_Y[1] = zz * xx - zx * xz; RD_Y[2] = zx * xy - zy * xx;
+  RD_T[0] = (a[0] + b[0]) / 2; RD_T[1] = (a[1] + b[1]) / 2; RD_T[2] = (a[2] + b[2]) / 2;
+  basis(pipeM, RD_X, RD_Y, RD_Z, RD_T);
   dyn.box(pipeM, 0, 0, 0, r * 2, r * 2, L, col, mat, SHAPE.CYL, 0, 0, wear);
 }
 function fitting(mesh, X, Z, T, col = PIPE_COL, sy = 1) {   // a pipe fitting with its local Z along Z and X along X
@@ -1691,6 +1698,28 @@ function pipeBurst(b, v = null, fire = false) {
   audio.impact([x, y, z], 2, SURFACE.METAL);
   if (fire && map.heightAt(x, z) > WATER_LEVEL + 0.1) addPlume(x, map.heightAt(x, z) + 0.2, z, 20 + Math.random() * 20, 0.45);
 }
+// The walking beam's angle for a crank angle: the one that keeps the pitman arms their length. A pumpjack's frame turns
+// and moves its cranks, pivot and arms alike, so it's the same for every one: solved once (the bisection it had run on
+// every pumpjack every frame, ~38 matrices and points apiece) for PJ_STEPS crank angles, and read between them
+const PJ_STEPS = 256, PJ_SIDE = [-0.62, 0.62], PJ_PINS = [[0, 0, 0], [0, 0, 0]], PJ_V = [0, 0, 0], PJ_HEAD = [0, 0, 0], PJ_ROD = [0.66, 0.66, 0.64];
+const xformTo = (o, m, x, y, z) => { o[0] = m[0] * x + m[4] * y + m[8] * z + m[12]; o[1] = m[1] * x + m[5] * y + m[9] * z + m[13]; o[2] = m[2] * x + m[6] * y + m[10] * z + m[14]; return o; };
+let pjBeam = null;
+function solveBeam(ang) {
+  const M0 = mat4.create(), C = mat4.create(), B = mat4.create();
+  mat4.compose(M0, 0, 0, 0, 0, 0, 0, 1, 1, 1);
+  mat4.compose(C, ...xformPt(M0, 0.62, 0.95, -1.9), 0, ang, 0, 1, 1, 1);
+  const pin = xformPt(C, 0.06, 0, -0.85), piv = xformPt(M0, 0, 3.35, 0);
+  const f = (th) => { mat4.compose(B, piv[0], piv[1], piv[2], 0, th, 0, 1, 1, 1); const e = xformPt(B, 0.62, -0.18, -2.15); return Math.hypot(e[0] - pin[0], e[1] - pin[1], e[2] - pin[2]) - 2.2; };
+  let lo = -0.55, hi = 0.55, th = 0;
+  if (f(lo) * f(hi) < 0) { for (let it = 0; it < 18; it++) { th = (lo + hi) / 2; if (f(lo) * f(th) <= 0) hi = th; else lo = th; } }
+  return th;
+}
+function pumpBeam(ang) {
+  if (!pjBeam) { pjBeam = new Float32Array(PJ_STEPS + 1); for (let i = 0; i <= PJ_STEPS; i++) pjBeam[i] = solveBeam((i / PJ_STEPS) * Math.PI * 2); }
+  let u = (ang / (Math.PI * 2)) % 1; if (u < 0) u += 1;
+  u *= PJ_STEPS; const i = Math.min(PJ_STEPS - 1, Math.floor(u)), t = u - i;
+  return pjBeam[i] + (pjBeam[i + 1] - pjBeam[i]) * t;
+}
 function drawOil(eye) {
   if (!map.oils.length || MESH.derrick === undefined) return;   // (until the models are in)
   const k = structK();
@@ -1701,23 +1730,19 @@ function drawOil(eye) {
       if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
       const ang = G.time * 1.15 + pj.ph, lod = structLod(pj.x, pj.z, eye, k);
       mat4.compose(oilM, pj.x, pj.y, pj.z, pj.yaw, 0, 0, 1, 1, 1);
-      // the cranks turn; the beam's angle is the one that keeps the pitman arms their length
-      const pins = [];
-      for (const k of [-0.62, 0.62]) {
-        mat4.compose(oilC, ...xformPt(oilM, k, 0.95, -1.9), pj.yaw, ang, 0, 1, 1, 1);
+      // the cranks turn; the beam's angle is the one that keeps the pitman arms their length (pumpBeam)
+      for (let n = 0; n < 2; n++) {
+        const c = xformTo(PJ_V, oilM, PJ_SIDE[n], 0.95, -1.9);
+        mat4.compose(oilC, c[0], c[1], c[2], pj.yaw, ang, 0, 1, 1, 1);
         dyn.box(oilC, 0, 0, 0, 1, 1, 1, PJ_RED, MAT.PAINT, sm('pumpjack_crank', lod), 0, 0, 0.6);
-        pins.push(xformPt(oilC, 0.06, 0, -0.85));
+        xformTo(PJ_PINS[n], oilC, 0.06, 0, -0.85);
       }
-      const piv = xformPt(oilM, 0, 3.35, 0), eq = (th, k) => { mat4.compose(oilB, piv[0], piv[1], piv[2], pj.yaw, th, 0, 1, 1, 1); return xformPt(oilB, k, -0.18, -2.15); };
-      const Lp = 2.2, f = (th) => { const e = eq(th, 0.62), p = pins[1]; return Math.hypot(e[0] - p[0], e[1] - p[1], e[2] - p[2]) - Lp; };
-      let lo = -0.55, hi = 0.55, th = 0;
-      if (f(lo) * f(hi) < 0) { for (let it = 0; it < 18; it++) { th = (lo + hi) / 2; if (f(lo) * f(th) <= 0) hi = th; else lo = th; } }
-      mat4.compose(oilB, piv[0], piv[1], piv[2], pj.yaw, th, 0, 1, 1, 1);
+      const piv = xformTo(PJ_V, oilM, 0, 3.35, 0);
+      mat4.compose(oilB, piv[0], piv[1], piv[2], pj.yaw, pumpBeam(ang), 0, 1, 1, 1);
       dyn.box(oilB, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, sm('pumpjack_beam', lod), 0, 0, 0.7);
-      const bm = Float32Array.from(oilB);
-      [-0.62, 0.62].forEach((k, n) => rod(pins[n], xformPt(bm, k, -0.18, -2.15), 0.07, PJ_DARK, MAT.PAINT, 0.6));   // pitman arms
-      const head = xformPt(bm, 0, 0, 2.4), well = xformPt(oilM, 0, 1.25, 2.4);
-      rod([head[0], head[1] - 0.05, head[2]], well, 0.03, [0.66, 0.66, 0.64]);                        // bridle and polished rod
+      for (let n = 0; n < 2; n++) rod(PJ_PINS[n], xformTo(PJ_V, oilB, PJ_SIDE[n], -0.18, -2.15), 0.07, PJ_DARK, MAT.PAINT, 0.6);   // pitman arms
+      const head = xformTo(PJ_HEAD, oilB, 0, 0, 2.4); head[1] -= 0.05;
+      rod(head, xformTo(PJ_V, oilM, 0, 1.25, 2.4), 0.03, PJ_ROD);                        // bridle and polished rod
     }
   }
 }
@@ -1841,7 +1866,8 @@ function drawTrack(eye) {
     }
     // its buffer stops, where the train runs to (inside the combat line), and the line on out past the edge
     const stop = (map.playBound ?? map.half - 12) - RAIL.end;
-    for (const q of [pts.find((p) => p[2] > -stop), [...pts].reverse().find((p) => p[2] < stop)]) {
+    if (rw.stopsAt !== stop) { rw.stopsAt = stop; rw.stops = [pts.find((p) => p[2] > -stop), pts.findLast((p) => p[2] < stop)]; }   // (once a map: the line had been copied and reversed every frame to find them)
+    for (const q of rw.stops) {
       if (!q || Math.hypot(q[0] - eye[0], q[2] - eye[2]) > 900) continue;
       mat4.compose(rlM, q[0], q[1], q[2], 0, 0, 0, 1, 1, 1);
       dyn.box(rlM, 0, 0.75, 0, 2.6, 0.7, 0.5, [0.45, 0.1, 0.08], MAT.PAINT, undefined, 0, 0, 0.4);
@@ -5849,7 +5875,9 @@ const decals = { data: new Float32Array(DECAL_MAX * 12), box: new Int32Array(DEC
 const DECAL_SKIP = new Set([KIND.TRUNK, KIND.POLE, KIND.SANDBAG, KIND.PROP, KIND.BRIDGE, KIND.GLASS, KIND.DOOR]);
 function addDecal(x, y, z, nx, ny, nz, size, kind, boxId) {
   const i = decals.next, o = i * 12;
-  decals.data.set([x, y, z, size, nx, ny, nz, kind, Math.random(), 1, 0, 0], o);
+  const D = decals.data;   // (in place: an array literal a hole had been garbage)
+  D[o] = x; D[o + 1] = y; D[o + 2] = z; D[o + 3] = size; D[o + 4] = nx; D[o + 5] = ny; D[o + 6] = nz; D[o + 7] = kind;
+  D[o + 8] = Math.random(); D[o + 9] = 1; D[o + 10] = 0; D[o + 11] = 0;
   decals.box[i] = boxId;
   decals.next = (i + 1) % DECAL_MAX; decals.n = Math.min(DECAL_MAX, decals.n + 1); decals.dirty = true;
 }
@@ -6978,9 +7006,14 @@ function frameBody(now) {
     pm('v.arms');
     if (G.vmFlashT > 0) {
       G.vmFlashT -= dt;
-      const m = vmMuzzle(G.vmGun, s.weapon, [0, 0, 0], s.prim || 0, s.att || 0);
+      const m = vmMuzzle(G.vmGun, s.weapon, VM_MUZZLE, s.prim || 0, s.att || 0);
       const big = G.vmFlashBig ? 1.7 : s.weapon === 0 && weaponIn(s, 0).quiet ? 0.35 : 1;   // (a suppressor: a faint flash at its end)
-      const put = (type, size, r, g2, b, a, add) => { VM_PARTS.set([m[0], m[1], m[2], size, r, g2, b, a, 0, 0, 0, 0, type, Math.random() * 6, Math.random(), add], vmPartCount * 16); vmPartCount++; };
+      const put = (type, size, r, g2, b, a, add) => {   // (written in place: a 16-number array a particle had been garbage)
+        if (vmPartCount >= 64) return;
+        const o = vmPartCount++ * 16, V = VM_PARTS;
+        V[o] = m[0]; V[o + 1] = m[1]; V[o + 2] = m[2]; V[o + 3] = size; V[o + 4] = r; V[o + 5] = g2; V[o + 6] = b; V[o + 7] = a;
+        V[o + 8] = 0; V[o + 9] = 0; V[o + 10] = 0; V[o + 11] = 0; V[o + 12] = type; V[o + 13] = Math.random() * 6; V[o + 14] = Math.random(); V[o + 15] = add;
+      };
       put(2, 0.07 * big, 10, 6.5, 2.5, 1, 1);
       put(1, 0.16 * big, 4, 2.2, 0.7, 0.9, 1);
       fx.light(m[0], m[1], m[2], 8 * big, 1, 0.65, 0.3, 6, 0.05);
@@ -7995,9 +8028,16 @@ function drawDoor(d, out) {   // a door's leaf, panels, knob and hinges at its c
 
 // flags stream downwind; taut in strong wind, lazily waving in calm air
 // capture-point flags: steel pole, plinth and halyard as instances; the cloth is drawn by the renderer
-const flagCloths = [], flagBeacon = [];
+const flagCloths = [], flagBeacon = [], clothPool = [];
+// a cloth for the frame from a pool kept across frames (each frame had made ~10 objects and their dir and size arrays)
+function pushCloth(x, y, z, dx, dz, wind, col, emblem, letter, pulse, phase, w = 2.6, h = 1.6) {
+  const c = clothPool[flagCloths.length] || (clothPool[flagCloths.length] = { x: 0, y: 0, z: 0, dir: [0, 0], wind: 0, col: null, emblem: 0, letter: -1, size: [0, 0], pulse: 0, phase: 0 });
+  c.x = x; c.y = y; c.z = z; c.dir[0] = dx; c.dir[1] = dz; c.wind = wind; c.col = col; c.emblem = emblem; c.letter = letter; c.pulse = pulse; c.phase = phase; c.size[0] = w; c.size[1] = h;
+  flagCloths.push(c);
+}
 const FLAG_COL = [[0.13, 0.27, 0.56], [0.72, 0.27, 0.07], [0.74, 0.72, 0.66]];
 const BEACON_COL = [[0.25, 0.55, 1.0], [1.0, 0.42, 0.12], [0.9, 0.88, 0.8]];
+const HQ_POLE = [0.55, 0.55, 0.53], HQ_FINIAL = [0.62, 0.55, 0.32], HQ_FOOT = [0.5, 0.49, 0.46], MAST_BEACON = [1, 0.12, 0.08];
 const flagWatch = [];   // per flag: last capture value and when it last moved (a moving value = contested)
 function writeFlags() {
   const wd = G.env.windDir, ws = G.env.windSpeed;
@@ -8017,7 +8057,7 @@ function writeFlags() {
     const top = f.y + hgt + 0.55;
     // plinth & pole (cached: they never change): the concrete footing runs ~3 m into the ground, so craters at the flag
     // expose it instead of leaving it floating
-    cachedDraw('flag' + i, 'pole', dyn, (w) => {
+    cachedDraw(f._poleId ||= 'flag' + i, 'pole', dyn, f._poleDraw ||= (w) => {   // (its id and writer kept on the flag: made anew they had been a string and a closure a flag a frame)
       mat4.compose(tmpM, f.x, f.y, f.z, 0, -Math.PI / 2, 0, 1, 1, 1);
       w.box(tmpM, 0, 0, -1.35, 1.7, 1.7, 3.3, [0.42, 0.41, 0.38], MAT.CONCRETE, SHAPE.CYL);
       w.box(tmpM, 0, 0, 0.37, 0.9, 0.9, 0.25, [0.38, 0.37, 0.35], MAT.CONCRETE, SHAPE.CYL);
@@ -8039,8 +8079,7 @@ function writeFlags() {
     out?.box(tmpM, 0, 0, 8.6, 0.24, 0.24, 0.22, bcol, MAT.EMISSIVE, SHAPE.CYL);
     // a coloured collar at head height marks the holder up close
     out?.box(tmpM, 0, 0, 1.9, 0.17, 0.17, 0.35, FLAG_COL[st.owner >= 0 ? st.owner : 2], MAT.METAL, SHAPE.CYL);
-    flagCloths.push({ x: f.x + wx * 0.07, y: top, z: f.z + wz * 0.07, dir: [wx, wz], wind: ws, col: FLAG_COL[side >= 0 ? side : 2], emblem: side + 1,
-      letter: 'ABCDEF'.indexOf(f.name), pulse, phase: i * 1.7 });
+    pushCloth(f.x + wx * 0.07, top, f.z + wz * 0.07, wx, wz, ws, FLAG_COL[side >= 0 ? side : 2], side + 1, 'ABCDEF'.indexOf(f.name), pulse, i * 1.7);
   });
   // each side's HQ flies its nation's flag from a tall pole (FACTIONS; no collider: it stands where nothing is built)
   (map.hqs || []).forEach((h, t) => {
@@ -8049,17 +8088,17 @@ function writeFlags() {
     const out = writerFor(at[0], at[1] + 5, at[2], 6);
     if (out) {
       mat4.compose(tmpM, at[0], at[1], at[2], 0, -Math.PI / 2, 0, 1, 1, 1);   // (local z up: a cylinder's axis)
-      out.box(tmpM, 0, 0, 4.75, 0.13, 0.13, 9.5, [0.55, 0.55, 0.53], MAT.METAL, SHAPE.CYL);    // pole
-      out.box(tmpM, 0, 0, 9.55, 0.2, 0.2, 0.2, [0.62, 0.55, 0.32], MAT.METAL, SHAPE.SPH);    // finial
-      out.box(tmpM, 0, 0, 0.12, 0.7, 0.7, 0.24, [0.5, 0.49, 0.46], MAT.CONCRETE);             // footing
+      out.box(tmpM, 0, 0, 4.75, 0.13, 0.13, 9.5, HQ_POLE, MAT.METAL, SHAPE.CYL);    // pole
+      out.box(tmpM, 0, 0, 9.55, 0.2, 0.2, 0.2, HQ_FINIAL, MAT.METAL, SHAPE.SPH);    // finial
+      out.box(tmpM, 0, 0, 0.12, 0.7, 0.7, 0.24, HQ_FOOT, MAT.CONCRETE);             // footing
     }
-    flagCloths.push({ x: at[0] + wx * 0.08, y: at[1] + 9.3, z: at[2] + wz * 0.08, dir: [wx, wz], wind: ws, col: FLAG_COL[t], emblem: t + 1, letter: -1, size: [3.4, 2.1], pulse: 0, phase: 2.1 + t * 3.3 });
+    pushCloth(at[0] + wx * 0.08, at[1] + 9.3, at[2] + wz * 0.08, wx, wz, ws, FLAG_COL[t], t + 1, -1, 0, 2.1 + t * 3.3, 3.4, 2.1);
   });
   // pennants on the aerials of the vehicles drawn up close (models.js takePennants), streaming with the wind and
   // against the way the vehicle goes
   for (const pn of takePennants()) {
     const ax = wx * ws - pn.vx, az = wz * ws - pn.vz, l = Math.hypot(ax, az) || 1;
-    flagCloths.push({ x: pn.x, y: pn.y, z: pn.z, dir: [ax / l, az / l], wind: Math.min(14, l), col: FLAG_COL[pn.team], emblem: pn.team + 1, letter: -1, size: [0.62, 0.38], pulse: 0, phase: pn.id * 1.3 });
+    pushCloth(pn.x, pn.y, pn.z, ax / l, az / l, Math.min(14, l), FLAG_COL[pn.team], pn.team + 1, -1, 0, pn.id * 1.3, 0.62, 0.38);
   }
 }
 // where an HQ's flagpole stands: off the HQ's middle toward the battle, on the first spot along that way that's
@@ -8133,8 +8172,8 @@ function writeTowers(eye) {
     const far = Math.hypot(t.x - eye[0], t.z - eye[2]) > 150;
     // the lattice: cached standing, and lying where it fell (draped over the ground: again after a crater); live only
     // while it falls
-    const latKey = !an ? `stand|${far}` : lying ? `lying|${far}|${cratersNear(t.x, t.z, TOWER.mast + 4)}` : null;
-    cachedDraw(`mast${t.x},${t.z},${t.yaw ?? 0}`, latKey, dyn, () => {
+    const latKey = !an ? (far ? 'stand|true' : 'stand|false') : lying ? `lying|${far}|${cratersNear(t.x, t.z, TOWER.mast + 4)}` : null;
+    cachedDraw(t._mastId ||= `mast${t.x},${t.z},${t.yaw ?? 0}`, latKey, dyn, () => {
       const step = 2.5;
       for (let y0 = 0; y0 < TOWER.height - 0.01; y0 += step) {
         // lying: the top of a panel belongs to its own section (a break starts the next one), and legs bend half way
@@ -8157,12 +8196,12 @@ function writeTowers(eye) {
     }, true);
     if (!lying) {
       // beacon in the team's colour, flashing fast once a fundament is gone (it's in danger)
-      const hurt = t.feet.some((id) => !G.visAlive[id]), bc = BEACON_COL[t.team] || [1, 0.12, 0.08];
+      const hurt = t.feet.some((id) => !G.visAlive[id]), bc = BEACON_COL[t.team] || MAST_BEACON, bcol = t._bcol ||= [0, 0, 0];
       const k = hurt ? (Math.sin(G.time * 12) > 0 ? 2.6 : 0.4) : 1.2 + 0.4 * Math.sin(G.time * 2);
-      beam(place(0, TOWER.mast, 0, mastA), place(0, TOWER.mast + 0.35, 0, mastB), 0.3, [bc[0] * k, bc[1] * k, bc[2] * k], MAT.EMISSIVE);
+      beam(place(0, TOWER.mast, 0, mastA), place(0, TOWER.mast + 0.35, 0, mastB), 0.3, (bcol[0] = bc[0] * k, bcol[1] = bc[1] * k, bcol[2] = bc[2] * k, bcol), MAT.EMISSIVE);
       if (!an) {   // the team's flag flies from the antenna
         const wd = G.env.windDir, wx = Math.cos(wd), wz = Math.sin(wd), p = place(0, 37.5, 0, mastA);
-        flagCloths.push({ x: p[0] + wx * 0.12, y: p[1], z: p[2] + wz * 0.12, dir: [wx, wz], wind: G.env.windSpeed * 1.3, col: FLAG_COL[t.team], emblem: t.team + 1, letter: -1, size: [4.4, 2.7], pulse: hurt ? 0.6 + 0.4 * Math.sin(G.time * 7) : 0, phase: 5.3 + t.x });
+        pushCloth(p[0] + wx * 0.12, p[1], p[2] + wz * 0.12, wx, wz, G.env.windSpeed * 1.3, FLAG_COL[t.team], t.team + 1, -1, hurt ? 0.6 + 0.4 * Math.sin(G.time * 7) : 0, 5.3 + t.x, 4.4, 2.7);
       }
     }
   }
@@ -8445,7 +8484,8 @@ function sharpFirst(steps) {
 // 43-47 ms in play while the scene itself took 12. A step down keeps the bigger targets until a safe moment (dead,
 // a menu, the map: fitTargets below), and a step up to a bigger size counts as one that allocates (gpuPolicy's
 // alloc), so the governor climbs into it only at a safe moment.
-const fitTargets = () => deviceClass() !== 'desktop' && new URLSearchParams(location.search).get('fit') !== '0';
+const FIT_OFF = new URLSearchParams(location.search).get('fit') === '0';   // (read once: fitTargets is asked every frame)
+const fitTargets = () => !FIT_OFF && deviceClass() !== 'desktop';
 function targetScale(P) { return fitTargets() ? (renderer.absScale ?? P.steps[P.start ?? 0][0]) : Math.max(...P.steps.map((st) => st[0])); }
 function startGovernor() {
   qualityGpuName = gpuName(renderer.gl);

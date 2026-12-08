@@ -29,6 +29,7 @@ export class Program {
     gl.linkProgram(p);
     this.p = p; this.checked = false;
     this.loc = new Map();
+    this.val = new Map();   // the values set through the setters below, by location (see same())
   }
   check() {
     if (this.checked) return;
@@ -57,13 +58,38 @@ export class Program {
     if (l === undefined) { l = this.gl.getUniformLocation(this.p, name); this.loc.set(name, l); }
     return l;
   }
-  m4(n, v) { const l = this.u(n); if (l) this.gl.uniformMatrix4fv(l, false, v); return this; }
-  v3(n, v) { const l = this.u(n); if (l) this.gl.uniform3fv(l, v); return this; }
-  v4(n, v) { const l = this.u(n); if (l) this.gl.uniform4fv(l, v); return this; }
-  v2(n, x, y) { const l = this.u(n); if (l) this.gl.uniform2f(l, x, y); return this; }
-  f(n, v) { const l = this.u(n); if (l) this.gl.uniform1f(l, v); return this; }
-  i(n, v) { const l = this.u(n); if (l) this.gl.uniform1i(l, v); return this; }
-  i2(n, x, y) { const l = this.u(n); if (l) this.gl.uniform2i(l, x, y); return this; }
+  // A program keeps its uniforms' values, so a setter given the value its uniform already holds makes no GL call: most of
+  // a frame's uniform calls had been just that (a game measured ~480 of ~770 a frame), each a trip through the browser's
+  // command buffer and validation, and on Direct3D a constant buffer rewritten. The setters must be called with this
+  // program in use (as GL requires anyway); a value set on one of its locations some other way, gl.uniform* directly,
+  // isn't known here: forget() after doing that (or a location set only directly is never cached at all)
+  same(l, v) {   // (a vector: v's numbers against the last ones set, kept as doubles so the comparison is exact)
+    let c = this.val.get(l);
+    const n = v.length;
+    if (c !== undefined && c.length === n) {
+      let k = 0;
+      while (k < n && c[k] === v[k]) k++;
+      if (k === n) return true;
+    } else this.val.set(l, c = new Float64Array(n));
+    for (let k = 0; k < n; k++) c[k] = v[k];
+    return false;
+  }
+  same2(l, x, y) {
+    let c = this.val.get(l);
+    if (c !== undefined && c[0] === x && c[1] === y) return true;
+    if (c === undefined) this.val.set(l, c = new Float64Array(2));
+    c[0] = x; c[1] = y;
+    return false;
+  }
+  same1(l, v) { if (this.val.get(l) === v) return true; this.val.set(l, v); return false; }
+  forget() { this.val.clear(); }
+  m4(n, v) { const l = this.u(n); if (l && !this.same(l, v)) this.gl.uniformMatrix4fv(l, false, v); return this; }
+  v3(n, v) { const l = this.u(n); if (l && !this.same(l, v)) this.gl.uniform3fv(l, v); return this; }
+  v4(n, v) { const l = this.u(n); if (l && !this.same(l, v)) this.gl.uniform4fv(l, v); return this; }
+  v2(n, x, y) { const l = this.u(n); if (l && !this.same2(l, x, y)) this.gl.uniform2f(l, x, y); return this; }
+  f(n, v) { const l = this.u(n); if (l && !this.same1(l, v)) this.gl.uniform1f(l, v); return this; }
+  i(n, v) { const l = this.u(n); if (l && !this.same1(l, v)) this.gl.uniform1i(l, v); return this; }
+  i2(n, x, y) { const l = this.u(n); if (l && !this.same2(l, x, y)) this.gl.uniform2i(l, x, y); return this; }
 }
 
 

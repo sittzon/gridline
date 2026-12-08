@@ -120,12 +120,12 @@ const colTo = (o, m, i) => { o[0] = m[i * 4]; o[1] = m[i * 4 + 1]; o[2] = m[i * 
 const scaleTo = (o, a, k) => { o[0] = a[0] * k; o[1] = a[1] * k; o[2] = a[2] * k; return o; };
 const V = () => [0, 0, 0];
 // rotation (3x3 in a 4x4) taking unit vector a onto unit vector b
+const _ax = [0, 0, 0];
 function rotBetween(a, b, out) {
   const c = dot(a, b);
-  let ax = cross(a, b), s = len(ax);
+  const ax = crossTo(_ax, a, b), s = len(ax);   // (scratch: the foot IK calls this four times a soldier a frame)
   if (s < 1e-6) { mat4.identity(out); if (c < 0) { out[0] = -1; out[5] = -1; } return out; }
-  ax = [ax[0] / s, ax[1] / s, ax[2] / s];
-  const t = 1 - c, [x, y, z] = ax;
+  const t = 1 - c, x = ax[0] / s, y = ax[1] / s, z = ax[2] / s;
   out[0] = t * x * x + c; out[1] = t * x * y + s * z; out[2] = t * x * z - s * y; out[3] = 0;
   out[4] = t * x * y - s * z; out[5] = t * y * y + c; out[6] = t * y * z + s * x; out[7] = 0;
   out[8] = t * x * z + s * y; out[9] = t * y * z - s * x; out[10] = t * z * z + c; out[11] = 0;
@@ -626,9 +626,12 @@ function refreshChildren(rig, from, skip = -1) {
 }
 
 // point a bone (its local +Y = towards its child) at a world target, keeping its origin
+const _aCur = [0, 0, 0], _aWant = [0, 0, 0];
 function aimBone(rig, i, target) {
   const W = rig.world[i];
-  const cur = norm(col(W, 1)), want = norm(sub(target, pos(W)));
+  const cur = normTo(_aCur, colTo(_aCur, W, 1));
+  _aWant[0] = target[0] - W[12]; _aWant[1] = target[1] - W[13]; _aWant[2] = target[2] - W[14];
+  const want = normTo(_aWant, _aWant);
   rotBetween(cur, want, _r);
   const px = W[12], py = W[13], pz = W[14];
   W[12] = W[13] = W[14] = 0; mul(_w, _r, W); W.set(_w); W[12] = px; W[13] = py; W[14] = pz;
