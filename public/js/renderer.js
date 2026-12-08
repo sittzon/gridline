@@ -223,6 +223,8 @@ export function withRelief(base, level, terrainLite = false) {
   return q;
 }
 
+// the instances a Blender mesh's per-frame lists start with (installMeshes): they grow as needed
+const INST_START = 16;
 const SHAPE_GEOS = [cubeGeometry, () => cylGeometry(), () => sphereGeometry(), () => capsuleGeometry(), () => domeGeometry()];
 
 // ---------------- foliage geometry (reference trees in metres) ----------------
@@ -1168,13 +1170,16 @@ export class Renderer {
       this.shapeBufs.push({ vb, ib, count: mesh.idx.length, stride: q ? 12 : 28, quant: q ? q.quant : null });
       this.meshBytes = (this.meshBytes || 0) + (q ? q.data.byteLength : mesh.verts.byteLength);
       // a prop's middle and far meshes are drawn only from its own prop sets (propLevels): their per-frame lists are
-      // token ones (each list is ~40 KB of buffer at 512 instances, five a mesh)
+      // token ones. The others start small and grow as a frame needs (uploadInstances, up to `max`): reserved whole -
+      // ~40 KB of buffer at 512 instances, five lists a mesh, ~1000 meshes - they had held ~145 MB of GPU memory, nearly
+      // all of it empty, and an iPhone lost its WebGL context to the total
       const cap = (n) => (/_l[12]$/.test(name) && PROP_LOOK[name.slice(0, -3)] ? 1 : n);
-      this.dynShapes.push(this.makeBoxSet(cap(512), id));
-      this.dynShadowShapes.push(this.makeBoxSet(cap(256), id));
+      const grow = (n) => { const set = this.makeBoxSet(Math.min(cap(n), INST_START), id); set.max = cap(n); return set; };
+      this.dynShapes.push(grow(512));
+      this.dynShadowShapes.push(grow(256));
       this.vmShapes.push(this.makeBoxSet(cap(8), id));
-      this.viewShapes.push(this.makeBoxSet(cap(512), id));
-      this.stillShapes.push(this.makeBoxSet(cap(512), id));
+      this.viewShapes.push(grow(512));
+      this.stillShapes.push(grow(512));
       this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id; fresh.push(name);
       if (performance.now() - batchStart > 4) {
@@ -2838,6 +2843,10 @@ export class Renderer {
 
   uploadInstances(target, data, count) {
     const gl = this.gl;
+    if (count > target.capacity && target.max > target.capacity) {   // (a list that grows: doubled until the frame's instances fit, at most its max)
+      let c = target.capacity; while (c < count) c *= 2;
+      this.reserveInstances(target, Math.min(c, target.max));
+    }
     count = Math.min(count, target.capacity);
     target.count = count;
     if (!count) return;
