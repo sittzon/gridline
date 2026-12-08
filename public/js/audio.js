@@ -1050,10 +1050,11 @@ export class Audio extends AudioCore {
     // gearbox with hysteresis; a short throttle lift while shifting
     const G = D.gears;
     const gear0 = e.gear;
-    if (e.gear < G.length - 1 && v > G[e.gear] * 0.94) { e.gear++; e.shiftT = 0.22; }
+    if (throttle < -0.1) e.gear = 0;   // reverse uses first-gear ratio, and doesn't shift (it had shifted up and been put back
+                                        // every frame past first gear's speed: a clunk every other frame, a buzz, and the load cut)
+    else if (e.gear < G.length - 1 && v > G[e.gear] * 0.94) { e.gear++; e.shiftT = 0.22; }
     else if (e.gear > 0 && v < G[e.gear - 1] * 0.62) { e.gear--; e.shiftT = 0.15; }
     if (e.gear !== gear0) this._noise(e.out, t, 0.07, { type: 'bandpass', freq: 260, q: 1, gain: 0.5, decay: 0.07 });   // the box clunks into gear
-    if (throttle < -0.1) e.gear = 0; // reverse uses first-gear ratio
     const lo = e.gear ? G[e.gear - 1] * 0.55 : 0, hi = G[e.gear];
     let target = D.idle + Math.max(0, (v - lo) / (hi - lo)) * (D.red - D.idle) * (e.gear ? 0.75 : 1) + (e.gear ? (D.red - D.idle) * 0.12 : 0);
     if (v < 1.5) target = D.idle + e.load * (D.red - D.idle) * 0.45;   // clutch slipping / revving on the spot

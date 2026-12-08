@@ -6,6 +6,12 @@
 //
 // To check synthesis without speakers: init(new OfflineAudioContext(2, sr * secs, sr)), trigger sounds, then
 // startRendering() and look at peak, RMS and energy per band.
+// how long after a one-shot sound starts its chain's nodes may carry another (s): well past the longest one-shot's
+// tail, a sound that delays its own layers included (thunder by its distance, then a recorded roll). Checked by
+// rendering offline: a battle's sounds with the chains reused and made afresh came out the same to 3e-7. (Reusing a
+// layer's envelope gain was tried too and wasn't exact - a reused gain's automation put a click of up to -37 dB on a
+// noise layer's onset - so layers are made afresh)
+const CHAIN_REUSE = 30;
 export class AudioCore {
   // maxVoices: how many sounds may play at once, placed in the world / without a position (beyond that new ones are
   // dropped; background sounds don't count); voiceHold: how long (ms) a sound counts against it
@@ -119,29 +125,60 @@ export class AudioCore {
     if (!this._live()) return null;
     if (!amb && this.voices > (pos ? this.maxVoices.placed : this.maxVoices.flat)) return null;
     const ctx = this.ctx;
-    const out = ctx.createGain(); out.gain.value = gain;
-    let when = ctx.currentTime, dist = 0;
+    let when = ctx.currentTime, dist = 0, d = 0;
     if (pos) {
       const dx = pos[0] - this.listener.x, dy = pos[1] - this.listener.y, dz = pos[2] - this.listener.z;
-      const d = Math.hypot(dx, dy, dz);
-      if (d > maxDist) return null;
-      const pan = ctx.createPanner();
-      pan.panningModel = 'equalpower'; pan.distanceModel = 'inverse'; pan.refDistance = 4; pan.rolloffFactor = 1.1; pan.maxDistance = 10000;
+      d = Math.hypot(dx, dy, dz);
+      if (d > maxDist) return null;   // (before any node is made: a sound out of reach - most footsteps and impacts in a
+                                      // battle - had left a gain node behind, each disposed of only in a full GC's pause)
+    }
+    const h = this._head(!!pos, !!echo);   // the chain's nodes: kept ones, wired once (_head)
+    const out = h.out; out.gain.value = gain;
+    if (pos) {
+      const pan = h.pan;
       if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = Math.max(700, 18000 * Math.exp(-d / (70 * air)));
-      out.connect(lp).connect(pan).connect(this.master);
-      const send = ctx.createGain(); send.gain.value = Math.min(0.9, 0.15 + d / (120 * air));
-      lp.connect(send).connect(this.reverb);
-      if (echo) { const es = ctx.createGain(); es.gain.value = echo * Math.min(1, 0.4 + d / 150) * 4 / Math.max(4, d * 1.1); lp.connect(es).connect(this.echoIn); }
+      h.lp.frequency.value = Math.max(700, 18000 * Math.exp(-d / (70 * air)));
+      h.send.gain.value = Math.min(0.9, 0.15 + d / (120 * air));
+      if (echo) h.es.gain.value = echo * Math.min(1, 0.4 + d / 150) * 4 / Math.max(4, d * 1.1);
       when += d > 25 ? d / 343 : 0;
       dist = d;
-    } else {
-      out.connect(this.master);
-      const send = ctx.createGain(); send.gain.value = 0.12; out.connect(send).connect(this.reverb);
-      if (echo) { const es = ctx.createGain(); es.gain.value = echo * 0.5; out.connect(es).connect(this.echoIn); }
-    }
+    } else if (echo) h.es.gain.value = echo * 0.5;
+    h.free = when + CHAIN_REUSE;
     if (!amb) { this.voices++; setTimeout(() => this.voices--, this.voiceHold); }
     return { out, when, d: dist };
+  }
+  // A one-shot chain's nodes behind its input - placed: a low-pass into a panner into the master, the low-pass's send
+  // to the reverb (and the echo's); flat: the sends - reused once the sound that last had them is long over
+  // (CHAIN_REUSE after it started), their parameters set again. Its input, out, is new each time: callers connect
+  // anything into it, so the last sound's out is disconnected first, taking all of it away from the kept nodes (what
+  // still feeds a node that sounds again comes through: a filter's last state rings into it). Made afresh, a battle's
+  // ~20 chains a second were each 4-5 nodes the browser disposed of in a full GC's pause (an AudioNode's pre-finalizer)
+  _head(placed, echo) {
+    const ctx = this.ctx;
+    if (this._poolCtx !== ctx) { this._poolCtx = ctx; this._pools = [[], [], [], []]; }
+    const pool = this._pools[(placed ? 1 : 0) | (echo ? 2 : 0)];
+    let h = pool.length && pool[0].free <= ctx.currentTime ? pool.shift() : null;
+    if (h) h.out.disconnect();
+    else {
+      h = { out: null, lp: null, pan: null, send: ctx.createGain(), es: echo ? ctx.createGain() : null, free: 0 };
+      if (placed) {
+        const pan = h.pan = ctx.createPanner();
+        pan.panningModel = 'equalpower'; pan.distanceModel = 'inverse'; pan.refDistance = 4; pan.rolloffFactor = 1.1; pan.maxDistance = 10000;
+        const lp = h.lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+        lp.connect(pan).connect(this.master);
+        lp.connect(h.send).connect(this.reverb);
+        if (echo) lp.connect(h.es).connect(this.echoIn);
+      } else {
+        h.send.gain.value = 0.12;
+        h.send.connect(this.reverb);
+        if (echo) h.es.connect(this.echoIn);
+      }
+    }
+    const out = h.out = ctx.createGain();
+    if (placed) out.connect(h.lp);
+    else { out.connect(this.master); out.connect(h.send); if (echo) out.connect(h.es); }
+    pool.push(h);
+    return h;
   }
 
   _noise(dst, when, dur, { type = 'bandpass', freq = 1500, q = 0.8, gain = 1, attack = 0.001, decay = dur, sweepTo = 0, buffer = null, rate = 1 }) {

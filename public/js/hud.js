@@ -17,8 +17,20 @@ export const TEAM_CSS = ['#4aa3ff', '#ff7a2e'];
 // a lattice mast glyph: tapering legs, two cross braces and a dot for the beacon
 // the cable cars (alpine): each line station to station in its team's colour over a dark casing, ticks across it at
 // the stations, and the cabins on it as white dots. pts: [[ax, ay], [bx, by]] in canvas units; w: line width
+// (the map helpers below put back only what they change, not ctx.save() / restore(): each save() is a whole copy of
+// the canvas state on the browser's heap, freed only by a full GC - the minimap's per-vehicle saves and these were
+// most of what started one every ~10 s in play. canvasState / canvasBack)
+const CS = { lineCap: 'butt', lineJoin: 'miter', lineWidth: 1, strokeStyle: '', fillStyle: '', globalAlpha: 1 };
+function canvasState(ctx, o = CS) { o.lineCap = ctx.lineCap; o.lineJoin = ctx.lineJoin; o.lineWidth = ctx.lineWidth; o.strokeStyle = ctx.strokeStyle; o.fillStyle = ctx.fillStyle; o.globalAlpha = ctx.globalAlpha; return o; }
+function canvasBack(ctx, o = CS) { ctx.lineCap = o.lineCap; ctx.lineJoin = o.lineJoin; ctx.lineWidth = o.lineWidth; ctx.strokeStyle = o.strokeStyle; ctx.fillStyle = o.fillStyle; ctx.globalAlpha = o.globalAlpha; ctx.setLineDash(NO_DASH); }
+const NO_DASH = [];
+// a font, set only when it differs from the one this context last had from here: each font set makes the browser
+// parse it again (a CSS parser context on its heap, ~1000 a second as the overlay switched between two fonts per flag).
+// The context's state resets with its size and comes back with restore(): fontLost() after either
+export function setFont(ctx, f) { if (ctx.glFont !== f) { ctx.font = f; ctx.glFont = f; } }
+export function fontLost(ctx) { ctx.glFont = null; }
 function cableLine(ctx, a, b, col, w, cabins = []) {
-  ctx.save();
+  canvasState(ctx);
   ctx.lineCap = 'butt';
   ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.lineWidth = w * 2.4; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
   ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash([w * 2.5, w * 1.5]); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
@@ -28,7 +40,7 @@ function cableLine(ctx, a, b, col, w, cabins = []) {
   for (const p of [a, b]) { ctx.beginPath(); ctx.moveTo(p[0] - nx, p[1] - ny); ctx.lineTo(p[0] + nx, p[1] + ny); ctx.stroke(); }
   ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = w * 0.6;
   for (const c of cabins) { ctx.beginPath(); ctx.arc(c[0], c[1], w * 1.5, 0, 7); ctx.fill(); ctx.stroke(); }
-  ctx.restore();
+  canvasBack(ctx);
 }
 // the railway along the front and the armoured train on it (shared/map.js RAIL, shared/train.js) on a map: the line
 // dark with ties, the train's cars in the colour of whoever holds it, seen by everyone. P: world (x, z) -> canvas [x, y];
@@ -54,14 +66,14 @@ function trainOnMap(ctx, g, P, lw) {
 const cabinsOf = (g, li) => (g.vehiclesList || []).filter((v) => v.type === 3 && g.map.vehicleSpawns[v.id]?.line === li);
 
 function mastIcon(ctx, x, y, h, col) {
-  ctx.save();
+  canvasState(ctx);
   ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.lineWidth = 3.5; ctx.lineJoin = 'round';
   const path = () => { ctx.beginPath(); ctx.moveTo(x - h * 0.45, y + h * 0.55); ctx.lineTo(x, y - h * 0.65); ctx.lineTo(x + h * 0.45, y + h * 0.55);
     ctx.moveTo(x - h * 0.3, y + h * 0.15); ctx.lineTo(x + h * 0.3, y + h * 0.15); ctx.moveTo(x - h * 0.16, y - h * 0.22); ctx.lineTo(x + h * 0.16, y - h * 0.22); };
   path(); ctx.stroke();
   ctx.strokeStyle = col; ctx.lineWidth = 1.6; path(); ctx.stroke();
   ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y - h * 0.75, h * 0.14, 0, 7); ctx.fill();
-  ctx.restore();
+  canvasBack(ctx);
 }
 const SQUAD_COLOR = '#b6db85';
 // the vehicles a view has: the list handed in, else the game's own (the deploy screen's callers pass the state as it is)
@@ -81,14 +93,23 @@ const bigRange = () => 2 * PLAY_BOUND + 20;
 // dashed danger-red square through pts (its four corners on the canvas), the land beyond it shaded
 const BOUND_CSS = '#ff4a3a';
 function combatLine(ctx, pts, lw, dash, shade = null) {
-  ctx.save();
+  canvasState(ctx);
   if (shade) {
     ctx.fillStyle = 'rgba(40, 6, 4, .28)'; ctx.beginPath(); shade(ctx);
     ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 3; i >= 0; i--) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath(); ctx.fill('evenodd');
   }
   ctx.strokeStyle = BOUND_CSS; ctx.globalAlpha = 0.85; ctx.lineWidth = lw; ctx.setLineDash([dash, dash * 0.7]);
   ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
-  ctx.restore();
+  canvasBack(ctx);
+}
+// a rectangle w x h about (x, y) turned by a (radians) in the current transform, filled (in place of save, translate,
+// rotate, fillRect, restore: a canvas state on the browser's heap each). ox, oy: its centre's offset in its own frame
+function fillTurnedRect(ctx, x, y, a, ox, oy, w, h) {
+  const c = Math.cos(a), s = Math.sin(a), x0 = ox - w / 2, x1 = ox + w / 2, y0 = oy - h / 2, y1 = oy + h / 2;
+  ctx.beginPath();
+  ctx.moveTo(x + x0 * c - y0 * s, y + x0 * s + y0 * c); ctx.lineTo(x + x1 * c - y0 * s, y + x1 * s + y0 * c);
+  ctx.lineTo(x + x1 * c - y1 * s, y + x1 * s + y1 * c); ctx.lineTo(x + x0 * c - y1 * s, y + x0 * s + y1 * c);
+  ctx.closePath(); ctx.fill();
 }   // metres across the M map: the whole battlefield (the minimap shows 170)
 const markColor = (kind, order) => order ? '#f2c14e' : kind === CALLOUT.DANGER ? '#ff9271' : kind === CALLOUT.MEDIC || kind === CALLOUT.AMMO ? '#9fd4ff' : SQUAD_COLOR;
 // a callout's symbol on the maps and over the world (CALLOUT order)
@@ -496,18 +517,20 @@ export class Hud {
     const cv = this.el.overlay, ctx = this.overlayCtx;
     const dpr = Math.min(devicePixelRatio || 1, 2);
     const cs = cssSize(cv), W = cs.w, H = cs.h;   // (not cv.clientWidth: a layout in the middle of the frame)
-    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); fontLost(ctx); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     if (!g.alive) return;
     const pt = { x: 0, y: 0, d: 0 };
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    // flags
+    // flags: markers and letters, then the distances under them (a pass each: one font each - setFont)
+    const FP = this.flagPts || (this.flagPts = []), r = 13;
     g.map.flags.forEach((f, i) => {
-      const st = g.flags[i];
-      if (!renderer.project(f.x, f.y + 9, f.z, pt)) return;
+      const st = g.flags[i], q = FP[i] || (FP[i] = { on: false, x: 0, y: 0, dist: 0 });
+      q.on = renderer.project(f.x, f.y + 9, f.z, pt);
+      if (!q.on) return;
       const dist = Math.hypot(f.x - g.pos[0], f.z - g.pos[2]);
-      const r = 13;
+      q.x = pt.x; q.y = pt.y; q.dist = dist;
       ctx.globalAlpha = dist < FLAG.radius ? 0.35 : 0.9;
       ctx.lineWidth = 2.5; ctx.strokeStyle = ownerCss(st.owner); ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.beginPath(); ctx.arc(pt.x, pt.y, r, 0, 7); ctx.fill(); ctx.stroke();
@@ -515,15 +538,20 @@ export class Hud {
         ctx.strokeStyle = st.cap > 0 ? TEAM_CSS[1] : TEAM_CSS[0];
         ctx.beginPath(); ctx.arc(pt.x, pt.y, r + 4, -Math.PI / 2, -Math.PI / 2 + Math.abs(st.cap) * Math.PI * 2); ctx.stroke();
       }
-      ctx.fillStyle = ownerCss(st.owner); ctx.font = '700 13px system-ui, sans-serif';
+      ctx.fillStyle = ownerCss(st.owner); setFont(ctx, '700 13px system-ui, sans-serif');
       ctx.fillText(f.name, pt.x, pt.y + 1);
-      ctx.font = '600 10px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.8)';
-      ctx.fillText(`${Math.round(dist)}m`, pt.x, pt.y + r + 10);
     });
+    setFont(ctx, '600 10px system-ui, sans-serif'); ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    for (let i = 0; i < g.map.flags.length; i++) {
+      const q = FP[i];
+      if (!q?.on) continue;
+      ctx.globalAlpha = q.dist < FLAG.radius ? 0.35 : 0.9;
+      ctx.fillText(`${Math.round(q.dist)}m`, q.x, q.y + r + 10);
+    }
     ctx.globalAlpha = 1;
     for (const mark of g.marks.values()) {
       if (!renderer.project(mark.x, mark.y + 2.5, mark.z, pt)) continue;
-      ctx.font = 'bold 12px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = '#19201b'; ctx.fillStyle = markColor(mark.kind, mark.order);
+      setFont(ctx, 'bold 12px system-ui'); ctx.lineWidth = 3; ctx.strokeStyle = '#19201b'; ctx.fillStyle = markColor(mark.kind, mark.order);
       const label = (MARK_GLYPH[mark.kind] || '◇') + ' ' + (mark.order ? 'ORDER · ' : '') + CALLOUT_LABELS[mark.kind] +
         (mark.kind === CALLOUT.OBJECTIVE ? ' ' + g.map.flags[mark.target].name : '');
       ctx.strokeText(label, pt.x, pt.y); ctx.fillText(label, pt.x, pt.y);
@@ -535,7 +563,7 @@ export class Hud {
       if (p.team === g.team) {
         if (dist > 70 || !renderer.project(p.x, p.y + 2.15, p.z, pt)) continue;
         ctx.globalAlpha = Math.max(0.25, 1 - dist / 70);
-        ctx.fillStyle = p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team]; ctx.font = '600 11px system-ui, sans-serif';
+        ctx.fillStyle = p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team]; setFont(ctx, '600 11px system-ui, sans-serif');
         ctx.fillText(p.name, pt.x, pt.y - 9);
         ctx.beginPath(); ctx.moveTo(pt.x - 5, pt.y - 2); ctx.lineTo(pt.x + 5, pt.y - 2); ctx.lineTo(pt.x, pt.y + 4); ctx.fill();
       } else if (p.spotted > 0 && dist < 150) {
@@ -557,7 +585,7 @@ export class Hud {
       ctx.globalAlpha = friendly ? Math.max(0.3, 1 - dist / 220) : Math.min(1, v.spotted);
       ctx.strokeStyle = friendly ? TEAM_CSS[g.team] : '#ff3b30'; ctx.lineWidth = 2;
       ctx.strokeRect(pt.x - 7, pt.y - 5, 14, 10);
-      if (friendly && dist < 80) { ctx.fillStyle = TEAM_CSS[g.team]; ctx.font = '600 10px system-ui'; ctx.fillText(['TANK', 'JEEP', 'HELI', 'CABLE CAR', 'BOAT', 'APC', 'AA', 'TRANSPORT', 'HMG', 'TOW', 'TRAIN', 'TRAIN'][v.type], pt.x, pt.y - 12); }
+      if (friendly && dist < 80) { ctx.fillStyle = TEAM_CSS[g.team]; setFont(ctx, '600 10px system-ui'); ctx.fillText(['TANK', 'JEEP', 'HELI', 'CABLE CAR', 'BOAT', 'APC', 'AA', 'TRANSPORT', 'HMG', 'TOW', 'TRAIN', 'TRAIN'][v.type], pt.x, pt.y - 12); }
     }
     ctx.globalAlpha = 1;
     if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {
@@ -565,7 +593,7 @@ export class Hud {
       const loading = cannon && g.predVeh.w[0].cd > 0.05;
       ctx.strokeStyle = loading ? '#f2c14e' : cannon ? SQUAD_COLOR : '#f2c14e'; ctx.lineWidth = 2;
       if (loading) {
-        ctx.font = 'bold 11px system-ui'; ctx.fillStyle = ctx.strokeStyle;
+        setFont(ctx, 'bold 11px system-ui'); ctx.fillStyle = ctx.strokeStyle;
         ctx.fillText(g.predVeh.w[0].cd.toFixed(1) + ' s', pt.x, pt.y + 21);
       }
       ctx.beginPath(); ctx.arc(pt.x, pt.y, 9, 0, 7); ctx.moveTo(pt.x - 15, pt.y); ctx.lineTo(pt.x - 9, pt.y); ctx.moveTo(pt.x + 9, pt.y); ctx.lineTo(pt.x + 15, pt.y); ctx.stroke();
@@ -574,7 +602,7 @@ export class Hud {
     for (const pr of g.grenades) {
       const d = Math.hypot(pr.x - g.pos[0], pr.y - g.pos[1], pr.z - g.pos[2]);
       if (d > 9 || !renderer.project(pr.x, pr.y + 0.4, pr.z, pt)) continue;
-      ctx.fillStyle = '#ffcc00'; ctx.font = '800 16px system-ui, sans-serif';
+      ctx.fillStyle = '#ffcc00'; setFont(ctx, '800 16px system-ui, sans-serif');
       ctx.fillText('⚠', pt.x, pt.y);
     }
     // objective arrow: the nearest flag worth fighting for, pinned to the screen edge when it is out of view
@@ -591,11 +619,10 @@ export class Hud {
       const ex = Math.sin(rel), ey = -Math.cos(rel);
       const k = Math.min((W / 2 - 46) / Math.max(1e-3, Math.abs(ex)), (H / 2 - 70) / Math.max(1e-3, Math.abs(ey)));
       const ax = W / 2 + ex * k, ay = H / 2 + ey * k;
-      ctx.save(); ctx.translate(ax, ay); ctx.rotate(rel);
+      const rc = Math.cos(rel), rs = Math.sin(rel), at = (x, y) => [ax + x * rc - y * rs, ay + x * rs + y * rc];   // (turned by hand: no save / restore)
       ctx.fillStyle = ownerCss(obj.st.owner); ctx.globalAlpha = 0.9;
-      ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(8, 4); ctx.lineTo(0, 0); ctx.lineTo(-8, 4); ctx.closePath(); ctx.fill();
-      ctx.restore();
-      ctx.font = '700 12px system-ui, sans-serif'; ctx.fillStyle = '#fff'; ctx.globalAlpha = 0.9;
+      ctx.beginPath(); ctx.moveTo(...at(0, -11)); ctx.lineTo(...at(8, 4)); ctx.lineTo(ax, ay); ctx.lineTo(...at(-8, 4)); ctx.closePath(); ctx.fill();
+      setFont(ctx, '700 12px system-ui, sans-serif'); ctx.fillStyle = '#fff'; ctx.globalAlpha = 0.9;
       ctx.fillText(`${obj.f.name} ${Math.round(od)}m`, ax - ex * 26, ay - ey * 22);
       ctx.globalAlpha = 1;
     }
@@ -728,9 +755,10 @@ export class Hud {
     if (!this.mapImg) return;
     const range = 170; // meters visible
     const scale = S / range;
-    ctx.save();
+    // (no ctx.save(): each is a copy of the canvas state on the browser's heap, swept only in a full GC. The disc is a
+    // mask laid over what's drawn - destination-in - in place of a clip, and the transform is set back by hand)
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, S, S);
-    ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2 - 1, 0, 7); ctx.clip();
     ctx.translate(S / 2, S / 2);
     ctx.rotate(g.yaw); // heading-up
     ctx.scale(scale, scale);
@@ -756,11 +784,9 @@ export class Hud {
     trainOnMap(ctx, g, (x, z) => [x, z], 1.6 / scale);
     for (const v of g.vehiclesList || []) {
       if (!v.alive || v.type === 3 || v.type >= 10 || (v.team !== g.team && !(v.spotted > 0))) continue;
-      ctx.save(); ctx.translate(v.x, v.z); ctx.rotate(-v.yaw);
       ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30';
       const sz = (v.type === 0 ? 5 : 4) / scale * 2;
-      ctx.fillRect(-sz / 2, -sz * 0.7, sz, sz * 1.4);
-      ctx.restore();
+      fillTurnedRect(ctx, v.x, v.z, -v.yaw, 0, 0, sz, sz * 1.4);
     }
     for (const p of g.others) {
       if (!p.alive || p.veh >= 0) continue;
@@ -773,10 +799,12 @@ export class Hud {
       if (m.veh) { ctx.strokeStyle = SQUAD_COLOR; ctx.lineWidth = 1.8 / scale; ctx.beginPath(); ctx.arc(m.x, m.z, 6 / scale, 0, 7); ctx.stroke(); }
       else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.2 / scale; ctx.beginPath(); ctx.arc(m.x, m.z, 3.6 / scale, 0, 7); ctx.fill(); ctx.stroke(); }
     }
-    ctx.restore();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = '#000';
+    ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2 - 1, 0, 7); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
     // flag letters (unrotated text)
-    ctx.save();
-    ctx.font = '700 11px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    setFont(ctx, '700 11px system-ui'); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     g.map.flags.forEach((f, i) => {
       const dx = f.x - g.pos[0], dz = f.z - g.pos[2];
       const c = Math.cos(g.yaw), s = Math.sin(g.yaw);
@@ -794,7 +822,7 @@ export class Hud {
     for (const mark of g.marks.values()) {
       const dx = mark.x - g.pos[0], dz = mark.z - g.pos[2], c = Math.cos(g.yaw), s = Math.sin(g.yaw);
       const k = Math.min(scale, (S / 2 - 9) / (Math.hypot(dx, dz) || 1));
-      ctx.fillStyle = markColor(mark.kind, mark.order); ctx.font = 'bold 14px system-ui';
+      ctx.fillStyle = markColor(mark.kind, mark.order); setFont(ctx, 'bold 14px system-ui');
       ctx.fillText(MARK_GLYPH[mark.kind] || '◇', S / 2 + (dx * c - dz * s) * k, S / 2 + (dx * s + dz * c) * k);
     }
     // self arrow
@@ -802,9 +830,8 @@ export class Hud {
     ctx.beginPath(); ctx.moveTo(S / 2, S / 2 - 7); ctx.lineTo(S / 2 + 5, S / 2 + 5); ctx.lineTo(S / 2, S / 2 + 2); ctx.lineTo(S / 2 - 5, S / 2 + 5); ctx.fill();
     ctx.strokeStyle = 'rgba(233,236,228,0.22)'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2 - 1, 0, 7); ctx.stroke();
-    ctx.fillStyle = 'rgba(233,236,228,0.55)'; ctx.font = '600 9px system-ui';
+    ctx.fillStyle = 'rgba(233,236,228,0.55)'; setFont(ctx, '600 9px system-ui');
     ctx.fillText(gridRef(g.pos[0], g.pos[2]), S / 2, S - 9);
-    ctx.restore();
   }
 
   // ------- deploy screen -------

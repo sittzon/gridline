@@ -16,8 +16,12 @@ export function absDpr(cls = deviceClass()) { return Math.min((typeof window !==
 export function ceilScale(cls = deviceClass(), targets = RES_TARGET, ceilings = RES_CEILING) {
   const [tw, th] = targets[cls], [cw, ch] = ceilings[cls] || targets[cls];
   return Math.max(1, Math.sqrt((cw * ch) / (tw * th)));
-}export function deviceClass() {
-  if (!matchMedia('(pointer: coarse)').matches) return 'desktop';   // primary pointer: touch laptops stay desktops
+}
+// (one media query list, kept and read live: matchMedia() makes a new one each call - parsed, and registered with the
+// document until a full GC - and this is asked many times a frame)
+let coarsePointer = null;
+export function deviceClass() {
+  if (!(coarsePointer ||= matchMedia('(pointer: coarse)')).matches) return 'desktop';   // primary pointer: touch laptops stay desktops
   return Math.min(screen.width, screen.height) < 600 ? 'phone' : 'tablet';
 }
 // The render-resolution setting as a scale on the 100% size: a percentage, or a named resolution ('1080p': that
