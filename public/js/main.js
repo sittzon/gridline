@@ -6102,11 +6102,14 @@ const TRACE_TAG_BASE = 2;
 const traceTag = { fbo: null, n: 0, zero: new Float32Array(4) };
 function traceTagFrame() {
   const gl = renderer.gl, T = traceTag;
-  if (!T.fbo) T.fbo = [0, 1].map(() => {
-    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1);
-    const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-    return fbo;
-  });
+  if (!T.fbo) {   // (renderbuffers, not textures: binding a texture here would change what a unit the renderer left bound holds)
+    T.fbo = [0, 1].map(() => {
+      const rb = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 1, 1);
+      const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
+      return fbo;
+    });
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+  }
   gl.flush();   // (the frame's own command buffer ends here)
   for (let i = 0; i < T.n; i++) { gl.bindFramebuffer(gl.FRAMEBUFFER, T.fbo[i & 1]); gl.clearBufferfv(gl.COLOR, 0, T.zero); }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
