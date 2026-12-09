@@ -2,8 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a1d19">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Commander">
 <title>Gridline Commander</title>
+<link rel="manifest" href="/wc/manifest.webmanifest">
+<link rel="icon" href="/wc/icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/wc/icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/wc/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="/wc/commander.css">
 <script type="module" src="/wc/app.js"></script>
 </head>
@@ -11,12 +20,17 @@
 <form id="login" class="login" hidden>
   <h1>GRIDLINE <span>COMMANDER</span></h1>
   <p>Sign in with the server's admin secret (<code>ADMIN_TOKEN</code>, or the server's <code>.admin-token</code> file).</p>
-  <input id="token" type="password" autocomplete="current-password" placeholder="admin secret" spellcheck="false">
+  <input id="token" type="password" autocomplete="current-password" placeholder="admin secret" spellcheck="false" autocapitalize="off">
   <button type="submit">Sign in</button>
   <p id="loginMsg" class="bad"></p>
 </form>
 
-<main id="app" hidden>
+<main id="app" data-panel="map" hidden>
+  <header class="top">
+    <h1>GRIDLINE <span>COMMANDER</span></h1>
+    <div id="where" class="dim"></div>
+    <button id="logout" class="link">sign out</button>
+  </header>
   <section class="mapPane">
     <nav class="tabs"><button id="tabBattle" class="tab on">Battle</button><button id="tabHistory" class="tab">History</button></nav>
     <div id="history" class="history" hidden>
@@ -27,11 +41,11 @@
       <h3>When people play <span class="dim">(player-hours by hour of day, your time)</span></h3>
       <div id="hHours" class="bars hours"></div>
       <div class="hCols">
-        <div><h3>Players</h3><table id="hPlayers"></table></div>
-        <div><h3>Latest sessions</h3><table id="hRecent"></table></div>
+        <div><h3>Players</h3><div class="scrollX"><table id="hPlayers"></table></div></div>
+        <div><h3>Latest sessions</h3><div class="scrollX"><table id="hRecent"></table></div></div>
       </div>
-      <h3>Maps <span class="dim">(rounds won on tickets by side; hover a row for more)</span></h3>
-      <table id="hMaps"></table>
+      <h3>Maps <span class="dim">(rounds won on tickets by side; tap or hover a row for more)</span></h3>
+      <div class="scrollX"><table id="hMaps"></table></div>
     </div>
     <canvas id="map"></canvas>
     <div id="mapStatus" class="mapStatus"></div>
@@ -41,27 +55,34 @@
       <button id="tTrees" class="tog on" title="Trees (F)">Trees</button>
       <button id="tFit" title="Fit the map (0)">Fit</button>
     </div>
-    <div class="legend"><b class="n">●</b> Vael <b class="s">●</b> Kessar <b>T J H B</b> vehicles <b class="w">×</b> wreck · wheel zooms, drag pans</div>
+    <div class="legend"><b class="n">●</b> Vael <b class="s">●</b> Kessar <b>T J H B</b> vehicles <b class="w">×</b> wreck <span class="mouse">· wheel zooms, drag pans</span><span class="touch">· pinch zooms, tap a dot</span></div>
+    <div id="card" class="card" hidden></div>
   </section>
   <aside class="side">
-    <header>
-      <h1>GRIDLINE <span>COMMANDER</span></h1>
-      <div id="where" class="dim"></div>
-      <button id="logout" class="link">sign out</button>
-    </header>
-    <div id="matches"></div>
-    <h2>Battle</h2>
-    <div id="battle"></div>
-    <h2>Server</h2>
-    <div id="server"></div>
-    <div id="rosters"></div>
+    <div id="secBattle">
+      <div id="matches"></div>
+      <h2>Battle</h2>
+      <div id="battle"></div>
+      <h2>Server</h2>
+      <div id="server"></div>
+    </div>
+    <div id="secPlayers">
+      <div id="rosters"></div>
+    </div>
   </aside>
   <footer class="cmdBar">
     <div id="msg" class="msg"></div>
-    <div id="confirm" class="confirm" hidden><span id="confirmText"></span> <button id="yes">Yes (Y)</button> <button id="no">No (N)</button></div>
-    <label class="cmdLine"><span>›</span><input id="cmd" autocomplete="off" spellcheck="false" placeholder="a command: time, weather, bots, kick, mute, team, teams, map, reset, matches, start, end, create   ( : to type · Tab completes )"></label>
+    <div id="confirm" class="confirm" hidden><span id="confirmText"></span> <span class="yn"><button id="yes">Yes <span class="key">(Y)</span></button> <button id="no">No <span class="key">(N)</span></button></span></div>
+    <label class="cmdLine"><span>›</span><input id="cmd" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="a command: time, weather, bots, kick, mute, team, teams, map, reset, matches, start, end, create   ( : to type · Tab completes )"><button id="runCmd" type="button">Run</button></label>
+    <div id="chips" class="chips"></div>
     <div id="hint" class="hint"></div>
   </footer>
+  <nav class="mnav">
+    <button data-panel="map" class="on"><b>◎</b>Map</button>
+    <button data-panel="battle"><b>⚑</b>Battle</button>
+    <button data-panel="players"><b>☰</b>Players</button>
+    <button data-panel="history"><b>▥</b>History</button>
+  </nav>
 </main>
 </body>
 </html>

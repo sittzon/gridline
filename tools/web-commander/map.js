@@ -1,6 +1,6 @@
 // The web commander's map: the battlefield drawn on a canvas from the map file (the colours the terminal commander
 // uses, tools/commander-core.js), with flags, HQs, vehicles, soldiers and their names over it. Wheel zooms at the
-// pointer, a drag pans; +z is down the screen, as in the terminal view.
+// pointer, a drag pans, two fingers pinch; +z is down the screen, as in the terminal view.
 import { buildBackground, VEHICLE_LETTERS, VEHICLE_NAMES } from './core.js';
 import { CLASS_NAMES, FLAG, TEAM_NAMES } from '../shared/constants.js';
 
@@ -14,42 +14,83 @@ export class MapView {
     this.view = null;   // { cx, cz, scale: pixels per metre }
     this.bg = null; this.bgKey = '';
     this.names = true; this.trees = true;
-    this.hover = null; this.selected = null; this.onPick = onPick;
+    this.hover = null; this.selected = null; this.selectedVeh = null; this.onPick = onPick; this.hits = [];
     this.w = 0; this.h = 0; this.dpr = 1;
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       if (!this.view) return;
-      const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-      const [wx, wz] = this.toWorld(mx, my), k = Math.exp(-e.deltaY * 0.0015);
-      this.view.scale = Math.max(this.minScale() * 0.6, Math.min(12, this.view.scale * k));
-      this.view.cx = wx - (mx - this.w / 2) / this.view.scale; this.view.cz = wz - (my - this.h / 2) / this.view.scale;
-    }, { passive: false });
-    let drag = null;
-    canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); });
-    canvas.addEventListener('pointermove', (e) => {
       const r = canvas.getBoundingClientRect();
-      this.pointer = [e.clientX - r.left, e.clientY - r.top];
-      if (!drag || !this.view) return;
-      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-      drag.moved = true; canvas.classList.add('drag');
-      this.view.cx -= dx / this.view.scale; this.view.cz -= dy / this.view.scale; drag.x = e.clientX; drag.y = e.clientY;
+      this.zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
+    }, { passive: false });
+    // one pointer drags (a mouse, or a finger), two pinch; a press that didn't move picks what's under it
+    const pts = new Map();   // pointerId -> [x, y] in the canvas
+    let drag = null, pinch = null;
+    const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const spread = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; };
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      const p = at(e); pts.set(e.pointerId, p);
+      this.pointerType = e.pointerType; this.pointer = e.pointerType === 'mouse' ? p : null;
+      if (pts.size === 1) drag = { p, moved: false };
+      else if (pts.size === 2) { pinch = spread(); if (drag) drag.moved = true; }   // (a pinch is never a tap)
     });
-    canvas.addEventListener('pointerup', () => {
-      if (drag && !drag.moved && this.hover) this.onPick?.(this.hover);
+    canvas.addEventListener('pointermove', (e) => {
+      const p = at(e);
+      this.pointerType = e.pointerType;
+      if (e.pointerType === 'mouse') this.pointer = p;
+      if (!pts.has(e.pointerId) || !this.view) return;
+      pts.set(e.pointerId, p);
+      if (pinch && pts.size >= 2) {
+        const now = spread();
+        if (pinch.d > 0) this.zoomAt(now.m[0], now.m[1], now.d / pinch.d);
+        this.view.cx -= (now.m[0] - pinch.m[0]) / this.view.scale; this.view.cz -= (now.m[1] - pinch.m[1]) / this.view.scale;
+        pinch = now; return;
+      }
+      if (!drag) return;
+      const dx = p[0] - drag.p[0], dy = p[1] - drag.p[1];
+      if (!drag.moved && Math.hypot(dx, dy) < (e.pointerType === 'mouse' ? 4 : 8)) return;
+      drag.moved = true; canvas.classList.add('drag'); this.fitted = false;
+      this.view.cx -= dx / this.view.scale; this.view.cz -= dy / this.view.scale; drag.p = p;
+    });
+    const up = (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.delete(e.pointerId);
+      if (pts.size < 2) pinch = null;
+      if (pts.size === 1) { drag = { p: [...pts.values()][0], moved: true }; return; }   // (the finger left after a pinch pans on, never taps)
+      if (e.type === 'pointerup' && drag && !drag.moved && this.view) {
+        const [x, y] = at(e);
+        this.onPick?.(this.hitAt(x, y, e.pointerType === 'mouse' ? 0 : 14));
+      }
       drag = null; canvas.classList.remove('drag');
-    });
-    canvas.addEventListener('pointerleave', () => { this.pointer = null; });
+    };
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
+    canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' || !pts.size) this.pointer = null; });
+  }
+  zoomAt(mx, my, k) {
+    this.fitted = false;
+    const [wx, wz] = this.toWorld(mx, my);
+    this.view.scale = Math.max(this.minScale() * 0.6, Math.min(12, this.view.scale * k));
+    this.view.cx = wx - (mx - this.w / 2) / this.view.scale; this.view.cz = wz - (my - this.h / 2) / this.view.scale;
+  }
+  // the map at (x, z), zoomed in to at least `scale` pixels a metre
+  centerOn(x, z, scale = 2) { if (!this.view) return; this.fitted = false; this.view.cx = x; this.view.cz = z; this.view.scale = Math.max(this.view.scale, Math.min(12, scale)); }
+  // what was drawn at a point of the canvas (`slop` more pixels of reach, for a finger), nearest first
+  hitAt(px, py, slop = 0) {
+    let best = null, bd = Infinity;
+    for (const hit of this.hits || []) { const dd = Math.hypot(hit.x - px, hit.y - py); if (dd < hit.r + slop && dd < bd) { best = hit; bd = dd; } }
+    return best;
   }
   resize() {
     const r = this.cv.getBoundingClientRect();
     this.dpr = window.devicePixelRatio || 1; this.w = r.width; this.h = r.height;
     this.cv.width = Math.max(1, Math.round(r.width * this.dpr)); this.cv.height = Math.max(1, Math.round(r.height * this.dpr));
+    if (this.fitted && r.width > 0 && r.height > 0) this.fit();   // (still as fitted: fitted again to the new size)
   }
   minScale() { return this.map ? Math.min(this.w, this.h) / this.map.size : 1; }
-  fit() { if (this.map) this.view = { cx: 0, cz: 0, scale: this.minScale() * 0.97 }; }
+  fit() { if (this.map) { this.view = { cx: 0, cz: 0, scale: this.minScale() * 0.97 }; this.fitted = true; } }
   toScreen(x, z) { return [this.w / 2 + (x - this.view.cx) * this.view.scale, this.h / 2 + (z - this.view.cz) * this.view.scale]; }
   toWorld(sx, sy) { return [this.view.cx + (sx - this.w / 2) / this.view.scale, this.view.cz + (sy - this.h / 2) / this.view.scale]; }
 
@@ -117,6 +158,7 @@ export class MapView {
       g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); g.moveTo(x + fx * 9, y + fz * 9); g.lineTo(x + fx * 15, y + fz * 15); g.stroke();
       g.fillStyle = '#000b'; g.beginPath(); g.rect(x - 8, y - 8, 16, 16); g.fill(); g.lineWidth = 1.5; g.stroke();
       label(VEHICLE_LETTERS[v.type] || '?', x, y + 1, col, 11, true);
+      if (this.selectedVeh === v.id) { g.strokeStyle = '#e8c45a'; g.lineWidth = 2; g.beginPath(); g.rect(x - 12, y - 12, 24, 24); g.stroke(); }
       hits.push({ kind: 'vehicle', v, x, y, r: 10 });
     }
     // soldiers on foot
@@ -144,12 +186,8 @@ export class MapView {
       g.textAlign = 'center';
     }
     // what the pointer is over
-    this.hover = null;
-    if (this.pointer) {
-      let best = null, bd = Infinity;
-      for (const hit of hits) { const dd = Math.hypot(hit.x - this.pointer[0], hit.y - this.pointer[1]); if (dd < hit.r && dd < bd) { best = hit; bd = dd; } }
-      this.hover = best;
-    }
+    this.hits = hits;
+    this.hover = this.pointer ? this.hitAt(this.pointer[0], this.pointer[1]) : null;
   }
 
   // the tooltip's text for what the pointer is over

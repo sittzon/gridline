@@ -23,6 +23,14 @@ export const PAGE_FILES = {
   '/wc/map.js': ['tools/web-commander/map.js', 'text/javascript; charset=utf-8'],
   '/wc/commander.css': ['tools/web-commander/commander.css', 'text/css; charset=utf-8'],
   '/wc/core.js': ['tools/commander-core.js', 'text/javascript; charset=utf-8'],
+  // installed as an app (a phone's home screen): its manifest and icons
+  '/wc/manifest.webmanifest': ['tools/web-commander/manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
+  '/wc/icons/icon.svg': ['tools/web-commander/icons/icon.svg', 'image/svg+xml'],
+  '/wc/icons/icon-192.png': ['tools/web-commander/icons/icon-192.png', 'image/png'],
+  '/wc/icons/icon-512.png': ['tools/web-commander/icons/icon-512.png', 'image/png'],
+  '/wc/icons/maskable-512.png': ['tools/web-commander/icons/maskable-512.png', 'image/png'],
+  '/wc/icons/apple-touch-icon.png': ['tools/web-commander/icons/apple-touch-icon.png', 'image/png'],
+  '/favicon.ico': ['tools/web-commander/icons/icon-192.png', 'image/png'],   // (asked for by browsers that ignore the page's links)
 };
 const HEADERS = {
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Cross-Origin-Opener-Policy': 'same-origin',
