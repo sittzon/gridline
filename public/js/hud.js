@@ -1,6 +1,12 @@
 // HUD: DOM widgets + 2D canvas overlays (flag markers, name tags, damage arcs, minimap, deploy map).
 import { biome } from '/shared/biomes.js';
 import { cssSize } from './layout.js';
+import { deviceClass } from '/fieldkit/gfx/device.js';
+// The marker canvas's pixels per CSS pixel. It is redrawn every frame over the whole screen, and on a phone Safari draws
+// a 2D canvas in its GPU process (CoreAnimation's CG renderer): at 2x an iPhone's was a 1624x750, ~10 MB surface
+// filled and composited every frame. At 1x a quarter of that; its markers and labels a little softer.
+// ?overlaydpr=2 (or any) to compare.
+const OVERLAY_DPR = +new URLSearchParams(location.search).get('overlaydpr') || (deviceClass() === 'phone' ? 1 : 2);
 import { WATER_LEVEL } from '/shared/map.js';
 import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
@@ -515,7 +521,7 @@ export class Hud {
   // ------- overlay canvas: markers / tags / damage arcs -------
   drawOverlay(g, renderer) {
     const cv = this.el.overlay, ctx = this.overlayCtx;
-    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const dpr = Math.min(devicePixelRatio || 1, OVERLAY_DPR);
     const cs = cssSize(cv), W = cs.w, H = cs.h;   // (not cv.clientWidth: a layout in the middle of the frame)
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); fontLost(ctx); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
