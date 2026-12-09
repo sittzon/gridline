@@ -2,6 +2,7 @@
 // instanced structures/soldiers/vehicles/debris, culled leaf-card foliage, grass field, water,
 // rain, deformable terrain with a ground-effects splat map (tracks, scorch, churned mud).
 import { cssSize } from './layout.js';
+import { devFlag } from './devflags.js';
 import * as SH from './shaders.js';
 import { paintRoads, roadKey } from './roadtex.js';
 import { stampLightGrid } from './lights.js';
@@ -24,7 +25,7 @@ export const BOX_STRIDE = 20;
 // Blender meshes on the GPU: [pos int16 x3, unused int16, normal int8 x3, ao int8] - 12 bytes a vertex against the
 // file's 28 (f32 pos3 normal3 ao1) - the positions normalized over the mesh's own box, so a 1 m weapon keeps ~0.03 mm
 // and a 300 m hull ~5 mm; BOX_VS scales them back (uQuantO, uQuantS). ?vq=0 uploads the floats as before.
-const QUANT_MESHES = typeof location === 'undefined' || new URLSearchParams(location.search).get('vq') !== '0';
+const QUANT_MESHES = devFlag('vq') !== '0';
 const NO_QUANT = [new Float32Array([0, 0, 0]), new Float32Array([1, 1, 1])];
 export function quantizeMesh(mesh) {
   const v = mesh.verts, n = v.length / 7, buf = new ArrayBuffer(n * 12), I = new Int16Array(buf), B = new Int8Array(buf);
@@ -645,7 +646,7 @@ export class Renderer {
   hdFormat() {
     const gl = this.gl;
     if (!gl.texStorage3D) return null;
-    const want = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('texc') || '';
+    const want = devFlag('texc') || '';
     if (want !== '0' && want !== 'etc2' && gl.getExtension('EXT_texture_compression_bptc')) return 'bc7';
     if (want !== '0' && gl.getExtension('WEBGL_compressed_texture_etc')) return 'etc2';
     return 'rgba8';
@@ -708,7 +709,7 @@ export class Renderer {
   // or more at every page load (an iPhone 12 mini's Web Inspector recording: the worker at 83-95% throughout), which
   // the game's own thread and the phone's heat paid for; they keep the half-size RGBA8 maps (smallMaps).
   async compressCharacters(classes) {
-    const gl = this.gl, asked = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('texc') || '';
+    const gl = this.gl, asked = devFlag('texc') || '';
     const want = asked || (deviceClass() === 'desktop' ? '' : '0');
     const bptc = gl.getExtension('EXT_texture_compression_bptc'), etc = gl.getExtension('WEBGL_compressed_texture_etc');
     const fmt = want === '0' ? null : want === 'etc2' ? (etc && 'etc2') : want === 'bc7' ? (bptc && 'bc7') : bptc ? 'bc7' : etc ? 'etc2' : null;

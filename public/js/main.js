@@ -45,6 +45,7 @@ import {
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
+import { devFlag, hasDevFlag } from './devflags.js';
 import { passPath } from '/shared/flyover.js';
 import { carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
 import { damCovers, lakeStrips, DAM } from '/shared/dam.js';
@@ -104,11 +105,11 @@ const audio = new Audio();
 // a phone's reverb tail shorter: the 2.8 s stereo convolution ran all the time, and Safari's audio thread used ~40% of
 // an iPhone 12 mini's core in play (its Web Inspector recording)
 if (deviceClass() !== 'desktop') audio.reverbSecs = 1.2;
-const voices = new Voices(audio, { off: new URLSearchParams(location.search).get('voices') === '0' });   // squad radio callouts (voices.js)
+const voices = new Voices(audio, { off: devFlag('voices') === '0' });   // squad radio callouts (voices.js)
 // sound files layered over the synthesised sounds (public/sounds/sounds.json): requested once the world is up
 // (streamDetail), decoded when the audio context starts; until then, or with ?samples=0, the synth plays alone
 const sampleBank = new SampleBank();
-sampleBank.off = new URLSearchParams(location.search).get('samples') === '0';
+sampleBank.off = devFlag('samples') === '0';
 audio.useSamples(sampleBank);
 // the score (sounds.json's music.battle, tools/sound/music.js): downloaded at page load, played from the title on:
 // the audio context is made at once (a browser that allows sound without a click - Chrome for a site played often,
@@ -117,7 +118,7 @@ audio.useSamples(sampleBank);
 // ?music=0 or BF.music.off = true mutes it, and so does <meta name="gl-music" content="off"> (the level editor's and the
 // model lab's pages: no score in the tools)
 const music = new MusicTrack();
-music.off = new URLSearchParams(location.search).get('music') === '0' || document.querySelector('meta[name="gl-music"]')?.content === 'off';
+music.off = devFlag('music') === '0' || document.querySelector('meta[name="gl-music"]')?.content === 'off';
 // the cues (docs/aaa-plan.md 1e; sounds.json's music.*, tools/sound/music.js): a sting on the round's first deploy,
 // a won or lost cue on the round-end card (the score waits for it), and in live play two quiet beds - losing (our side
 // under 25% of its tickets and behind) and the last tickets (either side nearly out) - which also stand in for the
@@ -180,7 +181,7 @@ for (const k of SOUND_GESTURES) addEventListener(k, startSound, true);
 // back in view: a context the browser stopped while hidden is resumed where it allows it without a gesture
 document.addEventListener('visibilitychange', () => { if (!document.hidden && audio.ctx && audio.ctx.state !== 'running') audio.init(); });
 // the HUD's changing parts on compositor layers of their own (style.css, html.hudLayers); ?hudlayers=0 to compare
-document.documentElement.classList.toggle('hudLayers', new URLSearchParams(location.search).get('hudlayers') !== '0');
+document.documentElement.classList.toggle('hudLayers', devFlag('hudlayers') !== '0');
 const input = new Input(canvas, $('#touch'));
 let renderer = null, fx = null, map = null;
 
@@ -188,7 +189,7 @@ const G = {
   kit: { readyAt: 0, out: 0, max: KIT.max }, kitThrowT: -9, toolT: 0, toolK: 0,   // (a medic's kits: E.KIT; an engineer's tools: the stance bit)
   myId: -1, team: 0, squad: -1, marks: new Map(), seed: 0, round: null,
   rebuilds: {},   // static rebuilds since telemetry last looked: { patched: n, <why a full one ran>: n }
-  titleHoldGaveUp: new URLSearchParams(location.search).has('slowWarm'),   // (?slowWarm: the title's warm-up as after a hold that gave up, one program a frame)
+  titleHoldGaveUp: hasDevFlag('slowWarm'),   // (?slowWarm: the title's warm-up as after a hold that gave up, one program a frame)
   pred: createPlayerState(), prev: createPlayerState(), server: createPlayerState(),
   serverVeh: { w: [] }, predVeh: null, prevVeh: null, vehVisOff: [0, 0, 0],
   health: 100, respawn: 0, alive: false, deployRequested: false,
@@ -381,7 +382,7 @@ async function streamDetail() {
     await installPack(meshes);
     boot(`meshes ${pack.name} installed`);
     if (k === 0) { firstPack(); showMeshes.far = true; loadShowMeshes(); }   // (the biome's scenery after the far levels: the battlefield first)
-    if (pack.name === new URLSearchParams(location.search).get('meshes')) await new Promise(() => {});   // dev: ?meshes=far stops after that pack (what a slow connection shows meanwhile)
+    if (pack.name === devFlag('meshes')) await new Promise(() => {});   // dev: ?meshes=far stops after that pack (what a slow connection shows meanwhile)
   }, detailFiles.meshes, { onManifest: (m) => { showMeshes.manifest = m; } }).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => firstPack());
   try {
     const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps() })
@@ -431,7 +432,7 @@ function loadShowMeshes() {
   }
 }
 // the soldiers' maps at 1024 (phones and tablets) or 2048; ?smallmaps=1 / =0 picks either on any device (to compare)
-function smallMaps() { const q = new URLSearchParams(location.search).get('smallmaps'); return q === null ? deviceClass() !== 'desktop' : q !== '0'; }
+function smallMaps() { const q = devFlag('smallmaps'); return q === null ? deviceClass() !== 'desktop' : q !== '0'; }
 // what a soldier is doing with its hands, besides holding the gun (animate's act): 1 a throw (grenade, smoke, first aid
 // kit: E.THROW), 3 setting something down (a mine, the squad beacon), 2 the knife's stab; u 0..1 through it
 const THROW_SECS = 0.7, PLACE_SECS = 0.9, actOut = { k: 0, u: 0 };
@@ -5961,7 +5962,7 @@ function shotTestBox(text) {
   }
   el.textContent = text; el.hidden = !text;
 }
-if (new URLSearchParams(location.search).has('shottest')) {
+if (hasDevFlag('shottest')) {
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
@@ -5996,7 +5997,7 @@ async function runPassTest({ frames = 8, warm = 6, repeat = 4 } = {}) {
     G.benchHook = null; renderer.skip = {}; renderer.benchSync = false; renderer.benchRepeat = 1; G.benchFreeze = frozeWas; window.BF.camOverride = saved;
   }
 }
-if (new URLSearchParams(location.search).has('passtest')) {
+if (hasDevFlag('passtest')) {
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
@@ -6028,6 +6029,7 @@ const FRAME_GROUPS = {
   noStatic: { static: true, props: true }, noShadow: { shadow: true }, noPost: { post: true },
   noPrepass: { noPrepass: true },   // (the trace test's: the buildings' depth pre-pass, on a tile-based GPU maybe only vertex work twice)
   noTerrain: { terrain: true },   // (the trace test's: the ground not drawn at all, its triangles too)
+  noParticles: { particles: true },   // (the trace test's: smoke, dust, flashes, tracers - with bots up to ~2000 on a phone)
 };
 const FRAME_PX = { px50: Math.SQRT1_2, px25: 0.5 };
 const FRAME_TEST = ['normal', 'noOverlay', 'noMinimap', 'noHud', 'floor', 'floorNoHud', ...Object.keys(FRAME_GROUPS)];
@@ -6073,7 +6075,7 @@ async function runFrameTest({ secs = 3, warm = 0.6, rounds = 2, rest = 0.4, prog
   const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(s.reduce((x, y) => x + y, 0) / (s.length || 1)), p50: r1(s[s.length >> 1] || 0), p95: r1(s[Math.floor(s.length * 0.95)] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
   return { size: `${renderer.w}x${renderer.h}`, canvas: `${renderer.gl.canvas.width}x${renderer.gl.canvas.height}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, terrainLite: !!renderer.q?.terrainLite, pace: gov?.state?.fps ?? null, hz: gov ? Math.round(1000 / gov.pacer.vsync) : null, sizes, view: renderer.cam ? { x: Math.round(renderer.cam.pos[0]), y: Math.round(renderer.cam.pos[1]), z: Math.round(renderer.cam.pos[2]) } : null, parts: Object.fromEntries(FRAME_TEST.map((c) => [c, stat(got[c])])) };
 }
-if (new URLSearchParams(location.search).has('frametest')) {
+if (hasDevFlag('frametest')) {
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
@@ -6116,7 +6118,7 @@ async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, only = null, pro
   const ov = hud.el.overlay, drawOverlay = hud.drawOverlay, hudEl = document.getElementById('hud'), touchEl = document.getElementById('touch');
   const kids = [...hudEl.children].filter((e) => e.id && !e.hidden && getComputedStyle(e).display !== 'none').map((e) => e.id);
   const HUD = ['noOverlay', 'noMinimap', 'noTouch', 'noHud', 'noHudAll', ...kids.map((id) => `hide:${id}`)];
-  const all = [...TRACE_GPU, 'noPrepass', 'noTerrain', ...HUD], list = only ? only.filter((c) => all.includes(c)) : all, baseScale = renderer.absScale, got = Object.fromEntries(list.map((c) => [c, []]));
+  const all = [...TRACE_GPU, 'noPrepass', 'noTerrain', 'noParticles', ...HUD], list = only ? only.filter((c) => all.includes(c)) : all, baseScale = renderer.absScale, got = Object.fromEntries(list.map((c) => [c, []]));
   const hidden = [];
   const show = (el, on) => { if (el) { el.style.visibility = on ? '' : 'hidden'; if (!on) hidden.push(el); } };
   const set = (c) => {
@@ -6159,9 +6161,9 @@ async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, only = null, pro
   return { tagBase: TRACE_TAG_BASE, tags: Object.fromEntries(list.map((c) => [TRACE_TAG_BASE + all.indexOf(c), c])), size: `${renderer.w}x${renderer.h}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, pace: gov?.state?.fps ?? null, parts: Object.fromEntries(list.map((c) => [c, stat(got[c])])) };
 }
 // ?tracetest runs every setting twice, 4 s each; ?tracetest=normal,noPrepass&hold=2&rounds=40 only those, in turn
-if (new URLSearchParams(location.search).has('tracetest')) {
-  const Q = new URLSearchParams(location.search), only = Q.get('tracetest') ? Q.get('tracetest').split(',') : null;
-  const opts = { only, ...(Q.get('hold') ? { secs: +Q.get('hold') } : {}), ...(Q.get('rounds') ? { rounds: +Q.get('rounds') } : {}) };
+if (hasDevFlag('tracetest')) {
+  const only = devFlag('tracetest') ? devFlag('tracetest').split(',') : null;
+  const opts = { only, ...(devFlag('hold') ? { secs: +devFlag('hold') } : {}), ...(devFlag('rounds') ? { rounds: +devFlag('rounds') } : {}) };
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
@@ -8590,7 +8592,7 @@ function sharpFirst(steps) {
 // 43-47 ms in play while the scene itself took 12. A step down keeps the bigger targets until a safe moment (dead,
 // a menu, the map: fitTargets below), and a step up to a bigger size counts as one that allocates (gpuPolicy's
 // alloc), so the governor climbs into it only at a safe moment.
-const FIT_OFF = new URLSearchParams(location.search).get('fit') === '0';   // (read once: fitTargets is asked every frame)
+const FIT_OFF = devFlag('fit') === '0';   // (read once: fitTargets is asked every frame)
 const fitTargets = () => !FIT_OFF && deviceClass() !== 'desktop';
 function targetScale(P) { return fitTargets() ? (renderer.absScale ?? P.steps[P.start ?? 0][0]) : Math.max(...P.steps.map((st) => st[0])); }
 function startGovernor() {
@@ -8635,7 +8637,7 @@ function autoSummary() {
 
 // ---- dev performance overlay (F3): frame/CPU/GPU timings per pass, draw calls, triangles, instance counts ----
 // F3 toggles it; on a phone (no F3) open the page with ?perf in the address
-const perf = { on: false, el: null, acc: 0, frames: [], sim: 0, sub: 0, url: new URLSearchParams(location.search).has('perf') };
+const perf = { on: false, el: null, acc: 0, frames: [], sim: 0, sub: 0, url: hasDevFlag('perf') };
 function perfShadowRate() {
   const n = renderer.stats.shadowStatic || 0, t = performance.now(), p = perf.shadowAt;
   perf.shadowAt = [n, t];
@@ -9754,7 +9756,7 @@ var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev), stages: slowStages() }),
   gpuProbe,
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
-}, /[?&]telemetry=fast\b/.test(location.search) ? { every: 6, sendEvery: 12 } : undefined) : null;   // (fast: to try it out)
+}, devFlag('telemetry') === 'fast' ? { every: 6, sendEvery: 12 } : undefined) : null;   // (fast: to try it out)
 
 // ---------------- benchmarks ----------------
 // BF.bench / BF.benchSteps from the console, and the title screen's Benchmark button (Settings), which runs them on

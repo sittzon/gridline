@@ -2,11 +2,12 @@
 import { biome } from '/shared/biomes.js';
 import { cssSize } from './layout.js';
 import { deviceClass } from '/fieldkit/gfx/device.js';
+import { devFlag } from './devflags.js';
 // The marker canvas's pixels per CSS pixel. It is redrawn every frame over the whole screen, and on a phone Safari draws
 // a 2D canvas in its GPU process (CoreAnimation's CG renderer): at 2x an iPhone's was a 1624x750, ~10 MB surface
 // filled and composited every frame. At 1x a quarter of that; its markers and labels a little softer.
 // ?overlaydpr=2 (or any) to compare.
-const OVERLAY_DPR = +new URLSearchParams(location.search).get('overlaydpr') || (deviceClass() === 'phone' ? 1 : 2);
+const OVERLAY_DPR = +devFlag('overlaydpr') || (deviceClass() === 'phone' ? 1 : 2);
 import { WATER_LEVEL } from '/shared/map.js';
 import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
