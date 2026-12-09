@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr } from './renderer.js';
+import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged } from './models.js';
@@ -756,7 +756,9 @@ const settings = {
   // where the display runs at 120 or 240 Hz, whatever the device: every third refresh, halfway to 60 in frame time;
   // on 60 Hz it alternates one and two refreshes - fps40Offer) or 60
   fpsCap: ((v) => (v === '30' || v === '40' || v === '60' ? Number(v) : 'auto'))(localStorage.getItem('gl.auto.fps')),
-  resMode: localStorage.getItem('gl.auto.res') || 'auto',
+  // a share of the display's own size (100% native), or 1080p; gl.auto.resNative (gl.auto.res, from before, was a share
+  // of the device class's pixel budget: read through nativeMode until the player picks again)
+  resMode: localStorage.getItem('gl.auto.resNative') || nativeMode(localStorage.getItem('gl.auto.res')),
   // what Auto leans to: balanced, smooth (frame rate first), sharp (resolution first), battery (30 fps, lighter)
   prefer: ['balanced', 'smooth', 'sharp', 'battery'].includes(localStorage.getItem('gl.auto.prefer')) ? localStorage.getItem('gl.auto.prefer') : 'balanced',
   // the scenery past the edge (showOff, SCENERY_TIER): auto (standard on a desktop, reduced on a phone or tablet), full,
@@ -798,21 +800,32 @@ function fps40Offer() {
 fps40Offer();
 $('#resMode').value = settings.resMode;
 // The resolution setting as an absolute render scale (renderer.absScale: the device class's pixel budget at up to 2
-// device pixels per CSS pixel, a phone 3 - absDpr): a percentage of that budget, or a named resolution ('1080p': that
-// many lines' worth of pixels, in the display's shape; a phone's ceiling)
-function modeScale(mode) {
-  const d = absDpr();
-  return resScale(mode, Math.round(innerWidth * d), Math.round(innerHeight * d));
+// device pixels per CSS pixel, a phone 3 - absDpr). The setting is a share of the display's own size at that density
+// (100% native, on each side), or a named resolution ('1080p': that many lines' worth of pixels, in the display's
+// shape; a phone's ceiling); the governor's steps stay in units of the budget, so a share is turned into one here
+function nativeBase() {   // the budget's share of the display (renderSize at scale 1), 1 where the display is smaller
+  const d = absDpr(), [tw, th] = RES_TARGET[deviceClass()];
+  return Math.min(1, Math.sqrt((tw * th) / (Math.round(innerWidth * d) * Math.round(innerHeight * d))));
 }
-// the render-resolution choices name the size they render at on this display (100% = the device's pixel budget)
+function modeScale(mode) {
+  if (/p$/.test(mode)) { const d = absDpr(); return resScale(mode, Math.round(innerWidth * d), Math.round(innerHeight * d)); }
+  return (Number(mode) || 1) / nativeBase();
+}
+// an old gl.auto.res (a share of the budget) as the nearest of the choices now (shares of the display)
+function nativeMode(old) {
+  if (!old || old === 'auto' || /p$/.test(old)) return old || 'auto';
+  const f = (Number(old) || 1) * nativeBase(), opts = [...document.querySelectorAll('#resMode option')].map((o) => o.value).filter((v) => /^[\d.]+$/.test(v));
+  return opts.reduce((a, b) => (Math.abs(b - f) < Math.abs(a - f) ? b : a), opts[0] || '1');
+}
+// the render-resolution choices name the size they render at on this display (100% = its native resolution)
 function resLabels() {
   const d = absDpr(), cw = Math.round(innerWidth * d), ch = Math.round(innerHeight * d), at = (s) => renderSize(cw, ch, s).join('×');
   const top = Math.max(...gpuStepsFor(deviceClass()).steps.map((st) => st[0]));
   for (const o of $('#resMode').options) {
     const s = modeScale(o.value);
-    o.textContent = o.value === 'auto' ? `Auto · up to ${at(top)}` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(s * 100)}% · ${at(s)}`;
+    o.textContent = o.value === 'auto' ? `Auto · up to ${at(top)} (${Math.round(Math.min(1, top * nativeBase()) * 100)}%)` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(o.value * 100)}% · ${at(s)}`;
   }
-  $('#resMode').title = `100% is ${deviceClass() === 'phone' ? '720p' : deviceClass() === 'tablet' ? '1080p' : '1440p'}'s worth of pixels on this ${deviceClass()}${deviceClass() === 'phone' ? ', and 1080p its ceiling' : ''}, or the display's own size if smaller`;
+  $('#resMode').title = `100% is this display's own resolution (${at(1 / nativeBase())})`;
 }
 resLabels();
 addEventListener('resize', resLabels);
@@ -854,7 +867,7 @@ settingsEl.querySelector('summary').addEventListener('click', (e) => { e.prevent
 // (and a new default reaches everyone who never made one).
 const SAVE = {
   quality: () => localStorage.setItem('gl.auto.gfx', settings.gfx), fpsCap: () => localStorage.setItem('gl.auto.fps', String(settings.fpsCap)),
-  resMode: () => localStorage.setItem('gl.auto.res', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
+  resMode: () => localStorage.setItem('gl.auto.resNative', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
   vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
