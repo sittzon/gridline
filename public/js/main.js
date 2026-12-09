@@ -6014,20 +6014,36 @@ if (new URLSearchParams(location.search).has('passtest')) {
 // (none waited for) are timed with the full-screen marker canvas (#overlay) not drawn and hidden, the minimap hidden,
 // the whole HUD hidden, the 3D drawing all but switched off (the benchmark's floor), and the floor without the HUD -
 // each 3 s, twice over. Sent as telemetry (kind 'frames').
-const FRAME_TEST = ['normal', 'noOverlay', 'noMinimap', 'noHud', 'floor', 'floorNoHud'];
+// Then what the 3D drawing's parts cost as played (the pass test's back-to-back timing is coarse on an iPhone: nearly
+// every pass read 2.3-3.6 ms, the sky and the rain too): half and a quarter of the pixels (the governor's absScale
+// times 0.707 / 0.5 a side: the targets kept, nothing allocated; pixel-bound if the frame follows), and with groups of
+// passes off - the terrain on a trivial shader (its pixel shading), foliage and grass, the dynamic pass (vehicles and
+// moving pieces), the soldiers, the point lights, buildings and props, the shadow map, the post effects.
+const FRAME_GROUPS = {
+  px50: null, px25: null,
+  noTerrainShade: { terrainShade: true }, noFoliage: { foliage: true, grass: true, grassNear: true },
+  noDynamic: { dynamic: true }, noChars: { chars: true }, noLights: { lights: true },
+  noStatic: { static: true, props: true }, noShadow: { shadow: true }, noPost: { post: true },
+};
+const FRAME_PX = { px50: Math.SQRT1_2, px25: 0.5 };
+const FRAME_TEST = ['normal', 'noOverlay', 'noMinimap', 'noHud', 'floor', 'floorNoHud', ...Object.keys(FRAME_GROUPS)];
 async function runFrameTest({ secs = 3, warm = 0.6, rounds = 2, rest = 0.4, progress = null } = {}) {
   if (!G.inGame || !G.alive) throw new Error('deploy first');
   if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
   const got = Object.fromEntries(FRAME_TEST.map((p) => [p, []])), total = rounds * FRAME_TEST.length;
   const ov = hud.el.overlay, mini = hud.el.mini, hudEl = document.getElementById('hud'), drawOverlay = hud.drawOverlay;
+  const baseScale = renderer.absScale, sizes = {};
   const set = (c) => {
+    const k = FRAME_PX[c] || 1, want = baseScale != null ? baseScale * k : null;
+    if (want != null && renderer.absScale !== want) { renderer.absScale = want; renderer.resize(); }
+    if (FRAME_PX[c]) sizes[c] = baseScale != null ? `${renderer.w}x${renderer.h}` : 'n/a (no absScale)';
     const noOv = c === 'noOverlay' || c === 'noHud' || c === 'floorNoHud', noHud = c === 'noHud' || c === 'floorNoHud';
     hud.drawOverlay = noOv ? () => {} : drawOverlay;
     if (noOv) { const x = hud.overlayCtx; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, ov.width, ov.height); }
     ov.style.visibility = noOv ? 'hidden' : '';
     mini.style.visibility = c === 'noMinimap' || noHud ? 'hidden' : '';
     hudEl.style.visibility = noHud ? 'hidden' : '';
-    renderer.skip = c === 'floor' || c === 'floorNoHud' ? { ...FLOOR_CONFIGS.all } : {};
+    renderer.skip = c === 'floor' || c === 'floorNoHud' ? { ...FLOOR_CONFIGS.all } : FRAME_GROUPS[c] ? { ...FRAME_GROUPS[c] } : {};
   };
   shotTest = { part: null, free: true };
   const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
@@ -6051,13 +6067,13 @@ async function runFrameTest({ secs = 3, warm = 0.6, rounds = 2, rest = 0.4, prog
   } finally { G.benchHook = null; shotTest = null; set('normal'); }
   const r1 = (v) => Math.round(v * 10) / 10;
   const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(s.reduce((x, y) => x + y, 0) / (s.length || 1)), p50: r1(s[s.length >> 1] || 0), p95: r1(s[Math.floor(s.length * 0.95)] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
-  return { size: `${renderer.w}x${renderer.h}`, canvas: `${renderer.gl.canvas.width}x${renderer.gl.canvas.height}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, pace: gov?.state?.fps ?? null, parts: Object.fromEntries(FRAME_TEST.map((c) => [c, stat(got[c])])) };
+  return { size: `${renderer.w}x${renderer.h}`, canvas: `${renderer.gl.canvas.width}x${renderer.gl.canvas.height}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, terrainLite: !!renderer.q?.terrainLite, pace: gov?.state?.fps ?? null, hz: gov ? Math.round(1000 / gov.pacer.vsync) : null, sizes, view: renderer.cam ? { x: Math.round(renderer.cam.pos[0]), y: Math.round(renderer.cam.pos[1]), z: Math.round(renderer.cam.pos[2]) } : null, parts: Object.fromEntries(FRAME_TEST.map((c) => [c, stat(got[c])])) };
 }
 if (new URLSearchParams(location.search).has('frametest')) {
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
-    shotTestBox('FRAME TEST: STAND STILL ABOUT 45 S');
+    shotTestBox('FRAME TEST: STAND STILL ABOUT 2 MIN');
     runFrameTest({ progress: (i, n, c) => shotTestBox(`FRAME TEST ${i}/${n} · ${c} · STAND STILL`) }).then((r) => {
       telemetry?.bench({ source: 'frametest', kind: 'frames', result: r });
       shotTestBox(`FRAME TEST DONE · ${Object.entries(r.parts).map(([c, v]) => `${c} ${v.mean}`).join(' · ')}`);
