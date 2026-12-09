@@ -6714,7 +6714,11 @@ function frameBody(now) {
   let deathFov = 0; G.overhead = 0;
   if (!G.alive && G.deathCam >= KC.start + DEATH_EXTRA && !G.kcTried) { G.kcTried = true; G.kc = makeKillcam(); }
   const kc = !G.alive && G.deathCam ? G.kc : null;
-  if (kc && (input.keys.has('Space') || (input.gp.buttons & BTN.JUMP)) && !kc.over) { kc.over = true; kc.skipped = true; }   // skipped: straight on to the rise
+  // skipped (straight on to the rise) by jump as the overlay says - Space, a pad's A, or the touch screen's JUMP - on a
+  // fresh press: a jump held as the soldier fell had skipped it unseen (the touch button wasn't asked at all)
+  const kcJump = input.keys.has('Space') || !!(input.gp.buttons & BTN.JUMP) || !!input.touch?.jump;
+  if (kc && kcJump && !G.kcJumpHeld && !kc.over) { kc.over = true; kc.skipped = true; }
+  G.kcJumpHeld = kcJump;
   if (!G.alive && !G.deathCam) {
     const oc = overheadCam(); eye = oc.pos; yaw = oc.yaw; pitch = oc.pitch; deathFov = oc.fov; G.overhead = 1;
   } else if (kc) {
