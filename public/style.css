@@ -191,15 +191,17 @@ html.hudLayers #killfeed, html.hudLayers #prompt, html.hudLayers #reloadHint, ht
 html.hudLayers #notice, html.hudLayers #medalToast, html.hudLayers #killBanner, html.hudLayers #teamChip,
 html.hudLayers #repair, html.hudLayers #aidFeed, html.hudLayers #health, html.hudLayers #ammo,
 html.hudLayers #vehHud, html.hudLayers #bounds, html.hudLayers #chat, html.hudLayers #netinfo,
-html.hudLayers #minimap, html.hudLayers #touch .stick, html.hudLayers #touch .knob { will-change: transform; }
+html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .stick, html.hudLayers #touch .knob { will-change: transform; }
 #tickets { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; }
 #tickets .t { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; min-width: 150px; }
 #tickets .t0 { color: var(--north); justify-content: flex-end; }
 #tickets .t1 { color: var(--south); }
 #tickets .bar { width: 96px; height: 4px; background: rgba(255, 255, 255, .14); position: relative; overflow: hidden; }
-#tickets .bar i { position: absolute; top: 0; bottom: 0; background: currentColor; transition: width .4s; }
-#tickets .t0 .bar i { right: 0; }
-#tickets .t1 .bar i { left: 0; }
+/* (the fill scaled, not sized: a width animated repainted the ticket row every frame for 0.4 s at each change, all
+   the time while tickets bleed; a transform's is the compositor's) */
+#tickets .bar i { position: absolute; inset: 0; background: currentColor; transform: scaleX(1); transition: transform .4s; }
+#tickets .t0 .bar i { transform-origin: 100% 50%; }
+#tickets .t1 .bar i { transform-origin: 0 50%; }
 /* which side you're on: team names under the scores, yours marked YOU and underlined */
 #tickets .t { position: relative; }
 #tickets .tn { position: absolute; top: 100%; margin-top: 3px; font-size: 10px; letter-spacing: .16em; opacity: .7; white-space: nowrap; }
@@ -261,9 +263,12 @@ html.hudLayers #minimap, html.hudLayers #touch .stick, html.hudLayers #touch .kn
 #teamChip::before { content: ''; width: 10px; height: 10px; background: currentColor; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
 #flagrow { display: flex; gap: 5px; }
 #flagrow .flag { width: 28px; height: 28px; border: 2px solid #ddd; display: grid; place-items: center; font-weight: 800; font-size: 14px; border-radius: 2px; position: relative; }
-#flagrow .flag.hot { animation: hot 1s ease-in-out infinite; }
+/* a flag being taken pulses: a ring faded in and out (opacity, the compositor's), not an animated box-shadow, which
+   repainted the ticket row at the display's rate */
+#flagrow .flag::before { content: ""; position: absolute; inset: -2px; border-radius: 2px; box-shadow: 0 0 0 3px rgba(242, 193, 78, .35); opacity: 0; pointer-events: none; }
+#flagrow .flag.hot::before { animation: hot 1s ease-in-out infinite; }
 #flagrow .flag.here::after { content: ""; position: absolute; left: 50%; bottom: -8px; width: 0; height: 0; transform: translateX(-50%); border: 4px solid transparent; border-top: 0; border-bottom-color: var(--accent); }
-@keyframes hot { 50% { box-shadow: 0 0 0 3px rgba(242, 193, 78, .35); } }
+@keyframes hot { 50% { opacity: 1; } }
 /* M: the minimap opens out into a bigger round map of the ground around you, north up (the game keeps running
    underneath). It grows from the minimap: .open scales the disc up from the minimap's size and place. */
 #bigmap { position: absolute; inset: 0; background: rgba(6, 8, 10, 0); pointer-events: none; z-index: 5; transition: background var(--t) var(--ease); }

@@ -285,8 +285,8 @@ export class Hud {
       e.tt0.classList.toggle('mine', g.team === 0); e.tt1.classList.toggle('mine', g.team === 1);
       e.teamChip.textContent = TEAM_NAMES[g.team] || ''; e.teamChip.style.color = TEAM_CSS[g.team] || '#fff';
     }
-    this.set('b0', e.b0, `${(g.tickets[0] / g.startTickets) * 100}%`, 'width');
-    this.set('b1', e.b1, `${(g.tickets[1] / g.startTickets) * 100}%`, 'width');
+    const k0 = Math.max(0, Math.min(1, g.tickets[0] / g.startTickets)), k1 = Math.max(0, Math.min(1, g.tickets[1] / g.startTickets));
+    this.sty(e.b0, 'transform', `scaleX(${k0.toFixed(4)})`); this.sty(e.b1, 'transform', `scaleX(${k1.toFixed(4)})`);
     const held = g.holds?.length ? [...g.flags, ...g.holds] : g.flags;   // (the train's hold after the flags)
     for (let i = 0; i < held.length; i++) {
       const f = held[i], el = this.flagEls[i];
@@ -299,8 +299,11 @@ export class Hud {
         const pc = Math.abs(f.cap) * 100, col = f.cap > 0 ? TEAM_CSS[1] : TEAM_CSS[0];
         el.style.background = `linear-gradient(to top, ${col}55 ${pc}%, transparent ${pc}%)`;
       }
-      // being taken right now: the capture value is moving
-      const prev = this.flagPrev[i] ?? f.cap, hot = Math.abs(f.cap - prev) > 1e-4 && Math.abs(f.cap) < 1;
+      // being taken right now: the capture value is moving - held half a second past its last change, since it moves
+      // only when a snapshot comes (20 a second) and a frame without one had turned it off, restarting the pulse
+      const prev = this.flagPrev[i] ?? f.cap, now = performance.now();
+      if (Math.abs(f.cap - prev) > 1e-4) el._moved = now;
+      const hot = Math.abs(f.cap) < 1 && now - (el._moved || -1e9) < 500;
       this.flagPrev[i] = f.cap;
       if (hot !== el._hot) { el._hot = hot; el.classList.toggle('hot', hot); }
       const here = !!g.capture && g.capture.id === el.textContent;
