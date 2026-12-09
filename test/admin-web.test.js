@@ -43,6 +43,13 @@ function upgrade(headers) {
 test('the page and its scripts are served; nothing else without signing in', async () => {
   assert.equal((await fetch(`${B}/`)).status, 200);
   assert.equal((await fetch(`${B}/wc/core.js`)).status, 200);
+  const man = await fetch(`${B}/wc/manifest.webmanifest`);   // (installed as an app: its manifest and every icon it names)
+  assert.equal(man.status, 200);
+  for (const icon of (await man.json()).icons) {
+    const r = await fetch(`${B}${icon.src}`);
+    assert.equal(r.status, 200, icon.src);
+    assert.equal(r.headers.get('content-type'), icon.type, icon.src);
+  }
   assert.equal((await fetch(`${B}/shared/protocol.js`)).status, 200);
   assert.equal((await fetch(`${B}/api/stats`)).status, 401);
   assert.equal((await fetch(`${B}/index.html`)).status, 401);   // (the game's own files aren't this port's)

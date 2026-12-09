@@ -2,7 +2,7 @@
 // page. It signs in with the admin secret (a cookie from then on), watches the battle as a passive viewer over the
 // port's own socket, polls /api/stats and sends commands to /api/admin, parsed as the terminal's are
 // (tools/commander-core.js, served here as /wc/core.js).
-import { newState, helloMessage, pingMessage, stepMatch, watchMatch, readMessage, phaseText, hhmm, cmdHint, complete, parseCommand, commandBody } from './core.js';
+import { newState, helloMessage, pingMessage, stepMatch, watchMatch, readMessage, phaseText, hhmm, cmdHint, complete, completions, parseCommand, commandBody, VEHICLE_NAMES } from './core.js';
 import { Reader, SnapshotBaselines, ackMessage, mapReady, mapPath, S } from '../shared/protocol.js';
 import { CLASS_NAMES, botSkillName, TEAM_NAMES, FACTIONS } from '../shared/constants.js';
 import { levelLabel } from '../shared/levels.js';
@@ -120,7 +120,33 @@ async function send(body) {
 }
 const history = []; let hi = -1;
 const cmd = $('cmd'), KEYS = { run: '(Enter runs · Esc clears)', tab: '(Tab completes)', confirm: '(asks first)' };
-const showHint = () => { $('hint').textContent = cmdHint(st, cmd.value, KEYS); };
+const showHint = () => { $('hint').textContent = phone.matches && !cmd.value.trim() ? '' : cmdHint(st, cmd.value, phone.matches ? PHONE_KEYS : KEYS); showChips(); };   // (a phone's empty line: the chips say it)
+const PHONE_KEYS = { run: '', tab: '', confirm: '(asks first)' };
+function submit() {
+  const line = cmd.value.trim(); cmd.value = ''; showHint();
+  if (phone.matches) cmd.blur();   // (the keyboard down again, so the answer shows)
+  if (line) { history.unshift(line); history.length = Math.min(history.length, 50); hi = -1; run(line); }
+}
+$('runCmd').addEventListener('click', submit);
+// the command line's completions as buttons (a phone has no Tab): a command's name, then its arguments
+let chipsKey = '';
+function showChips() {
+  const C = $('chips');
+  if (!phone.matches) { if (chipsKey) { C.replaceChildren(); chipsKey = ''; } return; }
+  const opts = completions(st, cmd.value).slice(0, 60), key = cmd.value + '|' + opts.join('|');
+  if (key === chipsKey) return;
+  chipsKey = key;
+  C.replaceChildren(...opts.map((o) => {
+    const b = h('button', null, o.trim());
+    b.type = 'button';
+    b.addEventListener('click', () => {
+      const parts = cmd.value.split(' '); parts[parts.length - 1] = o;
+      cmd.value = parts.join(' '); showHint();
+    });
+    return b;
+  }));
+  C.scrollLeft = 0;
+}
 cmd.addEventListener('input', showHint);
 cmd.addEventListener('focus', showHint);
 cmd.addEventListener('keydown', (e) => {
@@ -128,10 +154,8 @@ cmd.addEventListener('keydown', (e) => {
     e.preventDefault();
     const { line, options } = complete(st, cmd.value);
     if (line !== null) cmd.value = line; else if (options.length > 1) $('hint').textContent = options.join('  ');
-  } else if (e.key === 'Enter') {
-    const line = cmd.value.trim(); cmd.value = ''; showHint();
-    if (line) { history.unshift(line); history.length = Math.min(history.length, 50); hi = -1; run(line); }
-  } else if (e.key === 'Escape') { cmd.value = ''; cmd.blur(); showHint(); }
+  } else if (e.key === 'Enter') { e.preventDefault(); submit(); }
+  else if (e.key === 'Escape') { cmd.value = ''; cmd.blur(); showHint(); }
   else if (e.key === 'ArrowUp' && history.length) { e.preventDefault(); hi = Math.min(history.length - 1, hi + 1); cmd.value = history[hi]; showHint(); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); hi = Math.max(-1, hi - 1); cmd.value = hi < 0 ? '' : history[hi]; showHint(); }
 });
@@ -147,9 +171,26 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowDown') { e.preventDefault(); switchTo(stepMatch(st, 1)); }
 });
 
+// ---------------- the panels (a phone shows one at a time: map, battle, players, history) ----------------
+const phone = matchMedia('(max-width: 760px), (max-height: 500px)');
+const PANEL = 'gl.webCommander.panel';
+function showPanel(name) {
+  $('app').dataset.panel = name;
+  for (const b of document.querySelectorAll('.mnav button')) b.classList.toggle('on', b.dataset.panel === name);
+  if ((name === 'history') !== hist.open) showTab(name === 'history');
+  sessionStorage.setItem(PANEL, name);
+  if (name === 'map') view.resize();
+}
+for (const b of document.querySelectorAll('.mnav button')) b.addEventListener('click', () => showPanel(b.dataset.panel));
+phone.addEventListener('change', () => { if (!phone.matches) { showPanel(hist.open ? 'history' : 'map'); closeCard(); } showHint(); });
+if (phone.matches) cmd.placeholder = 'a command, or tap one below';
+
 // ---------------- the map ----------------
 let selected = null;   // a roster row opened (its actions shown), by player id
-const view = new MapView($('map'), { onPick: (hit) => { if (hit.kind === 'player') select(hit.p.id); } });
+const view = new MapView($('map'), { onPick: (hit) => {
+  if (phone.matches) return hit ? openCard(hit) : closeCard();   // (a phone: the card over the map)
+  if (hit?.kind === 'player') select(hit.p.id);
+} });
 const PREFS = 'gl.webCommander';
 const prefs = (() => { try { return JSON.parse(localStorage.getItem(PREFS)) || {}; } catch { return {}; } })();
 view.names = prefs.names ?? true; view.trees = prefs.trees ?? true;
@@ -163,6 +204,53 @@ $('tNames').addEventListener('click', () => toggle('names'));
 $('tTrees').addEventListener('click', () => toggle('trees'));
 $('tFit').addEventListener('click', () => view.fit());
 function select(id) { selected = selected === id ? null : id; view.selected = selected; dirty.roster = true; }
+// a soldier's or vehicle's card over the map, kept up to date while it's open
+let card = null;   // { kind: 'player' | 'vehicle', id }
+function openCard(hit) {
+  card = hit.kind === 'player' ? { kind: 'player', id: hit.p.id } : { kind: 'vehicle', id: hit.v.id };
+  view.selected = card.kind === 'player' ? card.id : null; view.selectedVeh = card.kind === 'vehicle' ? card.id : null;
+  renderCard();
+}
+function closeCard() { card = null; view.selected = selected; view.selectedVeh = null; $('card').hidden = true; $('card').dataset.key = ''; }
+function renderCard() {
+  const C = $('card');
+  if (!card) return;
+  const close = () => { const b = h('button', 'cClose', '✕'); b.addEventListener('click', closeCard); return b; };
+  if (card.kind === 'vehicle') {
+    const v = st.vehicles.find((x) => x.id === card.id);
+    if (!v) return closeCard();
+    const crew = [...st.players.values()].filter((p) => p.veh === v.id).map((p) => st.roster.get(p.id)?.name ?? '#' + p.id);
+    const key = JSON.stringify(['v', v.id, v.team, v.alive, Math.round(v.hp * 100), v.burning, crew]);
+    if (C.dataset.key === key) return;
+    C.dataset.key = key;
+    C.replaceChildren(close(), h('div', 'cTitle ' + TEAMCLS[v.team ? 1 : 0], `${VEHICLE_NAMES[v.type] || 'vehicle'} · ${TEAM_NAMES[v.team ? 1 : 0]}`),
+      line(v.alive ? `${Math.round(v.hp * 100)}%${v.burning ? ' · burning' : ''}` : span('bad', 'wrecked')),
+      line(span('dim', 'crew '), crew.length ? crew.join(', ') : span('dim', 'empty')));
+  } else {
+    const p = st.roster.get(card.id), live = st.players.get(card.id);
+    if (!p) return closeCard();
+    const muted = st.stats?.muted ?? [];
+    const key = JSON.stringify(['p', p.id, p.team, p.name, p.cls, p.kills, p.deaths, p.score, live?.alive, live?.health, live?.veh, muted.includes(p.id), p.bot ? 0 : Math.round(p.ping / 10)]);
+    if (C.dataset.key === key) return;
+    C.dataset.key = key;
+    const veh = live?.alive && live.veh >= 0 ? st.vehicles.find((x) => x.id === live.veh) : null;
+    C.replaceChildren(close(), h('div', 'cTitle ' + TEAMCLS[p.team], p.name),
+      line(span('dim', `${FACTIONS[p.team].full} · ${(CLASS_NAMES?.[p.cls] || '').toLowerCase()} · ${p.bot ? 'bot' : muted.includes(p.id) ? 'muted' : `${p.ping} ms`}`)),
+      line(live?.alive ? `${live.health} hp${veh ? ` · in a ${(VEHICLE_NAMES[veh.type] || 'vehicle').toLowerCase()}` : ''}` : span('dim', 'dead'), span('dim', ` · ${p.kills}/${p.deaths} · ${p.score} pts`)),
+      h('div', 'cActs', actions(p)));
+  }
+  C.hidden = false;
+}
+// what can be done to a player: the roster's row and the card share these
+function actions(p, { onMap = false } = {}) {
+  const muted = st.stats?.muted ?? [], team = p.team, ref = `#${p.id}`, other = TEAM_NAMES[team ? 0 : 1], live = st.players.get(p.id);
+  const act = (label, c, cls = '') => { const b = h('button', cls, label); b.addEventListener('click', (e) => { e.stopPropagation(); c(); }); return b; };
+  return [
+    ...(onMap && live?.alive ? [act('Show on map', () => { if (phone.matches) { showPanel('map'); openCard({ kind: 'player', p: live }); } view.centerOn(live.x, live.z, 3); })] : []),
+    act(`Move to ${other}`, () => ask({ text: `Move ${p.name} to ${other}`, body: { cmd: 'team', id: p.id, team: team ? 0 : 1 } })),
+    ...(p.bot ? [] : [act(muted.includes(p.id) ? 'Unmute' : 'Mute', () => run(`mute ${ref}`)), act('Make commander', () => run(`commander ${ref}`)), act('Kick', () => ask({ text: `Kick ${p.name}`, body: { cmd: 'kick', id: p.id } }), 'danger')]),
+  ];
+}
 
 // ---------------- the sidebar ----------------
 const dirty = { side: true, roster: true };
@@ -255,14 +343,8 @@ function renderRosters() {
       tr.addEventListener('click', () => select(p.id));
       t.append(tr);
       if (selected === p.id) {
-        const act = (label, c, cls = '') => { const b = h('button', cls, label); b.addEventListener('click', (e) => { e.stopPropagation(); c(); }); return b; };
-        const ref = `#${p.id}`, other = TEAM_NAMES[team ? 0 : 1];
         const where = live?.alive ? `at ${Math.round(live.x)}, ${Math.round(live.z)} · ${live.health} hp` : 'dead';
-        t.append(h('tr', 'acts', h('td', null, [
-          act(`Move to ${other}`, () => ask({ text: `Move ${p.name} to ${other}`, body: { cmd: 'team', id: p.id, team: team ? 0 : 1 } })),
-          ...(p.bot ? [] : [act(muted.includes(p.id) ? 'Unmute' : 'Mute', () => run(`mute ${ref}`)), act('Make commander', () => run(`commander ${ref}`)), act('Kick', () => ask({ text: `Kick ${p.name}`, body: { cmd: 'kick', id: p.id } }), 'danger')]),
-          span('dim', ' ' + where),
-        ])));
+        t.append(h('tr', 'acts', h('td', null, [...actions(p, { onMap: true }), span('dim', ' ' + where)])));
         t.lastChild.firstChild.colSpan = 5;
       }
     }
@@ -277,6 +359,7 @@ function showTab(history) {
   $('history').hidden = !history;
   $('tabBattle').classList.toggle('on', !history); $('tabHistory').classList.toggle('on', history);
   if (history) loadHistory();
+  if (phone.matches && ($('app').dataset.panel === 'history') !== history) showPanel(history ? 'history' : 'map');
 }
 $('tabBattle').addEventListener('click', () => showTab(false));
 $('tabHistory').addEventListener('click', () => showTab(true));
@@ -303,12 +386,22 @@ function bars(el, vals, { tip, axis, highlight = -1 }) {
     const b = h('div', 'b' + (i === highlight ? ' today' : '')), bar = h('i');
     bar.style.height = `${(100 * v / max).toFixed(1)}%`;
     b.append(bar);
-    b.addEventListener('mousemove', (e) => { const t = $('tip'), r = $('history').closest('.mapPane').getBoundingClientRect(); t.textContent = tip(i); t.style.left = `${e.clientX - r.left + 12}px`; t.style.top = `${e.clientY - r.top - 28}px`; t.hidden = false; });
-    b.addEventListener('mouseleave', () => { $('tip').hidden = true; });
+    b.addEventListener('pointermove', show);
+    b.addEventListener('pointerdown', show);
+    function show(e) { const t = $('tip'), r = $('history').closest('.mapPane').getBoundingClientRect(); t.textContent = tip(i); t.style.left = `${e.clientX - r.left + 12}px`; t.style.top = `${e.clientY - r.top - 28}px`; t.hidden = false; }
+    b.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') $('tip').hidden = true; });   // (a finger's stays until the next tap)
     el.append(b);
   });
   const ax = h('div', 'axis', axis.map((a) => span(null, a)));
   el.nextElementSibling?.classList.contains('axis') ? el.nextElementSibling.replaceWith(ax) : el.after(ax);
+}
+// a row whose title has more to say opens it under itself on a click or tap (a phone has no hover)
+function more(table) {
+  for (const tr of table.querySelectorAll('tr[title]')) tr.addEventListener('click', () => {
+    if (tr.nextElementSibling?.classList.contains('more')) return tr.nextElementSibling.remove();
+    const td = h('td', null, h('div', null, tr.title)); td.colSpan = tr.children.length;   // (its text kept in view while the table scrolls sideways)
+    tr.after(h('tr', 'more', td));
+  });
 }
 function renderHistory() {
   const d = hist.data; if (!d) return;
@@ -360,14 +453,17 @@ function renderHistory() {
     M.append(tr);
   }
   if (!(d.maps || []).length) M.append(h('tr', null, h('td', 'dim', 'no rounds in this range')));
+  for (const t of [P, R, M]) more(t);
 }
 setInterval(() => { if (hist.open && !$('app').hidden) loadHistory(); }, 30000);
+$('history').addEventListener('pointerdown', () => { $('tip').hidden = true; }, true);   // (before a bar's own shows it again)
+$('history').addEventListener('scroll', () => { $('tip').hidden = true; }, { passive: true });
 
 // ---------------- the frame ----------------
 function frame() {
   view.draw(st);
   const tip = $('tip');
-  if (!hist.open && view.hover && view.pointer) { tip.textContent = view.tipFor(st, view.hover); tip.style.left = `${view.pointer[0] + 14}px`; tip.style.top = `${view.pointer[1] + 10}px`; tip.hidden = false; }
+  if (!hist.open && view.hover && view.pointer && view.pointerType === 'mouse') { tip.textContent = view.tipFor(st, view.hover); tip.style.left = `${view.pointer[0] + 14}px`; tip.style.top = `${view.pointer[1] + 10}px`; tip.hidden = false; }
   else if (!hist.open) tip.hidden = true;
   $('mapStatus').textContent = st.map ? '' : st.conn;
   requestAnimationFrame(frame);
@@ -378,6 +474,7 @@ async function start() {
   $('login').hidden = true; $('app').hidden = false;
   if (started) return;
   started = true;
+  if (phone.matches) showPanel(sessionStorage.getItem(PANEL) || 'map');
   view.resize();
   connect(); pollStats();
   setInterval(() => { st.snapRate = st.snaps / 2; st.snaps = 0; st.kbs = st.bytes / 1024 / 2; st.bytes = 0; pollStats(); }, 2000);
@@ -386,6 +483,7 @@ async function start() {
     renderSide();
     const muted = st.stats?.muted ?? [], key = JSON.stringify([selected, muted, [...st.roster.values()].map((p) => [p.id, p.team, p.name, p.cls, p.kills, p.deaths, p.score, p.bot ? 0 : Math.round(p.ping / 10), st.players.get(p.id)?.alive ?? 0]), selected != null && st.players.get(selected) ? [Math.round(st.players.get(selected).x / 5), Math.round(st.players.get(selected).z / 5), st.players.get(selected).health] : 0]);
     if (dirty.roster || key !== rosterKey) { renderRosters(); dirty.roster = false; rosterKey = key; }
+    renderCard(); showChips();
   }, 500);
   showHint();
   requestAnimationFrame(frame);
