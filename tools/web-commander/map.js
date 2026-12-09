@@ -172,16 +172,28 @@ export class MapView {
       if (this.selected === p.id) { g.strokeStyle = '#e8c45a'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 8, 0, Math.PI * 2); g.stroke(); }
       hits.push({ kind: 'player', p, x, y, r: 7 });
     }
-    // names: humans always, bots where they don't crowd
+    // names: humans always, bots where they don't crowd; a vehicle's crew beside it (its humans, then +N more)
     if (this.names) {
       g.textAlign = 'left';
+      const tags = [], crews = new Map();   // { x, y, text, bot }; vehicle id -> [roster entries]
+      for (const p of st.players.values()) {
+        const rp = st.roster.get(p.id); if (!rp || !p.alive) continue;
+        if (p.veh >= 0) { if (!crews.has(p.veh)) crews.set(p.veh, []); crews.get(p.veh).push(rp); continue; }
+        const [x, y] = this.toScreen(p.x, p.z);
+        tags.push({ x: x + 7, y, text: rp.name, bot: !!rp.bot });
+      }
+      for (const hit of hits) {
+        const crew = hit.kind === 'vehicle' && crews.get(hit.v.id); if (!crew) continue;
+        const humans = crew.filter((rp) => !rp.bot).map((rp) => rp.name), shown = humans.length ? humans : [crew[0].name], more = crew.length - shown.length;
+        tags.push({ x: hit.x + 12, y: hit.y, text: shown.join(', ') + (more ? ` +${more}` : ''), bot: !humans.length });
+      }
       const taken = [];
-      for (const bots of [false, true]) for (const p of st.players.values()) {
-        const rp = st.roster.get(p.id); if (!rp || !p.alive || p.veh >= 0 || !!rp.bot !== bots) continue;
-        const [x, y] = this.toScreen(p.x, p.z), box = [x + 7, y - 6, x + 7 + rp.name.length * 6.6, y + 6];
+      for (const bots of [false, true]) for (const t of tags) {
+        if (t.bot !== bots) continue;
+        const box = [t.x, t.y - 6, t.x + t.text.length * 6.6, t.y + 6];
         if (bots && taken.some((b) => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) continue;
         taken.push(box);
-        label(rp.name, x + 7, y, bots ? '#b4b8ac' : '#f0f0e6', bots ? 10 : 11, !bots);
+        label(t.text, t.x, t.y, bots ? '#b4b8ac' : '#f0f0e6', bots ? 10 : 11, !bots);
       }
       g.textAlign = 'center';
     }
