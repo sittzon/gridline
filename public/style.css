@@ -578,6 +578,34 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
 #roundEnd .hl span { font-size: 12px; color: var(--dim); }
 #roundEnd .next { font-size: 13px; letter-spacing: .2em; }
 #roundEnd .next b { color: var(--fg); font-weight: 700; }
+/* A phone in landscape (~375 px tall): the card had stood 545 px tall from 22% down, most of it off the bottom. Two
+   columns instead - the result and the highlights on the left, our own round on the right - from the top, the type
+   smaller, scrolling if it still runs over */
+@media (orientation: landscape) and (max-height: 500px) {
+  #roundEnd { top: calc(6px + env(safe-area-inset-top, 0px)); width: min(760px, 94vw); min-width: 0; max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 10px 18px 12px; box-sizing: border-box; }
+  #roundEnd .body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); grid-template-rows: repeat(3, auto) 1fr; column-gap: 18px; align-items: start; }   /* (the right column's height to the last row: the left stays together) */
+  #roundEnd .body > * { grid-column: 1; }
+  #roundEnd .body > .mine { grid-column: 2; grid-row: 1 / span 4; margin-top: 0; padding: 0 0 0 16px; border-top: 0; border-left: 1px solid var(--line); }
+  #roundEnd .body > .next { grid-column: 1 / -1; margin-top: 8px; }
+  #roundEnd .res, #roundEnd.match .res { font-size: 34px; }
+  #roundEnd .sub { margin-top: 4px; font-size: 11px; letter-spacing: .18em; }
+  #roundEnd .series { margin-top: 4px; font-size: 11px; } #roundEnd .series b { font-size: 15px; }
+  #roundEnd .hl { gap: 6px; margin: 10px 0 0; }
+  #roundEnd .hl div { padding: 6px 4px; }
+  #roundEnd .hl small { font-size: 8px; letter-spacing: .14em; }
+  #roundEnd .hl b { font-size: 14px; margin: 2px 0 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #roundEnd .hl span { font-size: 11px; }
+  #roundEnd .mine .nums { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 4px 8px; }
+  #roundEnd .mine .nums small { font-size: 8px; letter-spacing: .12em; }
+  #roundEnd .mine .nums b { font-size: 15px; }
+  #roundEnd .mine .medals { margin-top: 8px; gap: 4px 8px; }
+  #roundEnd .mine .medals .m { width: 72px; font-size: 9px; }
+  #roundEnd .mine .medals .m svg { width: 30px; height: auto; }
+  #roundEnd .next { font-size: 11px; }
+  #roundEnd .vote .opts { margin-top: 6px; }
+  #roundEnd .vote button { padding: 6px 8px; }
+  #roundEnd .mine + .next, #roundEnd .body:has(> .mine:last-child) + .vote { margin-top: 8px; }
+}
 #conn { position: fixed; top: 0; left: 0; right: 0; background: rgba(160, 30, 20, .85); text-align: center; padding: 8px; letter-spacing: .12em; font-size: 14px; z-index: 10; }
 #fatal { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(5, 7, 6, .88); z-index: 20; }
 #fatal .panel { width: min(420px, 92vw); display: flex; flex-direction: column; gap: 14px; text-align: center; }
