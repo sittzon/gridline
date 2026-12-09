@@ -179,6 +179,19 @@ html.appHome #menuMsg:empty { display: none; }
 
 /* ---------- HUD ---------- */
 #hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+/* The parts of the HUD that change as you play, on compositor layers of their own (html.hudLayers; ?hudlayers=0 off,
+   to compare). #hud is one full-screen fixed layer over the WebGL canvas, drawn at the display's density - 2436x1125
+   on a 3x phone - so whatever changed inside it (the crosshair's spread as you move or look, a count, a bar, the
+   kill feed) had Safari's GPU process redraw into that surface, ~45 times a second in play on an iPhone 12 mini, and
+   each redraw there also made a new Metal context (Instruments, 2026-12-09). On a layer of its own a part's change
+   redraws only its own small surface, and a transform or opacity change none at all. The minimap is a small 2D canvas,
+   under the size Safari gives a canvas a layer of its own for, so each of its redraws had repainted #hud too. */
+html.hudLayers #crosshair i, html.hudLayers #hitmarker, html.hudLayers #tickets, html.hudLayers #capture,
+html.hudLayers #killfeed, html.hudLayers #prompt, html.hudLayers #reloadHint, html.hudLayers #coach,
+html.hudLayers #notice, html.hudLayers #medalToast, html.hudLayers #killBanner, html.hudLayers #teamChip,
+html.hudLayers #repair, html.hudLayers #aidFeed, html.hudLayers #health, html.hudLayers #ammo,
+html.hudLayers #vehHud, html.hudLayers #bounds, html.hudLayers #chat, html.hudLayers #netinfo,
+html.hudLayers #minimap, html.hudLayers #touch .stick, html.hudLayers #touch .knob { will-change: transform; }
 #tickets { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; }
 #tickets .t { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; min-width: 150px; }
 #tickets .t0 { color: var(--north); justify-content: flex-end; }
@@ -280,8 +293,10 @@ html.appHome #menuMsg:empty { display: none; }
 #crosshair i { position: absolute; background: rgba(255, 255, 255, .92); box-shadow: 0 0 2px rgba(0, 0, 0, .8); }
 #crosshair .l, #crosshair .r { width: 9px; height: 2px; top: -1px; }
 #crosshair .t, #crosshair .b { width: 2px; height: 9px; left: -1px; }
-#crosshair .l { right: var(--gap); } #crosshair .r { left: var(--gap); }
-#crosshair .t { bottom: var(--gap); } #crosshair .b { top: var(--gap); }
+/* (the arms moved by a transform, not right / left / top / bottom: on their own layers a change of spread is then
+   only the compositor's - see html.hudLayers above) */
+#crosshair .l { right: 0; transform: translateX(calc(-1 * var(--gap))); } #crosshair .r { left: 0; transform: translateX(var(--gap)); }
+#crosshair .t { bottom: 0; transform: translateY(calc(-1 * var(--gap))); } #crosshair .b { top: 0; transform: translateY(var(--gap)); }
 #crosshair .dot { width: 2px; height: 2px; left: -1px; top: -1px; }
 #hitmarker { position: absolute; left: 50%; top: 50%; opacity: 0; }
 #hitmarker i { position: absolute; width: 11px; height: 2px; background: #fff; box-shadow: 0 0 3px rgba(0,0,0,.6); }

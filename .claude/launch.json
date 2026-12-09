@@ -101,6 +101,23 @@
       "port": 8080
     },
     {
+      "name": "gridline-rail",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "SEED": "44",
+        "START_HOUR": "11",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "0"
+      },
+      "port": 8080
+    },
+    {
       "name": "gridline-islands",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
@@ -377,6 +394,53 @@
         "DISCOVERY": "0",
         "HISTORY": "0"
       }
+    },
+    {
+      "name": "gridline-scenery",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "START_HOUR": "11",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "8",
+        "BOT_FILL": "0",
+        "ADMIN_TOKEN": "local-scenery-test",
+        "HISTORY": "0",
+        "TELEMETRY": "0",
+        "DISCOVERY": "0",
+        "LEVEL": "map:opus-crossing",
+        "PORT": "8081"
+      },
+      "port": 8081
+    },
+    {
+      "name": "gridline-before",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--max-semi-space-size=16",
+        "/private/tmp/claude-501/s/684298308353/scratchpad/head/server/index.js"
+      ],
+      "env": {
+        "DEV": "1",
+        "START_HOUR": "11",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "8",
+        "BOT_FILL": "0",
+        "ADMIN_TOKEN": "local-scenery-test",
+        "HISTORY": "0",
+        "TELEMETRY": "0",
+        "DISCOVERY": "0",
+        "LEVEL": "map:opus-crossing",
+        "PORT": "8082"
+      },
+      "port": 8082
     }
   ]
 }

@@ -179,6 +179,8 @@ const SOUND_GESTURES = ['pointerdown', 'keydown', 'touchend'];
 for (const k of SOUND_GESTURES) addEventListener(k, startSound, true);
 // back in view: a context the browser stopped while hidden is resumed where it allows it without a gesture
 document.addEventListener('visibilitychange', () => { if (!document.hidden && audio.ctx && audio.ctx.state !== 'running') audio.init(); });
+// the HUD's changing parts on compositor layers of their own (style.css, html.hudLayers); ?hudlayers=0 to compare
+document.documentElement.classList.toggle('hudLayers', new URLSearchParams(location.search).get('hudlayers') !== '0');
 const input = new Input(canvas, $('#touch'));
 let renderer = null, fx = null, map = null;
 
@@ -6082,6 +6084,89 @@ if (new URLSearchParams(location.search).has('frametest')) {
     }).catch((e) => { shotTestBox(`FRAME TEST FAILED: ${e.message}`); console.warn('frame test', e); });
   }, 1000);
 }
+// ---------------- the trace test (?tracetest in the address: once, 6 s after deploying) ----------------------------
+// For a GPU trace taken from outside the page (Instruments' Metal System Trace on an iPhone): the same switches as the
+// frame test - groups of passes off, fewer pixels, the floor - and then the HUD's parts hidden one at a time (the
+// marker canvas, the minimap, the touch controls, each of #hud's children, all of it), each held `secs`, `rounds`
+// times. Every frame is tagged on the GPU with which setting drew it: after the frame, a command buffer of its own
+// (flushed apart) holding `TAG_BASE` + the setting's index tiny clears, alternating between two 1x1 targets so each
+// is a render pass of its own - in the trace a command buffer of N encoders a few microseconds each, right after the
+// frame's. So the trace alone says what each frame cost the GPU and what Safari's GPU process repainted with each
+// part of the HUD gone. The settings and their indices are in the box at the start, the console and telemetry.
+const TRACE_GPU = ['normal', 'floor', 'noShadow', 'noPost', 'noTerrainShade', 'noFoliage', 'noStatic', 'noDynamic', 'noChars', 'noLights', 'px50', 'px25'];
+const TRACE_TAG_BASE = 2;
+const traceTag = { fbo: null, n: 0, zero: new Float32Array(4) };
+function traceTagFrame() {
+  const gl = renderer.gl, T = traceTag;
+  if (!T.fbo) T.fbo = [0, 1].map(() => {
+    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1);
+    const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return fbo;
+  });
+  gl.flush();   // (the frame's own command buffer ends here)
+  for (let i = 0; i < T.n; i++) { gl.bindFramebuffer(gl.FRAMEBUFFER, T.fbo[i & 1]); gl.clearBufferfv(gl.COLOR, 0, T.zero); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.flush();
+}
+async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, progress = null } = {}) {
+  if (!G.inGame || !G.alive) throw new Error('deploy first');
+  if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  const ov = hud.el.overlay, drawOverlay = hud.drawOverlay, hudEl = document.getElementById('hud'), touchEl = document.getElementById('touch');
+  const kids = [...hudEl.children].filter((e) => e.id && !e.hidden && getComputedStyle(e).display !== 'none').map((e) => e.id);
+  const HUD = ['noOverlay', 'noMinimap', 'noTouch', 'noHud', 'noHudAll', ...kids.map((id) => `hide:${id}`)];
+  const list = [...TRACE_GPU, ...HUD], baseScale = renderer.absScale, got = Object.fromEntries(list.map((c) => [c, []]));
+  const hidden = [];
+  const show = (el, on) => { if (el) { el.style.visibility = on ? '' : 'hidden'; if (!on) hidden.push(el); } };
+  const set = (c) => {
+    for (const el of hidden.splice(0)) el.style.visibility = '';
+    const k = FRAME_PX[c] || 1;
+    if (baseScale != null && renderer.absScale !== baseScale * k) { renderer.absScale = baseScale * k; renderer.resize(); }
+    const noOv = c === 'noOverlay' || c === 'noHudAll';
+    hud.drawOverlay = noOv ? () => {} : drawOverlay;
+    if (noOv) { const x = hud.overlayCtx; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, ov.width, ov.height); show(ov, false); }
+    if (c === 'noMinimap') show(hud.el.mini, false);
+    if (c === 'noTouch' || c === 'noHudAll') show(touchEl, false);
+    if (c === 'noHud' || c === 'noHudAll') show(hudEl, false);
+    if (c.startsWith('hide:')) show(document.getElementById(c.slice(5)), false);
+    renderer.skip = c === 'floor' ? { ...FLOOR_CONFIGS.all } : FRAME_GROUPS[c] ? { ...FRAME_GROUPS[c] } : {};
+    traceTag.n = TRACE_TAG_BASE + list.indexOf(c);
+  };
+  const legend = list.map((c, i) => `${TRACE_TAG_BASE + i}=${c}`).join(' ');
+  console.log('trace test tags', legend);
+  shotTest = { part: null, free: true };
+  let step = 0;
+  try {
+    for (let round = 0; round < rounds; round++) {
+      for (const c of list) {
+        progress?.(++step, rounds * list.length, c, TRACE_TAG_BASE + list.indexOf(c)); set(c);
+        let last = 0; const t0 = performance.now();
+        await new Promise((res) => {
+          G.benchHook = () => {
+            traceTagFrame();
+            const t = performance.now(), el = (t - t0) / 1000;
+            if (el > warm && last) got[c].push(t - last);
+            last = t;
+            if (el >= warm + secs) { G.benchHook = null; res(); }
+          };
+        });
+      }
+    }
+  } finally { G.benchHook = null; shotTest = null; traceTag.n = 0; set('normal'); traceTag.n = 0; }
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(s.reduce((x, y) => x + y, 0) / (s.length || 1)), p50: r1(s[s.length >> 1] || 0), n: s.length }; };
+  return { tagBase: TRACE_TAG_BASE, tags: Object.fromEntries(list.map((c, i) => [TRACE_TAG_BASE + i, c])), size: `${renderer.w}x${renderer.h}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, pace: gov?.state?.fps ?? null, parts: Object.fromEntries(list.map((c) => [c, stat(got[c])])) };
+}
+if (new URLSearchParams(location.search).has('tracetest')) {
+  const t = setInterval(() => {
+    if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
+    clearInterval(t);
+    runTraceTest({ progress: (i, n, c, tag) => shotTestBox(`TRACE TEST ${i}/${n} · ${tag} ${c} · STAND STILL`) }).then((r) => {
+      telemetry?.bench({ source: 'tracetest', kind: 'trace', result: r });
+      shotTestBox('TRACE TEST DONE'); setTimeout(() => shotTestBox(''), 10000);
+      console.log('trace test', r);
+    }).catch((e) => { shotTestBox(`TRACE TEST FAILED: ${e.message}`); console.warn('trace test', e); });
+  }, 1000);
+}
 function addHitDecal(x, y, z, nx, ny, nz) {
   const b = boxUnder(x, y, z, nx, ny, nz);
   if (b) addDecal(x, y, z, nx, ny, nz, 0.07 + Math.random() * 0.03, 0, b.id);
@@ -9863,6 +9948,8 @@ window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { 
   vehicleKeys() { return [...G.vehicles.values()].map((v) => ({ id: v.id, occ: v.occ, lod: v.lod, key: vehicleKey(v) })); },
   // BF.frameTest(opts): free-running frames with the HUD's layers and the 3D drawing taken away in turn (runFrameTest; sent as telemetry)
   frameTest(opts) { return runFrameTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'frames', result: r }); return r; }); },
+  // BF.traceTest(opts): the frame test's switches and the HUD's parts one at a time, each frame tagged on the GPU for an outside trace (runTraceTest)
+  traceTest(opts) { return runTraceTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'trace', result: r }); return r; }); },
   // BF.shotTest(opts): what a burst of others' shots costs here, part by part (runShotTest; sent as telemetry)
   shotTest(opts) { return runShotTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'shots', result: r }); return r; }); },
   async passTest(passes = ['particles'], frames = 20) {
