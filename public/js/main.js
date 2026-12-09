@@ -6026,6 +6026,8 @@ const FRAME_GROUPS = {
   noTerrainShade: { terrainShade: true }, noFoliage: { foliage: true, grass: true, grassNear: true },
   noDynamic: { dynamic: true }, noChars: { chars: true }, noLights: { lights: true },
   noStatic: { static: true, props: true }, noShadow: { shadow: true }, noPost: { post: true },
+  noPrepass: { noPrepass: true },   // (the trace test's: the buildings' depth pre-pass, on a tile-based GPU maybe only vertex work twice)
+  noTerrain: { terrain: true },   // (the trace test's: the ground not drawn at all, its triangles too)
 };
 const FRAME_PX = { px50: Math.SQRT1_2, px25: 0.5 };
 const FRAME_TEST = ['normal', 'noOverlay', 'noMinimap', 'noHud', 'floor', 'floorNoHud', ...Object.keys(FRAME_GROUPS)];
@@ -6108,13 +6110,13 @@ function traceTagFrame() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.flush();
 }
-async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, progress = null } = {}) {
+async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, only = null, progress = null } = {}) {
   if (!G.inGame || !G.alive) throw new Error('deploy first');
   if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
   const ov = hud.el.overlay, drawOverlay = hud.drawOverlay, hudEl = document.getElementById('hud'), touchEl = document.getElementById('touch');
   const kids = [...hudEl.children].filter((e) => e.id && !e.hidden && getComputedStyle(e).display !== 'none').map((e) => e.id);
   const HUD = ['noOverlay', 'noMinimap', 'noTouch', 'noHud', 'noHudAll', ...kids.map((id) => `hide:${id}`)];
-  const list = [...TRACE_GPU, ...HUD], baseScale = renderer.absScale, got = Object.fromEntries(list.map((c) => [c, []]));
+  const all = [...TRACE_GPU, 'noPrepass', 'noTerrain', ...HUD], list = only ? only.filter((c) => all.includes(c)) : all, baseScale = renderer.absScale, got = Object.fromEntries(list.map((c) => [c, []]));
   const hidden = [];
   const show = (el, on) => { if (el) { el.style.visibility = on ? '' : 'hidden'; if (!on) hidden.push(el); } };
   const set = (c) => {
@@ -6129,16 +6131,16 @@ async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, progress = null 
     if (c === 'noHud' || c === 'noHudAll') show(hudEl, false);
     if (c.startsWith('hide:')) show(document.getElementById(c.slice(5)), false);
     renderer.skip = c === 'floor' ? { ...FLOOR_CONFIGS.all } : FRAME_GROUPS[c] ? { ...FRAME_GROUPS[c] } : {};
-    traceTag.n = TRACE_TAG_BASE + list.indexOf(c);
+    traceTag.n = TRACE_TAG_BASE + all.indexOf(c);   // (a setting's tag is its place in the whole list, whichever are run)
   };
-  const legend = list.map((c, i) => `${TRACE_TAG_BASE + i}=${c}`).join(' ');
+  const legend = list.map((c) => `${TRACE_TAG_BASE + all.indexOf(c)}=${c}`).join(' ');
   console.log('trace test tags', legend);
   shotTest = { part: null, free: true };
   let step = 0;
   try {
     for (let round = 0; round < rounds; round++) {
       for (const c of list) {
-        progress?.(++step, rounds * list.length, c, TRACE_TAG_BASE + list.indexOf(c)); set(c);
+        progress?.(++step, rounds * list.length, c, TRACE_TAG_BASE + all.indexOf(c)); set(c);
         let last = 0; const t0 = performance.now();
         await new Promise((res) => {
           G.benchHook = () => {
@@ -6154,13 +6156,16 @@ async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, progress = null 
   } finally { G.benchHook = null; shotTest = null; traceTag.n = 0; set('normal'); traceTag.n = 0; }
   const r1 = (v) => Math.round(v * 10) / 10;
   const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(s.reduce((x, y) => x + y, 0) / (s.length || 1)), p50: r1(s[s.length >> 1] || 0), n: s.length }; };
-  return { tagBase: TRACE_TAG_BASE, tags: Object.fromEntries(list.map((c, i) => [TRACE_TAG_BASE + i, c])), size: `${renderer.w}x${renderer.h}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, pace: gov?.state?.fps ?? null, parts: Object.fromEntries(list.map((c) => [c, stat(got[c])])) };
+  return { tagBase: TRACE_TAG_BASE, tags: Object.fromEntries(list.map((c) => [TRACE_TAG_BASE + all.indexOf(c), c])), size: `${renderer.w}x${renderer.h}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, pace: gov?.state?.fps ?? null, parts: Object.fromEntries(list.map((c) => [c, stat(got[c])])) };
 }
+// ?tracetest runs every setting twice, 4 s each; ?tracetest=normal,noPrepass&hold=2&rounds=40 only those, in turn
 if (new URLSearchParams(location.search).has('tracetest')) {
+  const Q = new URLSearchParams(location.search), only = Q.get('tracetest') ? Q.get('tracetest').split(',') : null;
+  const opts = { only, ...(Q.get('hold') ? { secs: +Q.get('hold') } : {}), ...(Q.get('rounds') ? { rounds: +Q.get('rounds') } : {}) };
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
-    runTraceTest({ progress: (i, n, c, tag) => shotTestBox(`TRACE TEST ${i}/${n} · ${tag} ${c} · STAND STILL`) }).then((r) => {
+    runTraceTest({ ...opts, progress: (i, n, c, tag) => shotTestBox(`TRACE TEST ${i}/${n} · ${tag} ${c} · STAND STILL`) }).then((r) => {
       telemetry?.bench({ source: 'tracetest', kind: 'trace', result: r });
       shotTestBox('TRACE TEST DONE'); setTimeout(() => shotTestBox(''), 10000);
       console.log('trace test', r);
