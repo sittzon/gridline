@@ -401,8 +401,11 @@ body.chatting #gl { filter: brightness(.88); }
 /* ---------- overlays ---------- */
 #pause { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(5, 7, 6, .62); }
 #pause .panel.small { width: min(460px, 94vw); max-height: 92vh; display: flex; flex-direction: column; gap: 12px; text-align: center; }
-#pause .tabs { display: flex; border-bottom: 1px solid var(--line); }
-#pause .tabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim); padding: 8px; font-size: 12px; letter-spacing: .24em; text-transform: uppercase; }
+/* (six tabs in a match one made - Match the last - had needed 483 px of the panel's 414 and run out past its edge: closer set,
+   and the row scrolls sideways rather than spill should it ever outgrow the panel) */
+#pause .tabs { display: flex; flex: none; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }   /* (flex: none - able to scroll, the panel's column had squeezed the row to nothing on a short screen) */
+#pause .tabs::-webkit-scrollbar { display: none; }
+#pause .tabs button { flex: 1 0 auto; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim); padding: 8px 2px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
 #pause .tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
 #pause .tab { overflow-x: hidden; overflow-y: auto; touch-action: pan-y; overscroll-behavior-x: none; max-height: 52vh; text-align: left; }   /* (vertical only, as #menu .panel) */
 #controlsSheet .grp { margin-bottom: 4px; }
@@ -653,7 +656,7 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch, bo
 #touch .b-nade { right: calc(252px + var(--safe-r)); bottom: calc(26px + var(--safe-b)); width: 48px; height: 48px; }
 #touch .b-weapon { right: calc(308px + var(--safe-r)); bottom: calc(26px + var(--safe-b)); width: 48px; height: 48px; }
 #touch .b-use { right: calc(364px + var(--safe-r)); bottom: calc(26px + var(--safe-b)); width: 48px; height: 48px; }
-#touch .b-kit { display: none; right: calc(196px + var(--safe-r)); bottom: calc(84px + var(--safe-b)); width: 48px; height: 48px; border-color: rgba(143, 210, 138, .6); }   /* a medic's first aid kit (input.gadget) */
+#touch .b-kit { display: none; right: calc(324px + var(--safe-r)); bottom: calc(94px + var(--safe-b)); width: 48px; height: 48px; border-color: rgba(143, 210, 138, .6); }   /* the class's gadget (input.gadget: smoke, a first aid kit, an AT mine), in PING and AID's row after them - at 196 px it had sat on PING */
 #touch.gadget:not(.veh) .b-kit { display: block; }
 #touch .b-kit.cooling { opacity: .4; }
 @media (pointer: coarse) {
