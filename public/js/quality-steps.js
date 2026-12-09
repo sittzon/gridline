@@ -7,7 +7,9 @@
 // Phones (docs/adaptive-plan.md, render pixels per CSS pixel on an iPhone 12 in brackets): P9 shafts and 2x MSAA, P8
 // grass, full terrain shading and bloom [2.0], P7 today's Low [2.0], P6 today's Low [1.67], P5 readability (shadows
 // and clouds kept, the rest light) [1.67], P4 the same [1.42 - today's 100%], P3 minimum effects [1.42], P2 [1.2],
-// P1 [1.0] - the floor for 60 - and P0 [0.8], only at 30. A phone's list starts higher, up to its ceiling of 1080p's
+// P1 [1.0] - the floor, at 60 and at 30 alike. (P0, 0.48 of the budget [0.8], went: an iPhone 12 mini sat there
+// at 30 fps, 678x313, too soft to see by, and a quarter of the pixels had saved it only ~3 ms of a 27 ms frame - its
+// GPU frame hardly follows the pixels down there; relief 8 is no further effect, only that resolution.) A phone's list starts higher, up to its ceiling of 1080p's
 // worth of pixels (1.5, at up to 3 device pixels per CSS pixel: RES_CEILING): an iPhone held 30 fps at 1413x652 with
 // pixels to spare while Auto sat at 678x313. Tablets keep the list without them. Desktops alternate: a little resolution,
 // the cheap-to-lose effects, more resolution, MSAA, the rest, then half.
@@ -19,7 +21,7 @@ const TABLET = [
   [1.2, 'medium', 0], [1.2, 'medium', 3], [1.2, 'low', 0], [1.0, 'low', 0], [1.0, 'low', 4],
   [0.85, 'low', 4], [0.85, 'low', 7], [0.72, 'low', 7], [0.6, 'low', 7], [0.48, 'low', 8],
 ];
-const PHONE = [[1.5, 'medium', 0], [1.35, 'medium', 0], ...TABLET];
+const PHONE = [[1.5, 'medium', 0], [1.35, 'medium', 0], ...TABLET.slice(0, -1)];   // (to 0.6 of the budget: TABLET's 0.48 below it left out)
 const DESKTOP = [
   [1, 'high', 0], [0.9, 'high', 0], [0.9, 'high', 1], [0.8, 'high', 1], [0.8, 'high', 2], [0.8, 'high', 3],
   [0.8, 'high', 3, true], [0.7, 'high', 4, true], [0.7, 'high', 5], [0.62, 'high', 5],

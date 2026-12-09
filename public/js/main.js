@@ -752,9 +752,10 @@ const settings = {
   music: Number(localStorage.getItem('gl.music') ?? 0.6),   // the score's level, times Volume
   grain: localStorage.getItem('gl.grain') !== '0',   // film grain in the final image (on unless switched off)
   post: postFxStored(),   // the post effects on (Settings > Post effects, POST_FX)
-  // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (desktop:
-  // every third refresh of 120 Hz, halfway to 60 in frame time) or 60
-  fpsCap: ((v) => (v === '30' || v === '60' || (v === '40' && !input.isTouch) ? Number(v) : 'auto'))(localStorage.getItem('gl.auto.fps')),
+  // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (offered
+  // where the display runs at 120 or 240 Hz, whatever the device: every third refresh, halfway to 60 in frame time;
+  // on 60 Hz it alternates one and two refreshes - fps40Offer) or 60
+  fpsCap: ((v) => (v === '30' || v === '40' || v === '60' ? Number(v) : 'auto'))(localStorage.getItem('gl.auto.fps')),
   resMode: localStorage.getItem('gl.auto.res') || 'auto',
   // what Auto leans to: balanced, smooth (frame rate first), sharp (resolution first), battery (30 fps, lighter)
   prefer: ['balanced', 'smooth', 'sharp', 'battery'].includes(localStorage.getItem('gl.auto.prefer')) ? localStorage.getItem('gl.auto.prefer') : 'balanced',
@@ -783,8 +784,18 @@ function sceneryNote() {
 }
 sceneryNote();
 for (const [id, k, kind] of POST_FX) $('#' + id)[kind === 'select' ? 'value' : 'checked'] = settings.post[k];
-if (input.isTouch) $('#fpsCap option[value="40"]')?.remove();   // phones and tablets: 30 or 60 (Auto picks between them)
-$('#fpsCap').value = String(settings.fpsCap);
+// 40 fps is offered only where the display paces it evenly, a 120 or 240 Hz one (the pacer's refresh, once frames
+// have come: checked each time the settings open), or where it's already the setting
+const fps40Opt = $('#fpsCap option[value="40"]');
+function fps40Offer() {
+  let hz = 0;
+  try { hz = gov ? 1000 / gov.pacer.vsync : 0; } catch { /* (the governor is made further down: not yet) */ }
+  const want = [120, 240].some((r) => Math.abs(hz - r) < 3) || settings.fpsCap === 40;
+  if (want && !fps40Opt.isConnected) $('#fpsCap option[value="60"]').before(fps40Opt);
+  else if (!want && fps40Opt.isConnected) fps40Opt.remove();
+  $('#fpsCap').value = String(settings.fpsCap);
+}
+fps40Offer();
 $('#resMode').value = settings.resMode;
 // The resolution setting as an absolute render scale (renderer.absScale: the device class's pixel budget at up to 2
 // device pixels per CSS pixel, a phone 3 - absDpr): a percentage of that budget, or a named resolution ('1080p': that
@@ -808,7 +819,9 @@ addEventListener('resize', resLabels);
 
 // the settings panel lives in the menu, and moves into the pause overlay while in game
 const settingsEl = $('#settings');
+settingsEl.addEventListener('toggle', () => { if (settingsEl.open) fps40Offer(); });
 function placeSettings(inPause) {
+  fps40Offer();
   const host = inPause ? $('#pauseSettings') : $('#menu .panel');
   if (settingsEl.parentElement !== host) {
     if (inPause) { settingsEl._titleOpen = settingsEl._target ?? settingsEl.open; host.appendChild(settingsEl); }   // (the title's fold remembered: the pause menu opens it)
