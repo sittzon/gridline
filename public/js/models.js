@@ -1399,7 +1399,10 @@ const APCS = [
 ];
 const AAS = [{ p: 'aa' }, { p: 'aab' }];
 const THELIS = [{ p: 'theli', blades: 4 }, { p: 'thelib', blades: 4 }];
-export const APC_TURRET = [0, 1.75, -0.7], AA_RADAR = [0, 1.35, 1.0], THELI_DOOR = [1.3, 1.18, -1.2];
+// THELI_DOOR: a transport door gun's pivot (x out each side). At its door gunner's shot height (seatMuzzle: the seat's
+// place 0.25 m up, VDEF seats 1-2) and out in the doorway, so its spade grips, 0.5 m behind the pivot, are 0.15 m in front of
+// him at his chest; it had pivoted at 1.18 m, 0.6 m over his feet, and his arms hung straight down to grips at his knees
+export const APC_TURRET = [0, 1.75, -0.7], AA_RADAR = [0, 1.35, 1.0], THELI_DOOR = [1.85, 1.8, -1.2];
 const pick = (list, v, part) => ((v.make ?? v.team) === 1 && MESH[kn(list[1].p, part)] !== undefined ? list[1] : list[0]);
 function writeNewVehicle(w, v, paint, A, band, dead) {
   const R = vRoot, steelM = dead ? A : MAT.METAL, rubM = dead ? A : MAT.RUBBER;

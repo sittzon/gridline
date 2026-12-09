@@ -7797,13 +7797,17 @@ function closedBoarding(p, ro, entering, u, rv, seat, E, avoidEye) {
   drawSoldier(a, p.id);
   return true;
 }
+const railGunP = [0, 0, 0];
 function writeRider(p, yaw, pitch) {
   const rv = typeof p.veh === 'object' ? p.veh : G.vehicles.get(p.veh);   // (dev: BF.debugRiders may seat one in a BF.debugVehicles entry)
   if (!rv || !rv.alive) return;
   const S = VDEF[rv.type].seats[p.seat];
   if (!S || !S.exposed) return;
-  const standing = S.cam === 'gun' || !!S.stand, gunning = S.cam === 'gun';   // (stand: a standing seat that isn't a gun - the boat's helm)
-  if ((VDEF[rv.type].fixed || VDEF[rv.type].rail) && VDEF[rv.type].turret?.seat === p.seat) { yaw = rv.turret; pitch = rv.gun || 0; }
+  // (stand: a standing seat that isn't a gun - the boat's helm; an armoured wagon's 30 mm gunner stands at his gun as the
+  // emplacements' do, though his camera is the turret's: he had faced along the train with his arms at his sides)
+  const turretSeat = (VDEF[rv.type].fixed || VDEF[rv.type].rail) && VDEF[rv.type].turret?.seat === p.seat;
+  const standing = S.cam === 'gun' || !!S.stand, gunning = S.cam === 'gun' || turretSeat;
+  if (turretSeat) { yaw = rv.turret; pitch = rv.gun || 0; }
   if (VDEF[rv.type].rail && p.seat === 1 && rv.mgYaw !== undefined) { yaw = rv.mgYaw; pitch = rv.mgPitch || 0; }   // (a wagon's machine gun: as it's laid, kept off the locomotive)   // at an emplacement: behind the gun, turned and leaning with it
   const B = vehicleBody(rv, riderBody);
   // the rider's root: the seat on the hull as drawn (turned with the turret for a turret seat), facing the aim or ahead
@@ -7811,6 +7815,13 @@ function writeRider(p, yaw, pitch) {
   if (S.onTurret) { mat4.compose(riderTmp, 0, 0, 0, rv.turret - rv.yaw, 0, 0, 1, 1, 1); mat4.multiply(riderRoot, B, riderTmp); } else riderRoot.set(B);
   mat4.compose(riderTmp, S.pos[0], S.pos[1] - (S.sit ?? (standing ? 1.5 : 0.27)), -S.pos[2], (gunning ? yaw : rv.yaw) - base, 0, 0, 1, 1, 1);
   mat4.multiply(riderRoot, riderRoot, riderTmp);
+  if (rv.type === VT.TRAIN_CAR && p.seat === 0) {   // (a wagon's 30 mm turns on its ring 3.2 m ahead of the wagon's middle, not about the middle
+    // as onTurret's seats do: its gunner stands 1.2 m behind the gun's pivot on the ring's deck, 1.6 m under it, facing along it)
+    toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, railGunP);
+    const t = rv.turret ?? rv.yaw;
+    toWorld(railGunP[0], railGunP[1], railGunP[2], t, 0, 2.35 - (S.sit ?? 1.2) - 2.75, -1.2, railGunP);
+    mat4.compose(riderRoot, railGunP[0], railGunP[1], railGunP[2], t, 0, 0, 1, 1, 1);
+  }
   riderPos[0] = riderRoot[12]; riderPos[1] = riderRoot[13]; riderPos[2] = riderRoot[14];
   const ro = G.roster.get(p.id);
   let wheel = null;
@@ -7838,6 +7849,10 @@ function writeRider(p, yaw, pitch) {
     mat4.compose(wheelM1, sx * THELI_DOOR[0], THELI_DOOR[1], THELI_DOOR[2], (a ? a.yaw : rv.yaw - sx * Math.PI / 2) - rv.yaw, (a ? a.pitch : -0.25) - (rv.pitch || 0), 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
+  } else if (rv.type === VT.TRAIN_CAR && p.seat === 0) {   // a wagon's 30 mm gunner on its traverse handles, either side of the breech's rear
+    toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, railGunP);   // (its pivot, as drawTrainCar lays the gun: at_gun's origin)
+    mat4.compose(wheelM, railGunP[0], railGunP[1], railGunP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.22, -0.05, 0.62, wheelR), l: mat4.transformPoint(wheelM, -0.22, -0.05, 0.62, wheelL) };
   } else if (VDEF[rv.type].fixed) {   // at an emplacement: both hands on the gun as it traverses (the HMG's spade grips, the TOW's handles)
     mat4.compose(wheelM1, 0, rv.type === VT.HMG ? 1.0 : 1.05, 0, rv.turret - rv.yaw, rv.gun || 0, 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
