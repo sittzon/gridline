@@ -83,15 +83,18 @@ function stamps(hz, n, { late = 1, skip = () => 1, seed = 7 } = {}) {
 
 test('pacer: the grid fit finds the refresh through late callbacks and skipped refreshes', () => {
   const hzOf = (ts) => Math.round(1000 / fitRefresh(ts));
-  for (const hz of [48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 240]) assert.equal(hzOf(stamps(hz, 61)), hz, `${hz} Hz`);
+  for (const hz of [60, 75, 90, 100, 120, 144, 165, 240]) assert.equal(hzOf(stamps(hz, 61)), hz, `${hz} Hz`);
+  // frame times at a rate no display runs: on a display's grid that display (48 and 72 fps are every third and second
+  // refresh of 144 Hz, 50 every second of 100), on none nothing - a frame rate under load, not a refresh
+  for (const [fps, hz] of [[48, 144], [72, 144], [50, 100]]) assert.equal(hzOf(stamps(fps, 61)), hz, `${fps} fps: ${hz} Hz`);
+  assert.equal(fitRefresh(stamps(1000 / 18, 61)), 0, '55.56 Hz: none');
   // 60 Hz with the GPU busy: one and two refreshes a frame, callbacks late by up to 3 ms - never 90 or 120
   assert.equal(hzOf(stamps(60, 61, { late: 3, skip: (i, r) => (r() < 0.5 ? 1 : 2) })), 60);
   assert.equal(hzOf(stamps(60, 61, { late: 3, skip: (i) => (i % 3 ? 1 : 2) })), 60);
   // 120 Hz, the thread busy for 2 and 3 refreshes: 120, not 60
   assert.equal(hzOf(stamps(120, 61, { skip: (i) => (i % 2 ? 2 : 3) })), 120);
-  // 144 Hz busy for 3 refreshes a frame (48 fps): 144 or 48 can't be told apart, and the fit says 48 - the rate it
-  // can't be faster than is taken only with frames that come faster (the pacer's rules); never something between
-  assert.ok([48, 144].includes(hzOf(stamps(144, 61, { skip: () => 3 }))));
+  // 144 Hz busy for 3 refreshes a frame (48 fps): no display runs at 48, so 144
+  assert.equal(hzOf(stamps(144, 61, { skip: () => 3 })), 144);
   // 60 Hz with callbacks either on time or a fixed few ms late (on a finer grid they'd sit strictly): still 60
   for (const lateMs of [4, 5.5]) {
     let r = 99; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
@@ -113,6 +116,17 @@ test('pacer: Safari-like windows on 60 Hz never move it to 90 Hz, and a 60 Hz di
   for (const t of stamps(60, 60 * 4, { late: 4, skip: (i, r) => (r() < 0.6 ? 1 : 2) })) q.tick(t);
   assert.equal(Math.round(1000 / q.vsync), 60);
   assert.deepEqual(q.tiers().map(Math.round), [60, 30]);
+});
+
+test('pacer: a phone GPU-bound at ~18 ms a frame keeps its 60 Hz display, never reads it as 55.56 Hz', () => {
+  // (as an iPhone at 60 fps on QA had it: frames ~18 ms apart, the intervals' estimate 18 ms - near no display rate,
+  // it had been taken as a refresh a little slower than 60 and the game paced to 56 fps)
+  let seed = 7; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const p = new Pacer();
+  let t = 1000;
+  for (let i = 0; i < 60 * 12; i++) { t += 17.6 + 0.8 * r(); p.tick(t); }
+  assert.equal(Math.round(1000 / p.vsync), 60);
+  assert.deepEqual(p.tiers().map(Math.round), [60, 30]);
 });
 
 test('pacer: a phone GPU-bound at ~21 ms a frame, its timestamps jittery, keeps its 60 Hz display', () => {

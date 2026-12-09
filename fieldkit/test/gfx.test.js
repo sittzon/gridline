@@ -124,10 +124,11 @@ test('resolution: a pixel budget in the display shape, named resolutions as scal
   assert.ok(resScale('1080p', 3840, 2160, 'tablet') <= 1, 'a tablet stays within its budget');
 });
 
-test('snapRefresh: an interval snaps to the nearest common display rate within 5%', () => {
+test('snapRefresh: an interval snaps to the nearest display rate within 5%, else none', () => {
   assert.equal(snapRefresh(8.2), 1000 / 120);
   assert.equal(snapRefresh(16.9), 1000 / 60);
-  assert.equal(snapRefresh(12.5), 12.5, 'no common rate near: as measured');
+  assert.equal(snapRefresh(12.5), 0, 'no display rate near: none');
+  assert.equal(snapRefresh(18), 0, '55.56 Hz is no display rate');
   assert.equal(snapRefresh(13.5), 1000 / 75, 'the nearest: 75 Hz, not 72');
 });
 
