@@ -24,7 +24,10 @@ export const CONTROLS = [
 const PAD_FOR_KEY = { Space: 0, C: 1, Ctrl: 1, R: 2, Q: 13, 1: 3, 2: 3, 3: 3, E: 3, G: 5, RMB: 6, LMB: 7, Tab: 8, P: 9, Esc: 9, Shift: 10, Z: 11, F: 13, Enter: 0 };
 // touch equivalents for hint key caps: the label of the button that does it
 const TOUCH_LABEL = { E: 'USE', R: 'R', G: 'G', Space: 'JUMP', C: 'CRCH', Ctrl: 'CRCH', Z: 'hold CRCH', Q: 'KIT', 1: '⇄', 2: '⇄', 3: '⇄', B: 'PING', H: 'AID', M: 'MAP', Tab: 'SCORE', P: 'II', Esc: 'II', LMB: 'FIRE', RMB: 'AIM', Enter: 'DEPLOY' };
-const touchLabel = (key, inVehicle) => (key === 'F' ? (inVehicle ? 'SEAT' : 'LAMP') : TOUCH_LABEL[key]);
+// in a vehicle the jump and crouch buttons are named for what they do in the seat (touchState): BRAKE for a wheeled
+// driver, UP and DOWN for a pilot
+const SEAT_LABEL = { drive: { Space: 'BRAKE' }, fly: { Space: 'UP', C: 'DOWN', Ctrl: 'DOWN' } };
+const touchLabel = (key, inVehicle, role = '') => (key === 'F' ? (inVehicle ? 'SEAT' : 'LAMP') : (inVehicle && SEAT_LABEL[role]?.[key]) || TOUCH_LABEL[key]);
 
 export class Input extends InputDevices {
   constructor(canvas, touchRoot) {
@@ -82,11 +85,11 @@ export class Input extends InputDevices {
       return el;
     };
     const hold = (sel, key, extra) => on(sel, (e) => { this.touch[key] = true; extra?.(e); }, () => { this.touch[key] = false; });
-    hold('.b-fire', 'fire', (e) => this.startTouchLook(e));   // the fire button doubles as a look pad
+    this.fireBtn = hold('.b-fire', 'fire', (e) => this.startTouchLook(e));   // the fire button doubles as a look pad
     this.adsBtn = hold('.b-ads', 'ads', () => { if (this.toggleAim) this.adsLatch = !this.adsLatch; });
-    hold('.b-jump', 'jump');
-    hold('.b-reload', 'reload', () => this.pressed.add('KeyR'));
-    hold('.b-nade', 'grenade', () => this.pressed.add('KeyG'));
+    this.jumpBtn = hold('.b-jump', 'jump');
+    this.reloadBtn = hold('.b-reload', 'reload', () => this.pressed.add('KeyR'));
+    this.nadeBtn = hold('.b-nade', 'grenade', () => this.pressed.add('KeyG'));
     hold('.b-use', 'use');
     hold('.b-kit', 'kit');
     // crouch: a tap crouches or stands, held for a moment goes prone (or gets up from it); in a helicopter, held: descend
@@ -114,18 +117,32 @@ export class Input extends InputDevices {
     const pad = this.device === 'pad';
     if (pad !== this.touchPad) { this.touchPad = pad; this.touchRoot.classList.toggle('pad', pad); }
     if (this.gadget !== this.touchGadget) { this.touchGadget = this.gadget; this.touchRoot.classList.toggle('gadget', this.gadget); }
-    const st = this.inVehicle ? 'v' : this.proneToggle ? 'p' : this.crouchToggle ? 'c' : 's';
+    // in a vehicle, the seat as main.js seatTouch has it: only the buttons that do something there show - FIRE where
+    // the seat has a gun, AIM where it's a turret's sight (it zooms), SEAT where there's another seat, jump as a wheeled
+    // driver's BRAKE or a pilot's UP, crouch as a pilot's DOWN; reload and grenades never (a vehicle's guns reload
+    // themselves). (CRCH had read DOWN in a jeep and JUMP its handbrake, and FIRE, R and G did nothing in most seats.)
+    const veh = this.inVehicle, S = veh ? this.vehSeat || {} : {}, role = S.role || '';
+    const st = veh ? `v${role}${S.fire ? 'f' : ''}${S.aim ? 'a' : ''}${S.swap ? 's' : ''}` : this.proneToggle ? 'p' : this.crouchToggle ? 'c' : 's';
     if (st === this.touchSt) return;
     this.touchSt = st;
-    this.touchRoot.classList.toggle('veh', st === 'v');
-    this.crouchBtn.textContent = st === 'p' ? 'PRONE' : st === 'v' ? 'DOWN' : 'CRCH';
+    this.touchRoot.classList.toggle('veh', veh);
+    this.crouchBtn.textContent = st === 'p' ? 'PRONE' : veh ? 'DOWN' : 'CRCH';
     this.crouchBtn.classList.toggle('latched', st === 'p' || st === 'c');
-    this.weaponBtn.textContent = st === 'v' ? 'SEAT' : '⇄';
+    this.jumpBtn.textContent = role === 'drive' ? 'BRAKE' : role === 'fly' ? 'UP' : 'JUMP';
+    this.weaponBtn.textContent = veh ? 'SEAT' : '⇄';
+    const shown = [[this.crouchBtn, 'crouch', !veh || role === 'fly'], [this.jumpBtn, 'jump', !veh || !!role], [this.fireBtn, 'fire', !veh || !!S.fire],
+      [this.adsBtn, 'ads', !veh || !!S.aim], [this.reloadBtn, 'reload', !veh], [this.nadeBtn, 'grenade', !veh], [this.weaponBtn, 'seat', !veh || !!S.swap]];
+    for (const [el, key, on] of shown) {
+      if (!el) continue;
+      el.hidden = !on;
+      if (!on) { this.touch[key] = false; el.classList.remove('down'); }   // (hidden under a finger: no press left held)
+    }
+    if (veh && !S.aim) this.adsLatch = false;
   }
   // key caps on a touch screen name the button that does it
   label(key) {
     if (this.coarse && this.device !== 'pad') {
-      const t = touchLabel(key, this.inVehicle);
+      const t = touchLabel(key, this.inVehicle, this.vehSeat?.role);
       if (t) return { text: t, pad: false };
     }
     return super.label(key);

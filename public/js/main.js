@@ -3264,13 +3264,14 @@ function reconcile(ack) {
     }
     else if (s.seat !== G.lastSeat) { hintUsed('seat'); G.lastSeat = s.seat; }
     else copyVehicle(G.predVeh, G.serverVeh);
+    input.vehSeat = seatTouch(G.serverVeh.type, s.seat);   // (which touch buttons show, and what jump and crouch are called)
     G.pending.replay(replayInput);
     if (!fresh && s.seat === 0 && old) {
       absorbError(G.vehVisOff, old[0] - G.predVeh.x, old[1] - G.predVeh.y, old[2] - G.predVeh.z, 5);
     }
     if (fresh) copyVehicle(G.prevVeh, G.predVeh);
   } else {
-    G.predVeh = null; input.inVehicle = false;
+    G.predVeh = null; input.inVehicle = false; input.vehSeat = null;
     G.pending.replay(replayInput);
     if (wasVeh >= 0) { G.visOff = [0, 0, 0]; copyPlayerState(G.prev, p); hintUsed('exit'); }
     else {
@@ -9518,6 +9519,16 @@ function lobbyFlight(c, k) {
 }
 // the next-map vote on the round-end card: a key or a click casts (or changes) our vote
 function castVote(i) { if (!G.vote?.open) return; G.vote.mine = i; net.sendVote(i); }
+// what the touch screen's buttons do in a seat (input.js touchState shows only those): role - JUMP and CRCH as a
+// wheeled vehicle's driver's handbrake (stepGround) or a helicopter pilot's climb and descent (stepHeli); fire - the
+// seat has a gun (stepSeat); aim - a turret's sight, which zooms (vehZoomT); swap - another seat to move to
+function seatTouch(type, seat) {
+  const D = VDEF[type];
+  if (!D) return { role: '', fire: false, aim: false, swap: false };
+  const S = D.seats?.[seat];
+  const role = seat !== 0 ? '' : isHeli(type) ? 'fly' : D.ground && !D.tracked && !D.rail && !D.cable && !D.fixed ? 'drive' : '';
+  return { role, fire: !!S && S.w >= 0, aim: D.turret?.seat === seat, swap: (D.seats?.length || 0) > 1 };
+}
 function voteView() {
   const v = G.vote, label = (k) => { try { return levelLabel(k); } catch { return String(k); } };
   return { open: !!v.open, mine: v.mine, options: v.options.map((o) => ({ name: label(o.level), votes: o.votes })), left: Math.max(0, Math.ceil(G.phaseTimer - 5)) };
