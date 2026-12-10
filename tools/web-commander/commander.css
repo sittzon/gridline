@@ -220,6 +220,11 @@ tr.acts button { margin: 0 4px 4px 0; padding: 1px 6px; }
 @media (display-mode: browser) and ((max-width: 760px) or (max-height: 500px)) {
   main { height: 100svh; }
 }
+/* the home-screen app: the status bar's blur reaches a little below it, so the header starts a little lower */
+@media (display-mode: standalone) and ((max-width: 760px) or (max-height: 500px)) {
+  .top { padding-top: calc(16px + env(safe-area-inset-top)); }
+}
+.env { cursor: pointer; }
 #vp { position: fixed; left: 8px; right: 8px; top: 40%; z-index: 99; background: #000e; color: var(--yellow); border: 1px solid var(--yellow); padding: 8px; font-size: 12px; white-space: pre; pointer-events: none; }
 
 /* a phone on its side: the tab bar as a rail down the left, so the map keeps its height */

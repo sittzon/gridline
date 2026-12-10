@@ -619,9 +619,17 @@ async function showEnv() {
   el.title = b?.short ? `${b.branch} @ ${b.short}` : ''; el.hidden = false;
   document.title = `${name.toUpperCase()} · Gridline Commander`;
 }
+// an iPhone home-screen app (iOS 26+) is the whole screen, but 100dvh comes out a status bar short of it, leaving a band
+// under the tab bar: size the page by the screen itself there (iOS keeps screen.height the portrait one)
+function fitHomeScreenApp() {
+  if (navigator.standalone !== true) return;
+  const fit = () => { $('app').style.height = `${matchMedia('(orientation: portrait)').matches ? screen.height : screen.width}px`; };
+  fit(); addEventListener('resize', fit); addEventListener('orientationchange', fit);
+}
 // #vp in the address: what Safari says about the screen, for layout trouble on a phone
+// (or a tap on the environment label: the home-screen app has no address bar)
 function viewportReadout() {
-  if (location.hash !== '#vp') return;
+  if (location.hash !== '#vp' || $('vp')) return;
   const probe = (v) => { const d = h('div'); d.style.cssText = `position:fixed;top:0;height:${v};width:0;visibility:hidden;box-sizing:content-box`; document.body.append(d); const r = Math.round(d.getBoundingClientRect().height); d.remove(); return r; };
   const out = document.body.appendChild(h('div')); out.id = 'vp';
   const show = () => {
@@ -642,6 +650,8 @@ async function start() {
   if (phone.matches) showPanel(sessionStorage.getItem(PANEL) || 'map');
   view.resize();
   connect(); pollStats(); showEnv(); viewportReadout();
+  $('env').addEventListener('click', () => { if ($('vp')) return location.reload(); location.hash = 'vp'; viewportReadout(); });
+  fitHomeScreenApp();
   setInterval(() => { st.snapRate = st.snaps / 2; st.snaps = 0; st.kbs = st.bytes / 1024 / 2; st.bytes = 0; pollStats(); }, 2000);
   let rosterKey = '';   // (the rosters are built again only when what they show changed: a row replaced under the pointer loses its click)
   setInterval(() => {
