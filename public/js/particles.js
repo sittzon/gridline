@@ -97,16 +97,43 @@ export class Effects {
   clearCraters() { this.craters.fill(0); }
 
   // ---------------- recipes ----------------
+  // a gun's flash at its muzzle (x, y, z) firing along (dx, dy, dz); big: a heavy gun's (the autocannon, the flak, the
+  // vehicles' machine guns) - larger, with its muzzle brake's jets out to the sides and a cloud of smoke
   muzzle(x, y, z, dx, dy, dz, big = false) {
     const s = big ? 1.8 : 1;
-    this.spawn({ x: x + dx * 0.05, y: y + dy * 0.05, z: z + dz * 0.05, type: P_TYPE.STAR, add: 1, s0: 0.22 * s, s1: 0.3 * s, life: 0.045, c0: [9, 6, 2.5], c1: [4, 1.6, 0.4] });
-    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 0.45 * s, s1: 0.2, life: 0.06, c0: [3, 1.8, 0.6] });
-    this.spawn({ x: x + dx * 0.12, y: y + dy * 0.12, z: z + dz * 0.12, vx: dx * 22, vy: dy * 22, vz: dz * 22, type: P_TYPE.STREAK, add: 1, s0: 0.05, life: 0.03, stretch: 0.35, c0: [8, 4, 1.2] });
-    for (let i = 0; i < 2; i++) {
+    let sx = -dz, sz = dx; const h = Math.hypot(sx, sz) || 1; sx /= h; sz /= h;   // (across the barrel, level)
+    const ux = -sz * dy, uy = sz * dx - sx * dz, uz = sx * dy;   // (and up across it)
+    // the core: a hot star just out of the muzzle, a glow round it
+    this.spawn({ x: x + dx * 0.08 * s, y: y + dy * 0.08 * s, z: z + dz * 0.08 * s, type: P_TYPE.STAR, add: 1, s0: 0.2 * s, s1: 0.34 * s, life: 0.05, c0: [10, 6.5, 2.6], c1: [4, 1.5, 0.35] });
+    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 0.5 * s, s1: 0.25 * s, life: 0.07, c0: [3.2, 1.9, 0.6] });
+    // the flame tongue out along the barrel: streaks of a few lengths, the longer ones thinner, redder
+    for (let i = 0; i < 3; i++) {
+      const k = (0.7 + i * 0.5 + Math.random() * 0.3) * s;
+      this.spawn({ x: x + dx * 0.08, y: y + dy * 0.08, z: z + dz * 0.08, vx: dx * 20 * k, vy: dy * 20 * k, vz: dz * 20 * k, type: P_TYPE.STREAK, add: 1,
+        s0: (0.075 - i * 0.018) * s, life: 0.035, stretch: (0.16 + i * 0.13) * s, c0: i === 0 ? [9, 5.5, 1.8] : [6, 2.6, 0.6] });
+    }
+    // short petals across it: the flash's star from the side
+    const a0 = Math.random() * Math.PI / 2;
+    for (let i = 0; i < 4; i++) {
+      const a = a0 + i * Math.PI / 2, c = Math.cos(a) * 4 * s, n = Math.sin(a) * 4 * s;
+      this.spawn({ x: x + dx * 0.06, y: y + dy * 0.06, z: z + dz * 0.06, vx: sx * c + ux * n + dx * 2, vy: uy * n + dy * 2, vz: sz * c + uz * n + dz * 2, type: P_TYPE.STREAK, add: 1,
+        s0: 0.035 * s, life: 0.025, stretch: 0.07 * s, c0: [6, 3, 0.8] });
+    }
+    if (big) {   // the muzzle brake: jets of flame and smoke out to either side
+      for (const sd of [-1, 1]) {
+        this.spawn({ x: x + dx * 0.05, y: y + dy * 0.05, z: z + dz * 0.05, vx: sx * sd * 9 + dx * 3, vy: dy * 3, vz: sz * sd * 9 + dz * 3, type: P_TYPE.STREAK, add: 1, s0: 0.08, life: 0.05, stretch: 0.35, c0: [7, 3.5, 1] });
+        this.spawn({ x: x + sx * sd * 0.3, y, z: z + sz * sd * 0.3, type: P_TYPE.GLOW, add: 1, s0: 0.4, s1: 0.15, life: 0.06, c0: [2.4, 1.2, 0.35] });
+      }
+      for (let i = 0; i < 5; i++) {
+        const sd = i < 2 ? (i ? 1 : -1) * rnd(2, 4) : rnd(-0.6, 0.6), f = i < 2 ? rnd(0.5, 1.5) : rnd(3, 7);
+        this.spawn({ x, y, z, vx: dx * f + sx * sd, vy: dy * f + rnd(0.2, 0.7), vz: dz * f + sz * sd, type: P_TYPE.SMOKE,
+          s0: 0.2, s1: rnd(1.0, 1.6), life: rnd(1.0, 1.8), c0: [0.6, 0.58, 0.55], a: 0.28, drag: 3 });
+      }
+    } else for (let i = 0; i < 2; i++) {
       this.spawn({ x, y, z, vx: dx * rnd(1, 3) + rnd(-0.3, 0.3), vy: dy * 2 + rnd(0.2, 0.6), vz: dz * rnd(1, 3) + rnd(-0.3, 0.3), type: P_TYPE.SMOKE,
         s0: 0.08, s1: 0.5, life: rnd(0.6, 1.1), c0: [0.55, 0.55, 0.55], a: 0.16, drag: 2.5 });
     }
-    this.light(x + dx * 0.3, y + dy * 0.3, z + dz * 0.3, 7 * s, 1, 0.68, 0.32, 5, 0.06);
+    this.light(x + dx * 0.3, y + dy * 0.3, z + dz * 0.3, 7 * s, 1, 0.68, 0.32, big ? 9 : 5, big ? 0.07 : 0.06);
   }
 
   tracer(x0, y0, z0, x1, y1, z1, bright = 1) {

@@ -1855,9 +1855,13 @@ function drawRadarStill(R, eye, k) {
 // each cached (still) by its cuts and how near the eye is (sleepers within 260 m)
 const RAIL_BALLAST = [0.4, 0.38, 0.35], RAIL_SLEEPER = [0.22, 0.17, 0.12], RAIL_STEEL = [0.34, 0.31, 0.28], RAIL_GAUGE = 0.72;
 const rlM = mat4.create();
-function railSeg(w, a, b, sleepers, torn) {   // one stretch of track from point a to b ([x, y, z])
+const RAIL_DECK = [0.49, 0.47, 0.42];   // (the deck's concrete: a LANDMARK box's own)
+function railSeg(w, a, b, sleepers, torn, slab) {   // one stretch of track from point a to b ([x, y, z]); slab: on its deck
   const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dz) || 1, yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(dy, L);
   mat4.compose(rlM, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, yaw, pitch, 0, 1, 1, 1);
+  // the deck under it, turned along the line (its colliders, generateMap's slabs, stand along the axes and aren't drawn:
+  // railDeck), a hair longer than the step so the joints close on a curve
+  if (slab) w.box(rlM, 0, -0.51, 0, 2 * RAIL.half + 1.2, 0.78, L + 0.12, RAIL_DECK, MAT.CONCRETE);
   // (whole, its top 6 cm over the rails' line, so the sleepers sit in it - level with the ground as graded, they had
   // looked laid on the bare earth; cut, it's churned down level. Info 7.5: no moss on it)
   if (torn) w.box(rlM, 0, -0.22, 0, 3.2, 0.44, L + 0.05, [0.24, 0.22, 0.2], MAT.ROCK, undefined, 0, 0, 7.5);
@@ -1886,7 +1890,7 @@ function drawTrack(eye) {
       cachedDraw(`rail${ri}:${c0}`, `${map.hash || 'rail'}|${cuts}|${near ? 1 : 0}`, dyn, (ww) => {
         for (let i = c0; i < c1; i++) {
           const k = Math.floor(i / P), cut = !alive[rw.pieces[k]];
-          railSeg(ww, pts[i], pts[i + 1], near, cut);
+          railSeg(ww, pts[i], pts[i + 1], near, cut, rw.slab?.[i]);
           if (!cut) continue;
           if (i % P === 0 && k > 0 && alive[rw.pieces[k - 1]]) railTorn(ww, pts[i], pts[i + 1], 1);   // (torn up where the cut begins and ends)
           if (i % P === P - 1 && alive[rw.pieces[k + 1]]) railTorn(ww, pts[i + 1], pts[i], -1);
@@ -2079,17 +2083,15 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
       w.box(trS, sd * G2[0], G2[1], G2[2], 0.05, 0.05, 0.13, TR_DARK, MAT.RUBBER);   // (the grips)
     }
   }
-  // lamps at the train's two ends - each wagon's outer end (its front, -z: the wagons face out, the locomotive between
-  // them, whose own lamps are hidden in the gaps): a pair of headlamps lit white the way it runs, throwing its light
-  // ahead, red markers the other; the locomotive's lit too, between the cars
+  // lamps at the train's two ends (wagon, wagon, locomotive: TRAIN_CARS) - the outer wagon's front (-z: the wagons face
+  // away from the locomotive) and the locomotive's (its front, -z, the other end): a pair of headlamps lit white the way
+  // it runs, throwing its light ahead, red markers the other; the lamps between the cars stay dark
   const on = night > 0.4 ? 1 : 0, ahead = (rv.vx || 0) * -Math.sin(rv.yaw) + (rv.vz || 0) * -Math.cos(rv.yaw);
-  if (wagon) {
-    const head = ahead > 0.2, lit = head ? [3, 2.6, 1.8] : [2.4, 0.15, 0.08];
-    for (const sd of [-0.95, 0.95]) w.box(trM, sd, 1.75, -6.07, 0.24, 0.24, 0.08, on ? lit : [0.6, 0.6, 0.55], on ? MAT.EMISSIVE : MAT.GLASS);   // (up on its end wall: its buffers stand out to 6.45 m below)
-    if (on && head && d < 220) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 1.2, 9, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 20, cr: 1, cg: 0.92, cb: 0.75, i: 1.4, keep }); }
-  }
+  const end = wagon ? rv.car === 0 : true, head = ahead > 0.2, lit = head ? [3, 2.6, 1.8] : [2.4, 0.15, 0.08], off = [0.6, 0.6, 0.55];
+  if (wagon) for (const sd of [-0.95, 0.95]) w.box(trM, sd, 1.75, -6.07, 0.24, 0.24, 0.08, on && end ? lit : off, on && end ? MAT.EMISSIVE : MAT.GLASS);   // (up on its end wall: its buffers stand out to 6.45 m below)
+  else for (const ez of [-5.9, 5.9]) for (const sd of [-0.9, 0.9]) w.box(trM, sd, 1.55, ez, 0.25, 0.25, 0.06, on && ez < 0 ? lit : off, on && ez < 0 ? MAT.EMISSIVE : MAT.GLASS);
+  if (on && end && head && d < 220) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 1.2, 9, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 20, cr: 1, cg: 0.92, cb: 0.75, i: 1.4, keep }); }
   if (!wagon) {
-    for (const ez of [-5.9, 5.9]) for (const sd of [-0.9, 0.9]) w.box(trM, sd, 1.55, ez, 0.25, 0.25, 0.06, on ? [3, 2.6, 1.8] : [0.6, 0.6, 0.55], on ? MAT.EMISSIVE : MAT.GLASS);
     // its diesel and its wheels over the joints (audio.train: the freight train's voice, following its speed), the brakes
     // squealing as it slows to a stop; its exhaust
     const sp = Math.hypot(rv.vx || 0, rv.vz || 0), slowing = sp < (rv.lastSp ?? sp) - 0.002 && sp < 2.5 && sp > 0.15;
@@ -4256,7 +4258,7 @@ function drawSupply(eye, dt) {
     }
   }
 }
-const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, col: [0, 0, 0] };
+const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, jet2: {}, col: [0, 0, 0] };
 // Illumination flares at night (shared/flares.js): going up all round out past the combat area, hanging burning under
 // their parachutes and drifting down, the same for every client; each laid again every frame (a frame's life: the
 // particles update after this), its smoke left hanging over it
@@ -4284,13 +4286,17 @@ function drawNightWar(eye, dt) {
   if (!night.next) night.next = P.map((p) => p.guns.map((g, i) => t + 1 + ((p.team * 7 + i * 3) % 5)));
   for (const p of P) {
     // the enemy's fighters, if they're over this side's half now
+    // (the first light on the leader, the third on the wingman, each hunting round it in its own way: on the one plane
+    // they had moved as one)
     const jet = air.W ? jetAt(air.W, 1 - p.team, 0, t, night.jet) : null, target = jet && jet.over ? jet : null;
+    const jet2 = target ? jetAt(air.W, 1 - p.team, 1, t, night.jet2) : null, target2 = jet2 && jet2.over ? jet2 : target;
     for (let i = 0; i < p.lights.length; i++) {
       const L = p.lights[i];
       if (Math.hypot(L.x - eye[0], L.z - eye[2]) > 2200) continue;
       let d = lightAim(p.side, i, t, night.aim);
       if (target && i !== 1) {   // (two of the three swing onto the fighters; one keeps sweeping)
-        const ex = target.x - L.x, ey = target.y - L.y, ez = target.z - L.z, el = Math.hypot(ex, ey, ez);
+        const T = i === 0 ? target : target2, w = t * (0.9 + i * 0.35) + p.team * 2.3 + i;
+        const ex = T.x + Math.sin(w * 1.3) * 22 - L.x, ey = T.y + Math.sin(w * 0.9 + 1) * 14 - L.y, ez = T.z + Math.cos(w * 1.1) * 22 - L.z, el = Math.hypot(ex, ey, ez);
         d = night.aim; d[0] = ex / el; d[1] = ey / el; d[2] = ez / el;
       }
       fx.beam(L.x, L.y + 1.5, L.z, d[0], d[1], d[2], NIGHT.len, dt * 1.2, k);
@@ -5709,9 +5715,10 @@ function processEvents(renderTick) {
       rv.spotted = 3;
       const W = VW[e.w];
       if (W.kind === 'hitscan') {
+        // (the gun's own muzzle, seatMuzzle - a wagon's machine gun out on its ring - aimed at where the shot landed; it
+        // had been put 1.1 m out from the seat, off the gun)
         const base = seatWorld(rv, e.seat, [0, 0, 0]); base[1] += 0.25;
-        const d = dirTo(base, e);
-        const m = [base[0] + d[0] * 1.1, base[1] + d[1] * 1.1, base[2] + d[2] * 1.1];
+        const d0 = dirTo(base, e), m = seatMuzzle(rv, e.seat, Math.atan2(-d0[0], -d0[2]), Math.asin(clamp(d0[1], -1, 1)), [0, 0, 0]), d = dirTo(m, e);
         fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], false);
         rv.shotN = (rv.shotN || 0) + 1; scareBirds(m[0], m[2], 80);
         if (rv.shotN % 3 === 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.3);   // MG belts: every 3rd round
@@ -8588,7 +8595,8 @@ function promptText(s, inVeh) {
     // the first seat that is free or held by a bot on our side (the bot gives it up to a player)
     const botIn = (i) => [...G.remote.values()].some((q) => q.veh === rv.id && q.seat === i && q.team === G.team && G.roster.get(q.id)?.bot);
     let seat = -1;
-    const ours = !D.rail || G.holds[rv.line ?? 0]?.owner === G.team;   // (the train's guns, seats 0 and 1: its holders' alone - game.js takeable)
+    const held = D.rail ? G.holds[rv.line ?? 0]?.owner ?? -1 : -1, ours = !D.rail || held === G.team;   // (the train's guns, seats 0 and 1: its holders' alone - game.js takeable)
+    if (D.rail && held >= 0 && !ours) continue;   // (the other side's: no seat in it - climbed aboard, it's taken as a flag is)
     for (let i = 0; i < D.seats.length; i++) if ((ours || i >= 2) && (!((rv.occ >> i) & 1) || botIn(i))) { seat = i; break; }
     if (seat >= 0) return [act('E', D.rail ? `Board the ${D.name.toLowerCase()} · ${D.seats[seat].w < 0 ? 'ride' : seat === 0 ? 'the 30 mm' : 'the machine gun'}` : D.cable ? `Ride the ${D.name.toLowerCase()} · ${cableTop(rv) ? 'down to the valley' : 'up to the mast'}` : `Enter ${D.name.toLowerCase()} · ${seat === 0 ? 'driver' : seat === 1 ? 'gunner' : 'passenger'}`, 'enter')];
   }

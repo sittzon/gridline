@@ -2168,7 +2168,7 @@ export class Renderer {
       L.inst.set(m, b.id * S); L.inst.set([0.55, 0.62, 0.6, MAT.WINDOW + (f ? turnCode(f) : 0)], b.id * S + 16);
       return 3;
     }
-    if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE) return 0;   // trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
+    if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || b.railDeck) return 0;   // (railDeck: the railway's deck slabs, drawn along the line by drawTrack) trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
     if (b.kind === KIND.SANDBAG && L.bagsOn) {   // low preset: plain boxes
       const tmp = this.bagTmp || (this.bagTmp = new Float32Array(this.staticBags.capacity * S));
       const c = this.writeBags(b, tmp, 0, m);

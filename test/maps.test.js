@@ -181,3 +181,15 @@ test('GET /maps/<hash>.glmap: the named bytes, compressed as asked, and nothing 
   assert.match(sw, /"\/maps\/"/, 'the service worker leaves them to the network');
   assert.match(sw, /\/shared\/mapfile\.js/, 'and precaches their reader');
 });
+
+// Every flag has a jeep near it (FLAG_JEEP): a depot's, a forward one or one parked out at the flag
+import { FLAG_JEEP } from '../shared/map.js';
+test('a jeep at every flag', () => {
+  for (const seed of [1337, 4, 11, 19, 44, 58]) {
+    const m = generateMap(seed);
+    for (const f of m.flags) {
+      const d = Math.min(...m.vehicleSpawns.filter((sp) => sp.type === 1).map((sp) => Math.hypot(sp.x - f.x, sp.z - f.z)));
+      assert.ok(d < f.outer + FLAG_JEEP.far + 3, `seed ${seed} flag ${f.name}: nearest jeep ${d.toFixed(0)} m`);
+    }
+  }
+});

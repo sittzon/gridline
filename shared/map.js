@@ -156,6 +156,9 @@ export const turnXZ = (a, b, yaw) => { const c = Math.cos(yaw), s = Math.sin(yaw
 // deck, the deepest cutting (else no line on that map); end: m inside the combat line its buffers stand; swing: the
 // least it swings sideways across the combat area (a gentle curve, never dead straight); under: m the rails may stand
 // over the ground as graded under the bed (1.6x that under its middle) before that stretch is put on the deck too
+// a jeep at every flag (generateMap): none within `near` m past a flag's outer edge, one is parked `from`-`to` m past it
+// (then, wanting room: anywhere from its inner edge out to `far` m past the outer, on a road or up to `slope` m of fall across it)
+export const FLAG_JEEP = { near: 25, from: 3, to: 31, far: 60, slope: 1.5 };
 export const RAIL = { swing: 25, step: 2, piece: 6, half: 1.6, hp: 150, grade: 0.045, radius: 230, wander: 45, off: 80, hq: 55, tries: 160, clear: 6, bridge: 5, span: 0.3, cut: 9, end: 14, under: 1 };
 export const PIPE = { r: 0.17, bend: 0.4, lift: 0.55, riser: 0.9, piece: 3, hp: 150 };
 // A pipe's heights along its line, smoothed in place: ys[i] starts at what point i needs (PIPE.lift over the highest
@@ -3200,16 +3203,16 @@ export function generateMap(source = 1337) {
   });
   // Bigger levels: a second tank and a third jeep in each depot, and a jeep parked out by a building in each team's
   // half, so the longer ground can be covered (own RNG; nothing on a standard 400 m level changes)
+  const vehRoom = (x, z, hx, hz, slope = 0.8) => {   // room for a vehicle: inside the bounds, level, dry, clear of blocks, roads, fields and other vehicles
+    if (Math.abs(x) > PLAY_BOUND - 10 || Math.abs(z) > PLAY_BOUND - 10 || inPlot(x, z, 3)) return false;
+    if (vehicleSpawns.some((sp) => Math.hypot(sp.x - x, sp.z - z) < 9) || overlaps(x - hx, z - hz, x + hx, z + hz, 0.5)) return false;
+    let lo = Infinity, hi = -Infinity;
+    for (const ox of [-hx, 0, hx]) for (const oz of [-hz, 0, hz]) { const y = heightAt(x + ox, z + oz); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+    if (hi - lo > slope || lo < 1 || riverDist(x, z) * rw < 6) return false;
+    return !boxes.some((b) => b.min[0] < x + hx + 1 && b.max[0] > x - hx - 1 && b.min[2] < z + hz + 1 && b.max[2] > z - hz - 1 && b.max[1] > lo + 0.1);
+  };
   if (MS > 1) {
     const vr = mulberry32((seed ^ 0x2c1b3c6d) >>> 0);
-    const free = (x, z, hx, hz) => {   // room for a vehicle: inside the bounds, level, dry, clear of blocks, roads, fields and other vehicles
-      if (Math.abs(x) > PLAY_BOUND - 10 || Math.abs(z) > PLAY_BOUND - 10 || inPlot(x, z, 3)) return false;
-      if (vehicleSpawns.some((sp) => Math.hypot(sp.x - x, sp.z - z) < 9) || overlaps(x - hx, z - hz, x + hx, z + hz, 0.5)) return false;
-      let lo = Infinity, hi = -Infinity;
-      for (const ox of [-hx, 0, hx]) for (const oz of [-hz, 0, hz]) { const y = heightAt(x + ox, z + oz); lo = Math.min(lo, y); hi = Math.max(hi, y); }
-      if (hi - lo > 0.8 || lo < 1 || riverDist(x, z) * rw < 6) return false;
-      return !boxes.some((b) => b.min[0] < x + hx + 1 && b.max[0] > x - hx - 1 && b.min[2] < z + hz + 1 && b.max[2] > z - hz - 1 && b.max[1] > lo + 0.1);
-    };
     hqs.forEach((h, team) => {
       const sgn = team === 0 ? 1 : -1;
       // round the HQ inside its levelled yard, the depot's own slots first
@@ -3219,7 +3222,7 @@ export function generateMap(source = 1337) {
         for (const r of [22, 25, 12, 28]) for (let k = 0; k < 36; k++) ring.push([Math.cos(k * 0.1745) * r, Math.sin(k * 0.1745) * r]);   // (only where the yard has no room above: a yard against a mountainside)
         for (const [ox, oz] of [...slots, ...ring]) {
           const x = h.x + ox * sgn, z = h.z + oz;
-          if (!free(x, z, 3.2, 3.2) || roadDist(x, z) < 3) continue;
+          if (!vehRoom(x, z, 3.2, 3.2) || roadDist(x, z) < 3) continue;
           vehicleSpawns.push({ team, type, x, z, yaw: team === 0 ? -Math.PI / 2 : Math.PI / 2 });
           rects.push([x - 4, z - 4, x + 4, z + 4]);
           break;
@@ -3244,7 +3247,7 @@ export function generateMap(source = 1337) {
         let put = null;
         for (let k = 0; k < 4 && !put; k++) {
           const [x, z, yaw] = sides[(k + off) % 4], along = yaw === 0 || yaw === Math.PI;
-          if (free(x, z, along ? 1.3 : 2.6, along ? 2.6 : 1.3)) put = { x, z, yaw };
+          if (vehRoom(x, z, along ? 1.3 : 2.6, along ? 2.6 : 1.3)) put = { x, z, yaw };
         }
         if (!put) continue;
         vehicleSpawns.push({ team, type: 1, x: put.x, z: put.z, yaw: put.yaw, field: true });
@@ -3252,6 +3255,26 @@ export function generateMap(source = 1337) {
         break;
       }
     });
+  }
+  // A jeep at every flag (FLAG_JEEP): one with none within `near` m of it gets one parked just outside its ground - the
+  // first free spot on rings from `from` m past its outer edge out to `to`, round from the side facing the nearer HQ,
+  // facing out from the flag - built for the side whose HQ is nearer (anyone may take it), with no depot pad (field).
+  // Where there's no such room (steep or crowded ground), a second try nearer in and further out, on a road or a rougher slope
+  for (const f of flags) {
+    if (vehicleSpawns.some((sp) => sp.type === 1 && Math.hypot(sp.x - f.x, sp.z - f.z) < f.outer + FLAG_JEEP.near)) continue;
+    const team = Math.hypot(hqs[0].x - f.x, hqs[0].z - f.z) <= Math.hypot(hqs[1].x - f.x, hqs[1].z - f.z) ? 0 : 1, a0 = Math.atan2(hqs[team].z - f.z, hqs[team].x - f.x);
+    let put = null;
+    for (const [r0, r1, slope, road] of [[f.outer + FLAG_JEEP.from, f.outer + FLAG_JEEP.to, 0.8, 3], [f.inner, f.outer + FLAG_JEEP.far, FLAG_JEEP.slope, 0]])
+      for (let r = r0; r <= r1 && !put; r += 4) {
+        const n = Math.ceil(2 * Math.PI * r / 5);
+        for (let k = 0; k < n && !put; k++) {
+          const a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 2 * Math.PI / n, x = f.x + Math.cos(a) * r, z = f.z + Math.sin(a) * r;
+          if (vehRoom(x, z, 2.6, 2.6, slope) && roadDist(x, z) >= road) put = { x, z, yaw: Math.atan2(-Math.cos(a), -Math.sin(a)) };
+        }
+      }
+    if (!put) continue;
+    vehicleSpawns.push({ team, type: 1, x: put.x, z: put.z, yaw: put.yaw, field: true, flag: true });
+    rects.push([put.x - 3, put.z - 3, put.x + 3, put.z + 3]);
   }
   // the archipelago's boats (type 4: VT.BOAT): timber jetties out into water deep enough to float them, boats moored
   // at their ends, bows to the sea. Each team's home island gets one with a boat either side of its end, facing the
@@ -4236,7 +4259,9 @@ export function generateMap(source = 1337) {
   // forest edges; boulder outcrops on the steepest ground (ridges, ravine sides, river cliffs)
   {
     const nr = mulberry32((seed ^ 0x6c8e9cf5) >>> 0);
-    const clear = (x, z, r) => heightAt(x, z) > 0.6 && !inPlot(x, z, r + 1) && !overlaps(x - r, z - r, x + r, z + r, 0.4) && !nearRoad(x, z, r + 0.6) && !onPiste(x, z, r) && !sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner + 4);
+    // (nor on the railway's way: a stump had stood between the rails - RAIL.half + the cars' overhang)
+    const onRail = (x, z, r) => railways.some((rw) => rw.pts.some((p, i) => (i & 1) === 0 && Math.abs(p[2] - z) < r + 5 && Math.hypot(p[0] - x, p[2] - z) < r + 2.6));
+    const clear = (x, z, r) => heightAt(x, z) > 0.6 && !onRail(x, z, r) && !inPlot(x, z, r + 1) && !overlaps(x - r, z - r, x + r, z + r, 0.4) && !nearRoad(x, z, r + 0.6) && !onPiste(x, z, r) && !sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner + 4);
     const trunkNear = (x, z, r) => trees.some((t) => Math.abs(t.x - x) < r && Math.abs(t.z - z) < r && Math.hypot(t.x - x, t.z - z) < r);
     let ferns = 0;
     for (const t of trees) {
@@ -4398,6 +4423,21 @@ export function liveMap(data) {
     if (b.kind === KIND.FENCE) continue;   // vehicle-only: soldiers, bullets and everything else never see these
     for (let gz = cellOf(b.min[2]); gz <= cellOf(b.max[2]); gz++)
       for (let gx = cellOf(b.min[0]); gx <= cellOf(b.max[0]); gx++) grid[gz * HASH_DIM + gx].push(b.id);
+  }
+  // the railway's deck slabs (generateMap: a box a step of the line, along the axes, its top 0.12 m under the rails):
+  // marked railDeck, and each line's steps that have one in rw.slab - the client draws the deck turned along the line
+  // (drawTrack) and not these, whose corners stepped out sideways along a line crossing at an angle, a saw edge
+  for (const rw of data.railways || []) {
+    const P = rw.pts, slab = rw.slab = new Uint8Array(P.length);
+    for (let i = 0; i + 1 < P.length; i++) {
+      if (!rw.deck[i] || !rw.deck[i + 1]) continue;
+      const x = (P[i][0] + P[i + 1][0]) / 2, z = (P[i][2] + P[i + 1][2]) / 2, top = Math.min(P[i][1], P[i + 1][1]) - 0.12;
+      for (const id of grid[cellOf(z) * HASH_DIM + cellOf(x)]) {
+        const b = boxes[id];
+        if (b.kind === KIND.LANDMARK && !b.destructible && Math.abs(b.max[1] - top) < 0.05 && Math.abs(b.max[1] - b.min[1] - 0.78) < 0.05
+          && b.min[0] <= x && b.max[0] >= x && b.min[2] <= z && b.max[2] >= z) { b.railDeck = true; slab[i] = 1; }
+      }
+    }
   }
   const alive = new Uint8Array(boxes.length).fill(1);
   for (const id of dormant) alive[id] = 0;   // fallen masts appear when a mast comes down

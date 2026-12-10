@@ -87,7 +87,7 @@ class Player {
 }
 
 export const START_COUNTDOWN = 5;   // s from the commander's START to the battle (the match lobby)
-// the armoured train's cars (shared/train.js), after every other vehicle: wagon, locomotive, wagon on each railway
+// the armoured train's cars (shared/train.js), after every other vehicle: wagon, wagon, locomotive on each railway
 function trainSpawns(map) {
   const out = [];
   (map.railways || []).forEach((rw, line) => TRAIN_CARS.forEach((type, car) => out.push({ type, team: 0, x: rw.pts[0][0], z: rw.pts[0][2], yaw: 0, line, car })));
@@ -1050,7 +1050,10 @@ export class Game {
   // A seat a player can take: an empty one, or - for a real player - one a bot on their own team is sitting in
   // (the bot gives it up: see yieldSeat).
   takeable(p, v, seat) {
-    if (VDEF[v.type].rail && seat < 2 && this.holds?.[v.line]?.owner !== p.team) return false;   // (the train's guns: its holders' alone)
+    if (VDEF[v.type].rail) {   // the train: its guns its holders' alone, and none of it while the other side holds it (climb aboard to take it)
+      const owner = this.holds?.[v.line]?.owner ?? -1;
+      if (owner !== p.team && (seat < 2 || owner >= 0)) return false;
+    }
     const o = v.occ[seat];
     if (o < 0) return true;
     const q = !p.bot && this.players.get(o);

@@ -3,7 +3,7 @@
 import { BTN, PROJ, KW, BOOM, PLAYER } from './constants.js';
 import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../fieldkit/core/math.js';
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
-import { trainPlace } from './train.js';
+import { trainPlace, wagonGunMasked } from './train.js';
 
 export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11 };
 export const SEATS_MAX = 6;   // (the snapshot's occupancy bits: 0-3 and 5-6)
@@ -163,6 +163,11 @@ export const VDEF = [
     // stand exposed. Origin: on the rails under its middle.
     name: 'ARMOURED WAGON', hp: 5000, ground: false, rail: true, invulnerable: true, radius: 1.6,
     half: [1.5, 1.2, 6.0], cy: 1.2, enterR: 5.5, respawn: 5,
+    // what shots meet (x right, y up, z ahead): its underframe and floor to the deck (1.15), the side and end walls to
+    // their tops (2.0), the gun's raised ring - open above the walls, so soldiers standing on the deck can be shot over
+    // them (its one box had reached 2.4 m, past their chests)
+    hit: [[-1.5, 0, -6, 1.5, 1.15, 6, 0], [-1.5, 1.15, -6, -1.25, 2.05, 6, 0], [1.25, 1.15, -6, 1.5, 2.05, 6, 0],
+      [-1.25, 1.15, 5.75, 1.25, 2.0, 6, 0], [-1.25, 1.15, -6, 1.25, 2.0, -5.75, 0], [-0.9, 1.15, 2.3, 0.9, 2.45, 4.1, 0]],
     turret: { seat: 0, pivot: [0, 2.75, 3.2], barrel: 2.6, rate: 1.3, pitchRate: 1.0, minPitch: -0.14, maxPitch: 0.55, arc: 2.4 },   // (arc: not back over its own train)
     seats: [
       { w: 3, pos: [0, 2.35, 2.0], exposed: true, cam: 'turret', onTurret: true, stand: true, sit: 1.2 },
@@ -288,8 +293,8 @@ export const TANK_MG_MIN_PITCH = -0.1;
 export const DOOR_GUN = { arc: 1.3, minPitch: -1.1, maxPitch: 0.4 };
 // an armoured wagon's machine gun (seat 1) on a ring mount round its gunner: `at` the ring's middle (local x, z, toWorld's
 // z: the gunner's place), its pintle `ring` m out from it the way the gun's laid and `y` up (the gun's pivot), the barrel
-// ahead of that, so the gun is in front of its gunner whichever way it points; the arc it keeps off the locomotive (rad
-// either side of straight back) and its pitch
+// ahead of that, so the gun is in front of its gunner whichever way it points; the arc it keeps off the car behind it -
+// the other wagon or the locomotive (rad either side of straight back) and its pitch
 export const WAGON_MG = { at: [0, -4.6], ring: 0.6, y: 2.35, barrel: 1.0, clear: 0.9, minPitch: -0.45, maxPitch: 0.6 };
 // where the wagon's machine gun pivots laid along aim d (world) -> out
 export function wagonMgPivot(v, d, out = [0, 0, 0]) {
@@ -305,7 +310,7 @@ export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
   if (T && seat === T.seat) return dirFromAngles(v.turret, v.gun, out);   // (a turret's gun points where the turret has got to)
   if (v.type === VT.TANK && seat === 1) return dirFromAngles(yaw, Math.max(pitch, TANK_MG_MIN_PITCH), out);
   if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, v.pitch * 0.7 - 0.11, out);   // (follows the nose: v.pitch < 0 is nose down, as drawn - the minus had swung the aim up as it dipped)
-  if (VDEF[v.type].rail && seat === 1) {   // an armoured wagon's machine gun: anywhere but back over the locomotive beside it
+  if (VDEF[v.type].rail && seat === 1) {   // an armoured wagon's machine gun: anywhere but back over the car beside it
     const back = wrapAngle(v.yaw + Math.PI), rel = wrapAngle(yaw - back);
     return dirFromAngles(Math.abs(rel) < WAGON_MG.clear ? wrapAngle(back + Math.sign(rel || 1) * WAGON_MG.clear) : yaw, clamp(pitch, WAGON_MG.minPitch, WAGON_MG.maxPitch), out);
   }
@@ -893,7 +898,7 @@ export function stepSeat(v, seat, inp, dt, ev) {
     v.turret = wrapAngle(v.turret + clamp(wrapAngle(want - v.turret), -T.rate * dt, T.rate * dt));
     v.gun += clamp(clamp(inp.pitch, T.minPitch, T.maxPitch) - v.gun, -T.pitchRate * dt, T.pitchRate * dt);
   }
-  const fire = (inp.buttons & BTN.FIRE) !== 0;
+  const fire = (inp.buttons & BTN.FIRE) !== 0 && !(VDEF[v.type].rail && T && seat === T.seat && wagonGunMasked(v));   // (the inner wagon's 30 mm, laid over the outer wagon: held)
   // heat: builds while the trigger is held (~3 s of fire overheats), bleeds off when released;
   // overheating locks the gun while the barrel cools all the way back down
   if (W.heat) {
