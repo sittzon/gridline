@@ -6495,9 +6495,12 @@ Program.onFirstUse = (p) => note('first use: ' + (p.name || 'program'));
 // The GPU's time for a whole frame, where the browser has no GPU timer (Safari, iPhones): a few frames each drawn four
 // times back to back and waited for once (the benchmark's method, bench.js), the time divided. Never in live play:
 // only on the title's view of the battle, the deploy screen or the pause menu, where a short stall costs nothing (the
-// four-fold frames take ~half a second). Resolves { ms, cpu, frames, size, preset, mode } (medians), or null.
+// four-fold frames take ~half a second) - on the deploy screen's still overhead view, not the death cam. Resolves { ms, cpu, frames, size, preset, mode } (medians), or null.
 function gpuProbe({ frames = 6, warm = 2, repeat = 4, timeout = 4000 } = {}) {
-  const live = G.inGame && G.alive && !G.menuOpen;
+  // (not over the death cam or the killcam either - dead, but a moving camera the player is watching: the probe's
+  // half second of four-fold frames had landed on the killcam's flight once a minute, the stutter phones saw there.
+  // Dead, only once the camera has settled on the overview, G.overhead 1)
+  const live = G.inGame && !G.menuOpen && (G.alive || G.overhead < 1);
   if (!renderer || live || G.benchHook || G.benching || G.mapOpen || document.hidden || (!G.inGame && !G.spectating)) return Promise.resolve(null);   // (the title's offline scenery draws no hook)
   const mode = !G.inGame ? 'title' : G.menuOpen ? 'menu' : 'deploy';
   return new Promise((resolve) => {
