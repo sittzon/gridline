@@ -45,6 +45,21 @@ bombers alive. Bailing out is leaving it (the parachute arms over 8 m). Bombs (`
 way on them; the bombsight (`bombFall`: where a bomb let go now lands) marks it for the pilot and bombardier. Bots
 don't take bombers yet (phase 5). The rearm turnaround is the load's reload (40 s) for now.
 
+**Phase 4 built:** the AA bunkers (`shared/gen/base.js`, after the targets): `STRIKE.bunkers` (3) on a ring
+`bunkerR` (70-220 m) out from the defenders' HQ - the first toward the enemy, the others `bunkerSpread` either side,
+else anywhere on the ring - each a pillbox (8 x 8 m, 1 m walls with a firing slit, a door toward the base and one
+toward its pit, a roof slab) beside an open gun pit, all indestructible (hp 0: a bunker is taken, never bombed). **They
+are the strike map's flags** (`f.bunker`, titled AA Bunker): the conquest flags' poles go dormant and `data.flags`
+is the bunkers, so capturing, spawning at a held one (the forward spawn), the flag row, the ground bleed and the bots'
+flag weighing all work as they are. The defenders start holding them all (`startStrike`). Each pit holds a **FLAK
+pit** (`VT.FLAKPIT` 13: the FLAK-2's turret on a pedestal, `fixed`, `airproof` - bombs and falling bombers can't hurt
+it, small arms and rockets can - its spawn's `flag`): its seat only its bunker's holders may take (`takeable`); when the
+bunker changes hands it turns theirs and the other side's gunner is put out; it comes back its holders'. **Radar
+warning:** the holders see enemy bombers within `STRIKE.radar` (280 m) of a bunker they hold on the minimap, the M map
+and over the world (`onRadar` in `hud.js`); our own bombers always (`planeMark`). Protocol 133. 2-3 bunkers on every
+600 m map tried, both sides. The plan's spotting of targets for the bombsight and the yard's mobile FLAK-2s are left
+for later; the bunkers are boxes, not yet a Blender model.
+
 ## The round
 
 - **Sides.** Team 0 and team 1 swap roles every round (`Game.attacker`), so a series (`roundsToWin`) is fair and both

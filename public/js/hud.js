@@ -85,6 +85,15 @@ function mastIcon(ctx, x, y, h, col) {
 const SQUAD_COLOR = '#5dff7a';   // (a vivid green: found at a glance on the maps and over the battle - it had been a pale sage)
 const SQUAD_TAG = 250;   // m a squadmate's tag shows over the battle (the rest of the team's: 70)
 // the vehicles a view has: the list handed in, else the game's own (the deploy screen's callers pass the state as it is)
+// a strike round's radar warning (docs/strike-plan.md): an enemy bomber within STRIKE.radar of a bunker our side holds
+const onRadar = (g, v) => !!g.strike && v.type === 12 && v.team !== g.team && g.map.flags.some((f, i) => f.bunker && g.flags?.[i]?.owner === g.team && Math.hypot(v.x - f.x, v.z - f.z) < STRIKE.radar);
+// a plane's mark on a map: a cross of wings and fuselage, nose along yaw
+function planeMark(ctx, x, y, yaw, sz, col) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-yaw);
+  ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = sz * 0.12;
+  ctx.beginPath(); ctx.rect(-sz * 0.12, -sz * 0.6, sz * 0.24, sz * 1.2); ctx.rect(-sz * 0.6, -sz * 0.15, sz * 1.2, sz * 0.22); ctx.rect(-sz * 0.28, sz * 0.4, sz * 0.56, sz * 0.14);
+  ctx.fill(); ctx.stroke(); ctx.restore();
+}
 const vehiclesOf = (g) => g.vehiclesList || (g.vehicles?.values ? [...g.vehicles.values()] : []);
 // the squad on the maps: each squadmate alive, where they are - their vehicle's place if they're riding one
 function squadmates(g) {
@@ -622,12 +631,12 @@ export class Hud {
       const dist = Math.hypot(v.x - g.pos[0], v.z - g.pos[2]);
       if (dist < 6 || dist > 220) continue;
       const friendly = v.team === g.team;
-      if (!friendly && !(v.spotted > 0)) continue;
+      if (!friendly && !(v.spotted > 0) && !onRadar(g, v)) continue;
       if (!renderer.project(v.x, v.y + VDEF[v.type].half[1] * 2 + 1.6, v.z, pt)) continue;
-      ctx.globalAlpha = friendly ? Math.max(0.3, 1 - dist / 220) : Math.min(1, v.spotted);
+      ctx.globalAlpha = friendly ? Math.max(0.3, 1 - dist / 220) : onRadar(g, v) ? 1 : Math.min(1, v.spotted);
       ctx.strokeStyle = friendly ? TEAM_CSS[g.team] : '#ff3b30'; ctx.lineWidth = 2;
       ctx.strokeRect(pt.x - 7, pt.y - 5, 14, 10);
-      if (friendly && dist < 80) { ctx.fillStyle = TEAM_CSS[g.team]; setFont(ctx, '600 10px system-ui'); ctx.fillText(['TANK', 'JEEP', 'HELI', 'CABLE CAR', 'BOAT', 'APC', 'AA', 'TRANSPORT', 'HMG', 'TOW', 'TRAIN', 'TRAIN'][v.type], pt.x, pt.y - 12); }
+      if (friendly && dist < 80) { ctx.fillStyle = TEAM_CSS[g.team]; setFont(ctx, '600 10px system-ui'); ctx.fillText(['TANK', 'JEEP', 'HELI', 'CABLE CAR', 'BOAT', 'APC', 'AA', 'TRANSPORT', 'HMG', 'TOW', 'TRAIN', 'TRAIN', 'BOMBER', 'FLAK PIT'][v.type], pt.x, pt.y - 12); }
     }
     ctx.globalAlpha = 1;
     if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {
@@ -752,9 +761,11 @@ export class Hud {
     });
     for (const t of g.map.towers || []) { const [x, y] = P(t.x, t.z); mastIcon(ctx, x, y, 13 * u, t.dir >= 0 ? '#888' : TEAM_CSS[t.team]); }
     // vehicles and soldiers we know about
+    for (const v of g.vehiclesList || []) if (v.alive && v.type === 12 && (v.team === g.team || v.spotted > 0 || onRadar(g, v))) { const [x, y] = P(v.x, v.z); planeMark(ctx, x, y, v.yaw, 16 * u, v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30'); }   // bombers: ours, and the enemy's our radar sees
     for (const v of g.vehiclesList || []) {
-      if (!v.alive || v.type === 3 || v.type >= 10 || (v.team !== g.team && !(v.spotted > 0))) continue;
+      if (!v.alive || v.type === 3 || (v.type >= 10 && v.type !== 13) || (v.team !== g.team && !(v.spotted > 0))) continue;
       const [x, y] = P(v.x, v.z), sz = (v.type === 0 ? 6 : 5) * u;
+      if (v.type === 13) { ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30'; ctx.beginPath(); ctx.arc(x, y, 3.5 * u, 0, 7); ctx.fill(); continue; }
       ctx.save(); ctx.translate(x, y); ctx.rotate(-v.yaw);
       ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.2 * u;
       ctx.fillRect(-sz / 2, -sz * 0.7, sz, sz * 1.4); ctx.strokeRect(-sz / 2, -sz * 0.7, sz, sz * 1.4);
@@ -824,6 +835,7 @@ export class Hud {
     });
     (g.map.cableLines || []).forEach((L, li) => cableLine(ctx, [L.lo.x, L.lo.z], [L.hi.x, L.hi.z], TEAM_CSS[L.team], 2.2 / scale, cabinsOf(g, li).map((v) => [v.x, v.z])));
     trainOnMap(ctx, g, (x, z) => [x, z], 1.6 / scale);
+    for (const v of g.vehiclesList || []) if (v.alive && v.type === 12 && (v.team === g.team || v.spotted > 0 || onRadar(g, v))) planeMark(ctx, v.x, v.z, v.yaw, 14 / scale * 2, v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30');
     for (const v of g.vehiclesList || []) {
       if (!v.alive || v.type === 3 || v.type >= 10 || (v.team !== g.team && !(v.spotted > 0))) continue;
       ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30';

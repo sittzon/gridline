@@ -1448,6 +1448,22 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
     if (has(kn(K.p, '_radar'))) w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_radar'));
     return;
   }
+  if (v.type === 13) {   // a strike round's bunker gun: the FLAK-2's turret on a concrete pedestal in its pit
+    const conc = dead ? DARK : [0.42, 0.41, 0.38], cm = dead ? A : MAT.CONCRETE;
+    w.box(R, 0, 0.45, 0, 1.9, 0.9, 1.9, conc, cm);
+    w.box(R, 0, 0.98, 0, 1.5, 0.16, 1.5, DARK, steelM);   // the ring
+    const K = pick(AAS, v, '_turret'), M = (n) => lm(kn(K.p, n));
+    joint(vTur, R, 0, dead ? 1.6 : 1.15, 0, v.turret - v.yaw + (dead ? 0.6 : 0), 0, dead ? 0.3 : 0);
+    if (has(kn(K.p, '_turret'))) { w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret')); w.box(vTur, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_turret_gear')); }
+    else w.box(vTur, 0, 0.55, 0, 2.2, 1.1, 2.6, paint, A);
+    for (const sx of SIDES) w.box(vTur, sx * 0.96, 0.6, 0.5, 0.012, 0.14, 0.6, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
+    joint(vGun, vTur, 0, 0.6, -0.3, 0, dead ? -0.05 : v.gun, 0);
+    if (has(kn(K.p, '_gun'))) w.box(vGun, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_gun'));
+    else for (const sx of SIDES) w.box(vGun, sx * 1.15, 0, -1.45, 0.07, 0.07, 2.9, DARK, steelM, CYL);
+    joint(vPart, vTur, AA_RADAR[0], AA_RADAR[1], AA_RADAR[2], dead ? 0.4 : v.radar || 0, 0, 0);
+    if (has(kn(K.p, '_radar'))) w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_radar'));
+    return;
+  }
   if (v.type === 7) {   // UH-12 transport: its body, the attack helicopter's rotor scaled up, two door guns
     const K = pick(THELIS, v, '_body'), M = (n) => lm(kn(K.p, n)), metal = dead ? A : MAT.METAL;
     if (has(kn(K.p, '_body'))) {

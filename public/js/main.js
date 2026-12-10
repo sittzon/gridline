@@ -7659,7 +7659,7 @@ function updateVehiclesRender(renderTick, dt) {
     rv.rotorSpeed += (spinTarget - rv.rotorSpeed) * Math.min(1, dt * 0.6);
     rv.rotor += rv.rotorSpeed * dt;
     rv.recoil = Math.max(0, rv.recoil - dt * 2.5);
-    if (rv.type === VT.AA) rv.radar = ((rv.radar || 0) + dt * (rv.alive && rv.occ ? 4 : 0.6)) % (Math.PI * 2);   // (the search radar turns, quicker crewed)
+    if (rv.type === VT.AA || rv.type === VT.FLAKPIT) rv.radar = ((rv.radar || 0) + dt * (rv.alive && rv.occ ? 4 : 0.6)) % (Math.PI * 2);   // (the search radar turns, quicker crewed)
     if (rv.spotted > 0) rv.spotted -= dt;
     rv.occupied = rv.occ !== 0;
   }
