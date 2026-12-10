@@ -1690,7 +1690,14 @@ export class Game {
   flakNear(pr, W) {
     for (const v of this.vehicles) {
       if (!v.alive || v.hidden || !isAir(v.type) || v.team === pr.team || v.onGround) continue;
-      if (Math.hypot(v.x - pr.x, v.y + VDEF[v.type].cy - pr.y, v.z - pr.z) < W.fuse + (isPlane(v.type) ? 7 : 0)) return true;   // (a bomber: as far again out to its wings)
+      if (isPlane(v.type)) {   // a bomber: bursting within reach of its airframe (31 m of wing, not its middle) - its splinters through the skin, less the further off
+        if (Math.hypot(v.x - pr.x, v.z - pr.z) > 30) continue;
+        const d = distToVehicle(v, pr.x, pr.y, pr.z, v.tilt?.[0] || 0, v.tilt?.[1] || 0), R = W.radius + STRIKE.flakReach;
+        if (d >= R) continue;
+        this.damageVehicle(v, W.vehDmg * STRIKE.flakK * (1 - 0.6 * d / R), this.players.get(pr.owner) || null, W.kw);
+        return true;
+      }
+      if (Math.hypot(v.x - pr.x, v.y + VDEF[v.type].cy - pr.y, v.z - pr.z) < W.fuse) return true;
     }
     return false;
   }
@@ -2575,6 +2582,7 @@ export class Game {
       const n = VDEF[v.type].seats.length, i = v.occ.findIndex((o, k) => o < 0 && k < n);
       if (i >= 0 && i < seat) { best = v; seat = i; }
     }
+    if (p.bot && seat > 0) { const nv = this.launchBomber(p.team); if (nv) { best = nv; seat = 0; } }   // (a bot: a bomber of its own sooner than a gunner's seat)
     if (!best) { best = this.launchBomber(p.team); seat = 0; }
     if (!best) return false;
     this.deployAt(p, best.x, best.y, best.z, best.yaw);
@@ -2990,7 +2998,8 @@ export class Game {
   info() {
     const e = this.env.state;
     return {
-      seed: this.seed, level: this.map.level, biome: this.map.biome, mapName: this.map.name, round: this.round, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
+      seed: this.seed, level: this.map.level, biome: this.map.biome, mapName: this.map.name, mode: this.mode,
+      strike: this.strike ? { attacker: this.strike.attacker, integ: Math.round(this.strike.integ * 100) / 100, reserve: this.strike.reserve, aloft: this.strike.aloft } : null, round: this.round, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
       flags: this.flags.map((f) => f.owner), uptime: Math.round(process.uptime()), version: PROTOCOL_VERSION,
       time: Math.round(e.time * 10) / 10, rain: Math.round(e.rain * 100) / 100, cloud: Math.round(e.cloud * 100) / 100, wind: Math.round(e.windSpeed * 10) / 10,
       vehicles: this.vehicles.filter((v) => v.alive).length, next: this.matchWinner < 0 ? this.nextFile() : null, roundsToWin: this.roundsToWin, series: this.series,

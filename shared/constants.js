@@ -344,14 +344,15 @@ export const FLAG = { radius: 12, rate: 0.12, maxMul: 3 };
 //   bomb      one bomb's blast (Game.explode's numbers) and a stick: n bombs gap m apart along the run
 export const STRIKE = {
   modes: ['conquest', 'strike'], size: 600,
-  reserve: 10, inAir: 3, sortie: 20,
+  reserve: 10, inAir: 2, sortie: 20,
   flatten: 0.25, secs: 900, bleed: 0.004, floor: 0.10,
   targets: 8, reach: 160,
-  bomb: { radius: 11, dmg: 160, blockDmg: 420, blockRadius: 6.5, crater: [4.2, 0.9], vehDmg: 300 },
+  bomb: { radius: 11, dmg: 160, blockDmg: 320, blockRadius: 5, crater: [4.2, 0.9], vehDmg: 300 },
   stick: { n: 6, gap: 9 },
   air: 490,   // (the bombers' zone: x and z within this of the middle - inside the wire's 512 m positions; shared/vehicles.js stepPlane)
   bunkers: 3, bunkerSpread: 1.25, bunkerR: [70, 220], radar: 280,   // (the AA bunkers round the base, each a flag of the strike map: shared/gen/base.js; radar: the holders see bombers within it of one, hud.js)
-  mend: 2.5, mendReach: 3.5, mendScore: 10,   // (a defending engineer rebuilds a downed block of the base every mend s within mendReach m: server/game.js mendBase)
+  flakK: 1.0, flakReach: 3,   // (a flak round bursting within its radius + flakReach m of a bomber's airframe: vehDmg x flakK, less the further off - game.js flakNear)
+  mend: 5, mendReach: 3.5, mendScore: 10,   // (a defending engineer rebuilds a downed block of the base every mend s within mendReach m: server/game.js mendBase)
 };
 
 // Environment defaults (server may override via env vars)

@@ -110,9 +110,9 @@ export function strikeLayout(data, team) {
     const { w, d } = K;
     if (K.kind === 'command') {   // a squat concrete block, thick walls, one door
       const c = courses(3.2, 2), T = 1.2;
-      wall(0, 0, w, 0, T, c, 420, 'bunker'); wall(0, d - T, w, d - T, T, c, 420, 'bunker');
-      wall(0, T, 0, d - T, T, c, 420, 'bunker', [[d / 2 - T - 1, d / 2 - T + 1]]); wall(w - T, T, w - T, d - T, T, c, 420, 'bunker');
-      roof(0, w, 0, d, y0 + 3.2, 0.8, 420, 'bunker');
+      wall(0, 0, w, 0, T, c, 300, 'bunker'); wall(0, d - T, w, d - T, T, c, 300, 'bunker');
+      wall(0, T, 0, d - T, T, c, 300, 'bunker', [[d / 2 - T - 1, d / 2 - T + 1]]); wall(w - T, T, w - T, d - T, T, c, 300, 'bunker');
+      roof(0, w, 0, d, y0 + 3.2, 0.8, 300, 'bunker');
     } else if (K.kind === 'hangar') {   // corrugated sides, open at the front, the roof spanning side to side
       const c = courses(7, 3), T = 0.6;
       wall(0, 0, w, 0, T, c, 160, 'hangar'); wall(0, d - T, w, d - T, T, c, 160, 'hangar');
