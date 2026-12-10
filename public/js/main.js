@@ -3354,6 +3354,28 @@ function kcAt(ring, R, id, out) {
   return out;
 }
 // worked out once the fall has played: the replay, if there's one to show
+// the killcam's frame report (telemetry event 'killcam', once it ends): per part - the fall before it, the flight to
+// the killer, the replay - how many frames, their intervals' mean / max and how many over 50 and 33 ms, the page's own
+// work, and how often the static shadow map was re-cast. Phones stutter there below the hitch log's 100 ms: this says
+// which part, and whether the page or the GPU
+const kcStat = { on: false, at: 0, parts: {}, shadow: 0 };
+function kcReport(part) {
+  const now = performance.now();
+  if (!part) {
+    if (kcStat.on && kcStat.parts.flight) {
+      for (const q of Object.values(kcStat.parts)) { q.mean = Math.round(q.sum / q.n * 10) / 10; q.max = Math.round(q.max); delete q.sum; }
+      telemetry?.event('killcam', { parts: kcStat.parts, size: renderer ? `${renderer.w}x${renderer.h}` : null, relief: renderer?.relief || 0, skipped: !!G.kc?.skipped, far: G.kc?.view && G.kc?.cam ? Math.round(Math.hypot(G.kc.view.pos[0] - G.kc.cam.pos[0], G.kc.view.pos[2] - G.kc.cam.pos[2])) : null });
+    }
+    kcStat.on = false; return;
+  }
+  const sh = renderer?.stats.shadowStatic || 0;
+  if (!kcStat.on) { kcStat.on = true; kcStat.parts = {}; kcStat.at = now; kcStat.shadow = sh; return; }
+  const q = kcStat.parts[part] ||= { n: 0, sum: 0, max: 0, over50: 0, over33: 0, shadow: 0 };
+  const iv = now - kcStat.at;
+  q.n++; q.sum += iv; if (iv > q.max) q.max = iv;
+  if (iv > 50) q.over50++; if (iv > 33) q.over33++;
+  q.shadow += sh - kcStat.shadow; kcStat.shadow = sh; kcStat.at = now;
+}
 function makeKillcam() {
   if (G.killFocus || G.killer < 0 || G.killer === G.myId || G.killTick == null || !kcRing.length) return null;
   const K = G.killTick, to = K + Math.round(KC.after * TICK_RATE);
@@ -6739,6 +6761,7 @@ function frameBody(now) {
   let yaw = input.yaw, pitch = input.pitch, roll = 0;
   if (G.deathPreview > 0) { G.deathPreview -= dt; G.alive = G.deathPreview <= 0; if (G.alive) G.deathCam = 0; }   // dev hook BF.previewDeath
   if (G.alive && (G.kc || G.kcTried)) { G.kc = null; G.kcTried = false; hud.killcamShow?.(false); }
+  if (G.alive) kcReport(null); else if (!G.kc) kcReport('fall');   // (the killcam's frame report: the fall before it, for comparison)
   let deathFov = 0; G.overhead = 0;
   if (!G.alive && G.deathCam >= KC.start + DEATH_EXTRA && !G.kcTried) { G.kcTried = true; G.kc = makeKillcam(); }
   const kc = !G.alive && G.deathCam ? G.kc : null;
@@ -6756,6 +6779,7 @@ function frameBody(now) {
     if (!kc.over) { const c = killcamStep(kc, dt); if (c) { kc.cam = { pos: c.pos.slice(), yaw: c.yaw, pitch: c.pitch }; kk = c.k; } else kc.over = true; }
     if (!kc.over) note(!kc.noted ? 'killcam start' : kc.view && kc.flyT < kc.fly ? 'killcam flight' : 'killcam');   // (the telemetry's hitch log: which part of it a slow frame was)
     kc.noted = true;
+    kcReport(kc.over ? null : kc.view && kc.flyT < kc.fly ? 'flight' : 'replay');
     const baseFov = (settings.fov * Math.PI) / 180, oc = overheadCam();
     if (!kc.cam) { eye = oc.pos; yaw = oc.yaw; pitch = oc.pitch; deathFov = oc.fov; G.overhead = 1; }
     else if (!kc.over && kc.view && kc.flyT < kc.fly && kk) {
@@ -9997,7 +10021,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, make: () => makeKillcam(),
+window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and
