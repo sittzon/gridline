@@ -136,6 +136,8 @@ test('the profiles: signed in only, and with records off the list is empty', asy
   const d = await r.json();
   assert.equal(d.enabled, false);
   assert.deepEqual(d.players, []);
+  const pid = 'A'.repeat(43), w = await (await fetch(`${B}/api/players?pid=${pid}`, { headers: { Cookie: cookie } })).json();   // (the code lookup: where a key's record is)
+  assert.deepEqual(w, { pid, now: pid, moved: false, known: false });
   assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/players`)).status, 404);   // (the game's port: loopback and the secret)
   assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/players`, { headers: { 'X-Gridline-Admin': ADMIN_TOKEN } })).status, 200);
 });

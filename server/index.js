@@ -157,8 +157,15 @@ function publicRecord(p) {
 
 // every profile this server keeps, for the web commander's Profiles tab: the record (as publicRecord, and what only
 // the admin sees: the key, the other names used, the device, friends) and where the player is now, if on; players on
-// now whose record isn't written yet (no session finished) are listed too, from what the match knows
-function playersFor() {
+// now whose record isn't written yet (no session finished) are listed too, from what the match knows. ?pid= instead:
+// where that key's record is now (a code replaced by New code hands its record on: movedTo), for the tab's code lookup
+function playersFor(q = null) {
+  const ask = q?.get('pid');
+  if (ask != null) {
+    let pid = String(ask), hops = 0;
+    while (hops < 4 && profiles.movedTo(pid)) { pid = profiles.movedTo(pid); hops++; }
+    return { pid: String(ask), now: pid, moved: hops > 0, known: !!profiles.get(pid) || !!lobby.friends?.online().has(pid) };
+  }
   const on = lobby.friends?.online() ?? new Map(), players = [];
   const where = (pid) => {
     const o = on.get(pid); if (!o) return null;
@@ -223,7 +230,7 @@ function handleRequest(req, res) {
   // every profile this server keeps (the web commander's Profiles tab): loopback and the admin secret
   if (pathname === '/api/players') {
     if (!fromLocalTool(req, admin)) { res.writeHead(404); return res.end(); }
-    return sendJson(res, 200, playersFor());
+    return sendJson(res, 200, playersFor(new URL(req.url, 'http://x').searchParams));
   }
   // admin commands from tools/commander.js (loopback, the secret, never from a browser: fieldkit/server/http.js)
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });

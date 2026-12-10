@@ -118,6 +118,9 @@ tr.acts button { margin: 0 4px 4px 0; padding: 1px 6px; }
 .profiles .hHead input[type=search] { font: inherit; padding: 4px 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 0; width: 200px; max-width: 100%; }
 .profiles .hHead input[type=search]:focus { outline: none; border-color: var(--yellow); }
 .profiles .hHead label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.pCode { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.pCode input { font: inherit; padding: 4px 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 0; width: 190px; text-transform: uppercase; }
+.pCode input:focus { outline: none; border-color: var(--yellow); }
 .profiles th { cursor: pointer; user-select: none; -webkit-user-select: none; }
 .profiles th.sorted { color: var(--yellow); }
 .profiles tr.pr { cursor: pointer; }

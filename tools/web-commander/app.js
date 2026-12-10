@@ -8,6 +8,8 @@ import { CLASS_NAMES, botSkillName, TEAM_NAMES, FACTIONS } from '../shared/const
 import { levelLabel } from '../shared/levels.js';
 import { skyWord, biome } from '../shared/biomes.js';
 import { MapView } from './map.js';
+import { normalCode, seedOf } from '../shared/profile-code.js';
+import { publicKey } from '../fieldkit/core/ed25519.js';
 
 const $ = (id) => document.getElementById(id);
 const st = newState({ matchArg: new URLSearchParams(location.search).get('match') });
@@ -332,6 +334,12 @@ function renderSide() {
 
 // a player's profile tag (the key's first two bytes, as the title shows it: Magnus·a3f9), from /api/stats; none for bots and old clients
 function tagSpan(id) { const t = st.stats?.tags?.[id]; return t ? [h('span', 'tag', '·' + t)] : []; }
+// the same from a profile key (the history's sessions and players carry theirs): its first two bytes in hex
+function pidTag(pid) {
+  if (!pid) return [];
+  try { const b = atob(pid.slice(0, 4).replace(/-/g, '+').replace(/_/g, '/')); return [h('span', 'tag', '·' + [0, 1].map((i) => b.charCodeAt(i).toString(16).padStart(2, '0')).join(''))]; }
+  catch { return []; }
+}
 
 function renderRosters() {
   const R = $('rosters'); R.replaceChildren();
@@ -439,7 +447,7 @@ function renderHistory() {
   const devShort = (dev) => (dev ? dev.split(' · ').slice(0, 3).join(' · ') : '');   // (kind, OS, browser: shared/device.js; the whole line on hover)
   P.replaceChildren(h('tr', null, [h('th', null, 'name'), h('th', 'num', 'sessions'), h('th', 'num', 'time'), h('th', 'num', 'K/D'), h('th', 'num', 'W–L'), h('th', null, 'last seen'), h('th', null, 'device')]));
   for (const p of d.players.slice(0, 40)) {
-    const tr = h('tr', null, [h('td', 'name', p.name), h('td', 'num', p.sessions), h('td', 'num', dur(p.secs)), h('td', 'num', `${p.kills}/${p.deaths}`), h('td', 'num', `${p.wins ?? 0}–${p.losses ?? 0}`), h('td', p.live ? 'live' : 'dim', p.live ? 'playing now' : when(p.last)), h('td', 'dim', devShort(p.device) + (p.devices?.length > 1 ? ` +${p.devices.length - 1}` : ''))]);
+    const tr = h('tr', null, [h('td', 'name', [p.name, ...pidTag(p.pid)]), h('td', 'num', p.sessions), h('td', 'num', dur(p.secs)), h('td', 'num', `${p.kills}/${p.deaths}`), h('td', 'num', `${p.wins ?? 0}–${p.losses ?? 0}`), h('td', p.live ? 'live' : 'dim', p.live ? 'playing now' : when(p.last)), h('td', 'dim', devShort(p.device) + (p.devices?.length > 1 ? ` +${p.devices.length - 1}` : ''))]);
     tr.title = [p.rounds ? `${p.rounds} round${p.rounds === 1 ? '' : 's'}: ${p.wins} won, ${p.losses} lost${p.draws ? `, ${p.draws} drawn` : ''}, ${p.rounds - p.wins - p.losses - p.draws} left or unfinished` : '', ...(p.devices || [])].filter(Boolean).join('\n');
     P.append(tr);
   }
@@ -447,7 +455,7 @@ function renderHistory() {
   const R = $('hRecent');
   R.replaceChildren(h('tr', null, [h('th', null, 'from'), h('th', null, 'name'), h('th', 'num', 'played'), h('th', null, 'map'), h('th', 'num', 'K/D'), h('th', 'num', 'score'), h('th', null, 'ended'), h('th', null, 'device')]));
   for (const s of d.recent) {
-    const tr = h('tr', null, [h('td', 'dim', when(s.start)), h('td', 'name', s.name), h('td', 'num', dur(s.play ?? s.secs)), h('td', 'dim', s.level ? levelLabel(s.level).toLowerCase().replace(/^\d+ · /, '') : ''), h('td', 'num', `${s.kills ?? 0}/${s.deaths ?? 0}`), h('td', 'num', s.score ?? 0), h('td', s.live ? 'live' : 'dim', s.live ? 'playing' : s.why || ''), h('td', 'dim', devShort(s.device))]);
+    const tr = h('tr', null, [h('td', 'dim', when(s.start)), h('td', 'name', [s.name, ...pidTag(s.pid)]), h('td', 'num', dur(s.play ?? s.secs)), h('td', 'dim', s.level ? levelLabel(s.level).toLowerCase().replace(/^\d+ · /, '') : ''), h('td', 'num', `${s.kills ?? 0}/${s.deaths ?? 0}`), h('td', 'num', s.score ?? 0), h('td', s.live ? 'live' : 'dim', s.live ? 'playing' : s.why || ''), h('td', 'dim', devShort(s.device))]);
     tr.title = `${s.name}${s.device ? ` · ${s.device}` : ''} · ${s.matchName}${s.house ? '' : ' (player-made)'} · ${new Date(s.start).toLocaleString()} – ${s.live ? 'now' : new Date(s.end).toLocaleTimeString()}${s.away > 60 ? ` · ${dur(s.away)} of it away (dropped, came back)` : ''}`
       + (s.rounds || []).map((r) => `\n  ${r.level ? levelLabel(r.level).replace(/^\d+ · /, '') : ''} · ${TEAM_NAMES[r.team] ?? ''} · ${r.result} · ${r.kills}/${r.deaths} · ${r.score} pts · ${r.played != null ? `played ${dur(r.played)} of ${dur(r.secs)}` : dur(r.secs)}`).join('');
     R.append(tr);
@@ -470,7 +478,32 @@ $('history').addEventListener('pointerdown', () => { $('tip').hidden = true; }, 
 $('history').addEventListener('scroll', () => { $('tip').hidden = true; }, { passive: true });
 
 // ---------------- the profiles (server/profiles.js): every player this server keeps a record of ----------------
-const prof = { data: null, at: 0, sort: 'status', desc: false, open: new Set() };
+const prof = { data: null, at: 0, sort: 'status', desc: false, open: new Set(), only: null };   // only: a key found by its code (the list narrowed to it)
+// A player's code (shared/profile-code.js) -> their profile key, as their device makes it: the code stays in this page
+// (never sent, never kept); the server is asked only where that key's record is now (moved on by New code).
+const b64u = (b) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+$('pCodeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const note = $('pCodeNote'), code = normalCode($('pCode').value);
+  if (!code) { note.textContent = 'not a profile code: four groups like K7QM-2XPA-9RTV-HC (a typo is caught by its last character)'; note.className = 'bad'; return; }
+  $('pCode').value = '';
+  const pid = b64u(publicKey(seedOf(code)));
+  let where;
+  try {
+    const r = await fetch(`/api/players?pid=${encodeURIComponent(pid)}`, { cache: 'no-store' });
+    if (r.status === 401) return showLogin('signed out');
+    if (!r.ok) throw new Error(`${r.status}`);
+    where = await r.json();
+  }
+  catch (err) { note.textContent = `couldn't ask the server: ${err.message}`; note.className = 'bad'; return; }
+  const tag = (k) => pidTag(k)[0]?.textContent.slice(1) ?? '';
+  if (!where.known) { note.textContent = `no player here with that code (its tag would be ·${tag(pid)}): they haven't played on this server under it, or their record was pruned`; note.className = 'bad'; prof.only = null; return renderProfiles(); }
+  prof.only = where.now; prof.open.add(where.now);
+  note.textContent = where.moved ? `that code was replaced by a newer one (New code): the record moved to ·${tag(where.now)}, shown below` : `found ·${tag(pid)}, shown below`;
+  note.className = 'good';
+  $('pFind').value = ''; $('pOnline').checked = false;
+  await loadProfiles();
+});
 const CLASS_LOW = (i) => (CLASS_NAMES?.[i] || '').toLowerCase();
 async function loadProfiles() {
   try {
@@ -543,7 +576,7 @@ function renderProfiles() {
   );
   const q = $('pFind').value.trim().toLowerCase().replace(/^.*·/, (m) => m);   // (Magnus·a3f9 finds by both)
   const [qn, qt] = q.includes('·') ? q.split('·') : [q, ''];
-  const rows = all.filter((p) => (!$('pOnline').checked || p.on) && (!q || (qt ? (p.name || '').toLowerCase().includes(qn) && p.tag.startsWith(qt) : (p.name || '').toLowerCase().includes(q) || p.tag.startsWith(q) || (p.names || []).some((n) => n.toLowerCase().includes(q)))));
+  const rows = prof.only ? all.filter((p) => p.pid === prof.only) : all.filter((p) => (!$('pOnline').checked || p.on) && (!q || (qt ? (p.name || '').toLowerCase().includes(qn) && p.tag.startsWith(qt) : (p.name || '').toLowerCase().includes(q) || p.tag.startsWith(q) || (p.names || []).some((n) => n.toLowerCase().includes(q)))));
   const col = PCOLS.find((c) => c[0] === prof.sort) ?? PCOLS[3], key = col[1], up = col[3] ? !prof.desc : prof.desc;   // (names A-Z first; numbers biggest first)
   rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? 1 : x > y ? -1 : 0) * (up ? -1 : 1) || (b.last || 0) - (a.last || 0); });
   const T = $('pTable');
@@ -559,8 +592,9 @@ function renderProfiles() {
     if (prof.open.has(p.pid)) { const td = h('td', null, h('div', null, profileMore(p))); td.colSpan = PCOLS.length; T.append(h('tr', 'more', td)); }
   }
   if (!rows.length) T.append(h('tr', null, h('td', 'dim', all.length ? 'nobody matches' : 'nobody yet')));
+  if (prof.only) { const b = h('button', 'link', 'show everyone'); b.addEventListener('click', () => { prof.only = null; $('pCodeNote').textContent = ''; renderProfiles(); }); T.append(h('tr', null, h('td', null, b))); }
 }
-$('pFind').addEventListener('input', renderProfiles);
+$('pFind').addEventListener('input', () => { prof.only = null; renderProfiles(); });
 $('pOnline').addEventListener('change', renderProfiles);
 setInterval(() => { if (tab.now === 'profiles' && !$('app').hidden && document.visibilityState === 'visible') loadProfiles(); }, 15000);
 
