@@ -149,7 +149,7 @@ tr.acts button { margin: 0 4px 4px 0; padding: 1px 6px; }
 
 /* ---------------- phones (and any short window): one panel at a time, a tab bar to pick it ---------------- */
 @media (max-width: 760px), (max-height: 500px) {
-  html, body { font-size: 14px; overscroll-behavior: none; }
+  html, body { font-size: 14px; overscroll-behavior: none; overflow: hidden; }   /* (the page itself never scrolls: only its panels do) */
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-areas: "top" "main" "cmd" "nav"; }
   .top { display: flex; align-items: baseline; gap: 10px; padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left)); border-left: 0; border-bottom: 1px solid var(--line); }
   .top h1 { font-size: 13px; flex: none; }
@@ -214,6 +214,13 @@ tr.acts button { margin: 0 4px 4px 0; padding: 1px 6px; }
   .mnav button b { font-size: 18px; font-weight: normal; line-height: 1.1; }
   .mnav button.on { color: var(--yellow); box-shadow: inset 0 2px 0 var(--yellow); }
 }
+
+/* in a Safari tab (iOS 26+) the toolbars float over the page: size it to what stays visible with them showing, so the
+   bottom isn't under the tab bar and the page isn't nudged up under the status bar's blur. The home-screen app keeps 100dvh */
+@media (display-mode: browser) and ((max-width: 760px) or (max-height: 500px)) {
+  main { height: 100svh; }
+}
+#vp { position: fixed; left: 8px; right: 8px; top: 40%; z-index: 99; background: #000e; color: var(--yellow); border: 1px solid var(--yellow); padding: 8px; font-size: 12px; white-space: pre; pointer-events: none; }
 
 /* a phone on its side: the tab bar as a rail down the left, so the map keeps its height */
 @media (max-height: 500px) and (orientation: landscape) {

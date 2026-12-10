@@ -619,6 +619,21 @@ async function showEnv() {
   el.title = b?.short ? `${b.branch} @ ${b.short}` : ''; el.hidden = false;
   document.title = `${name.toUpperCase()} · Gridline Commander`;
 }
+// #vp in the address: what Safari says about the screen, for layout trouble on a phone
+function viewportReadout() {
+  if (location.hash !== '#vp') return;
+  const probe = (v) => { const d = h('div'); d.style.cssText = `position:fixed;top:0;height:${v};width:0;visibility:hidden;box-sizing:content-box`; document.body.append(d); const r = Math.round(d.getBoundingClientRect().height); d.remove(); return r; };
+  const out = document.body.appendChild(h('div')); out.id = 'vp';
+  const show = () => {
+    const m = $('app').getBoundingClientRect();
+    out.textContent = [`inner ${innerWidth}×${innerHeight}  screen ${screen.width}×${screen.height}`,
+      `visual ${Math.round(visualViewport?.height)} @${Math.round(visualViewport?.offsetTop)}  scrollY ${scrollY}`,
+      `svh ${probe('100svh')}  dvh ${probe('100dvh')}  lvh ${probe('100lvh')}`,
+      `safe top ${probe('env(safe-area-inset-top)')}  bottom ${probe('env(safe-area-inset-bottom)')}`,
+      `main top ${Math.round(m.top)} h ${Math.round(m.height)}  ${matchMedia('(display-mode: standalone)').matches ? 'standalone' : 'browser'}`].join('\n');
+  };
+  show(); setInterval(show, 1000);
+}
 async function start() {
   if (!(await signedIn())) return showLogin();
   $('login').hidden = true; $('app').hidden = false;
@@ -626,7 +641,7 @@ async function start() {
   started = true;
   if (phone.matches) showPanel(sessionStorage.getItem(PANEL) || 'map');
   view.resize();
-  connect(); pollStats(); showEnv();
+  connect(); pollStats(); showEnv(); viewportReadout();
   setInterval(() => { st.snapRate = st.snaps / 2; st.snaps = 0; st.kbs = st.bytes / 1024 / 2; st.bytes = 0; pollStats(); }, 2000);
   let rosterKey = '';   // (the rosters are built again only when what they show changed: a row replaced under the pointer loses its click)
   setInterval(() => {
