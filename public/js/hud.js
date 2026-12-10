@@ -158,7 +158,7 @@ export class Hud {
       score: $('#scoreboard'), conn: $('#conn'), round: $('#roundEnd'), mini: $('#minimap'), overlay: $('#overlay'),
       teamTag: $('#teamTag'), veh: $('#vehHud'), vehName: $('#vehHud .vname'), vehHp: $('#vehHud .hp i'), vehFuel: $('#vehHud .fuel'), vehFuelBar: $('#vehHud .fuel i'), vehW: $('#vehHud .wname'),
       vehAmmo: $('#vehHud .ammo'), vehBar: $('#vehHud .wbar i'), vehSeats: $('#vehHud .seats'), prompt: $('#prompt'), health: $('#health'), ammo: $('#ammo'),
-      kit: $('#ammo .kit'), aidFeed: $('#aidFeed'), repair: $('#repair'), repLabel: $('#repair .label'), repBar: $('#repair .bar i'),
+      kit: $('#ammo .kit'), aidFeed: $('#aidFeed'), bonusFeed: $('#bonusFeed'), repair: $('#repair'), repLabel: $('#repair .label'), repBar: $('#repair .bar i'),
     };
     this.healedT = 0;
     this.cache = {};
@@ -430,6 +430,19 @@ export class Hud {
     setTimeout(() => el.classList.add('gone'), 2600);
     setTimeout(() => el.remove(), 3300);
     if (heal) this.healedT = 0.9;
+  }
+  // bonus points (main.js onAid): '+50  KILL ASSIST  name' under the kill banner, newest on top, up to four at once
+  bonus(pts, what, who = '') {
+    const feed = this.el.bonusFeed;
+    if (!feed) return;
+    const el = document.createElement('div');
+    el.className = 'new';
+    el.innerHTML = `<b>+${pts}</b>${esc(what)}${who ? `<span>${esc(who)}</span>` : ''}`;
+    feed.prepend(el);
+    while (feed.children.length > 4) feed.lastChild.remove();
+    requestAnimationFrame(() => el.classList.remove('new'));
+    setTimeout(() => el.classList.add('gone'), 2800);
+    setTimeout(() => el.remove(), 3400);
   }
   vehicleHit(dmg) { this.vhitT = 0.4; this.notice(dmg <= 1 ? 'ARMOR GLANCE' : 'HULL −' + dmg, '#f2c14e', 0.7); }
 

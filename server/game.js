@@ -3,6 +3,7 @@
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
+  BONUS,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import { passPath, rampAt, jumpTime } from '../shared/flyover.js';
@@ -1303,6 +1304,12 @@ export class Game {
       if (attacker && amount > 0) {
         this.evTo(attacker).u8(E.VHIT).u8(v.id).u16(Math.round(amount)).u8(v.hp <= 0 ? 1 : 0);
         attacker.score += Math.round(amount * 0.15);
+        if (attacker.team !== v.team) {
+          const h = (v.hurtBy ||= new Map()), was = h.get(attacker.id);
+          h.set(attacker.id, { d: (was && this.tick - was.t <= BONUS.vehAssistWindow * TICK_RATE ? was.d : 0) + amount, t: this.tick });   // (for the wreck's assists)
+          const dr = this.crewDriver(attacker); if (dr) dr.driverAcc = (dr.driverAcc || 0) + amount * 0.15 * BONUS.driverDamage;
+          this.payDriverAcc(dr);
+        }
       }
       for (const id of v.occ) {
         const o = id >= 0 && this.players.get(id);
@@ -1334,7 +1341,17 @@ export class Game {
       v.occ[i] = -1;
       if (p && p.alive) { p.s.veh = -1; this.kill(p, attacker, KW.WRECK, false); }
     }
-    if (attacker && attacker.team !== v.team) { attacker.score += 300; if (!VDEF[v.type].invulnerable) this.stat(attacker, 'vehicles'); }
+    if (attacker && attacker.team !== v.team) {
+      attacker.score += 300; if (!VDEF[v.type].invulnerable) this.stat(attacker, 'vehicles');
+      for (const [id, h] of v.hurtBy || []) {   // those who'd done their share of wrecking it
+        const q = id !== attacker.id && this.players.get(id);
+        if (!q || q.team !== attacker.team || h.d < BONUS.vehAssistMin * VDEF[v.type].hp || this.tick - h.t > BONUS.vehAssistWindow * TICK_RATE) continue;
+        q.score += BONUS.vehAssist; this.aid(q, AID.VASSIST, attacker, BONUS.vehAssist); this.rosterDirty = true;
+      }
+      const dr = this.crewDriver(attacker);
+      if (dr) { dr.score += BONUS.driverVehicle; this.aid(dr, AID.DRIVER, attacker, BONUS.driverVehicle); this.rosterDirty = true; }
+    }
+    v.hurtBy?.clear();
     this.explode(v.x, v.y + 1.2, v.z, BOOM.VEHICLE, 8, 95, 220, 4, attacker ? attacker.id : -1, KW.WRECK, [3.6, 0.7], 120, v.id);
   }
 
@@ -1606,6 +1623,14 @@ export class Game {
     this.rosterDirty = true;
   }
   aid(q, kind, by, amount) { if (q.conn) this.evTo(q).u8(E.AID).u8(kind).u8(by ? by.id : 255).u8(clamp(Math.round(amount), 0, 255)); }
+  // the driver of the vehicle p fights from, when p is its crew and not its driver (the driver's bonus: BONUS)
+  crewDriver(p) {
+    if (!p || p.s.veh < 0 || p.s.seat === 0) return null;
+    const v = this.vehicles[p.s.veh], d = v && v.occ[0] >= 0 ? this.players.get(v.occ[0]) : null;
+    return d && d !== p && d.team === p.team ? d : null;
+  }
+  // a driver's share of the crew's damage points, paid in whole points as it adds up
+  payDriverAcc(d) { if (d && d.driverAcc >= 1) { const n = Math.floor(d.driverAcc); d.score += n; d.driverAcc -= n; this.rosterDirty = true; } }
   // the first hurt teammate on foot within reach of a kit takes it (the medic only once it's been out a moment)
   kitPickup(pr) {
     const age = (this.tick - pr.born) * DT;
@@ -1618,7 +1643,7 @@ export class Game {
       q.health = Math.min(PLAYER.maxHealth, q.health + KIT.heal);
       const medic = this.players.get(pr.owner) || null;
       this.aid(q, AID.KIT, medic, q.health - before);
-      if (medic && medic !== q) { medic.score += 10; this.aid(medic, AID.GAVE, q, q.health - before); this.stat(medic, 'healed', q.health - before); this.rosterDirty = true; }
+      if (medic && medic !== q && medic.team === q.team) { const pts = Math.round((q.health - before) * BONUS.heal); medic.score += pts; this.aid(medic, AID.GAVE, q, pts); this.stat(medic, 'healed', q.health - before); this.rosterDirty = true; }
       return true;
     }
     return false;
@@ -1901,6 +1926,12 @@ export class Game {
     if (attacker && attacker !== victim) {
       this.evTo(attacker).u8(E.HIT).u8(victim.id).u8(Math.min(255, amount)).u8((head ? 1 : 0) | (killed ? 2 : 0) | (((weapon ?? KW.WORLD) & 31) << 2));
       attacker.score += Math.round(amount * 0.5);
+      if (attacker.team !== victim.team) {
+        const h = (victim.hurtBy ||= new Map()), was = h.get(attacker.id);
+        h.set(attacker.id, { d: (was && this.tick - was.t <= BONUS.assistWindow * TICK_RATE ? was.d : 0) + amount, t: this.tick });   // (for the kill's assists)
+        const dr = this.crewDriver(attacker); if (dr) dr.driverAcc = (dr.driverAcc || 0) + amount * 0.5 * BONUS.driverDamage;
+        this.payDriverAcc(dr);
+      }
     }
     if (killed) this.kill(victim, attacker, weapon, head);
   }
@@ -1910,6 +1941,15 @@ export class Game {
       // a kill on an enemy someone else on the team spotted: the spotter's assist
       const spotter = victim.spotUntil > this.tick && victim.spotTeam === attacker.team ? this.players.get(victim.spotBy) : null;
       if (spotter && spotter !== attacker && spotter.team === attacker.team) { spotter.score += SPOT.assist; this.aid(spotter, AID.SPOT, attacker, SPOT.assist); this.stat(spotter, 'spots'); this.rosterDirty = true; }
+      // everyone else who'd done their share of the damage lately: an assist
+      for (const [id, h] of victim.hurtBy || []) {
+        const q = id !== attacker.id && this.players.get(id);
+        if (!q || q.team !== attacker.team || h.d < BONUS.assistMin || this.tick - h.t > BONUS.assistWindow * TICK_RATE) continue;
+        q.score += BONUS.assist; this.aid(q, AID.ASSIST, victim, BONUS.assist); this.rosterDirty = true;
+      }
+      // a kill from a vehicle's gun: its driver drove them there
+      const dr = this.crewDriver(attacker);
+      if (dr) { dr.score += BONUS.driverKill; this.aid(dr, AID.DRIVER, attacker, BONUS.driverKill); this.rosterDirty = true; }
       // a kill near the point the attacker's squad was ordered to
       const ord = this.squadOrder(attacker);
       if (ord && (ord.kind === CALLOUT.GO || ord.kind === CALLOUT.DEFEND || ord.kind === CALLOUT.OBJECTIVE)) {
@@ -1917,7 +1957,7 @@ export class Game {
         if (at && Math.hypot(attacker.s.x - at.x, attacker.s.z - at.z) < ORDER.near) this.orderPaid(attacker, ORDER.kill);
       }
     }
-    victim.spotUntil = 0;
+    victim.spotUntil = 0; victim.hurtBy?.clear();
     this.leaveVehicle(victim, false);
     victim.s.alive = 0;
     victim.health = 0;
@@ -2004,7 +2044,7 @@ export class Game {
     best.health = ABILITY.reviveHealth; best.lastDamageTick = this.tick; best.inputs.length = 0; best.safeFall = false;
     best.spawnChoice = -1; best.deathPos = null; best.callout = null; best.deaths = Math.max(0, best.deaths - 1);
     this.tickets[best.team]++;                      // a revive refunds the ticket the death cost
-    p.score += 50; this.stat(p, 'revives');
+    p.score += BONUS.revive; this.stat(p, 'revives'); this.aid(p, AID.REVIVED, best, BONUS.revive);
     if (best.bot) best.bot.onSpawn();
     this.evAll().u8(E.REVIVE).u8(p.id).u8(best.id);
     this.rosterDirty = true;
@@ -2028,9 +2068,10 @@ export class Game {
           q.health = Math.min(PLAYER.maxHealth, q.health + (q === p ? ABILITY.selfHeal : ABILITY.heal) * dt);
           if (q === p) continue;
           q.aidHeal += q.health - before;
-          if (q.health > before) this.stat(p, 'healed', q.health - before);
+          if (q.health > before) { this.stat(p, 'healed', q.health - before); p.healPts = (p.healPts || 0) + (q.health - before) * BONUS.heal; p.healLast = q; }
           if (q.aidHeal >= 10 || q.health >= PLAYER.maxHealth) { this.aid(q, AID.HEAL, p, q.aidHeal); q.aidHeal = 0; }
         }
+        if (p.healPts >= BONUS.healStep) { const pts = Math.floor(p.healPts); p.score += pts; p.healPts -= pts; this.aid(p, AID.HEALED, p.healLast, pts); this.rosterDirty = true; }   // (the medic's points: in lumps)
       } else if (p.cls === CLASS.ENGINEER) {
         const v = this.repairTarget(p, was, moved);
         if (!v) { p.repairAcc = 0; this.mendRail(p, moved, dt); continue; }
@@ -2039,7 +2080,8 @@ export class Game {
         if (add > 0) this.stat(p, 'repaired', add / D.hp * 100);
         // every tenth of the vehicle mended: a little score, and its crew told
         if ((p.repairAcc += add / D.hp) >= 0.1 || v.hp >= D.hp) {
-          p.score += Math.round(p.repairAcc * 50); p.repairAcc = 0; this.rosterDirty = true;
+          const pts = Math.round(p.repairAcc * BONUS.repair);
+          p.score += pts; p.repairAcc = 0; this.rosterDirty = true; if (pts > 0) this.aid(p, AID.REPAIRED, null, pts);
           for (const id of v.occ) { const q = id >= 0 && this.players.get(id); if (q) this.aid(q, AID.REPAIR, p, v.hp / D.hp * 100); }
         }
       } else if (p.cls === CLASS.RIFLEMAN) {
@@ -2500,7 +2542,7 @@ export class Game {
     this.phase = this.started ? 0 : 2; this.phaseTimer = 0; this.winner = -1;   // (a match lobby's map changed: still waiting, the countdown off)
     this.kept.clear();   // (a new round: nobody's score to pick up)
     for (const p of this.players.values()) {
-      p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0; p.st = newStats(); p.medals = 0; p.carried = null;
+      p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0; p.st = newStats(); p.medals = 0; p.carried = null; p.healPts = 0; p.driverAcc = 0; p.hurtBy?.clear();
       p.spawnChoice = -1; p.deathPos = null; p.callout = null; p.order = null; p.beaconMark = null; p.deployment = null; p.lastDamageTick = p.lastFireTick = -9999;
       p.inputs.length = 0; p.lastInput = { ...NEUTRAL_INPUT }; p.prevButtons = 0; p.hist.fill(0);
       p.events.reset();
@@ -2528,7 +2570,7 @@ export class Game {
     this.started = true; this.phase = 0; this.phaseTimer = 0;
     this.tickets = [this.startTickets, this.startTickets]; this.bleedAcc = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 })); this.holds = (this.map.railways || []).map(() => ({ owner: -1, cap: 0 }));   // (holds: the armoured train on each railway, held as a flag is)
-    for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; p.st = newStats(); p.medals = 0; p.carried = null; }
+    for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; p.st = newStats(); p.medals = 0; p.carried = null; p.healPts = 0; p.driverAcc = 0; p.hurtBy?.clear(); }
     this.kept.clear();
     this.botTarget = this.levelBots(); this.balanceBots();
     this.evAll().u8(E.ROUND).u8(0).i8(-1);

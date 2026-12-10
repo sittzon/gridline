@@ -5607,10 +5607,17 @@ function onAid(kind, by, n) {
   else if (kind === AID.KIT) { hud.aid(`+${n} HP · first aid kit`, who && by !== G.myId ? who : '', 'var(--good)', true); }
   else if (kind === AID.AMMO) hud.aid(`+${n} rounds`, who, 'var(--fg)');
   else if (kind === AID.REPAIR) hud.aid(`Repaired · ${n}%`, who && `engineer ${who}`, 'var(--fg)');
-  else if (kind === AID.GAVE) { hud.aid(`Kit taken · +${n} HP  +10`, who, 'var(--good)'); }
-  else if (kind === AID.SPOT) hud.aid(`Spot assist  +${n}`, who, 'var(--accent)');
-  else if (kind === AID.ORDER) hud.aid(`Squad order  +${n}`, who && `leader ${who}`, 'var(--accent)');
-  if (kind !== AID.GAVE && kind !== AID.SPOT && kind !== AID.ORDER) audio.aidSound(kind);
+  // bonus points of ours: a line each in the bonus feed under the kill banner
+  else if (kind === AID.GAVE) hud.bonus(n, 'First aid kit', who);
+  else if (kind === AID.SPOT) hud.bonus(n, 'Spot assist', who);
+  else if (kind === AID.ORDER) hud.bonus(n, 'Squad order', who && `leader ${who}`);
+  else if (kind === AID.ASSIST) hud.bonus(n, 'Kill assist', who);
+  else if (kind === AID.VASSIST) hud.bonus(n, 'Vehicle assist', who);
+  else if (kind === AID.DRIVER) hud.bonus(n, 'Driver bonus', who && `gunner ${who}`);
+  else if (kind === AID.HEALED) hud.bonus(n, 'Heal', who);
+  else if (kind === AID.REVIVED) hud.bonus(n, 'Revive', who);
+  else if (kind === AID.REPAIRED) hud.bonus(n, 'Repair');
+  if (kind <= AID.REPAIR) audio.aidSound(kind);
   if (kind === AID.AMMO && by !== G.myId) say('ammo_here', by);
   else if ((kind === AID.HEAL || kind === AID.KIT) && by !== G.myId) say('thanks', G.myId);
 }
