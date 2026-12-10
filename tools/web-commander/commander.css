@@ -220,15 +220,8 @@ tr.acts button { margin: 0 4px 4px 0; padding: 1px 6px; }
 @media (display-mode: browser) and ((max-width: 760px) or (max-height: 500px)) {
   main { height: 100svh; }
 }
-/* the home-screen app (iOS 26+): the page gets a viewport a status bar short of the screen (762 of 812 on a 375×812
-   iPhone), and anything clipped to it leaves a dead band under the tab bar. So the page is pinned (it can't scroll) and
-   as tall as the screen (100lvh), drawn past that viewport rather than clipped to it. The status bar's blur reaches a
-   little below the bar, so the header starts a little lower */
-@media (display-mode: standalone) and ((max-width: 760px) or (max-height: 500px)) {
-  html, body { overflow: visible; }
-  main { position: fixed; top: 0; left: 0; right: 0; height: 100lvh; }
-  .top { padding-top: calc(16px + env(safe-area-inset-top)); }
-}
+/* (the home-screen app's status bar is "black", not "black-translucent": since iOS 26 a translucent one blurs the header
+   and leaves the app a status bar short, in a frame that stops that far above the bottom of the screen) */
 .env { cursor: pointer; }
 #vp { position: fixed; left: 8px; right: 8px; top: 40%; z-index: 99; background: #000e; color: var(--yellow); border: 1px solid var(--yellow); padding: 8px; font-size: 12px; white-space: pre; pointer-events: none; }
 
