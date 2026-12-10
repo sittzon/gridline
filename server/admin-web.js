@@ -46,8 +46,9 @@ const sameOrigin = (req) => { const o = req.headers.origin; if (!o) return true;
 
 // stats(matchId | null) -> [status, body]; command(body) -> result (or a promise of it); history(searchParams) -> the
 // play history's summary (server/history.js); serveStatic / serveMap(req, res,
-// pathname) as the game serves them; onSocket(ws, ip) the lobby's; token: the admin secret (null: the page is off)
-export function startAdminWeb({ port, host = '127.0.0.1', token, stats, command, history = null, serveStatic, serveMap, onSocket, log = console.log, root = ROOT }) {
+// pathname) as the game serves them; onSocket(ws, ip) the lobby's; token: the admin secret (null: the page is off);
+// players(searchParams) -> every profile this server keeps, with where each is now (the Profiles tab)
+export function startAdminWeb({ port, host = '127.0.0.1', token, stats, command, history = null, players = null, serveStatic, serveMap, onSocket, log = console.log, root = ROOT }) {
   if (!token) { log('[admin] web commander off: no admin secret (set ADMIN_TOKEN)'); return null; }
   const session = sessionFor(token);
   const authed = (req) => same(cookieOf(req), session);
@@ -94,6 +95,7 @@ export function startAdminWeb({ port, host = '127.0.0.1', token, stats, command,
       return json(res, status, body);
     }
     if (pathname === '/api/history' && req.method === 'GET' && history) return json(res, 200, history(new URL(req.url, 'http://x').searchParams));
+    if (pathname === '/api/players' && req.method === 'GET' && players) return json(res, 200, players(new URL(req.url, 'http://x').searchParams));
     if (pathname === '/api/admin' && req.method === 'POST') {
       const b = await readBody(req);
       if (!b) return json(res, 400, { ok: false, error: 'bad request' });

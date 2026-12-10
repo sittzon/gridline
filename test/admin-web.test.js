@@ -128,3 +128,16 @@ test('the history: a player joining shows online, and a kick ends their session'
   assert.equal(s.why, 'kicked'); assert.ok(!s.live);
   ws.close();
 });
+
+test('the profiles: signed in only, and with records off the list is empty', async () => {
+  assert.equal((await fetch(`${B}/api/players`)).status, 401);
+  const r = await fetch(`${B}/api/players`, { headers: { Cookie: cookie } });
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  assert.equal(d.enabled, false);
+  assert.deepEqual(d.players, []);
+  const pid = 'A'.repeat(43), w = await (await fetch(`${B}/api/players?pid=${pid}`, { headers: { Cookie: cookie } })).json();   // (the code lookup: where a key's record is)
+  assert.deepEqual(w, { pid, now: pid, moved: false, known: false });
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/players`)).status, 404);   // (the game's port: loopback and the secret)
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/players`, { headers: { 'X-Gridline-Admin': ADMIN_TOKEN } })).status, 200);
+});
