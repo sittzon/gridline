@@ -11,15 +11,17 @@
 //   maxPlayers   2-64
 //   hour         0-24 (optional)                   the clock at the start
 //   weather      a WEATHER_MODES name (optional)
+//   mode         'conquest' | 'strike'            strike (docs/strike-plan.md): bombers against a defended base, on
+//                                                  STRIKE.size (600 m) maps only - a rotation or random draw keeps to them
 import { WEATHER_MODES } from './environment.js';
-import { MAX_PLAYERS, DEFAULT_PLAYERS } from '../shared/constants.js';
+import { MAX_PLAYERS, DEFAULT_PLAYERS, STRIKE } from '../shared/constants.js';
 import { BASE_MAPS, parseLevelKey } from '../shared/levels.js';
 
 export const RULES_MAX_BYTES = 1024;
 export const MAX_MAP_LIST = 12;
 const RANDOM_MAPS = 8;   // a random match draws this many levels for its rotation
-export const DEFAULT_RULES = { public: true, maps: 'rotation', roundsToWin: 2, bots: 'fill', botDifficulty: 25, maxPlayers: DEFAULT_PLAYERS };
-const KEYS = new Set(['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers', 'hour', 'weather']);
+export const DEFAULT_RULES = { public: true, maps: 'rotation', roundsToWin: 2, bots: 'fill', botDifficulty: 25, maxPlayers: DEFAULT_PLAYERS, mode: 'conquest' };
+const KEYS = new Set(['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers', 'hour', 'weather', 'mode']);
 
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
@@ -41,28 +43,34 @@ export function parseRules(text, levels) {
   if (!int(r.botDifficulty, 0, 100)) return { ok: false, error: 'Bot difficulty: 0-100' };
   if (r.hour !== undefined && !(typeof r.hour === 'number' && r.hour >= 0 && r.hour < 24)) return { ok: false, error: 'Hour: 0-24' };
   if (r.weather !== undefined && !WEATHER_MODES.includes(r.weather)) return { ok: false, error: `Weather: ${WEATHER_MODES.join(', ')}` };
-  if (r.maps === 'rotation') r.levels = levels.rotation?.length ? [...levels.rotation] : randomLevels(levels);
-  else if (r.maps === 'random') r.levels = randomLevels(levels);
+  if (!STRIKE.modes.includes(r.mode)) return { ok: false, error: `Mode: ${STRIKE.modes.join(' or ')}` };
+  const fits = r.mode === 'strike' ? (k) => (levels.info(k).size ?? 400) >= STRIKE.size : () => true;   // (strike: the big maps alone)
+  if (r.maps === 'rotation') {
+    const rot = (levels.rotation || []).filter(fits);
+    r.levels = rot.length ? rot : randomLevels(levels, fits);
+  } else if (r.maps === 'random') r.levels = randomLevels(levels, fits);
   else if (Array.isArray(r.maps)) {
     if (!r.maps.length || r.maps.length > MAX_MAP_LIST) return { ok: false, error: `Maps: 1-${MAX_MAP_LIST}` };
     r.levels = [];
     for (const m of r.maps) {
       const key = typeof m === 'number' || typeof m === 'string' ? parseLevelKey(m) : null;
       if (key === null || !levels.allowed(key)) return { ok: false, error: `Not a map this server plays: ${String(m).slice(0, 24)}` };
+      if (!fits(key)) return { ok: false, error: `Strike is played on ${STRIKE.size} m maps: ${String(m).slice(0, 24)} is smaller` };
       r.levels.push(levels.info(key).key);
     }
   } else return { ok: false, error: 'Maps: rotation, random or a list' };
+  if (!r.levels.length) return { ok: false, error: `No ${STRIKE.size} m maps on this server for strike` };
   return { ok: true, rules: r };
 }
 
 // the levels a random match plays: the base maps, the saved maps the server has loaded and seeds within its
-// ceiling, shuffled (Math.random: the server's own choice, nothing to agree with a client)
-function randomLevels(levels) {
-  const pool = [...BASE_MAPS.map((l) => l.key), ...levels.saved];
+// ceiling, shuffled (Math.random: the server's own choice, nothing to agree with a client); fits: which may be played
+function randomLevels(levels, fits = () => true) {
+  const pool = [...BASE_MAPS.map((l) => l.key), ...levels.saved].filter(fits);
   const seeds = levels.seedMax || 100;
   for (let tries = 0; tries < 1000 && pool.length < RANDOM_MAPS * 3; tries++) {
     const n = 1 + Math.floor(Math.random() * seeds);
-    if (!pool.includes(n) && levels.allowed(n)) pool.push(n);
+    if (!pool.includes(n) && levels.allowed(n) && fits(n)) pool.push(n);
   }
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   return pool.slice(0, RANDOM_MAPS).map((k) => levels.info(k).key);
@@ -79,6 +87,6 @@ export function gameOptions(r, base) {
     maxPlayers: r.maxPlayers, bots: rulesBots(r), botFill: false, botsFixed: typeof r.bots === 'number',
     botDifficulty: r.botDifficulty / 100,
     dayMinutes: base.dayMinutes, startHour: r.hour ?? base.startHour, weather: r.weather ?? 'dynamic',
-    seedMax: base.seedMax, savedMaps: base.savedMaps, airdrop: base.airdrop,
+    seedMax: base.seedMax, savedMaps: base.savedMaps, airdrop: base.airdrop, mode: r.mode,
   };
 }

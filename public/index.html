@@ -147,6 +147,7 @@
       <div class="t t1"><div class="bar"><i></i></div><span class="num">250</span><span class="tn">KESSAR</span></div>
     </div>
     <div id="series" hidden></div>
+    <div id="strikeBar" hidden></div>
     <canvas id="minimap" width="180" height="180"></canvas>
     <div id="bigmap" hidden><div class="sheet"><canvas></canvas><div class="foot"><span class="ref"></span><span class="close"></span></div></div></div>
     <div id="killfeed"></div>
@@ -194,6 +195,7 @@
         <div class="sect">Match settings <span class="by"></span></div>
         <div class="form">
           <label>Visibility<select id="mrPublic"><option value="1">Public: in the list</option><option value="0">Private: joined by code</option></select></label>
+          <label>Mode<select id="mrMode"><option value="conquest">Conquest</option><option value="strike">Strike: bombers against a base</option></select></label>
           <label>Maps<select id="mrMaps"><option value="rotation">Default rotation</option><option value="random">Random</option><option value="list">Other</option></select></label>
           <div id="mrMapList" hidden><div class="maps"></div><div class="seedRow"><input id="mrSeed" type="number" min="1" placeholder="Seed" aria-label="Seed"><button id="mrAddSeed" class="ghost">Add seed</button></div></div>
           <label>Rounds to win<select id="mrRounds"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>

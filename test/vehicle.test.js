@@ -83,7 +83,7 @@ function lockstep(SEED, TYPE, minMoved) {
       r.u32(); const ack = r.u32(); r.u8();
       const s = createPlayerState(); readSelf(r, s);
       const sv = s.veh >= 0 ? readVehFull(r, { w: [] }) : null;
-      r.u16(); r.u16(); r.u8(); r.i8(); r.u16(); r.u8(); r.u8(); r.u8();   // (round state, the series)
+      r.u16(); r.u16(); r.u8(); r.i8(); r.u16(); r.u8(); r.u8(); r.u8(); if (r.u8()) { r.u8(); r.u8(); r.u8(); r.u8(); r.u16(); }   // (round state, the series, a strike part)
       env.wet = readEnv(r, {}).wet;
       while (pending.length && pending[0].seq <= ack) pending.shift();
       const old = predVeh ? [predVeh.x, predVeh.y, predVeh.z] : null;

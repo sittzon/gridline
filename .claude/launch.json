@@ -456,6 +456,30 @@
         "PORT": "8082"
       },
       "port": 8082
+    },
+    {
+      "name": "gridline-strike",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "port": 8089,
+      "env": {
+        "DEV": "1",
+        "PORT": "8089",
+        "HTTPS_PORT": "8452",
+        "LEVEL": "20",
+        "START_HOUR": "12",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "8",
+        "BOT_FILL": "0",
+        "ADMIN_TOKEN": "local-strike-test",
+        "DISCOVERY": "0",
+        "HISTORY": "0",
+        "TELEMETRY": "0"
+      }
     }
   ]
 }

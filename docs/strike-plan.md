@@ -1,0 +1,228 @@
+# Strike mode: bombers against a defended base: plan
+
+A second game mode beside conquest. The two sides play different roles. The **attackers** start in the air with a
+fleet of bombers, and they win by flattening the **defenders'** base. The defenders shoot the bombers down with
+anti-aircraft guns that sit in fortified **AA bunkers**. Bombs can't hurt the bunkers, so only ground troops can take
+them or knock them out. That gives one round two fronts that depend on each other: the air war over the base, and the
+infantry fight for the bunkers that decides how much of the sky is safe.
+
+This plan covers the design, what exists to build on, the problems to solve first, the phases, and the decisions.
+
+**Status (branch `strike`): phase 1 built.** `mode` in the match rules (`server/rules.js`; 600 m maps only, the
+match lobby's Mode picker filters its map list), `STRIKE` in `constants.js`, the round state and its three endings in
+`server/game.js` (`startStrike`, `updateStrike`, `strikeResult`; the tickets mirror the base and the bombers, so old
+readers of them follow), placeholder targets and integrity in `server/strike.js` (the buildings nearest the
+defenders' HQ), the commander's and admin's `bomb` command (`BF.bomb(target | { x, z, yaw, down })`), the snapshot's
+strike part (protocol 131), the HUD's BASE % / BOMBERS and its `#strikeBar`, the round-end card's line. Tests:
+`test/strike.test.js`. Launch config `gridline-strike` (port 8089, Bitter Saddle). Not yet: the history and
+commanders naming the mode, `KW.BOMB`'s kill feed icon.
+
+## The round
+
+- **Sides.** Team 0 and team 1 swap roles every round (`Game.attacker`), so a series (`roundsToWin`) is fair and both
+  nations fly. In a one-round match, the side that attacks is drawn from the seed.
+- **Attackers.** They spawn in a bomber that is already flying, at the edge of the air zone (see Airspace), as the
+  pilot, the bombardier or a gunner. They can also jump from a transport and land by parachute near a bunker. When a
+  bomber is hit badly, its crew can bail out, and once they land they become ground troops. A bunker the attackers
+  hold becomes their forward spawn.
+- **Defenders.** They spawn at the base (it is their HQ) and at the bunkers they hold. They crew the AA guns, fight
+  over the bunkers, and repair the base (engineers mend damaged targets, see Targets).
+- **Attackers' resource: airframes.** The attackers have no tickets. They have a **reserve** of bombers
+  (`STRIKE.reserve`, e.g. 10). Each bomber shot down or crashed uses one. A new bomber takes off every
+  `STRIKE.sortie` s, up to `STRIKE.inAir` in the air at once. Infantry deaths cost nothing, so the ground fight stays
+  open and doesn't drain the air war.
+- **Defenders' resource: the base.** The base's **integrity** is the share of its target value still standing.
+- **Win.** The attackers win when integrity falls to `STRIKE.flatten` (e.g. 25%). The defenders win when the reserve
+  is used up and no bomber is left in the air, or when the clock runs out (`STRIKE.secs`, e.g. 15 min). The round-end
+  card, history (`why: 'base' | 'reserve' | 'time'`) and commanders show which one happened.
+- **HUD.** The two ticket bars become **BASE 63%** and **BOMBERS 7 + 2 aloft**. The flag row lists the bunkers (as it
+  lists the train's hold) with a gun icon.
+
+## What it builds on
+
+- **Round state and winning** are in `Game.update` (the ticket bleed every 2.5 s) and `checkRoundEnd` in
+  `server/game.js`. Strike adds a second branch there, chosen by `this.mode`. It does not change conquest.
+- **Match rules** (`server/rules.js`: a closed schema, `DEFAULT_RULES`, `gameOptions`) get `mode: 'conquest' |
+  'strike'`. `S.MATCH` already carries the rules to the client. Player-made matches only (see Decisions).
+- **Held positions** are already built, as the armoured train's hold (`this.holds`, `holdContested`, `E.HOLD`, the
+  snapshot's hold list after the flags, `takeable` on the train's gun seats, `TRAIN_SPAWN`). An AA bunker is the same
+  thing: it is taken by standing inside it, only its holders can man its gun, and its holders can spawn in it.
+- **Flak** exists: the FLAK-2 (`VT.AA`) with its proximity fuse (`Game.flakNear`). Fixed emplacements (`VT.HMG`,
+  `VT.ATGUN`, `fixed` in `VDEF`) show how to make a gun that doesn't drive.
+- **Destruction**: buildings made of blocks, the support graph run on the server only (`settleStructures`, collapse
+  sent in `DESTROY` with bit 15), craters (`deformCrater`), patching the static instances in place on the client
+  (`patchStatic`). Bombs are big blasts through `explode`, so the existing destruction does the visible work.
+- **Parachutes and drops**: `CHUTE`, `leaveVehicle` arming the chute over 8 m, the transport pass and the Airdrop spawn
+  (`shared/flyover.js`, `AIRDROP_SPAWN`, `jumpTime`). Bailing out of a burning bomber uses this as it is.
+- **The bomber model and sound**: `build_bomber` (`bb_body`, `bb_mark`, `bb_glass`, `bb_dark`, `bb_prop`; ~4.5k
+  triangles, each side's colours), `writeBomber` in `models.js`, `audio.plane`. The scenery raids
+  (`shared/bombers.js`) already work out a stick of bombs on a ballistic arc to the ground as drawn (`bombAt`,
+  `hits`). The flyable bomber reuses the model and those maths.
+- **Helicopter flight** (`stepHeli` in `shared/vehicles.js`, predicted for the pilot, `HELI_FUEL`, tilting hitboxes
+  in the lag-compensation history) is the pattern for a predicted aircraft.
+- **The map is the server's.** The base and the bunkers are map data that the server builds and sends. Clients never
+  build them again (see Invariants in `CLAUDE.md`).
+
+## Problems to solve first
+
+1. **Scale.** A 400 m map is ~8 s of flying at bomber speed. A real bomb run needs a long straight approach, and a
+   bomber needs room to turn. Physics clamps everything to `map.hardBound` (~540 m from the middle on a 400 m map),
+   and wire positions reach only ±512 m. So:
+   - **An air zone.** Aircraft get their own bound, `map.airBound` (`STRIKE.air`, ~1400 m from the middle). They are
+     clamped to it, not to `hardBound`, and the bounds guard (`updateGuard`) skips them while airborne. The skirt's
+     ring and the far land already draw out to the horizon, so there is ground under them.
+   - **Wider positions for aircraft.** Vehicles of an air type are encoded at ±2048 m (i16 at 1/16 m, or a type flag
+     choosing a wider field). This changes the protocol. A bomber far out doesn't need centimetre precision.
+   - **An arcade flight model with a tight turn.** Cruise ~45-55 m/s, a sustained turn radius of ~250-300 m, a
+     climb and dive that are slow and heavy. It feels like a bomber, but a full circuit takes ~40-60 s.
+   - **Altitude.** A bomb run is flown at 120-250 m, well over `HELI_CEILING` (80 m). The bombers' ceiling is their
+     own (`BOMBER.ceil`, ~300 m).
+2. **"Can't be destroyed from the air."** Bunker boxes carry a new flag, `airproof`. `explode` and the shell and
+   rocket paths ignore them for anything fired by an aircraft (bombs, helicopter rockets). The blast stops at their
+   faces, so the crew inside is safe too. Whether ground explosives can destroy a bunker is an open question. The
+   default in this plan is **no**: a bunker can only be **captured** or **silenced** by killing its crew.
+3. **Prediction.** The flight model lives in `shared/` and is predicted for the pilot exactly like `stepHeli`. Bombs
+   are server projectiles. The client draws their fall from the drop event with the same ballistic function, so a
+   bomb lands where everyone saw it fall.
+
+## The bomber (`VT.BOMBER`, 12)
+
+- **Seats**: pilot (flies, throttle, opens the bay), bombardier (the **bombsight**: a view straight down and ahead
+  with the predicted point of impact from `bombAt`, wind ignored or quantized; releases a stick), two gunners (dorsal
+  and tail turrets as turret data in `VDEF`, `twin`). Bots can fill any seat. A human pilot alone can also drop the
+  bombs (a simpler sight on the pilot's HUD), so a bomber doesn't need two players.
+- **Load**: `BOMBER.bombs` (e.g. 12) in sticks of 1-6, `gap` between bombs. A bomber that is empty flies out of the
+  air zone and is "rearmed": it leaves the map and doesn't use up a reserve airframe. It is back in the queue after
+  `STRIKE.turnaround` s, with the same crew if they stay aboard (the screen goes black over the turnaround and shows a
+  timer).
+- **Damage**: a hull HP pool plus four engines (`v.eng[4]`). Flak near an engine damages it. A dead engine burns
+  (`fx.jetTrail`), takes away thrust and pulls the plane toward its side. With two dead on one side, or the hull
+  gone, it **goes down**: it spirals and its crew gets a bail-out prompt (the parachute arms at once). The wreck hits
+  the ground as a large blast, and it can hit the base.
+- **Hitboxes**: a `hit` list fitted to `bb_*` (fuselage, wings, tail, engine nacelles as their own boxes). They tilt
+  with the plane, as the helicopter's do.
+- **Drawing and sound**: `writeBomber` with the bay doors on a hinge (a model change: `bb_bay`), the props from the
+  throttle, navigation lights, `audio.plane` per bomber with Doppler, the bombsight's own overlay. A chase camera for
+  the pilot and an interior view for the gunners. There's no full cockpit at first.
+- **Model**: `build_bomber` gets the bay doors, turret rings and a level-of-detail check at the distances it's now
+  seen from (it was built for ~800 m+).
+
+## The base and its targets
+
+- **Where.** The defenders' HQ becomes the base. A generator pass on the server (`shared/gen/base.js`, its own
+  stream) lays out a compound round the HQ yard on level ground. On the alps and the archipelago, it goes on the HQ's
+  island or the valley floor.
+- **What.** 6-10 **targets**, each a destructible block building with a value: hangars (large, cheap per block), a
+  fuel depot (tanks that burn on a hit, `fx.flare` / `fx.convoySmoke`), an ammunition dump (a chain explosion when it
+  goes), the command bunker (high value; heavy, but not airproof), a radar mast, barracks, a control tower.
+  `map.base = { hq, targets: [{ kind, boxes: [ids], value }] }`.
+- **Integrity** = the sum, over the targets, of each target's value times the share of its block volume still
+  standing. The server works it out from `map.alive` whenever a `DESTROY` touches a target's boxes. It goes into the
+  snapshot as one u8 per target (or one u8 in total plus a per-target bitmask for the map's markers).
+- **Repair.** An engineer standing at a damaged target brings blocks back one at a time (`restoreBox`, as mending the
+  rail; `E.RESTORE`). It's slow (`STRIKE.mend`), so a base can't be patched as fast as a stick takes it down, but
+  defenders on the ground have something to do between raids.
+- **How it's built.** It is generated **after** `generateMap` and before encoding, only for a strike round
+  (`strikeLayout(data, seed)` on the server), so conquest maps and their fingerprints don't change. A strike round of
+  a level has its own map file and hash. Saved maps can carry an authored base later (the editor's objects, a `base`
+  field in `mapcheck`'s schema).
+
+## The AA bunkers
+
+- **Placement.** `STRIKE.bunkers` (3-4) on a ring 90-180 m out from the base, spread so they cover the approaches. Each
+  stands on high, level, dry ground with a way for infantry to approach it. There's at least one that the attackers
+  can reach from a likely drop zone.
+- **Structure.** A low reinforced concrete pillbox, half dug in, with an open-topped gun pit or a slot for the gun on
+  its roof, two entrances, firing slits and a short trench. Its boxes are `airproof` and indestructible to bullets.
+  The capture zone is its interior and the gun pit. It is a Blender model (`build_aabunker`) over ghost box colliders,
+  like the fort's gatehouses.
+- **The gun.** A fixed twin flak gun (`VT.FLAKPIT`, 13: the FLAK-2's turret on a pedestal, `fixed`, with the same
+  rounds and proximity fuse). Only the holding team can take its seat (`takeable`). It has a **radar warning**: the
+  holding side sees bombers on the minimap within `STRIKE.radar` m of a bunker it holds, which is the "detect" in the
+  brief. Losing bunkers blinds the defenders as well as disarming them.
+- **Taken.** It is held like a flag and the train (`holds`): it's taken at a flag's rate by soldiers inside, and
+  contested while an enemy is inside. When the attackers hold it, its gun is theirs (it is no use against bombers,
+  but it shreds infantry crossing open ground), it is their forward spawn, and its radar stops helping the defence.
+  An attacker standing near can **spot the base's targets** for the bombers, which adds a marker to the bombardiers'
+  sights.
+- **The defenders' other flak.** The base also has 1-2 FLAK-2s (`VT.AA`) parked in its yard. They are mobile and
+  vulnerable (bombs kill them), so the bunkers matter more than the yard.
+
+## Bots
+
+- **Defender bots** man the bunker guns first (as the train's holders man its guns), then retake lost bunkers (weighed
+  as flags in `pickFlag`), then repair (`pickJob` 'mend' on targets).
+- **Attacker ground bots** go for the nearest bunker the defenders hold, and the commander's orders pull them to one.
+- **Bot bomber crews.** They don't fly with a full controller at first: a bot pilot flies a scripted **bomb run**
+  (pick a target, approach from the side with the fewest defended bunkers, fly a straight leg, release, climb out,
+  circle back), worked out by a small planner on the server. It sends the same inputs a human pilot would, so it's
+  still the shared flight model. Bot gunners fire at nothing until defenders get fighters (open question).
+- **Bot AA gunners** lead their target using the fuse time and adjust their aim with the skill level (`BOT_SKILL`),
+  so `bots <level>` tunes the air war too.
+
+## Protocol and data
+
+Every step below bumps `PROTOCOL_VERSION`:
+- the vehicle types 12 and 13 (the type field already has a 4th bit), and the bomber's state (engines, bay, load) in
+  the gunner's and pilot's full vehicle state (`writeVehFull`);
+- the wider air positions;
+- the mode and attacker side in `WELCOME`, and the round state's strike part (integrity per target, reserve, aloft,
+  clock) in place of tickets;
+- `E.BOMB` (a stick's release: plane, first bomb's position and velocity, count, gap), so clients draw the falling
+  bombs. The bursts come as the existing blast and destroy events;
+- the map file's `base` and `bunkers`, `airproof` on boxes, and `mapcheck`'s schema for both.
+
+## Phases
+
+1. **The mode's frame.** `mode` in the rules and the admin / commander `map` command (`map 99 strike`), roles that swap
+   each round, the strike round state and win checks, the HUD's bars, round-end card, history and commander, using
+   placeholder targets (the HQ yard's existing boxes) and a console hook that drops bombs (`BF.bombAt` → admin
+   command), so the scoring and destruction can be felt before anything flies. Tests: `test/strike.test.js` (roles,
+   winning by each route, integrity from destroyed boxes).
+2. **The base.** `shared/gen/base.js`, targets, the integrity calculation, repair, the generated map's `base`
+   (mapcheck, map file, fingerprint unchanged for conquest). The atlas draws the base so sites can be checked across
+   seeds and biomes.
+3. **The bomber.** The flight model in `shared/vehicles.js` (`stepBomber`), the air zone, wider positions, seats,
+   bombsight, sticks of bombs, damage and engines, bail out, crash, prediction tests in the style of the helicopter's.
+   The model's bay doors and turrets. Playable by hand against a base with no AA.
+4. **The bunkers.** Generation and placement, `airproof`, the model, the fixed flak gun, the hold mechanics, gun seats
+   only for holders, the radar warning, forward spawn. At this point the mode can be played by humans end to end.
+5. **Bots.** AA gunners, the bunker fight, repair, scripted bomb runs. Then trial rounds at even and odd bot counts
+   (team 0 then has a bot more) with both sides attacking, as `CLAUDE.md`'s level balance asks.
+6. **Finish.** Sound (the bombs' whistle, the flak barrage's density, the air-raid siren at the base when the radar
+   sees bombers), music cues, the model lab (`show:` bomber flyable, bunker), telemetry (a raid's particle and
+   destruction cost on a phone: a stick of 6 on a town-sized base is the new worst case for `patchStatic` and the
+   support graph), the scoreboard's air stats (sorties, bombs on target, bombers downed).
+
+## Balance knobs (all in `STRIKE` / `BOMBER`, per level where needed)
+
+Reserve, sortie interval, aloft limit, turnaround, bombs per load and blast size, target values and their mend rate,
+the flatten threshold, the clock, flak damage and fuse, bunker capture rate, number of bunkers and their ring radius.
+Like conquest's `respawn`, saved maps can carry their own (`saved.strike`).
+
+## Risks
+
+- **Performance.** Sticks of large blasts over a dense base. Each stick is several `settleStructures` runs and
+  static patches a second, plus lots of particles. Measure on the iPhone early (phase 1, with the console bombs).
+- **Fun on a small map.** If the bomb run is too easy, the ground fight doesn't matter. If it's too hard, the
+  attackers starve. The bombsight's accuracy and the flak's lethality near held bunkers are the main dials. Phase 1's
+  console bombing and phase 3's no-AA runs should settle a target number of runs per kill before bunkers exist.
+- **Few humans.** With 4-8 humans, most bombers are bot-crewed. That makes the scripted bomb run the main thing to get
+  right, not an extra.
+- **Desync of aircraft far out.** Precision drops at ±2048 m, but nothing collides out there. Keep the prediction
+  test at the air zone's edge.
+
+## Decisions (2026-12-10)
+
+1. **Player-made matches only.** Strike is a mode picked in Create match (the match lobby's rules), never in the house
+   rotation. No `map:foo!strike` level keys; the admin / commander may still start one in a player-made match.
+2. **600 m levels only** (alpine winter, alpine summer, the archipelago, and any saved map of that size). The match
+   rules refuse strike on a smaller level, and the map list in the match lobby offers only those while strike is
+   picked. A strike match's own rotation keeps to them.
+3. **Bunkers are captured, not destroyed.** A bunker taken is worth more than a bunker blown up: it changes hands back
+   and forth, and its gun and spawn go with it.
+4. **No fighters** until the mode plays well without them; the bombers' gunners get a seat and a gun, but bots in them
+   stay quiet.
+5. **A slow ground bleed.** While the attackers hold a majority of the bunkers, the base loses `STRIKE.bleed`
+   (0.4% a 2.5 s step: ~10% a minute) of integrity as a pressure on the defenders, never below
+   `STRIKE.flatten` + 10: the last stretch must come from the air.

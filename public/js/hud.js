@@ -145,6 +145,15 @@ function pop(el, from, ms, easing) {
   if (a) a.id = 'pop';
 }
 
+// how a strike round was decided (docs/strike-plan.md), from its last state: the base flattened, the bombers spent, or
+// the base held to the end of the clock
+function strikeWhy(S, winner) {
+  const att = TEAM_NAMES[S.attacker], def = TEAM_NAMES[1 - S.attacker];
+  if (winner === S.attacker) return `${att} FLATTENED ${def}’S BASE`;
+  if (S.reserve <= 0 && S.aloft <= 0) return `${def} DOWNED EVERY BOMBER`;
+  return `${def} HELD THE BASE · ${Math.round(S.integ * 100)}% STANDING`;
+}
+
 export class Hud {
   constructor() {
     this.el = {
@@ -280,8 +289,12 @@ export class Hud {
   update(g) {
     const e = this.el;
     // tickets
-    this.set('t0', e.t0, String(g.tickets[0])); this.set('t1', e.t1, String(g.tickets[1]));
+    if (g.strike) {   // a strike round (docs/strike-plan.md): the defenders' base and the attackers' bombers in place of tickets
+      const S = g.strike, num = (t) => (t === S.attacker ? `${S.reserve}${S.aloft ? '+' + S.aloft : ''}` : `${Math.round(S.integ * 100)}%`);
+      this.set('t0', e.t0, num(0)); this.set('t1', e.t1, num(1));
+    } else { this.set('t0', e.t0, String(g.tickets[0])); this.set('t1', e.t1, String(g.tickets[1])); }
     this.seriesBar(g.roundsToWin, g.series);
+    this.strikeBar(g.strike, g.team);
     if (this.myTeam !== g.team) {   // which side is yours: marked on the scores, and named by your health
       this.myTeam = g.team;
       e.tt0.classList.toggle('mine', g.team === 0); e.tt1.classList.toggle('mine', g.team === 1);
@@ -1136,6 +1149,18 @@ export class Hud {
     });
     return el;
   }
+  // a strike round's line under the scores (docs/strike-plan.md): who attacks, what each side is counting, the clock
+  strikeBar(S, team) {
+    const el = this.el.strike ||= $('#strikeBar');
+    const key = S ? `${S.attacker}:${team}:${Math.ceil(S.secs)}` : '';
+    if (this.cache.strike === key) return;
+    this.cache.strike = key;
+    el.hidden = !S;
+    if (!S) return;
+    const t = Math.max(0, Math.ceil(S.secs)), clock = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    const side = (k) => `<span class="p${k}">${k === S.attacker ? 'BOMBERS' : 'BASE'}</span>`;
+    el.innerHTML = `${side(0)}<span>${team === S.attacker ? 'ATTACK' : team === 1 - S.attacker ? 'DEFEND' : 'STRIKE'} · ${clock}</span>${side(1)}`;
+  }
   // a match's series under the ticket bar: a pip per round to win, filled for the rounds each side has won
   seriesBar(to, wins) {
     const el = this.el.series ||= $('#series');
@@ -1150,7 +1175,7 @@ export class Hud {
   // series: { to, wins, over } in a match with rounds to win (over: this round won the match)
   // vote: { open, mine, options: [{ name, votes }], left } - the next-map vote (1 / 2 / 3, or a click: onVote)
   // summary (E.SUMMARY, ours): the round in numbers and the medals earned, under the highlights
-  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null, vote = null, summary = null) {
+  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null, vote = null, summary = null, strike = null) {
     if (winner < 0) {
       this.hide(this.el.round, true); this.cache.round = '';
       if (this.el.vote?.parentNode) { this.el.vote.remove(); this.cache.voteHead = this.cache.voteNames = undefined; }   // (the next card's vote arrives anew)
@@ -1164,7 +1189,8 @@ export class Hud {
     const card = (t, p, v) => `<div><small>${t}</small><b style="color:${p ? TEAM_CSS[p.team] : '#fff'}">${esc(p ? p.name : '—')}</b><span>${v}</span></div>`;
     const over = !!series?.over;
     const res = over ? (win ? 'MATCH WON' : 'MATCH LOST') : draw ? 'DRAW' : win ? 'VICTORY' : 'DEFEAT';
-    const sub = over ? `${TEAM_NAMES[winner]} WINS THE MATCH` : draw ? `NO SIDE HOLDS ${esc(mapName || 'THE FIELD')}` : `${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}`;
+    const struck = strike && !draw ? strikeWhy(strike, winner) : '';   // (a strike round: how it was decided)
+    const sub = over ? `${TEAM_NAMES[winner]} WINS THE MATCH` : struck ? struck : draw ? `NO SIDE HOLDS ${esc(mapName || 'THE FIELD')}` : `${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}`;
     const tally = series ? `<div class="series"><span class="n">${TEAM_NAMES[0]}</span><b class="n">${series.wins[0]}</b>–<b class="s">${series.wins[1]}</b><span class="s">${TEAM_NAMES[1]}</span>${over ? '' : ` · FIRST TO ${series.to}`}</div>` : '';
     const html = `<div class="res">${res}</div><div class="sub">${sub}</div>${tally}`
       + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? `${kd.kills}/${kd.deaths}` : '')}</div>`

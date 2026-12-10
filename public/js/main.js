@@ -195,7 +195,7 @@ const G = {
   health: 100, respawn: 0, alive: false, deployRequested: false,
   pending: new InputQueue(180), outbox: [], seq: 0, acc: 0,   // pending: inputs the server hasn't confirmed (replayed on each snapshot)
   visOff: [0, 0, 0],
-  flags: [], holds: [], tickets: [START_TICKETS, START_TICKETS], startTickets: START_TICKETS, phase: 0, roundSeq: 1, stingRound: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
+  flags: [], holds: [], tickets: [START_TICKETS, START_TICKETS], startTickets: START_TICKETS, phase: 0, roundSeq: 1, stingRound: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], strike: null, matchWon: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
   roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
   visAlive: null, staticDirty: true, movedBoxes: new Set(), lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps; movedBoxes: shoved containers, for the next static patch)
@@ -3117,6 +3117,10 @@ function onSnapshot(r) {
     } else G.vote = null;
   } else { G.nextLevel = null; G.vote = null; }
   G.roundsToWin = r.u8(); G.series[0] = r.u8(); G.series[1] = r.u8();   // a match's series (0 rounds to win: none)
+  if (r.u8()) {   // a strike round (docs/strike-plan.md): attacker, integrity, the bombers in reserve and aloft, the clock
+    const S = G.strike ||= {};
+    S.attacker = r.u8(); S.integ = r.u8() / 200; S.reserve = r.u8(); S.aloft = r.u8(); S.secs = r.u16();
+  } else G.strike = null;
   G.matchWon = G.roundsToWin && G.phase === 1 && G.winner >= 0 && G.winner < 2 && G.series[G.winner] >= G.roundsToWin ? 1 : 0;
   if (G.phase === 1 && !G.matchWon) prefetchNextMap(); else G.nextPrefetched = false;
   readEnv(r, G.env);
@@ -7400,7 +7404,7 @@ function frameBody(now) {
   watchBar();
   if (G.phase === 1) {
     if (G.vote?.open && !G.chatting) for (let i = 0; i < G.vote.options.length; i++) if (input.consume(`Digit${i + 1}`)) castVote(i);   // 1 / 2 / 3 vote on the card
-    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null, G.summary);
+    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null, G.summary, G.strike);
   } else hud.roundEnd(-1);   // (the labels only while the card is up)
   if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
@@ -10168,6 +10172,9 @@ window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { 
   bench(opts) { return benchViewsHere(opts).then((rows) => { telemetry?.bench({ source: 'console', kind: 'views', ...benchContext(), views: rows }); return rows; }); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing
   benchSteps(opts) { return benchStepsHere(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'steps', ...benchContext(), steps: r }); return r; }); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, get decals() { return decals; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+  // bomb: strike mode's stand-in bomb run (docs/strike-plan.md, phase 1; the match commander only): a stick on target
+  // `target` (its index), or { x, z, yaw } a point; down: the bomber is lost after it. BF.bomb() hits the nearest standing target
+  bomb(o = {}) { net.sendCmd({ cmd: 'bomb', ...(typeof o === 'number' ? { target: o } : o) }); },
   // previewHit: what a hit taken from `deg` degrees off the view (0 in front, 90 the right) looks like - the view kick
   // and the damage arc - and a hit marker as if we'd dealt it (visual only)
   previewHit(dmg = 25, blast = false, deg = 0) { const y = (G.camYawPrev ?? input.yaw) - deg * Math.PI / 180, tx = Math.sin(y), tz = Math.cos(y); viewKick(tx, tz, dmg, blast, !!G.predVeh); hud.damageFrom(Math.atan2(tx, tz), dmg, blast); hud.hitmarker(false, dmg >= 100, blast, dmg); G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50)); },

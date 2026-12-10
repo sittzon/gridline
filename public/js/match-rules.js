@@ -6,6 +6,7 @@
 // else in the lobby sees the same form, read only; once the countdown starts it locks.
 import { levelLabel } from '/shared/levels.js';
 import { biome } from '/shared/biomes.js';
+import { STRIKE } from '/shared/constants.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -25,6 +26,7 @@ export class MatchRules {
     this.mapsTimer = 0;
     const send = (c) => this.net.sendCmd({ cmd: 'rules', ...c });
     $('#mrPublic').addEventListener('change', (e) => send({ public: e.target.value === '1' }));
+    $('#mrMode').addEventListener('change', (e) => send({ mode: e.target.value }));   // (strike: the server draws a rotation of big maps)
     $('#mrRounds').addEventListener('change', (e) => send({ roundsToWin: Number(e.target.value) }));
     $('#mrBots').addEventListener('change', (e) => { const v = e.target.value; send({ bots: v === 'fill' || v === 'none' ? v : Number(v) }); });
     $('#mrSkill').addEventListener('change', (e) => send({ botDifficulty: Number(e.target.value) }));
@@ -63,6 +65,7 @@ export class MatchRules {
     this.key = key;
     $('#mrPublic').value = this.net.match.public ? '1' : '0';
     $('#mrRounds').value = String(rules.roundsToWin);
+    $('#mrMode').value = rules.mode || 'conquest'; this.mode = $('#mrMode').value;
     $('#mrBots').value = this.option($('#mrBots'), String(rules.bots), typeof rules.bots === 'number' ? `${rules.bots}` : null);
     $('#mrSkill').value = String(rules.botDifficulty);
     $('#mrPlayers').value = this.option($('#mrPlayers'), String(rules.maxPlayers), String(rules.maxPlayers));
@@ -94,7 +97,8 @@ export class MatchRules {
     const box = $('#mrMapList'), on = $('#mrMaps').value === 'list';
     box.hidden = !on;
     if (!on) return;
-    const listed = (this.levels || []).map((l) => ({ key: l.key, name: label(l.key), land: l.biome ? biome(l.biome).name : 'saved map' }));
+    const fits = (l) => this.mode !== 'strike' || l.size == null || l.size >= STRIKE.size;   // (strike: 600 m maps alone; a saved map not read yet is offered, the server checks it)
+    const listed = (this.levels || []).filter(fits).map((l) => ({ key: l.key, name: label(l.key), land: l.biome ? biome(l.biome).name : 'saved map' }));
     const seeds = this.extra.filter((k) => !listed.some((l) => String(l.key) === String(k))).map((k) => ({ key: k, name: label(k), land: 'seed' }));
     box.querySelector('.maps').innerHTML = [...listed, ...seeds].map((l) => `<label class="row"><input type="checkbox" data-key="${esc(String(l.key))}"${this.picked.has(String(l.key)) ? ' checked' : ''}${this.locked ? ' disabled' : ''}> ${esc(l.name)} <small>${esc(l.land.toLowerCase())}</small></label>`).join('');
     for (const c of box.querySelectorAll('input[type=checkbox]')) c.onchange = () => {

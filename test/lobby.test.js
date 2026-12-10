@@ -263,13 +263,13 @@ test('match lobby: its commander sets the match’s rules there; everyone is tol
   const { ws, match, g } = await made(lobby, '{"maps":[9],"bots":"none"}');
   const b = await joinAs(lobby, match, 'Bo', 'b');
   const rules = (w) => readMatch(w.last(S.MATCH)).rules;
-  assert.deepEqual(rules(ws), { roundsToWin: 2, bots: 'none', botDifficulty: 25, maxPlayers: 32, maps: [9] }, 'S.MATCH carries the rules');
+  assert.deepEqual(rules(ws), { roundsToWin: 2, bots: 'none', botDifficulty: 25, maxPlayers: 32, maps: [9], mode: 'conquest' }, 'S.MATCH carries the rules');
   const before = ws.got.filter((m) => m[0] === S.MATCH).length;
   cmd(ws, { cmd: 'rules', roundsToWin: 3, bots: 8, botDifficulty: 60, maxPlayers: 16, public: false });
   await until(() => ws.got.filter((m) => m[0] === S.MATCH).length > before);
   assert.equal(g.roundsToWin, 3); assert.equal(g.maxPlayers, 16); assert.equal(g.botTarget, 8); assert.equal(g.botDifficulty, 0.6);
   assert.ok(!match.public && /^[A-Z0-9]{4}$/.test(match.code), 'private, with a code');
-  assert.deepEqual(rules(b), { roundsToWin: 3, bots: 8, botDifficulty: 60, maxPlayers: 16, maps: [9] }, 'everyone in it is told');
+  assert.deepEqual(rules(b), { roundsToWin: 3, bots: 8, botDifficulty: 60, maxPlayers: 16, maps: [9], mode: 'conquest' }, 'everyone in it is told');
   assert.equal(g.phase, 2); assert.equal([...g.players.values()].filter((p) => p.bot).length, 0, 'still no bots in the lobby');
   const n = b.got.filter((m) => m[0] === S.MATCH).length;
   cmd(ws, { cmd: 'rules', maps: [11, 9] });   // a new first map: at once, still waiting
@@ -280,6 +280,8 @@ test('match lobby: its commander sets the match’s rules there; everyone is tol
   assert.equal(g.roundsToWin, 3, 'only the commander');
   const bad = await match.game.matchHooks.setRules({ maxPlayers: 1 });
   assert.ok(!bad.ok, 'checked like a new match’s');
+  assert.ok(!(await match.game.matchHooks.setRules({ mode: 'strike' })).ok, 'strike refused on its 400 m maps');
+  assert.equal(g.mode, 'conquest');
   ws.recv(mapReady(g.mapFile.hash)); b.recv(mapReady(g.mapFile.hash));
   cmd(ws, { cmd: 'start' });
   const late = await match.game.matchHooks.setRules({ roundsToWin: 1 });

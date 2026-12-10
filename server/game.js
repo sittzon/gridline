@@ -3,7 +3,7 @@
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
-  BONUS,
+  BONUS, STRIKE,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import { passPath, rampAt, jumpTime } from '../shared/flyover.js';
@@ -17,6 +17,7 @@ import {
   rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
+import { attackerFor, placeholderTargets, integrityOf, bombPoint, stickPoints } from './strike.js';
 import { trainStart, trainStep, trainPlace, trainSolid, railCut, TRAIN_CARS, TRAIN } from '../shared/train.js';
 import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32, rayAABB } from '../fieldkit/core/math.js';
@@ -115,7 +116,7 @@ const CARRIER_SOLID = [[-20, -11, -120, 20, 18.5, 148], [-12, -8, -150, 12, 18.5
 const NO_BOXES = [], carrierPose = {}, carrierN = [0, 0, 0], shotN = [0, 0, 0];
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = DEFAULT_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false, airdrop = false } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = DEFAULT_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false, airdrop = false, mode = 'conquest' } = {}) {
     // seedMax (SEED_MAX on the server: 100 unless set): generated maps are seeds 1..seedMax, so the pool of
     // battlefields stays one that can be known and looked after; 0 = any seed. The rotation the server makes up for
     // itself stays inside it, and a seed above it is refused (the start, SEEDS / LEVELS, the commander's map command).
@@ -134,6 +135,8 @@ export class Game {
     this.botsBase = bots; this.botFill = botFill;
     this.airdrop = airdrop;   // the transport planes' pass at each round's start (startPasses; AIRDROP=0 on the server turns it off; off by default so tests keep their timings)
     this.botsFixed = botsFixed;
+    this.mode = mode === 'strike' ? 'strike' : 'conquest';   // strike: docs/strike-plan.md (player-made matches only); this.strike its round's state (startStrike)
+    this.strike = null;
     // a player-made match's series (server/rules.js): rounds won per team; the first to roundsToWin wins the match,
     // and after its card the match is over (onMatchOver: the lobby ends it). 0: no series (house matches, tests)
     this.roundsToWin = Math.max(0, Math.min(5, roundsToWin | 0));
@@ -171,6 +174,7 @@ export class Game {
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 })); this.holds = (this.map.railways || []).map(() => ({ owner: -1, cap: 0 }));   // (holds: the armoured train on each railway, held as a flag is)
     this.tickets = [this.startTickets, this.startTickets];
     this.bleedAcc = 0;
+    this.startStrike();
     // phase: 0 playing, 1 the round-end card, 2 the match lobby - a player-made match waits there until its commander
     // starts it (no bots, no spawning, nothing counted; phaseTimer > 0: the START_COUNTDOWN running), then plays
     this.started = !waitForStart;
@@ -1900,8 +1904,10 @@ export class Game {
       // brought it down scores
       if (this.phase === 0) {
         const own = t.team, foe = 1 - own;
-        this.tickets[own] = Math.max(0, this.tickets[own] - TOWER_TICKETS.lost);
-        this.tickets[foe] = Math.min(this.startTickets, this.tickets[foe] + TOWER_TICKETS.gained);
+        if (!this.strike) {   // (a strike round has no tickets of its own: they mirror the base and the bombers)
+          this.tickets[own] = Math.max(0, this.tickets[own] - TOWER_TICKETS.lost);
+          this.tickets[foe] = Math.min(this.startTickets, this.tickets[foe] + TOWER_TICKETS.gained);
+        }
         const by = this.players.get(t.by);
         if (by && by.team === foe) { by.score += TOWER_TICKETS.score; this.stat(by, 'masts'); }
         this.checkRoundEnd();
@@ -1989,7 +1995,7 @@ export class Game {
     }
     victim.deployment = null;
     victim.deaths++;
-    if (this.phase === 0) this.tickets[victim.team] = Math.max(0, this.tickets[victim.team] - 1);
+    if (this.phase === 0 && !this.strike) this.tickets[victim.team] = Math.max(0, this.tickets[victim.team] - 1);
     if (attacker && attacker !== victim) { attacker.kills++; attacker.score += 100 + (head ? 50 : 0); }
     if (victim.st) victim.st.life = 0;
     if (attacker && attacker !== victim && attacker.team !== victim.team && attacker.st) {   // (the round's stats: medals and the summary)
@@ -2057,7 +2063,7 @@ export class Game {
     s.x = best.deathPos[0]; s.y = best.deathPos[1]; s.z = best.deathPos[2]; s.pitch = 0; s.alive = 1; s.onGround = 1; s.veh = -1;
     best.health = ABILITY.reviveHealth; best.lastDamageTick = this.tick; best.inputs.length = 0; best.safeFall = false;
     best.spawnChoice = -1; best.deathPos = null; best.callout = null; best.deaths = Math.max(0, best.deaths - 1);
-    this.tickets[best.team]++;                      // a revive refunds the ticket the death cost
+    if (!this.strike) this.tickets[best.team]++;   // a revive refunds the ticket the death cost
     p.score += BONUS.revive; this.stat(p, 'revives'); this.aid(p, AID.REVIVED, best, BONUS.revive);
     if (best.bot) best.bot.onSpawn();
     this.evAll().u8(E.REVIVE).u8(p.id).u8(best.id);
@@ -2459,6 +2465,7 @@ export class Game {
     });
     const owned = [0, 0];
     for (const fs of [...this.flags, ...this.holds]) if (fs.owner >= 0) owned[fs.owner]++;
+    if (this.strike) { this.updateStrike(owned); return; }
     this.bleedAcc += DT;
     if (this.bleedAcc >= 2.5) {
       this.bleedAcc = 0;
@@ -2471,16 +2478,93 @@ export class Game {
 
   checkRoundEnd() {
     if (this.phase !== 0) return;
-    if (this.tickets[0] > 0 && this.tickets[1] > 0) return;
+    let why = 'tickets';
+    if (this.strike) {
+      const r = this.strikeResult();
+      if (!r) return;
+      [this.winner, why] = r; this.strike.why = why;
+    } else {
+      if (this.tickets[0] > 0 && this.tickets[1] > 0) return;
+      this.winner = this.tickets[0] <= 0 ? 1 : 0;
+    }
     this.phase = 1;
-    this.winner = this.tickets[0] <= 0 ? 1 : 0;
     this.phaseTimer = ROUND_END_TIME;
     if (this.roundsToWin && ++this.series[this.winner] >= this.roundsToWin) this.matchWinner = this.winner;   // (a round the admin calls doesn't count: endRound)
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
     this.roundSummaries();
-    this.onRound?.('end', { winner: this.winner, tickets: this.tickets, why: 'tickets' });
+    this.onRound?.('end', { winner: this.winner, tickets: this.tickets, why });
     if (this.matchWinner < 0) { this.startVote(); this.prepareNext(); }
-    this.log(`[game] round over, winner ${TEAM_NAMES[this.winner].toLowerCase()}`);
+    this.log(`[game] round over, winner ${TEAM_NAMES[this.winner].toLowerCase()}${this.strike ? ` (${why})` : ''}`);
+  }
+
+  // ---------------- strike mode (docs/strike-plan.md) ----------------
+  // A strike round's state, as each round (and the match lobby's start) begins: which side attacks (the roles swap
+  // every round), the defenders' targets, the attackers' reserve of bombers and the clock. Conquest: none.
+  startStrike() {
+    if (this.mode !== 'strike') { this.strike = null; return; }
+    const attacker = attackerFor(this.round, this.map.seed);
+    const targets = placeholderTargets(this.map, 1 - attacker);
+    this.strike = { attacker, targets, reserve: STRIKE.reserve, aloft: 0, integ: 1, raw: 1, worn: 0, secs: STRIKE.secs, why: null };
+    this.strikeTickets();
+  }
+  // the tickets mirror the strike round (so what reads them - the bars of an old client, a vehicle's return time,
+  // the war past the edge, the history - follows it): the defenders' the base's integrity, the attackers' the bombers
+  strikeTickets() {
+    const S = this.strike, att = S.attacker, T = this.startTickets;
+    this.tickets[1 - att] = Math.max(0, Math.round(S.integ * T));
+    this.tickets[att] = Math.max(0, Math.round((S.reserve + S.aloft) / STRIKE.reserve * T));
+  }
+  // every tick of a strike round: the clock, and every 2.5 s the integrity, the ground bleed and the end.
+  // owned: the flags (phase 4: the bunkers) each side holds
+  updateStrike(owned) {
+    const S = this.strike;
+    if (this.phase !== 0) return;
+    S.secs = Math.max(0, S.secs - DT);
+    this.bleedAcc += DT;
+    if (this.bleedAcc < 2.5 && S.secs > 0) return;
+    this.bleedAcc = 0;
+    const all = this.flags.length + this.holds.length;
+    S.raw = integrityOf(this.map, S.targets);
+    if (all && owned[S.attacker] > all / 2 && S.raw - S.worn > STRIKE.flatten + STRIKE.floor) S.worn = Math.min(S.raw - STRIKE.flatten - STRIKE.floor, S.worn + STRIKE.bleed);
+    S.integ = Math.max(0, S.raw - S.worn);
+    this.strikeTickets();
+    this.checkRoundEnd();
+  }
+  // -> [winner, why] once the round is decided, else null
+  strikeResult() {
+    const S = this.strike, att = S.attacker;
+    if (S.integ <= STRIKE.flatten) return [att, 'base'];
+    if (S.reserve <= 0 && S.aloft <= 0) return [1 - att, 'reserve'];
+    if (S.secs <= 0) return [1 - att, 'time'];
+    return null;
+  }
+  // Phase 1's stand-in for a bomb run (the commander's and admin's `bomb`): a stick of bombs across a target (its
+  // index, else the nearest standing one to the base's middle) or a point, along a heading; down: the bomber is shot
+  // down after it (an airframe off the reserve). by: the player it counts for (-1 none). -> { ok, msg } | { ok: false, error }
+  strikeBomb({ target = null, x = null, z = null, yaw = null, down = false, by = -1 } = {}) {
+    const S = this.strike;
+    if (!S) return { ok: false, error: 'Not a strike round' };
+    if (this.phase !== 0) return { ok: false, error: 'The round isn’t under way' };
+    if (S.reserve <= 0) return { ok: false, error: 'No bombers left' };
+    let at = null;
+    if (x != null && z != null) at = { x: Number(x), z: Number(z) };
+    else if (target != null) at = S.targets[target | 0];
+    else {   // the standing target nearest the HQ
+      const hq = this.map.hqs[1 - S.attacker];
+      at = S.targets.filter((t) => integrityOf(this.map, [t]) > 0).sort((a, b) => Math.hypot(a.x - hq.x, a.z - hq.z) - Math.hypot(b.x - hq.x, b.z - hq.z))[0] || S.targets[0];
+    }
+    if (!at || !Number.isFinite(at.x) || !Number.isFinite(at.z)) return { ok: false, error: 'No such target' };
+    const heading = yaw != null && Number.isFinite(Number(yaw)) ? Number(yaw) : Math.random() * Math.PI * 2;
+    const B = STRIKE.bomb, owner = this.players.has(by) && this.players.get(by).team === S.attacker ? by : -1;
+    for (const [bx, bz] of stickPoints(at.x, at.z, heading)) {
+      const y = bombPoint(this.map, bx, bz);
+      this.explode(bx, y, bz, BOOM.SHELL, B.radius, B.dmg, B.blockDmg, B.blockRadius, owner, KW.BOMB, B.crater, B.vehDmg);
+    }
+    if (down) S.reserve--;
+    S.raw = integrityOf(this.map, S.targets); S.integ = Math.max(0, S.raw - S.worn);
+    this.strikeTickets();
+    this.checkRoundEnd();
+    return { ok: true, msg: `stick on ${Math.round(at.x)}, ${Math.round(at.z)} · base ${Math.round(S.integ * 100)}% · ${S.reserve} bombers left` };
   }
 
   // While the round-end card is up: build the next map in a worker (a round change then only decodes it) so its
@@ -2508,7 +2592,7 @@ export class Game {
     if (level !== null) this.vote = null;   // a map named: no vote
     if (this.phase !== 0) { this.phaseTimer = Math.min(this.phaseTimer, ROUND_END_TIME); this.prepareNext(); return; }   // already over: the pick applies
     this.phase = 1;
-    this.winner = this.tickets[0] > this.tickets[1] ? 0 : this.tickets[1] > this.tickets[0] ? 1 : 2;   // 2 = draw
+    this.winner = this.strike ? 2 : this.tickets[0] > this.tickets[1] ? 0 : this.tickets[1] > this.tickets[0] ? 1 : 2;   // 2 = draw (a strike round called: a draw, its tickets are only a mirror)
     this.phaseTimer = ROUND_END_TIME;
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
     this.roundSummaries();
@@ -2553,6 +2637,7 @@ export class Game {
     this.smokes.length = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 })); this.holds = (this.map.railways || []).map(() => ({ owner: -1, cap: 0 }));   // (holds: the armoured train on each railway, held as a flag is)
     this.tickets = [this.startTickets, this.startTickets];
+    this.startStrike();
     this.phase = this.started ? 0 : 2; this.phaseTimer = 0; this.winner = -1;   // (a match lobby's map changed: still waiting, the countdown off)
     this.kept.clear();   // (a new round: nobody's score to pick up)
     for (const p of this.players.values()) {
@@ -2584,6 +2669,7 @@ export class Game {
     this.started = true; this.phase = 0; this.phaseTimer = 0;
     this.tickets = [this.startTickets, this.startTickets]; this.bleedAcc = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 })); this.holds = (this.map.railways || []).map(() => ({ owner: -1, cap: 0 }));   // (holds: the armoured train on each railway, held as a flag is)
+    this.startStrike();
     for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; p.st = newStats(); p.medals = 0; p.carried = null; p.healPts = 0; p.driverAcc = 0; p.hurtBy?.clear(); }
     this.kept.clear();
     this.botTarget = this.levelBots(); this.balanceBots();
@@ -2610,6 +2696,9 @@ export class Game {
       }
     }
     c.u8(this.roundsToWin).u8(this.series[0]).u8(this.series[1]);   // the series (0 rounds to win: none)
+    const S = this.strike;   // a strike round (docs/strike-plan.md): attacker, integrity in halves of a percent, reserve, aloft, seconds left
+    if (S) c.u8(1).u8(S.attacker).u8(Math.round(S.integ * 200)).u8(S.reserve).u8(S.aloft).u16(Math.ceil(S.secs));
+    else c.u8(0);
     writeEnv(c, { ...this.env.state, wet: this.envPhys.wet });
     c.u8(this.flags.length);
     this.flags.forEach((f, i) => c.i8(f.owner + (f.owner >= 0 && this.contested(i) ? 4 : 0)).i8(f.cap * 127));   // owner + 4: an enemy is on it (no spawning there)
