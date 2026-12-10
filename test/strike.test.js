@@ -7,7 +7,8 @@ import { Game } from '../server/game.js';
 import { parseRules } from '../server/rules.js';
 import { runCommand } from '../server/commands.js';
 import { attackerFor, integrityOf } from '../server/strike.js';
-import { STRIKE, START_TICKETS, CLASS, TICK_RATE } from '../shared/constants.js';
+import { STRIKE, START_TICKETS, CLASS, TICK_RATE, BOMBER_SPAWN, BTN, DT, KW } from '../shared/constants.js';
+import { VT, VDEF, PLANE, bombFall, stepVehicle, copyVehicle, newVehEvent } from '../shared/vehicles.js';
 import { generateMap, liveMap, KIND } from '../shared/map.js';
 import { strikeLayout, BASE } from '../shared/gen/base.js';
 import { levelDefinition } from '../shared/levels.js';
@@ -169,4 +170,86 @@ test('a defending engineer rebuilds a downed block of the base, standing still b
   g.map.alive[id] = 0; g.destroyed.push(id);
   seconds(STRIKE.mend + 0.5, hold);
   assert.equal(g.map.alive[id], 0, 'an attacking engineer doesn\'t');
+});
+
+// a strike game with n bots taken over as attackers, dead and waiting to deploy
+function attackers(n) {
+  const g = strikeGame({ bots: n });
+  const sec = (s, f = () => {}) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) { f(); g.update(); } };
+  sec(0.3);
+  const ps = [...g.players.values()].slice(0, n);
+  for (const p of ps) { p.bot = null; p.team = g.strike.attacker; if (p.alive) g.kill(p, null, KW.WORLD, false); p.respawnTick = g.tick; }
+  let seq = 1;
+  const input = (p, buttons, yaw, mz = 0) => p.inputs.push({ seq: seq++, buttons, yaw, pitch: 0, mx: 0, mz, weapon: 0, renderTick: g.tick });
+  return { g, ps, sec, input };
+}
+
+test('attackers deploy into bombers: a free seat in one flying, else the next off the reserve, one sortie at a time', () => {
+  const { g, ps: [a, b, c, d, e], sec } = attackers(5), S = g.strike, reserve = S.reserve;
+  a.spawnChoice = BOMBER_SPAWN; sec(0.1);
+  const v = g.vehicles[a.s.veh];
+  assert.ok(v && v.type === VT.BOMBER && a.s.seat === 0, 'the first is its pilot');
+  assert.equal(S.reserve, reserve - 1); assert.equal(S.aloft, 1);
+  assert.ok(Math.max(Math.abs(v.x), Math.abs(v.z)) > STRIKE.air - 60, 'in from the edge of the air zone');
+  assert.ok(v.y - g.map.heightAt(v.x, v.z) > 100, 'at height');
+  b.spawnChoice = BOMBER_SPAWN; sec(0.1);
+  assert.equal(b.s.veh, v.id, 'the next takes a free seat in it'); assert.equal(b.s.seat, 1);
+  c.spawnChoice = BOMBER_SPAWN; d.spawnChoice = BOMBER_SPAWN; sec(0.1);
+  assert.deepEqual([c.s.veh, d.s.veh], [v.id, v.id], 'its turrets too');
+  e.spawnChoice = BOMBER_SPAWN; sec(1);
+  assert.ok(!e.alive, 'a full bomber and the next sortie not due: held');
+  sec(STRIKE.sortie);
+  assert.ok(e.alive && g.vehicles[e.s.veh]?.type === VT.BOMBER && e.s.veh !== v.id, 'the next sortie takes off with them');
+  assert.equal(S.reserve, reserve - 2); assert.equal(S.aloft, 2);
+});
+
+test('a bomber keeps to the air zone, and one nobody flies sinks and is lost', () => {
+  const { g, ps: [a], sec, input } = attackers(1), S = g.strike;
+  a.spawnChoice = BOMBER_SPAWN; sec(0.1);
+  const v = g.vehicles[a.s.veh], out = Math.atan2(-v.x, -v.z) + Math.PI;   // (the view held straight out of the zone)
+  let far = 0, low = Infinity;
+  sec(40, () => { input(a, BTN.SPRINT, out, 1); far = Math.max(far, Math.abs(v.x), Math.abs(v.z)); low = Math.min(low, v.y - g.map.heightAt(v.x, v.z)); });
+  assert.ok(v.alive && far <= STRIKE.air, `never past the zone (${far.toFixed(0)} m)`);
+  assert.ok(low > 15, `clear of the ground (${low.toFixed(0)} m: the edge's turn can bring it over peaks)`);
+  const sp = Math.hypot(v.vx, v.vz);
+  assert.ok(sp > PLANE.min - 1 && sp < PLANE.max * 1.26, `at a bomber's speed (${sp.toFixed(1)})`);
+  g.leaveVehicle?.(a); if (a.s.veh >= 0) { v.occ[0] = -1; a.s.veh = -1; }
+  sec(120, () => {});
+  assert.ok(!v.alive, 'abandoned, it came down');
+  sec(0.2);
+  assert.equal(S.aloft, 0, 'one fewer in the air');
+});
+
+test('bombs let go where the sight says land there: a stick on the hangar takes the base down', () => {
+  const { g, ps: [a], sec, input } = attackers(1), S = g.strike;
+  a.spawnChoice = BOMBER_SPAWN; sec(0.1);
+  const v = g.vehicles[a.s.veh], T = S.targets.find((t) => t.kind === 'hangar') || S.targets[0];
+  const f = [0, 0, 0, 0];
+  let first = null;
+  sec(40, () => {
+    bombFall(v, g.map, f);
+    const on = Math.hypot(f[0] - T.x, f[2] - T.z) < 30;
+    if (on && !first) first = [f[0], f[2]];
+    input(a, on ? BTN.FIRE : 0, Math.atan2(v.x - T.x, v.z - T.z));
+  });
+  sec(10);
+  assert.ok(first, 'the sight came over it');
+  assert.ok(v.w[0].mag < VW_MAG, 'bombs went');
+  assert.ok(S.integ < 0.95, `the base hit (${S.integ.toFixed(2)})`);
+});
+const VW_MAG = 12;
+
+test('a bomber\'s flight is predicted exactly: the pilot\'s inputs replayed on a copy land where the server has it', () => {
+  const { g, ps: [a], sec, input } = attackers(1);
+  a.spawnChoice = BOMBER_SPAWN; sec(0.1);
+  const v = g.vehicles[a.s.veh], mine = copyVehicle({}, v);
+  const sent = [];
+  sec(8, () => {
+    const t = g.tick, buttons = (t % 180 < 60 ? BTN.JUMP : t % 180 < 100 ? BTN.CROUCH : 0), yaw = v.yaw + Math.sin(t / 40) * 0.8;
+    input(a, buttons, yaw, Math.sin(t / 25));
+    sent.push(a.inputs[a.inputs.length - 1]);
+  });
+  for (const q of sent) stepVehicle(mine, { ...q, mz: Math.max(-1, Math.min(1, q.mz)) }, g.map, DT, g.envPhys, newVehEvent());
+  const d = Math.hypot(mine.x - v.x, mine.y - v.y, mine.z - v.z);
+  assert.ok(d < 0.01, `within a centimetre (${d.toFixed(4)} m)`);
 });

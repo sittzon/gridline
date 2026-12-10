@@ -30,6 +30,21 @@ it cleared - their colliders left dead, so no id moves), each free-standing dest
 engineer standing still by a downed block rebuilds it (`mendBase`: the lowest in reach first, every `STRIKE.mend`
 2.5 s; `E.RESTORE`, the HUD's BASE bar).
 
+**Phase 3 built:** the flyable bomber (`VT.BOMBER` 12, `VDEF[12]` 'HB-4 BOMBER', `stepPlane` / `PLANE` in
+`shared/vehicles.js`, predicted for its pilot like a helicopter; protocol 132). The scenery raids' model (`writeBomber`),
+four seats: pilot, bombardier (both drop the one load of 12 bombs, `VW[7]`, `shared`; the bombardier's view down from
+the nose), a top turret and a tail gun (`face` / `arc`). Throttle on W / S between `min` 36 and `max` 58 m/s, it turns
+toward the view at most `speed / R`, banking; climb on Space, dive on C, `ceil` 340 m; nobody flying it, it sinks and is
+lost; into the ground or anything built, lost (`ev.impact` 99, `afterVehicleStep`), its crash a big blast. **Air zone
+deviation:** positions on the wire reach +-512 m, so the bombers fly within `STRIKE.air` (490 m) - a plane nearing it
+turns back by itself - not the plan's ~1400 m; no wire change for positions. The bounds guard doesn't count planes.
+Attackers deploy **Bomber** (`BOMBER_SPAWN` 96, `boardBomber` / `launchBomber` in `game.js`): a free seat in one in the
+air (the pilot's first), else the next off the reserve as its pilot - one every `STRIKE.sortie` s, at most `inAir` up,
+in from the zone's edge on their side at height, heading for the base; the reserve is spent at take-off, `aloft` the
+bombers alive. Bailing out is leaving it (the parachute arms over 8 m). Bombs (`PROJ.BOMB` 9) fall with the plane's
+way on them; the bombsight (`bombFall`: where a bomb let go now lands) marks it for the pilot and bombardier. Bots
+don't take bombers yet (phase 5). The rearm turnaround is the load's reload (40 s) for now.
+
 ## The round
 
 - **Sides.** Team 0 and team 1 swap roles every round (`Game.attacker`), so a series (`roundsToWin`) is fair and both

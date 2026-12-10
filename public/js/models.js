@@ -10,6 +10,7 @@ import { PORT, spreaderAt } from '/shared/port.js';
 import { SKIJUMP } from '/shared/skijump.js';
 import { SOLAR, heliostatNormal } from '/shared/solar.js';
 import { CASTLE } from '/shared/castle.js';
+import { AIRWAR } from '/shared/airwar.js';
 import { EXCAVATOR } from '/shared/excavator.js';
 import { CHAIRLIFT, chairAt } from '/shared/chairlift.js';
 import { ARTY } from '/shared/artillery.js';
@@ -434,6 +435,11 @@ export function writeVehicle(w, v) {
     mat4.compose(vSusp, 0, -0.6, 0, 0, 0, 0, 1, 1, 1);
     mulInto(vBody, vBody, vSusp);
   } else vBody.set(vRoot);
+  if (v.type === 12) {   // a strike round's bomber (VT.BOMBER): the scenery raids' model, its props by the clock while it flies
+    if (MESH.bb_body === undefined) { w.box(vRoot, 0, 0.3, 0, 3, 2.6, 22, paint, A); w.box(vRoot, 0, 0.3, 1, 31, 0.6, 4, paint, A); return; }   // (boxes till its meshes are in)
+    writeBomber(w, v, make, LODK, dead ? DARK : AIRWAR.colors[make] || AIRWAR.colors[0], dead ? 0 : performance.now() * 0.03 + v.id, !!v.lights && !dead);
+    return;
+  }
   if (v.type === 4) { writeBoat(w, v, paint, A, band, dead); return; }
   if (v.type >= 5) { writeNewVehicle(w, v, paint, A, band, dead); return; }   // (APC, AA, transport, emplacements)
   if (MESH.tank_hull !== undefined) {
