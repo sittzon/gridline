@@ -350,7 +350,7 @@ export const STRIKE = {
   bomb: { radius: 11, dmg: 160, blockDmg: 320, blockRadius: 5, crater: [4.2, 0.9], vehDmg: 300 },
   stick: { n: 6, gap: 9 },
   air: 490,   // (the bombers' zone: x and z within this of the middle - inside the wire's 512 m positions; shared/vehicles.js stepPlane)
-  bunkers: 3, bunkerSpread: 1.25, bunkerR: [70, 220], radar: 280,   // (the AA bunkers round the base, each a flag of the strike map: shared/gen/base.js; radar: the holders see bombers within it of one, hud.js)
+  bunkers: 3, bunkerSpread: 1.25, bunkerR: [70, 220], bunkerSky: 16, radar: 280,   // (the AA bunkers round the base, each a flag of the strike map: shared/gen/base.js; radar: the holders see bombers within it of one, hud.js)
   flakK: 1.0, flakReach: 3,   // (a flak round bursting within its radius + flakReach m of a bomber's airframe: vehDmg x flakK, less the further off - game.js flakNear)
   mend: 5, mendReach: 3.5, mendScore: 10,   // (a defending engineer rebuilds a downed block of the base every mend s within mendReach m: server/game.js mendBase)
 };

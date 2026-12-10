@@ -126,7 +126,7 @@ export const VDEF = [
     half: [1.75, 1.15, 3.3], cy: 1.15, enterR: 5.2, respawn: 50,
     turret: { seat: 0, pivot: [0, 2.08, 0.4], barrel: 2.9, twin: 1.15, rate: 1.9, pitchRate: 1.6, minPitch: -0.05, maxPitch: 1.35 },
     seats: [
-      { w: 4, pos: [0, 2.1, 0], exposed: false, cam: 'turret' },
+      { w: 4, pos: [0, 2.1, 0], exposed: false, cam: 'flak' },
       { w: -1, pos: [0.6, 1.6, -1.2], exposed: false, cam: 'orbit' },
     ],
   },
@@ -207,9 +207,10 @@ export const VDEF = [
     // 13: a strike round's AA bunker gun (shared/gen/base.js: in each bunker's open pit): the FLAK-2's turret on a
     // concrete pedestal. Its seat is its bunker's holders' alone (game.js takeable: the flag spawn.flag); bombs can't
     // hurt it (airproof) - it's silenced by killing its crew or taking its bunker.
-    name: 'FLAK PIT', hp: 700, fixed: true, ground: false, airproof: true, bunker: true, circles: [0], radius: 1.6, half: [1.5, 1.1, 1.5], cy: 1.0, enterR: 3.2, respawn: 40,
+    name: 'FLAK PIT', hp: 700, fixed: true, ground: false, airproof: true, bunker: true, circles: [0], radius: 1.6, half: [1.5, 1.1, 1.5], cy: 1.0, enterR: 4.6,   // (enterR: from the pillbox's pit door, 3-3.5 m off - its body and the pit's walls keep a soldier past 3.2)
+    respawn: 40,
     turret: { seat: 0, pivot: [0, 1.75, 0.5], barrel: 2.9, twin: 1.15, rate: 1.9, pitchRate: 1.6, minPitch: -0.05, maxPitch: 1.35 },
-    seats: [{ w: 4, pos: [0, 1.75, 0], exposed: false, cam: 'turret' }],
+    seats: [{ w: 4, pos: [0, 1.75, 0], exposed: false, cam: 'flak' }],
   },
 ];
 
@@ -366,7 +367,7 @@ export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
 export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
   const d = seatAim(v, seat, yaw, pitch, [0, 0, 0]), T = VDEF[v.type].turret;
   if (T && seat === T.seat) {   // from the pivot out along the barrel (a twin's barrels in turn: alt)
-    const P = T.pivot, side = T.twin ? (v.w[seat].alt ? T.twin : -T.twin) : 0;
+    const P = T.pivot, side = T.twin ? (v.w?.[seat]?.alt ? T.twin : -T.twin) : 0;   // (v.w: a vehicle's state just resumed into may not carry it yet)
     toWorld(v.x, v.y, v.z, v.turret, P[0] + side, P[1], P[2], out);
     out[0] += d[0] * T.barrel; out[1] += d[1] * T.barrel; out[2] += d[2] * T.barrel;
     return out;

@@ -3,7 +3,7 @@
 // the clock - with bombs dropped by command before anything flies.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Game } from '../server/game.js';
+import { Game, RIFLE_VS_VEH, VMASS } from '../server/game.js';
 import { parseRules } from '../server/rules.js';
 import { runCommand } from '../server/commands.js';
 import { attackerFor, integrityOf } from '../server/strike.js';
@@ -366,4 +366,14 @@ test('the stats name the mode and the strike round\'s state (the commanders show
   assert.equal(i.strike.attacker, g.strike.attacker);
   assert.equal(i.strike.reserve, STRIKE.reserve);
   assert.equal(i.strike.integ, 1);
+});
+
+test('every vehicle type has its rifle damage and shove mass (a gap had made a bunker gun\'s hp NaN)', () => {
+  for (let t = 0; t < VDEF.length; t++) {
+    assert.ok(Number.isFinite(RIFLE_VS_VEH[t]), `RIFLE_VS_VEH[${t}]`);
+    assert.ok(Number.isFinite(VMASS[t]) && VMASS[t] > 0, `VMASS[${t}]`);
+  }
+  const g = strikeGame(), v = g.vehicles.find((q) => q && q.type === VT.FLAKPIT);
+  g.damageVehicle(v, undefined, null, KW.RIFLE ?? 0);
+  assert.ok(Number.isFinite(v.hp));
 });
