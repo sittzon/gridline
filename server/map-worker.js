@@ -4,7 +4,10 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { generateMap } from '../shared/map.js';
 import { encodeMap } from '../shared/mapfile.js';
 import { levelDefinition } from '../shared/levels.js';
+import { strikeLayout } from '../shared/gen/base.js';
 
-const bytes = encodeMap(generateMap(levelDefinition(workerData.key)));
+const data = generateMap(levelDefinition(workerData.key));
+if (workerData.strike != null) strikeLayout(data, workerData.strike);   // (a strike round's map: the defenders' base laid out)
+const bytes = encodeMap(data);
 const own = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
 parentPort.postMessage(own, [own.buffer]);

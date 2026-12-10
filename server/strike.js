@@ -6,6 +6,13 @@ import { STRIKE } from '../shared/constants.js';
 // which side attacks this round: the roles swap every round, and the first round's attacker comes from the seed
 export const attackerFor = (round, seed) => ((round - 1) + (seed & 1)) % 2;
 
+// the level a strike round is built from: the level with that round's defenders' base laid out on it
+// (shared/gen/base.js; MapFiles.build), a map of its own under '<key>!strike<team>'
+export function strikeLevel(info, round) {
+  const team = 1 - attackerFor(round, info.seed);
+  return { key: `${info.key}!strike${team}`, strike: team, def: info, seed: info.seed, name: info.name, biome: info.biome, size: info.size };
+}
+
 // Phase 1's targets: the buildings nearest the defenders' HQ (STRIKE.targets of them within STRIKE.reach m; at
 // least three whatever the distance, so a bare HQ still has something to bomb). Each { building, boxes: [box ids],
 // vol: the boxes' volume, value, x, z }. Phase 2 puts a generated base here (shared/gen/base.js).
@@ -24,12 +31,12 @@ export function placeholderTargets(map, team) {
   const picked = near.length >= 3 ? near : rows.slice(0, 3);
   return picked.map((r) => {
     let vol = 0;
-    for (const id of r.boxes) vol += boxVol(map.boxes[id]);
+    for (const id of r.boxes) vol += boxVolume(map.boxes[id]);
     return { building: r.building, boxes: r.boxes, vol, value: 1, x: r.x, z: r.z };
   });
 }
 
-const boxVol = (b) => { const lo = b.lmin || b.min, hi = b.lmax || b.max; return Math.max(0, hi[0] - lo[0]) * Math.max(0, hi[1] - lo[1]) * Math.max(0, hi[2] - lo[2]); };
+export const boxVolume = (b) => { const lo = b.lmin || b.min, hi = b.lmax || b.max; return Math.max(0, hi[0] - lo[0]) * Math.max(0, hi[1] - lo[1]) * Math.max(0, hi[2] - lo[2]); };
 
 // what's left of the targets: the value-weighted share of their volume still standing (0..1)
 export function integrityOf(map, targets) {
@@ -37,7 +44,7 @@ export function integrityOf(map, targets) {
   for (const t of targets) {
     if (!t.vol) continue;
     let up = 0;
-    for (const id of t.boxes) if (map.alive[id]) up += boxVol(map.boxes[id]);
+    for (const id of t.boxes) if (map.alive[id]) up += boxVolume(map.boxes[id]);
     sum += t.value; left += t.value * (up / t.vol);
   }
   return sum ? left / sum : 1;

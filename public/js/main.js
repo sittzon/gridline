@@ -5799,7 +5799,8 @@ function processEvents(renderTick) {
       }
     } else if (e.type === E.RESTORE) {   // the mended track shown whole (drawTrack keys on visAlive), a last knock on it
       G.visAlive[e.id] = 1;
-      const at = railPieceAt(map, e.id);
+      const b = map.boxes[e.id], at = railPieceAt(map, e.id) || (b && [(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]);
+      G.staticDirty = true;   // (a block of a strike round's base rebuilt: patched back into the static instances; a track piece: nothing to patch)
       if (at && !quiet) workStroke(at[0], at[1], at[2], 0, [at[0], at[1] + 0.3, at[2]]);
     } else if (e.type === E.DESTROY) {
       for (const id of e.ids) mastAlert(map.boxes[id], true);
@@ -8624,7 +8625,7 @@ function ownRepair(s, inVeh, dt) {
     if (k0 < 0.25 && G.toolK >= 0.25) workStroke(s.x, s.y, s.z, input.yaw, null);
   } else G.toolK = 0;
   if (!working) return null;
-  if (G.mend && G.time - G.mend.t < 0.5) return { name: 'RAILWAY', hp: G.mend.k };   // (a cut in the railway: E.MEND)
+  if (G.mend && G.time - G.mend.t < 0.5) return { name: map.base ? 'BASE' : 'RAILWAY', hp: G.mend.k };   // (a cut in the railway: E.MEND)
   let best = null, bd = ABILITY.repairReach + 0.6;
   for (const rv of G.vehicles.values()) {
     if (!rv.alive || rv.team !== G.team) continue;

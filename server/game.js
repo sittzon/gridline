@@ -17,7 +17,7 @@ import {
   rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
-import { attackerFor, placeholderTargets, integrityOf, bombPoint, stickPoints } from './strike.js';
+import { attackerFor, placeholderTargets, integrityOf, bombPoint, stickPoints, boxVolume, strikeLevel } from './strike.js';
 import { trainStart, trainStep, trainPlace, trainSolid, railCut, TRAIN_CARS, TRAIN } from '../shared/train.js';
 import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32, rayAABB } from '../fieldkit/core/math.js';
@@ -198,8 +198,8 @@ export class Game {
 
   get seed() { return this.map.seed; }
   // generation happens here and nowhere else in a game: clients play on this map's file, never on one of their own
-  loadMap(key) {
-    const level = this.levelInfo(key), { map, file } = level.bytes ? this.maps.open(level.bytes) : this.maps.build(level);
+  loadMap(key, round = this.round) {
+    const level = this.levelFor(key, round), { map, file } = level.bytes ? this.maps.open(level.bytes) : this.maps.build(level);
     this.maps.hold(this, [this.mapFile?.hash, file.hash]);   // this round's file and the last one's (a download may still be running)
     this.map = map; this.mapFile = file;
     this.cratersSent = 0;
@@ -221,6 +221,12 @@ export class Game {
     this.respawnRule = info.respawn;
     this.startTickets = info.tickets ?? START_TICKETS;
     this.mapBots = info.bots ?? null;
+  }
+  // the level a round is built from: in a strike match, the level with that round's defenders' base laid out on it
+  // (shared/gen/base.js: a map of its own, '<key>!strike<team>'; MapFiles.build); else the level itself
+  levelFor(key, round = this.round, mode = this.mode) {
+    const info = this.levelInfo(key);
+    return mode === 'strike' ? strikeLevel(info, round) : info;
   }
   // what the server knows of a level without building it: its definition, or the saved map that was loaded
   levelInfo(value) {
@@ -2094,7 +2100,7 @@ export class Game {
         if (p.healPts >= BONUS.healStep) { const pts = Math.floor(p.healPts); p.score += pts; p.healPts -= pts; this.aid(p, AID.HEALED, p.healLast, pts); this.rosterDirty = true; }   // (the medic's points: in lumps)
       } else if (p.cls === CLASS.ENGINEER) {
         const v = this.repairTarget(p, was, moved);
-        if (!v) { p.repairAcc = 0; this.mendRail(p, moved, dt); continue; }
+        if (!v) { p.repairAcc = 0; this.mendRail(p, moved, dt); this.mendBase(p, moved, dt); continue; }
         const D = VDEF[v.type], add = Math.min(D.hp - v.hp, D.hp * ABILITY.repair * dt);
         v.hp += add; p.repairing = v.id;
         if (add > 0) this.stat(p, 'repaired', add / D.hp * 100);
@@ -2136,7 +2142,39 @@ export class Game {
     this.restoreBox(id);
     p.score += TRAIN.fix.score; this.stat(p, 'repaired', 50); this.rosterDirty = true;
   }
-  // a destroyed box whole again (a mended piece of track): alive, its hp back, out of the list a joining client is sent
+  // a strike round's defending engineer rebuilding the base (STRIKE.mend): standing still by a block of a target
+  // that's down, the lowest in reach first (so a wall goes back up course by course and a roof only onto its walls),
+  // one block every STRIKE.mend s; never one a soldier is standing in
+  mendBase(p, moved, dt) {
+    const S = this.strike;
+    if (!S || this.phase !== 0 || p.team === S.attacker || p.repairing >= 0) return;
+    const s = p.s, b = p.lastInput?.buttons || 0;
+    if ((b & (BTN.FIRE | BTN.ADS | BTN.SPRINT)) || moved > ABILITY.repairStill || s.switchT > 0 || !s.onGround) return;
+    const R = STRIKE.mendReach;
+    let best = -1, low = Infinity;
+    for (const t of S.targets) {
+      if (Math.hypot(t.x - s.x, t.z - s.z) > Math.max(t.w, t.d) / 2 + R + 2) continue;
+      for (const id of t.boxes) {
+        if (this.map.alive[id]) continue;
+        const q = this.map.boxes[id], dx = Math.max(q.min[0] - s.x, 0, s.x - q.max[0]), dz = Math.max(q.min[2] - s.z, 0, s.z - q.max[2]);
+        if (Math.hypot(dx, dz) > R || q.min[1] > s.y + 4 || q.min[1] >= low) continue;
+        best = id; low = q.min[1];
+      }
+    }
+    if (best < 0) { p.baseFix = 0; return; }
+    const q = this.map.boxes[best];
+    for (const o of this.players.values()) {
+      if (o.alive && o.s.x > q.min[0] - 0.4 && o.s.x < q.max[0] + 0.4 && o.s.z > q.min[2] - 0.4 && o.s.z < q.max[2] + 0.4 && o.s.y < q.max[1] && o.s.y + 1.8 > q.min[1]) return;
+    }
+    p.repairing = 1000 + best;
+    p.baseFix = (p.baseFix || 0) + dt / STRIKE.mend;
+    if (p.conn) this.evTo(p).u8(E.MEND).u8(Math.min(100, Math.round(p.baseFix * 100)));
+    if (p.baseFix < 1) return;
+    p.baseFix = 0;
+    this.restoreBox(best);
+    p.score += STRIKE.mendScore; this.stat(p, 'repaired', 10); this.rosterDirty = true;
+  }
+  // a destroyed box whole again (a mended piece of track, a rebuilt block of a strike round's base): alive, its hp back, out of the list a joining client is sent
   restoreBox(id) {
     const b = this.map.boxes[id];
     if (!b || this.map.alive[id]) return;
@@ -2503,7 +2541,8 @@ export class Game {
   startStrike() {
     if (this.mode !== 'strike') { this.strike = null; return; }
     const attacker = attackerFor(this.round, this.map.seed);
-    const targets = placeholderTargets(this.map, 1 - attacker);
+    const base = this.map.base?.team === 1 - attacker ? this.map.base : null;   // (the generated base, shared/gen/base.js; else phase 1's stand-ins)
+    const targets = base ? base.targets.map((t) => ({ ...t, vol: t.boxes.reduce((v, id) => v + boxVolume(this.map.boxes[id]), 0) })) : placeholderTargets(this.map, 1 - attacker);
     this.strike = { attacker, targets, reserve: STRIKE.reserve, aloft: 0, integ: 1, raw: 1, worn: 0, secs: STRIKE.secs, why: null };
     this.strikeTickets();
   }
@@ -2571,15 +2610,15 @@ export class Game {
   // file can be offered to the clients ahead of the change (info().next, fetched by the client during the card).
   prepareNext() {
     try {
-      const next = this.nextLevel, info = this.levelInfo(next);
+      const next = this.nextLevel, info = this.levelFor(next, this.round + 1);
       if (!info.bytes) this.maps.prebuild(info);
     } catch (e) { this.log(`[game] next map not prepared: ${e.message}`); }
   }
   // the file of the next map, once it's ready (round over only)
   nextFile() {
     if (this.phase !== 1) return null;
-    const next = this.nextLevel, info = this.levelInfo(next);
-    if (next === this.map.level && !(info.hash && info.hash !== this.mapFile.hash)) return null;   // the same map: the clients have it
+    const next = this.nextLevel, info = this.levelFor(next, this.round + 1);
+    if (next === this.map.level && (info.strike ?? -1) === (this.map.base?.team ?? -1) && !(info.hash && info.hash !== this.mapFile.hash)) return null;   // the same map: the clients have it
     const file = info.bytes ? this.maps.keep(info.bytes) : this.maps.fileFor(info.key);
     return file && { hash: file.hash, size: file.size };
   }
@@ -2617,7 +2656,8 @@ export class Game {
     if (this.spawnDeaths.size) this.log('[playtest] ' + JSON.stringify(this.lastRound));
     const fresh = this.levelInfo(next).hash;   // (a saved map read again: saved anew since this round began)
     if (next !== this.map.level) this.env.resetTime();   // another map: the day starts over at the start hour
-    if (next !== this.map.level || (fresh && fresh !== this.mapFile.hash)) { this.loadMap(next); this.useRules(this.levelInfo(next)); }
+    const side = this.levelFor(next, this.round + 1).strike ?? -1;   // (a strike round: the base on the side defending it)
+    if (next !== this.map.level || (fresh && fresh !== this.mapFile.hash) || side !== (this.map.base?.team ?? -1)) { this.loadMap(next, this.round + 1); this.useRules(this.levelInfo(next)); }
     else resetMap(this.map);
     this.env.dry = !!biome(this.map.biome).sand;
     if (!this.map.support) supportCosts(this.map);

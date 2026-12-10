@@ -4586,6 +4586,7 @@ export function liveMap(data) {
     frames: data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
     boxes, dam, plant, refinery, rocket, wreck, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
     roadPts: data.roadPts,
+    base: data.base || null,   // (a strike round's defenders' base: shared/gen/base.js, laid out on the server)
   };
 }
 

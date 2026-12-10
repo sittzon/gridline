@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { brotliCompress, gzip, constants as zc } from 'node:zlib';
 import { generateMap, liveMap } from '../shared/map.js';
 import { encodeMap, decodeMap } from '../shared/mapfile.js';
+import { strikeLayout } from '../shared/gen/base.js';
 
 const BUILT = 8;   // levels' encoded maps kept by key: one played before is decoded (~20 ms), not generated again
 const KEEP = 3;   // files no match holds, kept as well, newest first (a download may still be running after a round change)
@@ -32,10 +33,14 @@ export class MapFiles {
 
   // a level built: its live map for the server and its file for the clients, taken before play can write into it.
   // Built before (or by prebuild): decoded from its bytes, a fresh copy, as the clients do.
+  // A strike round's level (Game.levelFor): { key: '<key>!strike<team>', strike: team, def: the level } - the level's
+  // map with that side's base laid out on it (shared/gen/base.js), a map of its own.
   build(level) {
     const known = this.built.get(level.key);
     if (known) return this.open(known.bytes);
-    const data = generateMap(level), out = encodeMap(data);
+    const src = level.def || level, data = src.bytes ? decodeMap(src.bytes) : generateMap(src);
+    if (level.strike != null) strikeLayout(data, level.strike);
+    const out = encodeMap(data);
     return { map: liveMap(data), file: this.remember(level.key, out) };
   }
   // build a level in a worker thread, so a round change finds it done (no stall on the loop) and its file can be
@@ -43,9 +48,9 @@ export class MapFiles {
   // waited for: build() then generates it on the spot, as before.
   prebuild(level) {
     const key = level.key;
-    if (this.built.has(key) || this.jobs.has(key)) return;
+    if (this.built.has(key) || this.jobs.has(key) || level.def?.bytes) return;   // (a saved map's strike layout: built on the spot, it's only decoded)
     let w;
-    try { w = new Worker(new URL('./map-worker.js', import.meta.url), { workerData: { key } }); } catch { return; }
+    try { w = new Worker(new URL('./map-worker.js', import.meta.url), { workerData: { key: (level.def || level).key, strike: level.strike ?? null } }); } catch { return; }
     w.unref();
     let finish;
     const job = { worker: w, ready: new Promise((r) => { finish = r; }) };
@@ -64,7 +69,7 @@ export class MapFiles {
   // a level built off the loop's thread before a match starts on it (server/lobby.js): resolves true once build()
   // will only decode it, false if the worker couldn't (build() then generates it on the spot)
   prepare(level) {
-    if (level.bytes || this.built.has(level.key)) return Promise.resolve(true);
+    if (level.bytes || level.def?.bytes || this.built.has(level.key)) return Promise.resolve(true);
     this.prebuild(level);
     return this.jobs.get(level.key)?.ready ?? Promise.resolve(false);
   }
