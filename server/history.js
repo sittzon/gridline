@@ -70,32 +70,35 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
     try { for (const f of readdirSync(dir)) { const m = /^sessions-(\d{4}-\d{2})\.jsonl$/.exec(f); if (m && m[1] < cut) unlinkSync(join(dir, f)); } } catch { /* ignore */ }
   }
 
+  const NO_BASE = { kills: 0, deaths: 0, score: 0, medals: 0, st: {} };
   // ---- stints: a session's part of one round
   function openStint(s, p, round, t) {
     round.players.add(s.who);
-    s.cur = { round: round.id, level: round.level, joined: t, team: p.team, switches: 0, classSecs: [0, 0, 0], t, cls: p.cls, play0: p.playMs ?? null, kills: 0, deaths: 0, score: 0, medals: 0, st: {} };
+    s.cur = { round: round.id, level: round.level, joined: t, team: p.team, switches: 0, classSecs: [0, 0, 0], t, cls: p.cls, play0: p.playMs ?? null, kills: 0, deaths: 0, score: 0, medals: 0, st: {},
+      base: p.carried || null };   // (a round picked up again after a closed window - Game.restoreKept, p.carried what it brought back - isn't counted twice)
   }
   function touch(c, p, t) {   // the stint's numbers from the player as they stand now
     if (p.team !== c.team) { c.switches++; c.team = p.team; }
     if (c.cls >= 0 && c.cls < 3) c.classSecs[c.cls] += Math.max(0, t - c.t) / 1000;   // (the time since the last look, to the class it had then)
     c.t = t; c.cls = p.cls;
     if (c.play0 != null && p.playMs != null) c.played = Math.max(0, Math.round((p.playMs - c.play0) / 1000));   // (a game that keeps no play time: unknown)
-    c.kills = p.kills | 0; c.deaths = p.deaths | 0; c.score = p.score | 0; c.medals = bits(p.medals | 0);
+    const b = c.base || NO_BASE;
+    c.kills = Math.max(0, (p.kills | 0) - b.kills); c.deaths = Math.max(0, (p.deaths | 0) - b.deaths); c.score = (p.score | 0) - b.score; c.medals = bits((p.medals | 0) & ~b.medals);
     const st = {};
-    for (const [k, v] of Object.entries(p.st || {})) if (!ST_SKIP.has(k) && typeof v === 'number' && v) st[k] = r1(v);
+    for (const [k, v0] of Object.entries(p.st || {})) { const v = typeof v0 === 'number' ? v0 - (typeof b.st[k] === 'number' ? b.st[k] : 0) : v0; if (!ST_SKIP.has(k) && typeof v === 'number' && v) st[k] = r1(v); }
     c.st = st;
   }
   function closeStint(s, t, result) {
     const c = s.cur; if (!c) return;
     s.cur = null;
-    const { t: _t, cls: _c, play0: _p, ...rest } = c;
+    const { t: _t, cls: _c, play0: _p, base: _b, ...rest } = c;
     s.rounds.push({ ...rest, left: t, secs: Math.round((t - c.joined) / 1000), result: idle(c) ? 'idle' : result, classSecs: c.classSecs.map(Math.round) });
   }
   const resultFor = (team, winner) => (winner === 2 ? 'draw' : winner === team ? 'win' : 'loss');
 
   function finish(s, end, why) {
     const away = s.away + (s.awaySince ? Math.max(0, end - s.awaySince) : 0);
-    const list = s.cur ? [...s.rounds, { ...s.cur, t: undefined, play0: undefined, left: end, secs: Math.round((end - s.cur.joined) / 1000), result: idle(s.cur) ? 'idle' : 'unfinished', classSecs: s.cur.classSecs.map(Math.round) }] : s.rounds;
+    const list = s.cur ? [...s.rounds, { ...s.cur, t: undefined, play0: undefined, base: undefined, left: end, secs: Math.round((end - s.cur.joined) / 1000), result: idle(s.cur) ? 'idle' : 'unfinished', classSecs: s.cur.classSecs.map(Math.round) }] : s.rounds;
     const sum = (k) => list.reduce((a, r) => a + (r[k] || 0), 0);
     const last = list[list.length - 1];
     return {

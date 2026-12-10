@@ -149,7 +149,8 @@ export const BEACON_SPAWN = 99;
 // `push` m/s of the plane's way; a dead bot takes the jump `bots` of the time (once a pass)
 export const PASS = { speed: 45, lead: 600, side: 100, stack: 35, minDrop: 120, behind: 40, dropTo: 0.7, inside: 15, clear: 50, agl: 105, runOn: 60, R: 230, turn: Math.PI / 2,
   bank: 0.55, ease: 90, climb: 0.14, climbIn: 160, out: 1100, ramp: 13, drop: 1.4, every: 0.3, push: 10, bots: 0.4,
-  extra: 2, again: [240, 420] };   // (and `extra` more passes a round, each `again` s (a random span) after the one before - the round's start or the last)
+  muster: 8 };   // (after the round's first pass, a plane is on call: the first soldier of a side to pick the Airdrop with
+// none on its way starts `muster` s of mustering - anyone else may pick it too meanwhile - and then the plane sets out)
 export const AIRDROP_SPAWN = 98;
 // the armoured train (shared/train.js): its holders deploy aboard one of its wagons (server/game.js spawn)
 export const TRAIN_SPAWN = 97;

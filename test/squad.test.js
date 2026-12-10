@@ -135,14 +135,34 @@ test('spawning on a squadmate in a vehicle seats you in a free seat of it; a ful
   assert.notEqual(b.s.seat, a.s.seat);
   assert.equal(tank.occ[b.s.seat], b.id);
   assert.ok(b.alive);
-  // full: no seat left, so a is no spawn point, and b goes to the nearest base instead
+  // full: no seat left, so a is no spawn point just now, and b waits for one (not sent to a base it didn't pick)
   game.leaveVehicle(b, true); b.s.alive = 0; b.health = 0;
   for (let i = 0; i < VDEF[tank.type].seats.length; i++) if (tank.occ[i] < 0) tank.occ[i] = 99;
   assert.equal(game.safeSquadMate(a), false);
   game.spawn(b, SQUAD_SPAWN + a.id);
-  assert.equal(b.s.veh, -1, 'not into a full vehicle');
+  assert.ok(!b.alive && b.s.veh === -1, 'not into a full vehicle: still waiting');
   // hurt just now: not a spawn
   for (let i = 0; i < tank.occ.length; i++) if (tank.occ[i] === 99) tank.occ[i] = -1;
   a.lastDamageTick = game.tick;
   assert.equal(game.safeSquadMate(a), false);
+});
+
+test('spawning on a squadmate in a firefight waits for them (not the nearest base); clear again, onto them', () => {
+  const { game, a, b, e } = trio();
+  game.kill(e, null, KW.WORLD, false, true); e.spawnChoice = -1;   // (the enemy out of it: only the shooting keeps a from being a spawn)
+  game.kill(b, null, KW.WORLD, false, true);
+  b.respawnTick = game.tick; b.spawnChoice = SQUAD_SPAWN + a.id;
+  a.lastFireTick = game.tick;   // a is shooting: no spawn for a while (ABILITY.squadSafe)
+  assert.equal(game.safeSquadMate(a), false);
+  for (let i = 0; i < 2; i++) { game.update(); a.lastFireTick = game.tick; }
+  assert.ok(!b.alive, 'b waits, not deployed elsewhere');
+  a.lastFireTick = a.lastDamageTick = -9999;
+  for (let i = 0; i < TICK_RATE && !b.alive; i++) { game.update(); a.lastFireTick = a.lastDamageTick = -9999; }
+  assert.ok(b.alive, 'a clear again: b deploys');
+  assert.ok(Math.hypot(b.s.x - a.s.x, b.s.z - a.s.z) < 4, 'beside a');
+  // a squadmate gone from the squad isn't waited for
+  game.kill(b, null, KW.WORLD, false, true);
+  b.respawnTick = game.tick; b.spawnChoice = SQUAD_SPAWN + a.id; a.squad = 3;
+  game.update();
+  assert.ok(b.alive, 'not in the squad any more: the nearest base');
 });

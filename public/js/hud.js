@@ -976,6 +976,10 @@ export class Hud {
       const c = P(p.x, y, p.z); if (!c) continue;
       this.deployPts.push({ id: p.id, x: c.x, y: c.y });
       const sel = p.id === this.selectedSpawn, rad = p.mate ? 11 : Math.max(24, FLAG.radius * pxPerM * 1.35);
+      if (p.blocked) {   // the squadmate picked, no spawn just now: why, over them
+        ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
+        ctx.strokeText(p.blocked, c.x, c.y + rad + 12); ctx.fillStyle = '#ff4a3a'; ctx.fillText(p.blocked, c.x, c.y + rad + 12);
+      }
       if (p.contested) {   // under attack: still a spawn point, with a warning over it
         ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
         ctx.strokeText('CONTESTED', c.x, c.y - rad - 8); ctx.fillStyle = '#ff4a3a'; ctx.fillText('CONTESTED', c.x, c.y - rad - 8);
@@ -987,16 +991,17 @@ export class Hud {
     }
     ctx.setLineDash([]);
     const t = Math.max(0, g.respawn);
-    this.set('dinfo', this.el.deployInfo, g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
+    const held = pts.find((p) => p.blocked && p.id === this.selectedSpawn), why = held && { 'DOWN': 'is down', 'NO SEAT': 'has no free seat', 'IN THE AIR': 'is in the air', 'IN A FIREFIGHT': 'is in a firefight' }[held.blocked];
+    this.set('dinfo', this.el.deployInfo, held && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for ${held.name} · ${held.blocked.toLowerCase()}` : `${held.name} ${why} · you'll deploy when they're clear`) : g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
     this.set('dteam', this.el.teamTag, `${TEAM_NAMES[g.team]}`);
     this.el.teamTag.style.color = TEAM_CSS[g.team];
   }
   // the spawn choices as a list beside the map (the map stays clickable too)
   spawnListDom(g, pts) {
-    const key = pts.map((p) => `${p.id}:${p.mate || ''}:${p.contested ? 1 : 0}`).join(',') + '|' + this.selectedSpawn + '|' + g.team;
-    const drop = pts.find((p) => p.id === AIRDROP_SPAWN), dropText = drop ? (drop.wait > 0.05 ? `IN ${Math.ceil(drop.wait)} S` : 'JUMP NOW') : '';
+    const key = pts.map((p) => `${p.id}:${p.mate || ''}:${p.contested ? 1 : 0}:${p.blocked || ''}`).join(',') + '|' + this.selectedSpawn + '|' + g.team;
+    const drop = pts.find((p) => p.id === AIRDROP_SPAWN), dropText = drop ? (drop.call ? `ON CALL · ${Math.ceil(drop.wait)} S` : drop.wait > 0.05 ? `IN ${Math.ceil(drop.wait)} S` : 'JUMP NOW') : '';
     // (the airdrop's countdown is written into its row as it runs: the list rebuilt each second had swallowed clicks)
-    const fresh = !!drop && drop.wait > 0.05 && this.selectedSpawn !== AIRDROP_SPAWN;   // (flashing while the plane comes in and it isn't picked)
+    const fresh = !!drop && !drop.call && drop.wait > 0.05 && this.selectedSpawn !== AIRDROP_SPAWN;   // (flashing while the plane comes in and it isn't picked)
     if (this.cache.spawnList === key) {
       if (drop && this.cache.dropText !== dropText) { this.cache.dropText = dropText; const r = $('#spawnList .drop .ref'); if (r) r.textContent = dropText; }
       if (this.cache.dropFresh !== fresh) { this.cache.dropFresh = fresh; $('#spawnList .drop')?.classList.toggle('fresh', fresh); }
@@ -1010,6 +1015,7 @@ export class Hud {
       const sym = isHq ? 'HQ' : f ? f.name : '';
       const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
       if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}${fresh ? ' fresh' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
+      if (p.blocked) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">${p.blocked}</span></button>`;
       if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
       return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
     }).join('');
@@ -1028,20 +1034,25 @@ export class Hud {
     const beacon = g.marks?.get('beacon');   // (the squad's spawn beacon, while it stands)
     if (beacon) pts.push({ id: BEACON_SPAWN, x: beacon.x, y: beacon.y, z: beacon.z, mate: 'beacon' });
     const drop = g.airdrop;   // (our side's transport plane, on its way to its drop zone or over it: main.js airdropState)
-    if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait });
+    if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait, call: drop.call });
     (g.holds || []).forEach((h, li) => {   // the armoured train our side holds: aboard it (game.js spawn)
       if (h.owner !== g.team) return;
       const v = vehiclesOf(g).find((q) => q.alive && q.type === 10 && (q.line ?? 0) === li);
       if (v) pts.push({ id: TRAIN_SPAWN, x: v.x, y: v.y + 1.2, z: v.z, mate: 'Armoured train', contested: !!h.contested });
     });
     // squadmates: on foot somewhere safe, or in a vehicle with a free seat (the server's spawnSafe says which: game.js
-    // safeSquadMate), into that seat
+    // safeSquadMate), into that seat. The one picked stays listed while they're no spawn (blocked: why - in a firefight,
+    // in the air, down, no free seat), so the pick holds and comes good when they're clear (the server waits too:
+    // waitForMate) instead of moving to some other point
     for (const o of g.others || g.remote.values()) {
-      if (!o.spawnSafe || !o.alive || o.team !== g.team || o.squad !== g.squad || o.id === g.myId) continue;
-      const v = o.veh >= 0 ? vehiclesOf(g).find((q) => q.id === o.veh) : null;
-      if (o.veh >= 0 && !v) continue;
-      const kind = v ? MATE_RIDES[v.type] || 'vehicle' : '';
-      pts.push({ id: SQUAD_SPAWN + o.id, x: v ? v.x : o.x, y: v ? v.y : o.y, z: v ? v.z : o.z, mate: v ? `${o.name || 'squadmate'}’s ${kind}` : o.name || 'squadmate', veh: !!v });
+      if (o.team !== g.team || o.squad !== g.squad || o.id === g.myId) continue;
+      const id = SQUAD_SPAWN + o.id, ok = o.spawnSafe && o.alive;
+      if (!ok && id !== this.selectedSpawn) continue;
+      const v = o.alive && o.veh >= 0 ? vehiclesOf(g).find((q) => q.id === o.veh) : null;
+      if (ok && o.veh >= 0 && !v) continue;
+      const kind = v ? MATE_RIDES[v.type] || 'vehicle' : '', name = o.name || 'squadmate';
+      const blocked = ok ? '' : !o.alive ? 'DOWN' : o.veh >= 0 ? 'NO SEAT' : o.chute ? 'IN THE AIR' : 'IN A FIREFIGHT';
+      pts.push({ id, x: v ? v.x : o.x, y: v ? v.y : o.y, z: v ? v.z : o.z, mate: v ? `${name}’s ${kind}` : name, name, veh: !!v, blocked });
     }
     return pts;
   }

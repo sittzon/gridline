@@ -203,7 +203,7 @@ const G = {
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
   time: 0, deathCam: 0, spawnT: 99, killer: -1, streak: 0, lastKillT: -99, multi: 0, revived: false, suppress: 0, shocks: [], heat: [], inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
-  passes: [null, null], airdrop: null,   // the transport planes' passes ({ tick0 }; drawPlanes) and our side's jump, while it can still be had (airdropState)
+  passes: [null, null], passOut: [null, null], airdrop: null,   // the transport planes' passes ({ tick0 }; drawPlanes; a side's last one still climbing out as the next musters) and our side's jump (airdropState)
 };
 const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
 // objects outside the view frustum are written here instead: drawn into the shadow map only (their shadows can still
@@ -1052,7 +1052,7 @@ const net = new Net({
     G.lampsBroken.clear(); for (const i of w.brokenLamps || []) if (map.lamps[i]) { G.lampsBroken.add(i); extras.redo.add(i); }   // lamps already shot out
     for (const f of w.burnt || []) charred(f.kind, f.i);                     // trees and bushes the fire has been through
     for (const f of w.burning || []) catchFire(f.kind, f.i, f.dur, f.age);   // and those burning now
-    G.passes = [null, null]; for (const q of w.passes || []) G.passes[q.team] = { tick0: q.tick0 };   // transport planes still on their way
+    G.passes = [null, null]; G.passOut = [null, null]; for (const q of w.passes || []) G.passes[q.team] = { tick0: q.tick0 };   // transport planes still on their way (or mustering)
     renderer.refreshProps?.();
     w.towers.forEach(({ dir, landed }, i) => {   // masts already down (or coming down) when we arrive
       const t = map.towers[i]; if (!t || dir < 0) return;
@@ -3404,40 +3404,46 @@ const CHUTE_COL = [[0.33, 0.37, 0.27], [0.5, 0.45, 0.32]], CHUTE_LINE = [0.18, 0
 const chM = new Float32Array(16), chA = [0, 0, 0], chB = [0, 0, 0];
 // The transport planes' passes (shared/flyover.js): each side's flies in over its HQ as a round starts, and while it's over
 // its drop zone the side may deploy from its ramp (AIRDROP_SPAWN). Its path is the map's; only when it set out is sent.
-// passAt(team, tick) -> { P, t } while that side's plane is in the air at that server tick
-function passAt(team, tick) {
-  const q = G.passes[team];
+// passAt(team, tick) -> { P, t } while that side's plane is in the air at that server tick (early: or still mustering, t < 0)
+function passAt(team, tick, early = false, q = G.passes[team]) {
   if (!q || !map?.hqs) return null;
   if (q.map !== map) { q.P = passPath(map, team); q.map = map; }
   const t = (tick - q.tick0) / TICK_RATE;
-  return t >= 0 && t <= q.P.dur ? { P: q.P, t } : null;
+  return (t >= 0 || early) && t <= q.P.dur ? { P: q.P, t } : null;
 }
-// our side's jump, while it can still be had: where the plane is (or will be when the ramp opens) and how long until it does
+// our side's jump: where the plane is (or will be when the ramp opens) and how long until it does. The Airdrop is always
+// there to pick: with no plane on its way it's on call (call: picking it musters one, PASS.muster s, then it sets out)
 function airdropState() {
-  const n = G.inGame && G.team >= 0 && G.team < 2 ? passAt(G.team, net.serverTick()) : null, P = n?.P;
-  if (!P || P.drop[1] <= P.drop[0] || n.t > P.drop[1]) {
+  if (!(G.inGame && G.team >= 0 && G.team < 2 && map?.hqs)) return (G.airdrop = null);
+  const n = passAt(G.team, net.serverTick(), true);
+  let P = n?.P, t = n?.t, call = false;
+  if (!P || P.drop[1] <= P.drop[0] || t > P.drop[1]) {
+    if (G.callPath?.map !== map || G.callPath.team !== G.team) G.callPath = { map, team: G.team, P: passPath(map, G.team) };
+    P = G.callPath.P; t = -PASS.muster; call = true;
+  }
+  if (P.drop[1] <= P.drop[0]) {   // (no drop zone on this map)
     G.airdrop = null;
-    if (hud.selectedSpawn === AIRDROP_SPAWN) { hud.selectedSpawn = hud.nearestSpawn({ ...G, map }, G.deathPos); hud.cache.spawnList = ''; }   // (gone: the server sends us to the nearest base anyway)
+    if (hud.selectedSpawn === AIRDROP_SPAWN) { hud.selectedSpawn = hud.nearestSpawn({ ...G, map }, G.deathPos); hud.cache.spawnList = ''; }
     return null;
   }
-  const o = P.at(clamp(n.t, P.drop[0], P.drop[1]), G.airdrop?.at || {});
+  const o = P.at(clamp(t, P.drop[0], P.drop[1]), G.airdrop?.at || {});
   if (!P.line) { const a = P.at(P.drop[0]), b = P.at(P.drop[1]); P.line = [a.x, a.z, b.x, b.z]; }   // (the drop zone along its track, for the deploy map)
-  return (G.airdrop = { x: o.x, y: o.y, z: o.z, wait: Math.max(0, P.drop[0] - n.t), at: o, line: P.line });
+  return (G.airdrop = { x: o.x, y: o.y, z: o.z, wait: Math.max(0, P.drop[0] - t), at: o, line: P.line, call, muster: !call && t < 0 });
 }
 // the deploy screen's line under the spawn points: our jump's countdown once we've asked for it, else (the plane on its way,
 // another point picked) that it's coming - in the accent colour, as the Airdrop row flashes (hud.spawnListDom)
 function airdropWait() {
   const a = airdropState(), mine = G.deployRequested && G.spawnWant === AIRDROP_SPAWN;
-  const hint = !!a && !G.deployRequested && a.wait > 0.05;
+  const hint = !!a && !a.call && !G.deployRequested && a.wait > 0.05;
   if (G.dropHint !== hint) { G.dropHint = hint; hud.el.deployInfo.classList.toggle('drop', hint); }
   if (a && mine && a.wait > 0.05) return `Jumping in ${Math.ceil(a.wait)} s`;
-  return hint ? `Transport inbound · airdrop in ${Math.ceil(a.wait)} s` : undefined;
+  return hint ? `${a.muster ? 'Transport mustering' : 'Transport inbound'} · airdrop in ${Math.ceil(a.wait)} s` : undefined;
 }
 const planePose = {}, planeArgs = {}, planeVel = [0, 0, 0];
 function drawPlanes(eye, dt) {
   const rt = G.renderTick ?? 0;
-  for (let team = 0; team < 2; team++) {
-    const n = passAt(team, rt);
+  for (let j = 0; j < 4; j++) {
+    const team = j & 1, n = passAt(team, rt, false, j < 2 ? G.passes[team] : G.passOut[team]);
     if (!n) continue;
     const o = n.P.at(n.t, planePose), d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
     // the ramp opens over the 3 s before the drop zone and shuts over the 3 s after it
@@ -3450,7 +3456,7 @@ function drawPlanes(eye, dt) {
     // its four turboprops, heard from far off: the speed toward us bends their pitch (Doppler)
     planeVel[0] = o.vx; planeVel[1] = o.vy; planeVel[2] = o.vz;
     const toward = d > 1 ? -((o.x - eye[0]) * o.vx + (o.y - eye[1]) * o.vy + (o.z - eye[2]) * o.vz) / d : 0;
-    if (d < 3200) audio.plane?.(team, [o.x, o.y, o.z], 343 / (343 - clamp(toward, -200, 200)), d, G.frame);   // (out of hearing past 3.2 km: the bombers' gate)
+    if (d < 3200) audio.plane?.(j < 2 ? team : 'out' + team, [o.x, o.y, o.z], 343 / (343 - clamp(toward, -200, 200)), d, G.frame);   // (out of hearing past 3.2 km: the bombers' gate)
   }
   for (const b of window.BF?.debugPlanes || []) {   // (dev: BF.debugPlanes = [{ x, y, z, yaw, pitch, roll, team, ramp, lod }])
     writePlane(dyn, { prop: G.time * 27, beacon: (G.time % 1.2) < 0.12, ...b, lod: b.lod ?? 0 });
@@ -5422,11 +5428,16 @@ function onEvents(r) {
       }
       case E.AID: { const kind = r.u8(), by = r.u8(), n = r.u8(); onAid(kind, by, n); break; }   // help arriving (to us)
       case E.PASS: {   // a side's transport plane set out (shared/flyover.js: its path is the map's)
-        const team = r.u8(), tick0 = r.u32(); if (team < 2) G.passes[team] = { tick0 };
+        const team = r.u8(), tick0 = r.u32();
+        if (team < 2) {
+          const was = G.passes[team];   // (its last plane, still climbing out: drawn till it's gone)
+          if (was && was.tick0 !== tick0 && passAt(team, net.serverTick(), false, was)) G.passOut[team] = was;
+          G.passes[team] = { tick0 };
+        }
         // told in a line of text to those in the battle (ours: when its ramp opens; theirs: that it's coming); on the deploy
         // screen a cue, and the Airdrop flashes with its countdown (airdropWait)
         if (team < 2 && G.inGame && !net.spectate) {
-          const n = passAt(team, tick0), lead = n && n.P.drop[1] > n.P.drop[0] ? Math.ceil(n.P.drop[0]) : 0;
+          const n = passAt(team, net.serverTick(), true), lead = n && n.P.drop[1] > n.P.drop[0] ? Math.ceil(n.P.drop[0] - n.t) : 0;   // (a plane mustering sets out PASS.muster s on)
           if (G.alive) hud.chat(null, 0, team === G.team ? (lead ? `Transport inbound · airdrop in ${lead} s` : 'Transport inbound') : 'Enemy transport inbound');
           else if (team === G.team && lead) { audio.click(1300, 0.3); setTimeout(() => audio.click(1700, 0.3), 140); }
         }
@@ -7306,6 +7317,7 @@ function frameBody(now) {
   if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList }));
   if (!hud.el.deploy.hidden) {
     $('#requestRevive').hidden = !canRequestRevive();
+    if (G.deployRequested && G.phase === 0 && hud.selectedSpawn !== G.spawnWant) deployNow();   // (another point picked while waiting - for a squadmate, the plane: that one instead)
     const waitInfo = waitingPanel() ?? airdropWait();
     hud.drawDeploy(hudView('deploy', { map, others, waitInfo, vehiclesList: vehList }), renderer);
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
