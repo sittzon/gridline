@@ -1957,6 +1957,132 @@ function drawSkirtFarm(f) {
 // ---- the ruined forts (desert; map.forts): its round towers, gatehouses with their doors standing open, and the rock
 // stairs up the walls, from the Blender models (the curtain walls are the destructible blocks, in adobe)
 const fortM = mat4.create(), FORT_MUD = [0.62, 0.48, 0.33], FORT_WOOD = [0.24, 0.16, 0.1], FORT_DOOR = [0.34, 0.24, 0.15], FORT_IRON = [0.11, 0.1, 0.1], FORT_ROCK = [0.5, 0.41, 0.31];
+// ---- a strike round's AA bunkers, dressed (shared/gen/base.js lays out their colliders: the pillbox, u 0..8 v 0..8, its
+// gun pit u 9..15 v 1.5..7.5, in a frame of their own - map.base.bunkers: cx, cz, o a quarter turn each, y0 the floor).
+// Drawn from primitives over them and cached still: the concrete's footing, formwork joints and the hoods over its firing
+// slits, steel doors standing open, camouflage paint by the biome, a sandbag parapet and a camouflage net on the roof with
+// a periscope, a radio mast, a searchlight and vents; the pit's sandbagged rim, duckboards, ready racks of shells, crates,
+// spare barrels and spent cases. None of it is solid (the colliders are the server's): small, or flush on what is.
+const bkR = mat4.create(), bkL = mat4.create(), bkT = mat4.create();
+const BK = { concrete: [0.36, 0.355, 0.34], steel: [0.2, 0.22, 0.19], door: [0.25, 0.28, 0.2], bag: [0.47, 0.42, 0.31], bagDry: [0.6, 0.54, 0.4], net: [0.24, 0.27, 0.17], netB: [0.3, 0.26, 0.17],
+  wood: [0.38, 0.3, 0.2], crate: [0.27, 0.3, 0.19], brass: [0.75, 0.58, 0.27], shell: [0.32, 0.34, 0.27], white: [0.78, 0.77, 0.72], red: [0.6, 0.08, 0.06], lamp: [1.6, 1.25, 0.7] };
+function bunkerPaint() {   // camouflage by the land: winter whitewash, desert sand and ochre, else olive and brown
+  const B = biome(map.biome);
+  return B.snow ? [[0.74, 0.75, 0.74], [0.56, 0.57, 0.56]] : B.terrain?.desert || B.sand ? [[0.6, 0.5, 0.34], [0.45, 0.36, 0.24]] : [[0.3, 0.32, 0.21], [0.34, 0.27, 0.19]];
+}
+function drawBunkers(eye) {
+  const list = map.base?.bunkers;
+  if (!list) return;
+  const night = renderer.E.night > 0.5 ? 1 : 0;
+  list.forEach((b, i) => {
+    const d = Math.hypot(b.cx - eye[0], b.cz - eye[2]);
+    if (d > 900) return;
+    const lod = d < 70 ? 0 : d < 240 ? 1 : 2;
+    if (!writerFor(b.cx, b.y0 + 2, b.cz, 14)) return;
+    cachedDraw('bunker' + i, `${map.hash}|${lod}|${night}`, dyn, (w) => writeBunker(w, b, lod, night), true);
+  });
+}
+function writeBunker(w, b, lod, night) {
+  mat4.compose(bkR, b.cx, b.y0, b.cz, -b.o * Math.PI / 2, 0, 0, 1, 1, 1);
+  let seed = (Math.round(b.cx * 13 + b.cz * 7) >>> 0) || 1;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  // an axis-aligned box in the bunker's frame, by its corners (u, v along the frame, y over the floor)
+  const BX = (u0, v0, y0, u1, v1, y1, col, mat, shape = SHAPE.BOX, info = 0) => w.box(bkR, (u0 + u1) / 2 - 7.5, (y0 + y1) / 2, (v0 + v1) / 2 - 4.5, u1 - u0, y1 - y0, v1 - v0, col, mat, shape, 0, 0, info);
+  // a turned one, by its middle and size
+  const RB = (u, v, y, yaw, pitch, roll, sx, sy, sz, col, mat, shape = SHAPE.BOX, info = 0) => {
+    mat4.compose(bkL, u - 7.5, y, v - 4.5, yaw, pitch, roll, 1, 1, 1); mat4.multiply(bkT, bkR, bkL);
+    w.box(bkT, 0, 0, 0, sx, sy, sz, col, mat, shape, 0, 0, info);
+  };
+  // a course of sandbags along a line (u0, v0) -> (u1, v1) at y, each a little askew
+  const bags = (u0, v0, u1, v1, y, col = BK.bag) => {
+    const L = Math.hypot(u1 - u0, v1 - v0), n = Math.max(1, Math.round(L / 0.6)), yaw = Math.atan2(-(v1 - v0), u1 - u0);
+    for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; RB(u0 + (u1 - u0) * t, v0 + (v1 - v0) * t, y + 0.12, yaw + (rnd() - 0.5) * 0.12, 0, (rnd() - 0.5) * 0.06, L / n * 0.97, 0.24, 0.36, rnd() < 0.3 ? BK.bagDry : col, MAT.SANDBAG, SHAPE.BOX); }
+  };
+  const [paintA, paintB] = bunkerPaint(), H = 2.6, top = 3.3;
+  // ---- the pillbox's concrete: a footing round it (open at the doors), the hoods over its firing slits, the drip edge
+  BX(-0.14, -0.14, -0.4, 0, 3.2, 0.32, BK.concrete, MAT.CONCRETE); BX(-0.14, 4.8, -0.4, 0, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
+  BX(8, -0.14, -0.4, 8.14, 3.2, 0.32, BK.concrete, MAT.CONCRETE); BX(8, 4.8, -0.4, 8.14, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
+  BX(0, -0.14, -0.4, 8, 0, 0.32, BK.concrete, MAT.CONCRETE); BX(0, 8, -0.4, 8, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
+  BX(0.5, -0.42, 1.9, 7.5, 0, 2.02, BK.concrete, MAT.CONCRETE); BX(0.5, 8, 1.9, 7.5, 8.42, 2.02, BK.concrete, MAT.CONCRETE);   // (the hoods)
+  for (const [v0, v1] of [[1.5, 3.2], [4.8, 6.5]]) { BX(-0.42, v0, 1.9, 0, v1, 2.02, BK.concrete, MAT.CONCRETE); BX(8, v0, 1.9, 8.42, v1, 2.02, BK.concrete, MAT.CONCRETE); }
+  BX(0.5, -0.05, 1.48, 7.5, 0, 1.55, BK.steel, MAT.METAL); BX(0.5, 8, 1.48, 7.5, 8.05, 1.55, BK.steel, MAT.METAL);   // (the slits' steel sills)
+  for (const [v0, v1] of [[1.5, 3.2], [4.8, 6.5]]) { BX(-0.05, v0, 1.48, 0, v1, 1.55, BK.steel, MAT.METAL); BX(8, v0, 1.48, 8.05, v1, 1.55, BK.steel, MAT.METAL); }
+  BX(-0.32, -0.32, H - 0.06, 8.32, 8.32, H, [0.27, 0.27, 0.26], MAT.CONCRETE);   // (the slab's drip edge, darker)
+  if (lod < 2) {
+    // formwork joints: a line every 2 m up the walls and one along them under the slits
+    for (let s = 2; s < 8; s += 2) for (const [u, v, du, dv] of [[s, -0.015, 0.05, 0.015], [s, 8, 0.05, 0.015], [-0.015, s, 0.015, 0.05], [8, s, 0.015, 0.05]]) {
+      if (dv === 0.05 && Math.abs(s - 4) < 1) continue;   // (the doors)
+      BX(u - du / 2, v, 0.32, u + du / 2, v + dv, 1.48, BK.concrete, MAT.CONCRETE);
+    }
+    for (const [u0, v0, u1, v1] of [[0, -0.015, 8, 0], [0, 8, 8, 8.015], [-0.015, 0, 0, 3.2], [-0.015, 4.8, 0, 8], [8, 0, 8.015, 3.2], [8, 4.8, 8.015, 8]]) BX(u0, v0, 0.86, u1, v1, 0.9, BK.concrete, MAT.CONCRETE);
+    // camouflage paint: worn blotches in the land's two colours over the walls, clear of the slits and doors
+    const walls = [[0, -0.03, 1, 0], [0, 8.0, 1, 0], [-0.03, 0, 0, 1], [8.0, 0, 0, 1]];
+    for (const [u, v, du, dv] of walls) for (let k = 0; k < 5; k++) {
+      const s0 = 0.3 + rnd() * 6.4, len = 0.8 + rnd() * 1.6, y0 = 0.35 + rnd() * 0.7, h = 0.25 + rnd() * 0.5, upper = rnd() < 0.35;
+      const s1 = Math.min(7.8, s0 + len), ya = upper ? 2.05 : y0, yb = upper ? 2.05 + Math.min(0.45, h) : Math.min(1.45, y0 + h);
+      if (dv && ((s0 < 4.9 && s1 > 3.1) && !upper)) continue;
+      const col = rnd() < 0.5 ? paintA : paintB;
+      if (du) BX(s0, v, ya, s1, v + 0.03, yb, col, MAT.PAINT, SHAPE.BOX, 0.6); else BX(u, s0, ya, u + 0.03, s1, yb, col, MAT.PAINT, SHAPE.BOX, 0.6);
+    }
+  }
+  // ---- its doors: steel frames, each leaf standing open against the wall beside its doorway, hinges
+  for (const [u, out] of [[0, -1], [8, 1]]) {
+    const f = u + (out > 0 ? 0 : -0.04), g = u + (out > 0 ? 0.04 : 0);
+    BX(f, 3.12, 0, g, 3.22, 2.12, BK.steel, MAT.METAL); BX(f, 4.78, 0, g, 4.88, 2.12, BK.steel, MAT.METAL); BX(f, 3.12, 2.05, g, 4.88, 2.14, BK.steel, MAT.METAL);
+    const lu = u + out * 0.07;
+    RB(lu, 2.42, 1.03, 0, 0, 0, 0.06, 2.0, 1.5, BK.door, MAT.PAINT, SHAPE.BOX, 0.55);
+    if (lod < 2) { for (const y of [0.35, 1.0, 1.65]) RB(lu + out * 0.035, 2.42, y, 0, 0, 0, 0.03, 0.06, 1.3, BK.steel, MAT.METAL); for (const y of [0.4, 1.7]) RB(u + out * 0.06, 3.15, y, 0, 0, 0, 0.1, 0.18, 0.1, BK.steel, MAT.METAL); }
+  }
+  // the front's sandbags beside its door, a plaque with the side's colour, a lamp over the door; a field telephone's box
+  // and its cable by the pit door
+  for (let c = 0; c < 3; c++) bags(-0.35, 5.0 + c * 0.1, -0.35, 7.6 - c * 0.1, c * 0.25);
+  if (lod < 2) {
+    BX(-0.04, 0.9, 0.95, 0, 2.0, 1.4, BK.white, MAT.PAINT, SHAPE.BOX, 0.4);
+    BX(-0.05, 0.95, 1.27, -0.04, 1.95, 1.35, MAST_TEAM[map.base.team], MAT.PAINT);
+    for (let k = 0; k < 3; k++) BX(-0.05, 1.05, 1.0 + k * 0.08, -0.04, 1.4 + (k % 2) * 0.35, 1.04 + k * 0.08, [0.1, 0.1, 0.1], MAT.PAINT);
+    RB(-0.25, 4.0, 2.3, 0, 0, 0, 0.32, 0.05, 0.08, BK.steel, MAT.METAL);
+    RB(-0.38, 4.0, 2.2, 0, 0, 0, 0.18, 0.22, 0.18, night ? BK.lamp : [0.55, 0.5, 0.35], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
+    BX(8, 5.6, 0.9, 8.16, 6.0, 1.4, [0.33, 0.36, 0.28], MAT.PAINT, SHAPE.BOX, 0.5);
+    BX(8.16, 5.75, 0.05, 8.2, 5.85, 0.9, BK.steel, MAT.RUBBER); BX(8.16, 5.75, 0.02, 9.0, 5.85, 0.06, BK.steel, MAT.RUBBER);
+    RB(8.45, 6.4, 0.3, 0, 0, 0, 0.18, 0.6, 0.18, BK.red, MAT.PAINT, SHAPE.CYL, 0.3);   // (an extinguisher)
+  }
+  // ---- the roof: two courses of sandbags round its edge, a camouflage net on a pole over the middle, its garnish
+  for (let c = 0; c < 2; c++) { const e = c * 0.08; bags(-0.1 + e, -0.05 + e, 8.1 - e, -0.05 + e, top + c * 0.24); bags(8.1 - e, 8.05 - e, -0.1 + e, 8.05 - e, top + c * 0.24); bags(-0.05 + e, 0.5, -0.05 + e, 7.5, top + c * 0.24); bags(8.05 - e, 7.5, 8.05 - e, 0.5, top + c * 0.24); }
+  RB(4, 4, top + 0.55, 0, 0, 0, 0.1, 1.1, 0.1, BK.wood, MAT.WOOD, SHAPE.CYL);
+  BX(2.2, 2.2, top + 1.06, 5.8, 5.8, top + 1.1, BK.net, MAT.CLOTH);
+  for (const [du, dv] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) RB(4 + du * 2.55, 4 + dv * 2.55, top + 0.8, Math.atan2(-dv, du), 0, -0.32, 1.9, 0.04, 3.6, BK.net, MAT.CLOTH);
+  if (lod < 2) for (let k = 0; k < 26; k++) { const a = rnd() * 6.28, r = rnd() * 3.2; RB(4 + Math.cos(a) * r, 4 + Math.sin(a) * r, top + 1.14 - Math.max(0, r - 1.8) * 0.33, rnd() * 6.28, (rnd() - 0.5) * 0.6, (rnd() - 0.5) * 0.6, 0.5 + rnd() * 0.5, 0.05, 0.25 + rnd() * 0.3, rnd() < 0.5 ? BK.net : BK.netB, MAT.CLOTH); }
+  // a periscope, two vent cowls, a radio mast with its aerial and guys, a searchlight facing out over the pit
+  RB(1.6, 6.4, top + 0.55, 0, 0, 0, 0.18, 1.1, 0.18, BK.steel, MAT.METAL, SHAPE.CYL);
+  RB(1.6, 6.4, top + 1.15, 0, 0, 0, 0.32, 0.24, 0.22, BK.steel, MAT.METAL);
+  for (const [u, v] of [[2.2, 1.6], [6.0, 6.6]]) { RB(u, v, top + 0.3, 0, 0, 0, 0.26, 0.6, 0.26, BK.concrete, MAT.CONCRETE, SHAPE.CYL); RB(u, v, top + 0.62, 0, 0, 0, 0.5, 0.25, 0.5, BK.steel, MAT.METAL, SHAPE.DOME); }
+  RB(6.9, 1.1, top + 3.0, 0, 0, 0, 0.1, 6, 0.1, BK.steel, MAT.METAL, SHAPE.CYL);
+  RB(6.9, 1.1, top + 7.0, 0, 0, 0, 0.03, 2.2, 0.03, [0.1, 0.1, 0.1], MAT.METAL, SHAPE.CYL);
+  if (lod < 2) for (const [u, v] of [[6.9, 6.3], [1.7, 1.1], [7.6, 0.3]]) {   // (the guys: from 5 m up the mast down to the roof's corners)
+    const du = u - 6.9, dv = v - 1.1, L = Math.hypot(du, dv, 5);
+    const dir = [du / L, -5 / L, dv / L], pitch = Math.asin(dir[1]), yaw = Math.atan2(-dir[0], -dir[2]);   // (down from the mast to the corner: along the box's z, as writeProjectiles lays a bomb)
+    mat4.compose(bkL, 6.9 + du / 2 - 7.5, top + 2.5, 1.1 + dv / 2 - 4.5, yaw, pitch, 0, 1, 1, 1); mat4.multiply(bkT, bkR, bkL);
+    w.box(bkT, 0, 0, 0, 0.025, 0.025, L, BK.steel, MAT.METAL);
+  }
+  RB(6.9, 4.0, top + 0.45, 0, 0, 0, 0.16, 0.9, 0.16, BK.steel, MAT.METAL, SHAPE.CYL);
+  RB(6.9, 4.0, top + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.7, 0.75, 0.7, [0.26, 0.29, 0.22], MAT.PAINT, SHAPE.CYL, 0.4);
+  RB(7.28, 4.0, top + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.6, 0.04, 0.6, night ? [2.4, 2.3, 1.9] : [0.7, 0.72, 0.7], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
+  // ---- the gun pit: sandbags along the top of its walls, duckboards, ready racks of shells, crates, spare barrels, cases
+  for (const [u0, v0, u1, v1] of [[9, 1.8, 15, 1.8], [9, 7.2, 15, 7.2], [14.7, 2.1, 14.7, 6.9], [9.3, 2.1, 9.3, 3.6], [9.3, 5.4, 9.3, 6.9]]) bags(u0, v0, u1, v1, 1.1);
+  if (lod < 2) for (let k = 0; k < 9; k++) BX(9.7 + k * 0.52, 2.15, 0.0, 10.12 + k * 0.52, 6.85, 0.05, BK.wood, MAT.WOOD);
+  for (const v of [2.5, 6.5]) {   // (the ready racks: wooden, against the far wall either side of the gun, a row of clips each)
+    BX(13.8, v - 0.6, 0, 14.4, v + 0.6, 0.75, BK.wood, MAT.WOOD);
+    if (lod < 2) for (let k = 0; k < 6; k++) for (let r = 0; r < 2; r++) RB(13.95 + r * 0.3, v - 0.5 + k * 0.2, 0.95, 0, 0, 0, 0.11, 0.42, 0.11, BK.brass, MAT.METAL, SHAPE.CAP);
+  }
+  BX(9.7, 6.0, 0, 10.6, 6.85, 0.5, BK.crate, MAT.WOOD); BX(9.75, 6.05, 0.5, 10.5, 6.8, 0.95, BK.crate, MAT.WOOD);
+  if (lod < 2) { BX(9.68, 6.3, 0.15, 9.7, 6.55, 0.35, [0.75, 0.7, 0.2], MAT.PAINT); BX(9.73, 6.3, 0.6, 9.75, 6.55, 0.8, [0.75, 0.7, 0.2], MAT.PAINT); }
+  BX(13.3, 6.4, 0, 13.7, 6.85, 0.12, BK.wood, MAT.WOOD); BX(10.6, 6.4, 0, 11.0, 6.85, 0.12, BK.wood, MAT.WOOD);   // (trestles)
+  for (const dz of [0, 0.18]) RB(12.15, 6.55 + dz, 0.22, Math.PI / 2, Math.PI / 2, 0, 0.12, 3.0, 0.12, BK.shell, MAT.METAL, SHAPE.CYL);   // (spare barrels)
+  if (lod === 0) for (let k = 0; k < 28; k++) {   // spent cases round the gun, lying where they fell
+    const a = rnd() * 6.28, r = 1.75 + rnd() * 0.7;
+    RB(12 + Math.cos(a) * r, 4.5 + Math.sin(a) * r, 0.07, rnd() * 6.28, Math.PI / 2, 0, 0.07, 0.3, 0.07, BK.brass, MAT.METAL, SHAPE.CYL);
+  }
+}
 function drawFort(eye) {
   if (MESH.fort_tower === undefined) return;
   const k = structK();
@@ -3462,7 +3588,7 @@ function passAt(team, tick, early = false, q = G.passes[team]) {
 // our side's jump: where the plane is (or will be when the ramp opens) and how long until it does. The Airdrop is always
 // there to pick: with no plane on its way it's on call (call: picking it musters one, PASS.muster s, then it sets out)
 function airdropState() {
-  if (!(G.inGame && G.team >= 0 && G.team < 2 && map?.hqs)) return (G.airdrop = null);
+  if (!(G.inGame && G.team >= 0 && G.team < 2 && map?.hqs) || G.strike) return (G.airdrop = null);   // (G.strike: a strike round has no airdrop - game.js startPasses)
   const n = passAt(G.team, net.serverTick(), true);
   let P = n?.P, t = n?.t, call = false;
   if (!P || P.drop[1] <= P.drop[0] || t > P.drop[1]) {
@@ -6460,7 +6586,8 @@ function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh)
 
 const camSeatA = [0, 0, 0], camSeatB = [0, 0, 0];
 const HELI_CAM = { back: 13, up: 3.2 };
-const PLANE_CAM = { back: 42, up: 9 };   // (a strike round's bomber: its pilot's chase view)   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
+const PLANE_CAM = { back: 42, up: 9 };
+const FLAK_CAM = { back: 5.5, close: 2.5, up: 1.9, rise: 2.4 }, PIT_CAM = { back: 2.6, close: 1.2, up: 2.1, rise: 1.2 };   // (PIT_CAM: a bunker's gun - over the gunner's shoulder, inside its pit: further back the pillbox's roof stood behind it, its sandbags and net filling the view)   // (an AA gun's view: m behind it, and less looking straight up; m over its pivot, and more)   // (a strike round's bomber: its pilot's chase view)   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
 function vehicleCamera(rv, yaw, pitch) {
   const S = VDEF[rv.type].seats[G.pred.seat];
   const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
@@ -6469,6 +6596,16 @@ function vehicleCamera(rv, yaw, pitch) {
     const T = VDEF[rv.type].turret, P = T?.pivot ?? [0, 2.0, 0.2], back = rv.type === VT.APC ? 7 : 8.5;
     const pv = toWorld(rv.x, rv.y, rv.z, rv.turret, P[0], P[1], P[2], [0, 0, 0]);
     eye = [pv[0] - d[0] * back, pv[1] + 1.7 - d[1] * back, pv[2] - d[2] * back];
+  } else if (S.cam === 'flak') {   // an anti-aircraft gun (the FLAK-2, a bunker's pit gun): behind it on the level, rising and closing in as it
+    // elevates, so the sky fills the view with the gun low in it - along the aim, as the turret's, it went under the gun,
+    // into the pit and the pillbox behind it - and pulled in short of anything built between it and the gun
+    const T = VDEF[rv.type].turret, pv = toWorld(rv.x, rv.y, rv.z, rv.turret, T.pivot[0], T.pivot[1], T.pivot[2], [0, 0, 0]);
+    const C = VDEF[rv.type].bunker ? PIT_CAM : FLAK_CAM, up = Math.max(0, Math.sin(pitch)), back = C.back - C.close * up, lift = C.up + C.rise * up;
+    const hx = -Math.sin(yaw), hz = -Math.cos(yaw), o = [pv[0], pv[1] + 1.2, pv[2]];
+    eye = [pv[0] - hx * back, pv[1] + lift, pv[2] - hz * back];
+    const ex = eye[0] - o[0], ey = eye[1] - o[1], ez = eye[2] - o[2], L = Math.hypot(ex, ey, ez);
+    const hit = map.raycast(o[0], o[1], o[2], ex / L, ey / L, ez / L, L, true);
+    if (hit.t < L) { const k = Math.max(0.15, (hit.t - 0.35) / L); eye = [o[0] + ex * k, o[1] + ey * k, o[2] + ez * k]; }
   } else if (S.cam === 'gun') {
     if (rv.type === VT.JEEP) {
       // jeep gunner: over the standing gunner's helmet, looking along the gun (which turns under the view)
@@ -7195,7 +7332,7 @@ function frameBody(now) {
   pm('w.birds');
   knockSigns(dt); drawFallenLamps(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); pm('w.wires'); drawPrints(eye); pm('w.prints'); drawOil(eye); pm('w.oil'); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawSkirtFarms(eye); drawTrack(eye); pm('w.structures');
+  drawWires(dt, eye); pm('w.wires'); drawPrints(eye); pm('w.prints'); drawOil(eye); pm('w.oil'); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawBunkers(eye); drawSkirtFarms(eye); drawTrack(eye); pm('w.structures');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   if (cpu.c.dressing) driftLeaves(dt, eye);

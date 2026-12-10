@@ -293,3 +293,8 @@ Like conquest's `respawn`, saved maps can carry their own (`saved.strike`).
 5. **A slow ground bleed.** While the attackers hold a majority of the bunkers, the base loses `STRIKE.bleed`
    (0.4% a 2.5 s step: ~10% a minute) of integrity as a pressure on the defenders, never below
    `STRIKE.flatten` + 10: the last stretch must come from the air.
+
+## After the first playtest (2026-12-10)
+- **The bunkers dressed:** each bunker's ground is levelled to its floor (`levelSite` in `shared/gen/base.js`) and the client dresses it from primitives (`drawBunkers` / `writeBunker` in `main.js`): concrete detail, open steel doors, camouflage by the biome, sandbags, a net, mast, periscope, searchlight, and the pit's racks, crates and spent cases. The colliders are unchanged.
+- **The bunker gun's camera:** over the gunner's shoulder inside the pit (`PIT_CAM`). Further back, the pillbox's roof filled the view whenever the gun faced away from it. It rises and closes in as the gun elevates, so the sky is clear.
+- **Bugs:** a rifle hit on a bunker gun or a bomber did NaN damage (types missing from `RIFLE_VS_VEH` / `VMASS`), so engineers mended the gun for ever. No airdrop in a strike round. The pit gun's enter radius now reaches from the pit door.

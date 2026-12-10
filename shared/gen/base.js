@@ -21,6 +21,7 @@ export const BASE_KINDS = [
   { kind: 'barracks', w: 16, d: 8, value: 1.5 },
   { kind: 'radar', w: 5, d: 5, value: 1.5 },
 ];
+export const BUNKER_FLAT = 1.5, BUNKER_EASE = 3.5;   // (a bunker's ground levelled: levelSite in strikeLayout)
 export const BASE = { r0: 30, r1: 240, step: 6, margin: 4, slope: 5, minTargets: 4, keep: 60 };   // (keep: every target this much nearer its own HQ than the enemy's)
 
 export function strikeLayout(data, team) {
@@ -165,7 +166,7 @@ export function strikeLayout(data, team) {
   // data.flags is the bunkers, so capture, spawning at a held flag, the flag row and the bots' weighing all hold.
   const oldFlags = data.flags;
   data.flags = [];   // (rectFree keeps off flags: the bunkers replace them)
-  const flags = [], W = 15, D = 9, foeAng = Math.atan2(foe.z - hq.z, foe.x - hq.x);
+  const flags = [], bunkers = [], W = 15, D = 9, foeAng = Math.atan2(foe.z - hq.z, foe.x - hq.x);
   // a site for a bunker on the ring, angles tried out from aim (n steps of da either way) -> site or null
   const bunkerSite = (aim, n, da) => {
     for (const keep of [BASE.keep, 0]) {   // (a cramped map: past the half-way line if it must)
@@ -183,6 +184,23 @@ export function strikeLayout(data, team) {
     }
     return null;
   };
+  // the ground under a bunker levelled to y (its floor): flat over its footprint and BUNKER_FLAT m round it, eased back into
+  // the land over BUNKER_EASE m more - an earthwork, so its doors and its pit are at the floor's height (on its highest
+  // ground, a slope had left a door 2 m up and the pit's walls 3 m tall inside) -> y
+  const heights = data.heights, N = Math.round(Math.sqrt(heights.length)), cell = data.size / (N - 1), half = data.size / 2;
+  const levelSite = (site, y) => {
+    const R = BUNKER_FLAT + BUNKER_EASE;
+    const i0 = Math.max(0, Math.floor((site.x0 - R + half) / cell)), i1 = Math.min(N - 1, Math.ceil((site.x1 + R + half) / cell));
+    const j0 = Math.max(0, Math.floor((site.z0 - R + half) / cell)), j1 = Math.min(N - 1, Math.ceil((site.z1 + R + half) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = -half + i * cell, z = -half + j * cell;
+      const d = Math.hypot(Math.max(site.x0 - x, 0, x - site.x1), Math.max(site.z0 - z, 0, z - site.z1));
+      if (d >= R) continue;
+      const k = d <= BUNKER_FLAT ? 1 : 1 - (d - BUNKER_FLAT) / BUNKER_EASE, w = k * k * (3 - 2 * k);
+      heights[j * N + i] += (y - heights[j * N + i]) * w;
+    }
+    return y;
+  };
   // the first toward the enemy, the others either side of it; any that finds no room near its aim, anywhere on the ring
   const aims = Array.from({ length: STRIKE.bunkers }, (_, k) => foeAng + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * STRIKE.bunkerSpread);
   for (let k = 0; k < aims.length * 2; k++) {
@@ -190,7 +208,7 @@ export function strikeLayout(data, team) {
     const site = k < aims.length ? bunkerSite(aims[k], 8, 0.09) : bunkerSite(foeAng, 35, 0.09);
     if (!site) continue;
     placed.push([site.x0 - 3, site.z0 - 3, site.x1 + 3, site.z1 + 3]);
-    const g = site.lo - 0.35, y0 = site.hi;
+    const g = site.lo - 0.35, y0 = levelSite(site, (site.lo + site.hi) / 2);
     const P = (u, v) => {
       const a = u - W / 2, b = v - D / 2;
       return site.o === 0 ? [site.cx + a, site.cz + b] : site.o === 1 ? [site.cx - b, site.cz + a] : site.o === 2 ? [site.cx - a, site.cz - b] : [site.cx + b, site.cz - a];
@@ -218,13 +236,15 @@ export function strikeLayout(data, team) {
     for (const [u0, v0, u1, v1] of [[9, 1.5, 15, 2.1], [9, 6.9, 15, 7.5], [14.4, 2.1, 15, 6.9], [9, 2.1, 9.6, 3.6], [9, 5.4, 9.6, 6.9]]) B(u0, v0, u1, v1, g, y0 + 1.1, KIND.WALL);
     const [gx, gz] = P(12, 4.5), [px, pz] = P(8.5, 0.6), [ox, oz] = P(15, 4.5);
     // its flag: the pole between the pillbox and the pit, the capture ring round both
-    const fy = map.heightAt(px, pz);
+    const fy = y0;   // (the ground levelled: levelSite)
     const baseId = add(px - 0.72, fy - 3, pz - 0.72, px + 0.72, fy + 0.5, pz + 0.72, KIND.POLE, 0);
     const poleId = add(px - 0.08, fy + 0.5, pz - 0.08, px + 0.08, fy + 8.6, pz + 0.08, KIND.POLE, 0);
     flags.push({ name: 'ABCDEF'[flags.length], x: px, z: pz, title: 'AA Bunker', approach: null, inner: 8, outer: 14, id: flags.length, y: fy, radius: FLAG.radius, baseId, poleId, bunker: true });
     data.vehicleSpawns.push({ team, type: 13, x: gx, z: gz, yaw: Math.atan2(-(ox - gx), -(oz - gz)), flag: flags.length - 1 });
-    // trees, bushes and loose props off it, as a target's
-    const on = (q) => q.x > site.x0 - 1.5 && q.x < site.x1 + 1.5 && q.z > site.z0 - 1.5 && q.z < site.z1 + 1.5;
+    bunkers.push({ cx: site.cx, cz: site.cz, o: site.o, y0, g, flag: flags.length - 1 });   // (the client dresses it: main.js drawBunkers)
+    // trees, bushes and loose props off it, as a target's - and every tree whose crown could hang over its gun pit, so the
+    // gun has the sky (STRIKE.bunkerSky m round the gun, past its crown's reach)
+    const on = (q) => (q.x > site.x0 - 1.5 && q.x < site.x1 + 1.5 && q.z > site.z0 - 1.5 && q.z < site.z1 + 1.5) || (q.r !== undefined && Math.hypot(q.x - gx, q.z - gz) < STRIKE.bunkerSky + (q.r || 2));
     for (const t of data.trees) if (on(t) && t.boxId != null) data.dormant.push(t.boxId);
     data.trees = data.trees.filter((t) => !on(t));
     const gone = new Set();
@@ -236,6 +256,6 @@ export function strikeLayout(data, team) {
   }
   if (flags.length) { for (const f of oldFlags) for (const id of [f.baseId, f.poleId]) if (id >= 0) data.dormant.push(id); data.flags = flags; }
   else data.flags = oldFlags;
-  data.base = { team, x: hq.x, z: hq.z, targets };
+  data.base = { team, x: hq.x, z: hq.z, targets, bunkers };
   return data;
 }

@@ -48,7 +48,7 @@ const NEUTRAL_INPUT = { seq: 0, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weap
 export const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 'Echo', 'Talon', 'Mako', 'Brick', 'Saber',
   'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Lynx', 'Vega', 'Wolf', 'Zulu', 'Rex',
   'Kilo', 'Ozzy', 'Pike', 'Quill', 'Shade', 'Torch'];
-const RIFLE_VS_VEH = [0.5, 6, 4, 0, 4, 1, 0.6, 4, 5, 5, 0, 0]; // rifle bullet damage per vehicle type (VT order)
+const RIFLE_VS_VEH = [0.5, 6, 4, 0, 4, 1, 0.6, 4, 5, 5, 0, 0, 2, 0.6]; // rifle bullet damage per vehicle type (VT order; a type missing here had made a hit's damage NaN: test/strike.test.js checks every type has one)
 const VHIST = 8; // tick, x, y, z, yaw, turret, pitch, roll (the hull's tilt: hullTilt)
 const lsTmp = [0, 0, 0], NO_LEAN = [0, 0, 0], eyeTmp = [0, 0, 0], pelletTmp = [0, 0, 0], guideM = [0, 0, 0], guideA = [0, 0, 0];
 const PHIST = 8; // a soldier's: tick, x, y, z, stance, alive, lean, yaw
@@ -95,7 +95,7 @@ function trainSpawns(map) {
   return out;
 }
 const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type, name.toLowerCase()]));   // a vehicle type's name in levels.js
-const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50, 50, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
+const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50, 50, 50, 8, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
 
 const AWAY_GRACE = 30000;   // ms a human whose connection dropped keeps their place for (a reload resumes it)
 // ms a socket that has the map may go without a message of the game's own (its client pings every second and
@@ -115,6 +115,7 @@ export const IDLE = { play: 60000, afk: 300000 };
 const CARRIER_SOLID = [[-20, -11, -120, 20, 18.5, 148], [-12, -8, -150, 12, 18.5, -120], [-41, 17.2, -159, 36, 19.6, 153], [26, 19.6, 6, 35, 62, 41]];
 const NO_BOXES = [], carrierPose = {}, carrierN = [0, 0, 0], shotN = [0, 0, 0];
 
+export { RIFLE_VS_VEH, VMASS };   // (for test/strike.test.js: every vehicle type has one)
 export class Game {
   constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = DEFAULT_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false, airdrop = false, mode = 'conquest' } = {}) {
     // seedMax (SEED_MAX on the server: 100 unless set): generated maps are seeds 1..seedMax, so the pool of
@@ -1314,6 +1315,7 @@ export class Game {
   }
 
   damageVehicle(v, amount, attacker, kw, silent = false) {
+    amount = Number(amount) || 0;   // (never NaN into hp: a vehicle at NaN can't die or be mended, and engineers mend it for ever)
     if (!v.alive || this.phase !== 0 || VDEF[v.type].invulnerable) return;
     if (VDEF[v.type].airproof && (kw === KW.BOMB || kw === KW.WRECK)) return;   // (a bunker gun: bombs and falling bombers can't silence it)
     const occupied = v.occ.some((o) => o >= 0);
@@ -2326,13 +2328,13 @@ export class Game {
   // for the Airdrop with none on its way starts PASS.muster s of mustering, then it sets out. E.PASS tells everyone the
   // tick it sets out (in the future while it musters); WELCOME the ones still under way.
   startPasses() {
-    if (!this.airdrop) { this.passes = []; return; }
+    if (!this.airdrop || this.mode === 'strike') { this.passes = []; return; }   // (a strike round has no airdrop: the attackers fly bombers, the defenders hold their bunkers)
     this.passes = [0, 1].map((team) => ({ team, tick0: this.tick, path: passPath(this.map, team), next: 0 }));
     for (const q of this.passes) this.evAll().u8(E.PASS).u8(q.team).u32(q.tick0);
   }
   // a side asked for the Airdrop: a plane musters, unless one is on its way already (or over its drop zone)
   callPass(team) {
-    if (!this.airdrop || this.phase !== 0 || team > 1 || this.airdropOpen(team)) return;
+    if (!this.airdrop || this.mode === 'strike' || this.phase !== 0 || team > 1 || this.airdropOpen(team)) return;
     this.passes = this.passes.filter((q) => this.tick - q.tick0 <= q.path.dur * TICK_RATE);   // (a plane climbing out stays in the sky till it's done)
     const q = { team, tick0: this.tick + Math.round(PASS.muster * TICK_RATE), path: passPath(this.map, team), next: 0 };
     this.passes.push(q);
