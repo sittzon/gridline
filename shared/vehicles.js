@@ -5,7 +5,7 @@ import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../fiel
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
 import { trainPlace, wagonGunMasked } from './train.js';
 
-export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11, BOMBER: 12 };
+export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11, BOMBER: 12, FLAKPIT: 13 };
 export const SEATS_MAX = 6;   // (the snapshot's occupancy bits: 0-3 and 5-6)
 export const isHeli = (type) => !!VDEF[type]?.heli;   // (the attack helicopter and the transport fly alike: stepHeli)
 export const isPlane = (type) => !!VDEF[type]?.plane;   // (a strike round's bomber: stepPlane)
@@ -202,6 +202,14 @@ export const VDEF = [
       { w: 1, pos: [0, 2.6, 3.2], exposed: false, cam: 'gun', face: 0, arc: Math.PI },
       { w: 1, pos: [0, 1.0, -10.9], exposed: false, cam: 'gun', face: Math.PI, arc: 1.2 },
     ],
+  },
+  {
+    // 13: a strike round's AA bunker gun (shared/gen/base.js: in each bunker's open pit): the FLAK-2's turret on a
+    // concrete pedestal. Its seat is its bunker's holders' alone (game.js takeable: the flag spawn.flag); bombs can't
+    // hurt it (airproof) - it's silenced by killing its crew or taking its bunker.
+    name: 'FLAK PIT', hp: 700, fixed: true, ground: false, airproof: true, bunker: true, circles: [0], radius: 1.6, half: [1.5, 1.1, 1.5], cy: 1.0, enterR: 3.2, respawn: 40,
+    turret: { seat: 0, pivot: [0, 1.75, 0.5], barrel: 2.9, twin: 1.15, rate: 1.9, pitchRate: 1.6, minPitch: -0.05, maxPitch: 1.35 },
+    seats: [{ w: 4, pos: [0, 1.75, 0], exposed: false, cam: 'turret' }],
   },
 ];
 

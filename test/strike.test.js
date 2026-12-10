@@ -13,6 +13,7 @@ import { generateMap, liveMap, KIND } from '../shared/map.js';
 import { strikeLayout, BASE } from '../shared/gen/base.js';
 import { levelDefinition } from '../shared/levels.js';
 import { Reader } from '../shared/protocol.js';
+import { encodeMap, decodeMap } from '../shared/mapfile.js';
 
 const quiet = () => {};
 const strikeGame = (o = {}) => new Game({ level: 20, mode: 'strike', bots: 0, log: quiet, ...o });   // (Bitter Saddle: 600 m)
@@ -252,4 +253,48 @@ test('a bomber\'s flight is predicted exactly: the pilot\'s inputs replayed on a
   for (const q of sent) stepVehicle(mine, { ...q, mz: Math.max(-1, Math.min(1, q.mz)) }, g.map, DT, g.envPhys, newVehEvent());
   const d = Math.hypot(mine.x - v.x, mine.y - v.y, mine.z - v.z);
   assert.ok(d < 0.01, `within a centimetre (${d.toFixed(4)} m)`);
+});
+
+test('the strike map\'s flags are the AA bunkers: the defenders hold them, their guns their holders\' alone', () => {
+  for (const level of [20, 42, 18]) for (const team of [0, 1]) {
+    const data = generateMap(level), before = data.flags.map((f) => [f.baseId, f.poleId]);
+    const m = liveMap(decodeMap(encodeMap(strikeLayout(decodeMap(encodeMap(data)), team))));
+    assert.ok(m.flags.length >= 2 && m.flags.every((f) => f.bunker), `${level}/${team}: bunkers in place of the flags (${m.flags.length})`);
+    for (const [b, p] of before) assert.ok(!m.alive[b] && !m.alive[p], 'the old flag poles gone');
+    const guns = m.vehicleSpawns.filter((s) => s.type === VT.FLAKPIT);
+    assert.equal(guns.length, m.flags.length, 'a gun in each');
+    for (const f of m.flags) {
+      const own = m.boxes.filter((b) => b.surface === 'bunker' && Math.hypot((b.min[0] + b.max[0]) / 2 - f.x, (b.min[2] + b.max[2]) / 2 - f.z) < 14);
+      assert.ok(own.length > 20 && own.every((b) => !b.destructible), 'its pillbox and pit, indestructible');
+    }
+  }
+  const g = strikeGame({ bots: 2 }), S = g.strike, [a, d] = [...g.players.values()];
+  a.team = S.attacker; d.team = 1 - S.attacker;
+  assert.ok(g.flags.every((f) => f.owner === 1 - S.attacker), 'held by the defenders from the start');
+  const gun = g.vehicles.find((v) => v.type === VT.FLAKPIT);
+  assert.equal(gun.team, 1 - S.attacker);
+  assert.ok(g.takeable(d, gun, 0) && !g.takeable(a, gun, 0), 'its seat the holders\' alone');
+  const hp = gun.hp;
+  g.damageVehicle(gun, 500, a, KW.BOMB);
+  assert.equal(gun.hp, hp, 'bombs can\'t silence it');
+  g.damageVehicle(gun, 100, a, KW.RIFLE);
+  assert.ok(gun.hp < hp, 'small arms can');
+});
+
+test('attackers standing in a bunker take it: its gun turns theirs, the defenders\' gunner put out', () => {
+  const g = strikeGame({ bots: 3 }), S = g.strike, [a, b, d] = [...g.players.values()];
+  for (const p of [a, b, d]) { p.bot = null; p.team = p === d ? 1 - S.attacker : S.attacker; }
+  const gun = g.vehicles.find((v) => v.type === VT.FLAKPIT), f = g.map.flags[gun.spawn.flag], i = gun.spawn.flag;
+  for (const p of [a, b, d]) if (!p.alive) g.deployAt(p, f.x, f.y, f.z, 0);
+  gun.occ[0] = d.id; d.s.veh = gun.id; d.s.seat = 0; g.syncOccupant(d, gun);
+  d.s.x = f.x + 60; d.s.z = f.z;   // (out of the ring, so only the attackers count)
+  let n = 0;
+  while (g.flags[i].owner !== S.attacker && n++ < 60 * TICK_RATE) {
+    for (const p of [a, b]) { if (!p.alive) g.deployAt(p, f.x, f.y, f.z, 0); p.s.x = f.x + 2; p.s.z = f.z + 2; p.s.y = f.y; }
+    g.update();
+  }
+  assert.equal(g.flags[i].owner, S.attacker, 'taken');
+  assert.equal(gun.team, S.attacker, 'the gun theirs');
+  assert.ok(d.s.veh !== gun.id && gun.occ[0] !== d.id, 'the defenders\' gunner put out');
+  assert.ok(g.takeable(a, gun, 0) && !g.takeable(d, gun, 0));
 });

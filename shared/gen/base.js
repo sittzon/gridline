@@ -9,7 +9,7 @@
 // boxes: [ids], value }] } (o: which way it faces, a quarter turn each; its front toward the HQ).
 import { mulberry32 } from '../../fieldkit/core/math.js';
 import { liveMap, KIND, WATER_LEVEL } from '../map.js';
-import { FLAG } from '../constants.js';
+import { FLAG, STRIKE } from '../constants.js';
 
 // what a base is made of, biggest first (placed in this order; any that finds no room is left out)
 export const BASE_KINDS = [
@@ -158,6 +158,84 @@ export function strikeLayout(data, team) {
     data.bushes = data.bushes.filter((b) => !on(b));
     targets.push({ kind: K.kind, x: site.cx, z: site.cz, o: site.o, w: K.w, d: K.d, boxes: ids, value: K.value });
   }
+  // ---- the AA bunkers (phase 4): STRIKE.bunkers round the base, spread round it from the side facing the enemy, each
+  // a pillbox (8 x 8 m, 1 m walls, a door at its front and one toward its gun pit) beside an open gun pit (a 6 m square
+  // of low walls, open toward the pillbox) with a FLAK pit gun (VT 13) in it. All of it indestructible (hp 0): a bunker
+  // is taken, never bombed. They are the strike map's flags: the conquest flags' poles are taken away (dormant) and
+  // data.flags is the bunkers, so capture, spawning at a held flag, the flag row and the bots' weighing all hold.
+  const oldFlags = data.flags;
+  data.flags = [];   // (rectFree keeps off flags: the bunkers replace them)
+  const flags = [], W = 15, D = 9, foeAng = Math.atan2(foe.z - hq.z, foe.x - hq.x);
+  // a site for a bunker on the ring, angles tried out from aim (n steps of da either way) -> site or null
+  const bunkerSite = (aim, n, da) => {
+    for (const keep of [BASE.keep, 0]) {   // (a cramped map: past the half-way line if it must)
+      const was = BASE.keep; BASE.keep = keep;
+      try {
+        for (let r = STRIKE.bunkerR[0]; r <= STRIKE.bunkerR[1]; r += 5) for (let j = 0; j <= 2 * n; j++) {
+          const a = aim + (j % 2 ? 1 : -1) * Math.ceil(j / 2) * da, cx = Math.round(hq.x + Math.cos(a) * r), cz = Math.round(hq.z + Math.sin(a) * r);
+          if (flags.some((f) => Math.hypot(f.x - cx, f.z - cz) < 45)) continue;
+          const fx = cx - hq.x, fz = cz - hq.z, o = Math.abs(fx) > Math.abs(fz) ? (fx > 0 ? 0 : 2) : (fz > 0 ? 1 : 3);   // (its pit out away from the base)
+          const Wx = o % 2 ? D : W, Dz = o % 2 ? W : D;
+          const ok = rectFree(cx - Wx / 2, cz - Dz / 2, cx + Wx / 2, cz + Dz / 2, 3);
+          if (ok && ok.hi - ok.lo < 2.2) return { cx, cz, o, x0: cx - Wx / 2, z0: cz - Dz / 2, x1: cx + Wx / 2, z1: cz + Dz / 2, ...ok };
+        }
+      } finally { BASE.keep = was; }
+    }
+    return null;
+  };
+  // the first toward the enemy, the others either side of it; any that finds no room near its aim, anywhere on the ring
+  const aims = Array.from({ length: STRIKE.bunkers }, (_, k) => foeAng + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * STRIKE.bunkerSpread);
+  for (let k = 0; k < aims.length * 2; k++) {
+    if (flags.length >= STRIKE.bunkers) break;
+    const site = k < aims.length ? bunkerSite(aims[k], 8, 0.09) : bunkerSite(foeAng, 35, 0.09);
+    if (!site) continue;
+    placed.push([site.x0 - 3, site.z0 - 3, site.x1 + 3, site.z1 + 3]);
+    const g = site.lo - 0.35, y0 = site.hi;
+    const P = (u, v) => {
+      const a = u - W / 2, b = v - D / 2;
+      return site.o === 0 ? [site.cx + a, site.cz + b] : site.o === 1 ? [site.cx - b, site.cz + a] : site.o === 2 ? [site.cx - a, site.cz - b] : [site.cx + b, site.cz - a];
+    };
+    const B = (u0, v0, u1, v1, ya, yb, kind) => { const [xa, za] = P(u0, v0), [xb, zb] = P(u1, v1); return add(xa, ya, za, xb, yb, zb, kind, 0, 'bunker'); };
+    // pillbox: u 0..8, v 0..8 (its front at u 0 toward the base), walls of 2 m pieces, a slit along the top course
+    const H = 2.6, T = 1;
+    const run = (u0, v0, u1, v1, gap) => {   // a wall along u or v, T thick, a door gap [from, to] along it; the slit: a 0.35 m gap under the roof except at the corners
+      const alongU = Math.abs(u1 - u0) > 0.1, L = alongU ? u1 - u0 : v1 - v0;
+      for (let s0 = 0; s0 < L - 0.01; s0 += 2) {
+        const s1 = Math.min(L, s0 + 2), mid = (s0 + s1) / 2;
+        if (gap && mid > gap[0] && mid < gap[1]) { const [ua, va] = alongU ? [u0 + s0, v0] : [u0, v0 + s0], [ub, vb] = alongU ? [u0 + s1, v0 + T] : [u0 + T, v0 + s1]; B(ua, va, ub, vb, y0 + 2.1, y0 + H, KIND.WALL); continue; }   // (the lintel over the door)
+        const corner = s0 < 0.5 || s1 > L - 0.5;
+        const [ua, va] = alongU ? [u0 + s0, v0] : [u0, v0 + s0], [ub, vb] = alongU ? [u0 + s1, v0 + T] : [u0 + T, v0 + s1];
+        B(ua, va, ub, vb, g, y0 + (corner ? H : 1.55), KIND.WALL);
+        if (!corner) B(ua, va, ub, vb, y0 + 1.9, y0 + H, KIND.WALL);
+      }
+    };
+    run(0, 0, 8, 0); run(0, 8 - T, 8, 8 - T);
+    run(0, T, 0, 8 - T, [2.2, 3.8]);   // the front door (toward the base)
+    run(8 - T, T, 8 - T, 8 - T, [2.2, 3.8]);   // the door to the pit
+    B(-0.3, -0.3, 8.3, 8.3, y0 + H, y0 + H + 0.7, KIND.ROOF);   // the roof slab, a hand's width over the walls
+    B(0.5, 0.5, 7.5, 7.5, g, y0 + 0.05, KIND.FLOOR);
+    // the gun pit: u 9..15, v 1.5..7.5, 1.1 m walls, open toward the pillbox
+    for (const [u0, v0, u1, v1] of [[9, 1.5, 15, 2.1], [9, 6.9, 15, 7.5], [14.4, 2.1, 15, 6.9], [9, 2.1, 9.6, 3.6], [9, 5.4, 9.6, 6.9]]) B(u0, v0, u1, v1, g, y0 + 1.1, KIND.WALL);
+    const [gx, gz] = P(12, 4.5), [px, pz] = P(8.5, 0.6), [ox, oz] = P(15, 4.5);
+    // its flag: the pole between the pillbox and the pit, the capture ring round both
+    const fy = map.heightAt(px, pz);
+    const baseId = add(px - 0.72, fy - 3, pz - 0.72, px + 0.72, fy + 0.5, pz + 0.72, KIND.POLE, 0);
+    const poleId = add(px - 0.08, fy + 0.5, pz - 0.08, px + 0.08, fy + 8.6, pz + 0.08, KIND.POLE, 0);
+    flags.push({ name: 'ABCDEF'[flags.length], x: px, z: pz, title: 'AA Bunker', approach: null, inner: 8, outer: 14, id: flags.length, y: fy, radius: FLAG.radius, baseId, poleId, bunker: true });
+    data.vehicleSpawns.push({ team, type: 13, x: gx, z: gz, yaw: Math.atan2(-(ox - gx), -(oz - gz)), flag: flags.length - 1 });
+    // trees, bushes and loose props off it, as a target's
+    const on = (q) => q.x > site.x0 - 1.5 && q.x < site.x1 + 1.5 && q.z > site.z0 - 1.5 && q.z < site.z1 + 1.5;
+    for (const t of data.trees) if (on(t) && t.boxId != null) data.dormant.push(t.boxId);
+    data.trees = data.trees.filter((t) => !on(t));
+    const gone = new Set();
+    for (const q of map.queryBoxes(site.x0 - 0.5, -50, site.z0 - 0.5, site.x1 + 0.5, 300, site.z1 + 0.5, tmp)) if (q.kind === KIND.PROP && q.propObj && map.alive[q.id]) { gone.add(q.id); map.alive[q.id] = 0; }
+    for (const p of data.props) if (on(p) && p.boxId >= 0) gone.add(p.boxId);
+    for (const id of gone) { const b = data.boxes[id]; delete b.prop; delete b.propObj; data.dormant.push(id); }
+    data.props = data.props.filter((p) => !on(p) && !gone.has(p.boxId));
+    data.bushes = data.bushes.filter((b) => !on(b));
+  }
+  if (flags.length) { for (const f of oldFlags) for (const id of [f.baseId, f.poleId]) if (id >= 0) data.dormant.push(id); data.flags = flags; }
+  else data.flags = oldFlags;
   data.base = { team, x: hq.x, z: hq.z, targets };
   return data;
 }
