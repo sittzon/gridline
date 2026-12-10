@@ -2025,7 +2025,7 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
     if (wagon) {
       // (its planking as timber: MAT.WOOD is the crates' shader, laid by a box's own 0..1 faces - on a mesh drawn at scale 1
       // it painted the deck in grey bracket steel round a plank cross through the wagon's middle)
-      w.box(trM, 0, 0, 0, 1, 1, 1, [0.25, 0.22, 0.18], MAT.TIMBER, sm('at_wagon_deck', lod));
+      w.box(trM, 0, 0, 0, 1, 1, 1, [0.25, 0.22, 0.18], MAT.TIMBER, sm('at_wagon_deck', lod), 0, 0, 4);   // (info 4: timber that moves, patterned in its own space)
       toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, trP);
       mat4.compose(trG, trP[0], trP[1], trP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
       w.box(trG, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm('at_gun', lod), 0, 0, 0.45);

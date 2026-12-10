@@ -1425,11 +1425,15 @@ void main(){
   } else if (mat == 18) { // timber: grain along the piece's longest local axis, knots, scuffed edges, grime
     vec3 q = vLocal * vScale;
     float ax = vScale.x >= vScale.y && vScale.x >= vScale.z ? q.x : vScale.y >= vScale.z ? q.y : q.z;
-    vec2 g = vec2(ax * 1.5, dot(wp, vec3(17.0, 23.0, 29.0)) * 0.05);
+    // (info 4: timber on something that moves - the armoured wagon's deck - patterned in its own space, not the world's:
+    // laid by the world, its grain and grime had stayed put while the train slid along under them)
+    bool moving = vInfo > 3.5 && vInfo < 4.5;
+    vec3 tp = moving ? q : wp;
+    vec2 g = moving ? vec2(q.z * 1.5, q.x * 1.4 + q.y * 0.7) : vec2(ax * 1.5, dot(wp, vec3(17.0, 23.0, 29.0)) * 0.05);
     float grain = vnoise(vec2(g.x * 2.0, g.y * 18.0)) * 0.25 + vnoise(vec2(g.x * 0.5, g.y * 50.0)) * 0.12;
-    alb *= 0.78 + grain + 0.15 * vnoise(wp.xz * 2.0 + wp.y);
+    alb *= 0.78 + grain + 0.15 * vnoise(tp.xz * 2.0 + tp.y);
     alb = mix(alb, alb * 0.55, smoothstep(0.82, 0.9, vnoise(vec2(g.x * 6.0, g.y * 6.0))));          // knots
-    alb = mix(alb, vec3(0.1, 0.085, 0.07), smoothstep(0.6, 0.9, vnoise(wp.xz * 1.1 + 5.0)) * 0.35);   // grime
+    alb = mix(alb, vec3(0.1, 0.085, 0.07), smoothstep(0.6, 0.9, vnoise(tp.xz * 1.1 + 5.0)) * 0.35);   // grime
     spec = 0.05; gloss = 14.0;
     if (vInfo > 2.5 && vInfo < 3.5) {   // bridge timber: creosoted, rain-streaked, green and slick where the river reaches
       alb = mix(alb, alb * vec3(0.82, 0.78, 0.72), 0.5);
@@ -1558,7 +1562,7 @@ void main(){
   if (uHd > 0.0 && outA < 0.0) {
     int L = -1; float k = 1.0;
     if (mat == 0) L = vInfo > 50000.0 && an.y < 0.5 ? HD_WOOD : HD_PLASTER;   // (a barn's boards)
-    else if (mat == 2 || mat == 18 || mat == 25) L = HD_WOOD;
+    else if (mat == 2 || (mat == 18 && !(vInfo > 3.5 && vInfo < 4.5)) || mat == 25) L = HD_WOOD;   // (not timber that moves: laid by the world)
     else if (mat == 8) L = HD_CONCRETE;
     else if (mat == 17 || mat == 21) { L = HD_ROCK; k = 0.8; }
     else if (mat == 27) L = HD_ADOBE;
@@ -1578,18 +1582,19 @@ void main(){
   // snow on the tops of things out in the open (roofs, wall tops, sandbags, crates, timber, stone, rock); not on
   // vehicles, soldiers, glass or lights
   float snowUp = 0.0;
+  vec3 sp = mat == 18 && vInfo > 3.5 && vInfo < 4.5 ? ls : wp;   // (snow and sand laid on timber that moves in its own space, as its grain is)
   if (uSnow > 0.0 && (mat == 0 || mat == 1 || mat == 2 || mat == 3 || mat == 8 || mat == 17 || mat == 18 || mat == 21 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {
     // a crisp-edged cap of snow on what faces up (thinner, patchy, as the slope steepens), rounded off at the edges
     float up = mat == 1 ? smoothstep(-0.4, -0.2, n.y)   // roofs (stepped boxes): an even layer, over the steps' risers too - all but the undersides
-                        : smoothstep(0.55, 0.85, n.y + (vnoise(wp.xz * 2.1) - 0.5) * 0.25);
-    snowUp = uSnow * smoothstep(0.3, 0.55, up * (0.8 + 0.3 * vnoise(wp.xz * 1.3)));
-    alb = mix(alb, vec3(0.6, 0.62, 0.65) * (0.96 + 0.05 * vnoise(wp.xz * 7.0)), snowUp);
+                        : smoothstep(0.55, 0.85, n.y + (vnoise(sp.xz * 2.1) - 0.5) * 0.25);
+    snowUp = uSnow * smoothstep(0.3, 0.55, up * (0.8 + 0.3 * vnoise(sp.xz * 1.3)));
+    alb = mix(alb, vec3(0.6, 0.62, 0.65) * (0.96 + 0.05 * vnoise(sp.xz * 7.0)), snowUp);
     n = normalize(mix(n, vec3(0.0, 1.0, 0.0), snowUp * 0.5));
     spec = mix(spec, 0.06, snowUp); gloss = mix(gloss, 14.0, snowUp);
   }
   if (uSand > 0.0 && (mat == 0 || mat == 1 || mat == 3 || mat == 8 || mat == 17 || mat == 21 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {   // windblown sand on ledges, roofs and sills, patchy
-    float up = smoothstep(0.55, 0.9, n.y) * uSand * smoothstep(0.35, 0.75, vnoise(wp.xz * 0.9)) * 0.55;
-    alb = mix(alb, vec3(0.6, 0.47, 0.3) * (0.9 + 0.15 * vnoise(wp.xz * 6.0)), up);
+    float up = smoothstep(0.55, 0.9, n.y) * uSand * smoothstep(0.35, 0.75, vnoise(sp.xz * 0.9)) * 0.55;
+    alb = mix(alb, vec3(0.6, 0.47, 0.3) * (0.9 + 0.15 * vnoise(sp.xz * 6.0)), up);
   }
   if (mat != 11 && (an.y > 0.5 && n.y > 0.0 || mat == 0 || mat == 9 || mat == 12 || mat == 4)) wetten(alb, spec, gloss, uWet * wetK * 0.8);
   if (mat == 3) { spec = min(spec, 0.05); gloss = min(gloss, 10.0); }   // burlap soaks up rain: darker, never shiny
