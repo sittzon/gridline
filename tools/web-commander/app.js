@@ -437,6 +437,7 @@ function renderHistory() {
     ...(d.forms?.length ? [tile('Played on', d.forms.map((f) => `${f.key} ${f.players}`).join(' · '), (d.devices || []).slice(0, 3).map((x) => `${x.key} (${x.sessions})`).join(', '))] : []),
   );
   const days = d.byDay, n = days.length;
+  $('hDaysBox').hidden = hist.days <= 1;   // (24 h is a single bar: nothing to compare)
   bars($('hDays'), days.map((x) => x.players), {
     highlight: n - 1,
     tip: (i) => { const x = days[i]; return `${new Date(x.day + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${x.players} player${x.players === 1 ? '' : 's'} · ${x.sessions} session${x.sessions === 1 ? '' : 's'} · ${x.hours} h · most at once ${x.peak}`; },
