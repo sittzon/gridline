@@ -28,11 +28,11 @@ it cleared - their colliders left dead, so no id moves), each free-standing dest
 (a roof strip on the wall tops), drawn by surface (`BASE_LOOK` in `renderer.js`). All seven on every 600 m map tried
 (alpine and archipelago, both sides), ~30-60 ms a layout. `map.base`; the server's targets are its. A defending
 engineer standing still by a downed block rebuilds it (`mendBase`: the lowest in reach first, every `STRIKE.mend`
-2.5 s; `E.RESTORE`, the HUD's BASE bar).
+5 s; `E.RESTORE`, the HUD's BASE bar).
 
 **Phase 3 built:** the flyable bomber (`VT.BOMBER` 12, `VDEF[12]` 'HB-4 BOMBER', `stepPlane` / `PLANE` in
 `shared/vehicles.js`, predicted for its pilot like a helicopter; protocol 132). The scenery raids' model (`writeBomber`),
-four seats: pilot, bombardier (both drop the one load of 12 bombs, `VW[7]`, `shared`; the bombardier's view down from
+four seats: pilot, bombardier (both drop the one load of 8 bombs, `VW[7]`, `shared`; the bombardier's view down from
 the nose), a top turret and a tail gun (`face` / `arc`). Throttle on W / S between `min` 36 and `max` 58 m/s, it turns
 toward the view at most `speed / R`, banking; climb on Space, dive on C, `ceil` 340 m; nobody flying it, it sinks and is
 lost; into the ground or anything built, lost (`ev.impact` 99, `afterVehicleStep`), its crash a big blast. **Air zone
@@ -42,8 +42,7 @@ Attackers deploy **Bomber** (`BOMBER_SPAWN` 96, `boardBomber` / `launchBomber` i
 air (the pilot's first), else the next off the reserve as its pilot - one every `STRIKE.sortie` s, at most `inAir` up,
 in from the zone's edge on their side at height, heading for the base; the reserve is spent at take-off, `aloft` the
 bombers alive. Bailing out is leaving it (the parachute arms over 8 m). Bombs (`PROJ.BOMB` 9) fall with the plane's
-way on them; the bombsight (`bombFall`: where a bomb let go now lands) marks it for the pilot and bombardier. Bots
-don't take bombers yet (phase 5). The rearm turnaround is the load's reload (40 s) for now.
+way on them; the bombsight (`bombFall`: where a bomb let go now lands) marks it for the pilot and bombardier. The rearm turnaround is the load's reload (60 s).
 
 **Phase 4 built:** the AA bunkers (`shared/gen/base.js`, after the targets): `STRIKE.bunkers` (3) on a ring
 `bunkerR` (70-220 m) out from the defenders' HQ - the first toward the enemy, the others `bunkerSpread` either side,
@@ -59,6 +58,22 @@ warning:** the holders see enemy bombers within `STRIKE.radar` (280 m) of a bunk
 and over the world (`onRadar` in `hud.js`); our own bombers always (`planeMark`). Protocol 133. 2-3 bunkers on every
 600 m map tried, both sides. The plan's spotting of targets for the bombsight and the yard's mobile FLAK-2s are left
 for later; the bunkers are boxes, not yet a Blender model.
+
+**Phase 5 built:** the bots and the balance (`server/bots.js`, `BOT_STRIKE`). Attackers deploy into a bomber `air`
+(40%) of the time, and only when one can be boarded now (a free seat aloft, or the next sortie due); the rest fight on
+the ground for the bunkers. A bot pilot (`thinkBomber`) flies runs: it picks the target worth most as it stands, by how
+much a stick breaks (a heavy block soaks bombs up), steers for the release point (the target less the bombs' throw,
+`bombFall`), holds `alt` (150 m) over the ground `look` m ahead, lets the whole load go centred on the target as the
+sight comes on its line, then extends `out` m past it to one side and comes round (a bot boarding a bomber with a
+seat free past the pilot's takes the next off the reserve as its pilot). Gunners aboard shoot at what's in reach. A
+defender at a bunker takes its gun `gun` (75%) of the time; at a flak gun it leads a bomber (by its flight time,
+`lead` + skill x `leadSkill`) out to `flak` m. A defending engineer goes to the nearest downed block of the base
+within `mend` m and rebuilds it (job `'base'`), first thing if deployed by one. **Flak against bombers:** a flak round
+bursts within its radius + `STRIKE.flakReach` (3 m) of the airframe (its 31 m of wing, not its middle), each burst
+vehDmg x `flakK` (1.0), less the further off (`flakNear` in `game.js`). Tuned in whole bot rounds (16 bots, 600 m maps):
+bomber hp 1600, 8 bombs a load (`blockDmg` 320, `blockRadius` 5), a 60 s rearm, `inAir` 2 - the rounds split both
+ways, 9-15 minutes, ~5-10 bombers shot down a round. Tests: the bot pilot's runs, the flak gunner, bots boarding only
+what's boardable, the bot engineer.
 
 ## The round
 

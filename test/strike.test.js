@@ -8,7 +8,8 @@ import { parseRules } from '../server/rules.js';
 import { runCommand } from '../server/commands.js';
 import { attackerFor, integrityOf } from '../server/strike.js';
 import { STRIKE, START_TICKETS, CLASS, TICK_RATE, BOMBER_SPAWN, BTN, DT, KW } from '../shared/constants.js';
-import { VT, VDEF, PLANE, bombFall, stepVehicle, copyVehicle, newVehEvent } from '../shared/vehicles.js';
+import { VT, VW, VDEF, PLANE, bombFall, stepVehicle, copyVehicle, newVehEvent } from '../shared/vehicles.js';
+import { BOT_STRIKE } from '../server/bots.js';
 import { generateMap, liveMap, KIND } from '../shared/map.js';
 import { strikeLayout, BASE } from '../shared/gen/base.js';
 import { levelDefinition } from '../shared/levels.js';
@@ -150,9 +151,9 @@ test('a strike match plays on the map with the defenders\' base, and it moves si
 test('a defending engineer rebuilds a downed block of the base, standing still beside it', () => {
   const g = strikeGame({ bots: 1 }), S = g.strike, def = 1 - S.attacker;
   const seconds = (s, each = () => {}) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) { each(); g.update(); } };
-  seconds(0.5);
   const eng = [...g.players.values()][0];
-  eng.bot = null; eng.team = def; eng.cls = CLASS.ENGINEER;
+  eng.bot = null; eng.team = def; eng.cls = CLASS.ENGINEER;   // (taken over before it thinks: else it may be off in a vehicle)
+  seconds(0.5);
   if (!eng.alive) g.spawn(eng, 255);
   const t = S.targets.find((q) => q.kind === 'radar') || S.targets[0];
   const id = t.boxes.reduce((a, b) => (g.map.boxes[b].min[1] < g.map.boxes[a].min[1] ? b : a));
@@ -177,9 +178,10 @@ test('a defending engineer rebuilds a downed block of the base, standing still b
 function attackers(n) {
   const g = strikeGame({ bots: n });
   const sec = (s, f = () => {}) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) { f(); g.update(); } };
-  sec(0.3);
   const ps = [...g.players.values()].slice(0, n);
-  for (const p of ps) { p.bot = null; p.team = g.strike.attacker; if (p.alive) g.kill(p, null, KW.WORLD, false); p.respawnTick = g.tick; }
+  for (const p of ps) { p.bot = null; p.team = g.strike.attacker; }   // (taken over before they think)
+  sec(0.3);
+  for (const p of ps) { if (p.alive) g.kill(p, null, KW.WORLD, false); p.respawnTick = g.tick; }
   let seq = 1;
   const input = (p, buttons, yaw, mz = 0) => p.inputs.push({ seq: seq++, buttons, yaw, pitch: 0, mx: 0, mz, weapon: 0, renderTick: g.tick });
   return { g, ps, sec, input };
@@ -238,7 +240,7 @@ test('bombs let go where the sight says land there: a stick on the hangar takes 
   assert.ok(v.w[0].mag < VW_MAG, 'bombs went');
   assert.ok(S.integ < 0.95, `the base hit (${S.integ.toFixed(2)})`);
 });
-const VW_MAG = 12;
+const VW_MAG = VW[7].mag;
 
 test('a bomber\'s flight is predicted exactly: the pilot\'s inputs replayed on a copy land where the server has it', () => {
   const { g, ps: [a], sec, input } = attackers(1);
@@ -297,4 +299,71 @@ test('attackers standing in a bunker take it: its gun turns theirs, the defender
   assert.equal(gun.team, S.attacker, 'the gun theirs');
   assert.ok(d.s.veh !== gun.id && gun.occ[0] !== d.id, 'the defenders\' gunner put out');
   assert.ok(g.takeable(a, gun, 0) && !g.takeable(d, gun, 0));
+});
+
+// a strike game whose bots are kept: n of them, the first k on the attacking side, the rest defending
+function botGame(n, k) {
+  const g = strikeGame({ bots: n });
+  const sec = (s, f = () => {}) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) { f(); g.update(); } };
+  const ps = [...g.players.values()].slice(0, n);
+  ps.forEach((p, i) => { p.team = i < k ? g.strike.attacker : 1 - g.strike.attacker; });   // (before they think)
+  sec(0.3);
+  return { g, ps, sec };
+}
+
+test('a bot pilot flies bomb runs at the base: its sticks come down on it, again after it comes round', () => {
+  const { g, ps: [pilot], sec } = botGame(1, 1), S = g.strike;
+  if (pilot.alive) g.kill(pilot, null, KW.WORLD, false);
+  assert.ok(g.boardBomber(pilot) && pilot.s.seat === 0, 'at the controls');
+  const v = g.vehicles[pilot.s.veh];
+  let lowest = Infinity;
+  sec(180, () => { lowest = Math.min(lowest, v.y - g.map.heightAt(v.x, v.z)); });
+  assert.ok(v.alive, 'still flying (no flak)');
+  assert.ok(lowest > 40, `clear of the ground (${lowest.toFixed(0)} m)`);
+  assert.ok(S.integ < 0.95, `the base hit (${S.integ.toFixed(2)})`);
+});
+
+test('a bot at a bunker\'s gun leads a bomber passing over and hits it', () => {
+  const { g, ps: [pilot, gunner], sec } = botGame(2, 1), S = g.strike;
+  for (const p of [pilot, gunner]) if (p.alive) g.kill(p, null, KW.WORLD, false);
+  const gun = g.vehicles.find((v) => v.type === VT.FLAKPIT), f = g.map.flags[gun.spawn.flag];
+  g.deployAt(gunner, f.x, f.y, f.z, 0);
+  gun.occ[0] = gunner.id; gunner.s.veh = gun.id; gunner.s.seat = 0; g.syncOccupant(gunner, gun);
+  g.boardBomber(pilot);
+  const v = g.vehicles[pilot.s.veh], hp = v.hp;
+  let hitAt = -1, left = -1;
+  sec(150, () => { if (hitAt < 0 && v.hp < hp) hitAt = g.tick; if (left < 0 && gunner.s.veh !== gun.id) left = g.tick; });
+  assert.ok(hitAt > 0, 'the bomber hit by flak');
+  assert.ok(left < 0 || left > hitAt, `it kept to its gun (left ${left}, hit ${hitAt}, alive ${gunner.alive})`);
+});
+
+test('attacking bots take bombers only when one can be boarded now, and the rest fight on the ground', () => {
+  const { g, ps, sec } = botGame(10, 10), S = g.strike;
+  let waiting = 0, n = 0;
+  sec(120, () => { if (g.tick % 60) return; n++; for (const p of ps) if (!p.alive && p.spawnChoice === BOMBER_SPAWN && g.tick - p.respawnTick > 10 * TICK_RATE) waiting++; });
+  assert.ok(waiting / n < 1, `few left waiting for a seat (${(waiting / n).toFixed(1)} on average)`);
+  const ground = ps.filter((p) => p.alive && p.s.veh < 0).length, air = ps.filter((p) => p.alive && p.s.veh >= 0 && VDEF[g.vehicles[p.s.veh].type].plane).length;
+  assert.ok(air > 0 && ground > 0, `some in the air (${air}), some on the ground (${ground})`);
+  assert.ok(S.aloft <= STRIKE.inAir);
+});
+
+test('a defending bot engineer rebuilds the base', () => {
+  const { g, ps: [eng], sec } = botGame(1, 0), S = g.strike;
+  eng.cls = CLASS.ENGINEER;
+  const t = S.targets.find((q) => q.kind === 'barracks') || S.targets[0];
+  const ids = t.boxes.slice().sort((a, b) => g.map.boxes[a].min[1] - g.map.boxes[b].min[1]).slice(0, 3);
+  for (const id of ids) { g.map.alive[id] = 0; g.destroyed.push(id); }
+  if (eng.alive) g.kill(eng, null, KW.WORLD, false);
+  g.deployAt(eng, t.x + 14, g.map.heightAt(t.x + 14, t.z), t.z, 0);
+  sec(60);
+  const back = ids.filter((id) => g.map.alive[id]).length;
+  assert.ok(back >= 2, `rebuilt ${back} of 3`);
+});
+
+test('the stats name the mode and the strike round\'s state (the commanders show them)', () => {
+  const g = strikeGame({ bots: 0 }), i = g.info();
+  assert.equal(i.mode, 'strike');
+  assert.equal(i.strike.attacker, g.strike.attacker);
+  assert.equal(i.strike.reserve, STRIKE.reserve);
+  assert.equal(i.strike.integ, 1);
 });

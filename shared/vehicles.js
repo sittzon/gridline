@@ -28,7 +28,7 @@ export const VW = [
   // 7: a strike round's bombs (the bomber's pilot or bombardier: one load between them, `shared` - seat 0's), let go
   // one after another while the trigger's held (a stick: interval apart), falling from the bay with the plane's own
   // way on them; the bay's empty for `reload` s (the run home and back, in the air: arcade)
-  { name: 'BOMBS', kind: 'bomb', interval: 0.22, mag: 12, reload: 40, speed: 0, gravity: -9.8, life: 30, ...STRIKE.bomb, kw: KW.BOMB, proj: PROJ.BOMB, boom: BOOM.SHELL, shake: 0.4, shared: true },
+  { name: 'BOMBS', kind: 'bomb', interval: 0.22, mag: 8, reload: 60, speed: 0, gravity: -9.8, life: 30, ...STRIKE.bomb, kw: KW.BOMB, proj: PROJ.BOMB, boom: BOOM.SHELL, shake: 0.4, shared: true },
 ];
 
 export const VDEF = [
@@ -188,7 +188,7 @@ export const VDEF = [
     // steers with the view, the throttle on forward / back, climb and dive as a helicopter's; the bay's bombs (VW 7)
     // the pilot's or the bombardier's; two machine guns, the dorsal turret and the tail's (face: which way their arc
     // looks from the hull, arc either side of it). Hitboxes: fuselage, wings, the tailplane and fin.
-    name: 'HB-4 BOMBER', hp: 2400, ground: false, plane: true, radius: 3, half: [15.8, 1.8, 11.5], cy: 0.6, enterR: 14, respawn: 30, armour: true,
+    name: 'HB-4 BOMBER', hp: 1600, ground: false, plane: true, radius: 3, half: [15.8, 1.8, 11.5], cy: 0.6, enterR: 14, respawn: 30, armour: true,
     // (the hull's frame has z ahead; the model's nose is toward its -Z, so these are the model's z turned round)
     hit: [
       [-1.5, -1.1, -11.0, 1.5, 1.9, 11.5, 0],

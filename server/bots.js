@@ -1,10 +1,19 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { concealment } from '../shared/grass.js';
-import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN } from '../shared/constants.js';
+import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
-import { VT, VDEF, seatWorld, distToVehicle, isHeli } from '../shared/vehicles.js';
+import { VT, VW, VDEF, seatWorld, distToVehicle, isHeli, isAir, bombFall, PLANE } from '../shared/vehicles.js';
+
+// Strike mode's bots (docs/strike-plan.md, phase 5): attackers take a bomber share of the time (air), a bot pilot's
+// bomb run (run: the bombsight within on m of its target lets the stick go; extend: flies out until the bombs' throw
+// plus out m lies between it and the target, then turns in again; alt: the height it holds over the ground, climbing
+// over what's ahead within look m), a flak gunner's reach at aircraft (flak m: radar-guided, no field of view) and
+// its lead (lead: the share of the target's travel it leads by, plus up to leadSkill more with skill, so poorer
+// gunners trail), a defender at a bunker crewing its gun (gun: the chance on spawning there), engineers to the base
+// from mend m
+export const BOT_STRIKE = { air: 0.4, on: 10, out: 380, alt: 150, look: 260, flak: 900, lead: 0.8, leadSkill: 0.2, gun: 0.75, mend: 160 };
 
 // Bots hopping into a helicopter a human flies (heliLift): within reach of it on foot, it no more than alt metres over
 // the ground and slower than speed m/s; each bot rolls chance once per helicopter, again after reroll seconds.
@@ -58,7 +67,18 @@ export class BotBrain {
     this.yaw = this.p.s.yaw; this.pitch = 0; this.target = null; this.targetVeh = null; this.nextGoalTick = 0; this.weapon = 0;
     this.wantVeh = null; this.route = null; this.goal = null;
     this.cover = null; this.suppressedUntil = 0; this.detourUntil = 0; this.reverseUntil = 0;
-    this.dropMast(); this.avenge = null; this.job = null;
+    this.dropMast(); this.avenge = null; this.job = null; this.run = null;
+    // a defending engineer deployed by a downed part of the base: that first, no vehicle
+    if (this.g.strike && this.p.cls === CLASS.ENGINEER && this.p.team !== this.g.strike.attacker) { this.pickJob(); if (this.job) return; }
+    // a strike round's defender at a bunker: its gun first, if it's free (or a bot's of ours: game.js takeable)
+    if (this.g.strike && Math.random() < BOT_STRIKE.gun) {
+      const g = this.g, s = this.p.s;
+      for (const v of g.vehicles) {
+        if (!v.alive || !VDEF[v.type].bunker || !g.takeable(this.p, v, 0) || v.occ[0] >= 0 || Math.hypot(v.x - s.x, v.z - s.z) > 45) continue;
+        if (v.claim >= 0 && v.claim !== this.p.id && g.tick < v.claimUntil) continue;
+        v.claim = this.p.id; v.claimUntil = g.tick + TICK_RATE * 20; this.wantVeh = v; return;
+      }
+    }
     // grab a free ground vehicle at the depot
     if (Math.random() < 0.55) {
       const g = this.g, s = this.p.s;
@@ -294,6 +314,14 @@ export class BotBrain {
   }
 
   chooseSpawn() {
+    const S = this.g.strike, g = this.g;
+    if (S && this.p.team === S.attacker) {   // a strike round's attacker: a bomber some of the time - only one it can board now (else it'd wait dead)
+      const planes = g.vehicles.filter((v) => v.alive && !v.hidden && VDEF[v.type].plane && v.team === this.p.team);
+      const now = planes.some((v) => v.occ.some((o, i) => o < 0 && i < VDEF[v.type].seats.length)) || (S.reserve > 0 && planes.length < STRIKE.inAir && g.tick >= (S.nextSortie || 0));
+      if (this.p.spawnChoice === BOMBER_SPAWN && now) return;
+      if (now && Math.random() < BOT_STRIKE.air) { this.p.spawnChoice = BOMBER_SPAWN; return; }
+      if (this.p.spawnChoice === BOMBER_SPAWN) this.p.spawnChoice = -1;
+    }
     const drop = this.g.airdropOpen(this.p.team) && this.g.passFor(this.p.team);
     if (drop && this.p.spawnChoice === AIRDROP_SPAWN) return;   // (waiting for the plane: keep to it)
     if (drop && this.dropRoll !== drop.tick0) {   // (once a pass, a dead bot thinks about jumping: some do)
@@ -630,10 +658,10 @@ export class BotBrain {
         else if (s.reserve[0] < weaponIn(s, 0).mag && Math.random() < 0.5) g.markSquad(p, CALLOUT.AMMO, 0, 0, 0);
       }
       // near its goal flag, a free gun nest there: man it now and then
-      if (this.goalFlag >= 0 && Math.random() < 0.01 && !this.wantVeh) {
+      if (this.goalFlag >= 0 && Math.random() < (g.strike ? 0.04 : 0.01) && !this.wantVeh) {
         const f = g.map.flags[this.goalFlag];
         for (const v of g.vehicles) {
-          if (!v.alive || v.hidden || !VDEF[v.type].fixed || v.occ[0] >= 0 || (v.team !== p.team && v.occ.some((o) => o >= 0))) continue;
+          if (!v.alive || v.hidden || !VDEF[v.type].fixed || v.occ[0] >= 0 || (v.team !== p.team && v.occ.some((o) => o >= 0)) || !g.takeable(p, v, 0)) continue;
           if (Math.hypot(v.x - f.x, v.z - f.z) > 30 || Math.hypot(v.x - s.x, v.z - s.z) > 25) continue;
           this.wantVeh = v; v.claim = p.id; v.claimUntil = g.tick + TICK_RATE * 15; break;
         }
@@ -711,7 +739,21 @@ export class BotBrain {
           if (d < (busy ? 12 : ours ? 120 : 40) && d < md) { md = d; best = id; }
         }
       });
-      if (typeof best === 'number') this.job = { kind: 'mend', id: best, until: g.tick + TICK_RATE * 45 };
+      if (typeof best === 'number') { this.job = { kind: 'mend', id: best, until: g.tick + TICK_RATE * 45 }; return; }
+      // a strike round's base: a defender to the nearest downed block of it (mendBase in game.js)
+      const S = g.strike;
+      if (S && p.team !== S.attacker && !busy) {
+        let bd = BOT_STRIKE.mend, id = -1;
+        for (const t of S.targets) {
+          if (Math.hypot(t.x - s.x, t.z - s.z) > bd + 20) continue;
+          for (const b of t.boxes) {
+            if (g.map.alive[b]) continue;
+            const q = g.map.boxes[b], d = Math.hypot((q.min[0] + q.max[0]) / 2 - s.x, (q.min[2] + q.max[2]) / 2 - s.z) + q.min[1] - s.y;   // (low first: what's above rests on it)
+            if (d < bd) { bd = d; id = b; }
+          }
+        }
+        if (id >= 0) this.job = { kind: 'base', id, until: g.tick + TICK_RATE * 60 };
+      }
     }
   }
   // the class gadget (GADGETS) can go now: off cooldown, and fewer than its cap out
@@ -760,6 +802,16 @@ export class BotBrain {
       tx = go[0]; tz = go[2]; d = Math.hypot(at[0] - s.x, at[2] - s.z);
       if ((this.target || this.targetVeh) && d > 12) return drop('fight');
       near = railCut(g.map, s.x, s.y, s.z, TRAIN.fix.reach - 0.5) === j.id;
+    } else if (j.kind === 'base') {   // a downed block of the base: stand beside it, still, until it's back (then the next)
+      if (g.map.alive[j.id] || !g.strike) { this.job = null; this.pickJob(); return this.job ? this.thinkJob(turnRate) : false; }
+      const q = g.map.boxes[j.id], cx = (q.min[0] + q.max[0]) / 2, cz = (q.min[2] + q.max[2]) / 2;
+      const ex = Math.max(q.min[0] - s.x, 0, s.x - q.max[0]), ez = Math.max(q.min[2] - s.z, 0, s.z - q.max[2]);
+      d = Math.hypot(ex, ez);
+      if ((this.target || this.targetVeh) && d > 12) return drop('fight');
+      const inside = s.x > q.min[0] - 0.4 && s.x < q.max[0] + 0.4 && s.z > q.min[2] - 0.4 && s.z < q.max[2] + 0.4;
+      // (to its middle, but out of its own footprint: a soldier standing where it goes keeps it from coming back)
+      tx = inside ? s.x + (s.x - cx) * 4 : cx; tz = inside ? s.z + (s.z - cz) * 4 : cz;
+      near = !inside && d < STRIKE.mendReach - 0.8;
     } else {
       const v = j.v, D = VDEF[v.type];
       if (!v.alive || v.team !== p.team) return drop('lost');
@@ -848,6 +900,7 @@ export class BotBrain {
     const D = VDEF[v.type];
     let buttons = 0, mx = 0, mz = 0;
     if (D.heli && s.seat !== 0) return this.thinkHeliRider(v, D);
+    if (D.plane) return this.thinkBomber(v, D);
     if (v.hp < D.hp * 0.12 || (!D.ground && !D.boat && !D.fixed && !D.rail)) return this.push(this.use(true), 0, 0); // bail out
     // aboard the armoured train without a gun (shared/train.js): riding it is taking it; off once it's held a while
     if (D.rail && D.seats[s.seat].w < 0) {
@@ -867,11 +920,18 @@ export class BotBrain {
     if (D.boat && s.seat !== 0 && v.occ[0] < 0 && Math.hypot(v.vx, v.vz) < 1.5) return this.push(this.use(true), 0, 0);
     this.use(false);
     const turnRate = (1.5 + this.skill * 2) / TICK_RATE;
+    const W = VW[D.seats[s.seat].w], flak = W?.fuse > 0;
+    if (flak) { const air = this.airTarget(v); if (air) { this.targetVeh = air; this.target = null; } }   // (a flak gun: aircraft first, by radar)
     const t = this.targetVeh || this.target;
     const hasGun = D.seats[s.seat].w >= 0;
     // aim (turret / mounted gun)
     if (t && hasGun) {
-      const tx = this.targetVeh ? t.x : t.s.x, ty = this.targetVeh ? t.y + VDEF[t.type].cy : t.s.y + 1.1, tz = this.targetVeh ? t.z : t.s.z;
+      let tx = this.targetVeh ? t.x : t.s.x, ty = this.targetVeh ? t.y + VDEF[t.type].cy : t.s.y + 1.1, tz = this.targetVeh ? t.z : t.s.z;
+      const airborne = this.targetVeh && isAir(t.type) && !t.onGround;
+      if (airborne && W?.speed) {   // leading an aircraft: where it'll be when the round gets there (the fuse does the rest)
+        const [ex, ey, ez] = this.eye(), T = Math.hypot(tx - ex, ty - ey, tz - ez) / W.speed, k = BOT_STRIKE.lead + this.skill * BOT_STRIKE.leadSkill;
+        tx += t.vx * T * k; ty += t.vy * T * k + 0.5 * Math.abs(W.gravity || 0) * T * T; tz += t.vz * T * k;
+      }
       const turret = D.turret && s.seat === D.turret.seat;
       const ballistic = turret ? (v.type === VT.TANK ? 0.00022 : 0.00008) : 0;   // (the tank's shell drops most)
       // the TOW: its missile follows the gunner's aim, so a bot's steady aim would never miss - it opens up only
@@ -879,7 +939,7 @@ export class BotBrain {
       const tow = D.seats[s.seat].w === 5;
       if (tow) this.aimErr = Math.max(this.aimErr, 0.008 + (1 - this.skill) * 0.02);
       const a = this.aimAt(tx, ty, tz, turnRate * 2, ballistic);
-      const maxR = tow ? 70 + this.skill * 50 : BOT_REACH.gun;
+      const maxR = tow ? 70 + this.skill * 50 : airborne && flak ? BOT_STRIKE.flak : BOT_REACH.gun;
       const aligned = turret ? Math.abs(wrapAngle(v.turret - a.wantYaw)) < (D.turret.arc ? 0.08 : 0.05) : a.err < 0.06;
       if (aligned && g.tick > this.reactUntil && a.dist < maxR && g.tick > this.pauseUntil) {
         buttons |= BTN.FIRE;
@@ -892,7 +952,7 @@ export class BotBrain {
     if (s.seat !== 0) return this.push(buttons, 0, 0);
     if (D.fixed || D.rail) {   // an emplacement (or the train's guns): fight from it; leave it after a quiet while
       this.quietT = t ? 0 : (this.quietT || 0) + 1 / TICK_RATE;
-      if (this.quietT > 25) { this.quietT = 0; return this.push(this.use(true), 0, 0); }
+      if (this.quietT > (D.bunker ? 120 : 25)) { this.quietT = 0; return this.push(this.use(true), 0, 0); }   // (a bunker gun waits out the gap between raids)
       return this.push(buttons, 0, 0);
     }
     if (D.boat) return this.steerBoat(v, buttons);
@@ -919,6 +979,77 @@ export class BotBrain {
       this.stuckCheck = g.tick + TICK_RATE * 1.5;
     }
     this.push(buttons, mx, mz);
+  }
+
+  // a flak gunner's air target: the nearest enemy aircraft in the air within BOT_STRIKE.flak that it can see (radar:
+  // no field of view), else null
+  airTarget(v) {
+    const g = this.g, [ex, ey, ez] = this.eye();
+    let best = null, bd = BOT_STRIKE.flak;
+    for (const a of g.vehicles) {
+      if (!a.alive || a.hidden || !isAir(a.type) || a.team === this.p.team || a.onGround || !a.occ.some((o) => o >= 0)) continue;
+      const d = Math.hypot(a.x - ex, a.y - ey, a.z - ez);
+      if (d < bd && g.map.visible(ex, ey, ez, a.x, a.y + VDEF[a.type].cy, a.z)) { bd = d; best = a; }
+    }
+    return best;
+  }
+
+  // a bomber: its pilot flies a bomb run at the base (BOT_STRIKE); its gunners fight what they can; nobody bails out
+  // of it but its crew when it's going down
+  thinkBomber(v, D) {
+    const g = this.g, p = this.p, s = p.s, S = g.strike;
+    if (v.hp < D.hp * 0.15 && v.y - g.map.heightAt(v.x, v.z) > 40) return this.push(this.use(true), 0, 0);   // (going down: out, under the canopy)
+    this.use(false);
+    if (s.seat !== 0) {   // a gunner (or the bombardier): its turret at whatever it can reach; the pilot drops the bombs
+      if (s.seat >= 2) {
+        const t = this.targetVeh || this.target;
+        if (t) {
+          const a = this.aimAt(this.targetVeh ? t.x : t.s.x, this.targetVeh ? t.y + 1 : t.s.y + 1.1, this.targetVeh ? t.z : t.s.z, (1.5 + this.skill * 2) / TICK_RATE);
+          return this.push(a.err < 0.06 && a.dist < BOT_REACH.gun ? BTN.FIRE : 0, 0, 0);
+        }
+      }
+      return this.push(0, 0, 0);
+    }
+    // the target: the standing part of the base worth most, kept until it's mostly down
+    const standing = (t) => t.boxes.reduce((n, id) => n + (g.map.alive[id] ? 1 : 0), 0) / t.boxes.length;
+    let run = this.run;
+    if (!run || run.veh !== v.id || !S || standing(S.targets[run.t]) < 0.3) {
+      if (!S) return this.push(0, 0, 0.5);
+      let bt = 0, bv = -1;
+      // (its value as it stands, by how much a stick breaks: a heavy block soaks bombs up)
+      const soft = (t) => { let hp = 0, n = 0; for (const id of t.boxes) if (g.map.alive[id]) { hp += g.map.boxes[id].maxHp || 160; n++; } return n ? 160 / (hp / n) : 0; };
+      S.targets.forEach((t, i) => { const w = t.value * standing(t) * soft(t) * (0.7 + Math.random() * 0.6); if (w > bv) { bv = w; bt = i; } });
+      run = this.run = { veh: v.id, t: bt, mode: 'run', stick: 0 };
+    }
+    const T = S.targets[run.t], f = bombFall(v, g.map), dist = Math.hypot(T.x - v.x, T.z - v.z), throwD = Math.hypot(f[0] - v.x, f[2] - v.z);
+    const W = v.w[0], loaded = W.mag > 0 && W.reload <= 0;
+    const humanBomb = v.occ[1] >= 0 && !g.players.get(v.occ[1])?.bot;   // (a player at the bombsight drops them: the bot just flies the run)
+    // round again: out over the middle of the map (the attackers' side of the target, away from the edge behind the
+    // base), to a point the bombs' throw plus BOT_STRIKE.out from it, then in
+    const ox = -T.x, oz = -T.z, ol = Math.hypot(ox, oz) || 1, side = run.side ?? (run.side = Math.random() < 0.5 ? -0.5 : 0.5);
+    const ux = (ox * Math.cos(side) - oz * Math.sin(side)) / ol, uz = (ox * Math.sin(side) + oz * Math.cos(side)) / ol;
+    const Ex = T.x + ux * (throwD + BOT_STRIKE.out), Ez = T.z + uz * (throwD + BOT_STRIKE.out);
+    if (run.mode === 'extend' && Math.hypot(Ex - v.x, Ez - v.z) < 70 && loaded) run.mode = 'run';
+    if (run.mode === 'run' && dist < throwD - 40) { run.mode = 'extend'; run.side = -side; run.dropped = false; }   // (overshot: out and round again, the other side)
+    // on the run: for the release point - the target less the bombs' throw - so the sight comes onto the target
+    const Rx = T.x - (f[0] - v.x), Rz = T.z - (f[2] - v.z), toR = Math.hypot(Rx - v.x, Rz - v.z);
+    const runYaw = toR > 40 ? Math.atan2(-(Rx - v.x), -(Rz - v.z)) : Math.atan2(-(T.x - v.x), -(T.z - v.z));
+    let want = run.mode === 'run' && (loaded || humanBomb) ? runYaw : Math.atan2(-(Ex - v.x), -(Ez - v.z));   // (empty: out there, out of the flak, until the bay's full)
+    this.yaw = want; this.pitch = 0;
+    let buttons = 0;
+    // the stick centred on the target: let go as the sight comes within half a stick's length short of it, on its line
+    const sp0 = Math.hypot(v.vx, v.vz) || 1, ax = v.vx / sp0, az = v.vz / sp0, half = sp0 * VW[7].interval * W.mag / 2;
+    const along = (T.x - f[0]) * ax + (T.z - f[2]) * az, across = Math.abs((T.x - f[0]) * az - (T.z - f[2]) * ax);
+    if (run.mode === 'run' && loaded && !humanBomb && !run.dropped && across < BOT_STRIKE.on && along < half && along > -half) run.dropped = true, run.stick = g.tick + Math.round(TICK_RATE * VW[7].interval * (W.mag + 0.5));
+    if (g.tick < run.stick && loaded) buttons |= BTN.FIRE;
+    // height: BOT_STRIKE.alt over the ground, and over whatever rises ahead
+    const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
+    let ground = 0;
+    for (let k = 0; k <= 4; k++) ground = Math.max(ground, g.map.heightAt(v.x + fx * BOT_STRIKE.look * k / 4, v.z + fz * BOT_STRIKE.look * k / 4));
+    const want_y = Math.min(PLANE.ceil - 10, ground + BOT_STRIKE.alt);
+    if (v.y < want_y - 8) buttons |= BTN.JUMP; else if (v.y > want_y + 15) buttons |= BTN.CROUCH;
+    const sp = Math.hypot(v.vx, v.vz), mz = sp < (PLANE.min + PLANE.max) / 2 - 2 ? 1 : sp > (PLANE.min + PLANE.max) / 2 + 2 ? -1 : 0;
+    return this.push(buttons, 0, mz);
   }
 
   // at a boat's helm: for the water nearest the objective, picking the heading closest to it that has deep water for
