@@ -471,7 +471,7 @@ export class Lobby {
     const g = m.game, info = g.info();
     return {
       id: m.id, name: m.name, public: m.public, house: m.house, ...(secret ? { code: m.code, ip: m.ip } : {}),
-      level: info.level, mapName: info.mapName, biome: info.biome, round: info.round, phase: g.phase, starting: g.phase === 2 && g.phaseTimer > 0, tickets: info.tickets,
+      level: info.level, mapName: info.mapName, biome: info.biome, mode: info.mode, round: info.round, phase: g.phase, starting: g.phase === 2 && g.phaseTimer > 0, tickets: info.tickets,
       roundsToWin: g.roundsToWin || null, series: g.series, commander: g.commander >= 0 ? g.players.get(g.commander)?.name ?? null : null, humans: info.humans, players: info.players, bots: info.players - info.humans, maxPlayers: g.maxPlayers,
       time: info.time, rain: info.rain, cloud: info.cloud, created: m.created, ...(m.paused ? { paused: true } : {}),
     };

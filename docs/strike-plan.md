@@ -75,6 +75,15 @@ bomber hp 1600, 8 bombs a load (`blockDmg` 320, `blockRadius` 5), a 60 s rearm, 
 ways, 9-15 minutes, ~5-10 bombers shot down a round. Tests: the bot pilot's runs, the flak gunner, bots boarding only
 what's boardable, the bot engineer.
 
+**Phase 6 built:** sound and naming. A bomb whistles down (`audio.bombWhistle`: its fins' shriek falling from
+1.5 kHz as it comes, swelling to the end, over a rush of air) once a bomb, as it's first seen, if it will land within
+260 m of the listener, at most one every 0.35 s (`bombWhistle` in `main.js`, its fall stepped as `bombFall`'s); the
+defenders hear an **air-raid siren** (`audio.airRaidSiren`: a wail rising, holding and falling twice over ~16 s, off
+in the distance) when their radar - a bunker they hold - picks up an enemy bomber, at most once a minute
+(`strikeSiren`). The kill feed names a bomb `BOMB`. The stats carry `mode` and the round's `strike` (attacker,
+integrity, reserve, aloft: `info()`, the lobby's summary), which both commanders show beside the biome; a strike
+round's history record carries `mode: 'strike'` (a conquest round's stays as it was).
+
 ## The round
 
 - **Sides.** Team 0 and team 1 swap roles every round (`Game.attacker`), so a series (`roundsToWin`) is fair and both

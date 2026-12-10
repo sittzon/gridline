@@ -38,7 +38,7 @@ if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
@@ -7187,7 +7187,7 @@ function frameBody(now) {
   if (rocket.light) lights.push(rocket.light);   // (the rocket's flame: drawRocket)
   writeVehicles(dt, night, lights, inVeh);
   pm('vehicles');
-  writeProjectiles(dt); pm('w.projectiles');
+  writeProjectiles(dt); strikeSiren(); pm('w.projectiles');
   writeFlags();
   writeDoors(dt, eye);
   writeTowers(eye); pm('w.flags+doors+towers');
@@ -8210,6 +8210,34 @@ function smokeScreens(dt) {
     c.puffs -= Math.floor(c.puffs);
   }
 }
+// a strike round's bomb whistling down (audio.bombWhistle): once a bomb, as it's first seen, if it lands within 260 m of
+// the listener; at most one every 0.35 s, so a stick is a few overlapping shrieks rather than a chord
+const heardBombs = new Set();
+let lastWhistle = 0;
+function bombWhistle(p) {
+  if (heardBombs.has(p.id)) return;
+  if (heardBombs.size > 200) heardBombs.clear();
+  heardBombs.add(p.id);
+  if (G.time - lastWhistle < 0.35 || !audio.listener) return;
+  const W = VW[7], h = 1 / 15;   // (its fall stepped down to the ground, as bombFall's)
+  let x = p.x, y = p.y, z = p.z, vy = p.vy, t = 0;
+  while (t < W.life && y > Math.max(map.heightAt(x, z), WATER_LEVEL)) { vy += W.gravity * h; x += p.vx * h; y += vy * h; z += p.vz * h; t += h; }
+  const L = audio.listener;
+  if (t < 0.8 || Math.hypot(x - L.x, z - L.z) > 260) return;
+  lastWhistle = G.time;
+  audio.bombWhistle([p.x, p.y, p.z], t);
+}
+// a strike round's air-raid siren: the defenders' radar (a bunker they hold, STRIKE.radar) picking up an enemy bomber
+// sounds it, at most once a minute
+let sirenAt = -1e9;
+function strikeSiren() {
+  if (!G.strike || G.strike.attacker === G.team || G.phase !== 0 || G.time - sirenAt < 60) return;
+  for (const v of G.vehicles.values()) {
+    if (!VDEF[v.type].plane || v.team === G.team || !v.alive) continue;
+    if (map.flags.some((f, i) => f.bunker && G.flags?.[i]?.owner === G.team && Math.hypot(v.x - f.x, v.z - f.z) < STRIKE.radar)) { sirenAt = G.time; audio.airRaidSiren(); return; }
+  }
+}
+
 function writeProjectiles(dt) {
   smokeScreens(dt);
   for (const p of G.projs) {
@@ -8224,6 +8252,7 @@ function writeProjectiles(dt) {
     } else if (p.type === PROJ.BOMB) {   // a strike round's bomb: a dark capsule nosing over as it falls (the scenery raids' look)
       mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
       dyn.box(tmpM, 0, 0, 0, 0.38, 0.38, 1.8, BOMB_COL, MAT.METAL, SHAPE.CAP);
+      bombWhistle(p);
     } else if (p.type === PROJ.SHELL) {
       mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
       dyn.box(tmpM, 0, 0, 0, 0.12, 0.12, 0.5, [6, 4, 1.5], MAT.EMISSIVE);

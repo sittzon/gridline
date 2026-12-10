@@ -289,7 +289,8 @@ function renderMatches(M, ms, key) {
 
 function renderSide() {
   const ss = st.stats, e = st.env, map = st.map;
-  $('where').textContent = map ? `${levelLabel(map.level)} · ${biome(map.biome).name.toLowerCase()} · ${st.conn}` : st.conn;
+  const k = ss?.strike, strike = k ? ` · strike: ${['Vael', 'Kessar'][k.attacker]} bomb, base ${Math.round(k.integ * 100)}%, bombers ${k.reserve} left, ${k.aloft} up` : '';
+  $('where').textContent = map ? `${levelLabel(map.level)} · ${biome(map.biome).name.toLowerCase()}${strike} · ${st.conn}` : st.conn;
   // matches
   const ms = ss?.matches ?? [], M = $('matches'), mKey = JSON.stringify([st.match, ms.map((m) => [m.id, m.name, m.humans, m.bots, m.maxPlayers, m.level, m.public, m.code, m.commander, m.house])]);
   if (M.dataset.key !== mKey) renderMatches(M, ms, mKey);   // (only when changed: a row replaced under the pointer loses its click)
