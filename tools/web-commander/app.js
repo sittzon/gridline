@@ -609,6 +609,17 @@ function frame() {
   requestAnimationFrame(frame);
 }
 let started = false;
+// which server this is, by the branch it was built from (main is prod, qa is qa), so the two tabs aren't mixed up
+async function showEnv() {
+  const b = (await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()).catch(() => null))?.build;
+  const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const name = local ? 'local' : b?.branch === 'main' ? 'prod' : b?.branch || '';
+  if (!name) return;
+  const el = $('env');
+  el.textContent = name.toUpperCase(); el.className = `env ${name === 'prod' ? 'prod' : name === 'qa' ? 'qa' : 'other'}`;
+  el.title = b?.short ? `${b.branch} @ ${b.short}` : ''; el.hidden = false;
+  document.title = `${name.toUpperCase()} · Gridline Commander`;
+}
 async function start() {
   if (!(await signedIn())) return showLogin();
   $('login').hidden = true; $('app').hidden = false;
@@ -616,7 +627,7 @@ async function start() {
   started = true;
   if (phone.matches) showPanel(sessionStorage.getItem(PANEL) || 'map');
   view.resize();
-  connect(); pollStats();
+  connect(); pollStats(); showEnv();
   setInterval(() => { st.snapRate = st.snaps / 2; st.snaps = 0; st.kbs = st.bytes / 1024 / 2; st.bytes = 0; pollStats(); }, 2000);
   let rosterKey = '';   // (the rosters are built again only when what they show changed: a row replaced under the pointer loses its click)
   setInterval(() => {

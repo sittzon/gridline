@@ -11,6 +11,10 @@ button.link { background: none; border: 0; padding: 0; color: var(--dim); text-d
 @media (hover: hover) { button:hover { border-color: var(--yellow); color: var(--yellow); } }
 h1 { font-size: 15px; margin: 0; color: var(--yellow); letter-spacing: 0.08em; }
 h1 span { color: var(--text); font-weight: normal; }
+.env { font-style: normal; font-size: 10px; font-weight: bold; letter-spacing: 0.1em; padding: 1px 5px; border-radius: 3px; vertical-align: 2px; border: 1px solid; }
+.env.prod { color: var(--good); border-color: var(--good); }
+.env.qa { color: var(--bg); background: var(--south); border-color: var(--south); }
+.env.other { color: var(--north); border-color: var(--north); }
 h2 { font-size: 12px; margin: 14px 0 4px; color: var(--yellow); letter-spacing: 0.1em; text-transform: uppercase; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
 .dim { color: var(--dim); }
 .bad { color: var(--red); }
