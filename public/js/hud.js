@@ -82,7 +82,8 @@ function mastIcon(ctx, x, y, h, col) {
   ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y - h * 0.75, h * 0.14, 0, 7); ctx.fill();
   canvasBack(ctx);
 }
-const SQUAD_COLOR = '#b6db85';
+const SQUAD_COLOR = '#5dff7a';   // (a vivid green: found at a glance on the maps and over the battle - it had been a pale sage)
+const SQUAD_TAG = 250;   // m a squadmate's tag shows over the battle (the rest of the team's: 70)
 // the vehicles a view has: the list handed in, else the game's own (the deploy screen's callers pass the state as it is)
 const vehiclesOf = (g) => g.vehiclesList || (g.vehicles?.values ? [...g.vehicles.values()] : []);
 // the squad on the maps: each squadmate alive, where they are - their vehicle's place if they're riding one
@@ -571,11 +572,16 @@ export class Hud {
       if (!p.alive || p.veh >= 0) continue;
       const dist = Math.hypot(p.x - g.pos[0], p.z - g.pos[2]);
       if (p.team === g.team) {
-        if (dist > 70 || !renderer.project(p.x, p.y + 2.15, p.z, pt)) continue;
-        ctx.globalAlpha = Math.max(0.25, 1 - dist / 70);
-        ctx.fillStyle = p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team]; setFont(ctx, '600 11px system-ui, sans-serif');
-        ctx.fillText(p.name, pt.x, pt.y - 9);
-        ctx.beginPath(); ctx.moveTo(pt.x - 5, pt.y - 2); ctx.lineTo(pt.x + 5, pt.y - 2); ctx.lineTo(pt.x, pt.y + 4); ctx.fill();
+        const sq = p.squad === g.squad, reach = sq ? SQUAD_TAG : 70;
+        if (dist > reach || !renderer.project(p.x, p.y + 2.15, p.z, pt)) continue;
+        ctx.globalAlpha = sq ? Math.max(0.8, 1 - dist / reach) : Math.max(0.25, 1 - dist / reach);
+        ctx.fillStyle = sq ? SQUAD_COLOR : TEAM_CSS[g.team]; setFont(ctx, sq ? '700 12px system-ui, sans-serif' : '600 11px system-ui, sans-serif');
+        if (sq) { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(p.name, pt.x, pt.y - 10); }   // (outlined: legible against sky and grass alike)
+        ctx.fillText(p.name, pt.x, pt.y - (sq ? 10 : 9));
+        const w = sq ? 7 : 5, h = sq ? 8 : 6;
+        ctx.beginPath(); ctx.moveTo(pt.x - w, pt.y - 2); ctx.lineTo(pt.x + w, pt.y - 2); ctx.lineTo(pt.x, pt.y - 2 + h); ctx.closePath();
+        if (sq) { ctx.lineWidth = 2; ctx.stroke(); }
+        ctx.fill();
       } else if (p.spotted > 0 && dist < 150) {
         if (!renderer.project(p.x, p.y + 2.2, p.z, pt)) continue;
         ctx.globalAlpha = Math.min(1, p.spotted);
@@ -739,7 +745,7 @@ export class Hud {
     for (const m of squadmates(g)) {
       const [x, y] = P(m.x, m.z);
       if (m.veh) { ctx.strokeStyle = SQUAD_COLOR; ctx.lineWidth = 2 * u; ctx.beginPath(); ctx.arc(x, y, 7 * u, 0, 7); ctx.stroke(); }
-      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.3 * u; ctx.beginPath(); ctx.arc(x, y, 4.2 * u, 0, 7); ctx.fill(); ctx.stroke(); }
+      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.3 * u; ctx.beginPath(); ctx.arc(x, y, 5.2 * u, 0, 7); ctx.fill(); ctx.stroke(); }
       if (m.name) { ctx.lineWidth = 3 * u; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(m.name, x, y - 11 * u); ctx.fillStyle = SQUAD_COLOR; ctx.fillText(m.name, x, y - 11 * u); }
     }
     for (const mark of g.marks.values()) {
@@ -807,7 +813,7 @@ export class Hud {
     // the squad, marked out: a bigger dot ringed light, a ring round the vehicle a squadmate rides
     for (const m of squadmates(g)) {
       if (m.veh) { ctx.strokeStyle = SQUAD_COLOR; ctx.lineWidth = 1.8 / scale; ctx.beginPath(); ctx.arc(m.x, m.z, 6 / scale, 0, 7); ctx.stroke(); }
-      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.2 / scale; ctx.beginPath(); ctx.arc(m.x, m.z, 3.6 / scale, 0, 7); ctx.fill(); ctx.stroke(); }
+      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.2 / scale; ctx.beginPath(); ctx.arc(m.x, m.z, 4.6 / scale, 0, 7); ctx.fill(); ctx.stroke(); }
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = '#000';
@@ -948,7 +954,7 @@ export class Hud {
     for (const m of squadmates(g)) {
       const c = P(m.x, m.y, m.z); if (!c) continue;
       if (m.veh) { ctx.strokeStyle = SQUAD_COLOR; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(c.x, c.y, 8, 0, 7); ctx.stroke(); }
-      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(c.x, c.y, 5, 0, 7); ctx.fill(); ctx.stroke(); }
+      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(c.x, c.y, 6, 0, 7); ctx.fill(); ctx.stroke(); }
       if (m.name) { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(m.name, c.x, c.y + 15); ctx.fillStyle = SQUAD_COLOR; ctx.fillText(m.name, c.x, c.y + 15); }
     }
     // our side's transport plane: its drop zone along its track, dashed, an arrowhead the way it flies

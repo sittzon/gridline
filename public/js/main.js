@@ -1111,7 +1111,7 @@ const net = new Net({
     const flagName = mark.kind === CALLOUT.OBJECTIVE ? map.flags[mark.target].name : '';
     const label = mark.order ? 'Order · ' + (mark.kind === CALLOUT.OBJECTIVE ? (G.flags[mark.target]?.owner === G.team ? 'Defend ' : 'Take ') + flagName : CALLOUT_LABELS[mark.kind])
       : mark.kind === CALLOUT.OBJECTIVE ? 'Objective ' + flagName : CALLOUT_LABELS[mark.kind];
-    hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, mark.order ? '#f2c14e' : '#b6db85', mark.order ? 3 : 2, 2);
+    hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, mark.order ? '#f2c14e' : '#5dff7a', mark.order ? 3 : 2, 2);
     if (mark.order) audio.flagTone(true);
     const line = { [CALLOUT.MEDIC]: 'need_medic', [CALLOUT.AMMO]: 'need_ammo', [CALLOUT.GO]: 'moving_up' }[mark.kind];
     if (line && mark.id !== G.myId) say(line, mark.id);
