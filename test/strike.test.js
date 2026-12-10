@@ -1,4 +1,4 @@
-// Strike mode, phase 1 (docs/strike-plan.md): the mode's rules (600 m maps only), the roles swapping each round, the
+// Strike mode (docs/strike-plan.md): phase 1: the mode's rules (600 m maps only), the roles swapping each round, the
 // base's integrity from what's destroyed, and each way a round is decided - the base flattened, the bombers spent,
 // the clock - with bombs dropped by command before anything flies.
 import { test } from 'node:test';
@@ -7,7 +7,9 @@ import { Game } from '../server/game.js';
 import { parseRules } from '../server/rules.js';
 import { runCommand } from '../server/commands.js';
 import { attackerFor, integrityOf } from '../server/strike.js';
-import { STRIKE, START_TICKETS } from '../shared/constants.js';
+import { STRIKE, START_TICKETS, CLASS, TICK_RATE } from '../shared/constants.js';
+import { generateMap, liveMap, KIND } from '../shared/map.js';
+import { strikeLayout, BASE } from '../shared/gen/base.js';
 import { levelDefinition } from '../shared/levels.js';
 import { Reader } from '../shared/protocol.js';
 
@@ -103,4 +105,68 @@ test('the snapshot carries the strike part; the commander’s bomb command', () 
   assert.equal(rd.u8(), S.reserve); assert.equal(rd.u8(), 0);
   assert.equal(rd.u16(), Math.ceil(S.secs));
   assert.equal(runCommand(g, { cmd: 'map', level: 1337 }, { admin: true }).ok, false, 'a strike match keeps to the big maps');
+});
+
+test('the base is laid out on a finished 600 m map, on the defenders\' side, clear of what stands there', () => {
+  for (const key of [20, 42, 18]) {
+    const plain = generateMap(levelDefinition(key));
+    assert.equal(liveMap(plain).base, null, 'a conquest map has none');
+    for (const team of [0, 1]) {
+      const data = generateMap(levelDefinition(key)), n0 = data.boxes.length;
+      strikeLayout(data, team);
+      const map = liveMap(data), B = map.base, hq = data.hqs[team], foe = data.hqs[1 - team];
+      assert.equal(B.team, team);
+      assert.ok(B.targets.length >= BASE.minTargets, `${key}/${team}: ${B.targets.length} targets`);
+      assert.deepEqual(data.boxes.slice(0, n0).map((b) => b.id), plain.boxes.map((b) => b.id), 'no box of the map moved');
+      const tmp = [];
+      for (const t of B.targets) {
+        assert.ok(Math.hypot(t.x - foe.x, t.z - foe.z) - Math.hypot(t.x - hq.x, t.z - hq.z) >= BASE.keep - 1, `${key}/${team} ${t.kind}: on its own side`);
+        assert.ok(Math.abs(t.x) < data.playBound && Math.abs(t.z) < data.playBound);
+        for (const id of t.boxes) {
+          const b = map.boxes[id];
+          assert.ok(id >= n0 && b.destructible && map.alive[id], 'its blocks are new and standing');
+          const clash = map.queryBoxes(b.min[0] + 0.05, b.min[1] + 0.05, b.min[2] + 0.05, b.max[0] - 0.05, b.max[1] - 0.05, b.max[2] - 0.05, tmp).filter((q) => q.id < n0 && map.alive[q.id] && q.kind !== KIND.FENCE);
+          assert.equal(clash.length, 0, `${key}/${team} ${t.kind}: nothing of the map inside it (${clash.map((q) => q.kind)})`);
+        }
+      }
+    }
+  }
+});
+
+test('a strike match plays on the map with the defenders\' base, and it moves sides with the roles', () => {
+  const g = strikeGame();
+  assert.equal(g.map.base?.team, 1 - g.strike.attacker);
+  assert.equal(g.strike.targets.length, g.map.base.targets.length, 'its targets are the base');
+  const hash = g.mapFile.hash;
+  g.restartRound();
+  assert.equal(g.map.base.team, 1 - g.strike.attacker, 'the other side\'s base');
+  assert.notEqual(g.mapFile.hash, hash, 'a map of its own');
+  const c = new Game({ level: 20, bots: 0, log: quiet });
+  assert.equal(c.map.base, null, 'conquest on the same level has none');
+});
+
+test('a defending engineer rebuilds a downed block of the base, standing still beside it', () => {
+  const g = strikeGame({ bots: 1 }), S = g.strike, def = 1 - S.attacker;
+  const seconds = (s, each = () => {}) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) { each(); g.update(); } };
+  seconds(0.5);
+  const eng = [...g.players.values()][0];
+  eng.bot = null; eng.team = def; eng.cls = CLASS.ENGINEER;
+  if (!eng.alive) g.spawn(eng, 255);
+  const t = S.targets.find((q) => q.kind === 'radar') || S.targets[0];
+  const id = t.boxes.reduce((a, b) => (g.map.boxes[b].min[1] < g.map.boxes[a].min[1] ? b : a));
+  const b = g.map.boxes[id];
+  g.map.alive[id] = 0; g.destroyed.push(id);
+  const x = b.min[0] - 1, z = (b.min[2] + b.max[2]) / 2;
+  let seq = 1;
+  const hold = () => { Object.assign(eng.s, { x, z, y: g.map.heightAt(x, z) + 0.05, vx: 0, vz: 0, vy: 0, onGround: 1 }); eng.inputs.push({ seq: seq++, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 0, renderTick: 0 }); };
+  seconds(STRIKE.mend * 0.5, hold);
+  assert.equal(g.map.alive[id], 0, 'not yet');
+  assert.equal(eng.repairing, 1000 + id, 'at work on it');
+  seconds(STRIKE.mend * 0.6 + 0.2, hold);
+  assert.equal(g.map.alive[id], 1, 'rebuilt');
+  assert.ok(!g.destroyed.includes(id), 'out of the list a joining client is sent');
+  eng.team = S.attacker;
+  g.map.alive[id] = 0; g.destroyed.push(id);
+  seconds(STRIKE.mend + 0.5, hold);
+  assert.equal(g.map.alive[id], 0, 'an attacking engineer doesn\'t');
 });

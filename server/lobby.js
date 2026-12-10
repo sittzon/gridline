@@ -23,6 +23,7 @@ import { parseRules, gameOptions, rulesBots } from './rules.js';
 import { C, S, Writer, Reader, readHello, writeLongStr, JOIN, MATCH_FLAG, writeMatchRules } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, TEAM_NAMES } from '../shared/constants.js';
 import { levelDefinition, parseLevelKey, isSavedMap, levelLabel } from '../shared/levels.js';
+import { strikeLevel } from './strike.js';
 
 const RULE_KEYS = ['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers', 'mode'];   // what the commander may change in the match lobby
 // the match lobby's chat line for a change of rules ("[CMD] set ...")
@@ -117,7 +118,7 @@ export class Lobby {
     if (!isSavedMap(parseLevelKey(first))) {   // (a saved map is a file already: nothing to build)
       let level = null;
       try { level = levelDefinition(first); } catch { /* the constructor says what's wrong with it */ }
-      if (level) await this.maps.prepare(level);
+      if (level) await this.maps.prepare(options.mode === 'strike' ? strikeLevel(level, 1) : level);
     }
     return this.add(new Game({ ...options, log: options.log ?? this.log, maps: this.maps }), meta);
   }
@@ -180,9 +181,9 @@ export class Lobby {
       if (r.maxPlayers < g.humans()) return { ok: false, error: `${g.humans()} players are in already` };
       if (this.botsWanted() - g.botTarget + rulesBots(r) > this.caps.bots) return { ok: false, error: 'Too many bots on the server: try fewer, or none' };
       const first = r.levels[0];
-      if (newMaps && first !== g.map.level && !isSavedMap(parseLevelKey(first))) {   // the new first map built off the loop
+      if (newMaps && (first !== g.map.level || newMode) && !isSavedMap(parseLevelKey(first))) {   // the new first map built off the loop (a strike map: the base laid out on it)
         let level = null;
-        try { level = levelDefinition(first); } catch { /* loadMap says what's wrong with it */ }
+        try { level = g.levelFor(first, 1, r.mode); } catch { /* loadMap says what's wrong with it */ }
         if (level) await this.maps.prepare(level);
         if (!waiting() || !this.matches.has(match.id)) return { ok: false, error: 'The match has started: its settings stay as they are' };
       }
@@ -196,7 +197,7 @@ export class Lobby {
       if (newMode) { g.mode = r.mode; g.startStrike(); }
       if (newMaps) {
         g.levels = r.levels; g.mapRotation = r.levels.length > 1;
-        if (first !== g.map.level) g.endRound(first);   // (the match lobby: the new map at once, still waiting)
+        if (first !== g.map.level || newMode) g.endRound(first);   // (another mode: its own map, the base laid out or not)   // (the match lobby: the new map at once, still waiting)
         else g.levelIndex = 0;
       }
       match.rules = r;

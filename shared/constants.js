@@ -348,6 +348,7 @@ export const STRIKE = {
   targets: 8, reach: 160,
   bomb: { radius: 11, dmg: 160, blockDmg: 420, blockRadius: 6.5, crater: [4.2, 0.9], vehDmg: 300 },
   stick: { n: 6, gap: 9 },
+  mend: 2.5, mendReach: 3.5, mendScore: 10,   // (a defending engineer rebuilds a downed block of the base every mend s within mendReach m: server/game.js mendBase)
 };
 
 // Environment defaults (server may override via env vars)

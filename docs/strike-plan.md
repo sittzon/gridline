@@ -17,6 +17,19 @@ strike part (protocol 131), the HUD's BASE % / BOMBERS and its `#strikeBar`, the
 `test/strike.test.js`. Launch config `gridline-strike` (port 8089, Bitter Saddle). Not yet: the history and
 commanders naming the mode, `KW.BOMB`'s kill feed icon.
 
+**Phase 2 built:** the base (`shared/gen/base.js`, `strikeLayout`): a strike round's map is the level with the
+defenders' base laid out on it after generation, its own file (`'<key>!strike<team>'`: `strikeLevel` in
+`server/strike.js`, `Game.levelFor`, `MapFiles.build` / the map worker; a saved map decoded and laid out), so conquest
+maps and their fingerprints never see it, and a new round whose defenders change loads the other side's. Seven
+targets - command block (value 4), hangar (3), fuel tanks, ammo bays, control tower (2 each), barracks and radar mast
+(1.5) - on the first free site out from the defenders' HQ (30-240 m, at least `keep` 60 m nearer their HQ than the
+enemy's; dry, off roads, level within 5 m, clear of what's built, spawns, flags and masts; trees and loose props on
+it cleared - their colliders left dead, so no id moves), each free-standing destructible blocks like the fort's walls
+(a roof strip on the wall tops), drawn by surface (`BASE_LOOK` in `renderer.js`). All seven on every 600 m map tried
+(alpine and archipelago, both sides), ~30-60 ms a layout. `map.base`; the server's targets are its. A defending
+engineer standing still by a downed block rebuilds it (`mendBase`: the lowest in reach first, every `STRIKE.mend`
+2.5 s; `E.RESTORE`, the HUD's BASE bar).
+
 ## The round
 
 - **Sides.** Team 0 and team 1 swap roles every round (`Game.attacker`), so a series (`roundsToWin`) is fair and both
