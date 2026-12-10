@@ -5,7 +5,7 @@ import {
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
-import { passPath, rampAt } from '../shared/flyover.js';
+import { passPath, rampAt, jumpTime } from '../shared/flyover.js';
 import { carrierCourses } from '../shared/carrier.js';
 import { cleanDevice } from '../shared/device.js';
 import {
@@ -756,7 +756,7 @@ export class Game {
         p.conn?.send(w.bytes());
         break;
       }
-      case C.SPAWN: { p.spawnChoice = r.u8(); if (p.spawnChoice === AIRDROP_SPAWN && !p.alive) this.callPass(p.team); const c = r.left ? r.u8() : p.cls; if (c <= CLASS.ENGINEER) p.cls = c; p.primChoice = r.left ? r.u8() : p.primChoice; p.attChoice = r.left ? r.u8() : p.attChoice; this.rosterDirty = true; break; }   // class, primary and attachments bytes optional
+      case C.SPAWN: { p.spawnChoice = r.u8(); if (p.spawnChoice === AIRDROP_SPAWN && !p.alive) this.callPass(p.team); const c = r.left ? r.u8() : p.cls; if (c <= CLASS.ENGINEER) p.cls = c; p.primChoice = r.left ? r.u8() : p.primChoice; p.attChoice = r.left ? r.u8() : p.attChoice; if (r.left) p.dropAt = r.u8() / 255; this.rosterDirty = true; break; }   // class, primary and attachments bytes optional
       case C.CHAT: {
         const msg = r.str().replace(/[\u0000-\u001f]/g, '').trim().slice(0, 120);
         if (msg && p.muted) { if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str('You are muted by the server admin'); }   // (only they hear it)
@@ -2240,7 +2240,7 @@ export class Game {
     if (choice === AIRDROP_SPAWN) this.callPass(p.team);   // (none on its way: one musters now)
     if (choice === AIRDROP_SPAWN && this.airdropOpen(p.team)) {   // from the plane's ramp: wait for it over the drop zone, then one at a time
       const q = this.passFor(p.team), t = (this.tick - q.tick0) / TICK_RATE;
-      if (t < q.path.drop[0] || this.tick < q.next) return;
+      if (t < jumpTime(q.path, p.dropAt) || this.tick < q.next) return;   // (where along the drop zone they picked: jumpTime)
       q.next = this.tick + Math.round(PASS.every * TICK_RATE);
       const o = rampAt(q.path, t);
       this.deployAt(p, o.x, o.y, o.z, o.yaw);

@@ -953,9 +953,11 @@ export class Hud {
     }
     // our side's transport plane: its drop zone along its track, dashed, an arrowhead the way it flies
     const dz = g.airdrop?.line;
+    this.dropLinePx = null;
     if (dz) {
       const a = P(dz[0], g.map.heightAt(dz[0], dz[1]), dz[1]), b = P(dz[2], g.map.heightAt(dz[2], dz[3]), dz[3]);
       if (a && b) {
+        this.dropLinePx = [a.x, a.y, b.x, b.y];   // (pickSpawnAt: a click along it picks where to jump)
         const sel = this.selectedSpawn === AIRDROP_SPAWN, ang = Math.atan2(b.y - a.y, b.x - a.x);
         ctx.strokeStyle = sel ? '#fff' : TEAM_CSS[g.team]; ctx.lineWidth = sel ? 3 : 2; ctx.setLineDash([8, 6]);
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
@@ -1056,8 +1058,14 @@ export class Hud {
     }
     return pts;
   }
+  // -> where along the drop zone to jump (0..1) when the click was on its line (the Airdrop picked too), else undefined
   pickSpawnAt(g, clientX, clientY) {
     const r = this.el.deployMap.getBoundingClientRect(), x = clientX - r.left, y = clientY - r.top;
+    const L = this.dropLinePx;
+    if (L) {   // on the drop zone's line (or just past its ends): the Airdrop, jumping there
+      const dx = L[2] - L[0], dy = L[3] - L[1], len2 = dx * dx + dy * dy, u = len2 > 1 ? ((x - L[0]) * dx + (y - L[1]) * dy) / len2 : -1;
+      if (u > -0.08 && u < 1.08 && Math.hypot(L[0] + dx * u - x, L[1] + dy * u - y) < 18) { this.selectedSpawn = AIRDROP_SPAWN; this.cache.spawnList = ''; return Math.min(1, Math.max(0, u)); }
+    }
     let best = null, bd = 60;
     for (const p of this.deployPts || []) { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = p; } }
     if (best) this.selectedSpawn = best.id;

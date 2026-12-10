@@ -99,3 +99,9 @@ export function rampAt(P, t, out = {}) {
 
 // the ramp is open now (t s after it set out)
 export const dropOpen = (P, t) => t >= P.drop[0] && t <= P.drop[1];
+// when a jumper who picked f along the drop zone (0 its start, 1 its end; PASS.jumpAt unless they pick) leaves the ramp:
+// s after the plane set out, no later than PASS.jumpEnd s before the zone ends, so a few in line all get out
+export function jumpTime(P, f = PASS.jumpAt) {
+  const [a, b] = P.drop, k = Math.min(1, Math.max(0, Number.isFinite(f) ? f : PASS.jumpAt));
+  return Math.max(a, Math.min(a + (b - a) * k, b - PASS.jumpEnd));
+}

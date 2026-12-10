@@ -289,7 +289,7 @@ export class BotBrain {
     if (drop && this.p.spawnChoice === AIRDROP_SPAWN) return;   // (waiting for the plane: keep to it)
     if (drop && this.dropRoll !== drop.tick0) {   // (once a pass, a dead bot thinks about jumping: some do)
       this.dropRoll = drop.tick0;
-      if (Math.random() < PASS.bots) { this.p.spawnChoice = AIRDROP_SPAWN; return; }
+      if (Math.random() < PASS.bots) { this.p.spawnChoice = AIRDROP_SPAWN; this.p.dropAt = Math.random(); return; }   // (anywhere along the drop zone)
     }
     const pts = this.g.spawnPoints(this.p.team);
     const flagPts = pts.filter((q) => q.id !== 255);

@@ -79,7 +79,7 @@ export class Effects {
     a[0] = c0[0]; a[1] = c0[1]; a[2] = c0[2]; b[0] = c1[0]; b[1] = c1[1]; b[2] = c1[2];
     q.a0 = o.a ?? 1; q.type = o.type || 0; q.add = o.add ? 1 : 0;
     q.rot = o.rot ?? Math.random() * 6.28; q.rv = o.rv ?? rnd(-1, 1);
-    q.drag = o.drag || 0; q.grav = o.grav || 0; q.seed = Math.random(); q.stretch = o.stretch || 0; q.fadeIn = o.fadeIn || 0;
+    q.drag = o.drag || 0; q.grav = o.grav || 0; q.seed = Math.random(); q.stretch = o.uncapped ? -1 : o.stretch || 0; q.fadeIn = o.fadeIn || 0;   // (stretch -1: a smoke screen's puff, never shrunk near the camera - PART_VS uPartCap)
     q.ground = o.ground || false;
     this.p.push(q);
     return q;
@@ -589,11 +589,12 @@ export class Effects {
     this.spawn({ x, y: y + 0.15, z, vx: vx * 0.25 + rnd(-0.8, 0.8), vy: rnd(0.4, 1.4), vz: vz * 0.25 + rnd(-0.8, 0.8), type: P_TYPE.SMOKE, s0: 0.5, s1: 2.6 + k, life: rnd(1.2, 2.2), c0: [0.5, 0.44, 0.34], a: 0.4 * k, drag: 1.4 });
   }
   // a smoke grenade's screen (SMOKE): one big slow puff somewhere in the cloud of radius r round (x, y, z) - flatter
-  // than wide, drifting with the wind - kept whatever the effect level (keep: it hides soldiers from everyone alike)
+  // than wide, drifting with the wind - kept whatever the effect level (keep: it hides soldiers from everyone alike), and
+  // full size however near the camera (uncapped: relief's size cap had left a struggling machine seeing through it)
   smokeScreen(x, y, z, r, wind) {
     const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r * 0.9;
     this.spawn({ x: x + Math.cos(a) * d, y: y + rnd(-0.55, 0.45) * r * 0.5, z: z + Math.sin(a) * d, vx: (wind?.[0] || 0) * 0.1 + rnd(-0.2, 0.2), vy: rnd(0.02, 0.2), vz: (wind?.[2] || 0) * 0.1 + rnd(-0.2, 0.2),
-      type: P_TYPE.SMOKE, keep: true, s0: r * 0.8, s1: r * 1.35, life: rnd(5, 7), c0: [0.7, 0.71, 0.7], c1: [0.62, 0.63, 0.62], a: 0.95, drag: 0.6 });   // (few and big: see smokeScreens)
+      type: P_TYPE.SMOKE, keep: true, uncapped: true, s0: r * 0.8, s1: r * 1.35, life: rnd(5, 7), c0: [0.7, 0.71, 0.7], c1: [0.62, 0.63, 0.62], a: 0.95, drag: 0.6 });   // (few and big: see smokeScreens)
   }
   // the canister hissing it out: a thick jet from the ground
   smokeJet(x, y, z) {

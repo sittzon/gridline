@@ -46,7 +46,7 @@ import {
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { devFlag, hasDevFlag } from './devflags.js';
-import { passPath } from '/shared/flyover.js';
+import { passPath, jumpTime } from '/shared/flyover.js';
 import { carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
 import { damCovers, lakeStrips, DAM } from '/shared/dam.js';
 import { plantCovers } from '/shared/plant.js';
@@ -203,7 +203,7 @@ const G = {
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
   time: 0, deathCam: 0, spawnT: 99, killer: -1, streak: 0, lastKillT: -99, multi: 0, revived: false, suppress: 0, shocks: [], heat: [], inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
-  passes: [null, null], passOut: [null, null], airdrop: null,   // the transport planes' passes ({ tick0 }; drawPlanes; a side's last one still climbing out as the next musters) and our side's jump (airdropState)
+  passes: [null, null], passOut: [null, null], airdrop: null, dropFrac: Math.min(1, Math.max(0, Number(localStorage.getItem('gl.dropAt') ?? PASS.jumpAt) || 0)),   // (dropFrac: where along the drop zone we jump, 0 its start - 1 its end: jumpTime)   // the transport planes' passes ({ tick0 }; drawPlanes; a side's last one still climbing out as the next musters) and our side's jump (airdropState)
 };
 const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
 // objects outside the view frustum are written here instead: drawn into the shadow map only (their shadows can still
@@ -3426,9 +3426,10 @@ function airdropState() {
     if (hud.selectedSpawn === AIRDROP_SPAWN) { hud.selectedSpawn = hud.nearestSpawn({ ...G, map }, G.deathPos); hud.cache.spawnList = ''; }
     return null;
   }
-  const o = P.at(clamp(t, P.drop[0], P.drop[1]), G.airdrop?.at || {});
+  const jt = jumpTime(P, G.dropFrac);   // (where along the drop zone we jump: picked on the deploy map, hud.pickSpawnAt)
+  const o = P.at(clamp(Math.max(t, jt), P.drop[0], P.drop[1]), G.airdrop?.at || {});
   if (!P.line) { const a = P.at(P.drop[0]), b = P.at(P.drop[1]); P.line = [a.x, a.z, b.x, b.z]; }   // (the drop zone along its track, for the deploy map)
-  return (G.airdrop = { x: o.x, y: o.y, z: o.z, wait: Math.max(0, P.drop[0] - t), at: o, line: P.line, call, muster: !call && t < 0 });
+  return (G.airdrop = { x: o.x, y: o.y, z: o.z, wait: Math.max(0, jt - t), at: o, line: P.line, call, muster: !call && t < 0 });
 }
 // the deploy screen's line under the spawn points: our jump's countdown once we've asked for it, else (the plane on its way,
 // another point picked) that it's coming - in the accent colour, as the Airdrop row flashes (hud.spawnListDom)
@@ -3437,6 +3438,7 @@ function airdropWait() {
   const hint = !!a && !a.call && !G.deployRequested && a.wait > 0.05;
   if (G.dropHint !== hint) { G.dropHint = hint; hud.el.deployInfo.classList.toggle('drop', hint); }
   if (a && mine && a.wait > 0.05) return `Jumping in ${Math.ceil(a.wait)} s`;
+  if (a && !G.deployRequested && hud.selectedSpawn === AIRDROP_SPAWN) return 'Click along the drop zone to pick where you jump';
   return hint ? `${a.muster ? 'Transport mustering' : 'Transport inbound'} · airdrop in ${Math.ceil(a.wait)} s` : undefined;
 }
 const planePose = {}, planeArgs = {}, planeVel = [0, 0, 0];
@@ -6464,7 +6466,7 @@ const profile = (seconds = 5) => prof.run(seconds, { start: (acc) => { renderer.
 // What each frame did, for telemetry's hitch log: a frame over 100 ms is sent with its own notes and the frame
 // before's (a long gap is usually the previous frame's GPU work or a task between them): world events played,
 // static patch or full rebuild, first use of a shader program, render targets reallocated, a burst of particles.
-const frameNotes = { cur: new Map(), prev: new Map(), parts: 0, reallocs: 0 };
+const frameNotes = { cur: new Map(), prev: new Map(), parts: 0, reallocs: 0, shadow: 0 };
 function note(k, n = 1) { frameNotes.cur.set(k, (frameNotes.cur.get(k) || 0) + n); }
 const EVENT_NAME = Object.fromEntries(Object.entries(E).map(([k, v]) => [v, k.toLowerCase()]));
 Program.onFirstUse = (p) => note('first use: ' + (p.name || 'program'));
@@ -6500,6 +6502,7 @@ function frame(now) {
   try { frameBody(now); } finally {
     if (renderer && renderer.reallocs !== frameNotes.reallocs) { note('render targets reallocated'); frameNotes.reallocs = renderer.reallocs; }
     if (fx) { const d = fx.count - frameNotes.parts; if (d > 150) note('particles +', d); frameNotes.parts = fx.count; }
+    if (renderer && (renderer.stats.shadowStatic || 0) !== frameNotes.shadow) { note('shadow re-cast'); frameNotes.shadow = renderer.stats.shadowStatic || 0; }   // (the static shadow cache drawn again: the camera's moved a step, the sun or the world changed)
     telemetry?.work(performance.now() - t0, t0 - now);
   }
 }
@@ -6751,6 +6754,8 @@ function frameBody(now) {
     G.deathCam += dt;
     let kk = null;
     if (!kc.over) { const c = killcamStep(kc, dt); if (c) { kc.cam = { pos: c.pos.slice(), yaw: c.yaw, pitch: c.pitch }; kk = c.k; } else kc.over = true; }
+    if (!kc.over) note(!kc.noted ? 'killcam start' : kc.view && kc.flyT < kc.fly ? 'killcam flight' : 'killcam');   // (the telemetry's hitch log: which part of it a slow frame was)
+    kc.noted = true;
     const baseFov = (settings.fov * Math.PI) / 180, oc = overheadCam();
     if (!kc.cam) { eye = oc.pos; yaw = oc.yaw; pitch = oc.pitch; deathFov = oc.fov; G.overhead = 1; }
     else if (!kc.over && kc.view && kc.flyT < kc.fly && kk) {
@@ -7317,7 +7322,7 @@ function frameBody(now) {
   if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList }));
   if (!hud.el.deploy.hidden) {
     $('#requestRevive').hidden = !canRequestRevive();
-    if (G.deployRequested && G.phase === 0 && hud.selectedSpawn !== G.spawnWant) deployNow();   // (another point picked while waiting - for a squadmate, the plane: that one instead)
+    if (G.deployRequested && G.phase === 0 && (hud.selectedSpawn !== G.spawnWant || G.dropSent !== G.dropFrac)) deployNow();   // (another point picked while waiting - for a squadmate, the plane: that one instead)
     const waitInfo = waitingPanel() ?? airdropWait();
     hud.drawDeploy(hudView('deploy', { map, others, waitInfo, vehiclesList: vehList }), renderer);
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
@@ -9019,15 +9024,18 @@ hud.el.chatInput.addEventListener('keydown', (e) => {
   e.stopPropagation();
 });
 
-hud.el.deployMap.addEventListener('pointerdown', (e) => hud.pickSpawnAt({ ...G, map }, e.clientX, e.clientY));
+hud.el.deployMap.addEventListener('pointerdown', (e) => {
+  const f = hud.pickSpawnAt({ ...G, map }, e.clientX, e.clientY);
+  if (f != null) { G.dropFrac = f; try { localStorage.setItem('gl.dropAt', f.toFixed(3)); } catch { /* private mode */ } }   // (a point along the drop zone: where we jump)
+});
 hud.el.deployBtn.addEventListener('click', () => {
   if (G.phase === 2) { if (command.isCommander && !(G.phaseTimer > 0)) net.sendCmd({ cmd: 'start' }); return; }   // the match lobby: START (the commander's), not a spawn
   deployNow();
 });
 function deployNow() {
   audio.init();
-  { const prim = primaryFor(settings.cls, settings.prim[settings.cls]); net.sendSpawn(hud.selectedSpawn, settings.cls, prim, attachFor(prim, settings.att[prim] || 0)); }
-  G.deployRequested = true; G.spawnWant = hud.selectedSpawn;
+  { const prim = primaryFor(settings.cls, settings.prim[settings.cls]); net.sendSpawn(hud.selectedSpawn, settings.cls, prim, attachFor(prim, settings.att[prim] || 0), G.dropFrac); }
+  G.deployRequested = true; G.spawnWant = hud.selectedSpawn; G.dropSent = G.dropFrac;
   if (input.cursor && !G.menuOpen) input.stopCursor();   // still captured: straight back to the fight, no new lock request
   else if (!input.locked) input.requestLock();
 }
@@ -10196,5 +10204,6 @@ window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { 
   // carrier: false hides the archipelago's carriers; carrierT: s, draws them (and their jets) at that moment; carrierAt(i): where carrier i (0, 1) is now and how far
   carrierAt(i = 0) { const C = carriers.list[i]?.C; if (!C) return 'no carrier on this map'; const o = C.at(BF.carrierT ?? (G.renderTick ?? 0) / TICK_RATE, {}); const e = G.camEye || [0, 0, 0]; return { x: Math.round(o.x), z: Math.round(o.z), yaw: +o.yaw.toFixed(2), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; },
   // passPlane: the transport plane's pass flown again now for a side (visual only: nobody can jump from it); at: s already flown
+  smokeAt(x, z) { if (!map) return 'no game'; G.smokes.push({ x, y: map.heightAt(x, z), z, tick: G.renderTick ?? net.serverTick() }); return 'popped'; },   // (dev: a smoke grenade's screen there, drawn here only - smokeScreens)
   passPlane(team = 0, at = 0) { if (!G.passes) return 'no game'; G.passes[team] = { tick0: (G.renderTick ?? net.serverTick()) - at * TICK_RATE }; const P = passAt(team, (G.renderTick ?? 0))?.P; return P ? `${P.dur.toFixed(0)} s, the ramp open ${P.drop[0].toFixed(1)}-${P.drop[1].toFixed(1)} s, ${P.alt.toFixed(0)} m up` : 'no path'; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)

@@ -182,7 +182,7 @@ export class Net extends Connection {
       this.send(w.bytes());
     }
   }
-  sendSpawn(point, cls = 0, prim = 0, att = 0) { this.send(new Writer(5).u8(C.SPAWN).u8(point).u8(cls).u8(prim).u8(att).bytes()); }   // (prim: the primary weapon, PRIMARIES; att: its attachments, attByte)
+  sendSpawn(point, cls = 0, prim = 0, att = 0, drop = 0.75) { this.send(new Writer(6).u8(C.SPAWN).u8(point).u8(cls).u8(prim).u8(att).u8(Math.round(Math.min(1, Math.max(0, drop)) * 255)).bytes()); }   // (prim: the primary weapon, PRIMARIES; att: its attachments, attByte; drop: where along the drop zone to jump, 0..1 - jumpTime)
   sendCmd(command) { this.send(writeLongStr(new Writer(600).u8(C.CMD), JSON.stringify(command)).bytes()); }   // the match commander's (server/commands.js)
   sendVote(i) { this.send(new Writer(4).u8(C.VOTE).u8(i).bytes()); }   // the next map, on the round-end card
   sendOffer(yes) { this.send(new Writer(4).u8(C.OFFER).u8(yes ? 1 : 0).bytes()); }

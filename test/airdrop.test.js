@@ -126,3 +126,21 @@ test('the two sides\' planes pass well apart, and every side keeps a drop zone',
     assert.ok(sep > 150, `${seed}: ${sep.toFixed(0)} m apart at their closest`);
   }
 });
+
+test('where to jump: a soldier leaves the ramp where they picked along the drop zone, the end a little short of it', async () => {
+  const { jumpTime } = await import('../shared/flyover.js');
+  const random = Math.random; Math.random = mulberry32(9);
+  try {
+    const g = new Game({ seed: 1337, bots: 2, log: () => {}, weather: 'clear', airdrop: true });
+    for (let i = 0; i < 90 * TICK_RATE; i++) g.update();
+    const p = [...g.players.values()].find((q) => q.bot);
+    p.bot = null; if (p.alive) g.kill(p, null, 0, false, true);
+    p.respawnTick = g.tick; p.spawnChoice = AIRDROP_SPAWN; p.dropAt = 0.9;
+    while (!p.alive) g.update();
+    const q = g.passFor(p.team), t = (g.tick - q.tick0) / TICK_RATE, [a, b] = q.path.drop;
+    assert.ok(Math.abs(t - jumpTime(q.path, 0.9)) < 0.1, `left at ${t.toFixed(2)} s`);
+    assert.ok(t > a + (b - a) * 0.8, 'well along the drop zone');
+    assert.equal(jumpTime(q.path, 1), b - PASS.jumpEnd, 'the end: room for a few in line');
+    assert.equal(jumpTime(q.path, 0), a);
+  } finally { Math.random = random; }
+});

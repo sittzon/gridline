@@ -2305,7 +2305,10 @@ void main(){
   vec3 wp;
   vTumble = 1.0;
   float size = iPos.w, fade = 1.0;
-  if (uPartCap > 0.0 && iVel.w <= 0.0) {   // smoke right at the camera fills the screen layer on layer: the dearest pixels of a fight
+  // smoke right at the camera fills the screen layer on layer: the dearest pixels of a fight. Not a smoke grenade's
+  // screen (iVel.w -1: particles.js uncapped): shrunk and faded near the camera it went see-through from inside, on
+  // just the machines that step down - gameplay, so it stays whole whatever it costs
+  if (uPartCap > 0.0 && iVel.w == 0.0) {
     float s2 = min(size, distance(c, uCamPos) * uPartCap);
     fade = smoothstep(0.15, 1.0, s2 / max(size, 1e-4)); size = s2;
   }

@@ -192,8 +192,9 @@ export const RELIEF = [
   { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
   { shadowMax: 512, shadowEvery: 3, bushK: 0.5, treeK: 0.6, grassK: 0.35, compositeLite: true },     // 6: smaller shadows every third frame, nearer foliage, simpler composite
   { grassK: 0, lodK: 0.45, treeK: 0.5, cloudsMax: 256, bloomDrop: 1 },        // 7: no grass blades, low-card trees early, the coarsest clouds
-  // (smoke keeps level 5's density and level 3's size cap from here down: thinner smoke would let a player on a light
-  // step see soldiers it hides from everyone else - a gameplay floor, docs/adaptive-plan.md decision 2)
+  // (smoke keeps level 5's density and level 3's size cap from here down; neither touches a smoke grenade's screen -
+  // never thinned, never capped - since thinner smoke would let a player on a light step see soldiers it hides from
+  // everyone else: a gameplay floor, docs/adaptive-plan.md decision 2)
   { scaleFloor: 0.45 },                                                         // 8: let the render resolution go below 60% (dynRes: effects go first)
 ];
 export function withRelief(base, level, terrainLite = false) {
