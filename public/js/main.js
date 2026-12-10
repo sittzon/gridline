@@ -5402,7 +5402,7 @@ function onEvents(r) {
         break;
       }
       case E.HIT: { const victim = r.u8(), dmg = r.u8(), f = r.u8(); faceEvent(victim, 'hit', f & 1 ? 1 : Math.min(1, 0.5 + dmg / 60)); hud.hitmarker(f & 1, f & 2, BLAST_KW.has(f >> 2), dmg); audio.hit(f & 1, f & 2); break; }
-      case E.VHIT: { const vt = G.vehicles.get(r.u8())?.type, dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.vehicleHit(!!VDEF[vt]?.armour, dmg <= 1, dead); if (dead) hud.notice('VEHICLE DESTROYED  +300', '#f2c14e', 2.5, 2); break; }
+      case E.VHIT: { const vt = G.vehicles.get(r.u8())?.type, dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.vehicleHit(!!VDEF[vt]?.armour, dmg <= 1, dead); if (dead) hud.notice(`${VDEF[vt]?.fixed ? VDEF[vt].name : 'VEHICLE'} DESTROYED  +300`, '#f2c14e', 2.5, 2); break; }   // (an emplacement by its name: HMG NEST, TOW LAUNCHER - not a vehicle)
       case E.DAMAGE: {
         const a = r.u8(), dmg = r.u8(), x = r.pos(), z = r.pos(), kind = r.u8();
         // any damage flashes the screen's edges red, a wire cut as much as a bullet; bullets and blasts also jolt
