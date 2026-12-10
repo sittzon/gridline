@@ -304,7 +304,7 @@ export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
   const T = VDEF[v.type].turret;
   if (T && seat === T.seat) return dirFromAngles(v.turret, v.gun, out);   // (a turret's gun points where the turret has got to)
   if (v.type === VT.TANK && seat === 1) return dirFromAngles(yaw, Math.max(pitch, TANK_MG_MIN_PITCH), out);
-  if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, -v.pitch * 0.7 - 0.11, out);
+  if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, v.pitch * 0.7 - 0.11, out);   // (follows the nose: v.pitch < 0 is nose down, as drawn - the minus had swung the aim up as it dipped)
   if (VDEF[v.type].rail && seat === 1) {   // an armoured wagon's machine gun: anywhere but back over the locomotive beside it
     const back = wrapAngle(v.yaw + Math.PI), rel = wrapAngle(yaw - back);
     return dirFromAngles(Math.abs(rel) < WAGON_MG.clear ? wrapAngle(back + Math.sign(rel || 1) * WAGON_MG.clear) : yaw, clamp(pitch, WAGON_MG.minPitch, WAGON_MG.maxPitch), out);
@@ -328,7 +328,7 @@ export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
   }
   if (v.type === VT.HELI && seat === 0) {
     const side = v.w[0].alt ? 1.35 : -1.35;
-    return toWorld(v.x, v.y, v.z, v.yaw, side, 0.9 - v.pitch * 0.5, 0.6, out);   // from the bottom of the pods
+    return toWorld(v.x, v.y, v.z, v.yaw, side, 0.9 + v.pitch * 0.5, 0.6, out);   // from the bottom of the pods (a little ahead: down as the nose dips)
   }
   if (VDEF[v.type].rail && seat === 1) {   // from the wagon's machine gun on its ring
     wagonMgPivot(v, d, out);
@@ -336,7 +336,7 @@ export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
     return out;
   }
   if (v.type === VT.HELI && seat === 1) {
-    toWorld(v.x, v.y, v.z, v.yaw, 0, 0.75 - v.pitch * 3.4, 3.5, out);
+    toWorld(v.x, v.y, v.z, v.yaw, 0, 0.75 + v.pitch * 3.4, 3.5, out);   // (the chin, 3.5 m ahead: down as the nose dips)
     out[0] += d[0] * 0.6; out[1] += d[1] * 0.6; out[2] += d[2] * 0.6;
     return out;
   }
