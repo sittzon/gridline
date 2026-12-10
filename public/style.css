@@ -211,6 +211,9 @@ html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .
 #series .pips { display: flex; gap: 3px; } #series .pips i { width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; }
 #series .pips i.on { background: currentColor; }
 #series .p0 { color: var(--north); } #series .p1 { color: var(--south); }
+#strikeBar { position: absolute; top: 66px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; font: 700 10px var(--font); letter-spacing: .2em; color: var(--dim); white-space: nowrap; }
+#strikeBar[hidden] { display: none; }
+#strikeBar .p0 { color: var(--north); } #strikeBar .p1 { color: var(--south); }
 /* medals (MEDALS in constants.js, drawn by medals.js): the toast drops its medal in with a light sweeping across it
    and a slow glow behind; ribbon bars on the scoreboard; medals hung on the round-end card */
 #medalToast { position: absolute; top: 72px; left: 50%; transform: translate(-50%, -10px); display: flex; align-items: center; gap: 14px; padding: 10px 20px 10px 14px; background: linear-gradient(90deg, rgba(20, 23, 26, .92), rgba(20, 23, 26, .78)); border: 1px solid rgba(242, 193, 78, .45); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 6px 24px rgba(0, 0, 0, .45); opacity: 0; transition: opacity .25s, transform .35s cubic-bezier(.2, 1.4, .4, 1); pointer-events: none; white-space: nowrap; overflow: hidden; }

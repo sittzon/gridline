@@ -7,7 +7,7 @@
 //                         the kicked player can't come back to the match), map (the match's own maps, or any level
 //                         this server plays that is already loaded: never a file read), reset (map and reset at most
 //                         one every 30 s), public / private / code (a new code), handover, end, start (the match
-//                         lobby's countdown), rules (the match lobby only: the match's settings, Lobby.setRules;
+//                         lobby's countdown), bomb (strike mode's stand-in bomb run, phase 1), rules (the match lobby only: the match's settings, Lobby.setRules;
 //                         answers with a Promise, a new first map being built off the loop). Every command they
 //                         give is announced in the match's chat.
 //
@@ -15,10 +15,10 @@
 // -> { ok, msg } | { ok: false, error }
 import { WEATHER_MODES } from './environment.js';
 import { presetWord } from '../shared/biomes.js';
-import { botSkillName, TEAM_NAMES } from '../shared/constants.js';
+import { botSkillName, TEAM_NAMES, STRIKE } from '../shared/constants.js';
 import { parseLevelKey, isSavedMap } from '../shared/levels.js';
 
-export const COMMANDER_COMMANDS = ['time', 'weather', 'bots', 'mute', 'team', 'teams', 'kick', 'map', 'reset', 'public', 'private', 'code', 'handover', 'end', 'start', 'rules'];
+export const COMMANDER_COMMANDS = ['time', 'weather', 'bots', 'mute', 'team', 'teams', 'kick', 'map', 'reset', 'public', 'private', 'code', 'handover', 'end', 'start', 'rules', 'bomb'];
 const HEAVY_EVERY = 30000;          // map / reset: the commander's at most one in this many ms (each rebuilds the world)
 const KICKS = { n: 3, window: 60000 };
 const MATCH_COMMANDS = new Set(['public', 'private', 'code', 'handover', 'end', 'rules']);
@@ -38,6 +38,11 @@ export function runCommand(game, c, ctx = {}) {
     if (!game.startCountdown()) return { ok: false, error: 'The match is starting' };
     log(`${who} match started`);
     return { ok: true, msg: 'the match starts in 5 s', say: 'started the match' };
+  }
+  if (cmd === 'bomb') {   // strike mode, phase 1 (docs/strike-plan.md): a stick of bombs on a target or a point, before anything flies
+    const r = game.strikeBomb({ target: c.target ?? null, x: c.x ?? null, z: c.z ?? null, yaw: c.yaw ?? null, down: !!c.down, by: by?.id ?? -1 });
+    if (r.ok) log(`${who} bomb: ${r.msg}`);
+    return r.ok ? { ...r, say: 'called in a bomb run' } : r;
   }
   if (cmd === 'time') {
     const h = Number(c.hour);
@@ -65,6 +70,7 @@ export function runCommand(game, c, ctx = {}) {
       } else if (!game.savedMaps.has(key)) return { ok: false, error: `${key} isn’t on this server` };   // (a commander never makes the server read a file)
     }
     if (choice !== 'next' && !game.levelAllowed(key)) return { ok: false, error: isSavedMap(key) ? `${key} can’t be played` : `seeds go up to ${game.seedMax} (SEED_MAX)` };
+    if (game.mode === 'strike' && choice !== 'next' && (game.levelInfo(key).size ?? 400) < STRIKE.size) return { ok: false, error: `Strike is played on ${STRIKE.size} m maps` };
     const heavy = heavyCheck(game, admin, now); if (heavy) return heavy;
     game.endRound(choice === 'next' ? null : key);
     const name = game.levelInfo(game.nextLevel).name;

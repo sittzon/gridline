@@ -23,7 +23,7 @@ export function loadSavedMaps(keys, { dir = MAPS_DIR, log = console.log } = {}) 
   return out;
 }
 
-// one saved map, read and checked now: { key, name, seed, biome, respawn, tickets, bots, bytes, hash }, or an Error saying why not
+// one saved map, read and checked now: { key, name, seed, biome, size, respawn, tickets, bots, bytes, hash }, or an Error saying why not
 export function readSavedMap(key, { dir = MAPS_DIR, log = console.log } = {}) {
   const file = mapFileOf(key, dir);
   let bytes;
@@ -42,7 +42,7 @@ export function readSavedMap(key, { dir = MAPS_DIR, log = console.log } = {}) {
   D.skirt = buildSkirt(D);
   bytes = encodeMap(D);
   log(`[maps] ${key} (${name}, ${biome}) checked in ${Math.round(performance.now() - t)} ms`);
-  return { key, name, seed, biome, respawn: saved.respawn ?? undefined, tickets: saved.tickets, bots: saved.bots, bytes, hash: createHash('sha256').update(bytes).digest('hex').slice(0, 24) };
+  return { key, name, seed, biome, size: D.size ?? 400, respawn: saved.respawn ?? undefined, tickets: saved.tickets, bots: saved.bots, bytes, hash: createHash('sha256').update(bytes).digest('hex').slice(0, 24) };
 }
 
 // readSavedMap in a worker thread (library-worker.js), for a server that is playing: resolves to the same object, with

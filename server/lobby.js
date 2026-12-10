@@ -24,7 +24,7 @@ import { C, S, Writer, Reader, readHello, writeLongStr, JOIN, MATCH_FLAG, writeM
 import { PROTOCOL_VERSION, TEAM_NAMES } from '../shared/constants.js';
 import { levelDefinition, parseLevelKey, isSavedMap, levelLabel } from '../shared/levels.js';
 
-const RULE_KEYS = ['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers'];   // what the commander may change in the match lobby
+const RULE_KEYS = ['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers', 'mode'];   // what the commander may change in the match lobby
 // the match lobby's chat line for a change of rules ("[CMD] set ...")
 function ruleWords(raw, r, g) {
   const name = (k) => { try { return levelLabel(k); } catch { return String(k); } };
@@ -35,6 +35,7 @@ function ruleWords(raw, r, g) {
   if ('bots' in raw) out.push(r.bots === 'fill' ? 'bots in every open place' : r.bots === 'none' ? 'no bots' : `${r.bots} bots`);
   if ('botDifficulty' in raw) out.push(`bot skill ${r.botDifficulty}%`);
   if ('maxPlayers' in raw) out.push(`${r.maxPlayers} players`);
+  if ('mode' in raw) out.push(r.mode === 'strike' ? 'strike: bombers against a defended base' : 'conquest');
   return `set the match: ${out.join(' · ')}`;
 }
 
@@ -165,7 +166,7 @@ export class Lobby {
     const cur = match.rules, raw = {};
     for (const k of RULE_KEYS) if (c[k] !== undefined) raw[k] = c[k];
     if (!Object.keys(raw).length) return { ok: false, error: 'Nothing to change' };
-    const merged = { public: match.public, maps: cur.maps, roundsToWin: cur.roundsToWin, bots: cur.bots, botDifficulty: Math.round(g.botDifficulty * 100), maxPlayers: cur.maxPlayers, ...raw };
+    const merged = { public: match.public, maps: cur.maps, roundsToWin: cur.roundsToWin, bots: cur.bots, botDifficulty: Math.round(g.botDifficulty * 100), maxPlayers: cur.maxPlayers, mode: cur.mode ?? 'conquest', ...raw };
     if (cur.hour !== undefined) merged.hour = cur.hour;
     if (cur.weather !== undefined) merged.weather = cur.weather;
     match.ruling = true;
@@ -174,7 +175,7 @@ export class Lobby {
       if (!loaded.ok) return loaded;
       const parsed = parseRules(merged, this.levelView());
       if (!parsed.ok) return parsed;
-      const r = parsed.rules, newMaps = JSON.stringify(r.maps) !== JSON.stringify(cur.maps);
+      const r = parsed.rules, newMode = r.mode !== (cur.mode ?? 'conquest'), newMaps = newMode || JSON.stringify(r.maps) !== JSON.stringify(cur.maps);   // (another mode: strike keeps to the big maps, so the rotation is drawn again)
       if (!newMaps) r.levels = cur.levels;   // (random again: the same draw)
       if (r.maxPlayers < g.humans()) return { ok: false, error: `${g.humans()} players are in already` };
       if (this.botsWanted() - g.botTarget + rulesBots(r) > this.caps.bots) return { ok: false, error: 'Too many bots on the server: try fewer, or none' };
@@ -192,6 +193,7 @@ export class Lobby {
       g.botsBase = rulesBots(r); g.botFill = false; g.botsFixed = typeof r.bots === 'number';
       g.botTarget = g.levelBots();
       if (r.botDifficulty / 100 !== g.botDifficulty) g.setBotDifficulty(r.botDifficulty / 100);
+      if (newMode) { g.mode = r.mode; g.startStrike(); }
       if (newMaps) {
         g.levels = r.levels; g.mapRotation = r.levels.length > 1;
         if (first !== g.map.level) g.endRound(first);   // (the match lobby: the new map at once, still waiting)
@@ -480,8 +482,8 @@ export class Lobby {
     const g = this.house?.game;
     if (!g) return { levels: [], seedMax: 0 };
     const keys = [...new Set([...g.levels, ...g.savedMaps.keys()])];
-    const levels = keys.map((k) => { const i = g.levelInfo(k); return { key: i.key, name: i.name, biome: i.biome }; });
-    if (this.mapsDir) for (const m of savedMapsIn(this.mapsDir)) if (!keys.includes(m.key)) levels.push({ key: m.key, name: m.name, biome: null, saved: true });   // (read when a match is made on it)
+    const levels = keys.map((k) => { const i = g.levelInfo(k); return { key: i.key, name: i.name, biome: i.biome, size: i.size ?? 400 }; });   // (size: strike keeps to the big maps)
+    if (this.mapsDir) for (const m of savedMapsIn(this.mapsDir)) if (!keys.includes(m.key)) levels.push({ key: m.key, name: m.name, biome: null, saved: true, size: null });   // (read when a match is made on it: its size not known yet)
     return { levels, seedMax: g.seedMax };
   }
 
