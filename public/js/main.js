@@ -6424,6 +6424,7 @@ function arcView() {
 function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh) : null; }
 
 const camSeatA = [0, 0, 0], camSeatB = [0, 0, 0];
+const HELI_CAM = { back: 13, up: 3.2 };   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
 function vehicleCamera(rv, yaw, pitch) {
   const S = VDEF[rv.type].seats[G.pred.seat];
   const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
@@ -6437,6 +6438,11 @@ function vehicleCamera(rv, yaw, pitch) {
       // jeep gunner: over the standing gunner's helmet, looking along the gun (which turns under the view)
       const g = mat4.transformPoint(vehicleBody(rv, riderBody), JEEP_MG[0], JEEP_MG[1], JEEP_MG[2]);   // (the gun as drawn: on the tilted hull)
       eye = [g[0] - d[0] * 2.5, g[1] + 0.85 - d[1] * 2.5, g[2] - d[2] * 2.5];
+    } else if (VDEF[rv.type].heli && S.door) {
+      // a helicopter's door gun: as far out and as high as the pilot's view, behind the gun along the aim - close in, the
+      // cabin had filled the screen. (The crosshair's a little over the gun's line: aimMarker shows where it hits)
+      const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
+      eye = [m[0] - d[0] * HELI_CAM.back, rv.y + HELI_CAM.up - d[1] * HELI_CAM.back, m[2] - d[2] * HELI_CAM.back];
     } else {
       const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
       { const sp = VDEF[rv.type].seats[G.pred.seat].pos, lv = seatWorld(rv, G.pred.seat, camSeatA), tl = seatPointDrawn(rv, G.pred.seat, sp[0], sp[1], sp[2], camSeatB);
@@ -6448,7 +6454,7 @@ function vehicleCamera(rv, yaw, pitch) {
     const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
     eye = [m[0] - d[0] * 0.9, m[1] - d[1] * 0.9 + 0.1, m[2] - d[2] * 0.9];
   } else if (S.cam === 'heli') {
-    eye = [rv.x - d[0] * 13, rv.y + 3.2 - d[1] * 13, rv.z - d[2] * 13];
+    eye = [rv.x - d[0] * HELI_CAM.back, rv.y + HELI_CAM.up - d[1] * HELI_CAM.back, rv.z - d[2] * HELI_CAM.back];
   } else {
     eye = [rv.x - d[0] * 7.5, rv.y + 2.6 - d[1] * 7.5, rv.z - d[2] * 7.5];
   }
@@ -8512,6 +8518,11 @@ function aimMarker(rv) {
   if (rv.type === VT.HELI && seat === 0) {
     const m = seatMuzzle(src, 0, 0, 0, [0, 0, 0]), d = seatAim(src, 0, 0, 0, [0, 0, 0]);
     return [m[0] + d[0] * 150, m[1] + d[1] * 150, m[2] + d[2] * 150];
+  }
+  if (VDEF[rv.type].heli && VDEF[rv.type].seats[seat]?.door) {   // a door gun, seen from out behind it: where its rounds go (its arc stops it short of the cabin)
+    const m = seatMuzzle(rv, seat, input.yaw, input.pitch, [0, 0, 0]), d = seatAim(rv, seat, input.yaw, input.pitch, [0, 0, 0]);
+    const h = map.raycast(m[0], m[1], m[2], d[0], d[1], d[2], 300), t = h.kind ? h.t : 150;
+    return [m[0] + d[0] * t, m[1] + d[1] * t, m[2] + d[2] * t];
   }
   return null;
 }
