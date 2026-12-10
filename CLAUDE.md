@@ -2,6 +2,13 @@
 
 Gridline is a browser multiplayer shooter in the style of Battlefield, delivered as a PWA. It has a Node server with authority over the game state, a hand-written WebGL2 client, and **zero npm dependencies**. Keep it that way unless asked: no bundler and no frameworks. The client loads plain ES modules straight from `/public/js`, `/shared` and `/engine`.
 
+## Finding code (read this first)
+The source is ~90k lines and some files are huge (`public/js/main.js` 10k, `shared/map.js` 4.8k, `renderer.js`, `shaders.js`, `build_models.py`): never read a big file whole. Use the code index (`tools/code-index.js`, zero dependencies; it rebuilds itself when any file is newer, ~0.4 s):
+- `node tools/code-index.js find <name>` - where a function, class, constant, method (`Game.spawn`, `.welcome` for any owner) or `BF.<hook>` is defined, as `file:line`; `/regexp/` too; no exact match lists names containing it.
+- `node tools/code-index.js outline <file> [filter]` - a file's `// ---- section ----` markers and symbols with their lines; then Read with offset / limit around the line.
+- `.code-index/code-map.md` (gitignored; `node tools/code-index.js` builds it) - every source file, its length and what its header says, the sections of big files; grep it to find which file covers a topic.
+Grep for names and call sites; Read only the lines needed.
+
 ## Commands
 - `npm start` runs the server on :8080. `DEV=1 npm start` serves files from disk with no cache, so you can edit and reload.
 - `npm run bench [-- --root <checkout> --ticks 6000 --bots 32 --matches N]` (`tools/bench-server.js`) times the server on a seeded battle (16 clients confirming snapshots, bots, viewers): ms per `game.update()`, per snapshot broadcast, p99 tick, KB/s per client. The engine extraction (`docs/engine-plan.md`, Timing) compares every phase with the pre-engine commit `53901fe` checked out beside it: performance must not degrade.

@@ -30,3 +30,6 @@ tools/mocap/**/take-*.json
 
 # the HD texture pack build's downloads (tools/textures/build.js)
 tools/textures/cache/
+
+# the code index (tools/code-index.js: symbols, sections and the code map)
+.code-index/
