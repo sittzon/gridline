@@ -1996,7 +1996,12 @@ function cableTop(rv) {
 // lamps at both ends, its engine's voice. Paint: armour grey-olive, worn
 const TR_ARMOUR = [0.29, 0.3, 0.25], TR_DARK = [0.11, 0.11, 0.1], TR_STEEL = [0.2, 0.2, 0.19];
 const trM = mat4.create(), trG = mat4.create(), trP = [0, 0, 0];
-const trAim = [0, 0, 0];
+const trAim = [0, 0, 0], trS = mat4.create();
+// a wagon's 30 mm gunner (writeRider): he stands `back` m behind the gun's pivot (2.75 m up over z -3.2) on a firing step
+// that goes round with the gun, its tread `step` m up (0.3 over the deck), his hands on grips at the breech's rear
+// (`grip`, in the gun's frame). He had stood on the deck 1.6 m under the pivot, the gun towering over him and his arms
+// reaching up and out to handles 0.58 m ahead at his shoulders
+const RAIL_GUNNER = { back: 1.2, step: 1.45, grip: [0.22, -0.05, 0.8] };
 // trG: a wagon's machine gun on its ring, laid as its gunner aims (rv.mgYaw / mgPitch: the vehicle loop; wagonMgPivot)
 function wagonMg(rv) {
   const yaw = rv.mgYaw ?? rv.yaw, cp = Math.cos(rv.mgPitch || 0);
@@ -2014,7 +2019,9 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
     w.box(trM, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm(k, lod), 0, 0, 0.45);
     w.box(trM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, sm(k + '_dark', lod));
     if (wagon) {
-      w.box(trM, 0, 0, 0, 1, 1, 1, [0.25, 0.22, 0.18], MAT.WOOD, sm('at_wagon_deck', lod));
+      // (its planking as timber: MAT.WOOD is the crates' shader, laid by a box's own 0..1 faces - on a mesh drawn at scale 1
+      // it painted the deck in grey bracket steel round a plank cross through the wagon's middle)
+      w.box(trM, 0, 0, 0, 1, 1, 1, [0.25, 0.22, 0.18], MAT.TIMBER, sm('at_wagon_deck', lod));
       toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, trP);
       mat4.compose(trG, trP[0], trP[1], trP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
       w.box(trG, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm('at_gun', lod), 0, 0, 0.45);
@@ -2057,6 +2064,19 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
       w.box(trM, 0, 2.35, 4.1, 3.0, 2.5, 3.4, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // the cab
       w.box(trM, 0, 3.0, 2.38, 2.2, 0.3, 0.06, TR_DARK, MAT.GLASS);   // (its slit)
       w.box(trM, 0.6, 3.35, -4.6, 0.35, 0.7, 0.35, TR_DARK, MAT.METAL);   // the exhaust stack
+    }
+  }
+  if (wagon) {   // the 30 mm gunner's firing step and the gun's grips at the breech's rear, going round with it
+    toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, trP);
+    const t = rv.turret ?? rv.yaw, G2 = RAIL_GUNNER.grip;
+    mat4.compose(trS, trP[0], trP[1], trP[2], t, 0, 0, 1, 1, 1);
+    w.box(trS, 0, (RAIL_GUNNER.step + 1.15) / 2 - 2.75, RAIL_GUNNER.back, 0.8, RAIL_GUNNER.step - 1.15, 0.6, TR_DARK, MAT.METAL);   // (the step, deck to tread)
+    w.box(trS, 0, RAIL_GUNNER.step - 2.75 - 0.015, RAIL_GUNNER.back, 0.84, 0.03, 0.64, TR_STEEL, MAT.METAL);   // (its tread plate)
+    mat4.compose(trS, trP[0], trP[1], trP[2], t, rv.gun || 0, 0, 1, 1, 1);
+    w.box(trS, 0, G2[1], (0.6 + G2[2]) / 2, 2 * G2[0] + 0.04, 0.04, 0.04, TR_STEEL, MAT.METAL);   // (the grips' bar, out from the breech)
+    for (const sd of [-1, 1]) {
+      w.box(trS, sd * (G2[0] - 0.08), G2[1], (0.6 + G2[2]) / 2, 0.035, 0.035, G2[2] - 0.55, TR_STEEL, MAT.METAL);   // (its arms back from the cradle)
+      w.box(trS, sd * G2[0], G2[1], G2[2], 0.05, 0.05, 0.13, TR_DARK, MAT.RUBBER);   // (the grips)
     }
   }
   // lamps at the train's two ends - each wagon's outer end (its front, -z: the wagons face out, the locomotive between
@@ -6447,8 +6467,11 @@ function vehicleCamera(rv, yaw, pitch) {
       const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
       { const sp = VDEF[rv.type].seats[G.pred.seat].pos, lv = seatWorld(rv, G.pred.seat, camSeatA), tl = seatPointDrawn(rv, G.pred.seat, sp[0], sp[1], sp[2], camSeatB);
         m[0] += tl[0] - lv[0]; m[1] += tl[1] - lv[1]; m[2] += tl[2] - lv[2]; }   // the seat as drawn, on the tilted hull (the sim's muzzle is level)
-      const lift = rv.type === VT.TANK ? 0.85 : VDEF[rv.type].fixed || VDEF[rv.type].rail ? 1.1 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view; an emplacement's: over the gunner's helmet
-      eye = [m[0] - d[0] * 3.4, m[1] - d[1] * 3.4 + lift, m[2] - d[2] * 3.4];
+      const lift = rv.type === VT.TANK ? 0.85 : VDEF[rv.type].rail ? 2.0 : VDEF[rv.type].fixed ? 1.1 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view; an emplacement's: over the gunner's helmet
+      // (an armoured wagon's machine gun: further back and up, nearer the 30 mm's view over its turret - 3.4 m behind it the
+      // gunner and the wagon's wall filled the view)
+      const back = VDEF[rv.type].rail ? 7 : 3.4;
+      eye = [m[0] - d[0] * back, m[1] - d[1] * back + lift, m[2] - d[2] * back];
     }
   } else if (S.cam === 'chin') {
     const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
@@ -7886,10 +7909,10 @@ function writeRider(p, yaw, pitch) {
   mat4.compose(riderTmp, S.pos[0], S.pos[1] - (S.sit ?? (standing ? 1.5 : 0.27)), -S.pos[2], (gunning ? yaw : rv.yaw) - base, 0, 0, 1, 1, 1);
   mat4.multiply(riderRoot, riderRoot, riderTmp);
   if (rv.type === VT.TRAIN_CAR && p.seat === 0) {   // (a wagon's 30 mm turns on its ring 3.2 m ahead of the wagon's middle, not about the middle
-    // as onTurret's seats do: its gunner stands 1.2 m behind the gun's pivot on the ring's deck, 1.6 m under it, facing along it)
+    // as onTurret's seats do: its gunner stands RAIL_GUNNER.back behind the gun's pivot on his firing step, facing along it)
     toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, railGunP);
     const t = rv.turret ?? rv.yaw;
-    toWorld(railGunP[0], railGunP[1], railGunP[2], t, 0, 2.35 - (S.sit ?? 1.2) - 2.75, -1.2, railGunP);
+    toWorld(railGunP[0], railGunP[1], railGunP[2], t, 0, RAIL_GUNNER.step - 2.75, -RAIL_GUNNER.back, railGunP);
     mat4.compose(riderRoot, railGunP[0], railGunP[1], railGunP[2], t, 0, 0, 1, 1, 1);
   }
   riderPos[0] = riderRoot[12]; riderPos[1] = riderRoot[13]; riderPos[2] = riderRoot[14];
@@ -7919,10 +7942,11 @@ function writeRider(p, yaw, pitch) {
     mat4.compose(wheelM1, sx * THELI_DOOR[0], THELI_DOOR[1], THELI_DOOR[2], (a ? a.yaw : rv.yaw - sx * Math.PI / 2) - rv.yaw, (a ? a.pitch : -0.25) - (rv.pitch || 0), 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
-  } else if (rv.type === VT.TRAIN_CAR && p.seat === 0) {   // a wagon's 30 mm gunner on its traverse handles, either side of the breech's rear
+  } else if (rv.type === VT.TRAIN_CAR && p.seat === 0) {   // a wagon's 30 mm gunner on its grips, either side of the breech's rear
     toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, railGunP);   // (its pivot, as drawTrainCar lays the gun: at_gun's origin)
     mat4.compose(wheelM, railGunP[0], railGunP[1], railGunP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
-    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.22, -0.05, 0.62, wheelR), l: mat4.transformPoint(wheelM, -0.22, -0.05, 0.62, wheelL) };
+    const g = RAIL_GUNNER.grip;
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, g[0], g[1], g[2], wheelR), l: mat4.transformPoint(wheelM, -g[0], g[1], g[2], wheelL) };
   } else if (VDEF[rv.type].fixed) {   // at an emplacement: both hands on the gun as it traverses (the HMG's spade grips, the TOW's handles)
     mat4.compose(wheelM1, 0, rv.type === VT.HMG ? 1.0 : 1.05, 0, rv.turret - rv.yaw, rv.gun || 0, 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);

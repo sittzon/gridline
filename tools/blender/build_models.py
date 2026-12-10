@@ -4700,8 +4700,9 @@ def build_armoured_train():
         WD.append(cyl((0.6 * math.sin(a0), 2.12, 4.6 + 0.6 * math.cos(a0)), (0.6 * math.sin(a1), 2.12, 4.6 + 0.6 * math.cos(a1)), 0.035, None, 6))
     for a in (0.5, 0.5 + 2 * math.pi / 3, 0.5 + 4 * math.pi / 3):                                   # (its three struts down to the deck)
         WD.append(cyl((0.6 * math.sin(a), 2.12, 4.6 + 0.6 * math.cos(a)), (0.75 * math.sin(a), 1.15, 4.6 + 0.75 * math.cos(a)), 0.03, None, 6))
-    WK = [box((0, 1.08, 0), (2.5, 0.12, 11.5), 0.0)]
-    for z in range(-11, 12): WK.append(box((0, 1.145, z * 0.5), (2.48, 0.012, 0.02), 0.0))           # (the planks' seams)
+    # (its planking's top at 1.155, 15 mm over the frame's top at 1.14: level with it, the frame's paint fought the planks)
+    WK = [box((0, 1.095, 0), (2.5, 0.12, 11.5), 0.0)]
+    for z in range(-11, 12): WK.append(box((0, 1.16, z * 0.5), (2.48, 0.012, 0.02), 0.0))            # (the planks' seams)
     part('at_wagon', *W); part('at_wagon_dark', *WD); part('at_wagon_deck', *WK)
     # the 30 mm in its shield, about its pivot
     G = [cyl((0, -0.38, 0), (0, -0.12, 0), 0.68, 0.62, 12)]                                         # the mount
