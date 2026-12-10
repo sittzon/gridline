@@ -4602,11 +4602,12 @@ export function boxTop(b, x, z) {
 }
 
 const nearTmp = [0, 0];
-export function damageBoxesInRadius(map, x, y, z, radius, dmg, out = []) {
+// spare: box ids the blast leaves alone (the railway's track under the armoured train's own shells: Game.explode)
+export function damageBoxesInRadius(map, x, y, z, radius, dmg, out = [], spare = null) {
   const near = map.queryBoxes(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius, []);
   const touched = new Set();
   for (const b of near) {
-    if (!b.destructible) continue;
+    if (!b.destructible || spare?.has(b.id)) continue;
     const [cx, cz] = map.nearestXZ(b, x, z, nearTmp), cy = clamp(y, b.min[1], b.max[1]);
     const d = Math.hypot(cx - x, cy - y, cz - z);
     if (d > radius) continue;

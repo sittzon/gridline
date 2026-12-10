@@ -146,6 +146,11 @@ test('a rocket cuts the line; an engineer standing at the cut mends it', () => {
   const C = cars(game), rw = game.map.railways[0], cum = railCum(rw), P = RAIL.piece / RAIL.step, [lo, hi] = trainLimits(game.map, rw);
   const k = rw.pieces.findIndex((_, k) => (cum[k * P] - C[1].rs) * C[1].rd > 60 && cum[k * P] > lo + 30 && cum[k * P] < hi - 30), id = rw.pieces[k];
   const at = railPieceAt(game.map, id), W = WEAPONS[1];
+  // the train's own shells don't cut it (Game.trainShot): its 30 mm fired down at the track, many times over
+  const pr = { veh: C[0].id };
+  assert.ok(game.trainShot(pr), 'a wagon\'s shell is the train\'s own');
+  for (let i = 0; i < 40; i++) game.explode(at[0], at[1] + 0.2, at[2], BOOM.ROCKET, W.radius, W.dmg, W.blockDmg, W.blockRadius, -1, KW.LAUNCHER, null, W.vehDmg, -1, game.trainShot(pr));
+  assert.equal(game.map.alive[id], 1, 'the train\'s own guns leave its track whole');
   game.explode(at[0], at[1] + 0.2, at[2], BOOM.ROCKET, W.radius, W.dmg, W.blockDmg, W.blockRadius, -1, KW.LAUNCHER, null, W.vehDmg, -1);
   assert.equal(game.map.alive[id], 0, 'a rocket on the track cuts it');
   assert.ok(game.destroyed.includes(id));

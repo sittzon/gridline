@@ -1689,7 +1689,7 @@ export class Game {
         const W = pr.def;
         if (pr.guide) this.steerGuided(pr, W);
         if (W.fuse && this.flakNear(pr, W)) {   // a flak round passing a helicopter: it bursts there
-          this.explode(pr.x, pr.y, pr.z, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg, -1);
+          this.explode(pr.x, pr.y, pr.z, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg, -1, this.trainShot(pr));
           this.dropProj(pr);
           continue;
         }
@@ -1713,7 +1713,7 @@ export class Game {
           const tt = Number.isFinite(t) ? Math.max(0, t - 0.15) : L;
           const owner = this.players.get(pr.owner) || null;
           if (hv) this.damageVehicle(hv, W.vehDmg * (rear ? 1.5 : 1), owner, W.kw);
-          this.explode(pr.x + dx * tt, pr.y + dy * tt, pr.z + dz * tt, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg * 0.45, hv ? hv.id : -1);
+          this.explode(pr.x + dx * tt, pr.y + dy * tt, pr.z + dz * tt, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg * 0.45, hv ? hv.id : -1, this.trainShot(pr));
           this.dropProj(pr);
           continue;
         }
@@ -1786,7 +1786,18 @@ export class Game {
     }
   }
 
-  explode(x, y, z, boom, radius, dmg, blockDmg, blockRadius, ownerId, weapon, crater = null, vehDmg = dmg, excludeVeh = -1) {
+  // a shell fired by the armoured train's own guns (pr.veh a car of it): its blast leaves the railway's track alone
+  trainShot(pr) {
+    const v = pr.veh >= 0 ? this.vehicles[pr.veh] : null;
+    return !!v && !!VDEF[v.type].rail;
+  }
+  // the railway's track pieces (map.railways[].pieces), as a set of box ids
+  trackIds() {
+    if (this._track?.map !== this.map) this._track = { map: this.map, ids: new Set((this.map.railways || []).flatMap((rw) => rw.pieces || [])) };
+    return this._track.ids;
+  }
+  // spareTrack: a blast of the train's own (trainShot) - the track it runs on isn't cut by it
+  explode(x, y, z, boom, radius, dmg, blockDmg, blockRadius, ownerId, weapon, crater = null, vehDmg = dmg, excludeVeh = -1, spareTrack = false) {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {   // (spawn beacons in reach: wrecked)
       const pr = this.projectiles[i];
       if (pr.type === PROJ.BEACON && Math.hypot(pr.x - x, pr.y - y, pr.z - z) < Math.max(BEACON.blast, radius * 0.5)) this.hurtBeacon(pr, BEACON.hp);
@@ -1818,7 +1829,7 @@ export class Game {
       if (d < radius * 0.8) this.damageVehicle(v, vehDmg * (1 - d / (radius * 0.8)), owner, weapon);
     }
     this.blastOwner = owner;   // credited if this brings a mast down on someone
-    const out = damageBoxesInRadius(this.map, x, y, z, blockRadius, blockDmg);
+    const out = damageBoxesInRadius(this.map, x, y, z, blockRadius, blockDmg, [], spareTrack ? this.trackIds() : null);
     if (boom !== BOOM.GRENADE) {
       // big blasts topple nearby trees and lamp posts
       const tr = Math.min(3.2, blockRadius);
