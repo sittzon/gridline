@@ -611,9 +611,8 @@ function frame() {
 let started = false;
 // which server this is, by the branch it was built from (main is prod, qa is qa), so the two tabs aren't mixed up
 async function showEnv() {
-  const b = (await fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()).catch(() => null))?.build;
-  const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
-  const name = local ? 'local' : b?.branch === 'main' ? 'prod' : b?.branch || '';
+  const b = await fetch('/api/build', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const name = b?.branch === 'main' ? 'prod' : b?.branch || '';
   if (!name) return;
   const el = $('env');
   el.textContent = name.toUpperCase(); el.className = `env ${name === 'prod' ? 'prod' : name === 'qa' ? 'qa' : 'other'}`;

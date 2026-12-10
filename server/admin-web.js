@@ -13,6 +13,9 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { attachWebSockets } from '../fieldkit/server/sockets.js';
 import { sendJson, requestPath } from '../fieldkit/server/http.js';
 import { ROOT } from './static-files.js';
+import { buildInfo } from './build-info.js';
+
+const BUILD = buildInfo(ROOT);   // the branch it was built from: the page's PROD / QA label
 
 const COOKIE = 'gl_cmd';
 const WEB_HEADER = 'x-gridline-web';   // the page sends it on every POST
@@ -94,6 +97,7 @@ export function startAdminWeb({ port, host = '127.0.0.1', token, stats, command,
       const [status, body] = stats(id ? Number(id) : null);
       return json(res, status, body);
     }
+    if (pathname === '/api/build' && req.method === 'GET') return json(res, 200, BUILD);
     if (pathname === '/api/history' && req.method === 'GET' && history) return json(res, 200, history(new URL(req.url, 'http://x').searchParams));
     if (pathname === '/api/players' && req.method === 'GET' && players) return json(res, 200, players(new URL(req.url, 'http://x').searchParams));
     if (pathname === '/api/admin' && req.method === 'POST') {
