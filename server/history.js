@@ -109,7 +109,7 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
   }
   function finishRound(r, end, why, o = {}) {
     return {
-      type: 'round', id: r.id, match: r.match, matchName: r.matchName, house: r.house, level: r.level, levelName: r.levelName, biome: r.biome,
+      type: 'round', id: r.id, match: r.match, matchName: r.matchName, house: r.house, level: r.level, levelName: r.levelName, biome: r.biome, ...(r.mode ? { mode: r.mode } : {}),
       start: r.start, end, secs: o.played ?? r.played ?? Math.round((end - r.start) / 1000), winner: o.winner ?? null, tickets: o.tickets ?? r.tickets ?? null,
       startTickets: r.startTickets, why, counted: why === 'tickets', humans: o.humans ?? r.humans ?? [0, 0], bots: o.bots ?? r.bots ?? [0, 0],
       botSkill: o.botSkill ?? r.botSkill ?? null, players: Array.isArray(r.players) ? r.players.length : r.players.size,
@@ -174,7 +174,7 @@ export function createHistory({ dir, enabled = true, log = console.log, keepDays
       const t = now(), game = match.game;
       if (kind === 'start') {
         dropRound(match, t, 'reset');
-        const r = { id: `${t.toString(36)}-${match.id}`, tick: game?.tick, match: match.id, matchName: match.name, house: !!match.house, level: game?.map?.level ?? null, levelName: game?.map?.name ?? null, biome: game?.map?.biome ?? null, start: t, startTickets: game?.startTickets ?? null, players: new Set() };
+        const r = { id: `${t.toString(36)}-${match.id}`, tick: game?.tick, match: match.id, matchName: match.name, house: !!match.house, level: game?.map?.level ?? null, levelName: game?.map?.name ?? null, biome: game?.map?.biome ?? null, ...(game?.mode === 'strike' ? { mode: 'strike' } : {}), start: t, startTickets: game?.startTickets ?? null, players: new Set() };
         rounds.set(match.id, r);
         for (const p of game?.players?.values?.() ?? []) { const s = !p.bot && open.get(keyOf(p, match)); if (s) { update(s, p, t); openStint(s, p, r, t); } }
         return;
