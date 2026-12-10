@@ -23,7 +23,7 @@ import { startAdminWeb } from './admin-web.js';
 import { createHistory } from './history.js';
 import { createProfiles } from './profiles.js';
 import { createLeaders } from './leaders.js';
-import { checkProof } from './profiles.js';
+import { checkProof, tagOf, FRIEND, BLOCKED } from './profiles.js';
 import { randomBytes } from 'node:crypto';
 import { standing } from '../shared/ranks.js';
 import { buildInfo } from './build-info.js';
@@ -137,7 +137,7 @@ function statsFor(id) {
   return [200, { ...game.info(), ...loop.live(), match: lobby.summary(match, true), matches: [...lobby.matches.values()].map((x) => lobby.summary(x, true)), lobbyHumans: lobby.humans(), sockets: sockets.count(), viewers: game.spectators.size,
     rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.levelInfo(game.nextLevel).seed,
     levels: game.levels, nextLevel: game.nextLevel, baseMaps: BASE_MAPS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
-    spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) }];
+    spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), tags: Object.fromEntries([...game.players.values()].filter((p) => p.pid).map((p) => [p.id, tagOf(p.pid)])), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) }];
 }
 
 // the history summary: ?days= (1-400, default 30), ?tz= the viewer's minutes east of UTC
@@ -153,6 +153,27 @@ function publicRecord(p) {
   return { name: p.name, first: p.first, last: p.last, sessions: p.sessions, hours: Math.round(p.secs / 360) / 10, rounds: p.rounds, wins: p.wins, losses: p.losses, draws: p.draws,
     kills: p.kills, deaths: p.deaths, score: p.score, captures: p.st?.captures ?? 0, medals: p.medals, classSecs: p.classSecs, best: p.best,
     standing: standing(p), levels: p.levels || {}, counts: Object.fromEntries(COUNTS.map((k) => [k, Math.round(p.st?.[k] || 0)])) };
+}
+
+// every profile this server keeps, for the web commander's Profiles tab: the record (as publicRecord, and what only
+// the admin sees: the key, the other names used, the device, friends) and where the player is now, if on; players on
+// now whose record isn't written yet (no session finished) are listed too, from what the match knows
+function playersFor() {
+  const on = lobby.friends?.online() ?? new Map(), players = [];
+  const where = (pid) => {
+    const o = on.get(pid); if (!o) return null;
+    return { match: o.match.name, matchId: o.match.id, house: !!o.match.house, playing: o.playing, id: o.playing ? o.p.id : null, name: o.p.name || '', team: o.playing ? o.p.team : null, muted: !!o.p.muted, hidden: !!profiles.doc(pid).hidden?.[0] };
+  };
+  for (const pid of new Set([...profiles.pids(), ...on.keys()])) {
+    const p = profiles.get(pid), o = where(pid);
+    if (p?.movedTo) continue;
+    if (!p) { players.push({ pid, tag: tagOf(pid), name: o?.name || 'Soldier', on: o, fresh: true }); continue; }
+    const fr = Object.values(p.doc?.friends?.[0] || {});
+    players.push({ pid, tag: tagOf(pid), ...publicRecord(p), name: p.name || p.doc?.name?.[0] || o?.name || 'Soldier', secs: p.secs, left: p.left || 0,
+      names: Object.keys(p.names || {}).filter((n) => n !== p.name), device: p.device || null, form: p.form || null,
+      friends: fr.filter((e) => e[2] === FRIEND).length, blocked: fr.filter((e) => e[2] === BLOCKED).length, on: o });
+  }
+  return { enabled: profiles.enabled, players };
 }
 
 // ---- presence for another server's page (the desktop app), proven as a join is (server/profiles.js checkProof)
@@ -198,6 +219,11 @@ function handleRequest(req, res) {
   if (pathname === '/api/history') {
     if (!fromLocalTool(req, admin)) { res.writeHead(404); return res.end(); }
     return sendJson(res, 200, historyFor(new URL(req.url, 'http://x').searchParams));
+  }
+  // every profile this server keeps (the web commander's Profiles tab): loopback and the admin secret
+  if (pathname === '/api/players') {
+    if (!fromLocalTool(req, admin)) { res.writeHead(404); return res.end(); }
+    return sendJson(res, 200, playersFor());
   }
   // admin commands from tools/commander.js (loopback, the secret, never from a browser: fieldkit/server/http.js)
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
@@ -265,7 +291,7 @@ server.listen(PORT, HOST, () => log(`[http] Gridline listening on http://${HOST}
 if (env.ADMIN_PORT && Number(env.ADMIN_PORT) === PORT) { console.error('gridline: ADMIN_PORT must differ from PORT (the web commander has a port of its own)'); process.exit(1); }
 const adminWeb = env.ADMIN_PORT ? startAdminWeb({
   port: Number(env.ADMIN_PORT), host: env.ADMIN_HOST || HOST, token: admin.token, log,
-  stats: statsFor, command: adminCommand, history: historyFor,
+  stats: statsFor, command: adminCommand, history: historyFor, players: playersFor,
   serveStatic: (req, res, pathname) => statics.serve(req, res, pathname),
   serveMap: (req, res, pathname) => lobby.maps.serve(req, res, pathname, SECURITY_HEADERS),
   onSocket: (ws, ip) => lobby.handleConnection(ws, ip),

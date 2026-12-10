@@ -161,28 +161,30 @@ cmd.addEventListener('keydown', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (pending) { if (e.key === 'y' || e.key === 'Y') { e.preventDefault(); answer(true); } else if (e.key === 'n' || e.key === 'N' || e.key === 'Escape') { e.preventDefault(); answer(false); } return; }
-  if (e.target === cmd || e.metaKey || e.ctrlKey || e.altKey || $('app').hidden) return;
+  if (e.target === cmd || e.target.closest?.('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey || $('app').hidden) return;   // (typing in the profiles' search box too)
   if (e.key === ':' || e.key === 'Enter') { e.preventDefault(); cmd.focus(); }
   else if (e.key === 'n') toggle('names');
   else if (e.key === 'f') toggle('trees');
   else if (e.key === '0') view.fit();
-  else if (e.key === 'h') showTab(!hist.open);
+  else if (e.key === 'h') showTab(tab.now === 'history' ? 'battle' : 'history');
+  else if (e.key === 'p') showTab(tab.now === 'profiles' ? 'battle' : 'profiles');
   else if (e.key === 'ArrowUp') { e.preventDefault(); switchTo(stepMatch(st, -1)); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); switchTo(stepMatch(st, 1)); }
 });
 
-// ---------------- the panels (a phone shows one at a time: map, battle, players, history) ----------------
+// ---------------- the panels (a phone shows one at a time: map, battle, players, history, profiles) ----------------
 const phone = matchMedia('(max-width: 760px), (max-height: 500px)');
 const PANEL = 'gl.webCommander.panel';
 function showPanel(name) {
   $('app').dataset.panel = name;
   for (const b of document.querySelectorAll('.mnav button')) b.classList.toggle('on', b.dataset.panel === name);
-  if ((name === 'history') !== hist.open) showTab(name === 'history');
+  const over = OVERLAYS.includes(name) ? name : 'battle';   // (the map pane's view: the battle, or a tab over it)
+  if (over !== tab.now) showTab(over);
   sessionStorage.setItem(PANEL, name);
   if (name === 'map') view.resize();
 }
 for (const b of document.querySelectorAll('.mnav button')) b.addEventListener('click', () => showPanel(b.dataset.panel));
-phone.addEventListener('change', () => { if (!phone.matches) { showPanel(hist.open ? 'history' : 'map'); closeCard(); } showHint(); });
+phone.addEventListener('change', () => { if (!phone.matches) { showPanel(tab.now === 'battle' ? 'map' : tab.now); closeCard(); } showHint(); });
 if (phone.matches) cmd.placeholder = 'a command, or tap one below';
 
 // ---------------- the map ----------------
@@ -230,11 +232,11 @@ function renderCard() {
     const p = st.roster.get(card.id), live = st.players.get(card.id);
     if (!p) return closeCard();
     const muted = st.stats?.muted ?? [];
-    const key = JSON.stringify(['p', p.id, p.team, p.name, p.cls, p.kills, p.deaths, p.score, live?.alive, live?.health, live?.veh, muted.includes(p.id), p.bot ? 0 : Math.round(p.ping / 10)]);
+    const key = JSON.stringify(['p', p.id, st.stats?.tags?.[p.id], p.team, p.name, p.cls, p.kills, p.deaths, p.score, live?.alive, live?.health, live?.veh, muted.includes(p.id), p.bot ? 0 : Math.round(p.ping / 10)]);
     if (C.dataset.key === key) return;
     C.dataset.key = key;
     const veh = live?.alive && live.veh >= 0 ? st.vehicles.find((x) => x.id === live.veh) : null;
-    C.replaceChildren(close(), h('div', 'cTitle ' + TEAMCLS[p.team], p.name),
+    C.replaceChildren(close(), h('div', 'cTitle ' + TEAMCLS[p.team], [p.name, ...tagSpan(p.id)]),
       line(span('dim', `${FACTIONS[p.team].full} · ${(CLASS_NAMES?.[p.cls] || '').toLowerCase()} · ${p.bot ? 'bot' : muted.includes(p.id) ? 'muted' : `${p.ping} ms`}`)),
       line(live?.alive ? `${live.health} hp${veh ? ` · in a ${(VEHICLE_NAMES[veh.type] || 'vehicle').toLowerCase()}` : ''}` : span('dim', 'dead'), span('dim', ` · ${p.kills}/${p.deaths} · ${p.score} pts`)),
       h('div', 'cActs', actions(p)));
@@ -328,6 +330,9 @@ function renderSide() {
   Sv.append(line(span('dim', `this view: ${st.snapRate.toFixed(0)} snap/s · ${st.kbs.toFixed(1)} KB/s`)));
 }
 
+// a player's profile tag (the key's first two bytes, as the title shows it: Magnus·a3f9), from /api/stats; none for bots and old clients
+function tagSpan(id) { const t = st.stats?.tags?.[id]; return t ? [h('span', 'tag', '·' + t)] : []; }
+
 function renderRosters() {
   const R = $('rosters'); R.replaceChildren();
   const muted = st.stats?.muted ?? [];
@@ -338,7 +343,7 @@ function renderRosters() {
     t.append(h('tr', null, [h('th', null, 'name'), h('th', null, 'class'), h('th', 'num', 'K/D'), h('th', 'num', 'score'), h('th', 'num', 'ping')]));
     for (const p of list) {
       const live = st.players.get(p.id), dead = !live?.alive;
-      const tr = h('tr', 'p' + (dead ? ' dead' : '') + (selected === p.id ? ' sel' : ''), [h('td', 'name ' + TEAMCLS[team], p.name), h('td', 'dim', (CLASS_NAMES?.[p.cls] || '').slice(0, 5).toLowerCase()), h('td', 'num', `${p.kills}/${p.deaths}`), h('td', 'num', p.score), h('td', 'num ' + (p.bot ? 'dim' : muted.includes(p.id) ? 'bad' : ''), p.bot ? 'bot' : muted.includes(p.id) ? 'muted' : `${p.ping}ms`)]);
+      const tr = h('tr', 'p' + (dead ? ' dead' : '') + (selected === p.id ? ' sel' : ''), [h('td', 'name ' + TEAMCLS[team], [p.name, ...tagSpan(p.id)]), h('td', 'dim', (CLASS_NAMES?.[p.cls] || '').slice(0, 5).toLowerCase()), h('td', 'num', `${p.kills}/${p.deaths}`), h('td', 'num', p.score), h('td', 'num ' + (p.bot ? 'dim' : muted.includes(p.id) ? 'bad' : ''), p.bot ? 'bot' : muted.includes(p.id) ? 'muted' : `${p.ping}ms`)]);
       tr.title = 'Show actions';
       tr.addEventListener('click', () => select(p.id));
       t.append(tr);
@@ -354,15 +359,20 @@ function renderRosters() {
 
 // ---------------- the history (server/history.js): who played, when, how long ----------------
 const hist = { open: false, days: 30, data: null, at: 0 };
-function showTab(history) {
-  hist.open = history;
-  $('history').hidden = !history;
-  $('tabBattle').classList.toggle('on', !history); $('tabHistory').classList.toggle('on', history);
-  if (history) loadHistory();
-  if (phone.matches && ($('app').dataset.panel === 'history') !== history) showPanel(history ? 'history' : 'map');
+// the map pane's tabs: the battle (the map), or the history or the profiles over it
+const OVERLAYS = ['history', 'profiles'], tab = { now: 'battle' };
+function showTab(name) {
+  tab.now = name; hist.open = name === 'history';
+  $('history').hidden = name !== 'history'; $('profiles').hidden = name !== 'profiles';
+  $('tabBattle').classList.toggle('on', name === 'battle'); $('tabHistory').classList.toggle('on', name === 'history'); $('tabProfiles').classList.toggle('on', name === 'profiles');
+  $('tip').hidden = true;
+  if (name === 'history') loadHistory();
+  if (name === 'profiles') loadProfiles();
+  if (phone.matches) { const panel = $('app').dataset.panel; if (name !== 'battle' ? panel !== name : OVERLAYS.includes(panel)) showPanel(name === 'battle' ? 'map' : name); }
 }
-$('tabBattle').addEventListener('click', () => showTab(false));
-$('tabHistory').addEventListener('click', () => showTab(true));
+$('tabBattle').addEventListener('click', () => showTab('battle'));
+$('tabHistory').addEventListener('click', () => showTab('history'));
+$('tabProfiles').addEventListener('click', () => showTab('profiles'));
 for (const b of document.querySelectorAll('.ranges button')) b.addEventListener('click', () => {
   hist.days = Number(b.dataset.days);
   for (const x of document.querySelectorAll('.ranges button')) x.classList.toggle('on', x === b);
@@ -459,12 +469,107 @@ setInterval(() => { if (hist.open && !$('app').hidden) loadHistory(); }, 30000);
 $('history').addEventListener('pointerdown', () => { $('tip').hidden = true; }, true);   // (before a bar's own shows it again)
 $('history').addEventListener('scroll', () => { $('tip').hidden = true; }, { passive: true });
 
+// ---------------- the profiles (server/profiles.js): every player this server keeps a record of ----------------
+const prof = { data: null, at: 0, sort: 'status', desc: false, open: new Set() };
+const CLASS_LOW = (i) => (CLASS_NAMES?.[i] || '').toLowerCase();
+async function loadProfiles() {
+  try {
+    const r = await fetch('/api/players', { cache: 'no-store' });
+    if (r.status === 401) return showLogin('signed out');
+    if (!r.ok) throw new Error(`${r.status}`);
+    prof.data = await r.json(); prof.at = Date.now();
+  } catch (e) { $('pNote').textContent = `profiles unavailable: ${e.message}`; return; }
+  renderProfiles();
+}
+const ratio = (a, b) => (b ? (a / b).toFixed(2) : a ? '∞' : '–');
+const pctOf = (a, n) => (n ? `${Math.round(100 * a / n)}%` : '–');
+const mainClass = (p) => { const c = p.classSecs || [], t = c.reduce((a, b) => a + b, 0); if (!t) return ''; const i = c.indexOf(Math.max(...c)); return CLASS_LOW(i); };
+const perHour = (p) => (p.secs > 60 ? Math.round(p.score / (p.secs / 3600)) : 0);
+const statusOf = (p) => (p.on ? (p.on.playing ? `playing · ${p.on.match}${p.on.team != null ? ` · ${TEAM_NAMES[p.on.team]}` : ''}` : `on the title · ${p.on.match}`) : p.last ? when(p.last) : '');
+// the columns: header, sort value (bigger first, but for names), cell
+const PCOLS = [
+  ['player', (p) => (p.name || '').toLowerCase(), (p) => h('td', 'name', [p.name, span('tag', '·' + p.tag)]), true],
+  ['level', (p) => p.standing?.xp ?? -1, (p) => h('td', 'num', p.standing ? `${p.standing.level}` : '–')],
+  ['rank', (p) => p.standing?.xp ?? -1, (p) => h('td', 'dim', p.standing?.rank ?? '')],
+  ['status', (p) => (p.on ? (p.on.playing ? 3e15 : 2e15) : 0) + (p.last || 0), (p) => h('td', p.on?.playing ? 'live' : p.on ? 'y' : 'dim', statusOf(p))],
+  ['played', (p) => p.secs || 0, (p) => h('td', 'num', p.secs ? dur(p.secs) : '–')],
+  ['sessions', (p) => p.sessions || 0, (p) => h('td', 'num', p.sessions ?? 0)],
+  ['rounds', (p) => p.rounds || 0, (p) => h('td', 'num', p.rounds ?? 0)],
+  ['W–L', (p) => (p.wins || 0) - (p.losses || 0), (p) => h('td', 'num', p.rounds ? `${p.wins}–${p.losses}` : '–')],
+  ['win %', (p) => (p.wins + p.losses ? p.wins / (p.wins + p.losses) : -1), (p) => h('td', 'num', pctOf(p.wins || 0, (p.wins || 0) + (p.losses || 0)))],
+  ['K/D', (p) => (p.deaths ? p.kills / p.deaths : p.kills || 0), (p) => h('td', 'num', p.kills != null ? `${p.kills}/${p.deaths}` : '–')],
+  ['ratio', (p) => (p.deaths ? p.kills / p.deaths : p.kills || 0), (p) => h('td', 'num dim', p.kills != null ? ratio(p.kills, p.deaths) : '–')],
+  ['score', (p) => p.score || 0, (p) => h('td', 'num', p.score ?? 0)],
+  ['score/h', perHour, (p) => h('td', 'num', perHour(p) || '–')],
+  ['medals', (p) => p.medals || 0, (p) => h('td', 'num', p.medals ?? 0)],
+  ['class', (p) => mainClass(p), (p) => h('td', 'dim', mainClass(p))],
+  ['device', (p) => p.form || '', (p) => h('td', 'dim', p.device ? p.device.split(' · ').slice(0, 3).join(' · ') : '')],
+  ['first seen', (p) => -(p.first || 0), (p) => h('td', 'dim', p.first ? new Date(p.first).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: '2-digit' }) : '')],
+];
+// what a row opens: everything else the record holds
+function profileMore(p) {
+  const L = [];
+  L.push(`profile key ${p.pid}`);
+  if (p.on) L.push(`${p.on.playing ? 'playing' : 'on the title'} in ${p.on.match}${p.on.house ? '' : ' (player-made)'}${p.on.playing ? ` as #${p.on.id} ${p.on.name}` : ''}${p.on.muted ? ' · muted' : ''}${p.on.hidden ? ' · appears offline to friends' : ''}`);
+  if (p.fresh) { L.push('no finished session here yet: no record'); return L.join('\n'); }
+  if (p.standing) L.push(`level ${p.standing.level} ${p.standing.rank} · ${p.standing.xp} XP (${Math.round(p.standing.into * 100)}% to level ${p.standing.level + 1})`);
+  L.push(`first ${new Date(p.first).toLocaleString()} · last ${new Date(p.last).toLocaleString()}`);
+  if (p.names?.length) L.push(`also called ${p.names.join(', ')}`);
+  L.push(`${p.rounds} round${p.rounds === 1 ? '' : 's'}: ${p.wins} won, ${p.losses} lost${p.draws ? `, ${p.draws} drawn` : ''}${p.left ? `, ${p.left} left or unfinished` : ''}`);
+  const cs = p.classSecs || [], ct = cs.reduce((a, b) => a + b, 0);
+  if (ct) L.push('as ' + cs.map((v, i) => `${CLASS_LOW(i)} ${pctOf(v, ct)}`).join(' · '));
+  const b = p.best || {};
+  L.push(`best round ${b.score || 0} pts · ${b.kills || 0} kills${b.streak ? ` · ${b.streak} kills in one life` : ''}${b.longest ? ` · longest kill ${Math.round(b.longest)} m` : ''}`);
+  const c = p.counts || {}, cn = Object.entries(c).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`);
+  if (cn.length) L.push(cn.join(' · '));
+  const maps = Object.entries(p.levels || {}).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  if (maps.length) L.push('maps ' + maps.map(([k, n]) => `${levelLabel(k).replace(/^\d+ · /, '')} ${n}`).join(' · '));
+  if (p.friends || p.blocked) L.push(`${p.friends} friend${p.friends === 1 ? '' : 's'} named${p.blocked ? ` · ${p.blocked} blocked` : ''}`);
+  if (p.device) L.push(`${p.device}${p.form ? ` (${p.form})` : ''}`);
+  return L.join('\n');
+}
+function renderProfiles() {
+  const d = prof.data; if (!d) return;
+  const all = d.players, onNow = all.filter((p) => p.on), week = Date.now() - 7 * 86400000;
+  $('pNote').textContent = d.enabled === false ? 'records are off on this server (PROFILES=0, or its folder can’t be written): only those on now are listed' : `updated ${new Date(prof.at).toTimeString().slice(0, 5)}`;
+  const tile = (k, v, sub = '') => h('div', 'tile', [h('div', 'k', k), h('div', 'v', v), sub ? h('div', 's', sub) : '']);
+  const secs = all.reduce((a, p) => a + (p.secs || 0), 0);
+  $('pTiles').replaceChildren(
+    tile('Profiles', all.length),
+    tile('On now', onNow.length, `${onNow.filter((p) => p.on.playing).length} playing`),
+    tile('Played this week', all.filter((p) => p.last > week || p.on).length),
+    tile('Play time', `${Math.round(secs / 360) / 10} h`, 'all of them'),
+    tile('Rounds', all.reduce((a, p) => a + (p.rounds || 0), 0), 'player-rounds'),
+  );
+  const q = $('pFind').value.trim().toLowerCase().replace(/^.*·/, (m) => m);   // (Magnus·a3f9 finds by both)
+  const [qn, qt] = q.includes('·') ? q.split('·') : [q, ''];
+  const rows = all.filter((p) => (!$('pOnline').checked || p.on) && (!q || (qt ? (p.name || '').toLowerCase().includes(qn) && p.tag.startsWith(qt) : (p.name || '').toLowerCase().includes(q) || p.tag.startsWith(q) || (p.names || []).some((n) => n.toLowerCase().includes(q)))));
+  const col = PCOLS.find((c) => c[0] === prof.sort) ?? PCOLS[3], key = col[1], up = col[3] ? !prof.desc : prof.desc;   // (names A-Z first; numbers biggest first)
+  rows.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? 1 : x > y ? -1 : 0) * (up ? -1 : 1) || (b.last || 0) - (a.last || 0); });
+  const T = $('pTable');
+  T.replaceChildren(h('tr', null, PCOLS.map(([name, , cell]) => {
+    const th = h('th', (['player', 'rank', 'status', 'class', 'device', 'first seen'].includes(name) ? '' : 'num') + (prof.sort === name ? ' sorted' : ''), name + (prof.sort === name ? (prof.desc ? ' ▴' : ' ▾') : ''));
+    th.addEventListener('click', () => { if (prof.sort === name) prof.desc = !prof.desc; else { prof.sort = name; prof.desc = false; } renderProfiles(); });
+    return th;
+  })));
+  for (const p of rows) {
+    const tr = h('tr', 'pr' + (p.on?.playing ? ' playing' : ''), PCOLS.map((c) => c[2](p)));
+    tr.addEventListener('click', () => { prof.open.has(p.pid) ? prof.open.delete(p.pid) : prof.open.add(p.pid); renderProfiles(); });
+    T.append(tr);
+    if (prof.open.has(p.pid)) { const td = h('td', null, h('div', null, profileMore(p))); td.colSpan = PCOLS.length; T.append(h('tr', 'more', td)); }
+  }
+  if (!rows.length) T.append(h('tr', null, h('td', 'dim', all.length ? 'nobody matches' : 'nobody yet')));
+}
+$('pFind').addEventListener('input', renderProfiles);
+$('pOnline').addEventListener('change', renderProfiles);
+setInterval(() => { if (tab.now === 'profiles' && !$('app').hidden && document.visibilityState === 'visible') loadProfiles(); }, 15000);
+
 // ---------------- the frame ----------------
 function frame() {
   view.draw(st);
   const tip = $('tip');
-  if (!hist.open && view.hover && view.pointer && view.pointerType === 'mouse') { tip.textContent = view.tipFor(st, view.hover); tip.style.left = `${view.pointer[0] + 14}px`; tip.style.top = `${view.pointer[1] + 10}px`; tip.hidden = false; }
-  else if (!hist.open) tip.hidden = true;
+  if (tab.now === 'battle' && view.hover && view.pointer && view.pointerType === 'mouse') { tip.textContent = view.tipFor(st, view.hover); tip.style.left = `${view.pointer[0] + 14}px`; tip.style.top = `${view.pointer[1] + 10}px`; tip.hidden = false; }
+  else if (tab.now === 'battle') tip.hidden = true;
   $('mapStatus').textContent = st.map ? '' : st.conn;
   requestAnimationFrame(frame);
 }
@@ -481,7 +586,7 @@ async function start() {
   let rosterKey = '';   // (the rosters are built again only when what they show changed: a row replaced under the pointer loses its click)
   setInterval(() => {
     renderSide();
-    const muted = st.stats?.muted ?? [], key = JSON.stringify([selected, muted, [...st.roster.values()].map((p) => [p.id, p.team, p.name, p.cls, p.kills, p.deaths, p.score, p.bot ? 0 : Math.round(p.ping / 10), st.players.get(p.id)?.alive ?? 0]), selected != null && st.players.get(selected) ? [Math.round(st.players.get(selected).x / 5), Math.round(st.players.get(selected).z / 5), st.players.get(selected).health] : 0]);
+    const muted = st.stats?.muted ?? [], key = JSON.stringify([selected, muted, st.stats?.tags, [...st.roster.values()].map((p) => [p.id, p.team, p.name, p.cls, p.kills, p.deaths, p.score, p.bot ? 0 : Math.round(p.ping / 10), st.players.get(p.id)?.alive ?? 0]), selected != null && st.players.get(selected) ? [Math.round(st.players.get(selected).x / 5), Math.round(st.players.get(selected).z / 5), st.players.get(selected).health] : 0]);
     if (dirty.roster || key !== rosterKey) { renderRosters(); dirty.roster = false; rosterKey = key; }
     renderCard(); showChips();
   }, 500);

@@ -32,7 +32,7 @@
     <button id="logout" class="link">sign out</button>
   </header>
   <section class="mapPane">
-    <nav class="tabs"><button id="tabBattle" class="tab on">Battle</button><button id="tabHistory" class="tab">History</button></nav>
+    <nav class="tabs"><button id="tabBattle" class="tab on">Battle</button><button id="tabHistory" class="tab">History</button><button id="tabProfiles" class="tab">Profiles</button></nav>
     <div id="history" class="history" hidden>
       <div class="hHead"><h2>Who played</h2><div class="ranges"><button data-days="1">24 h</button><button data-days="7">7 days</button><button data-days="30" class="on">30 days</button><button data-days="90">90 days</button></div><span id="hNote" class="dim"></span></div>
       <div id="hTiles" class="tiles"></div>
@@ -46,6 +46,12 @@
       </div>
       <h3>Maps <span class="dim">(rounds won on tickets by side; tap or hover a row for more)</span></h3>
       <div class="scrollX"><table id="hMaps"></table></div>
+    </div>
+    <div id="profiles" class="history profiles" hidden>
+      <div class="hHead"><h2>Every player this server knows</h2><input id="pFind" type="search" placeholder="find a name or tag" autocomplete="off" spellcheck="false" autocapitalize="off"><label class="dim"><input id="pOnline" type="checkbox"> on now</label><span id="pNote" class="dim"></span></div>
+      <div id="pTiles" class="tiles"></div>
+      <h3>Players <span class="dim">(a header sorts by it; tap or click a row for more)</span></h3>
+      <div class="scrollX"><table id="pTable"></table></div>
     </div>
     <canvas id="map"></canvas>
     <div id="mapStatus" class="mapStatus"></div>
@@ -82,6 +88,7 @@
     <button data-panel="battle"><b>⚑</b>Battle</button>
     <button data-panel="players"><b>☰</b>Players</button>
     <button data-panel="history"><b>▥</b>History</button>
+    <button data-panel="profiles"><b>◉</b>Profiles</button>
   </nav>
 </main>
 </body>
