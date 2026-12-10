@@ -41,7 +41,7 @@ import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from 
 import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
-  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
+  groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
@@ -5736,7 +5736,8 @@ function processEvents(renderTick) {
         if (miss < 5 && rv.team !== G.team && G.alive) G.suppress = Math.min(1, G.suppress + 0.18 * (1 - miss / 5) + 0.05);
       } else {
         const d = seatAim(rv, e.seat, 0, 0, [0, 0, 0]);
-        if (W.proj === PROJ.SHELL && e.w !== 0) { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 0, false, VSHOT[e.w]); rv.recoil = 0.4; }   // (the autocannon, the flak: a heavy gun, not the tank's cannon)
+        if (W.kind === 'bomb') { /* (let go from the bay: nothing to see or hear but the bomb itself) */ }
+        else if (W.proj === PROJ.SHELL && e.w !== 0) { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 0, false, VSHOT[e.w]); rv.recoil = 0.4; }   // (the autocannon, the flak: a heavy gun, not the tank's cannon)
         else if (W.proj === PROJ.SHELL) { fx.cannonBlast(e.x, e.y, e.z, d[0], d[1], d[2]); audio.cannon([e.x, e.y, e.z], false); rv.recoil = 1; }
         else { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 1, false); }
       }
@@ -5956,7 +5957,8 @@ function onLocalVehicleFire(ev, inp) {
   const d = seatAim(src, ev.seat, inp.yaw, inp.pitch, [0, 0, 0]);
   G.shake = Math.min(1.2, G.shake + W.shake);
   if (W.kind !== 'hitscan') {
-    if (W.proj === PROJ.SHELL && ev.fired !== 0) { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 0, true, VSHOT[ev.fired]); rv.recoil = 0.4; G.recoilV += 0.25; }
+    if (W.kind === 'bomb') { G.shake = Math.max(0, G.shake - W.shake + 0.06); audio.doorThud?.(null); }   // (a bomb away: a small jolt)
+    else if (W.proj === PROJ.SHELL && ev.fired !== 0) { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 0, true, VSHOT[ev.fired]); rv.recoil = 0.4; G.recoilV += 0.25; }
     else if (W.proj === PROJ.SHELL) { fx.cannonBlast(m[0], m[1], m[2], d[0], d[1], d[2]); audio.cannon(null, true); rv.recoil = 1; G.recoilV += 1.5; G.cannonCycle = rv.id; }
     else { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 1, true); }
     return;
@@ -6446,7 +6448,8 @@ function arcView() {
   const T = VDEF[v.type].turret, S = VDEF[v.type].seats[G.pred.seat];
   let mid, arc, lo, hi;
   if (T?.arc && G.pred.seat === T.seat) { mid = v.yaw; arc = T.arc; lo = T.minPitch; hi = T.maxPitch; }
-  else if (S?.door) { mid = doorFacing(v, S); arc = DOOR_GUN.arc; lo = DOOR_GUN.minPitch; hi = DOOR_GUN.maxPitch; }   // the transport's door guns: out of their own side (turning with the helicopter)
+  else if (S?.door) { mid = doorFacing(v, S); arc = DOOR_GUN.arc; lo = DOOR_GUN.minPitch; hi = DOOR_GUN.maxPitch; }
+  else if (S?.face !== undefined) { mid = wrapAngle(v.yaw + S.face); arc = S.arc; lo = -1.2; hi = 1.2; }   // (a bomber's turrets: shared/vehicles.js seatAim)   // the transport's door guns: out of their own side (turning with the helicopter)
   else if (VDEF[v.type].rail && G.pred.seat === 1) { mid = v.yaw; arc = Math.PI - WAGON_MG.clear; lo = WAGON_MG.minPitch; hi = WAGON_MG.maxPitch; }   // an armoured wagon's machine gun: not back over the locomotive
   else return;
   const d = wrapAngle(input.yaw - mid);
@@ -6456,7 +6459,8 @@ function arcView() {
 function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh) : null; }
 
 const camSeatA = [0, 0, 0], camSeatB = [0, 0, 0];
-const HELI_CAM = { back: 13, up: 3.2 };   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
+const HELI_CAM = { back: 13, up: 3.2 };
+const PLANE_CAM = { back: 42, up: 9 };   // (a strike round's bomber: its pilot's chase view)   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
 function vehicleCamera(rv, yaw, pitch) {
   const S = VDEF[rv.type].seats[G.pred.seat];
   const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
@@ -6490,6 +6494,10 @@ function vehicleCamera(rv, yaw, pitch) {
     eye = [m[0] - d[0] * 0.9, m[1] - d[1] * 0.9 + 0.1, m[2] - d[2] * 0.9];
   } else if (S.cam === 'heli') {
     eye = [rv.x - d[0] * HELI_CAM.back, rv.y + HELI_CAM.up - d[1] * HELI_CAM.back, rv.z - d[2] * HELI_CAM.back];
+  } else if (S.cam === 'plane') {   // a bomber's pilot: a chase view well back and over it (31 m of wing)
+    eye = [rv.x - d[0] * PLANE_CAM.back, rv.y + PLANE_CAM.up - d[1] * PLANE_CAM.back, rv.z - d[2] * PLANE_CAM.back];
+  } else if (S.cam === 'bombsight') {   // the bombardier: from the glazed nose, looking where they look (down, mostly)
+    eye = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, -0.6, 10.6, [0, 0, 0]);
   } else {
     eye = [rv.x - d[0] * 7.5, rv.y + 2.6 - d[1] * 7.5, rv.z - d[2] * 7.5];
   }
@@ -7623,7 +7631,7 @@ function updateVehiclesRender(renderTick, dt) {
       rv.onGround = Q.onGround; rv.throttle = Q.throttle;
     }
     rv.steer += (clamp(wrapAngle(rv.yaw - prevYaw) / Math.max(dt, 1e-3) * 0.5, -0.5, 0.5) - rv.steer) * Math.min(1, dt * 8);
-    if (isHeli(rv.type) || rv.type === VT.GONDOLA || VDEF[rv.type].rail) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
+    if (isHeli(rv.type) || VDEF[rv.type].plane || rv.type === VT.GONDOLA || VDEF[rv.type].rail) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
     else if (rv.type === VT.BOAT) {   // afloat: its own trim from the sim, plus a little swell (visual only, calmer under way)
       const sw = rv.onGround ? 0 : (0.35 + G.env.windSpeed * 0.06) * (1 - 0.6 * Math.min(1, Math.hypot(rv.vx, rv.vz) / 10)), t = G.time + id * 1.7;
       rv.pitch = rv.pitchS + Math.sin(t * 1.1) * 0.025 * sw; rv.roll = rv.rollS + Math.sin(t * 0.83 + 1) * 0.04 * sw;
@@ -7639,7 +7647,7 @@ function updateVehiclesRender(renderTick, dt) {
     }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
     rv.speed = Math.hypot(rv.vx, rv.vz);
-    if (!isHeli(rv.type) && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed && !VDEF[rv.type].rail) updateSuspension(rv, fwdSpeed, dt);
+    if (!isHeli(rv.type) && !VDEF[rv.type].plane && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed && !VDEF[rv.type].rail) updateSuspension(rv, fwdSpeed, dt);
     const spin = fwdSpeed * dt / (VDEF[rv.type].tracked ? 0.3 : 0.42) * -1;
     rv.wheel += spin;
     // jeep handbrake locks the rear wheels dead (our own Space as driver; other jeeps when they slide hard)
@@ -8057,7 +8065,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
     { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; }
-    const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 9.5 : 8) : 4.5);
+    const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, VDEF[rv.type].plane ? 18 : isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 9.5 : 8) : 4.5);
     // an empty vehicle standing still, past full detail (the aerials' pennants are only gathered there), is the same
     // instances frame after frame: kept and copied while nothing that draws it changes (vehicleKey). On an iPhone the
     // vehicles were ~9% of the page's JavaScript, nearly all the dozens parked at the depots.
@@ -8080,7 +8088,10 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     if (rv.burning && dist < 180) fx.fire(rv.x, rv.y + (isHeli(rv.type) ? 2.6 : 1.5), rv.z, 0.45, dt, dist < 60);   // badly damaged, still running
     // engine audio
     pm('vehicles.fx');
-    if (dist < 160 && (rv.occ || rv.rotorSpeed > 2) && !VDEF[rv.type].fixed) audio.engine(rv.id, VDEF[rv.type].tracked ? VT.TANK : isHeli(rv.type) ? VT.HELI : rv.type,   // (voiced by family: tracked, rotor)
+    if (VDEF[rv.type].plane) {   // a strike round's bomber: four engines' drone with its Doppler (the scenery raids' voice)
+      const d3 = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]), toward = d3 > 1 ? -((rv.x - eye[0]) * rv.vx + (rv.y - eye[1]) * rv.vy + (rv.z - eye[2]) * rv.vz) / d3 : 0;
+      if (d3 < 2500) audio.plane?.('bomber' + rv.id, [rv.x, rv.y, rv.z], 343 / (343 - clamp(toward, -200, 200)), d3, G.frame, 1.4);
+    } else if (dist < 160 && (rv.occ || rv.rotorSpeed > 2) && !VDEF[rv.type].fixed) audio.engine(rv.id, VDEF[rv.type].tracked ? VT.TANK : isHeli(rv.type) ? VT.HELI : rv.type,   // (voiced by family: tracked, rotor)
       [rv.x, rv.y + 1, rv.z], isHeli(rv.type) ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed, rv.turret);
     pm('vehicles.audio');
     // sideways slide (from the rendered motion) drives the tyre-skid voice
@@ -8091,7 +8102,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
       if (rv.onGround !== 0 && rv.slip * 100 / (10 + dist) > skidBest.k) { skidBest.k = rv.slip * 100 / (10 + dist); skidBest.pos = [rv.x, rv.y + 0.4, rv.z]; skidBest.level = rv.slip; }
     }
     // headlights / searchlight
-    if (rv.lights) {
+    if (rv.lights && !VDEF[rv.type].plane) {   // (a bomber's lamps: its navigation lights, writeBomber)
       const fx_ = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw), rx = Math.cos(rv.yaw), rz = -Math.sin(rv.yaw);
       if (isHeli(rv.type)) {
         const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 0.8, 3.6, [0, 0, 0]);
@@ -8210,6 +8221,9 @@ function writeProjectiles(dt) {
       rocketMesh(dyn, tmpM, 0, 1);
       if (Math.random() < dt * 90) fx.rocketTrail(p.x - p.vx * 0.006, p.y - p.vy * 0.006, p.z - p.vz * 0.006, p.vx, p.vy, p.vz);
       fx.light(p.x, p.y, p.z, 10, 1, 0.55, 0.25, 4, 0.03);
+    } else if (p.type === PROJ.BOMB) {   // a strike round's bomb: a dark capsule nosing over as it falls (the scenery raids' look)
+      mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
+      dyn.box(tmpM, 0, 0, 0, 0.38, 0.38, 1.8, BOMB_COL, MAT.METAL, SHAPE.CAP);
     } else if (p.type === PROJ.SHELL) {
       mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
       dyn.box(tmpM, 0, 0, 0, 0.12, 0.12, 0.5, [6, 4, 1.5], MAT.EMISSIVE);
@@ -8540,6 +8554,7 @@ function seatLabels(D) {
   if (D.rail) return D.seats.map((q) => (q.w < 0 ? 'RIDE' : q.w === 1 ? 'MG' : '30MM'));
   if (D.cable) return D.seats.map((_, i) => 'SEAT ' + (i + 1));
   if (D.fixed) return D.seats.map(() => 'GUN');
+  if (D.plane) return ['PILOT', 'BOMBS', 'TURRET', 'TAIL'];
   return D.seats.map((q, i) => (i === 0 ? (D.heli ? 'PILOT' : 'DRIVE') : q.w >= 0 ? 'GUN' : 'SEAT ' + (i + 1)));
 }
 
@@ -8551,6 +8566,7 @@ function aimMarker(rv) {
     const h = map.raycast(m[0], m[1], m[2], d[0], d[1], d[2], 300);
     return [m[0] + d[0] * h.t, m[1] + d[1] * h.t, m[2] + d[2] * h.t];
   }
+  if (VDEF[rv.type].plane && seat < 2) { const f = bombFall(src, map); return [f[0], f[1], f[2]]; }   // the bombsight: where a bomb let go now lands
   if (rv.type === VT.HELI && seat === 0) {
     const m = seatMuzzle(src, 0, 0, 0, [0, 0, 0]), d = seatAim(src, 0, 0, 0, [0, 0, 0]);
     return [m[0] + d[0] * 150, m[1] + d[1] * 150, m[2] + d[2] * 150];
@@ -9656,7 +9672,7 @@ function seatTouch(type, seat) {
   const D = VDEF[type];
   if (!D) return { role: '', fire: false, aim: false, swap: false };
   const S = D.seats?.[seat];
-  const role = seat !== 0 ? '' : isHeli(type) ? 'fly' : D.ground && !D.tracked && !D.rail && !D.cable && !D.fixed ? 'drive' : '';
+  const role = seat !== 0 ? '' : isHeli(type) || D.plane ? 'fly' : D.ground && !D.tracked && !D.rail && !D.cable && !D.fixed ? 'drive' : '';
   return { role, fire: !!S && S.w >= 0, aim: D.turret?.seat === seat, swap: (D.seats?.length || 0) > 1 };
 }
 function voteView() {

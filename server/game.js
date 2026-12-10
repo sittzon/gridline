@@ -2,7 +2,7 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
   BONUS, STRIKE,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
@@ -13,7 +13,7 @@ import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift,
 } from '../shared/sim.js';
 import {
-  VT, VW, VDEF, SEATS_MAX, isHeli, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
+  VT, VW, VDEF, SEATS_MAX, isHeli, isPlane, isAir, PLANE, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
@@ -1001,7 +1001,7 @@ export class Game {
     const m = this.map, limit = SKIRT.guard * TICK_RATE, counting = this.phase === 0;
     for (const p of this.players.values()) {
       const v = p.alive && p.s.veh >= 0 ? this.vehicles[p.s.veh] : null;
-      const out = counting && p.alive && outsideCombat(m, v ? v.x : p.s.x, v ? v.z : p.s.z);
+      const out = counting && p.alive && !(v && isPlane(v.type)) && outsideCombat(m, v ? v.x : p.s.x, v ? v.z : p.s.z);   // (a bomber flies its own zone: STRIKE.air)
       if (!out) {
         if (p.outSince >= 0) { p.outSince = -1; if (p.conn) this.evTo(p).u8(E.BOUNDS).u8(255); }
         continue;
@@ -1013,7 +1013,7 @@ export class Game {
       else this.kill(p, null, KW.BOUNDS, false);
     }
     for (const v of this.vehicles) {
-      const out = counting && v.alive && v.type !== VT.GONDOLA && !VDEF[v.type].rail && outsideCombat(m, v.x, v.z);
+      const out = counting && v.alive && v.type !== VT.GONDOLA && !VDEF[v.type].rail && !isPlane(v.type) && outsideCombat(m, v.x, v.z);
       if (!out) { v.outSince = -1; continue; }
       if (!(v.outSince >= 0)) v.outSince = this.tick;
       else if (this.tick - v.outSince >= limit && v.occ.every((id) => id < 0)) this.guardVehicle(v);
@@ -1157,6 +1157,11 @@ export class Game {
       }
       if (out.length) { settleStructures(this.map, out); this.onDestroyed(out); }
     }
+    if (isPlane(v.type) && ev.impact >= 99) {   // a bomber into the ground or anything built: lost (stepPlane)
+      const by = this.tick - v.lastDamageTick < 30 * TICK_RATE ? this.players.get(v.lastAttacker) || null : null;
+      this.destroyVehicle(v, by);
+      return;
+    }
     if (unpiloted && isHeli(v.type) && ev.impact > HELI_CRASH.hurt) {   // nobody flying it: a hard drop blows it up, a short one hurts it
       const by = this.tick - v.lastDamageTick < 30 * TICK_RATE ? this.players.get(v.lastAttacker) || null : null;
       const D = VDEF[v.type], k = (ev.impact - HELI_CRASH.hurt) / (HELI_CRASH.wreck - HELI_CRASH.hurt);
@@ -1188,7 +1193,7 @@ export class Game {
       if (!v.alive) {
         if (!v.hidden) this.stepWreck(v);
         if (!v.hidden && this.tick >= v.wreckUntil) v.hidden = 1;
-        if (this.tick >= v.wreckTick + this.respawnDelay(v) * TICK_RATE) this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn);
+        if (!v.spawn.strike && this.tick >= v.wreckTick + this.respawnDelay(v) * TICK_RATE) this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn);   // (a strike round's bomber: its slot waits for the next one off the reserve, launchBomber)
         continue;
       }
       const driver = v.occ[0] >= 0 ? this.players.get(v.occ[0]) : null;
@@ -1209,7 +1214,7 @@ export class Game {
         this.syncOccupant(p, v);
       }
       if (anyone) v.emptySince = this.tick;
-      else if (!D.cable && !D.rail && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
+      else if (!D.cable && !D.rail && !D.plane && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
         this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn); continue; // abandoned: return to depot
       }
       // a boat: swimmers in its way are run down; otherwise its hull is solid and its deck walkable (boatSolid)
@@ -1372,13 +1377,14 @@ export class Game {
   stepWreck(v) {
     const g = this.map.groundAt(v.x, v.z, v.y + 0.5);
     if (v.y <= g + 0.02 && v.vy <= 0) { v.y = g; v.vy = 0; v.vx = 0; v.vz = 0; v.wreckLanded = true; return; }   // resting (re-settles if a crater opens under it)
-    const heli = isHeli(v.type);
+    const heli = isAir(v.type), plane = isPlane(v.type);
     v.vy -= (heli ? 13 : 18) * DT;
     const drag = 1 - DT * (heli ? 0.4 : 0.8);
     v.vx *= drag; v.vz *= drag;
     { const pb = this.map.hardBound; v.x = clamp(v.x + v.vx * DT, -pb, pb); v.z = clamp(v.z + v.vz * DT, -pb, pb); }
     v.y += v.vy * DT;
-    if (heli) { v.yaw = wrapAngle(v.yaw + DT * 2.6); v.roll += (0.5 - v.roll) * DT * 1.5; v.pitch += (-0.3 - v.pitch) * DT; }
+    if (plane) { v.yaw = wrapAngle(v.yaw + DT * 0.5); v.roll += DT * 1.2; v.pitch += (-0.7 - v.pitch) * DT * 0.8; }   // (a bomber going down: rolling over, nose down)
+    else if (heli) { v.yaw = wrapAngle(v.yaw + DT * 2.6); v.roll += (0.5 - v.roll) * DT * 1.5; v.pitch += (-0.3 - v.pitch) * DT; }
     if (v.wreckLanded) { v.vy = Math.max(v.vy, -2); v.vx = v.vz = 0; }   // come down on water: it sinks slowly to the bottom
     const g1 = this.map.groundAt(v.x, v.z, v.y + 0.5);
     if (heli && !v.wreckLanded && g1 < WATER_LEVEL && v.y <= WATER_LEVEL) {   // a helicopter shot down over water blows up on it
@@ -1391,7 +1397,8 @@ export class Game {
     if (v.y <= g2) {
       const impact = v.wreckLanded ? 0 : -v.vy;
       v.y = g2; v.vy = 0; v.vx = 0; v.vz = 0; v.wreckLanded = true; v.pitch = 0; v.roll = heli ? 0.35 : 0;
-      if (heli && impact > 6) this.explode(v.x, v.y + 1.0, v.z, BOOM.VEHICLE, 7, 90, 200, 3.5, v.crashBy, KW.WRECK, [3.2, 0.6], 110, v.id);   // crash
+      if (plane && impact > 3) this.explode(v.x, v.y + 1.0, v.z, BOOM.VEHICLE, 14, 160, 480, 7, v.crashBy, KW.WRECK, [5, 1.2], 300, v.id);   // a bomber's crash: as a stick's worth on what it hits
+      else if (heli && impact > 6) this.explode(v.x, v.y + 1.0, v.z, BOOM.VEHICLE, 7, 90, 200, 3.5, v.crashBy, KW.WRECK, [3.2, 0.6], 110, v.id);   // crash
       v.wreckUntil = Math.max(v.wreckUntil, this.tick + 8 * TICK_RATE);   // stays visible a while after it comes down
     }
   }
@@ -1408,8 +1415,8 @@ export class Game {
       const speed = W.speed;
       this.projectiles.push({
         id: this.projId++ & 0xffff, type: W.proj, owner: p.id, team: p.team, veh: v.id, born: this.tick,
-        x: m[0], y: m[1], z: m[2], vx: dir[0] * speed + (isHeli(v.type) ? v.vx : 0), vy: dir[1] * speed + (isHeli(v.type) ? v.vy : 0),
-        vz: dir[2] * speed + (isHeli(v.type) ? v.vz : 0), life: W.life ?? 6, g: W.gravity, def: W,
+        x: m[0], y: m[1], z: m[2], vx: dir[0] * speed + (isAir(v.type) ? v.vx : 0), vy: dir[1] * speed + (isAir(v.type) ? v.vy : 0),
+        vz: dir[2] * speed + (isAir(v.type) ? v.vz : 0), life: W.life ?? 6, g: W.gravity, def: W,
         guide: W.guided ? { seat } : null,   // (a TOW: steered by its gunner's aim while they stay on the sight)
       });
       this.evAll().u8(E.VFIRE).u8(v.id).u8(seat).u8(wid).pos(m[0]).pos(m[1]).pos(m[2]).u8(HIT.NONE).i8(0).i8(0).i8(0);
@@ -1679,8 +1686,8 @@ export class Game {
   // a flak round within its fuse's reach of an enemy helicopter
   flakNear(pr, W) {
     for (const v of this.vehicles) {
-      if (!v.alive || v.hidden || !isHeli(v.type) || v.team === pr.team || v.onGround) continue;
-      if (Math.hypot(v.x - pr.x, v.y + VDEF[v.type].cy - pr.y, v.z - pr.z) < W.fuse) return true;
+      if (!v.alive || v.hidden || !isAir(v.type) || v.team === pr.team || v.onGround) continue;
+      if (Math.hypot(v.x - pr.x, v.y + VDEF[v.type].cy - pr.y, v.z - pr.z) < W.fuse + (isPlane(v.type) ? 7 : 0)) return true;   // (a bomber: as far again out to its wings)
     }
     return false;
   }
@@ -2358,6 +2365,10 @@ export class Game {
         return;
       }
     }
+    if (choice === BOMBER_SPAWN && this.strike && p.team === this.strike.attacker) {   // a strike round's attackers: into a bomber in the air
+      if (this.boardBomber(p)) return;
+      if (this.strike.reserve > 0) return;   // (held until one has a seat or the next takes off)
+    }
     const beacon = choice === BEACON_SPAWN ? this.squadBeacon(p.team, p.squad) : null;
     if (beacon) {   // on the squad's beacon: a pace off it, clear ground
       for (let k = 0; k < 8; k++) {
@@ -2546,6 +2557,50 @@ export class Game {
     this.strike = { attacker, targets, reserve: STRIKE.reserve, aloft: 0, integ: 1, raw: 1, worn: 0, secs: STRIKE.secs, why: null };
     this.strikeTickets();
   }
+  // an attacker deploying into a bomber: a free seat in one already flying (the pilot's first), else the next one off
+  // the reserve as its pilot (launchBomber) -> it boarded
+  boardBomber(p) {
+    let best = null, seat = 99;
+    for (const v of this.vehicles) {
+      if (!v.alive || v.hidden || !isPlane(v.type) || v.team !== p.team) continue;
+      const n = VDEF[v.type].seats.length, i = v.occ.findIndex((o, k) => o < 0 && k < n);
+      if (i >= 0 && i < seat) { best = v; seat = i; }
+    }
+    if (!best) { best = this.launchBomber(p.team); seat = 0; }
+    if (!best) return false;
+    this.deployAt(p, best.x, best.y, best.z, best.yaw);
+    const s = p.s;
+    best.occ[seat] = p.id;
+    s.veh = best.id; s.seat = seat; s.crouch = 0; s.prone = 0; s.ads = 0; s.reload = 0; s.chute = 0; s.onGround = 0;
+    if (seat === 0) best.stepTick = this.tick;
+    this.syncOccupant(p, best);
+    return true;
+  }
+  // the next bomber off the attackers' reserve: one every STRIKE.sortie s, STRIKE.inAir at most in the air, in from
+  // the air zone's edge on their own side, at height, flying for the base on a line a little off the straight one.
+  // A slot of the vehicles kept for bombers (spawn.strike) is used again once its last bomber's wreck is gone.
+  launchBomber(team) {
+    const S = this.strike;
+    if (!S || team !== S.attacker || S.reserve <= 0 || this.phase !== 0 || this.tick < (S.nextSortie || 0)) return null;
+    if (this.vehicles.filter((v) => v.alive && isPlane(v.type)).length >= STRIKE.inAir) return null;
+    const hq = this.map.hqs[team], base = this.map.base?.team === 1 - team ? this.map.base : this.map.hqs[1 - team], A = STRIKE.air - 30;
+    const ang = Math.atan2(hq.z - base.z, hq.x - base.x) + (Math.random() - 0.5) * 0.9, c = Math.cos(ang), sn = Math.sin(ang);
+    const t = Math.min(c ? (Math.sign(c) * A - base.x) / c : Infinity, sn ? (Math.sign(sn) * A - base.z) / sn : Infinity);
+    const x = base.x + c * t, z = base.z + sn * t, yaw = Math.atan2(x - base.x, z - base.z);
+    let y = 0;
+    for (let k = 0; k <= 10; k++) y = Math.max(y, this.map.heightAt(x + (base.x - x) * k / 10, z + (base.z - z) * k / 10));
+    y = Math.min(PLANE.ceil - 30, y + 160);
+    let id = this.vehicles.findIndex((v) => v.spawn?.strike && !v.alive && v.hidden);
+    if (id < 0) id = this.vehicles.length;
+    if (id > 250) return null;
+    const v = this.makeVehicle(id, { type: VT.BOMBER, team, x, z, yaw, strike: true });
+    const sp = (PLANE.min + PLANE.max) / 2;
+    Object.assign(v, { y, onGround: 0, throttle: 0.5, vx: -Math.sin(yaw) * sp, vz: -Math.cos(yaw) * sp, vy: 0, emptySince: this.tick });
+    this.vehicles[id] = v;
+    S.reserve--; S.aloft++; S.nextSortie = this.tick + STRIKE.sortie * TICK_RATE;
+    this.strikeTickets();
+    return v;
+  }
   // the tickets mirror the strike round (so what reads them - the bars of an old client, a vehicle's return time,
   // the war past the edge, the history - follows it): the defenders' the base's integrity, the attackers' the bombers
   strikeTickets() {
@@ -2559,6 +2614,9 @@ export class Game {
     const S = this.strike;
     if (this.phase !== 0) return;
     S.secs = Math.max(0, S.secs - DT);
+    let aloft = 0;
+    for (const v of this.vehicles) if (v.alive && isPlane(v.type)) aloft++;
+    if (aloft !== S.aloft) { S.aloft = aloft; this.strikeTickets(); }
     this.bleedAcc += DT;
     if (this.bleedAcc < 2.5 && S.secs > 0) return;
     this.bleedAcc = 0;

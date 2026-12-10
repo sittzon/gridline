@@ -14,7 +14,7 @@ import { toWorldX, toWorldZ } from '/shared/frames.js';
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
 const GADGET_ICON = { SMOKE: '☁', KIT: '✚', MINE: '◉' };
 import { ribbonBar, medalSvg } from './medals.js';
-import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, TRAIN_SPAWN, MEDALS } from '/shared/constants.js';
+import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, MEDALS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 // what a squadmate's vehicle is called in the deploy list ("In Anna's tank"), by type (shared/vehicles.js VT)
 const MATE_RIDES = ['tank', 'jeep', 'helicopter', 'cable car', 'patrol boat', 'IFV', 'AA gun', 'transport helicopter', 'HMG nest', 'TOW launcher'];
@@ -1047,7 +1047,8 @@ export class Hud {
     el.innerHTML = pts.map((p) => {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
-      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
+      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.bomber ? 'Bomber' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
+      if (p.bomber) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${g.strike.reserve} LEFT${g.strike.aloft ? ` · ${g.strike.aloft} UP` : ''}</span></button>`;
       if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}${fresh ? ' fresh' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
       if (p.blocked) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">${p.blocked}</span></button>`;
       if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
@@ -1069,6 +1070,10 @@ export class Hud {
     if (beacon) pts.push({ id: BEACON_SPAWN, x: beacon.x, y: beacon.y, z: beacon.z, mate: 'beacon' });
     const drop = g.airdrop;   // (our side's transport plane, on its way to its drop zone or over it: main.js airdropState)
     if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait, call: drop.call });
+    if (g.strike && g.strike.attacker === g.team && (g.strike.reserve > 0 || g.strike.aloft > 0)) {   // a strike round's attackers: into a bomber (game.js boardBomber)
+      const hq = g.map.hqs[g.team];
+      pts.push({ id: BOMBER_SPAWN, x: hq.x, y: g.map.heightAt(hq.x, hq.z) + 150, z: hq.z, mate: 'Bomber', bomber: true });
+    }
     (g.holds || []).forEach((h, li) => {   // the armoured train our side holds: aboard it (game.js spawn)
       if (h.owner !== g.team) return;
       const v = vehiclesOf(g).find((q) => q.alive && q.type === 10 && (q.line ?? 0) === li);

@@ -1,13 +1,15 @@
 // Deterministic vehicle simulation shared by server (authority) and client (driver prediction).
 // Local frame: x = right, y = up, z = forward. World: right = (cos yaw, 0, -sin yaw), fwd = (-sin yaw, 0, -cos yaw).
-import { BTN, PROJ, KW, BOOM, PLAYER } from './constants.js';
+import { BTN, PROJ, KW, BOOM, PLAYER, STRIKE } from './constants.js';
 import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../fieldkit/core/math.js';
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
 import { trainPlace, wagonGunMasked } from './train.js';
 
-export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11 };
+export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11, BOMBER: 12 };
 export const SEATS_MAX = 6;   // (the snapshot's occupancy bits: 0-3 and 5-6)
 export const isHeli = (type) => !!VDEF[type]?.heli;   // (the attack helicopter and the transport fly alike: stepHeli)
+export const isPlane = (type) => !!VDEF[type]?.plane;   // (a strike round's bomber: stepPlane)
+export const isAir = (type) => isHeli(type) || isPlane(type);   // (anything that flies: flak bursts by it, it spins in when shot down)
 
 // Vehicle weapons (ids index into VW)
 export const VW = [
@@ -23,6 +25,10 @@ export const VW = [
   { name: 'TOW', kind: 'rocket', interval: 1, mag: 1, reload: 5, speed: 85, gravity: -1, radius: 4, dmg: 110, vehDmg: 480, blockDmg: 280, blockRadius: 3.5, crater: [2.6, 0.6], kw: KW.TOW, proj: PROJ.ROCKET, boom: BOOM.ROCKET, shake: 0.2, guided: 2.4 },
   // 6: the emplaced heavy machine gun
   { name: 'HMG', kind: 'hitscan', interval: 60 / 550, dmg: 30, vehDmg: 12, blockDmg: 14, spread: 0.008, heat: 0.024, cool: 0.35, lock: 2.4, range: 500, kw: KW.HMG, shake: 0.05 },
+  // 7: a strike round's bombs (the bomber's pilot or bombardier: one load between them, `shared` - seat 0's), let go
+  // one after another while the trigger's held (a stick: interval apart), falling from the bay with the plane's own
+  // way on them; the bay's empty for `reload` s (the run home and back, in the air: arcade)
+  { name: 'BOMBS', kind: 'bomb', interval: 0.22, mag: 12, reload: 40, speed: 0, gravity: -9.8, life: 30, ...STRIKE.bomb, kw: KW.BOMB, proj: PROJ.BOMB, boom: BOOM.SHELL, shake: 0.4, shared: true },
 ];
 
 export const VDEF = [
@@ -176,6 +182,27 @@ export const VDEF = [
       { w: -1, pos: [0.8, 1.6, -1.6], exposed: true, cam: 'orbit', stand: true, sit: 0.45 },
     ],
   },
+  {
+    // 12: a strike round's heavy bomber (docs/strike-plan.md; the scenery raids' model, bb_*: 31.6 m span, its nose
+    // toward the model's -Z, the hull frame's +z). Flies on stepPlane in the air zone (STRIKE.air) at 36-58 m/s; the pilot
+    // steers with the view, the throttle on forward / back, climb and dive as a helicopter's; the bay's bombs (VW 7)
+    // the pilot's or the bombardier's; two machine guns, the dorsal turret and the tail's (face: which way their arc
+    // looks from the hull, arc either side of it). Hitboxes: fuselage, wings, the tailplane and fin.
+    name: 'HB-4 BOMBER', hp: 2400, ground: false, plane: true, radius: 3, half: [15.8, 1.8, 11.5], cy: 0.6, enterR: 14, respawn: 30, armour: true,
+    // (the hull's frame has z ahead; the model's nose is toward its -Z, so these are the model's z turned round)
+    hit: [
+      [-1.5, -1.1, -11.0, 1.5, 1.9, 11.5, 0],
+      [-15.8, -0.3, -1.2, 15.8, 0.9, 3.6, 0],
+      [-5.6, 0.7, -11.2, 5.6, 1.3, -8.3, 1],
+      [-0.35, 1.0, -11.2, 0.35, 6.3, -7.0, 1],
+    ],
+    seats: [
+      { w: 7, pos: [0, 1.4, 7.4], exposed: false, cam: 'plane' },
+      { w: 7, pos: [0, 0.2, 10.2], exposed: false, cam: 'bombsight' },
+      { w: 1, pos: [0, 2.6, 3.2], exposed: false, cam: 'gun', face: 0, arc: Math.PI },
+      { w: 1, pos: [0, 1.0, -10.9], exposed: false, cam: 'gun', face: Math.PI, arc: 1.2 },
+    ],
+  },
 ];
 
 // ---------- cable car cabins ----------
@@ -315,6 +342,11 @@ export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
     return dirFromAngles(Math.abs(rel) < WAGON_MG.clear ? wrapAngle(back + Math.sign(rel || 1) * WAGON_MG.clear) : yaw, clamp(pitch, WAGON_MG.minPitch, WAGON_MG.maxPitch), out);
   }
   const S = VDEF[v.type].seats[seat];
+  if (S && S.w >= 0 && VW[S.w].kind === 'bomb') { out[0] = 0; out[1] = -1; out[2] = 0; return out; }   // (the bay: straight down)
+  if (S?.face !== undefined) {   // a bomber's turret: its own arc about the way it faces from the hull
+    const f = wrapAngle(v.yaw + S.face);
+    return dirFromAngles(wrapAngle(f + clamp(wrapAngle(yaw - f), -S.arc, S.arc)), clamp(pitch, -1.2, 1.2), out);
+  }
   if (S?.door) {   // a door gun: out of its own side, a half-turn's arc
     const out0 = doorFacing(v, S);
     return dirFromAngles(out0 + clamp(wrapAngle(yaw - out0), -DOOR_GUN.arc, DOOR_GUN.arc), clamp(pitch, DOOR_GUN.minPitch, DOOR_GUN.maxPitch), out);
@@ -340,6 +372,7 @@ export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
     out[0] += d[0] * WAGON_MG.barrel; out[1] += d[1] * WAGON_MG.barrel; out[2] += d[2] * WAGON_MG.barrel;
     return out;
   }
+  if (v.type === VT.BOMBER && seat < 2) return toWorld(v.x, v.y, v.z, v.yaw, 0, -1.4, -0.5, out);   // (the bomb bay, under the wing)
   if (v.type === VT.HELI && seat === 1) {
     toWorld(v.x, v.y, v.z, v.yaw, 0, 0.75 + v.pitch * 3.4, 3.5, out);   // (the chin, 3.5 m ahead: down as the nose dips)
     out[0] += d[0] * 0.6; out[1] += d[1] * 0.6; out[2] += d[2] * 0.6;
@@ -804,6 +837,66 @@ function stepHeli(v, inp, map, dt, ev, driven) {
   { const pb = map.hardBound ?? map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }   // (the level's own size)
 }
 
+// A strike round's bomber (VT.BOMBER): an arcade flight model, heavy and wide-turning. Always flying: its speed between
+// PLANE.min and PLANE.max by the throttle (forward / back move it; v.throttle 0..1), its heading turned toward the
+// view no faster than its speed over PLANE.R allows (banked into the turn as far as it turns), climbing and diving
+// on JUMP / CROUCH (a climb costs speed, a dive gains it). Nobody at the controls, it holds its heading and sinks.
+// Near the air zone's edge (STRIKE.air) it turns back toward the middle by itself, and it never leaves the zone. It
+// meets the ground, the water, anything built or the ceiling: the ground and what's built wreck it (ev.impact, the
+// server's afterVehicleStep). Its bombs' clocks (seat 0's: the load is shared) run here, once a tick.
+export const PLANE = { min: 36, max: 58, accel: 3.5, R: 190, bank: 0.75, climb: 8, dive: 13, ceil: 340, edge: 110, trade: 0.35 };
+function stepPlane(v, inp, map, dt, ev, driven) {
+  const P = PLANE, A = STRIKE.air, st = v.w[0], W = VW[VDEF[v.type].seats[0].w];
+  if (st.cd > 0) st.cd -= dt;
+  if (st.reload > 0) { st.reload -= dt; if (st.reload <= 0) { st.reload = 0; st.mag = W.mag; } }
+  let sp = Math.hypot(v.vx, v.vz);
+  if (sp < P.min * 0.5) sp = P.min;
+  let want = v.yaw, tvy = -4;
+  if (driven) {
+    v.throttle = clamp(v.throttle + clamp(inp.mz, -1, 1) * dt * 0.45, 0, 1);
+    want = inp.yaw;
+    tvy = (inp.buttons & BTN.JUMP ? P.climb : 0) - (inp.buttons & BTN.CROUCH ? P.dive : 0);
+  }
+  // the edge of the zone: heading out, it turns for the middle
+  const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
+  if ((Math.abs(v.x) > A - P.edge || Math.abs(v.z) > A - P.edge) && fx * v.x + fz * v.z > -0.3 * Math.hypot(v.x, v.z)) want = Math.atan2(v.x, v.z);
+  const rate = sp / P.R, yr = clamp(wrapAngle(want - v.yaw) * 1.4, -1, 1) * rate;
+  v.yaw = wrapAngle(v.yaw + yr * dt);
+  v.roll += (yr / rate * P.bank - v.roll) * (1 - Math.exp(-dt * 1.8));
+  if (v.y > P.ceil && tvy > 0) tvy = 0;
+  v.vy += (tvy - v.vy) * (1 - Math.exp(-dt * 0.9));
+  const target = P.min + (P.max - P.min) * v.throttle - v.vy * P.trade * 2;
+  sp += clamp(target - sp, -P.accel * dt, P.accel * dt);
+  sp = clamp(sp, P.min * 0.8, P.max * 1.25);
+  v.vx = -Math.sin(v.yaw) * sp; v.vz = -Math.cos(v.yaw) * sp;
+  v.pitch = Math.atan2(v.vy, sp);
+  v.x += v.vx * dt; v.y += v.vy * dt; v.z += v.vz * dt;
+  if (v.y > P.ceil + 20) { v.y = P.ceil + 20; if (v.vy > 0) v.vy = 0; }
+  v.x = clamp(v.x, -A, A); v.z = clamp(v.z, -A, A);
+  // what it flies into: the ground (or the sea), or anything built round its fuselage
+  const g = Math.max(map.groundAt ? map.groundAt(v.x, v.z, v.y) : map.heightAt(v.x, v.z), WATER_LEVEL);
+  v.onGround = 0;
+  if (v.y - 1.2 <= g) { ev.impact = Math.max(ev.impact, 99); v.y = g + 1.2; if (v.vy < 0) v.vy = 0; v.onGround = 1; }
+  else if (v.y - g < 40) {
+    const r = VDEF[v.type].radius;
+    for (const b of map.queryBoxes(v.x - r, v.y - r, v.z - r, v.x + r, v.y + r, v.z + r, tmp)) if (map.alive[b.id]) { ev.impact = Math.max(ev.impact, 99); break; }
+  }
+}
+
+// Where a bomb let go now would land (the bombsight's mark, the bots' release): from the bay with the plane's way on
+// it, falling as the server steps it (VW 7: gravity only), to the ground or the water -> out [x, y, z, seconds]
+export function bombFall(v, map, out = [0, 0, 0, 0]) {
+  const W = VW[7], m = seatMuzzle(v, 0, 0, 0, [0, 0, 0]), h = 1 / 30;
+  let x = m[0], y = m[1], z = m[2], vy = v.vy, t = 0;
+  while (t < W.life) {
+    vy += W.gravity * h; x += v.vx * h; y += vy * h; z += v.vz * h; t += h;
+    const g = Math.max(map.heightAt(x, z), WATER_LEVEL);
+    if (y <= g) { out[0] = x; out[1] = g; out[2] = z; out[3] = t; return out; }
+  }
+  out[0] = x; out[1] = y; out[2] = z; out[3] = t;
+  return out;
+}
+
 // A parked ground vehicle (tank, jeep) is solid to a soldier on foot, and that's predicted, so both sides must work
 // it out alike (the server's findParked takes only ground vehicles, so an emplacement - HMG nest, TOW - is walked
 // through on both: pushing out of one here alone had the client fight the server at every nest): right after each input's stepPlayer (never once a tick: a tick can hold two inputs or none), from
@@ -887,8 +980,9 @@ export function boatSolid(s, v, radius = 0.35, height = 1.8, dt = 0) {
 // Seat weapon state machine (aiming, cooldown, heat, magazines)
 export function stepSeat(v, seat, inp, dt, ev) {
   const S = VDEF[v.type].seats[seat];
-  const st = v.w[seat];
-  if (st.cd > 0) st.cd -= dt;
+  // (the bombs: one load for the pilot and the bombardier - seat 0's - whose clocks stepPlane runs, once a tick)
+  const shared = !!(S && S.w >= 0 && VW[S.w].shared), st = shared ? v.w[0] : v.w[seat];
+  if (!shared && st.cd > 0) st.cd -= dt;
   if (!S || S.w < 0) return ev;
   const W = VW[S.w];
   const T = VDEF[v.type].turret;
@@ -905,7 +999,7 @@ export function stepSeat(v, seat, inp, dt, ev) {
     if (st.lock > 0) { st.lock = Math.max(0, st.lock - dt); st.heat = st.lock / W.lock; }
     else if (!fire) st.heat = Math.max(0, st.heat - W.cool * dt);
   }
-  if (W.mag && st.reload > 0) { st.reload -= dt; if (st.reload <= 0) { st.reload = 0; st.mag = W.mag; } }
+  if (W.mag && st.reload > 0 && !shared) { st.reload -= dt; if (st.reload <= 0) { st.reload = 0; st.mag = W.mag; } }
   if (fire && st.cd <= 0 && !(st.lock > 0) && !(W.mag && st.reload > 0)) {
     st.cd += W.interval;
     if (st.cd < 0) st.cd = W.interval * 0.5;
@@ -930,6 +1024,7 @@ export function stepVehicle(v, inp, map, dt, env, ev = newVehEvent()) {
   if (VDEF[v.type].fixed) { v.vx = v.vy = v.vz = 0; v.onGround = 1; v.throttle = 0; }   // (an emplacement: only its gun moves)
   else if (VDEF[v.type].ground) stepGround(v, i, map, dt, env, ev, driven);
   else if (VDEF[v.type].boat) stepBoat(v, i, map, dt, ev, driven);
+  else if (VDEF[v.type].plane) stepPlane(v, i, map, dt, ev, driven);
   else stepHeli(v, i, map, dt, ev, driven);
   if (driven) stepSeat(v, 0, i, dt, ev);
   return ev;
