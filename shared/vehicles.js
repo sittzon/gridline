@@ -5,7 +5,7 @@ import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../fiel
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
 import { trainPlace, wagonGunMasked } from './train.js';
 
-export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11, BOMBER: 12, FLAKPIT: 13 };
+export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11, BOMBER: 12, FLAKPIT: 13, HFLAK: 14 };
 export const SEATS_MAX = 6;   // (the snapshot's occupancy bits: 0-3 and 5-6)
 export const isHeli = (type) => !!VDEF[type]?.heli;   // (the attack helicopter and the transport fly alike: stepHeli)
 export const isPlane = (type) => !!VDEF[type]?.plane;   // (a strike round's bomber: stepPlane)
@@ -29,6 +29,9 @@ export const VW = [
   // one after another while the trigger's held (a stick: interval apart), falling from the bay with the plane's own
   // way on them; the bay's empty for `reload` s (the run home and back, in the air: arcade)
   { name: 'BOMBS', kind: 'bomb', interval: 0.22, mag: 8, reload: 60, speed: 0, gravity: -9.8, life: 30, ...STRIKE.bomb, kw: KW.BOMB, proj: PROJ.BOMB, boom: BOOM.SHELL, shake: 0.4, shared: true },
+  // 8: a hill bunker's heavy flak (88 mm): a big round now and then, its fuse bursting it by an aircraft it passes (or at
+  // the end of its flight) - further and harder than the twin flak, slow to lay and to load
+  { name: '88MM', kind: 'shell', interval: 2.2, speed: 560, gravity: -6, radius: 9, dmg: 45, vehDmg: 340, blockDmg: 60, blockRadius: 1.8, crater: null, life: 4.2, fuse: 13, kw: KW.HFLAK, proj: PROJ.SHELL, boom: BOOM.SHELL, shake: 0.45 },
 ];
 
 export const VDEF = [
@@ -212,7 +215,19 @@ export const VDEF = [
     turret: { seat: 0, pivot: [0, 1.75, 0.5], barrel: 2.9, twin: 1.15, rate: 1.9, pitchRate: 1.6, minPitch: -0.05, maxPitch: 1.35 },
     seats: [{ w: 4, pos: [0, 1.75, 0], exposed: false, cam: 'flak' }],
   },
+  {
+    // 14: a hill bunker's heavy flak (shared/gen/base.js): an armoured turret on its pillbox's roof, laid from a post in the
+    // pillbox under it (remote: its gunner's seat down there - taken only standing at it, within enterR and enterDy - and
+    // the gunner's eye, a bot's, at the turret); its bunker's holders' alone, as the pit gun is, and bombproof
+    name: 'HEAVY FLAK', hp: 1200, fixed: true, ground: false, airproof: true, bunker: true, remote: true, circles: [0], radius: 1.6, half: [1.45, 0.95, 1.45], cy: 0.95, enterR: 1.5, enterDy: 1.2,
+    respawn: 60,
+    turret: { seat: 0, pivot: [0, 1.3, 0.25], barrel: 5.6, rate: 0.75, pitchRate: 0.6, minPitch: 0.04, maxPitch: 1.45 },
+    seats: [{ w: 8, pos: [1.6, -3.25, 0], exposed: true, stand: true, cam: 'flak' }],
+  },
 ];
+// where a soldier takes a vehicle's seat from (and a bot walks to): its middle, or - a remote gun's (VDEF.remote) - its
+// gunner's post, seat 0
+export const entryOf = (v, out = [0, 0, 0]) => VDEF[v.type].remote ? seatWorld(v, 0, out) : (out[0] = v.x, out[1] = v.y, out[2] = v.z, out);
 
 // ---------- cable car cabins ----------
 // Each line carries two cabins, one on each haul cable, on one timetable: a wait at the valley station, the ride up

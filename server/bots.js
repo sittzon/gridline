@@ -4,7 +4,7 @@ import { concealment } from '../shared/grass.js';
 import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
-import { VT, VW, VDEF, seatWorld, distToVehicle, isHeli, isAir, bombFall, PLANE } from '../shared/vehicles.js';
+import { VT, VW, VDEF, seatWorld, entryOf, toWorld, distToVehicle, isHeli, isAir, bombFall, PLANE } from '../shared/vehicles.js';
 
 // Strike mode's bots (docs/strike-plan.md, phase 5): attackers take a bomber share of the time (air), a bot pilot's
 // bomb run (run: the bombsight within on m of its target lets the stick go; extend: flies out until the bombs' throw
@@ -76,7 +76,7 @@ export class BotBrain {
       for (const v of g.vehicles) {
         if (!v.alive || !VDEF[v.type].bunker || !g.takeable(this.p, v, 0) || v.occ[0] >= 0 || Math.hypot(v.x - s.x, v.z - s.z) > 45) continue;
         if (v.claim >= 0 && v.claim !== this.p.id && g.tick < v.claimUntil) continue;
-        v.claim = this.p.id; v.claimUntil = g.tick + TICK_RATE * 20; this.wantVeh = v; return;
+        v.claim = this.p.id; v.claimUntil = g.tick + TICK_RATE * (VDEF[v.type].remote ? 40 : 20); this.wantVeh = v; return;   // (a remote gun: the walk in to its post is longer)
       }
     }
     // grab a free ground vehicle at the depot
@@ -343,7 +343,11 @@ export class BotBrain {
 
   eye() {
     const s = this.p.s;
-    if (s.veh >= 0) { const e = seatWorld(this.g.vehicles[s.veh], s.seat, [0, 0, 0]); return e; }
+    if (s.veh >= 0) {
+      const v = this.g.vehicles[s.veh], T = VDEF[v.type].turret;
+      if (VDEF[v.type].remote) return toWorld(v.x, v.y, v.z, v.turret, T.pivot[0], T.pivot[1] + 0.6, T.pivot[2], [0, 0, 0]);   // (a remote gun: as through its periscope, at the turret)
+      return seatWorld(v, s.seat, [0, 0, 0]);
+    }
     return [s.x, s.y + eyeHeight(s), s.z];
   }
 
@@ -559,12 +563,20 @@ export class BotBrain {
         : v.type === VT.APC && v.team === p.team && v.occ.some((o, i) => o < 0 && i > 0 && i < VDEF[v.type].seats.length);   // (a passenger's seat)
       if (!v.alive || (v.occ[0] >= 0 && !ride) || (!ride && g.tick > v.claimUntil + TICK_RATE * 10) || this.target || this.targetVeh) this.wantVeh = null;
       else {
-        const dx = v.x - s.x, dz = v.z - s.z, d = Math.hypot(dx, dz);
+        // (a remote gun - the hill bunker's heavy flak - from its gunner's post inside, by the way in: its spawn's `via`)
+        const en = entryOf(v, this.entryP || (this.entryP = [0, 0, 0])), via = v.spawn?.via;
+        if (this.viaFor !== v) { this.viaFor = v; this.viaK = 0; if (via) { let bd = Infinity; via.forEach(([x, z], k) => { const dd = Math.hypot(x - s.x, z - s.z); if (dd < bd) { bd = dd; this.viaK = k; } }); } }   // (from the nearest point on the way in)
+        let tx = en[0], tz = en[2];
+        if (via) {
+          while (this.viaK < via.length && Math.hypot(via[this.viaK][0] - s.x, via[this.viaK][1] - s.z) < 1.3) this.viaK++;
+          if (this.viaK < via.length) [tx, tz] = via[this.viaK];
+        }
+        const dx = tx - s.x, dz = tz - s.z, d = Math.hypot(en[0] - s.x, en[2] - s.z);
         // (a long walk - down to a boat at the jetty - meets houses and trees: sidestep when stuck, as on foot)
         let wantYaw = Math.atan2(-dx, -dz), jump = 0;
         if (g.tick < this.detourUntil) wantYaw = this.detourYaw;
         if (g.tick > this.stuckCheck) {
-          if (d > 2 && Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]) < 1.0) {
+          if (Math.hypot(dx, dz) > 2 && Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]) < 1.0) {
             this.detourUntil = g.tick + TICK_RATE * (0.8 + Math.random());
             this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
             jump = BTN.JUMP;
@@ -574,7 +586,8 @@ export class BotBrain {
         }
         this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate, turnRate);
         const b = d < VDEF[v.type].enterR - 0.8 ? this.use(true) : this.use(false);
-        return this.push(b | jump | (d > 10 ? BTN.SPRINT : 0), 0, d > 1 ? 1 : 0);
+        const go = Math.hypot(dx, dz);
+        return this.push(b | jump | (go > 10 ? BTN.SPRINT : 0), 0, go > (via ? 0.4 : 1) ? 1 : 0);
       }
     }
 

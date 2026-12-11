@@ -1469,6 +1469,37 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
     if (has(kn(K.p, '_radar'))) w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_radar'));
     return;
   }
+  if (v.type === 14) {   // a hill bunker's heavy flak: an armoured turret on a collar on the pillbox's roof, a long 88 mm gun; its gunner's post inside, under it
+    const conc = dead ? DARK : [0.42, 0.41, 0.38], cm = dead ? A : MAT.CONCRETE, arm = dead ? DARK : paint, r = dead ? 0 : (v.recoil || 0) * 0.55;
+    joint(vPart, R, 0, 0, 0, 0, -Math.PI / 2, 0);   // (local Z up: the round parts)
+    w.box(vPart, 0, 0, 0.13, 3.1, 3.1, 0.26, conc, cm, CYL);   // the collar
+    w.box(vPart, 0, 0, 0.32, 2.75, 2.75, 0.12, DARK, steelM, CYL);   // the race
+    // the post in the pillbox under it: a column floor to ceiling, the periscope's head turning with the turret, its handles
+    const P = [1.6, -3.25, 0];   // (VDEF[14].seats[0].pos)
+    w.box(R, P[0], P[1] + 1.25, 0, 0.13, 2.5, 0.13, DARK, steelM);
+    joint(vSub, R, P[0], P[1] + 1.32, 0, v.turret - v.yaw, 0, 0);
+    w.box(vSub, 0, 0, 0, 0.3, 0.34, 0.36, DARK, steelM);
+    for (const sx of SIDES) { w.box(vSub, sx * 0.07, 0.05, -0.2, 0.06, 0.06, 0.06, [0.05, 0.05, 0.05], steelM, CYL); w.box(vSub, sx * 0.2, -0.02, -0.24, 0.04, 0.04, 0.16, [0.12, 0.1, 0.08], rubM, CYL); w.box(vSub, sx * 0.17, -0.02, -0.12, 0.1, 0.03, 0.03, DARK, steelM); }
+    // the turret: a drum under a shallow dome, a mantlet ahead, a cupola and periscope, the side's stripe
+    joint(vTur, R, 0, dead ? 0.55 : 0.38, 0, v.turret - v.yaw + (dead ? 0.5 : 0), 0, dead ? 0.15 : 0);
+    joint(vPart, vTur, 0, 0, 0, 0, -Math.PI / 2, 0);
+    w.box(vPart, 0, 0, 0.55, 2.75, 2.75, 1.1, arm, A, CYL);
+    w.box(vPart, 0, 0, 1.32, 2.6, 2.6, 0.45, arm, A, DOME);
+    w.box(vPart, 0.55, -0.5, 1.6, 0.6, 0.6, 0.35, arm, A, CYL);   // the cupola
+    w.box(vTur, 0, 0.72, -1.3, 1.15, 0.95, 0.42, arm, A);   // the mantlet
+    if (!FAR) {
+      w.box(vTur, 0.55, 1.85, 0.5, 0.2, 0.14, 0.24, DARK, steelM);
+      for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; w.box(vTur, Math.cos(a) * 1.39, 0.12, Math.sin(a) * 1.39, 0.08, 0.08, 0.08, DARK, steelM); }   // (bolts round its foot)
+    }
+    for (const sx of SIDES) w.box(vTur, sx * 1.37, 0.8, 0.25, 0.012, 0.18, 0.8, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
+    // the gun: cradle, recuperator over it, the long barrel and its muzzle brake (recoiling)
+    joint(vGun, vTur, 0, 1.3 - 0.38, -0.25, 0, dead ? -0.02 : v.gun, 0);
+    w.box(vGun, 0, 0, -0.7 + r, 0.44, 0.44, 1.3, DARK, steelM, CYL);
+    w.box(vGun, 0, 0.29, -1.1 + r, 0.17, 0.15, 1.5, DARK, steelM, CYL);
+    w.box(vGun, 0, 0, -3.2 + r, 0.2, 0.2, 4.9, DARK, steelM, CYL);
+    w.box(vGun, 0, 0, -5.45 + r, 0.3, 0.3, 0.34, DARK, steelM, CYL);
+    return;
+  }
   if (v.type === 13) {   // a strike round's bunker gun: the FLAK-2's turret on a concrete pedestal in its pit
     const conc = dead ? DARK : [0.42, 0.41, 0.38], cm = dead ? A : MAT.CONCRETE;
     w.box(R, 0, 0.45, 0, 1.9, 0.9, 1.9, conc, cm);

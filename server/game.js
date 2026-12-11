@@ -15,6 +15,7 @@ import {
 import {
   VT, VW, VDEF, SEATS_MAX, isHeli, isPlane, isAir, PLANE, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
+  entryOf,
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
 import { attackerFor, placeholderTargets, integrityOf, bombPoint, stickPoints, boxVolume, strikeLevel } from './strike.js';
@@ -48,7 +49,7 @@ const NEUTRAL_INPUT = { seq: 0, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weap
 export const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 'Echo', 'Talon', 'Mako', 'Brick', 'Saber',
   'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Lynx', 'Vega', 'Wolf', 'Zulu', 'Rex',
   'Kilo', 'Ozzy', 'Pike', 'Quill', 'Shade', 'Torch'];
-const RIFLE_VS_VEH = [0.5, 6, 4, 0, 4, 1, 0.6, 4, 5, 5, 0, 0, 2, 0.6]; // rifle bullet damage per vehicle type (VT order; a type missing here had made a hit's damage NaN: test/strike.test.js checks every type has one)
+const RIFLE_VS_VEH = [0.5, 6, 4, 0, 4, 1, 0.6, 4, 5, 5, 0, 0, 2, 0.6, 0.3]; // rifle bullet damage per vehicle type (VT order; a type missing here had made a hit's damage NaN: test/strike.test.js checks every type has one)
 const VHIST = 8; // tick, x, y, z, yaw, turret, pitch, roll (the hull's tilt: hullTilt)
 const lsTmp = [0, 0, 0], NO_LEAN = [0, 0, 0], eyeTmp = [0, 0, 0], pelletTmp = [0, 0, 0], guideM = [0, 0, 0], guideA = [0, 0, 0];
 const PHIST = 8; // a soldier's: tick, x, y, z, stance, alive, lean, yaw
@@ -95,7 +96,7 @@ function trainSpawns(map) {
   return out;
 }
 const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type, name.toLowerCase()]));   // a vehicle type's name in levels.js
-const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50, 50, 50, 8, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
+const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50, 50, 50, 8, 50, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
 
 const AWAY_GRACE = 30000;   // ms a human whose connection dropped keeps their place for (a reload resumes it)
 // ms a socket that has the map may go without a message of the game's own (its client pings every second and
@@ -253,7 +254,7 @@ export class Game {
   }
 
   makeVehicle(id, sp) {
-    const g = this.map.heightAt(sp.x, sp.z), y = VDEF[sp.type].boat ? Math.max(WATER_LEVEL, g + VDEF[sp.type].draft) : g + (isHeli(sp.type) ? 0 : 0.05);   // (a boat: afloat)
+    const g = sp.y ?? this.map.heightAt(sp.x, sp.z), y = sp.y != null ? sp.y : VDEF[sp.type].boat ? Math.max(WATER_LEVEL, g + VDEF[sp.type].draft) : g + (isHeli(sp.type) ? 0 : 0.05);   // (a boat: afloat)
     const v = createVehicle(id, sp.type, sp.team, sp.x, y, sp.z, sp.yaw);
     if (VDEF[sp.type].bunker && this.strike) v.team = 1 - this.strike.attacker;   // (a bunker gun comes back the defenders')
     v.spawn = sp; v.occ = Array(SEATS_MAX).fill(-1); v.hist = new Float32Array(HISTORY_TICKS * VHIST); v.tilt = [0, 0]; v.tiltKey = [NaN, 0, 0, 0, 0, 0];
@@ -1088,9 +1089,9 @@ export class Game {
     let best = null, bd = Infinity;
     for (const v of this.vehicles) {
       if (!v.alive || v.hidden) continue;
-      const D = VDEF[v.type];
-      const d = Math.hypot(v.x - s.x, v.z - s.z);
-      if (d > D.enterR || Math.abs(v.y - s.y) > 4) continue;
+      const D = VDEF[v.type], e = entryOf(v, this._entry || (this._entry = [0, 0, 0]));   // (a remote gun's from its gunner's post)
+      const d = Math.hypot(e[0] - s.x, e[2] - s.z);
+      if (d > D.enterR || Math.abs(e[1] - s.y) > (D.enterDy ?? 4)) continue;
       const occupied = v.occ.some((o, i) => o >= 0 && i < D.seats.length);
       if (occupied && v.team !== p.team && !D.cable && !D.rail) continue;   // (anyone may ride a cable car; the train's seats: trainSeatOk)
       if (!D.seats.some((_, i) => this.takeable(p, v, i))) continue;

@@ -21,7 +21,9 @@ export const BASE_KINDS = [
   { kind: 'barracks', w: 16, d: 8, value: 1.5 },
   { kind: 'radar', w: 5, d: 5, value: 1.5 },
 ];
-export const BUNKER_FLAT = 1.5, BUNKER_EASE = 3.5;   // (a bunker's ground levelled: levelSite in strikeLayout)
+export const BUNKER_FLAT = 1.5, BUNKER_EASE = 3.5;
+const STEP = { d: 0.7, h: 0.5, c: 1.4 };
+export const HFLAK_AT = [6, 4];   // (a hill bunker's heavy flak: its turret's middle on the pillbox's roof, u v)   // (c: a seat in each of its corners, c m square)   // (the firing step round a pillbox's inside, under its slits: the ground shaped up to its walls rises under it, shapeBank)   // (a bunker's ground levelled: levelSite in strikeLayout)
 export const BASE = { r0: 30, r1: 240, step: 6, margin: 4, slope: 5, minTargets: 4, keep: 60 };   // (keep: every target this much nearer its own HQ than the enemy's)
 
 export function strikeLayout(data, team) {
@@ -225,23 +227,27 @@ export function strikeLayout(data, team) {
             os = [bo];
           }
           for (const o of os) {
-            const P = frame(cx, cz, o, W, D);
+            // (a square bunker's corner on a node of the ground's grid, so its walls lie along the grid's lines and the
+            // ground can be shaped right up to them: shapeBank)
+            const [qx, qz] = frame(cx, cz, o, W, D)(0, 0), snap = kind !== 'round';   // (a hill bunker's too: its tunnel's walls on the grid's lines, digTunnel)
+            const sx = snap ? cx + Math.round((qx + half) / cell) * cell - half - qx : cx, sz = snap ? cz + Math.round((qz + half) / cell) * cell - half - qz : cz;
+            const P = frame(sx, sz, o, W, D);
             const [x0, z0, x1, z1] = rectOf(P, 0, 0, W, D);
             // (a hill bunker's mound kept off what's behind it too; the others' banks, BUNKER[kind].berm, kept clear round them)
-            const room = hill ? rectOf(P, -S.back, -1, W, D + 1) : [x0, z0, x1, z1];
+            const room = hill ? rectOf(P, -S.tunnel.room, -1, W, D + 1) : [x0, z0, x1, z1];   // (and its tunnel's way up the slope)
             const ok = rectFree(room[0], room[1], room[2], room[3], hill ? 3 : S.berm.r + 2);
             if (!ok) continue;
             if (hill) {
               const pit = [[9.5, 2], [12, 4.5], [14.5, 7], [9.5, 7], [14.5, 2], [12, 2], [12, 7]].map(([u, v]) => map.heightAt(...P(u, v)));
               const lo = Math.min(...pit), hi = Math.max(...pit), y = pit.reduce((s, h) => s + h, 0) / pit.length;
               if (hi - lo > 2.4) continue;
-              const sc = siteScore(room, cx, cz, y, off, r, near);
-              if (sc > bestScore) { bestScore = sc; best = { kind, cx, cz, o, W, D, P, x0, z0, x1, z1, room, lo: Math.min(ok.lo, y), hi, floor: y }; }
+              const sc = siteScore(room, sx, sz, y, off, r, near);
+              if (sc > bestScore) { bestScore = sc; best = { kind, cx: sx, cz: sz, o, W, D, P, x0, z0, x1, z1, room, lo: Math.min(ok.lo, y), hi, floor: y }; }
               continue;
             }
             if (ok.hi - ok.lo >= S.terrace) continue;
-            const sc = siteScore(room, cx, cz, (ok.lo + ok.hi) / 2, off, r, near);
-            if (sc > bestScore) { bestScore = sc; best = { kind, cx, cz, o, W, D, P, x0, z0, x1, z1, room, ...ok, floor: (ok.lo + ok.hi) / 2 }; }
+            const sc = siteScore(room, sx, sz, (ok.lo + ok.hi) / 2, off, r, near);
+            if (sc > bestScore) { bestScore = sc; best = { kind, cx: sx, cz: sz, o, W, D, P, x0, z0, x1, z1, room, ...ok, floor: (ok.lo + ok.hi) / 2 }; }
           }
         }
       } finally { [BASE.keep, BASE.slope] = was; }
@@ -267,6 +273,146 @@ export function strikeLayout(data, team) {
     }
     return y;
   };
+  // the ground shaped into the earth banked against a box or round bunker (bermAt): the grid's nodes outside it raised to
+  // the bank over the levelled pad; those under it (hidden by its floors and walls) as high as they may be while the
+  // ground stays under its floors, its pit's and the way between, and at its front door's threshold - the ground runs in
+  // straight lines between nodes 2.5 m apart, so a node under a wall reaches into the room inside it. -> the lowest node
+  // under it (its walls reach below)
+  const shapeBank = (site, y0) => {
+    const { kind, cx, cz, o, W, D } = site, S = BUNKER[kind], R = S.berm.r + 1;
+    const local = (x, z) => {
+      const dx = x - cx, dz = z - cz, [a, b] = o === 0 ? [dx, dz] : o === 1 ? [dz, -dx] : o === 2 ? [-dx, -dz] : [-dz, dx];
+      return [a + W / 2, b + D / 2];
+    };
+    const round = kind === 'round', [cu, cv] = round ? S.c : [0, 0], [pu, pv] = round ? S.pit : [0, 0];
+    const under = round
+      ? (u, v) => Math.hypot(u - cu, v - cv) <= S.R || Math.hypot(u - pu, v - pv) <= S.pitR || (u > cu + S.R - 1 && u < pu - S.pitR + 1 && Math.abs(v - cv) < 1.6)
+      : (u, v) => (u >= 0 && u <= 8 && v >= 0 && v <= 8) || (u >= 8 && u <= 15 && v >= 1.5 && v <= 7.5);
+    const depth = round   // (how far inside it a point under it is)
+      ? (u, v) => Math.max(S.R - Math.hypot(u - cu, v - cv), S.pitR - Math.hypot(u - pu, v - pv), 0.3)
+      : (u, v) => Math.max(Math.min(u, 8 - u, v, 8 - v), Math.min(u - 8, 15 - u, v - 1.5, 7.5 - v), 0.05);
+    // where the ground must keep under a floor's top, sampled every quarter metre -> how high it may come over y0 (null:
+    // anywhere): under the floors 0.03; under the pillbox's firing step round its walls (STEP, its doors left clear) more
+    const keep = round
+      ? (u, v) => {
+        const r = Math.hypot(u - cu, v - cv), door = Math.abs(v - cv) < 0.75;
+        if (r < S.R - S.T - STEP.d || (r < S.R - S.T + 0.1 && door)) return 0.03;
+        if (r < S.R - S.T + 0.1) return STEP.h - 0.02;
+        if (Math.hypot(u - pu, v - pv) < S.pitR - S.pitT || (u > cu + S.R - 1.2 && u < pu - S.pitR + 1.2 && Math.abs(v - cv) < 0.8) || (u > cu - S.R - 1.5 && u < cu - S.R + 1 && door)) return 0.03;
+        return null;
+      }
+      : (u, v) => {
+        const door = v > 2.9 && v < 5.1, seat = (u < 1 + STEP.c || u > 7 - STEP.c) && (v < 1 + STEP.c || v > 7 - STEP.c);
+        // (the pit's ready racks against its far wall and the crates in its corner: solid, the ground may rise under them)
+        if (u > 13.75 && u < 14.5 && ((v > 1.85 && v < 3.15) || (v > 5.85 && v < 7.15))) return 0.72;
+        if (u > 9.55 && u < 10.65 && v > 5.95 && v < 7) return 0.47;
+        if ((u > 1 + STEP.d && u < 7 - STEP.d && v > 1 + STEP.d && v < 7 - STEP.d && !seat) || (u > -1.5 && u < 7.9 && door) || (u > 7.9 && u < 14.5 && v > 2 && v < 7)) return 0.03;
+        if (u > 0.9 && u < 7.1 && v > 0.9 && v < 7.1) return STEP.h - 0.02;
+        return null;
+      };
+    const i0 = Math.max(0, Math.floor((site.x0 - R + half) / cell)), i1 = Math.min(N - 1, Math.ceil((site.x1 + R + half) / cell));
+    const j0 = Math.max(0, Math.floor((site.z0 - R + half) / cell)), j1 = Math.min(N - 1, Math.ceil((site.z1 + R + half) / cell));
+    const free = new Map();   // (node -> how deep under the bunker it is, to the fourth: the deepest lowered first)
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const [u, v] = local(-half + i * cell, -half + j * cell), k = j * N + i;
+      if (under(u, v)) { free.set(k, Math.max(0.05, depth(u, v)) ** 4); heights[k] = y0 + S.berm.h; continue; }
+      const h = bermAt(kind, u, v);
+      if (h > 0) heights[k] = Math.max(heights[k], y0 + h);
+    }
+    const pts = [];   // (the samples: [cell i, j, fx, fz])
+    for (let u = -2; u <= W + 0.01; u += 0.25) for (let v = -1; v <= D + 1.01; v += 0.25) {
+      const top = keep(u, v);
+      if (top === null) continue;
+      const [x, z] = frame(cx, cz, o, W, D)(u, v), gx = (x + half) / cell, gz = (z + half) / cell, i = Math.floor(gx), j = Math.floor(gz);
+      pts.push([i, j, gx - i, gz - j, y0 + top]);
+    }
+    for (let pass = 0; pass < 600; pass++) {
+      let worst = 0;
+      for (const [i, j, fx, fz, lim] of pts) {
+        const tri = fx + fz <= 1 ? [[j * N + i, 1 - fx - fz], [j * N + i + 1, fx], [(j + 1) * N + i, fz]] : [[(j + 1) * N + i + 1, fx + fz - 1], [(j + 1) * N + i, 1 - fx], [j * N + i + 1, 1 - fz]];
+        const e = tri.reduce((s, [k, w]) => s + heights[k] * w, 0) - lim;
+        if (e <= 1e-4) continue;
+        worst = Math.max(worst, e);
+        const own = tri.filter(([k, w]) => free.has(k) && w > 1e-3), sw = own.reduce((s, [k, w]) => s + w * w * free.get(k), 0);
+        if (own.reduce((s, [, w]) => s + w, 0) > 0.05) for (const [k, w] of own) heights[k] -= e * w * free.get(k) / sw;
+        else for (const [k] of tri) heights[k] -= e;   // (no node under it here: the bank gives way)
+      }
+      if (worst <= 1e-4) break;
+    }
+    let low = Infinity;
+    for (const k of free.keys()) low = Math.min(low, heights[k]);
+    return low;
+  };
+  // a hill bunker's tunnel back into the slope (BUNKER.hill.tunnel): the stairs worked out from the ground behind it (the
+  // ground or its mound, whichever's higher, over its way), the ground's two rows of nodes inside its walls (its corner on
+  // the grid: bunkerSite) lowered until the ground keeps under its floor, stairs and landing, and the earth over it and
+  // beside it put back as columns (`cover`: [u0, v0, u1, v1, top at each corner u0v0 u1v0 u0v1 u1v1, foot], over y0,
+  // drawn by the client) where it came down -> { exit, top, steps, low, cover } or null where no stairs reach the ground
+  const digTunnel = (site, y0) => {
+    const { cx, cz, o, W, D } = site, T = BUNKER.hill.tunnel, P = frame(cx, cz, o, W, D), [va, vb] = T.w;
+    const hAt = (hs, x, z) => {
+      const gx = (x + half) / cell, gz = (z + half) / cell, i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j, k = j * N + i;
+      return fx + fz <= 1 ? hs[k] * (1 - fx - fz) + hs[k + 1] * fx + hs[k + N] * fz : hs[k + N + 1] * (fx + fz - 1) + hs[k + N] * (1 - fx) + hs[k + 1] * (1 - fz);
+    };
+    const was = heights.slice();
+    const orig = (u, v) => hAt(was, ...P(u, v)), surf = (u, v) => Math.max(orig(u, v), y0 + moundAt(u, v));
+    // the stairs: each [u0, u1, its top]; the floor's top along the way (floorAt)
+    const steps = [];
+    let u = -T.flat, top = y0 + 0.05;
+    for (;;) {
+      const s = Math.max(surf(u - 1, va + 0.2), surf(u - 1, (va + vb) / 2), surf(u - 1, vb - 0.2), surf(u - 0.3, (va + vb) / 2));
+      if (top >= s - 0.15) break;
+      if (steps.length >= T.most) return null;
+      top += T.rise; steps.push([u - T.tread, u, top]); u -= T.tread;
+    }
+    const exit = u, end = exit - T.land;
+    const floorAt = (q) => q >= -T.flat ? y0 + 0.05 : q <= exit ? top : steps.find(([a, b]) => q >= a - 1e-6 && q <= b + 1e-6)[2];
+    // the ground's nodes inside its walls (free) and the samples it must keep under: its floor, the landing and a metre on
+    const free = new Set(), pts = [];
+    const ix = (q) => Math.floor((q + half) / cell);
+    for (let uu = end - 2.5; uu <= 0.5; uu += 0.25) for (let vv = va - T.wall + 0.05; vv <= vb + T.wall - 0.05; vv += 0.25) {
+      const [x, z] = P(uu, vv), gx = (x + half) / cell, gz = (z + half) / cell;
+      if (Math.abs(gx - Math.round(gx)) < 0.02 && Math.abs(gz - Math.round(gz)) < 0.02) free.add(Math.round(gz) * N + Math.round(gx));
+    }
+    for (let uu = end - 1; uu <= 0.01; uu += 0.25) for (let vv = va + 0.05; vv <= vb - 0.04; vv += 0.25) {
+      const [x, z] = P(uu, vv), gx = (x + half) / cell, gz = (z + half) / cell, i = Math.floor(gx), j = Math.floor(gz);
+      pts.push([i, j, gx - i, gz - j, floorAt(Math.max(uu, end)) - 0.03]);
+    }
+    for (let pass = 0; pass < 200; pass++) {
+      let worst = 0;
+      for (const [i, j, fx, fz, lim] of pts) {
+        const tri = fx + fz <= 1 ? [[j * N + i, 1 - fx - fz], [j * N + i + 1, fx], [(j + 1) * N + i, fz]] : [[(j + 1) * N + i + 1, fx + fz - 1], [(j + 1) * N + i, 1 - fx], [j * N + i + 1, 1 - fz]];
+        const e = tri.reduce((s, [k, w]) => s + heights[k] * w, 0) - lim;
+        if (e <= 1e-4) continue;
+        worst = Math.max(worst, e);
+        const own = tri.filter(([k, w]) => free.has(k) && w > 1e-3), sw = own.reduce((s, [, w]) => s + w, 0);
+        for (const [k] of sw > 0.05 ? own : tri) heights[k] -= e / (sw > 0.05 ? sw : 1);
+      }
+      if (worst <= 1e-4) break;
+    }
+    let low = Infinity;
+    for (const k of free) low = Math.min(low, heights[k]);
+    // the earth put back: strips along v beside its walls, and over its roof (from the roof up), a metre along u at a time
+    const now = (uu, vv) => hAt(heights, ...P(uu, vv)), cover = [];
+    const fl = (q) => q >= -T.flat ? y0 + 0.05 : steps.find(([a, b]) => q >= a - 1e-6 && q <= b + 1e-6)?.[2] ?? top;
+    const roofTop = (q) => Math.max(fl(q), fl(q - 0.5), fl(q - 1.1)) + T.head + T.slab;   // (over the floor a metre on up the stairs: headroom stepping up them)
+    const strips = [[-0.5, 0.8], [0.8, 1.6], [1.6, va - T.wall], [va - T.wall, vb + T.wall], [vb + T.wall, 6.4], [6.4, 7.2], [7.2, 8.5]];
+    for (let u0 = Math.floor(end) - 4; u0 < 0; u0++) for (const [v0, v1] of strips) {
+      const u1 = u0 + 1, over = v0 === va - T.wall, roofed = over && u0 >= exit - 1e-6;
+      if (over && !roofed) continue;   // (the open landing)
+      const corners = [[u0, v0], [u1, v0], [u0, v1], [u1, v1]], tops = corners.map(([a, b]) => surf(a, b));
+      let foot;
+      if (over) foot = Math.max(roofTop(u0 + 0.5), roofTop(Math.min(-1e-3, u1 - 0.01)));
+      else {
+        const lowNow = Math.min(...corners.map(([a, b]) => now(a, b)), now(u0 + 0.5, (v0 + v1) / 2));
+        if (Math.max(...corners.map(([a, b]) => orig(a, b) - now(a, b))) < 0.05) continue;   // (the ground as it was)
+        foot = lowNow - 0.1;
+      }
+      if (Math.min(...tops) < foot + 0.1) continue;
+      cover.push([u0, v0, u1, v1, ...tops.map((t) => Math.round((t - y0) * 100) / 100), Math.round((foot - y0) * 100) / 100]);
+    }
+    return { exit, top: top - y0, steps: steps.map(([a, b, t]) => [a, b, t - y0]), low, cover, floorAt, roofTop };
+  };
   // which kind each bunker is: one of each where there's room for it (a hill bunker wants a slope: none found, the
   // others), in an order from the seed
   const kinds = ['round', 'hill', 'box'];
@@ -282,7 +428,8 @@ export function strikeLayout(data, team) {
     if (!site) continue;
     const { kind, P, W, D } = site;
     placed.push([site.room[0] - 3, site.room[1] - 3, site.room[2] + 3, site.room[3] + 3]);
-    const g = site.lo - 0.35, y0 = levelSite(site, site.floor);
+    const y0 = levelSite(site, site.floor), g = Math.min(site.lo, kind === 'hill' ? Infinity : shapeBank(site, y0)) - 0.35;   // (its walls down past the lowest ground under them)
+    const tunnel = kind === 'hill' ? digTunnel(site, y0) : null;
     const B = (u0, v0, u1, v1, ya, yb, kind, ghost) => {
       const [xa, za] = P(u0, v0), [xb, zb] = P(u1, v1), id = add(xa, ya, za, xb, yb, zb, kind, 0, 'bunker');
       if (ghost) data.boxes[id].ghost = true;   // (drawn by the client: main.js writeBunker)
@@ -296,7 +443,7 @@ export function strikeLayout(data, team) {
       const S = BUNKER.round, [cu, cv] = S.c, rows = Math.ceil((S.R + 0.5) / S.row);
       // ring(cu, cv, Ro, Ri, courses, door): courses [[ya, yb], ...]; door(j, side) -> the courses at a door's row on that
       // side (-1 toward u 0, +1 the other), or null for the ring's own
-      const ring = (u, v, Ro, Ri, courses, door) => {
+      const ring = (u, v, Ro, Ri, courses, door, ghost = true) => {
         for (let j = -rows; j < rows; j++) {
           const v0 = j * S.row, v1 = v0 + S.row, mid = Math.abs(v0 + S.row / 2), near = Math.min(Math.abs(v0), Math.abs(v1));
           if (mid >= Ro) continue;
@@ -304,7 +451,7 @@ export function strikeLayout(data, team) {
           const spans = near < Ri ? [[-xo, -Math.sqrt(Ri * Ri - near * near), -1], [Math.sqrt(Ri * Ri - near * near), xo, 1]] : [[-xo, xo, 0]];
           for (const [a, b, side] of spans) {
             if (b - a < 0.05) continue;
-            for (const [ya, yb] of (side && door(j, side)) || courses) B(u + a, v + v0, u + b, v + v1, ya, yb, KIND.WALL, true);
+            for (const [ya, yb] of (side && door(j, side)) || courses) B(u + a, v + v0, u + b, v + v1, ya, yb, ghost ? KIND.WALL : KIND.FLOOR, ghost);
           }
         }
       };
@@ -316,6 +463,17 @@ export function strikeLayout(data, team) {
       B(cu - 0.3, cv - 0.3, cu + 0.3, cv + 0.3, g, y0 + S.H, KIND.WALL, true);   // (the column under the dome)
       const [pu, pv] = S.pit;
       ring(pu, pv, S.pitR, S.pitR - S.pitT, [[g, y0 + 1.1]], (j, side) => side < 0 && isDoor(j) ? [] : null);   // the pit, open toward the pillbox
+      // floors over the ground lowered under it (shapeBank): the pillbox's and the pit's as discs of rows, their stepped
+      // edges inside the walls, and the way between
+      const disc = (u, v, Rr) => {
+        for (let y = -Rr; y < Rr - 1e-6; y += 0.5) {
+          const far = Math.max(Math.abs(y), Math.abs(y + 0.5)), xo = Math.sqrt(Math.max(0, Rr * Rr - far * far));
+          if (xo > 0.05) B(u - xo, v + y, u + xo, v + y + 0.5, g, y0 + 0.05, KIND.FLOOR);
+        }
+      };
+      disc(cu, cv, S.R - 0.25); disc(pu, pv, S.pitR - 0.15);
+      ring(cu, cv, S.R - S.T + 0.05, S.R - S.T - STEP.d, [[g, y0 + STEP.h]], (j) => isDoor(j) ? [] : null, false);   // (the firing step, clear of its doors)
+      B(cu + S.R - 1.5, cv - 1, pu - S.pitR + 1.5, cv + 1, g, y0 + 0.05, KIND.FLOOR);
       [gu, gv] = S.pit; [fu, fv] = S.flag; inner = 9; outer = 15;
     } else {
       // pillbox: u 0..8, v 0..8 (its front at u 0; a hill bunker's back, into the slope), walls of 2 m pieces, a slit along
@@ -333,44 +491,65 @@ export function strikeLayout(data, team) {
         }
       };
       run(0, 0, 8, 0); run(0, 8 - T, 8, 8 - T);
-      run(0, T, 0, 8 - T, hill ? null : [2.2, 3.8]);   // the front door (toward the base; a hill bunker has none: its back is in the slope)
+      run(0, T, 0, 8 - T, hill && !tunnel ? null : [2.2, 3.8]);   // the front door (toward the base; a hill bunker's at its back, into its tunnel - none without one)
       run(8 - T, T, 8 - T, 8 - T, [2.2, 3.8]);   // the door to the pit
       B(-0.3, -0.3, 8.3, 8.3, y0 + H, y0 + H + 0.7, KIND.ROOF);   // the roof slab, a hand's width over the walls
       B(0.5, 0.5, 7.5, 7.5, g, y0 + 0.05, KIND.FLOOR);
+      for (const [u0, v0, u1, v1] of [[1, 1, 7, 1 + STEP.d], [1, 7 - STEP.d, 7, 7], [1, 1 + STEP.d, 1 + STEP.d, 3], [1, 5, 1 + STEP.d, 7 - STEP.d], [7 - STEP.d, 1 + STEP.d, 7, 3], [7 - STEP.d, 5, 7, 7 - STEP.d]]) {   // (the doors: v 3..5)
+        if (hill && !tunnel && u0 === 1 && u1 === 1 + STEP.d) { B(u0, v0 === 5 ? 3 : v0, u1, v1, g, y0 + STEP.h, KIND.FLOOR); continue; }   // (a hill bunker with no tunnel has no door at its back)
+        B(u0, v0, u1, v1, g, y0 + STEP.h, KIND.FLOOR);   // the firing step round its walls, clear of its doors
+      }
+      for (const u0 of [1, 7 - STEP.c]) for (const v0 of [1, 7 - STEP.c]) B(u0, v0, u0 + STEP.c, v0 + STEP.c, g, y0 + STEP.h, KIND.FLOOR);   // (a seat in each corner)
+      // the pit's ready racks and the crates in its corner (drawn by the client: main.js writeBunker) made solid
+      for (const v of [2.5, 6.5]) B(13.8, v - 0.6, 14.4, v + 0.6, g, y0 + 0.75, KIND.WALL, true);
+      B(9.7, 6.0, 10.6, 6.85, g, y0 + 0.5, KIND.WALL, true);
+      B(7.5, 1.8, 14.7, 7.2, g, y0 + 0.05, KIND.FLOOR);   // (the pit's floor and the way to it: the ground under them lowered, shapeBank)
       // the gun pit: u 9..15, v 1.5..7.5, 1.1 m walls, open toward the pillbox (a hill bunker's at its far end too: its way in)
       const far = hill ? [[14.4, 2.1, 15, 3.6], [14.4, 5.4, 15, 6.9]] : [[14.4, 2.1, 15, 6.9]];
       for (const [u0, v0, u1, v1] of [[9, 1.5, 15, 2.1], [9, 6.9, 15, 7.5], ...far, [9, 2.1, 9.6, 3.6], [9, 5.4, 9.6, 6.9]]) B(u0, v0, u1, v1, g, y0 + 1.1, KIND.WALL);
       if (hill) {
         // the earth heaped over its back and sides (BUNKER.hill.mound, drawn by the client): columns of cell m, each up to
         // the mound's lowest over it - over the pillbox from its roof up, nowhere inside it
-        const C = BUNKER.hill.cell, M = BUNKER.hill.mound;
+        const C = BUNKER.hill.cell, M = BUNKER.hill.mound, TN = BUNKER.hill.tunnel;
         for (let v = Math.floor(M.v - M.rv); v < M.v + M.rv; v += C) {
           let run0 = null, runH = 0, runRoof = false;
           const flush = (u) => { if (run0 !== null) B(run0, v, u, v + C, runRoof ? y0 + H + 0.7 : g, y0 + runH, KIND.WALL, true); run0 = null; };
           for (let u = Math.floor(M.u - M.ru); u < 9; u += C) {
             const h = Math.floor(Math.min(moundAt(u, v), moundAt(u + C, v), moundAt(u, v + C), moundAt(u + C, v + C)) * 4) / 4;
             const mu = u + C / 2, mv = v + C / 2, roof = mu > -0.3 && mu < 8.3 && mv > -0.3 && mv < 8.3;
-            const keep = roof ? h > H + 0.85 : h > 0.3;
+            const dug = tunnel && u < 0 && u + C > tunnel.exit - TN.land - 4 && v + C > TN.w[0] - TN.wall - 1e-6 && v < TN.w[1] + TN.wall + 1e-6;   // (over the tunnel: its cover instead)
+            const keep = !dug && (roof ? h > H + 0.85 : h > 0.3);
             if (!keep || run0 === null || h !== runH || roof !== runRoof) { flush(u); if (keep) { run0 = u; runH = h; runRoof = roof; } }
           }
           flush(9);
         }
-      }
-      gu = 12; gv = 4.5; fu = 8.5; fv = 0.6;
-    }
-    if (kind !== 'hill') {
-      // the earth banked against its walls (bermAt, drawn by the client): columns of 1 m, each up to the bank's lowest
-      // over it in quarter metres (walked up as steps), joined along u where they're the same
-      for (let v = -5; v < D + 5; v++) {
-        let run0 = null, runH = 0;
-        const flush = (u) => { if (run0 !== null) B(run0, v, u, v + 1, g, y0 + runH, KIND.WALL, true); run0 = null; };
-        for (let u = -5; u < W + 5; u++) {
-          const h = Math.floor(Math.min(bermAt(kind, u, v), bermAt(kind, u + 1, v), bermAt(kind, u, v + 1), bermAt(kind, u + 1, v + 1)) * 4) / 4;
-          const keep = h >= 0.25;
-          if (!keep || run0 === null || h !== runH) { flush(u); if (keep) { run0 = u; runH = h; } }
+        if (tunnel) {
+          // its tunnel: the walls either side, the floor, its stairs and their roof, a landing out onto the hillside with
+          // walls holding the ground back; the earth over and beside it (ghost: drawn by the client)
+          const [va, vb] = TN.w, gt = Math.min(g, tunnel.low) - 0.35, end = tunnel.exit - TN.land;
+          B(-TN.flat, va, 0, vb, gt, y0 + 0.05, KIND.FLOOR);
+          for (const [a, b, t] of tunnel.steps) B(a, va, b, vb, gt, y0 + t, KIND.FLOOR);
+          B(end, va, tunnel.exit, vb, gt, y0 + tunnel.top, KIND.FLOOR);
+          const segs = [[-1.2, 0], [-TN.flat, -1.2]];
+          for (let k = 0; k < tunnel.steps.length; k += 2) segs.push([tunnel.steps[Math.min(k + 1, tunnel.steps.length - 1)][0], tunnel.steps[k][1]]);
+          for (const [a, b] of segs) {
+            const r = tunnel.roofTop((a + b) / 2), hi = Math.max(r, tunnel.roofTop(a + 0.01));
+            B(a, va, b, vb, hi - TN.slab, hi, KIND.ROOF);
+            for (const [w0, w1] of [[va - TN.wall, va], [vb, vb + TN.wall]]) B(a, w0, b, w1, gt, hi, KIND.WALL);
+          }
+          for (const [w0, w1] of [[va - TN.wall, va], [vb, vb + TN.wall]]) {   // (the landing's: up to the ground beside it, a parapet at least)
+            let hi = y0 + tunnel.top + 0.9;
+            for (let q = end; q <= tunnel.exit; q += 0.35) hi = Math.max(hi, map.heightAt(...P(q, (w0 + w1) / 2)) + 0.1);
+            B(end, w0, tunnel.exit, w1, gt, hi, KIND.WALL);
+          }
+          for (const [u0, v0, u1, v1, , , , , foot] of tunnel.cover) {
+            const c = tunnel.cover.find((q) => q[0] === u0 && q[1] === v0), top = Math.floor(Math.min(c[4], c[5], c[6], c[7]) * 4) / 4;
+            if (top > foot + 0.05) B(u0, v0, u1, v1, y0 + foot, y0 + top, KIND.WALL, true);
+          }
         }
-        flush(W + 5);
       }
+      if (hill) B(HFLAK_AT[0] - 1.3, HFLAK_AT[1] - 1.3, HFLAK_AT[0] + 1.3, HFLAK_AT[1] + 1.3, y0 + H + 0.7, y0 + H + 2.3, KIND.WALL, true);   // (its heavy flak's turret, solid: main.js draws it)
+      gu = 12; gv = 4.5; fu = 8.5; fv = 0.6;
     }
     const [gx, gz] = P(gu, gv), [px, pz] = P(fu, fv), [ox, oz] = P(W, gv);
     // its flag: the pole between the pillbox and the pit, the capture ring round both
@@ -379,7 +558,15 @@ export function strikeLayout(data, team) {
     const poleId = add(px - 0.08, fy + 0.5, pz - 0.08, px + 0.08, fy + 8.6, pz + 0.08, KIND.POLE, 0);
     flags.push({ name: 'ABCDEF'[flags.length], x: px, z: pz, title: 'AA Bunker', approach: null, inner, outer, id: flags.length, y: fy, radius: FLAG.radius, baseId, poleId, bunker: true });
     data.vehicleSpawns.push({ team, type: 13, x: gx, z: gz, yaw: Math.atan2(-(ox - gx), -(oz - gz)), flag: flags.length - 1 });
-    bunkers.push({ kind, cx: site.cx, cz: site.cz, o: site.o, y0, g, flag: flags.length - 1 });   // (the client dresses it: main.js drawBunkers)
+    if (kind === 'hill') {
+      // its heavy flak (VDEF[14]): the turret on the pillbox's roof, clear of the mound over its back, facing the pit (local
+      // right: +v, so its gunner's post - seat 0 - stands inside under it, off the way through); the way in to the post for
+      // a bot (via): in at the pit's far end, through the pit, between the pit and the pillbox, in at the pit door
+      const [hx, hz] = P(HFLAK_AT[0], HFLAK_AT[1]), [fx2, fz2] = P(HFLAK_AT[0] + 1, HFLAK_AT[1]);
+      data.vehicleSpawns.push({ team, type: 14, x: hx, z: hz, y: y0 + 3.3, yaw: Math.atan2(-(fx2 - hx), -(fz2 - hz)), flag: flags.length - 1,
+        via: [[16.5, 4.5], [12, 4.5], [8.5, 4], [6.4, 4]].map(([u, v]) => P(u, v)) });
+    }
+    bunkers.push({ kind, cx: site.cx, cz: site.cz, o: site.o, y0, g, flag: flags.length - 1, ...(tunnel ? { tunnel: { exit: tunnel.exit, top: tunnel.top, steps: tunnel.steps, cover: tunnel.cover } } : {}) });   // (the client dresses it: main.js drawBunkers)
     // trees, bushes and loose props off it (and a hill bunker's mound), as a target's - and every tree whose crown could
     // hang over its gun pit, so the gun has the sky (STRIKE.bunkerSky m round the gun, past its crown's reach)
     const [rx0, rz0, rx1, rz1] = site.room;

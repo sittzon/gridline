@@ -35,6 +35,7 @@ export function runCommand(game, c, ctx = {}) {
 
   if (cmd === 'start') {   // the match lobby: the countdown to the battle (Game.startCountdown)
     if (game.phase !== 2) return { ok: false, error: 'The match is under way already' };
+    if (game.rulesBusy) return { ok: false, error: 'The new settings are still being made ready: start in a moment' };
     if (!game.startCountdown()) return { ok: false, error: 'The match is starting' };
     log(`${who} match started`);
     return { ok: true, msg: 'the match starts in 5 s', say: 'started the match' };

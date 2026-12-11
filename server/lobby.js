@@ -170,7 +170,7 @@ export class Lobby {
     const merged = { public: match.public, maps: cur.maps, roundsToWin: cur.roundsToWin, bots: cur.bots, botDifficulty: Math.round(g.botDifficulty * 100), maxPlayers: cur.maxPlayers, mode: cur.mode ?? 'conquest', ...raw };
     if (cur.hour !== undefined) merged.hour = cur.hour;
     if (cur.weather !== undefined) merged.weather = cur.weather;
-    match.ruling = true;
+    match.ruling = true; g.rulesBusy = true;   // (START waits: commands.js - pressed while its new map was built, the countdown had begun and the old map played)
     try {
       const loaded = await this.loadSavedFor(merged);   // (saved maps chosen: read and checked off the loop first)
       if (!loaded.ok) return loaded;
@@ -204,7 +204,7 @@ export class Lobby {
       this.announce(match);
       this.log(`[lobby] match #${match.id} settings: ${match.public ? 'public' : 'private'}, ${r.levels.length} map${r.levels.length > 1 ? 's' : ''}, ${r.roundsToWin} to win, bots ${r.bots} at ${r.botDifficulty}%, ${r.maxPlayers} players`);
       return { ok: true, msg: 'match settings changed', say: ruleWords(raw, r, g) };
-    } finally { match.ruling = false; }
+    } finally { match.ruling = false; g.rulesBusy = false; }
   }
 
   // the saved maps a new match's rules name, read and checked in a worker (library.js) unless read already and the file

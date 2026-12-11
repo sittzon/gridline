@@ -331,9 +331,25 @@ A doorway now leaves out only the wall column nearest it; the command post's and
 - **Armour at each bunker.** Each bunker has a defenders' tank and jeep beside it, on level ground 16-40 m out (`extraVehicleSpawns`).
 
 ## The bunkers sunk into the ground (2026-12-11)
-The square and round bunkers had stood on the ground like houses. Now each sits down in an earth bank:
-- **The bank:** it reaches 1.3 m up the pillbox walls, under the firing slits, and 0.9 m round the gun pit. It slopes straight away to the ground 4.5 m out (3.2 m round the pit).
-- **Ways in:** it is cut at the front door (revetted with sandbags) and between the pillbox and the pit.
-- **Colliders:** hidden columns of 1 m in quarter-metre steps, as the hill bunker's mound has. They follow `bermAt` (`constants.js`).
-- **Ground:** the pad under the bank is levelled flat out past its foot. Before, the bank's outer part had lain on the eased slope and the ground round it looked uneven.
-- **Looks:** the bank is drawn as sloped slabs fanned round the corners, in the land's own turf colour. The rock material's moss had made it look like a camouflage net.
+The square and round bunkers had stood on the ground like houses. Now each sits down in an earth bank made of the terrain itself (`shapeBank` in `shared/gen/base.js`). The first try drew the bank as slabs over hidden collider columns; it looked ugly, full of odd triangles where slabs met the ground.
+- **The bank:** the terrain's nodes round the bunker are raised to `bermAt` (`constants.js`). It reaches 1.3 m up the pillbox walls, under the firing slits, and 0.9 m round the gun pit, easing away over 5 m (3.5 m round the pit). It is cut at the front door and between the pillbox and the pit. It gets the map's own ground: grass, texture, snow.
+- **Under the bunker:** the grid is 2.5 m and the walls 1 m thick, so a node raised just outside a wall would slope the ground up through the floor. The nodes under the bunker are solved down instead, the deepest first, until the ground keeps under every floor (sampled every 0.25 m). The walls reach below the lowest node.
+- **Floors:** the round bunker's room and pit, both kinds' pits and the way to them get floors over the lowered ground.
+- **Firing step:** a step 0.7 m wide and 0.5 m up runs round each pillbox's inside, clear of its doors, with a seat in each corner of a square one. The ground may rise under it to the walls, so the bank meets them more closely. The pit's ready racks and crates are solid for the same reason.
+- **Snapped to the grid:** a square bunker's corner sits on a node, so two of its walls lie along grid lines and the bank meets them exactly. The other two scallop a little between nodes.
+- **Ground:** the pad under the bank is levelled flat out past its foot.
+
+## START waits for new rules (2026-12-11)
+Choosing a new mode in the match lobby builds its map in a worker. START pressed meanwhile began the countdown, the rules change then gave up, and the match played the old map. START is now refused while the rules are made ready (`game.rulesBusy`, set by `Lobby.setRules`).
+
+## Hill bunkers dug deeper, and their heavy flak (2026-12-11)
+A hill bunker is bigger than it looks now:
+- **Its tunnel** (`digTunnel` in `shared/gen/base.js`, `BUNKER.hill.tunnel`): a door in its back wall opens on a corridor `flat` m long. Stairs (`tread` / `rise`) then climb up under the mound and the hillside behind it to a landing that comes out on the slope (`exit`, `top`, `steps` in `map.base.bunkers[].tunnel`), at most `most` m from the bunker. Every hill bunker on the maps checked has one, 16-35 steps.
+- **Shaping the ground for it:** the heightfield can't hold a hollow, so the two rows of grid nodes inside the corridor's walls are lowered under its floor. The earth over the tunnel is put back as ghost columns (`cover`), which the client draws as boxes sheared to the slope (`writeTunnel` in `main.js`). The client also draws the lamps, a handrail and the exit's steel frame and sandbags. Over the first metre of the stairs the roof rises with them, so there's headroom going up.
+- **Its heavy flak** (`VT.HFLAK` 14, `VDEF[14]`, weapon `VW[8]` 88MM, `KW.HFLAK`; protocol 135): an armoured turret on the pillbox's roof (`HFLAK_AT`, a solid collider under it) with a long barrel firing a fused shell (`fuse` 13 m, `radius` 9) at the bombers every 2.2 s.
+  - It's aimed **only from inside**: its gunner's post is the periscope column in the pillbox under it (`remote`; `entryOf` gives the post as the place to get in, `enterDy` keeps the roof out).
+  - Like the other bunker guns it belongs to the defenders alone.
+  - Its camera sits over the turret (`HFLAK_CAM`).
+  - Bots walk in to the post along the spawn's `via` waypoints (through the pit and in at the pit door) and man it with the flak logic.
+- **The roof:** a hill bunker's roof carries no camouflage net now. Its searchlight and the mast's guys are moved clear of the turret.
+Tests: `test/strike.test.js` (the tunnel is clear and its ground lies under its floor; the heavy flak).

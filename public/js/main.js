@@ -43,6 +43,7 @@ import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
+  entryOf,
 } from '/shared/vehicles.js';
 import { writeTarget, writeRadarHead, targetSig, floorOf } from './targets.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
@@ -2167,7 +2168,8 @@ function writeBunker(w, b, lod, night) {
   };
   if (kind === 'round') return writeRoundBunker(w, lod, night, BX, RB, bags, rnd);
   const [paintA, paintB] = bunkerPaint(), H = 2.6, top = 3.3;
-  if (hill) writeMound(lod, RB, rnd); else writeBerm('box', lod, RB, rnd);
+  if (hill) writeMound(lod, RB, rnd);
+  if (hill && b.tunnel) writeTunnel(w, b.tunnel, lod, night, BX, RB, hw, hd);
   // ---- the pillbox's concrete: a footing round it (open at the doors), the hoods over its firing slits, the drip edge
   BX(-0.14, -0.14, -0.4, 0, 3.2, 0.32, BK.concrete, MAT.CONCRETE); BX(-0.14, 4.8, -0.4, 0, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
   BX(8, -0.14, -0.4, 8.14, 3.2, 0.32, BK.concrete, MAT.CONCRETE); BX(8, 4.8, -0.4, 8.14, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
@@ -2196,10 +2198,11 @@ function writeBunker(w, b, lod, night) {
     }
   }
   // ---- its doors: steel frames, each leaf standing open against the wall beside its doorway, hinges
-  for (const [u, out] of hill ? [[8, 1]] : [[0, -1], [8, 1]]) {   // (a hill bunker's back is in the slope: no door there)
+  for (const [u, out] of hill && !b.tunnel ? [[8, 1]] : [[0, -1], [8, 1]]) {   // (a hill bunker's back is in the slope: its tunnel's door there, if any)
     const f = u + (out > 0 ? 0 : -0.04), g = u + (out > 0 ? 0.04 : 0);
     BX(f, 3.12, 0, g, 3.22, 2.12, BK.steel, MAT.METAL); BX(f, 4.78, 0, g, 4.88, 2.12, BK.steel, MAT.METAL); BX(f, 3.12, 2.05, g, 4.88, 2.14, BK.steel, MAT.METAL);
     const lu = u + out * 0.07;
+    if (hill && u === 0) continue;   // (the tunnel's: a doorway in its frame, the corridor's walls either side)
     RB(lu, 2.42, 1.03, 0, 0, 0, 0.06, 2.0, 1.5, BK.door, MAT.PAINT, SHAPE.BOX, 0.55);
     if (lod < 2) { for (const y of [0.35, 1.0, 1.65]) RB(lu + out * 0.035, 2.42, y, 0, 0, 0, 0.03, 0.06, 1.3, BK.steel, MAT.METAL); for (const y of [0.4, 1.7]) RB(u + out * 0.06, 3.15, y, 0, 0, 0, 0.1, 0.18, 0.1, BK.steel, MAT.METAL); }
   }
@@ -2225,11 +2228,14 @@ function writeBunker(w, b, lod, night) {
     bags(s0, -0.05 + e, 8.1 - e, -0.05 + e, top + c * 0.24); bags(8.1 - e, 8.05 - e, s0, 8.05 - e, top + c * 0.24); bags(8.05 - e, 7.5, 8.05 - e, 0.5, top + c * 0.24);
     if (!hill) bags(-0.05 + e, 0.5, -0.05 + e, 7.5, top + c * 0.24);
   }
-  const nu = hill ? 6.2 : 4;
-  RB(nu, 4, top + 0.55, 0, 0, 0, 0.1, 1.1, 0.1, BK.wood, MAT.WOOD, SHAPE.CYL);
-  BX(nu - 1.8, 2.2, top + 1.06, nu + 1.8, 5.8, top + 1.1, BK.net, MAT.CLOTH);
-  for (const [du, dv] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) RB(nu + du * 2.55, 4 + dv * 2.55, top + 0.8 + (hill && du < 0 ? 0.25 : 0), Math.atan2(-dv, du), 0, hill && du < 0 ? -0.1 : -0.32, 1.9, 0.04, 3.6, BK.net, MAT.CLOTH);
-  if (lod < 2) for (let k = 0; k < 26; k++) { const a = rnd() * 6.28, r = rnd() * 3.2; RB(nu + Math.cos(a) * r, 4 + Math.sin(a) * r, top + 1.14 - Math.max(0, r - 1.8) * 0.33, rnd() * 6.28, (rnd() - 0.5) * 0.6, (rnd() - 0.5) * 0.6, 0.5 + rnd() * 0.5, 0.05, 0.25 + rnd() * 0.3, rnd() < 0.5 ? BK.net : BK.netB, MAT.CLOTH); }
+  // (a hill bunker's roof carries its heavy flak's turret instead: VT.HFLAK, drawn by models.js)
+  if (!hill) {
+    const nu = hill ? 6.2 : 4;
+    RB(nu, 4, top + 0.55, 0, 0, 0, 0.1, 1.1, 0.1, BK.wood, MAT.WOOD, SHAPE.CYL);
+    BX(nu - 1.8, 2.2, top + 1.06, nu + 1.8, 5.8, top + 1.1, BK.net, MAT.CLOTH);
+    for (const [du, dv] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) RB(nu + du * 2.55, 4 + dv * 2.55, top + 0.8 + (hill && du < 0 ? 0.25 : 0), Math.atan2(-dv, du), 0, hill && du < 0 ? -0.1 : -0.32, 1.9, 0.04, 3.6, BK.net, MAT.CLOTH);
+    if (lod < 2) for (let k = 0; k < 26; k++) { const a = rnd() * 6.28, r = rnd() * 3.2; RB(nu + Math.cos(a) * r, 4 + Math.sin(a) * r, top + 1.14 - Math.max(0, r - 1.8) * 0.33, rnd() * 6.28, (rnd() - 0.5) * 0.6, (rnd() - 0.5) * 0.6, 0.5 + rnd() * 0.5, 0.05, 0.25 + rnd() * 0.3, rnd() < 0.5 ? BK.net : BK.netB, MAT.CLOTH); }
+  }
   // a periscope, two vent cowls, a radio mast with its aerial and guys, a searchlight facing out over the pit
   const [pu, pv] = hill ? [7.3, 6.9] : [1.6, 6.4];
   RB(pu, pv, top + 0.55, 0, 0, 0, 0.18, 1.1, 0.18, BK.steel, MAT.METAL, SHAPE.CYL);
@@ -2237,15 +2243,16 @@ function writeBunker(w, b, lod, night) {
   for (const [u, v] of hill ? [[5.8, 1.3], [5.8, 7.2]] : [[2.2, 1.6], [6.0, 6.6]]) { RB(u, v, top + 0.3, 0, 0, 0, 0.26, 0.6, 0.26, BK.concrete, MAT.CONCRETE, SHAPE.CYL); RB(u, v, top + 0.62, 0, 0, 0, 0.5, 0.25, 0.5, BK.steel, MAT.METAL, SHAPE.DOME); }
   RB(6.9, 1.1, top + 3.0, 0, 0, 0, 0.1, 6, 0.1, BK.steel, MAT.METAL, SHAPE.CYL);
   RB(6.9, 1.1, top + 7.0, 0, 0, 0, 0.03, 2.2, 0.03, [0.1, 0.1, 0.1], MAT.METAL, SHAPE.CYL);
-  if (lod < 2) for (const [u, v] of [[6.9, 6.3], [1.7, 1.1], [7.6, 0.3]]) {   // (the guys: from 5 m up the mast down to the roof's corners)
+  if (lod < 2) for (const [u, v] of [[hill ? 7.9 : 6.9, hill ? 7.6 : 6.3], [1.7, 1.1], [7.6, 0.3]]) {   // (the guys: from 5 m up the mast down to the roof's corners - a hill bunker's past its turret)
     const du = u - 6.9, dv = v - 1.1, L = Math.hypot(du, dv, 5);
     const dir = [du / L, -5 / L, dv / L], pitch = Math.asin(dir[1]), yaw = Math.atan2(-dir[0], -dir[2]);   // (down from the mast to the corner: along the box's z, as writeProjectiles lays a bomb)
     mat4.compose(bkL, 6.9 + du / 2 - 7.5, top + 2.5, 1.1 + dv / 2 - 4.5, yaw, pitch, 0, 1, 1, 1); mat4.multiply(bkT, bkR, bkL);
     w.box(bkT, 0, 0, 0, 0.025, 0.025, L, BK.steel, MAT.METAL);
   }
-  RB(6.9, 4.0, top + 0.45, 0, 0, 0, 0.16, 0.9, 0.16, BK.steel, MAT.METAL, SHAPE.CYL);
-  RB(6.9, 4.0, top + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.7, 0.75, 0.7, [0.26, 0.29, 0.22], MAT.PAINT, SHAPE.CYL, 0.4);
-  RB(7.28, 4.0, top + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.6, 0.04, 0.6, night ? [2.4, 2.3, 1.9] : [0.7, 0.72, 0.7], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
+  const [lu, lv] = hill ? [4.9, 7.0] : [6.9, 4.0];   // (the searchlight: a hill bunker's clear of its turret)
+  RB(lu, lv, top + 0.45, 0, 0, 0, 0.16, 0.9, 0.16, BK.steel, MAT.METAL, SHAPE.CYL);
+  RB(lu, lv, top + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.7, 0.75, 0.7, [0.26, 0.29, 0.22], MAT.PAINT, SHAPE.CYL, 0.4);
+  RB(lu + 0.38, lv, top + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.6, 0.04, 0.6, night ? [2.4, 2.3, 1.9] : [0.7, 0.72, 0.7], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
   // ---- the gun pit: sandbags along the top of its walls, duckboards, ready racks of shells, crates, spare barrels, cases
   for (const [u0, v0, u1, v1] of [[9, 1.8, 15, 1.8], [9, 7.2, 15, 7.2], ...(hill ? [[14.7, 2.1, 14.7, 3.6], [14.7, 5.4, 14.7, 6.9]] : [[14.7, 2.1, 14.7, 6.9]]), [9.3, 2.1, 9.3, 3.6], [9.3, 5.4, 9.3, 6.9]]) bags(u0, v0, u1, v1, 1.1);
   if (lod < 2) for (let k = 0; k < 9; k++) BX(9.7 + k * 0.52, 2.15, 0.0, 10.12 + k * 0.52, 5.95, 0.05, BK.wood, MAT.WOOD);   // (short of the crate and trestles along the wall: they stand on the ground)
@@ -2269,6 +2276,41 @@ function earthCol() {
   const B = biome(map.biome);
   return B.snow ? [0.66, 0.67, 0.68] : B.terrain?.desert || B.sand ? [0.5, 0.41, 0.28] : [0.22, 0.22, 0.13];
 }
+// a hill bunker's tunnel (BUNKER.hill.tunnel; its walls, floor, stairs and roof are the server's boxes, drawn as the
+// pillbox's are): the earth over and beside it put back (b.tunnel.cover: each cell a box sheared to the ground's slope),
+// lamps along its ceiling, a handrail up the stairs, and the way out at the top - a steel frame, a lamp, sandbags
+const tnS = mat4.create(), tnM = mat4.create();
+function writeTunnel(w, t, lod, night, BX, RB, hw, hd) {
+  const TN = BUNKER.hill.tunnel, [va, vb] = TN.w, earth = earthCol(), mid = (va + vb) / 2;
+  for (const [u0, v0, u1, v1, a, b, c, d, foot] of t.cover) {
+    const su = u1 - u0, sv = v1 - v0, gu = (b + d - a - c) / 2 / su, gv = (c + d - a - b) / 2 / sv, tc = (a + b + c + d) / 4, f = foot - 0.4;
+    const xc = (u0 + u1) / 2 - hw, zc = (v0 + v1) / 2 - hd;
+    mat4.identity(tnS); tnS[1] = gu; tnS[9] = gv;
+    mat4.multiply(tnM, bkR, tnS);
+    w.box(tnM, xc, (tc + f) / 2 - gu * xc - gv * zc, zc, su * 1.01, tc - f, sv * 1.01, earth, MAT.ROCK, SHAPE.BOX);
+  }
+  const floor = (q) => q >= -TN.flat ? 0.05 : q <= t.exit ? t.top : (t.steps.find(([a, b]) => q >= a - 1e-6 && q <= b + 1e-6)?.[2] ?? t.top);
+  // lamps under the roof, every few metres (lit: there's no daylight down there), cables between them
+  const lamp = night ? BK.lamp : [0.95, 0.85, 0.6];
+  for (let q = -1.2; q > t.exit + 0.4; q -= 2.6) {
+    const y = floor(q) + TN.head;
+    RB(q, mid, y - 0.05, 0, 0, 0, 0.16, 0.1, 0.16, BK.steel, MAT.METAL, SHAPE.CYL);
+    RB(q, mid, y - 0.16, 0, 0, 0, 0.12, 0.12, 0.12, lamp, MAT.EMISSIVE, SHAPE.SPH);
+  }
+  if (lod < 2) {
+    // the handrail along the stairs, on posts
+    const r0 = -TN.flat, r1 = t.exit, y0r = 0.95, y1r = t.top + 0.95, v = vb - 0.08;
+    const L = Math.hypot(r1 - r0, y1r - y0r), p = Math.atan2(y1r - y0r, r0 - r1);
+    RB((r0 + r1) / 2, v, (y0r + y1r) / 2, Math.PI / 2, p, 0, 0.05, 0.05, L, BK.steel, MAT.PAINT, SHAPE.CYL, 0.4);
+    for (let k = 0; k <= 4; k++) { const q = r0 + (r1 - r0) * k / 4; RB(q, v, floor(q) + 0.47, 0, 0, 0, 0.04, 0.95, 0.04, BK.steel, MAT.PAINT, SHAPE.CYL, 0.4); }
+  }
+  // the way out: a steel frame where the roof ends, a lamp over it, the landing's sandbags on its walls
+  const e = t.exit, ty = t.top;
+  BX(e - 0.04, va + 0.02, ty, e, va + 0.12, ty + 2.12, BK.steel, MAT.METAL); BX(e - 0.04, vb - 0.12, ty, e, vb - 0.02, ty + 2.12, BK.steel, MAT.METAL);
+  BX(e - 0.04, va, ty + 2.05, e, vb, ty + TN.head, BK.steel, MAT.METAL);
+  RB(e - 0.3, mid, ty + TN.head + 0.1, 0, 0, 0, 0.18, 0.2, 0.18, night ? BK.lamp : [0.55, 0.5, 0.35], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
+  if (lod < 2) for (const v of [va - TN.wall / 2, vb + TN.wall / 2]) for (let k = 0; k < 2; k++) RB(e - TN.land / 2, v, ty + 0.9 + 0.12 + k * 0.24, Math.PI / 2 + (k ? 0.05 : -0.04), 0, 0, TN.land * 0.95, 0.24, 0.36, BK.bag, MAT.SANDBAG);
+}
 function writeMound(lod, RB, rnd) {
   const M = BUNKER.hill.mound, earth = earthCol();
   RB(M.u, M.v, M.h / 2 - M.sink, 0, UP, 0, 2 * M.ru, 2 * M.rv, M.h, earth, MAT.ROCK, SHAPE.DOME);
@@ -2289,58 +2331,11 @@ function writeMound(lod, RB, rnd) {
     RB(u, v, mh, rnd() * 6.28, rnd(), rnd(), s * 1.3, s * 0.8, s, [0.42, 0.41, 0.38], MAT.ROCK, SHAPE.SPH);
   }
 }
-// the earth banked against a box or round bunker's walls (bermAt, which the server's colliders follow): slabs sloping
-// straight down from each wall to the ground, fanned round the corners, a little lumpy, the land's own colour; the cut
-// for the front door revetted with sandbags
-function writeBerm(kind, lod, RB, rnd) {
-  const S = BUNKER[kind], B = S.berm, t = 2.5, Bm = biome(map.biome), P0 = Bm.palette;
-  // (turf in the land's own colour, soft: rock's moss and lichen had read as a camouflage net)
-  const earth = Bm.snow ? [0.66, 0.67, 0.68] : Bm.terrain?.desert || Bm.sand ? P0.sand : P0.grassB.map((c, i) => c * 0.45 + P0.dry[i] * 0.55);
-  // a slab: its top edge along (u, v) at height h, w wide, its face falling outward along a (radians in u, v) to the ground r out
-  const slab = (u, v, a, w, h, r) => {
-    const p = Math.atan2(h, r), L = Math.hypot(h, r), nu = Math.cos(a), nv = Math.sin(a);
-    const mu = u + nu * r / 2 - nu * Math.sin(p) * t / 2, mv = v + nv * r / 2 - nv * Math.sin(p) * t / 2, my = h / 2 - Math.cos(p) * t / 2;
-    RB(mu, mv, my, Math.atan2(nu, nv), p, 0, w, t, L, earth, MAT.CLOTH);
-  };
-  const side = (u0, v0, u1, v1, a, h, r) => { const L = Math.hypot(u1 - u0, v1 - v0); if (L > 0.05) slab((u0 + u1) / 2, (v0 + v1) / 2, a, L, h, r); };
-  const fan = (u, v, a0, a1, h, r, n = 6) => { for (let k = 0; k < n; k++) slab(u, v, a0 + (a1 - a0) * (k + 0.5) / n, 2 * r * Math.tan(Math.abs(a1 - a0) / n / 2) * 1.15, h, r); };
-  const ring = (cu, cv, R, h, r, n, skip) => {
-    for (let k = 0; k < n; k++) {
-      const a = k * 2 * Math.PI / n;
-      if (skip(a)) continue;
-      slab(cu + Math.cos(a) * R, cv + Math.sin(a) * R, a, 2 * Math.PI * (R + r) / n * 1.08, h, r);
-    }
-  };
-  const off = (a, at, by) => Math.abs(Math.atan2(Math.sin(a - at), Math.cos(a - at))) < by;
-  const P = Math.PI, h = B.h, r = B.r, ph = B.ph, pr = B.pr;
-  if (kind === 'round') {
-    const [cu, cv] = S.c, [pu, pv] = S.pit;
-    ring(cu, cv, S.R, h, r, 48, (a) => off(a, P, 0.3) || off(a, 0, 0.62));   // (the front door's cut; the pit's side)
-    ring(pu, pv, S.pitR, ph, pr, 32, (a) => off(a, P, 0.95));
-    if (lod < 2) for (const s of [-1, 1]) for (let k = 0; k < 4; k++) RB(cu - S.R - 0.3 - k * 0.6, cv + s * 1.45, 0.12 + (h - 0.25) * (1 - k / 4) / 2, Math.PI / 2, 0, 0, 0.55, 0.24 + (h - 0.25) * (1 - k / 4), 0.32, BK.bag, MAT.SANDBAG);
-  } else {
-    side(0, 0, 0, 1.7, P, h, r); side(0, 4.3, 0, 8, P, h, r);   // (the front, cut for its door)
-    side(0, 0, 8, 0, -P / 2, h, r); side(0, 8, 8, 8, P / 2, h, r);
-    fan(0, 0, P, 1.5 * P, h, r); fan(0, 8, P / 2, P, h, r); fan(8, 0, -P / 2, 0, h, r); fan(8, 8, 0, P / 2, h, r);
-    side(8, 1.5, 15, 1.5, -P / 2, ph, pr); side(8, 7.5, 15, 7.5, P / 2, ph, pr); side(15, 1.5, 15, 7.5, 0, ph, pr);   // the pit's
-    fan(15, 1.5, -P / 2, 0, ph, pr); fan(15, 7.5, 0, P / 2, ph, pr);
-    if (lod < 2) for (const v of [1.55, 4.45]) for (let k = 0; k < 4; k++) RB(-0.3 - k * 0.6, v, 0.12 + (h - 0.25) * (1 - k / 4) / 2, Math.PI / 2, 0, 0, 0.55, 0.24 + (h - 0.25) * (1 - k / 4), 0.32, BK.bag, MAT.SANDBAG);
-  }
-  // lumps on it, off the ways in
-  if (lod < 2) for (let k = 0, tries = 0; k < 9 && tries < 60; tries++) {
-    const u = -4 + rnd() * (S.W + 8), v = -4 + rnd() * (S.D + 8), bh = bermAt(kind, u, v);
-    if (bh < 0.35 || bh > 1.1) continue;
-    const s = 0.6 + rnd() * 0.9;
-    RB(u, v, bh - 0.15, rnd() * 6.28, UP, 0, 2 * s, 1.6 * s, 0.35, earth, MAT.CLOTH, SHAPE.DOME);
-    k++;
-  }
-}
 // a round bunker (BUNKER.round): its pillbox a 24-sided ring of concrete under a slab and a shallow dome, a cupola on
 // top, a door at either end; its round pit open toward it. The colliders are the server's rows (shared/gen/base.js)
 function writeRoundBunker(w, lod, night, BX, RB, bags, rnd) {
   const S = BUNKER.round, [cu, cv] = S.c, R = S.R, T = S.T, H = S.H, [paintA, paintB] = bunkerPaint();
   const n = 24, step = 2 * Math.PI / n, seg = 2 * R * Math.sin(step / 2) * 1.03, roof = H + 0.7;
-  writeBerm('round', lod, RB, rnd);
   const at = (a, r, u = cu, v = cv) => [u + Math.cos(a) * r, v + Math.sin(a) * r];
   const ty = (a) => Math.atan2(-Math.cos(a), -Math.sin(a));   // (a box's local x along the ring's tangent at a, its z inward: a pitch of -t tips its outer edge down t)
   const RA = (a, r, y, sx, sy, sz, col, mat, shape = SHAPE.BOX, info = 0, u = cu, v = cv) => { const [pu, pv] = at(a, r, u, v); RB(pu, pv, y, ty(a), 0, 0, sx, sy, sz, col, mat, shape, info); };
@@ -6284,6 +6279,7 @@ function processEvents(renderTick) {
       } else {
         const d = seatAim(rv, e.seat, 0, 0, [0, 0, 0]);
         if (W.kind === 'bomb') { /* (let go from the bay: nothing to see or hear but the bomb itself) */ }
+        else if (e.w === 8) { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.cannon([e.x, e.y, e.z], false); rv.recoil = 1; }   // (the heavy flak: a cannon's boom, a flash - firing up every 2 s, the tank's blast of smoke had buried its bunker)
         else if (W.proj === PROJ.SHELL && e.w !== 0) { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 0, false, VSHOT[e.w]); rv.recoil = 0.4; }   // (the autocannon, the flak: a heavy gun, not the tank's cannon)
         else if (W.proj === PROJ.SHELL) { fx.cannonBlast(e.x, e.y, e.z, d[0], d[1], d[2]); audio.cannon([e.x, e.y, e.z], false); rv.recoil = 1; }
         else { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 1, false); }
@@ -6505,6 +6501,7 @@ function onLocalVehicleFire(ev, inp) {
   G.shake = Math.min(1.2, G.shake + W.shake);
   if (W.kind !== 'hitscan') {
     if (W.kind === 'bomb') { G.shake = Math.max(0, G.shake - W.shake + 0.06); audio.doorThud?.(null); }   // (a bomb away: a small jolt)
+    else if (ev.fired === 8) { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.cannon(null, true); rv.recoil = 1; G.recoilV += 0.8; }
     else if (W.proj === PROJ.SHELL && ev.fired !== 0) { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 0, true, VSHOT[ev.fired]); rv.recoil = 0.4; G.recoilV += 0.25; }
     else if (W.proj === PROJ.SHELL) { fx.cannonBlast(m[0], m[1], m[2], d[0], d[1], d[2]); audio.cannon(null, true); rv.recoil = 1; G.recoilV += 1.5; G.cannonCycle = rv.id; }
     else { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 1, true); }
@@ -7008,7 +7005,7 @@ function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh)
 const camSeatA = [0, 0, 0], camSeatB = [0, 0, 0];
 const HELI_CAM = { back: 13, up: 3.2 };
 const PLANE_CAM = { back: 42, up: 9 };
-const FLAK_CAM = { back: 5.5, close: 2.5, up: 1.9, rise: 2.4 }, PIT_CAM = { back: 2.6, close: 1.2, up: 2.1, rise: 1.2 };   // (PIT_CAM: a bunker's gun - over the gunner's shoulder, inside its pit: further back the pillbox's roof stood behind it, its sandbags and net filling the view)   // (an AA gun's view: m behind it, and less looking straight up; m over its pivot, and more)   // (a strike round's bomber: its pilot's chase view)   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
+const FLAK_CAM = { back: 5.5, close: 2.5, up: 1.9, rise: 2.4 }, PIT_CAM = { back: 2.6, close: 1.2, up: 2.1, rise: 1.2 }, HFLAK_CAM = { back: 8, close: 3.5, up: 2.2, rise: 2.6 };   // (HFLAK_CAM: a hill bunker's heavy flak, over its turret on the roof)   // (PIT_CAM: a bunker's gun - over the gunner's shoulder, inside its pit: further back the pillbox's roof stood behind it, its sandbags and net filling the view)   // (an AA gun's view: m behind it, and less looking straight up; m over its pivot, and more)   // (a strike round's bomber: its pilot's chase view)   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
 function vehicleCamera(rv, yaw, pitch) {
   const S = VDEF[rv.type].seats[G.pred.seat];
   const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
@@ -7021,7 +7018,7 @@ function vehicleCamera(rv, yaw, pitch) {
     // elevates, so the sky fills the view with the gun low in it - along the aim, as the turret's, it went under the gun,
     // into the pit and the pillbox behind it - and pulled in short of anything built between it and the gun
     const T = VDEF[rv.type].turret, pv = toWorld(rv.x, rv.y, rv.z, rv.turret, T.pivot[0], T.pivot[1], T.pivot[2], [0, 0, 0]);
-    const C = VDEF[rv.type].bunker ? PIT_CAM : FLAK_CAM, up = Math.max(0, Math.sin(pitch)), back = C.back - C.close * up, lift = C.up + C.rise * up;
+    const C = rv.type === VT.HFLAK ? HFLAK_CAM : VDEF[rv.type].bunker ? PIT_CAM : FLAK_CAM, up = Math.max(0, Math.sin(pitch)), back = C.back - C.close * up, lift = C.up + C.rise * up;
     const hx = -Math.sin(yaw), hz = -Math.cos(yaw), o = [pv[0], pv[1] + 1.2, pv[2]];
     eye = [pv[0] - hx * back, pv[1] + lift, pv[2] - hz * back];
     const ex = eye[0] - o[0], ey = eye[1] - o[1], ez = eye[2] - o[2], L = Math.hypot(ex, ey, ez);
@@ -8594,6 +8591,11 @@ function writeRider(p, yaw, pitch) {
     mat4.compose(wheelM, railGunP[0], railGunP[1], railGunP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
     const g = RAIL_GUNNER.grip;
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, g[0], g[1], g[2], wheelR), l: mat4.transformPoint(wheelM, -g[0], g[1], g[2], wheelL) };
+  } else if (rv.type === VT.HFLAK) {   // the heavy flak's gunner at the post under it: both hands on the periscope's handles, turning with the turret
+    const sp = VDEF[rv.type].seats[0].pos;
+    mat4.compose(wheelM1, sp[0], sp[1] + 1.32, sp[2], rv.turret - rv.yaw, 0, 0, 1, 1, 1);
+    mat4.multiply(wheelM, B, wheelM1);
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.2, -0.02, -0.28, wheelR), l: mat4.transformPoint(wheelM, -0.2, -0.02, -0.28, wheelL) };
   } else if (VDEF[rv.type].fixed) {   // at an emplacement: both hands on the gun as it traverses (the HMG's spade grips, the TOW's handles)
     mat4.compose(wheelM1, 0, rv.type === VT.HMG ? 1.0 : 1.05, 0, rv.turret - rv.yaw, rv.gun || 0, 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
@@ -9247,6 +9249,7 @@ const hintCount = (id) => {
 function hintUsed(id) { const n = hintCount(id) + 1; hintCounts.set(id, n); try { localStorage.setItem('gl.hint.' + id, String(n)); } catch { /* no storage */ } }
 const act = (key, text, id) => ({ key, text, known: id ? hintCount(id) >= 3 : false });
 
+const enterP = [0, 0, 0];
 function promptText(s, inVeh) {
   if (!G.alive) return [];
   if (inVeh) {
@@ -9267,7 +9270,8 @@ function promptText(s, inVeh) {
   for (const rv of G.vehicles.values()) {
     if (!rv.alive) continue;
     const D = VDEF[rv.type];
-    if (Math.hypot(rv.x - s.x, rv.z - s.z) > D.enterR || Math.abs(rv.y - s.y) > 4) continue;
+    const en = entryOf(rv, enterP);   // (a remote gun's from its gunner's post: the hill bunker's heavy flak)
+    if (Math.hypot(en[0] - s.x, en[2] - s.z) > D.enterR || Math.abs(en[1] - s.y) > (D.enterDy ?? 4)) continue;
     if (rv.occ && rv.team !== G.team && !D.cable) continue;   // (anyone may ride a cable car)
     if (G.strike && (D.bunker || rv.type === VT.AA) && (G.strike.attacker === G.team || (D.bunker && map.flags.some((f, i) => f.bunker && G.flags?.[i]?.owner === G.strike.attacker && Math.hypot(f.x - rv.x, f.z - rv.z) < 26)))) continue;   // (a strike round's flak: the defenders' alone - game.js takeable)
     // the first seat that is free or held by a bot on our side (the bot gives it up to a player)

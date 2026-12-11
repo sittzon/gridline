@@ -382,6 +382,7 @@ test('every vehicle type has its rifle damage and shove mass (a gap had made a b
 
 test('the bunkers come in three kinds - square, round, dug into a slope - each open to walk into, no ground inside it', () => {
   const seen = new Set(), tmp = [];
+  let tunnels = 0;
   for (const key of [20, 18, 42, 21]) for (const team of [0, 1]) {
     const data = generateMap(levelDefinition(key)); strikeLayout(data, team);
     const m = liveMap(decodeMap(encodeMap(data)));
@@ -393,16 +394,32 @@ test('the bunkers come in three kinds - square, round, dug into a slope - each o
       // its ways in: the front door (a hill bunker's back is in the slope: in through its pit's far wall), the pit's door
       const ways = R ? [[[-2, 6.5], [4, 6.5]], [[9, 6.5], [15.5, 6.5]]] : b.kind === 'hill' ? [[[17, 4.5], [13, 4.5]], [[6, 4.5], [11, 4.5]]] : [[[-2, 4], [4, 4]], [[6, 4.5], [11, 4.5]]];
       for (const [[u0, v0], [u1, v1]] of ways) for (let t = 0; t <= 1; t += 0.05) assert.ok(free(u0 + (u1 - u0) * t, v0 + (v1 - v0) * t), `${key}/${team} ${b.kind}: a way in at ${t}`);
-      if (b.kind === 'hill') assert.ok(!free(-1.5, 4.5) || moundAt(-1.5, 4.5) < 1, `${key}/${team}: no way in at its back`);
+      if (b.kind === 'hill' && !b.tunnel) assert.ok(!free(-1.5, 4.5) || moundAt(-1.5, 4.5) < 1, `${key}/${team}: no way in at its back`);
+      if (b.tunnel) {   // its tunnel: a soldier fits all along it at its floor, up the stairs and out onto the landing; the ground under its floor
+        const t = b.tunnel, TN = BUNKER.hill.tunnel, fl = (u) => u >= -TN.flat ? 0.05 : u <= t.exit ? t.top : t.steps.find(([a, c]) => u >= a - 1e-6 && u <= c + 1e-6)[2];
+        for (let u = 2; u >= t.exit - TN.land + 0.4; u -= 0.1) {
+          const r = PLAYER.radius, y = b.y0 + Math.max(fl(Math.min(2, u + r)), fl(u), fl(Math.max(t.exit - TN.land, u - r))) + 0.3, [x, z] = P(u, 4);   // (the highest step under it: it climbs them)
+          const hit = m.queryBoxes(x - r, y, z - r, x + r, y + 1.5, z + r, tmp).filter((q) => m.alive[q.id] && q.kind !== KIND.POLE);
+          assert.equal(hit.length, 0, `${key}/${team}: the tunnel clear at ${u.toFixed(1)}`);
+          assert.ok(m.heightAt(x, z) <= b.y0 + fl(u) + 0.05, `${key}/${team}: the ground under the tunnel's floor at ${u.toFixed(1)}`);
+        }
+        assert.ok(t.steps.length >= 5, `${key}/${team}: it climbs to the hillside`);
+        tunnels++;
+      }
+      // (the ground shaped round it, under its floor; under the firing step round its walls - 0.7 m wide, 0.5 m up, a seat in
+      // each corner of a square one - it may come up to the step)
       const inside = R ? (u, v) => Math.hypot(u - S.c[0], v - S.c[1]) < S.R - S.T - 0.2 : (u, v) => u > 1.1 && u < 6.9 && v > 1.1 && v < 6.9;
-      for (let u = 0; u < 13; u += 0.5) for (let v = 0; v < 13; v += 0.5) if (inside(u, v)) assert.ok(m.heightAt(...P(u, v)) <= b.y0 + 0.02, `${key}/${team} ${b.kind}: the floor's ground level`);
+      const step = R ? (u, v) => Math.hypot(u - S.c[0], v - S.c[1]) > S.R - S.T - 0.75 && Math.abs(v - S.c[1]) > 0.8
+        : (u, v) => ((u < 1.75 || u > 6.25 || v < 1.75 || v > 6.25) && !(v > 2.1 && v < 3.9)) || ((u < 2.45 || u > 5.55) && (v < 2.45 || v > 5.55));
+      for (let u = 0; u < 13; u += 0.5) for (let v = 0; v < 13; v += 0.5) if (inside(u, v)) assert.ok(m.heightAt(...P(u, v)) <= b.y0 + (step(u, v) ? 0.5 : 0.05), `${key}/${team} ${b.kind}: the floor's ground level at ${u}, ${v}`);
       if (b.kind === 'hill') {   // its back in the slope: the ground behind it stands over its pit's
-        const back = m.heightAt(...P(-S.back, 4.5)), pit = m.heightAt(...P(12, 4.5));
+        const back = m.heightAt(...P(-S.back, b.tunnel ? -0.5 : 4.5)), pit = m.heightAt(...P(12, 4.5));   // (beside its tunnel, if any: the ground over it is its cover)
         assert.ok(back - pit > 1, `${key}/${team}: the slope behind it (${(back - pit).toFixed(1)} m)`);
       }
     }
   }
   assert.deepEqual([...seen].sort(), ['box', 'hill', 'round']);
+  assert.ok(tunnels >= 4, `hill bunkers with tunnels: ${tunnels}`);
 });
 
 test('the attackers have no HQ: they deploy by bomber, by the airdrop (theirs alone, whatever AIRDROP says) or on squadmates', () => {
@@ -455,4 +472,48 @@ test('the anti-aircraft guns are the defenders\' alone, and each bunker has a ta
       assert.ok(g.vehicles.some((v) => v.type === type && v.spawn.team === def && Math.hypot(v.spawn.x - b.cx, v.spawn.z - b.cz) <= 42), `a ${type === VT.TANK ? 'tank' : 'jeep'} by the bunker on ${level}`);
     }
   }
+});
+
+test('a hill bunker\'s heavy flak: on its roof, taken only from its gunner\'s post inside, the defenders\' alone, its shell bursting by a bomber', () => {
+  let seen = 0;
+  for (const level of [20, 18, 21]) {
+    const g = strikeGame({ level, bots: 2 }), S = g.strike, def = 1 - S.attacker, B = g.map.base;
+    const hills = B.bunkers.filter((b) => b.kind === 'hill'), guns = g.vehicles.filter((v) => v.type === VT.HFLAK);
+    assert.equal(guns.length, hills.length, `${level}: a heavy flak on every hill bunker`);
+    const [p, q] = [...g.players.values()];
+    p.bot = null; q.bot = null; p.team = def; q.team = S.attacker;
+    for (const v of guns) {
+      seen++;
+      const b = hills.find((h) => Math.hypot(h.cx - v.x, h.cz - v.z) < 12);
+      assert.ok(b, 'over its bunker');
+      assert.ok(Math.abs(v.y - (b.y0 + 3.3)) < 0.01, 'on its roof');
+      const post = VDEF[VT.HFLAK].seats[0].pos;
+      if (!p.alive) g.deployAt(p, v.x, v.y, v.z, 0);
+      // on the roof beside the turret: no way in
+      p.s.veh = -1; p.s.x = v.x + 0.5; p.s.z = v.z + 0.5; p.s.y = v.y;
+      assert.equal(g.tryEnter(p), false, 'not from the roof');
+      // at the post inside, on the pillbox's floor
+      const yw = v.yaw, rx = Math.cos(yw), rz = -Math.sin(yw);   // (local +x: its right)
+      p.s.x = v.x + rx * post[0]; p.s.z = v.z + rz * post[0]; p.s.y = b.y0 + 0.05;
+      assert.equal(g.tryEnter(p), true, 'from its post');
+      assert.equal(p.s.veh, v.id);
+      g.leaveVehicle?.(p); if (p.s.veh === v.id) { v.occ[0] = -1; p.s.veh = -1; }
+      assert.equal(g.takeable(q, v, 0), false, 'never the attackers\'');
+    }
+  }
+  assert.ok(seen >= 2, `heavy flak guns seen: ${seen}`);
+  const W = VW[8];
+  assert.ok(W.fuse > 0 && W.radius >= 8 && W.vehDmg > VW[0].vehDmg * 0.5, 'a fused shell, wide, hard on a bomber');
+  assert.ok(RIFLE_VS_VEH[VT.HFLAK] != null && VMASS[VT.HFLAK] != null);
+});
+
+test("START waits while the match lobby's new settings are made ready (a new mode's map, built in a worker)", () => {
+  const g = new Game({ level: 20, bots: 0, log: quiet, waitForStart: true });
+  assert.equal(g.phase, 2, 'in the match lobby');
+  g.rulesBusy = true;   // (Lobby.setRules, awaiting the new map)
+  const r = runCommand(g, { cmd: 'start' }, { admin: true });
+  assert.equal(r.ok, false, 'refused while the settings are made ready');
+  assert.equal(g.phaseTimer, 0, 'no countdown begun');
+  g.rulesBusy = false;
+  assert.equal(runCommand(g, { cmd: 'start' }, { admin: true }).ok, true, 'started once they are');
 });
