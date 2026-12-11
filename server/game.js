@@ -2217,7 +2217,8 @@ export class Game {
   }
 
   spawnPoints(team) {
-    const pts = [{ id: 255, ...this.map.hqs[team] }];
+    // (a strike round's attackers have no HQ to deploy at: bombers, the airdrop, squadmates and any bunker they hold)
+    const pts = this.strike && team === this.strike.attacker ? [] : [{ id: 255, ...this.map.hqs[team] }];
     // every flag the team holds, even with enemies on it: spawnSpot still picks ground away from them and out of sight
     this.map.flags.forEach((f, i) => { if (this.flags[i].owner === team) pts.push({ id: i, x: f.x, z: f.z }); });
     return pts;
@@ -2328,13 +2329,15 @@ export class Game {
   // for the Airdrop with none on its way starts PASS.muster s of mustering, then it sets out. E.PASS tells everyone the
   // tick it sets out (in the future while it musters); WELCOME the ones still under way.
   startPasses() {
-    if (!this.airdrop || this.mode === 'strike') { this.passes = []; return; }   // (a strike round has no airdrop: the attackers fly bombers, the defenders hold their bunkers)
-    this.passes = [0, 1].map((team) => ({ team, tick0: this.tick, path: passPath(this.map, team), next: 0 }));
+    if (!this.airdrop && !this.strike) { this.passes = []; return; }
+    // (a strike round: the attackers' alone, and whatever the server's AIRDROP - they have no HQ to deploy at; the
+    // defenders hold their bunkers)
+    this.passes = (this.strike ? [this.strike.attacker] : [0, 1]).map((team) => ({ team, tick0: this.tick, path: passPath(this.map, team), next: 0 }));
     for (const q of this.passes) this.evAll().u8(E.PASS).u8(q.team).u32(q.tick0);
   }
   // a side asked for the Airdrop: a plane musters, unless one is on its way already (or over its drop zone)
   callPass(team) {
-    if (!this.airdrop || this.mode === 'strike' || this.phase !== 0 || team > 1 || this.airdropOpen(team)) return;
+    if ((this.strike ? team !== this.strike.attacker : !this.airdrop) || this.phase !== 0 || team > 1 || this.airdropOpen(team)) return;
     this.passes = this.passes.filter((q) => this.tick - q.tick0 <= q.path.dur * TICK_RATE);   // (a plane climbing out stays in the sky till it's done)
     const q = { team, tick0: this.tick + Math.round(PASS.muster * TICK_RATE), path: passPath(this.map, team), next: 0 };
     this.passes.push(q);
@@ -2421,6 +2424,10 @@ export class Game {
     // the chosen base, or (it was lost while we waited, or the squadmate isn't safe) the one
     // still open nearest to it - not all the way back at HQ
     const pts = this.spawnPoints(p.team);
+    if (!pts.length) {   // (a strike round's attacker with nowhere on the ground: by the airdrop, waiting for its plane)
+      if (choice !== AIRDROP_SPAWN) { p.spawnChoice = AIRDROP_SPAWN; this.spawn(p, AIRDROP_SPAWN); }
+      return;
+    }
     let pt = pts.find((q) => q.id === choice);
     if (!pt) {
       const want = choice < this.map.flags.length ? this.map.flags[choice] : choice >= SQUAD_SPAWN ? this.players.get(choice - SQUAD_SPAWN)?.s : null;
@@ -2814,7 +2821,7 @@ export class Game {
     }
     c.u8(this.roundsToWin).u8(this.series[0]).u8(this.series[1]);   // the series (0 rounds to win: none)
     const S = this.strike;   // a strike round (docs/strike-plan.md): attacker, integrity in halves of a percent, reserve, aloft, seconds left
-    if (S) c.u8(1).u8(S.attacker).u8(Math.round(S.integ * 200)).u8(S.reserve).u8(S.aloft).u16(Math.ceil(S.secs));
+    if (S) c.u8(1).u8(S.attacker).u8(Math.round(S.integ * 200)).u8(S.reserve).u8(S.aloft).u16(Math.ceil(S.secs)).u8(Math.min(255, Math.ceil(Math.max(0, (S.nextSortie || 0) - this.tick) / TICK_RATE)));   // (then the seconds until the next bomber may take off: the deploy screen's Bomber row)
     else c.u8(0);
     writeEnv(c, { ...this.env.state, wet: this.envPhys.wet });
     c.u8(this.flags.length);

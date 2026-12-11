@@ -302,3 +302,9 @@ Like conquest's `respawn`, saved maps can carry their own (`saved.strike`).
 ## After the second playtest (2026-12-11)
 - **Three kinds of bunker** (`BUNKER` in `shared/constants.js`): each base gets one of each where there's room, in an order from the seed. The square `box` is the original. The `round` one is bigger: a 12 m pillbox under a slab and a shallow dome, with a cupola, and a round gun pit. Its walls are rows of hidden colliders that the client draws as a smooth ring. The `hill` one is the square layout dug into a slope, its back uphill and buried under an earth mound. It has no back door; the way in is through a gap in its pit's far wall.
 - Grass no longer grows up through the bunkers' floors and pits.
+
+## After the third playtest (2026-12-11)
+- **No HQ for the attackers:** they deploy into a bomber, by the airdrop (in a strike round the transport planes are the attackers' alone, whatever the server's `AIRDROP`), on a squadmate or the squad beacon, or at a bunker they've taken. With nowhere on the ground, a soldier, bots included, waits for the airdrop.
+- **The bomber row:** greyed out and unpickable while no bomber has a free seat and none may take off. That's when `STRIKE.inAir` are up or the sortie timer is running; the row says which (`2 IN THE AIR`, `NEXT IN 12 S`), as a squadmate in a firefight does. If it was already picked, the deploy waits for a seat. The seconds to the next take-off ride at the end of the snapshot's strike part (protocol 134).
+- **HMG nests round the bunkers:** two more by each, the defenders', facing out of the base, kept off the ways in.
+- **Z-fighting:** the camouflage blotches each sit on a layer of their own, with no two at one height; there are no blotches under the steel lintels or the round bunker's plaque; the pit's duckboards stop short of the crate and trestles; the formwork joints sit on their walls; the round dome's rim is sunk into its slab.

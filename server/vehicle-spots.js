@@ -2,10 +2,12 @@
 // map file changes (generated, saved and base maps alike, and every map's fingerprint stands). Spawns come after
 // the map's own (map.vehicleSpawns, their ids first): per team an IFV-6 APC, a FLAK-2 AA gun and a UH-12 transport on
 // clear, level, dry ground near its HQ, and a TOW launcher a little toward the enemy; an HMG nest beside each flag,
-// facing out of it (its make the nearer HQ's team; whoever mans it takes it). A spot that can't be found is left out.
+// facing out of it (its make the nearer HQ's team; whoever mans it takes it); on a strike round's map two more round
+// each AA bunker, facing out of the base. A spot that can't be found is left out.
 // Only the server: it plays them, and clients learn of them from the snapshots.
 import { VT, VDEF } from '../shared/vehicles.js';
 import { WATER_LEVEL } from '../shared/map.js';
+import { BUNKER } from '../shared/constants.js';
 
 const NEED = {   // clear radius (m), how level (m of height spread), how far from HQ (min, max: searched outward, the nearest spot taken)
   [VT.APC]: { r: 4.5, flat: 0.8, from: 18, to: 120 },
@@ -74,6 +76,29 @@ export function extraVehicleSpawns(map) {
         done = true;
       }
       if (done) break;
+    }
+  }
+  // a strike round's AA bunkers (shared/gen/base.js): two more nests round each, the defenders', facing out of the base -
+  // on its outer side first, 13-22 m from the bunker's middle, apart from each other, and off the ways in (a corridor
+  // along the bunker's long axis at both ends: its front door, a hill bunker's pit)
+  const B = map.base;
+  for (const b of B?.bunkers || []) {
+    const S = BUNKER[b.kind || 'box'], mine = [];
+    const local = (x, z) => {   // (world -> the bunker's frame: shared/gen/base.js frame)
+      const dx = x - b.cx, dz = z - b.cz, [a, c] = b.o === 0 ? [dx, dz] : b.o === 1 ? [dz, -dx] : b.o === 2 ? [-dx, -dz] : [-dz, dx];
+      return [a + S.W / 2, c + S.D / 2];
+    };
+    const toward = Math.atan2(b.cz - B.z, b.cx - B.x);   // (out of the base: from its HQ through the bunker)
+    for (let r = 13; r <= 22 && mine.length < 2; r += 1.5) {
+      for (let k = 0; k < 20 && mine.length < 2; k++) {
+        const a = toward + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 10), x = b.cx + Math.cos(a) * r, z = b.cz + Math.sin(a) * r;
+        const [u, v] = local(x, z);
+        if (Math.abs(v - S.D / 2) < 4.5 && (u < 2 || u > S.W - 2)) continue;   // (the ways in)
+        if (mine.some(([mx, mz]) => Math.hypot(mx - x, mz - z) < 11)) continue;
+        if (!clear(x, z, 1.8, 0.5)) continue;
+        taken.push([x, z, 3.5]); mine.push([x, z]);
+        out.push({ type: VT.HMG, team: B.team, x, z, yaw: Math.atan2(-(x - b.cx), -(z - b.cz)), extra: true });   // (its gun out, away from the bunker)
+      }
     }
   }
   for (const sp of out) if (!VDEF[sp.type]) throw new Error('vehicle-spots: unknown type ' + sp.type);

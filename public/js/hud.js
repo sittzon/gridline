@@ -1022,7 +1022,7 @@ export class Hud {
     for (const p of pts) {
       const y = p.y !== undefined ? p.y : p.id === 255 ? g.map.hqs[g.team].y : g.map.flags[p.id].y;
       const c = P(p.x, y, p.z); if (!c) continue;
-      this.deployPts.push({ id: p.id, x: c.x, y: c.y });
+      if (!(p.bomber && p.blocked && p.id !== this.selectedSpawn)) this.deployPts.push({ id: p.id, x: c.x, y: c.y });   // (a bomber with none to board can't be clicked onto)
       const sel = p.id === this.selectedSpawn, rad = p.mate ? 11 : Math.max(24, FLAG.radius * pxPerM * 1.35);
       if (p.blocked) {   // the squadmate picked, no spawn just now: why, over them
         ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
@@ -1040,7 +1040,7 @@ export class Hud {
     ctx.setLineDash([]);
     const t = Math.max(0, g.respawn);
     const held = pts.find((p) => p.blocked && p.id === this.selectedSpawn), why = held && { 'DOWN': 'is down', 'NO SEAT': 'has no free seat', 'IN THE AIR': 'is in the air', 'IN A FIREFIGHT': 'is in a firefight' }[held.blocked];
-    this.set('dinfo', this.el.deployInfo, held && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for ${held.name} · ${held.blocked.toLowerCase()}` : `${held.name} ${why} · you'll deploy when they're clear`) : g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
+    this.set('dinfo', this.el.deployInfo, held?.bomber && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for a bomber · ${held.blocked.toLowerCase()}` : `No bomber to board · ${held.blocked.toLowerCase()} · you'll deploy when one is`) : held && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for ${held.name} · ${held.blocked.toLowerCase()}` : `${held.name} ${why} · you'll deploy when they're clear`) : g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
     this.set('dteam', this.el.teamTag, `${TEAM_NAMES[g.team]}`);
     this.el.teamTag.style.color = TEAM_CSS[g.team];
   }
@@ -1062,31 +1062,38 @@ export class Hud {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
       const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.bomber ? 'Bomber' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
-      if (p.bomber) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${g.strike.reserve} LEFT${g.strike.aloft ? ` · ${g.strike.aloft} UP` : ''}</span></button>`;
+      if (p.bomber) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}${p.blocked && p.id !== this.selectedSpawn ? ' held' : ''}" style="color:${TEAM_CSS[g.team]}"${p.blocked && p.id !== this.selectedSpawn ? ' aria-disabled="true"' : ''}><span class="sym mate"></span><span style="color:var(--fg)">${label}</span>${p.blocked ? `<span class="ref" style="color:var(--danger)">${p.blocked}</span>` : `<span class="ref">${g.strike.reserve} LEFT${g.strike.aloft ? ` · ${g.strike.aloft} UP` : ''}</span>`}</button>`;
       if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}${fresh ? ' fresh' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
       if (p.blocked) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">${p.blocked}</span></button>`;
       if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
       return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
     }).join('');
-    for (const b of el.querySelectorAll('button')) b.onclick = () => { this.selectedSpawn = Number(b.dataset.id); this.cache.spawnList = ''; };
+    for (const b of el.querySelectorAll('button')) b.onclick = () => { if (b.getAttribute('aria-disabled')) return; this.selectedSpawn = Number(b.dataset.id); this.cache.spawnList = ''; };   // (a bomber with none to board: not picked - spawnOptions)
   }
   // spawn point (HQ or a held flag) closest to pos; HQ when there is no position
   nearestSpawn(g, pos) {
-    let best = 255, bd = Infinity;
-    if (pos) for (const p of this.spawnOptions(g)) { if (p.mate) continue; const d = Math.hypot(p.x - pos[0], p.z - pos[1]); if (d < bd) { bd = d; best = p.id; } }
+    const pts = this.spawnOptions(g);
+    let best = pts.some((p) => p.id === 255) ? 255 : (pts.find((p) => p.bomber && !p.blocked) || pts.find((p) => p.id === AIRDROP_SPAWN) || pts[0])?.id ?? 255, bd = Infinity;   // (no HQ - a strike round's attackers: a bomber, else the airdrop)
+    if (pos) for (const p of pts) { if (p.mate) continue; const d = Math.hypot(p.x - pos[0], p.z - pos[1]); if (d < bd) { bd = d; best = p.id; } }
     return best;
   }
   spawnOptions(g) {
-    const pts = [{ id: 255, x: g.map.hqs[g.team].x, z: g.map.hqs[g.team].z }];
+    const S = g.strike, attacking = !!S && S.attacker === g.team;
+    const pts = attacking ? [] : [{ id: 255, x: g.map.hqs[g.team].x, z: g.map.hqs[g.team].z }];   // (a strike round's attackers have no HQ: game.js spawnPoints)
     // held flags, always open; one with an enemy on it is marked contested (a warning, not a lock)
     g.map.flags.forEach((f, i) => { if (g.flags[i].owner === g.team) pts.push({ id: i, x: f.x, z: f.z, contested: !!g.flags[i].contested }); });
     const beacon = g.marks?.get('beacon');   // (the squad's spawn beacon, while it stands)
     if (beacon) pts.push({ id: BEACON_SPAWN, x: beacon.x, y: beacon.y, z: beacon.z, mate: 'beacon' });
     const drop = g.airdrop;   // (our side's transport plane, on its way to its drop zone or over it: main.js airdropState)
     if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait, call: drop.call });
-    if (g.strike && g.strike.attacker === g.team && (g.strike.reserve > 0 || g.strike.aloft > 0)) {   // a strike round's attackers: into a bomber (game.js boardBomber)
+    if (attacking && (S.reserve > 0 || S.aloft > 0)) {   // a strike round's attackers: into a bomber (game.js boardBomber)
+      // a seat in one in the air, or the next off the reserve - none while STRIKE.inAir are up or until the last one's
+      // STRIKE.sortie s have passed (blocked: why). Like a squadmate in a firefight: listed, picked only if it already was
+      // (then the deploy waits for one, as the server does)
       const hq = g.map.hqs[g.team];
-      pts.push({ id: BOMBER_SPAWN, x: hq.x, y: g.map.heightAt(hq.x, hq.z) + 150, z: hq.z, mate: 'Bomber', bomber: true });
+      const seat = vehiclesOf(g).some((v) => v.alive && VDEF[v.type]?.plane && v.team === g.team && VDEF[v.type].seats.some((_, i) => !(v.occ & (1 << i))));
+      const blocked = seat ? '' : S.reserve <= 0 ? 'NO SEAT' : S.aloft >= STRIKE.inAir ? `${STRIKE.inAir} IN THE AIR` : S.sortie > 0 ? `NEXT IN ${S.sortie} S` : '';
+      pts.push({ id: BOMBER_SPAWN, x: hq.x, y: g.map.heightAt(hq.x, hq.z) + 150, z: hq.z, mate: 'Bomber', bomber: true, blocked });
     }
     (g.holds || []).forEach((h, li) => {   // the armoured train our side holds: aboard it (game.js spawn)
       if (h.owner !== g.team) return;

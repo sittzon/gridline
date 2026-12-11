@@ -7,7 +7,8 @@ import { Game, RIFLE_VS_VEH, VMASS } from '../server/game.js';
 import { parseRules } from '../server/rules.js';
 import { runCommand } from '../server/commands.js';
 import { attackerFor, integrityOf } from '../server/strike.js';
-import { STRIKE, START_TICKETS, CLASS, TICK_RATE, BOMBER_SPAWN, BTN, DT, KW, BUNKER, PLAYER, moundAt } from '../shared/constants.js';
+import { STRIKE, START_TICKETS, CLASS, TICK_RATE, BOMBER_SPAWN, AIRDROP_SPAWN, BTN, DT, KW, BUNKER, PLAYER, moundAt } from '../shared/constants.js';
+import { extraVehicleSpawns } from '../server/vehicle-spots.js';
 import { VT, VW, VDEF, PLANE, bombFall, stepVehicle, copyVehicle, newVehEvent } from '../shared/vehicles.js';
 import { BOT_STRIKE } from '../server/bots.js';
 import { generateMap, liveMap, KIND } from '../shared/map.js';
@@ -107,6 +108,7 @@ test('the snapshot carries the strike part; the commander’s bomb command', () 
   assert.equal(rd.u8(), Math.round(S.integ * 200));
   assert.equal(rd.u8(), S.reserve); assert.equal(rd.u8(), 0);
   assert.equal(rd.u16(), Math.ceil(S.secs));
+  assert.equal(rd.u8(), 0, 'no bomber waited for');
   assert.equal(runCommand(g, { cmd: 'map', level: 1337 }, { admin: true }).ok, false, 'a strike match keeps to the big maps');
 });
 
@@ -401,4 +403,36 @@ test('the bunkers come in three kinds - square, round, dug into a slope - each o
     }
   }
   assert.deepEqual([...seen].sort(), ['box', 'hill', 'round']);
+});
+
+test('the attackers have no HQ: they deploy by bomber, by the airdrop (theirs alone, whatever AIRDROP says) or on squadmates', () => {
+  const g = strikeGame(), S = g.strike, att = S.attacker;
+  assert.deepEqual(g.spawnPoints(att), [], 'no HQ for the attackers');
+  assert.equal(g.spawnPoints(1 - att)[0].id, 255, 'the defenders keep theirs');
+  assert.deepEqual(g.passes.map((q) => q.team), [att], "a transport plane for the attackers alone (the Game's airdrop is off)");
+  const p = g.addPlayer('Tester', null);
+  p.team = att; g.assignSquad(p, att);
+  p.respawnTick = g.tick; p.spawnChoice = 255;   // (an old client's HQ, or a flag lost while it waited)
+  g.update();
+  assert.equal(p.spawnChoice, AIRDROP_SPAWN, 'sent to the airdrop');
+  for (let i = 0; i < 60 * TICK_RATE && !p.alive; i++) g.update();
+  assert.ok(p.alive && p.s.chute, 'jumped from the plane');
+  g.callPass(1 - att);
+  assert.ok(!g.passes.some((q) => q.team !== att), 'no plane called for the defenders');
+});
+
+test('a strike map has three HMG nests round each AA bunker, the defenders\', facing out', () => {
+  for (const key of [20, 18]) for (const team of [0, 1]) {
+    const data = generateMap(levelDefinition(key)); strikeLayout(data, team);
+    const m = liveMap(decodeMap(encodeMap(data))), nests = extraVehicleSpawns(m).filter((s) => s.type === VT.HMG);
+    for (const b of m.base.bunkers) {
+      const near = nests.filter((s) => Math.hypot(s.x - b.cx, s.z - b.cz) < 25);
+      assert.ok(near.length >= 2, `${key}/${team}: ${near.length} nests by a bunker`);
+      for (const s of near) {
+        assert.equal(s.team, team, 'the defenders\'');
+        const out = [s.x - b.cx, s.z - b.cz], face = [-Math.sin(s.yaw), -Math.cos(s.yaw)];
+        assert.ok(out[0] * face[0] + out[1] * face[1] > 0, 'its gun away from the bunker');
+      }
+    }
+  }
 });

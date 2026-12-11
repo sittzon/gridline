@@ -329,6 +329,11 @@ export class BotBrain {
       if (Math.random() < PASS.bots) { this.p.spawnChoice = AIRDROP_SPAWN; this.p.dropAt = Math.random(); return; }   // (anywhere along the drop zone)
     }
     const pts = this.g.spawnPoints(this.p.team);
+    if (!pts.length) {   // (a strike round's attacker with no bunker held: the airdrop, or the squad's beacon)
+      this.p.spawnChoice = AIRDROP_SPAWN; this.p.dropAt = Math.random();
+      if (this.g.squadBeacon(this.p.team, this.p.squad) && Math.random() < 0.45) this.p.spawnChoice = BEACON_SPAWN;
+      return;
+    }
     const flagPts = pts.filter((q) => q.id !== 255);
     const pick = flagPts.length && Math.random() < 0.65 ? flagPts[Math.floor(Math.random() * flagPts.length)] : pts[0];
     this.p.spawnChoice = pick.id;

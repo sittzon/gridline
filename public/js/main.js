@@ -2164,19 +2164,20 @@ function writeBunker(w, b, lod, night) {
   BX(-0.32, -0.32, H - 0.06, 8.32, 8.32, H, [0.27, 0.27, 0.26], MAT.CONCRETE);   // (the slab's drip edge, darker)
   if (lod < 2) {
     // formwork joints: a line every 2 m up the walls and one along them under the slits
-    for (let s = 2; s < 8; s += 2) for (const [u, v, du, dv] of [[s, -0.015, 0.05, 0.015], [s, 8, 0.05, 0.015], [-0.015, s, 0.015, 0.05], [8, s, 0.015, 0.05]]) {
-      if (dv === 0.05 && Math.abs(s - 4) < 1) continue;   // (the doors)
-      BX(u - du / 2, v, 0.32, u + du / 2, v + dv, 1.48, BK.concrete, MAT.CONCRETE);
+    for (let s = 2; s < 8; s += 2) {   // (each on its wall's face, centred on its line)
+      BX(s - 0.025, -0.015, 0.32, s + 0.025, 0, 1.48, BK.concrete, MAT.CONCRETE); BX(s - 0.025, 8, 0.32, s + 0.025, 8.015, 1.48, BK.concrete, MAT.CONCRETE);
+      if (Math.abs(s - 4) < 1) continue;   // (the doors)
+      BX(-0.015, s - 0.025, 0.32, 0, s + 0.025, 1.48, BK.concrete, MAT.CONCRETE); BX(8, s - 0.025, 0.32, 8.015, s + 0.025, 1.48, BK.concrete, MAT.CONCRETE);
     }
     for (const [u0, v0, u1, v1] of [[0, -0.015, 8, 0], [0, 8, 8, 8.015], [-0.015, 0, 0, 3.2], [-0.015, 4.8, 0, 8], [8, 0, 8.015, 3.2], [8, 4.8, 8.015, 8]]) BX(u0, v0, 0.86, u1, v1, 0.9, BK.concrete, MAT.CONCRETE);
     // camouflage paint: worn blotches in the land's two colours over the walls, clear of the slits and doors
     const walls = [[0, -0.03, 1, 0], [0, 8.0, 1, 0], [-0.03, 0, 0, 1], [8.0, 0, 0, 1]];
     for (const [u, v, du, dv] of walls) for (let k = 0; k < 5; k++) {
       const s0 = 0.3 + rnd() * 6.4, len = 0.8 + rnd() * 1.6, y0 = 0.35 + rnd() * 0.7, h = 0.25 + rnd() * 0.5, upper = rnd() < 0.35;
-      const s1 = Math.min(7.8, s0 + len), ya = upper ? 2.05 : y0, yb = upper ? 2.05 + Math.min(0.45, h) : Math.min(1.45, y0 + h);
-      if (dv && ((s0 < 4.9 && s1 > 3.1) && !upper)) continue;
-      const col = rnd() < 0.5 ? paintA : paintB;
-      if (du) BX(s0, v, ya, s1, v + 0.03, yb, col, MAT.PAINT, SHAPE.BOX, 0.6); else BX(u, s0, ya, u + 0.03, s1, yb, col, MAT.PAINT, SHAPE.BOX, 0.6);
+      const s1 = Math.min(7.8, s0 + len), ya = upper ? 2.16 + k * 0.004 : y0, yb = upper ? 2.16 + Math.min(0.36, h) - k * 0.004 : Math.min(1.45 - k * 0.004, y0 + h);   // (k: no two at one height either)
+      if (dv && ((s0 < 4.9 && s1 > 3.1) || (s0 < 2.1 && s1 > 0.8 && !upper))) continue;   // (the doors - their steel lintels too - and the plaque beside the door)
+      const col = rnd() < 0.5 ? paintA : paintB, o = (v + u < 4 ? -1 : 1) * k * 0.006;   // (each blotch a layer of its own, 6 mm apart: two that overlap never share a plane)
+      if (du) BX(s0, v + o, ya, s1, v + o + 0.03, yb, col, MAT.PAINT, SHAPE.BOX, 0.6); else BX(u + o, s0, ya, u + o + 0.03, s1, yb, col, MAT.PAINT, SHAPE.BOX, 0.6);
     }
   }
   // ---- its doors: steel frames, each leaf standing open against the wall beside its doorway, hinges
@@ -2232,7 +2233,7 @@ function writeBunker(w, b, lod, night) {
   RB(7.28, 4.0, top + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.6, 0.04, 0.6, night ? [2.4, 2.3, 1.9] : [0.7, 0.72, 0.7], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
   // ---- the gun pit: sandbags along the top of its walls, duckboards, ready racks of shells, crates, spare barrels, cases
   for (const [u0, v0, u1, v1] of [[9, 1.8, 15, 1.8], [9, 7.2, 15, 7.2], ...(hill ? [[14.7, 2.1, 14.7, 3.6], [14.7, 5.4, 14.7, 6.9]] : [[14.7, 2.1, 14.7, 6.9]]), [9.3, 2.1, 9.3, 3.6], [9.3, 5.4, 9.3, 6.9]]) bags(u0, v0, u1, v1, 1.1);
-  if (lod < 2) for (let k = 0; k < 9; k++) BX(9.7 + k * 0.52, 2.15, 0.0, 10.12 + k * 0.52, 6.85, 0.05, BK.wood, MAT.WOOD);
+  if (lod < 2) for (let k = 0; k < 9; k++) BX(9.7 + k * 0.52, 2.15, 0.0, 10.12 + k * 0.52, 5.95, 0.05, BK.wood, MAT.WOOD);   // (short of the crate and trestles along the wall: they stand on the ground)
   for (const v of [2.5, 6.5]) {   // (the ready racks: wooden, against the far wall either side of the gun, a row of clips each)
     BX(13.8, v - 0.6, 0, 14.4, v + 0.6, 0.75, BK.wood, MAT.WOOD);
     if (lod < 2) for (let k = 0; k < 6; k++) for (let r = 0; r < 2; r++) RB(13.95 + r * 0.3, v - 0.5 + k * 0.2, 0.95, 0, 0, 0, 0.11, 0.42, 0.11, BK.brass, MAT.METAL, SHAPE.CAP);
@@ -2297,7 +2298,7 @@ function writeRoundBunker(w, lod, night, BX, RB, bags, rnd) {
     if (lod < 2) {
       if (!door) RA(a + step / 2, R + 0.01, 0.9, 0.05, 1.16, 0.03, conc, MAT.CONCRETE);
       if (!door) RA(a, R + 0.012, 0.88, seg, 0.04, 0.03, conc, MAT.CONCRETE);
-      if (rnd() < 0.8 && !door) {
+      if (rnd() < 0.8 && !door && k !== n / 2 - 1) {   // (none under the plaque beside the front door)
         const upper = rnd() < 0.35, h = upper ? 0.3 + rnd() * 0.25 : 0.3 + rnd() * 0.6, y = upper ? 2.08 + h / 2 : 0.35 + rnd() * 0.5 + h / 2;
         RA(a + (rnd() - 0.5) * step * 0.5, R + 0.025, y, seg * (0.4 + rnd() * 0.6), h, 0.03, rnd() < 0.5 ? paintA : paintB, MAT.PAINT, SHAPE.BOX, 0.6);
       }
@@ -2306,7 +2307,7 @@ function writeRoundBunker(w, lod, night, BX, RB, bags, rnd) {
   // ---- the roof: its slab (a drip edge under it), the shallow dome, camouflage netting draped over it, a cupola on top
   RB(cu, cv, H + 0.35, 0, UP, 0, 2 * (R + 0.3) * 1.04, 2 * (R + 0.3) * 1.04, 0.7, conc, MAT.CONCRETE, SHAPE.CYL);
   RB(cu, cv, H - 0.03, 0, UP, 0, 2 * (R + 0.34) * 1.04, 2 * (R + 0.34) * 1.04, 0.06, [0.27, 0.27, 0.26], MAT.CONCRETE, SHAPE.CYL);
-  RB(cu, cv, roof + 0.95, 0, UP, 0, 12.4, 12.4, 1.9, conc, MAT.CONCRETE, SHAPE.DOME);
+  RB(cu, cv, roof + 0.92, 0, UP, 0, 12.4, 12.4, 1.9, conc, MAT.CONCRETE, SHAPE.DOME);   // (its rim 3 cm into the slab, not lying on its top)
   const dome = (r) => roof + 1.9 * Math.sqrt(Math.max(0, 1 - (r / 6.2) ** 2));
   for (const [r, m, sz, tilt] of [[2.7, 6, 2.6, 0.14], [5.0, 11, 2.0, 0.42]]) for (let k = 0; k < m; k++) {   // (the netting, in panels lying on the dome)
     const a = (k + rnd() * 0.4) * 2 * Math.PI / m, [u, v] = at(a, r);
@@ -3553,7 +3554,7 @@ function onSnapshot(r) {
   G.roundsToWin = r.u8(); G.series[0] = r.u8(); G.series[1] = r.u8();   // a match's series (0 rounds to win: none)
   if (r.u8()) {   // a strike round (docs/strike-plan.md): attacker, integrity, the bombers in reserve and aloft, the clock
     const S = G.strike ||= {};
-    S.attacker = r.u8(); S.integ = r.u8() / 200; S.reserve = r.u8(); S.aloft = r.u8(); S.secs = r.u16();
+    S.attacker = r.u8(); S.integ = r.u8() / 200; S.reserve = r.u8(); S.aloft = r.u8(); S.secs = r.u16(); S.sortie = r.u8();
   } else G.strike = null;
   G.matchWon = G.roundsToWin && G.phase === 1 && G.winner >= 0 && G.winner < 2 && G.series[G.winner] >= G.roundsToWin ? 1 : 0;
   if (G.phase === 1 && !G.matchWon) prefetchNextMap(); else G.nextPrefetched = false;
@@ -3897,7 +3898,7 @@ function passAt(team, tick, early = false, q = G.passes[team]) {
 // our side's jump: where the plane is (or will be when the ramp opens) and how long until it does. The Airdrop is always
 // there to pick: with no plane on its way it's on call (call: picking it musters one, PASS.muster s, then it sets out)
 function airdropState() {
-  if (!(G.inGame && G.team >= 0 && G.team < 2 && map?.hqs) || G.strike) return (G.airdrop = null);   // (G.strike: a strike round has no airdrop - game.js startPasses)
+  if (!(G.inGame && G.team >= 0 && G.team < 2 && map?.hqs) || (G.strike && G.strike.attacker !== G.team)) return (G.airdrop = null);   // (a strike round: the attackers' alone - game.js startPasses)
   const n = passAt(G.team, net.serverTick(), true);
   let P = n?.P, t = n?.t, call = false;
   if (!P || P.drop[1] <= P.drop[0] || t > P.drop[1]) {
@@ -9687,7 +9688,7 @@ function handleUiKeys() {
   if (!hud.el.deploy.hidden && !G.menuOpen) {
     const up = input.consume('PadUp'), down = input.consume('PadDown');
     if (up || down) {
-      const ids = hud.spawnOptions({ ...G, map }).map((p) => p.id), k = ids.indexOf(hud.selectedSpawn);
+      const ids = hud.spawnOptions({ ...G, map }).filter((p) => !(p.bomber && p.blocked && p.id !== hud.selectedSpawn)).map((p) => p.id), k = ids.indexOf(hud.selectedSpawn);
       if (ids.length) { hud.selectedSpawn = ids[((k < 0 ? 0 : k) + (down ? 1 : -1) + ids.length) % ids.length]; hud.cache.spawnList = ''; }
     }
     if (input.consume('PadLB')) pickClass((settings.cls + 2) % 3);
