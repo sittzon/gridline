@@ -78,27 +78,38 @@ export function extraVehicleSpawns(map) {
       if (done) break;
     }
   }
-  // a strike round's AA bunkers (shared/gen/base.js): two more nests round each, the defenders', facing out of the base -
-  // on its outer side first, 13-22 m from the bunker's middle, apart from each other, and off the ways in (a corridor
-  // along the bunker's long axis at both ends: its front door, a hill bunker's pit)
+  // a strike round's AA bunkers (shared/gen/base.js): two more nests round each, the defenders', facing out from it -
+  // spread all round it with the flag's own nest: a third of a turn apart (each as near its bearing as there's room,
+  // up to 80 degrees off it), 13-25 m from the bunker's middle, and off the ways in (a corridor along the bunker's long
+  // axis at both ends: its front door, a hill bunker's pit)
   const B = map.base;
   for (const b of B?.bunkers || []) {
-    const S = BUNKER[b.kind || 'box'], mine = [];
+    const S = BUNKER[b.kind || 'box'];
     const local = (x, z) => {   // (world -> the bunker's frame: shared/gen/base.js frame)
       const dx = x - b.cx, dz = z - b.cz, [a, c] = b.o === 0 ? [dx, dz] : b.o === 1 ? [dz, -dx] : b.o === 2 ? [-dx, -dz] : [-dz, dx];
       return [a + S.W / 2, c + S.D / 2];
     };
-    const toward = Math.atan2(b.cz - B.z, b.cx - B.x);   // (out of the base: from its HQ through the bunker)
-    for (let r = 13; r <= 22 && mine.length < 2; r += 1.5) {
-      for (let k = 0; k < 20 && mine.length < 2; k++) {
-        const a = toward + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 10), x = b.cx + Math.cos(a) * r, z = b.cz + Math.sin(a) * r;
-        const [u, v] = local(x, z);
-        if (Math.abs(v - S.D / 2) < 4.5 && (u < 2 || u > S.W - 2)) continue;   // (the ways in)
-        if (mine.some(([mx, mz]) => Math.hypot(mx - x, mz - z) < 11)) continue;
-        if (!clear(x, z, 1.8, 0.5)) continue;
-        taken.push([x, z, 3.5]); mine.push([x, z]);
-        out.push({ type: VT.HMG, team: B.team, x, z, yaw: Math.atan2(-(x - b.cx), -(z - b.cz)), extra: true });   // (its gun out, away from the bunker)
+    const mine = out.filter((q) => q.type === VT.HMG && Math.hypot(q.x - b.cx, q.z - b.cz) < 26).map((q) => [q.x, q.z]);   // (the flag's own)
+    const from = mine.length ? Math.atan2(mine[0][1] - b.cz, mine[0][0] - b.cx) : Math.atan2(b.cz - B.z, b.cx - B.x);
+    const bearings = mine.length ? [from + 2 * Math.PI / 3, from - 2 * Math.PI / 3] : [from, from + 2 * Math.PI / 3, from - 2 * Math.PI / 3];
+    let added = 0;
+    for (const aim of bearings) {
+      if (added >= 2) break;
+      let spot = null;
+      for (let k = 0; k <= 16 && !spot; k++) {
+        const a = aim + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 18);
+        for (let r = 13; r <= 25 && !spot; r += 1.5) {
+          const x = b.cx + Math.cos(a) * r, z = b.cz + Math.sin(a) * r, [u, v] = local(x, z);
+          if (Math.abs(v - S.D / 2) < 4.5 && (u < 2 || u > S.W - 2)) continue;   // (the ways in)
+          if (mine.some(([mx, mz]) => Math.hypot(mx - x, mz - z) < 14)) continue;
+          if (!clear(x, z, 1.8, 0.5)) continue;
+          spot = [x, z];
+        }
       }
+      if (!spot) continue;
+      const [x, z] = spot;
+      taken.push([x, z, 3.5]); mine.push(spot); added++;
+      out.push({ type: VT.HMG, team: B.team, x, z, yaw: Math.atan2(-(x - b.cx), -(z - b.cz)), extra: true });   // (its gun out, away from the bunker)
     }
   }
   for (const sp of out) if (!VDEF[sp.type]) throw new Error('vehicle-spots: unknown type ' + sp.type);

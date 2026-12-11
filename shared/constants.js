@@ -350,7 +350,7 @@ export const STRIKE = {
   bomb: { radius: 11, dmg: 160, blockDmg: 320, blockRadius: 5, crater: [4.2, 0.9], vehDmg: 300 },
   stick: { n: 6, gap: 9 },
   air: 490,   // (the bombers' zone: x and z within this of the middle - inside the wire's 512 m positions; shared/vehicles.js stepPlane)
-  bunkers: 3, bunkerSpread: 1.25, bunkerR: [70, 220], bunkerSky: 16, radar: 280,   // (the AA bunkers round the base, each a flag of the strike map: shared/gen/base.js; radar: the holders see bombers within it of one, hud.js)
+  bunkers: 3, bunkerSpread: 1.25, bunkerR: [70, 220], bunkerSky: 22, bunkerThin: 40, radar: 280,   // (the AA bunkers round the base, each a flag of the strike map: shared/gen/base.js; radar: the holders see bombers within it of one, hud.js)
   flakK: 1.0, flakReach: 3,   // (a flak round bursting within its radius + flakReach m of a bomber's airframe: vehDmg x flakK, less the further off - game.js flakNear)
   mend: 5, mendReach: 3.5, mendScore: 10,   // (a defending engineer rebuilds a downed block of the base every mend s within mendReach m: server/game.js mendBase)
 };
@@ -363,9 +363,14 @@ export const STRIKE = {
 // ellipsoid's cap, its middle at u, v, `ru` x `rv` m round, `h` tall, its foot `sink` m under the floor) - laid out
 // where the ground behind it stands `rise` m over its pit's within `back` m. Colliders under the mound in `cell` m columns.
 export const BUNKER = {
-  box: { W: 15, D: 9 },
-  round: { W: 22, D: 13, c: [6.5, 6.5], R: 6, T: 1, H: 2.8, pit: [17.5, 6.5], pitR: 3.9, pitT: 0.6, row: 0.35, door: 0.7, flag: [13, 1.8] },
-  hill: { W: 15, D: 9, rise: 2.0, back: 6, mound: { u: -1.5, v: 4.5, ru: 10, rv: 9.5, h: 7.5, sink: 2.6 }, cell: 1 },
+  box: { W: 15, D: 9, terrace: 3.6 },   // (terrace: the most its ground may rise and fall over its footprint - levelSite cuts it into the slope)
+  round: { W: 22, D: 13, terrace: 3.8, c: [6.5, 6.5], R: 6, T: 1, H: 2.8, pit: [17.5, 6.5], pitR: 3.9, pitT: 0.6, row: 0.35, door: 0.7, flag: [13, 1.8] },
+  hill: { W: 15, D: 9, terrace: 3.6, rise: 2.0, back: 6, mound: { u: -1.5, v: 4.5, ru: 10, rv: 9.5, h: 7.5, sink: 2.6 }, cell: 1 },
+  // where one stands (siteScore in shared/gen/base.js): nothing built within near m of it (else half that), the others
+  // apart m; scored by how far what's built is (to far m), how far it stands over the ground ring m round it (over) and
+  // how much that ground rises and falls (slope: a hillside), less the trees within trees m (tree each), how far off
+  // its aim (aim a radian) and how far out on the ring (out)
+  site: { near: 28, far: 70, apart: 60, ring: 45, trees: 30, built: 2.2, over: 0.14, slope: 0.04, tree: 0.04, aim: 0.5, out: 0.3 },
 };
 // the mound's height over a hill bunker's floor at (u, v) of its frame (BUNKER.hill.mound; <= 0 off it)
 export function moundAt(u, v) {

@@ -308,3 +308,20 @@ Like conquest's `respawn`, saved maps can carry their own (`saved.strike`).
 - **The bomber row:** greyed out and unpickable while no bomber has a free seat and none may take off. That's when `STRIKE.inAir` are up or the sortie timer is running; the row says which (`2 IN THE AIR`, `NEXT IN 12 S`), as a squadmate in a firefight does. If it was already picked, the deploy waits for a seat. The seconds to the next take-off ride at the end of the snapshot's strike part (protocol 134).
 - **HMG nests round the bunkers:** two more by each, the defenders', facing out of the base, kept off the ways in.
 - **Z-fighting:** the camouflage blotches each sit on a layer of their own, with no two at one height; there are no blotches under the steel lintels or the round bunker's plaque; the pit's duckboards stop short of the crate and trestles; the formwork joints sit on their walls; the round dome's rim is sunk into its slab.
+
+## After the fourth playtest (2026-12-11)
+- **Bunker sites:** each candidate is scored (`siteScore`, `BUNKER.site`): no building, target or other bunker within 28 m (else 14), and a better score the further off what's built is, the fewer trees within 30 m, the more it stands over the land round it or on a hillside (the ground within 45 m rising and falling), and the nearer its aim. Box and round bunkers may now terrace into slopes of up to `terrace` m across their footprint. Trees are felled within `STRIKE.bunkerSky` (22) m and every other one thinned to `bunkerThin` (40) m. Over 16 layouts, the nearest building went from 32 m to 49 m on average and the trees within 30 m from 39 to 5.
+- **HMG nests** spread round each bunker a third of a turn apart, counting the flag's own; 44 of 48 bunkers get three, the cramped rest two.
+- The bomber row was already pickable while a bomber in the air has a free seat; it's held only when none does.
+
+## The targets dressed (2026-12-11)
+The base's seven targets had been plain blocks. `public/js/targets.js` now draws over them from primitives, each piece tied to the blocks it touches, so a bombed target loses its dressing along with its walls:
+- **Command post:** firing slits under concrete hoods, a steel door, a sandbag blast wall, whip aerials, a dish, vents, a sandbagged lookout, a net and a generator.
+- **Hangar:** an arched tin roof, boarded ends, ribbed sides, clerestory windows, a band of the side's colour, sliding doors run out at the sides, and a workbench, drums and crates inside.
+- **Fuel tanks:** drawn round, each over a rounder octagon of three blocks a level (the colliders changed from two), with bands, a dome, a caged ladder, valves and a header pipe.
+- **Ammo bays:** strapped and stencilled crates, sandbags on the walls, warning signs, and a camouflage net on poles.
+- **Control tower:** three storeys of windows, a glazed cab with a balcony, a beacon, aerials and a windsock.
+- **Barracks:** windows down both sides, a door with its step and lamp, a pitched tin roof and a stovepipe.
+- **Radar mast:** a lattice, a ladder, a railed platform, warning lamps, guy wires, an equipment cabin, and a head turning live.
+
+A doorway now leaves out only the wall column nearest it; the command post's and barracks' doorways had been two columns, 4 m wide. A target carries `y`, its floor.

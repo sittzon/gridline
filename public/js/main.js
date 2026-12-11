@@ -44,6 +44,7 @@ import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
 } from '/shared/vehicles.js';
+import { writeTarget, writeRadarHead, targetSig, floorOf } from './targets.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { devFlag, hasDevFlag } from './devflags.js';
@@ -2131,6 +2132,20 @@ function drawBunkers(eye) {
     const lod = d < 70 ? 0 : d < 240 ? 1 : 2;
     if (!writerFor(b.cx, b.y0 + 2, b.cz, b.kind === 'hill' ? 20 : b.kind === 'round' ? 16 : 14)) return;
     cachedDraw('bunker' + i, `${map.hash}|${lod}|${night}`, dyn, (w) => writeBunker(w, b, lod, night), true);
+  });
+}
+// the base's targets dressed (public/js/targets.js): each cached still while the same blocks stand; the radar's head live
+function drawTargets(eye) {
+  const list = map.base?.targets;
+  if (!list) return;
+  const night = renderer.E.night > 0.5 ? 1 : 0, team = MAST_TEAM[map.base.team], t0 = performance.now() / 1000;
+  list.forEach((t, i) => {
+    const d = Math.hypot(t.x - eye[0], t.z - eye[2]);
+    if (d > 1100) return;
+    const lod = d < 80 ? 0 : d < 260 ? 1 : 2, w = writerFor(t.x, floorOf(t, map) + 5, t.z, Math.max(t.w, t.d) * 0.75 + 5);
+    if (!w) return;
+    cachedDraw('target' + i, `${map.hash}|${lod}|${night}|${targetSig(t, map)}`, dyn, (wr) => writeTarget(wr, t, { map, lod, night, team }), true);
+    if (t.kind === 'radar' && d < 700) writeRadarHead(w, t, map, t0);
   });
 }
 function writeBunker(w, b, lod, night) {
@@ -7717,7 +7732,7 @@ function frameBody(now) {
   pm('w.birds');
   knockSigns(dt); drawFallenLamps(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); pm('w.wires'); drawPrints(eye); pm('w.prints'); drawOil(eye); pm('w.oil'); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawBunkers(eye); drawSkirtFarms(eye); drawTrack(eye); pm('w.structures');
+  drawWires(dt, eye); pm('w.wires'); drawPrints(eye); pm('w.prints'); drawOil(eye); pm('w.oil'); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawBunkers(eye); drawTargets(eye); drawSkirtFarms(eye); drawTrack(eye); pm('w.structures');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   if (cpu.c.dressing) driftLeaves(dt, eye);

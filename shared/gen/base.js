@@ -6,7 +6,7 @@
 // Each target is free-standing destructible blocks, as the fort's walls are (no building: a block rests on the one
 // under it, a roof strip on the wall tops either side), so the server's support graph brings down what loses its
 // footing and the clients patch it as any destruction. data.base = { team, x, z, targets: [{ kind, x, z, o, w, d,
-// boxes: [ids], value }] } (o: which way it faces, a quarter turn each; its front toward the HQ).
+// y, boxes: [ids], value }] } (y: its floor; o: which way it faces, a quarter turn each; its front toward the HQ).
 import { mulberry32 } from '../../fieldkit/core/math.js';
 import { liveMap, KIND, WATER_LEVEL } from '../map.js';
 import { FLAG, STRIKE, BUNKER, moundAt } from '../constants.js';
@@ -89,12 +89,14 @@ export function strikeLayout(data, team) {
       const [xa, za] = P(u0, v0), [xb, zb] = P(u1, v1);
       const id = add(xa, ya, za, xb, yb, zb, kind, hp, surface, span); ids.push(id); return id;
     };
-    // a wall from (u0, v0) to (u1, v1) along u or v, t thick, in COL m columns and the given courses; gaps: [from, to] along it
+    // a wall from (u0, v0) to (u1, v1) along u or v, t thick, in ~2 m columns and the given courses; gaps: [from, to] along
+    // it, each leaving out the one column whose middle is nearest its own (a doorway: two columns had made it 4 m wide)
     const wall = (u0, v0, u1, v1, t, courses, hp, surface, gaps = []) => {
       const alongU = Math.abs(u1 - u0) > Math.abs(v1 - v0), L = alongU ? u1 - u0 : v1 - v0, n = Math.max(1, Math.round(L / 2)), step = L / n;
+      const out = new Set(gaps.map(([a, b]) => Math.min(n - 1, Math.max(0, Math.round((a + b) / 2 / step - 0.5)))));
       for (let k = 0; k < n; k++) {
         const s0 = k * step, s1 = (k + 1) * step;
-        if (gaps.some(([a, b]) => s0 < b - 0.01 && s1 > a + 0.01)) continue;
+        if (out.has(k)) continue;
         for (let c = 0; c < courses.length; c++) {
           const ya = c === 0 ? g : y0 + courses[c][0], yb = y0 + courses[c][1];
           if (alongU) B(u0 + s0, v0, u0 + s1, v0 + t, ya, yb, KIND.WALL, hp, surface, 0);
@@ -119,10 +121,11 @@ export function strikeLayout(data, team) {
       wall(0, 0, w, 0, T, c, 160, 'hangar'); wall(0, d - T, w, d - T, T, c, 160, 'hangar');
       wall(w - T, T, w - T, d - T, T, c, 160, 'hangar');
       roof(0, w, 0, d, y0 + 7, 0.4, 120, 'hangarRoof');
-    } else if (K.kind === 'fuel') {   // three tanks in a row behind a low bund
+    } else if (K.kind === 'fuel') {   // three tanks in a row, each in two rings of three boxes about round (an octagon inside
+      // the 3.5 m cylinder the client draws over it: main.js writeTarget)
       for (let i = 0; i < 3; i++) {
         const uc = 3.7 + i * 7.3, vc = d / 2;
-        for (const [hu, hv] of [[3, 1.9], [1.9, 3]]) for (const [ya, yb] of [[0, 2.6], [2.6, 5]]) B(uc - hu, vc - hv, uc + hu, vc + hv, ya === 0 ? g : y0 + ya, y0 + yb, KIND.WALL, 110, 'fuelTank', 0);
+        for (const [hu, hv] of [[3.1, 1.28], [1.28, 3.1], [2.25, 2.25]]) for (const [ya, yb] of [[0, 2.6], [2.6, 5]]) B(uc - hu, vc - hv, uc + hu, vc + hv, ya === 0 ? g : y0 + ya, y0 + yb, KIND.WALL, 110, 'fuelTank', 0);
       }
     } else if (K.kind === 'ammo') {   // crates stacked two high in bays between low concrete walls
       const c = courses(1.4, 1);
@@ -157,7 +160,7 @@ export function strikeLayout(data, team) {
     for (const id of gone) { const b = data.boxes[id]; delete b.prop; delete b.propObj; data.dormant.push(id); }
     data.props = data.props.filter((p) => !on(p) && !gone.has(p.boxId));
     data.bushes = data.bushes.filter((b) => !on(b));
-    targets.push({ kind: K.kind, x: site.cx, z: site.cz, o: site.o, w: K.w, d: K.d, boxes: ids, value: K.value });
+    targets.push({ kind: K.kind, x: site.cx, z: site.cz, y: y0, o: site.o, w: K.w, d: K.d, boxes: ids, value: K.value });   // (y: its floor)
   }
   // ---- the AA bunkers (phase 4): STRIKE.bunkers round the base, spread round it from the side facing the enemy, each
   // a pillbox beside an open gun pit with a FLAK pit gun (VT 13) in it, of three kinds (BUNKER in constants.js): the
@@ -176,16 +179,39 @@ export function strikeLayout(data, team) {
   };
   const rectOf = (P, u0, v0, u1, v1) => { const [xa, za] = P(u0, v0), [xb, zb] = P(u1, v1); return [Math.min(xa, xb), Math.min(za, zb), Math.max(xa, xb), Math.max(za, zb)]; };
   const avgGround = (P, pts) => pts.reduce((s, [u, v]) => s + map.heightAt(...P(u, v)), 0) / pts.length;
-  // a site for a bunker of the kind on the ring, angles tried out from aim (n steps of da either way) -> site or null.
-  // A hill bunker turns its back uphill: where the ground behind it stands BUNKER.hill.rise over its pit's
+  // how good a place for a bunker (cx, cz) is (BUNKER.site): away from anything built - houses, the base's targets, other
+  // bunkers (none within near m of its room at all) - with the sky open over it (few trees round it) and up on the land,
+  // over the ground round it on a hillside or a rise, near its aim -> a score, or -Infinity where it may not stand
+  const BLD = new Set([KIND.WALL, KIND.ROOF, KIND.FLOOR, KIND.SLAB, KIND.DOOR, KIND.GLASS, KIND.LANDMARK, KIND.BRIDGE]);
+  const siteScore = (room, cx, cz, floor, off, r, near) => {
+    const Q = BUNKER.site, R = Q.far;
+    let built = R;
+    for (const q of map.queryBoxes(room[0] - R, -50, room[1] - R, room[2] + R, 400, room[3] + R, tmp)) {
+      if (!map.alive[q.id] || !BLD.has(q.kind)) continue;
+      built = Math.min(built, Math.hypot(Math.max(q.min[0] - room[2], 0, room[0] - q.max[0]), Math.max(q.min[2] - room[3], 0, room[1] - q.max[2])));
+    }
+    for (const p of placed) built = Math.min(built, Math.hypot(Math.max(p[0] - room[2], 0, room[0] - p[2]), Math.max(p[1] - room[3], 0, room[1] - p[3])));
+    if (built < near) return -Infinity;
+    let trees = 0;
+    for (const t of data.trees) if (Math.abs(t.x - cx) < Q.trees && Math.abs(t.z - cz) < Q.trees && Math.hypot(t.x - cx, t.z - cz) < Q.trees) trees++;
+    let ring = 0, lo = Infinity, hi = -Infinity;
+    for (let k = 0; k < 16; k++) { const h = map.heightAt(cx + Math.cos(k * Math.PI / 8) * Q.ring, cz + Math.sin(k * Math.PI / 8) * Q.ring); ring += h; lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    const over = Math.max(-15, Math.min(15, floor - ring / 16));
+    return Q.built * built / R + Q.over * over + Q.slope * Math.min(30, hi - lo) - Q.tree * trees - Q.aim * Math.abs(off) - Q.out * (r - STRIKE.bunkerR[0]) / (STRIKE.bunkerR[1] - STRIKE.bunkerR[0]);
+  };
+  // a site for a bunker of the kind on the ring, angles tried out from aim (n steps of da either way): every one that fits
+  // is scored (siteScore) and the best kept -> site or null. A hill bunker turns its back uphill: where the ground
+  // behind it stands BUNKER.hill.rise over its pit's
   const bunkerSite = (aim, n, da, kind) => {
     const S = BUNKER[kind], W = S.W, D = S.D, hill = kind === 'hill';
-    for (const keep of [BASE.keep, 0]) {   // (a cramped map: past the half-way line if it must)
-      const was = [BASE.keep, BASE.slope]; BASE.keep = keep; if (hill) BASE.slope = 9;
+    for (const [keep, near] of [[BASE.keep, BUNKER.site.near], [BASE.keep, BUNKER.site.near / 2], [0, BUNKER.site.near / 2]]) {   // (a cramped map: nearer things built, then past the half-way line if it must)
+      let best = null, bestScore = -Infinity;
+      const was = [BASE.keep, BASE.slope]; BASE.keep = keep; BASE.slope = 9;   // (a hillside: levelSite terraces it)
       try {
         for (let r = STRIKE.bunkerR[0]; r <= STRIKE.bunkerR[1]; r += 5) for (let j = 0; j <= 2 * n; j++) {
           const a = aim + (j % 2 ? 1 : -1) * Math.ceil(j / 2) * da, cx = Math.round(hq.x + Math.cos(a) * r), cz = Math.round(hq.z + Math.sin(a) * r);
-          if (flags.some((f) => Math.hypot(f.x - cx, f.z - cz) < 45)) continue;
+          if (flags.some((f) => Math.hypot(f.x - cx, f.z - cz) < BUNKER.site.apart)) continue;
+          const off = Math.ceil(j / 2) * da;
           const fx = cx - hq.x, fz = cz - hq.z;
           let os = [Math.abs(fx) > Math.abs(fz) ? (fx > 0 ? 0 : 2) : (fz > 0 ? 1 : 3)];   // (its pit out away from the base)
           if (hill) {   // (its back the way the ground rises most)
@@ -208,12 +234,17 @@ export function strikeLayout(data, team) {
               const pit = [[9.5, 2], [12, 4.5], [14.5, 7], [9.5, 7], [14.5, 2], [12, 2], [12, 7]].map(([u, v]) => map.heightAt(...P(u, v)));
               const lo = Math.min(...pit), hi = Math.max(...pit), y = pit.reduce((s, h) => s + h, 0) / pit.length;
               if (hi - lo > 2.4) continue;
-              return { kind, cx, cz, o, W, D, P, x0, z0, x1, z1, room, lo: Math.min(ok.lo, y), hi, floor: y };
+              const sc = siteScore(room, cx, cz, y, off, r, near);
+              if (sc > bestScore) { bestScore = sc; best = { kind, cx, cz, o, W, D, P, x0, z0, x1, z1, room, lo: Math.min(ok.lo, y), hi, floor: y }; }
+              continue;
             }
-            if (ok.hi - ok.lo < (kind === 'round' ? 2.6 : 2.2)) return { kind, cx, cz, o, W, D, P, x0, z0, x1, z1, room, ...ok, floor: (ok.lo + ok.hi) / 2 };
+            if (ok.hi - ok.lo >= S.terrace) continue;
+            const sc = siteScore(room, cx, cz, (ok.lo + ok.hi) / 2, off, r, near);
+            if (sc > bestScore) { bestScore = sc; best = { kind, cx, cz, o, W, D, P, x0, z0, x1, z1, room, ...ok, floor: (ok.lo + ok.hi) / 2 }; }
           }
         }
       } finally { [BASE.keep, BASE.slope] = was; }
+      if (best) return best;
     }
     return null;
   };
@@ -242,7 +273,7 @@ export function strikeLayout(data, team) {
   const aims = Array.from({ length: STRIKE.bunkers }, (_, k) => foeAng + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * STRIKE.bunkerSpread);
   for (let k = 0; k < aims.length * 2; k++) {
     if (flags.length >= STRIKE.bunkers) break;
-    const want = kinds[flags.length % kinds.length], aim = k < aims.length ? aims[k] : foeAng, n = k < aims.length ? 8 : 35;
+    const want = kinds[flags.length % kinds.length], aim = k < aims.length ? aims[k] : foeAng, n = k < aims.length ? 12 : 35;
     let site = bunkerSite(aim, n, 0.09, want);
     if (!site && want === 'hill') site = bunkerSite(aim, n, 0.09, rnd() < 0.5 ? 'round' : 'box');
     if (!site && want === 'round') site = bunkerSite(aim, n, 0.09, 'box');
@@ -336,7 +367,9 @@ export function strikeLayout(data, team) {
     // trees, bushes and loose props off it (and a hill bunker's mound), as a target's - and every tree whose crown could
     // hang over its gun pit, so the gun has the sky (STRIKE.bunkerSky m round the gun, past its crown's reach)
     const [rx0, rz0, rx1, rz1] = site.room;
-    const on = (q) => (q.x > rx0 - 1.5 && q.x < rx1 + 1.5 && q.z > rz0 - 1.5 && q.z < rz1 + 1.5) || (q.r !== undefined && Math.hypot(q.x - gx, q.z - gz) < STRIKE.bunkerSky + (q.r || 2));
+    // (and thinned past that, every other tree to bunkerThin m, from the middle of the bunker: open sky over it all)
+    const mx = (rx0 + rx1) / 2, mz = (rz0 + rz1) / 2;
+    const on = (q) => (q.x > rx0 - 1.5 && q.x < rx1 + 1.5 && q.z > rz0 - 1.5 && q.z < rz1 + 1.5) || (q.r !== undefined && (Math.hypot(q.x - gx, q.z - gz) < STRIKE.bunkerSky + (q.r || 2) || Math.hypot(q.x - mx, q.z - mz) < STRIKE.bunkerSky + 4 || (Math.hypot(q.x - mx, q.z - mz) < STRIKE.bunkerThin && ((Math.round(q.x * 7 + q.z * 13) & 1) === 0))));
     for (const t of data.trees) if (on(t) && t.boxId != null) data.dormant.push(t.boxId);
     data.trees = data.trees.filter((t) => !on(t));
     const gone = new Set();
