@@ -325,3 +325,15 @@ The base's seven targets had been plain blocks. `public/js/targets.js` now draws
 - **Radar mast:** a lattice, a ladder, a railed platform, warning lamps, guy wires, an equipment cabin, and a head turning live.
 
 A doorway now leaves out only the wall column nearest it; the command post's and barracks' doorways had been two columns, 4 m wide. A target carries `y`, its floor.
+
+## The flak the defenders' alone, armour at the bunkers (2026-12-11)
+- **The flak is the defenders' alone.** Attackers can't take any anti-aircraft gun in a strike round: neither the bunkers' guns nor the FLAK-2s (`takeable`; the client offers no seat). Taking a bunker silences its gun and puts its crew out, and the gun stays the defenders'. Before, the attackers had turned it on the bombers' escorts.
+- **Armour at each bunker.** Each bunker has a defenders' tank and jeep beside it, on level ground 16-40 m out (`extraVehicleSpawns`).
+
+## The bunkers sunk into the ground (2026-12-11)
+The square and round bunkers had stood on the ground like houses. Now each sits down in an earth bank:
+- **The bank:** it reaches 1.3 m up the pillbox walls, under the firing slits, and 0.9 m round the gun pit. It slopes straight away to the ground 4.5 m out (3.2 m round the pit).
+- **Ways in:** it is cut at the front door (revetted with sandbags) and between the pillbox and the pit.
+- **Colliders:** hidden columns of 1 m in quarter-metre steps, as the hill bunker's mound has. They follow `bermAt` (`constants.js`).
+- **Ground:** the pad under the bank is levelled flat out past its foot. Before, the bank's outer part had lain on the eased slope and the ground round it looked uneven.
+- **Looks:** the bank is drawn as sloped slabs fanned round the corners, in the land's own turf colour. The rock material's moss had made it look like a camouflage net.

@@ -112,6 +112,23 @@ export function extraVehicleSpawns(map) {
       out.push({ type: VT.HMG, team: B.team, x, z, yaw: Math.atan2(-(x - b.cx), -(z - b.cz)), extra: true });   // (its gun out, away from the bunker)
     }
   }
+  // and by each bunker a tank and a jeep of the defenders', on level ground 16-40 m out between its nests, facing out
+  for (const b of B?.bunkers || []) {
+    const out0 = Math.atan2(b.cz - B.z, b.cx - B.x);   // (away from the base's middle first)
+    for (const [type, need] of [[VT.TANK, { r: 4.5, flat: 1.0 }], [VT.JEEP, { r: 3.2, flat: 0.9 }]]) {
+      let spot = null;
+      for (let r = 16; r <= 40 && !spot; r += 2) {
+        for (let k = 0; k < 24 && !spot; k++) {
+          const a = out0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12), x = b.cx + Math.cos(a) * r, z = b.cz + Math.sin(a) * r;
+          if (clear(x, z, need.r, need.flat)) spot = [x, z];
+        }
+      }
+      if (!spot) continue;
+      const [x, z] = spot;
+      taken.push([x, z, need.r + 2]);
+      out.push({ type, team: B.team, x, z, yaw: Math.atan2(-(x - b.cx), -(z - b.cz)), extra: true });
+    }
+  }
   for (const sp of out) if (!VDEF[sp.type]) throw new Error('vehicle-spots: unknown type ' + sp.type);
   map._extraSpawns = out;
   return out;

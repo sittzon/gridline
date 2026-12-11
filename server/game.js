@@ -255,7 +255,7 @@ export class Game {
   makeVehicle(id, sp) {
     const g = this.map.heightAt(sp.x, sp.z), y = VDEF[sp.type].boat ? Math.max(WATER_LEVEL, g + VDEF[sp.type].draft) : g + (isHeli(sp.type) ? 0 : 0.05);   // (a boat: afloat)
     const v = createVehicle(id, sp.type, sp.team, sp.x, y, sp.z, sp.yaw);
-    if (VDEF[sp.type].bunker && this.flags?.[sp.flag]?.owner >= 0) v.team = this.flags[sp.flag].owner;   // (a bunker gun comes back its holders')
+    if (VDEF[sp.type].bunker && this.strike) v.team = 1 - this.strike.attacker;   // (a bunker gun comes back the defenders')
     v.spawn = sp; v.occ = Array(SEATS_MAX).fill(-1); v.hist = new Float32Array(HISTORY_TICKS * VHIST); v.tilt = [0, 0]; v.tiltKey = [NaN, 0, 0, 0, 0, 0];
     v.make = sp.team;   // the team it was built for: its model and paint, kept when the other side takes it (v.team follows the crew)
     v.stepTick = -99; v.wreckTick = 0; v.wreckUntil = 0; v.hidden = 0; v.lastDamageTick = -9999; v.lastAttacker = -1; v.emptySince = this.tick || 0;
@@ -1062,7 +1062,10 @@ export class Game {
   // A seat a player can take: an empty one, or - for a real player - one a bot on their own team is sitting in
   // (the bot gives it up: see yieldSeat).
   takeable(p, v, seat) {
-    if (VDEF[v.type].bunker && this.flags[v.spawn.flag]?.owner !== p.team) return false;   // a strike round's bunker gun: its bunker's holders' alone
+    // a strike round's anti-aircraft guns are the defenders' alone (the bunkers' and the FLAK-2s); a bunker's gun only
+    // while the attackers don't hold its bunker
+    if (this.strike && p.team === this.strike.attacker && (VDEF[v.type].bunker || v.type === VT.AA)) return false;
+    if (VDEF[v.type].bunker && this.flags[v.spawn.flag]?.owner === this.strike?.attacker) return false;
     if (VDEF[v.type].rail) {   // the train: its guns its holders' alone, and none of it while the other side holds it (climb aboard to take it)
       const owner = this.holds?.[v.line]?.owner ?? -1;
       if (owner !== p.team && (seat < 2 || owner >= 0)) return false;
@@ -2499,9 +2502,8 @@ export class Game {
       else if ((fs.owner === 1 && fs.cap <= 0) || (fs.owner === 0 && fs.cap >= 0)) fs.owner = -1;
       if (fs.owner !== prevOwner) {
         this.evAll().u8(E.FLAG).u8(i).i8(fs.owner);
-        if (fs.owner >= 0) for (const v of this.vehicles) if (VDEF[v.type].bunker && v.spawn.flag === i) {   // a strike round's bunker gun: its new holders', the other side's crew put out
-          v.team = fs.owner;
-          for (const o of v.occ) { const q = o >= 0 && this.players.get(o); if (q && q.team !== fs.owner) this.leaveVehicle(q); }
+        if (this.strike && fs.owner === this.strike.attacker) for (const v of this.vehicles) if (VDEF[v.type].bunker && v.spawn.flag === i) {   // a strike round's bunker gun: silenced while the attackers hold its bunker (takeable), its crew put out
+          for (const o of v.occ) { const q = o >= 0 && this.players.get(o); if (q) this.leaveVehicle(q); }
         }
         if (fs.owner >= 0) {
           for (const p of this.players.values()) {

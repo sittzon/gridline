@@ -363,8 +363,8 @@ export const STRIKE = {
 // ellipsoid's cap, its middle at u, v, `ru` x `rv` m round, `h` tall, its foot `sink` m under the floor) - laid out
 // where the ground behind it stands `rise` m over its pit's within `back` m. Colliders under the mound in `cell` m columns.
 export const BUNKER = {
-  box: { W: 15, D: 9, terrace: 3.6 },   // (terrace: the most its ground may rise and fall over its footprint - levelSite cuts it into the slope)
-  round: { W: 22, D: 13, terrace: 3.8, c: [6.5, 6.5], R: 6, T: 1, H: 2.8, pit: [17.5, 6.5], pitR: 3.9, pitT: 0.6, row: 0.35, door: 0.7, flag: [13, 1.8] },
+  box: { W: 15, D: 9, terrace: 3.6, berm: { h: 1.3, r: 4.5, ph: 0.9, pr: 3.2 } },   // (terrace: the most its ground may rise and fall over its footprint - levelSite cuts it into the slope)
+  round: { W: 22, D: 13, terrace: 3.8, c: [6.5, 6.5], R: 6, T: 1, H: 2.8, pit: [17.5, 6.5], pitR: 3.9, pitT: 0.6, row: 0.35, door: 0.7, flag: [13, 1.8], berm: { h: 1.3, r: 4.5, ph: 0.9, pr: 3.2 } },
   hill: { W: 15, D: 9, terrace: 3.6, rise: 2.0, back: 6, mound: { u: -1.5, v: 4.5, ru: 10, rv: 9.5, h: 7.5, sink: 2.6 }, cell: 1 },
   // where one stands (siteScore in shared/gen/base.js): nothing built within near m of it (else half that), the others
   // apart m; scored by how far what's built is (to far m), how far it stands over the ground ring m round it (over) and
@@ -372,6 +372,27 @@ export const BUNKER = {
   // its aim (aim a radian) and how far out on the ring (out)
   site: { near: 28, far: 70, apart: 60, ring: 45, trees: 30, built: 2.2, over: 0.14, slope: 0.04, tree: 0.04, aim: 0.5, out: 0.3 },
 };
+// the earth banked against a box or round bunker's walls (BUNKER[kind].berm: h m up the pillbox's walls - under its slit -
+// falling straight away to nothing r m out, ph and pr round its gun pit), so it sits down in the ground; open at its
+// front door and between the pillbox and the pit -> its height over the floor at (u, v) of its frame, <= 0 off it
+export function bermAt(kind, u, v) {
+  const S = BUNKER[kind], B = S.berm;
+  if (!B) return -1;
+  let dp, dq;
+  if (kind === 'round') {
+    const [cu, cv] = S.c, [pu, pv] = S.pit;
+    dp = Math.hypot(u - cu, v - cv) - S.R; dq = Math.hypot(u - pu, v - pv) - S.pitR;
+    if (u < cu - S.R + 1.5 && Math.abs(v - cv) < 1.4) return -1;   // (the front door's way in)
+    if (u > cu + S.R - 1 && u < pu - S.pitR + 1 && Math.abs(v - cv) < 1.6) return -1;   // (between the pillbox and the pit)
+  } else {
+    const out = (u0, v0, u1, v1) => Math.hypot(Math.max(u0 - u, 0, u - u1), Math.max(v0 - v, 0, v - v1));
+    dp = out(0, 0, 8, 8); dq = out(8, 1.5, 15, 7.5);   // (the pillbox; the pit and the gap to it)
+    if (dp <= 0 || dq <= 0) return -1;
+    if (u < 0 && v > 1.7 && v < 4.3) return -1;   // (the front door's way in)
+  }
+  if (dp <= 0 || dq <= 0) return -1;
+  return Math.max(B.h * (1 - dp / B.r), B.ph * (1 - dq / B.pr));
+}
 // the mound's height over a hill bunker's floor at (u, v) of its frame (BUNKER.hill.mound; <= 0 off it)
 export function moundAt(u, v) {
   const M = BUNKER.hill.mound, q = ((u - M.u) / M.ru) ** 2 + ((v - M.v) / M.rv) ** 2;

@@ -9,7 +9,7 @@
 // y, boxes: [ids], value }] } (y: its floor; o: which way it faces, a quarter turn each; its front toward the HQ).
 import { mulberry32 } from '../../fieldkit/core/math.js';
 import { liveMap, KIND, WATER_LEVEL } from '../map.js';
-import { FLAG, STRIKE, BUNKER, moundAt } from '../constants.js';
+import { FLAG, STRIKE, BUNKER, moundAt, bermAt } from '../constants.js';
 
 // what a base is made of, biggest first (placed in this order; any that finds no room is left out)
 export const BASE_KINDS = [
@@ -227,8 +227,9 @@ export function strikeLayout(data, team) {
           for (const o of os) {
             const P = frame(cx, cz, o, W, D);
             const [x0, z0, x1, z1] = rectOf(P, 0, 0, W, D);
-            const room = hill ? rectOf(P, -S.back, -1, W, D + 1) : [x0, z0, x1, z1];   // (a hill bunker's mound kept off what's behind it too)
-            const ok = rectFree(room[0], room[1], room[2], room[3], 3);
+            // (a hill bunker's mound kept off what's behind it too; the others' banks, BUNKER[kind].berm, kept clear round them)
+            const room = hill ? rectOf(P, -S.back, -1, W, D + 1) : [x0, z0, x1, z1];
+            const ok = rectFree(room[0], room[1], room[2], room[3], hill ? 3 : S.berm.r + 2);
             if (!ok) continue;
             if (hill) {
               const pit = [[9.5, 2], [12, 4.5], [14.5, 7], [9.5, 7], [14.5, 2], [12, 2], [12, 7]].map(([u, v]) => map.heightAt(...P(u, v)));
@@ -253,14 +254,15 @@ export function strikeLayout(data, team) {
   // ground, a slope had left a door 2 m up and the pit's walls 3 m tall inside) -> y
   const heights = data.heights, N = Math.round(Math.sqrt(heights.length)), cell = data.size / (N - 1), half = data.size / 2;
   const levelSite = (site, y) => {
-    const R = BUNKER_FLAT + BUNKER_EASE;
+    // (a box or round bunker's bank stands on the pad: flat out past its foot, BUNKER[kind].berm.r + 1 m from the walls)
+    const flat = site.kind === 'hill' ? BUNKER_FLAT : BUNKER[site.kind].berm.r + 1, ease = site.kind === 'hill' ? BUNKER_EASE : 5, R = flat + ease;
     const i0 = Math.max(0, Math.floor((site.x0 - R + half) / cell)), i1 = Math.min(N - 1, Math.ceil((site.x1 + R + half) / cell));
     const j0 = Math.max(0, Math.floor((site.z0 - R + half) / cell)), j1 = Math.min(N - 1, Math.ceil((site.z1 + R + half) / cell));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const x = -half + i * cell, z = -half + j * cell;
       const d = Math.hypot(Math.max(site.x0 - x, 0, x - site.x1), Math.max(site.z0 - z, 0, z - site.z1));
       if (d >= R) continue;
-      const k = d <= BUNKER_FLAT ? 1 : 1 - (d - BUNKER_FLAT) / BUNKER_EASE, w = k * k * (3 - 2 * k);
+      const k = d <= flat ? 1 : 1 - (d - flat) / ease, w = k * k * (3 - 2 * k);
       heights[j * N + i] += (y - heights[j * N + i]) * w;
     }
     return y;
@@ -355,6 +357,20 @@ export function strikeLayout(data, team) {
         }
       }
       gu = 12; gv = 4.5; fu = 8.5; fv = 0.6;
+    }
+    if (kind !== 'hill') {
+      // the earth banked against its walls (bermAt, drawn by the client): columns of 1 m, each up to the bank's lowest
+      // over it in quarter metres (walked up as steps), joined along u where they're the same
+      for (let v = -5; v < D + 5; v++) {
+        let run0 = null, runH = 0;
+        const flush = (u) => { if (run0 !== null) B(run0, v, u, v + 1, g, y0 + runH, KIND.WALL, true); run0 = null; };
+        for (let u = -5; u < W + 5; u++) {
+          const h = Math.floor(Math.min(bermAt(kind, u, v), bermAt(kind, u + 1, v), bermAt(kind, u, v + 1), bermAt(kind, u + 1, v + 1)) * 4) / 4;
+          const keep = h >= 0.25;
+          if (!keep || run0 === null || h !== runH) { flush(u); if (keep) { run0 = u; runH = h; } }
+        }
+        flush(W + 5);
+      }
     }
     const [gx, gz] = P(gu, gv), [px, pz] = P(fu, fv), [ox, oz] = P(W, gv);
     // its flag: the pole between the pillbox and the pit, the capture ring round both

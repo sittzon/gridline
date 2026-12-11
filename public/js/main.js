@@ -39,7 +39,7 @@ if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt } from '/shared/constants.js';
+import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt, bermAt } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
@@ -2167,7 +2167,7 @@ function writeBunker(w, b, lod, night) {
   };
   if (kind === 'round') return writeRoundBunker(w, lod, night, BX, RB, bags, rnd);
   const [paintA, paintB] = bunkerPaint(), H = 2.6, top = 3.3;
-  if (hill) writeMound(lod, RB, rnd);
+  if (hill) writeMound(lod, RB, rnd); else writeBerm('box', lod, RB, rnd);
   // ---- the pillbox's concrete: a footing round it (open at the doors), the hoods over its firing slits, the drip edge
   BX(-0.14, -0.14, -0.4, 0, 3.2, 0.32, BK.concrete, MAT.CONCRETE); BX(-0.14, 4.8, -0.4, 0, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
   BX(8, -0.14, -0.4, 8.14, 3.2, 0.32, BK.concrete, MAT.CONCRETE); BX(8, 4.8, -0.4, 8.14, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
@@ -2289,11 +2289,58 @@ function writeMound(lod, RB, rnd) {
     RB(u, v, mh, rnd() * 6.28, rnd(), rnd(), s * 1.3, s * 0.8, s, [0.42, 0.41, 0.38], MAT.ROCK, SHAPE.SPH);
   }
 }
+// the earth banked against a box or round bunker's walls (bermAt, which the server's colliders follow): slabs sloping
+// straight down from each wall to the ground, fanned round the corners, a little lumpy, the land's own colour; the cut
+// for the front door revetted with sandbags
+function writeBerm(kind, lod, RB, rnd) {
+  const S = BUNKER[kind], B = S.berm, t = 2.5, Bm = biome(map.biome), P0 = Bm.palette;
+  // (turf in the land's own colour, soft: rock's moss and lichen had read as a camouflage net)
+  const earth = Bm.snow ? [0.66, 0.67, 0.68] : Bm.terrain?.desert || Bm.sand ? P0.sand : P0.grassB.map((c, i) => c * 0.45 + P0.dry[i] * 0.55);
+  // a slab: its top edge along (u, v) at height h, w wide, its face falling outward along a (radians in u, v) to the ground r out
+  const slab = (u, v, a, w, h, r) => {
+    const p = Math.atan2(h, r), L = Math.hypot(h, r), nu = Math.cos(a), nv = Math.sin(a);
+    const mu = u + nu * r / 2 - nu * Math.sin(p) * t / 2, mv = v + nv * r / 2 - nv * Math.sin(p) * t / 2, my = h / 2 - Math.cos(p) * t / 2;
+    RB(mu, mv, my, Math.atan2(nu, nv), p, 0, w, t, L, earth, MAT.CLOTH);
+  };
+  const side = (u0, v0, u1, v1, a, h, r) => { const L = Math.hypot(u1 - u0, v1 - v0); if (L > 0.05) slab((u0 + u1) / 2, (v0 + v1) / 2, a, L, h, r); };
+  const fan = (u, v, a0, a1, h, r, n = 6) => { for (let k = 0; k < n; k++) slab(u, v, a0 + (a1 - a0) * (k + 0.5) / n, 2 * r * Math.tan(Math.abs(a1 - a0) / n / 2) * 1.15, h, r); };
+  const ring = (cu, cv, R, h, r, n, skip) => {
+    for (let k = 0; k < n; k++) {
+      const a = k * 2 * Math.PI / n;
+      if (skip(a)) continue;
+      slab(cu + Math.cos(a) * R, cv + Math.sin(a) * R, a, 2 * Math.PI * (R + r) / n * 1.08, h, r);
+    }
+  };
+  const off = (a, at, by) => Math.abs(Math.atan2(Math.sin(a - at), Math.cos(a - at))) < by;
+  const P = Math.PI, h = B.h, r = B.r, ph = B.ph, pr = B.pr;
+  if (kind === 'round') {
+    const [cu, cv] = S.c, [pu, pv] = S.pit;
+    ring(cu, cv, S.R, h, r, 48, (a) => off(a, P, 0.3) || off(a, 0, 0.62));   // (the front door's cut; the pit's side)
+    ring(pu, pv, S.pitR, ph, pr, 32, (a) => off(a, P, 0.95));
+    if (lod < 2) for (const s of [-1, 1]) for (let k = 0; k < 4; k++) RB(cu - S.R - 0.3 - k * 0.6, cv + s * 1.45, 0.12 + (h - 0.25) * (1 - k / 4) / 2, Math.PI / 2, 0, 0, 0.55, 0.24 + (h - 0.25) * (1 - k / 4), 0.32, BK.bag, MAT.SANDBAG);
+  } else {
+    side(0, 0, 0, 1.7, P, h, r); side(0, 4.3, 0, 8, P, h, r);   // (the front, cut for its door)
+    side(0, 0, 8, 0, -P / 2, h, r); side(0, 8, 8, 8, P / 2, h, r);
+    fan(0, 0, P, 1.5 * P, h, r); fan(0, 8, P / 2, P, h, r); fan(8, 0, -P / 2, 0, h, r); fan(8, 8, 0, P / 2, h, r);
+    side(8, 1.5, 15, 1.5, -P / 2, ph, pr); side(8, 7.5, 15, 7.5, P / 2, ph, pr); side(15, 1.5, 15, 7.5, 0, ph, pr);   // the pit's
+    fan(15, 1.5, -P / 2, 0, ph, pr); fan(15, 7.5, 0, P / 2, ph, pr);
+    if (lod < 2) for (const v of [1.55, 4.45]) for (let k = 0; k < 4; k++) RB(-0.3 - k * 0.6, v, 0.12 + (h - 0.25) * (1 - k / 4) / 2, Math.PI / 2, 0, 0, 0.55, 0.24 + (h - 0.25) * (1 - k / 4), 0.32, BK.bag, MAT.SANDBAG);
+  }
+  // lumps on it, off the ways in
+  if (lod < 2) for (let k = 0, tries = 0; k < 9 && tries < 60; tries++) {
+    const u = -4 + rnd() * (S.W + 8), v = -4 + rnd() * (S.D + 8), bh = bermAt(kind, u, v);
+    if (bh < 0.35 || bh > 1.1) continue;
+    const s = 0.6 + rnd() * 0.9;
+    RB(u, v, bh - 0.15, rnd() * 6.28, UP, 0, 2 * s, 1.6 * s, 0.35, earth, MAT.CLOTH, SHAPE.DOME);
+    k++;
+  }
+}
 // a round bunker (BUNKER.round): its pillbox a 24-sided ring of concrete under a slab and a shallow dome, a cupola on
 // top, a door at either end; its round pit open toward it. The colliders are the server's rows (shared/gen/base.js)
 function writeRoundBunker(w, lod, night, BX, RB, bags, rnd) {
   const S = BUNKER.round, [cu, cv] = S.c, R = S.R, T = S.T, H = S.H, [paintA, paintB] = bunkerPaint();
   const n = 24, step = 2 * Math.PI / n, seg = 2 * R * Math.sin(step / 2) * 1.03, roof = H + 0.7;
+  writeBerm('round', lod, RB, rnd);
   const at = (a, r, u = cu, v = cv) => [u + Math.cos(a) * r, v + Math.sin(a) * r];
   const ty = (a) => Math.atan2(-Math.cos(a), -Math.sin(a));   // (a box's local x along the ring's tangent at a, its z inward: a pitch of -t tips its outer edge down t)
   const RA = (a, r, y, sx, sy, sz, col, mat, shape = SHAPE.BOX, info = 0, u = cu, v = cv) => { const [pu, pv] = at(a, r, u, v); RB(pu, pv, y, ty(a), 0, 0, sx, sy, sz, col, mat, shape, info); };
@@ -9222,6 +9269,7 @@ function promptText(s, inVeh) {
     const D = VDEF[rv.type];
     if (Math.hypot(rv.x - s.x, rv.z - s.z) > D.enterR || Math.abs(rv.y - s.y) > 4) continue;
     if (rv.occ && rv.team !== G.team && !D.cable) continue;   // (anyone may ride a cable car)
+    if (G.strike && (D.bunker || rv.type === VT.AA) && (G.strike.attacker === G.team || (D.bunker && map.flags.some((f, i) => f.bunker && G.flags?.[i]?.owner === G.strike.attacker && Math.hypot(f.x - rv.x, f.z - rv.z) < 26)))) continue;   // (a strike round's flak: the defenders' alone - game.js takeable)
     // the first seat that is free or held by a bot on our side (the bot gives it up to a player)
     const botIn = (i) => [...G.remote.values()].some((q) => q.veh === rv.id && q.seat === i && q.team === G.team && G.roster.get(q.id)?.bot);
     let seat = -1;

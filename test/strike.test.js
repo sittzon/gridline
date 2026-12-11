@@ -285,7 +285,7 @@ test('the strike map\'s flags are the AA bunkers: the defenders hold them, their
   assert.ok(gun.hp < hp, 'small arms can');
 });
 
-test('attackers standing in a bunker take it: its gun turns theirs, the defenders\' gunner put out', () => {
+test('attackers standing in a bunker take it: its gun silenced, the defenders\' gunner put out', () => {
   const g = strikeGame({ bots: 3 }), S = g.strike, [a, b, d] = [...g.players.values()];
   for (const p of [a, b, d]) { p.bot = null; p.team = p === d ? 1 - S.attacker : S.attacker; }
   const gun = g.vehicles.find((v) => v.type === VT.FLAKPIT), f = g.map.flags[gun.spawn.flag], i = gun.spawn.flag;
@@ -298,9 +298,9 @@ test('attackers standing in a bunker take it: its gun turns theirs, the defender
     g.update();
   }
   assert.equal(g.flags[i].owner, S.attacker, 'taken');
-  assert.equal(gun.team, S.attacker, 'the gun theirs');
+  assert.equal(gun.team, 1 - S.attacker, 'the gun still the defenders\'');
   assert.ok(d.s.veh !== gun.id && gun.occ[0] !== d.id, 'the defenders\' gunner put out');
-  assert.ok(g.takeable(a, gun, 0) && !g.takeable(d, gun, 0));
+  assert.ok(!g.takeable(a, gun, 0) && !g.takeable(d, gun, 0), 'nobody\'s while the attackers hold it');
 });
 
 // a strike game whose bots are kept: n of them, the first k on the attacking side, the rest defending
@@ -433,6 +433,26 @@ test('a strike map has three HMG nests round each AA bunker, the defenders\', fa
         const out = [s.x - b.cx, s.z - b.cz], face = [-Math.sin(s.yaw), -Math.cos(s.yaw)];
         assert.ok(out[0] * face[0] + out[1] * face[1] > 0, 'its gun away from the bunker');
       }
+    }
+  }
+});
+
+test('the anti-aircraft guns are the defenders\' alone, and each bunker has a tank and a jeep of theirs', () => {
+  for (const level of [20, 42, 18]) {
+    const g = strikeGame({ level });
+    const S = g.strike, def = 1 - S.attacker, B = g.map.base;
+    const p = (team) => ({ team, bot: null });
+    const guns = g.vehicles.filter((v) => VDEF[v.type].bunker || v.type === VT.AA);
+    assert.ok(guns.some((v) => VDEF[v.type].bunker), 'bunker guns');
+    for (const v of guns) {
+      assert.equal(g.takeable(p(S.attacker), v, 0), false, 'never the attackers\'');
+      if (VDEF[v.type].bunker) assert.equal(g.takeable(p(def), v, 0), true, 'the defenders\'');
+    }
+    const fi = g.map.flags.findIndex((f) => f.bunker), gun = g.vehicles.find((v) => VDEF[v.type].bunker && v.spawn.flag === fi);
+    g.flags[fi].owner = S.attacker;
+    assert.equal(g.takeable(p(def), gun, 0), false, 'silenced while the attackers hold its bunker');
+    for (const b of B.bunkers) for (const type of [VT.TANK, VT.JEEP]) {
+      assert.ok(g.vehicles.some((v) => v.type === type && v.spawn.team === def && Math.hypot(v.spawn.x - b.cx, v.spawn.z - b.cz) <= 42), `a ${type === VT.TANK ? 'tank' : 'jeep'} by the bunker on ${level}`);
     }
   }
 });
