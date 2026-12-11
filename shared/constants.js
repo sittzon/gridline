@@ -354,6 +354,24 @@ export const STRIKE = {
   flakK: 1.0, flakReach: 3,   // (a flak round bursting within its radius + flakReach m of a bomber's airframe: vehDmg x flakK, less the further off - game.js flakNear)
   mend: 5, mendReach: 3.5, mendScore: 10,   // (a defending engineer rebuilds a downed block of the base every mend s within mendReach m: server/game.js mendBase)
 };
+// a strike round's AA bunkers come in three kinds (shared/gen/base.js lays out their colliders, main.js writeBunker dresses
+// them), each in a frame of its own: u along it (0 its pillbox's end), v across, W x D m. `box`: the 8 m square pillbox
+// and its square pit. `round`: a bigger round pillbox (`R` m out, `T` thick walls `H` tall under a domed roof, its middle
+// at `c`) and a round pit (`pitR` out, `pitT` thick, its gun at `pit`); rows of `row` m make up its colliders (hidden:
+// drawn by the client), its doors `door` m either side of the middle. `hill`: the box's layout dug into a slope, its back
+// (u 0) uphill and no door there, an entry through its pit's far wall; earth heaped over its back and sides (`mound`: an
+// ellipsoid's cap, its middle at u, v, `ru` x `rv` m round, `h` tall, its foot `sink` m under the floor) - laid out
+// where the ground behind it stands `rise` m over its pit's within `back` m. Colliders under the mound in `cell` m columns.
+export const BUNKER = {
+  box: { W: 15, D: 9 },
+  round: { W: 22, D: 13, c: [6.5, 6.5], R: 6, T: 1, H: 2.8, pit: [17.5, 6.5], pitR: 3.9, pitT: 0.6, row: 0.35, door: 0.7, flag: [13, 1.8] },
+  hill: { W: 15, D: 9, rise: 2.0, back: 6, mound: { u: -1.5, v: 4.5, ru: 10, rv: 9.5, h: 7.5, sink: 2.6 }, cell: 1 },
+};
+// the mound's height over a hill bunker's floor at (u, v) of its frame (BUNKER.hill.mound; <= 0 off it)
+export function moundAt(u, v) {
+  const M = BUNKER.hill.mound, q = ((u - M.u) / M.ru) ** 2 + ((v - M.v) / M.rv) ** 2;
+  return q >= 1 ? -M.sink : M.h * Math.sqrt(1 - q) - M.sink;
+}
 
 // Environment defaults (server may override via env vars)
 export const ENV = { dayMinutes: 24, startHour: 15.5 };

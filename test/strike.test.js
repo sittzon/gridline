@@ -7,7 +7,7 @@ import { Game, RIFLE_VS_VEH, VMASS } from '../server/game.js';
 import { parseRules } from '../server/rules.js';
 import { runCommand } from '../server/commands.js';
 import { attackerFor, integrityOf } from '../server/strike.js';
-import { STRIKE, START_TICKETS, CLASS, TICK_RATE, BOMBER_SPAWN, BTN, DT, KW } from '../shared/constants.js';
+import { STRIKE, START_TICKETS, CLASS, TICK_RATE, BOMBER_SPAWN, BTN, DT, KW, BUNKER, PLAYER, moundAt } from '../shared/constants.js';
 import { VT, VW, VDEF, PLANE, bombFall, stepVehicle, copyVehicle, newVehEvent } from '../shared/vehicles.js';
 import { BOT_STRIKE } from '../server/bots.js';
 import { generateMap, liveMap, KIND } from '../shared/map.js';
@@ -376,4 +376,29 @@ test('every vehicle type has its rifle damage and shove mass (a gap had made a b
   const g = strikeGame(), v = g.vehicles.find((q) => q && q.type === VT.FLAKPIT);
   g.damageVehicle(v, undefined, null, KW.RIFLE ?? 0);
   assert.ok(Number.isFinite(v.hp));
+});
+
+test('the bunkers come in three kinds - square, round, dug into a slope - each open to walk into, no ground inside it', () => {
+  const seen = new Set(), tmp = [];
+  for (const key of [20, 18, 42, 21]) for (const team of [0, 1]) {
+    const data = generateMap(levelDefinition(key)); strikeLayout(data, team);
+    const m = liveMap(decodeMap(encodeMap(data)));
+    for (const b of m.base.bunkers) {
+      seen.add(b.kind);
+      const S = BUNKER[b.kind], R = b.kind === 'round';
+      const P = (u, v) => { const a = u - S.W / 2, c = v - S.D / 2; return b.o === 0 ? [b.cx + a, b.cz + c] : b.o === 1 ? [b.cx - c, b.cz + a] : b.o === 2 ? [b.cx - a, b.cz - c] : [b.cx + c, b.cz - a]; };
+      const free = (u, v) => { const [x, z] = P(u, v), r = PLAYER.radius; return !m.queryBoxes(x - r, b.y0 + 0.6, z - r, x + r, b.y0 + 1.7, z + r, tmp).some((q) => m.alive[q.id] && q.kind !== KIND.POLE); };
+      // its ways in: the front door (a hill bunker's back is in the slope: in through its pit's far wall), the pit's door
+      const ways = R ? [[[-2, 6.5], [4, 6.5]], [[9, 6.5], [15.5, 6.5]]] : b.kind === 'hill' ? [[[17, 4.5], [13, 4.5]], [[6, 4.5], [11, 4.5]]] : [[[-2, 4], [4, 4]], [[6, 4.5], [11, 4.5]]];
+      for (const [[u0, v0], [u1, v1]] of ways) for (let t = 0; t <= 1; t += 0.05) assert.ok(free(u0 + (u1 - u0) * t, v0 + (v1 - v0) * t), `${key}/${team} ${b.kind}: a way in at ${t}`);
+      if (b.kind === 'hill') assert.ok(!free(-1.5, 4.5) || moundAt(-1.5, 4.5) < 1, `${key}/${team}: no way in at its back`);
+      const inside = R ? (u, v) => Math.hypot(u - S.c[0], v - S.c[1]) < S.R - S.T - 0.2 : (u, v) => u > 1.1 && u < 6.9 && v > 1.1 && v < 6.9;
+      for (let u = 0; u < 13; u += 0.5) for (let v = 0; v < 13; v += 0.5) if (inside(u, v)) assert.ok(m.heightAt(...P(u, v)) <= b.y0 + 0.02, `${key}/${team} ${b.kind}: the floor's ground level`);
+      if (b.kind === 'hill') {   // its back in the slope: the ground behind it stands over its pit's
+        const back = m.heightAt(...P(-S.back, 4.5)), pit = m.heightAt(...P(12, 4.5));
+        assert.ok(back - pit > 1, `${key}/${team}: the slope behind it (${(back - pit).toFixed(1)} m)`);
+      }
+    }
+  }
+  assert.deepEqual([...seen].sort(), ['box', 'hill', 'round']);
 });
