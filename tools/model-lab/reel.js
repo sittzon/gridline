@@ -39,6 +39,11 @@ export const SCENES = [
   { id: 'swim', title: 'Treading water and swimming', secs: 4.0, cam: { from: [0, 2.8, 7.5], at: [0, 2.2, 0], fov: 0.8 },
     actors: [{ cls: 0, ...still(-1.6, -1, facing(0.4, 1), (t) => ({ swim: true, lift: 1.3, yaw: facing(0.4, 1) + 1.2 * ease((t - 1.6) / 0.5) })) },
       { cls: 1, at: (t) => ({ x: -4.2 + SWIM_PACE * t, z: 1.2, yaw: facing(1, 0), swim: true, lift: 1.3 }) }] },
+  // the parachute (main.js A.chute, A.freefall): one hanging under the canopy, turning (a toggle pulled) and sinking
+  // to a flare at the end; one falling free beside him
+  { id: 'chute', title: 'Under the canopy, and falling free', secs: 4.0, cam: { from: [0, 6.5, 9.5], at: [0, 7.6, 0], fov: 0.95 },
+    actors: [{ cls: 0, at: (t) => ({ x: -1.6, z: 0, yaw: facing(0.3, 1) + 0.9 * ease((t - 1.0) / 0.6) - 0.9 * ease((t - 2.2) / 0.5), chuteYaw: facing(0.3, 1), chute: 1, vy: -5, lift: max(0.6, 9.5 - 2.2 * t) }) },
+      { cls: 2, at: (t) => ({ x: 2.2, z: -1, yaw: facing(-0.6, 1), vy: -22, lift: 9.5 }) }] },
   { id: 'jog-by', title: 'Jog past a standing camera at 10 m, as a player sees it', secs: 3.6, cam: { from: [0, 1.62, 10], at: [0, 1.0, 0], fov: 1.36 }, actors: [along(-9, 9, JOG)] },
   { id: 'start-stop', title: 'Start, jog, stop', secs: 4.2, cam: { from: [0, 1.4, 11], at: [0, 0.95, 0], fov: 0.75 },
     // standing 0.6 s, up to pace over 0.35 s, a jog, down to a stop over 0.3 s by 2.9 s, standing on

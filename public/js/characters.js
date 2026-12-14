@@ -375,6 +375,9 @@ const ONE_SHOT = { brake: 0.45, push: 0.4 };
 // swimming: the legs' cycle (cycles a second, treading + more at full pace `full` m/s), the walk's share of the legs,
 // the lean forward (rad, treading + more at full pace) about a point `pivot` m over the feet
 export const SWIM_POSE = { rate: [0.55, 0.65], full: 1.2, legs: 0.5, lean: [0.12, 0.55], pivot: 1.25 };
+// the parachute: the seat's share in the hanging pose, the lean back (rad) in the harness; falling free, the prone
+// pose raised fallUp m
+export const CHUTE_POSE = { seat: 0.35, lean: 0.1, fallUp: 0.9 };
 export const TURN = { most: 1.0, dur: 0.3, fast: 0.24, lift: 0.07, first: 0, home: 0.03 };
 const ONE_SHOT_PLANT = { brake: [[0.18, 1], [0.78, 1]], push: [[0, 0.55], [0, 0.2]] };   // (s: the braking step's and the push-off's length, their clips' 14 and 12 frames at ~30 a second)
 const BRAKE = { stop: 4.5, pace: 2.2, start: 5, slow: 1.2, stopK: 0.035, startK: 0.02, most: 0.42, settle: 1.2 };   // the crouch spring's rate (1/s): ~95% of the way in 0.43 s
@@ -594,7 +597,13 @@ export function animate(rig, p, st, dt, aimOut) {
   if (prT > 1e-4) sampleInto(rig, TP, tpU, ground * prT, null, only);
   sampleInto(rig, C.prone, still(C.prone), ground * pr * (1 - kp), null, only);
   sampleInto(rig, C.crawl, ph, ground * pr * kp, null, only);
-  sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT) * free, null, only);
+  // the parachute (p.chute, st.chuteT): hanging in the harness - the stance with a third of the seat's, the legs
+  // hanging a little forward - and falling free (p.freefall, st.fallT): spread out belly down, the prone pose in the air
+  const chT = st.chuteT = smooth(st.chuteT ?? 0, p.chute ? 1 : 0, p.chute ? 4 : 6, dt), ffT = st.fallT = smooth(st.fallT ?? 0, p.freefall ? 1 : 0, p.freefall ? 3 : 6, dt);
+  const airW = Math.max(0, 1 - chT - ffT);
+  sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT) * free * airW, null, only);
+  if (chT > 1e-3) { const w = chT * alive * free; sampleInto(rig, C.idle, still(C.idle), w * (1 - CHUTE_POSE.seat), null, only); if (C.sit) sampleInto(rig, C.sit, 0, w * CHUTE_POSE.seat, null, only); }
+  if (ffT > 1e-3 && C.prone) sampleInto(rig, C.prone, 0, ffT * alive * free, null, only);
   if (mvClip) sampleInto(rig, mvClip, Math.min(1, st.mvU), st.mvW * alive * (1 - st.sitT), null, only);
   if (osClip && osW > 1e-3) sampleInto(rig, osClip, osU, osW * alive * (1 - st.sitT), null, only);
   const sit = p.drive && C.drive ? C.drive : C.sit;
@@ -629,8 +638,9 @@ export function animate(rig, p, st, dt, aimOut) {
   else {
     // (swimming: the body leaned forward about a point at the chest, SWIM_POSE.pivot m up, which the sim holds at the
     // surface - the head stays out and the legs swing back - more the faster he swims)
-    const a = st.swimA = swT * (SWIM_POSE.lean[0] + SWIM_POSE.lean[1] * Math.min(1, sv / SWIM_POSE.full)) * (1 - dead), h = SWIM_POSE.pivot;
-    const sa = Math.sin(a), up = h * (1 - Math.cos(a)), yw = p.yaw - twist;
+    // (the parachute: leaning back a little in the harness; falling free, the prone pose raised to the body's middle)
+    const a = st.swimA = swT * (SWIM_POSE.lean[0] + SWIM_POSE.lean[1] * Math.min(1, sv / SWIM_POSE.full)) * (1 - dead) - (st.chuteT || 0) * CHUTE_POSE.lean, h = SWIM_POSE.pivot;
+    const sa = Math.sin(a), up = h * (1 - Math.cos(a)) + (st.fallT || 0) * CHUTE_POSE.fallUp, yw = p.yaw - twist;
     mat4.compose(root, p.x - fx * backOff + Math.sin(yw) * h * sa, p.y + up, p.z - fz * backOff + Math.cos(yw) * h * sa, yw, -a, 0, 1, 1, 1);
   }
   const bones = rig.def.bones;

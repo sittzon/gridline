@@ -568,6 +568,10 @@ function drawSoldier(p, key) {
   // afloat in deep water (as the sim's isSwimming: the ground or a box under him deeper than SWIM.depth and him at
   // the surface): swimming, the rifle stowed (p.swim, dev: forced)
   A.swim = dead < 0.5 && !p.seated && !p.root && !!map && (p.swim ?? ((map.solidAt ? map.solidAt(p.x, p.z) : map.heightAt(p.x, p.z)) < WATER_LEVEL - SWIM.depth && p.y < WATER_LEVEL - SWIM.depth + 0.15));
+  // under an open canopy (p.chute: hanging in the harness, the hands on the toggles) or falling free (falling fast
+  // and well off the ground: belly down, arms out) - the rifle stowed either way
+  const agl = map ? p.y - map.heightAt(p.x, p.z) : 99;
+  A.chute = dead < 0.5 && !p.seated && !!p.chute; A.freefall = dead < 0.5 && !p.seated && !p.chute && !A.swim && (p.vy || 0) < FREEFALL.vy && agl > FREEFALL.agl;
   A.body = body && !window.BF?.fullRigs;   // (BF.fullRigs, dev: every soldier on all 67 bones, to compare)
   animate(rig, A, st, animDt);
   // feet on the ground (footIK): standing, walking or crouched up close, faded in and out
@@ -589,7 +593,9 @@ function drawSoldier(p, key) {
     }
   } else if (st.rag || st.ragPrev) { if (st.rag) ragAwake.delete(st.rag); st.rag = null; st.ragPrev = null; }
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
-  else if (A.swim) { swimHands(rig, p, st, animDt); armIK(rig, swimM, swimM, swimR, swimL, SWIM_GRIP); st.armed = false; }   // swimming: the rifle stowed, the hands sculling
+  else if (A.swim) { swimHands(rig, p, st, animDt); armIK(rig, swimM, swimM, swimR, swimL, SWIM_GRIP); st.armed = false; }
+  else if (A.chute) { chuteHands(p, agl); armIK(rig, chuteM, chuteM, chuteR, chuteL, WHEEL_GRIP); st.armed = false; }   // on the toggles
+  else if (A.freefall) { fallHands(rig, p); armIK(rig, chuteM, chuteM, chuteR, chuteL, FALL_GRIP); st.armed = false; }   // spread out   // swimming: the rifle stowed, the hands sculling
   else if (dead < 0.5 && !p.bare) {   // (bare, dev: the clip's own arms, no weapon)
     // weapon on an aim frame between the shoulders; arms reach it by IK
     const Lm = boneMat(rig, 'upperarm_l'), Rm = boneMat(rig, 'upperarm_r'), mx = (Lm[12] + Rm[12]) / 2, my = (Lm[13] + Rm[13]) / 2, mz = (Lm[14] + Rm[14]) / 2;
@@ -5353,7 +5359,7 @@ function drawChutes(dt) {
   for (const [id, r] of G.remote) {
     if (id === G.myId || !r.alive || !r.chute || r.veh >= 0) continue;
     r.chuteYaw = lerpAngle(r.chuteYaw ?? r.yaw, r.yaw, Math.min(1, dt * 1.2));
-    drawCanopy(r.x, r.y, r.z, r.chuteYaw, G.time - (r.chuteAt || 0), r.team ?? 0);
+    drawCanopy(r.x, r.y, r.z, r.chuteYaw, G.time - (r.chuteAt || 0), r.team ?? 0, chutePull(r.yawDraw ?? r.yaw, r.chuteYaw, r.y - (map ? map.heightAt(r.x, r.z) : 0)));
   }
   const s = G.pred;
   if (G.inGame && G.alive && s.alive && s.chute === 2 && s.veh < 0) {
@@ -5362,14 +5368,26 @@ function drawChutes(dt) {
     // predicted tick itself: falling at 5-24 m/s, the tick's own position put the canopy a different fraction of a
     // tick off the eye every frame, and the lines and handles in view shook
     const a = clamp(G.acc / DT, 0, 1), p = G.prev;
-    drawCanopy(lerp(p.x, s.x, a) + G.visOff[0], lerp(p.y, s.y, a) + G.visOff[1], lerp(p.z, s.z, a) + G.visOff[2], G.chuteYaw, G.time - (G.chuteAt ?? -9), G.team);
+    const cy0 = lerp(p.y, s.y, a) + G.visOff[1], cx0 = lerp(p.x, s.x, a) + G.visOff[0], cz0 = lerp(p.z, s.z, a) + G.visOff[2];
+    drawCanopy(cx0, cy0, cz0, G.chuteYaw, G.time - (G.chuteAt ?? -9), G.team, chutePull(input.yaw, G.chuteYaw, cy0 - (map ? map.heightAt(cx0, cz0) : 0)));
+  }
+  for (const d of window.BF?.debugSoldiers || []) if (d.chute && !(d.dead > 0)) {   // (dev: a debug soldier under one - the model lab's reel; chuteYaw its canopy's heading, chuteAt when it opened)
+    drawCanopy(d.x, d.y, d.z, d.chuteYaw ?? d.yaw ?? 0, d.chuteAt === undefined ? 99 : G.time - d.chuteAt, d.team || 0, chutePull(d.yaw ?? 0, d.chuteYaw ?? d.yaw ?? 0, d.y - (map ? map.heightAt(d.x, d.z) : 0)));
   }
   for (const d of window.BF?.debugChutes || []) {   // (dev: BF.debugChutes = [{ x, y, z, yaw, team, at }] - at: G.time it opened, else open)
     if (d.at === undefined) d.at = -99;
-    drawCanopy(d.x, d.y, d.z, d.yaw || 0, d.at < 0 ? 99 : G.time - d.at, d.team || 0);
+    drawCanopy(d.x, d.y, d.z, d.yaw || 0, d.at < 0 ? 99 : G.time - d.at, d.team || 0, chutePull(d.look ?? d.yaw ?? 0, d.yaw || 0, d.y - (map ? map.heightAt(d.x, d.z) : 0)));
   }
 }
-function drawCanopy(x, y, z, yaw, age, team) {
+// the steering toggles' pull (m, [left, right]): the one on the side he's turning to (the canopy follows where he
+// looks, chuteYaw after yaw), and both as he flares over the last few metres (agl: his height over the ground)
+const CH_PULL = { turn: 0.5, most: 0.32, flare: 5, flareMost: 0.42 }, chPull = [0, 0], CH_NONE = [0, 0];
+function chutePull(yaw, chuteYaw, agl, out = chPull) {
+  const d = wrapAngle(yaw - chuteYaw), f = clamp(1 - (agl - 1) / CH_PULL.flare, 0, 1) * CH_PULL.flareMost;
+  out[0] = Math.min(0.5, clamp(d / CH_PULL.turn, 0, 1) * CH_PULL.most + f); out[1] = Math.min(0.5, clamp(-d / CH_PULL.turn, 0, 1) * CH_PULL.most + f);
+  return out;
+}
+function drawCanopy(x, y, z, yaw, age, team, pull = CH_NONE) {
   const open = clamp(age / 0.35, 0, 1), e = 1 - (1 - open) * (1 - open) * (1 - open);   // bursting open, fast then settling
   const breathe = 1 + Math.sin(age * 2.3) * 0.02 * open, span = 0.25 + 0.75 * e;
   const H = 1.6 + 4.2 * (0.35 + 0.65 * e), R = 4.4 * breathe;   // the wing's height over the feet; the arc's radius
@@ -5394,6 +5412,8 @@ function drawCanopy(x, y, z, yaw, age, team) {
     chA[0] = x + rx * side * 0.27 + fx * 0.55; chA[1] = y + 1.72; chA[2] = z + rz * side * 0.27 + fz * 0.55;
     chB[0] = chA[0] + rx * side * 0.06; chB[1] = chA[1] + 0.32; chB[2] = chA[2] + rz * side * 0.06;
     rope(chA, chB, 0.0055, CHUTE_LINE);   // (round and fine: square straps read as blocks in the first-person view, a centimetre a pole)
+    const pl = pull[side > 0 ? 1 : 0];   // (pulled down to steer or flare: its line carried down with it)
+    if (pl > 0.005) { chB[0] = chA[0]; chB[1] = chA[1] - pl; chB[2] = chA[2]; rope(chA, chB, 0.0055, CHUTE_LINE); chA[1] -= pl; }
     chB[0] = chA[0]; chB[1] = chA[1] - 0.08; chB[2] = chA[2];
     rope(chA, chB, 0.022, [0.5, 0.2, 0.1], MAT.CLOTH, SHAPE.CAP);   // the toggle: a grip to see and hold
   }
@@ -9368,6 +9388,24 @@ function swimHands(rig, p, st, dt) {
     const zl = Math.hypot(px, 1, pz); G.z[0] = px / zl; G.z[1] = -1 / zl; G.z[2] = pz / zl;
     const yl = Math.hypot(0.35, 1); G.y[0] = side * 0.35 / yl; G.y[1] = 0; G.y[2] = -1 / yl;
   }
+}
+// the parachute's hands (drawSoldier): on the toggles under the risers' handles as drawCanopy has them (0.27 m out,
+// 0.55 ahead, 1.72 up, turned with the canopy), pulled down by chutePull; falling free (FREEFALL: faster than vy m/s
+// down, over agl m up), out to the sides at the head's height, palms down
+const FREEFALL = { vy: -12, agl: 8 };
+const chuteM = mat4.create(), chuteR = [0, 0, 0], chuteL = [0, 0, 0], chP = [0, 0];
+const FALL_GRIP = { r: { y: [0.5, 0, -0.85], z: [0, -1, 0] }, l: { y: [-0.5, 0, -0.85], z: [0, -1, 0] } };
+function chuteHands(p, agl) {
+  const cyw = p.chuteYaw ?? p.yaw, pull = chutePull(p.yawDraw ?? p.yaw, cyw, agl, chP);
+  mat4.compose(chuteM, p.x, p.y, p.z, cyw, 0, 0, 1, 1, 1);
+  mat4.transformPoint(chuteM, 0.27, 1.72 - 0.11 - pull[1], -0.55, chuteR);
+  mat4.transformPoint(chuteM, -0.27, 1.72 - 0.11 - pull[0], -0.55, chuteL);
+}
+function fallHands(rig, p) {
+  const Lm = boneMat(rig, 'upperarm_l'), Rm = boneMat(rig, 'upperarm_r');
+  mat4.compose(chuteM, (Lm[12] + Rm[12]) / 2, (Lm[13] + Rm[13]) / 2, (Lm[14] + Rm[14]) / 2, p.yaw, 0, 0, 1, 1, 1);
+  mat4.transformPoint(chuteM, 0.62, 0.12, -0.12, chuteR);
+  mat4.transformPoint(chuteM, -0.62, 0.12, -0.12, chuteL);
 }
 const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
 function deathFall(rp, k, v, w, head = 0) {

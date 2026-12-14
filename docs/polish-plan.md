@@ -404,6 +404,15 @@ The mocap path stays open and nothing here closes it: a session of your own late
   one treading shows head and shoulders, where both had stood holding the rifle up out of the water.
 - **Parachute:** hanging in the harness with hands on the risers (the canopy already draws riser handles), steering
   lean, the flare and a landing run-out or roll.
+  *Done (2026-12-14), procedural, but for the landing:* under an open canopy (`A.chute` in `drawSoldier`) the rifle
+  is stowed and the hands hold the toggles under the risers' handles (`chuteHands`, through `armIK` with the wheel's
+  grip), the body in the harness (`CHUTE_POSE`: the stance with a third of the seat's, the legs hanging a little
+  forward, leaning back 0.1 rad); the toggle on the side he's turning to is pulled down (`chutePull`: the canopy
+  follows where he looks, so the gap between the two), both pulled as he flares over the last 5 m, and `drawCanopy`
+  draws the toggles where his hands have them. Falling free (`A.freefall`: faster than 12 m/s down and over 8 m up,
+  `FREEFALL`; others only see the canopy's bit, so it's read from the fall) he's spread out belly down - the prone pose
+  raised to the body's middle - with the arms out at the head's height (`fallHands`). Reel: `chute`. A debug soldier
+  with `chute` draws its canopy (`chuteYaw`, `chuteAt`). The landing's run-out or roll isn't done.
 - **Wounded:** within the revive window the body isn't a corpse yet: on its back, a hand raised now and then; the
   medic's kneel-and-work from 1c; the revived soldier is pulled up.
 - **Carrying on:** the knife's draw and stab, the mine and beacon placement, repair at a hull, as clips of their own.
