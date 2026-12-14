@@ -273,6 +273,11 @@ stand to crouch and back; crouch to prone (hands down first) and getting up (a p
 (a plant step); standing start (a push-off step); 90 and 180 degree turns on the spot; a heavy landing (deep dip,
 hand down). Timing must match the sim's stance times exactly so the hitbox and the picture agree: the clip follows
 `crouchT` / `proneT`, never the other way round.
+*First steps (2026-12-14), before any authored clip:* the crouch's blend on a critically damped spring (`CROUCH_W`,
+11/s: ~0.43 s down as before) - the first-order ease started at its fastest in one frame, and the reel's pelvis
+jerked at 141 m/s² (now 94, the rest from the prone changes); and `footIK` holds the ankle and the ball of the foot
+over the ground (`FLOOR`: 4.5 and 1.2 cm) - blending two clips' joint turns carried a foot 9 cm under mid-crouch
+(now 2.1 cm, left in the prone change, where the foot fix is off), 2.4 cm turning on the spot (now 0.2).
 
 ### 1c. Keyed, but to measured motion - L
 Decided: the clips stay authored in `build_characters.py`, and the bar is realistic and detailed. Posing by eye

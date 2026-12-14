@@ -364,6 +364,7 @@ function sampleInto(rig, clip, u, w, mask, list = null) {   // (list: only those
 }
 
 const smooth = (cur, target, rate, dt) => cur + (target - cur) * Math.min(1, dt * rate);
+const CROUCH_W = 11;   // the crouch spring's rate (1/s): ~95% of the way in 0.43 s
 const wrapPi = (a) => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };
 const tri = (v, a, b, c) => (v <= a || v >= c ? 0 : v < b ? (v - a) / (b - a) : (c - v) / (c - b));
 
@@ -424,7 +425,10 @@ export const DEATHS = ['death', 'death_fwd', 'death_side', 'death_side_r', 'deat
 export function animate(rig, p, st, dt, aimOut) {
   const C = rig.def.clips || rig.data.clips, nb = rig.nb, I = rig.index;   // (the class's own: its tracks over the shared clips)
   // --- smoothed state
-  st.crouchT = smooth(st.crouchT ?? 0, p.crouch && !p.prone ? 1 : 0, 7, dt);
+  // (crouching on a critically damped spring: the first-order ease went from still to its fastest in one frame - the
+  // pelvis jerked at ~140 m/s² - and a body gathers itself and settles. Down in ~0.45 s, as the ease was)
+  { const w = CROUCH_W, x = st.crouchT ?? 0, v = st.crouchV ?? 0, h = Math.min(dt, 0.05), tgt = p.crouch && !p.prone ? 1 : 0;
+    const nv = (v + h * w * w * (tgt - x)) / (1 + 2 * h * w + h * h * w * w); st.crouchV = nv; st.crouchT = Math.min(1, Math.max(0, x + h * nv)); }
   st.proneT = smooth(st.proneT ?? 0, p.prone ? 1 : 0, 4, dt);
   st.airT = smooth(st.airT ?? 0, p.airborne ? 1 : 0, p.airborne ? 10 : 7, dt);
   st.aimT = smooth(st.aimT ?? 0, p.ads && !p.sprint ? 1 : 0, 8, dt);
@@ -871,11 +875,12 @@ function armSide(rig, side, grip, wrist0, G) {
 // so the legs can reach, the knees solved by two-bone IK in the plane they bend in, and each foot tipped toward the
 // slope under it (normal(x, z) -> [nx, ny, nz], or null). k: how much (0..1, faded in and out by the caller).
 const _hip = V(), _knee = V(), _ank = V(), _tg = V(), _pole = V(), _fr = M(), _nrm = [V(), V()], _off = [0, 0];
+const FLOOR = { ankle: 0.045, ball: 0.012 };   // (m: the least the ankle and the ball of the foot stand over the ground)
 export function footIK(rig, y0, ground, normal, k) {
   if (k <= 0.001) return;
   const I = rig.index, off = _off;
   // (each leg's bones looked up once a rig: 'thigh_' + s and the like had been ~8 strings built a soldier a frame)
-  const legs = rig.legBones || (rig.legBones = ['l', 'r'].map((s) => [s, I['thigh_' + s], I['calf_' + s], I['foot_' + s]]));
+  const legs = rig.legBones || (rig.legBones = ['l', 'r'].map((s) => [s, I['thigh_' + s], I['calf_' + s], I['foot_' + s], I['ball_' + s]]));
   for (let j = 0; j < 2; j++) {
     const A = rig.world[legs[j][3]];
     off[j] = Math.max(-0.42, Math.min(0.42, ground(A[12], A[14], y0) - y0));
@@ -888,12 +893,16 @@ export function footIK(rig, y0, ground, normal, k) {
     else for (let i = 0; i < rig.nb; i++) if (rig.parent[i] >= 0 || i === I.pelvis) rig.world[i][13] += drop;
   }
   for (let j = 0; j < 2; j++) {
-    const [s, iT, iC, iF] = legs[j];
+    const [s, iT, iC, iF, iB] = legs[j];
     const T = rig.world[iT], Cm = rig.world[iC], F = rig.world[iF];
     _hip[0] = T[12]; _hip[1] = T[13]; _hip[2] = T[14];
     _knee[0] = Cm[12]; _knee[1] = Cm[13]; _knee[2] = Cm[14];
     _ank[0] = F[12]; _ank[1] = F[13]; _ank[2] = F[14];
-    const lift = off[j] * k - drop;
+    let lift = off[j] * k - drop;
+    // and never into the ground: blending two clips' joint turns (standing into a crouch) can carry a foot under it
+    // mid-way though neither clip does (the reel: the ball 9 cm under at 0.8 s); the ankle and the ball held over it
+    const gy = y0 + off[j] * k, ballY = iB !== undefined ? rig.world[iB][13] : Infinity;
+    lift += Math.max(0, gy + FLOOR.ankle - (_ank[1] + lift), gy + FLOOR.ball - (ballY + lift)) * k;
     if (Math.abs(lift) < 0.004 && _nrm[j][1] > 0.9995) continue;
     _tg[0] = _ank[0]; _tg[1] = _ank[1] + lift; _tg[2] = _ank[2];
     // the knee's way: where it points now, off the hip-ankle line
