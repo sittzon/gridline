@@ -11,7 +11,7 @@
 // lab's server as a JPEG (reel-store.js makes a video and a contact sheet of each scene with ffmpeg), and every frame
 // the posed skeletons (BF.rigs, in world space) are measured: how far a planted foot slides, how fast and how far the
 // joints turn, whether anything is under the ground. docs/polish-plan.md, Stage 0.
-const { PI, sin, cos, atan2, asin, acos, hypot, max, min, abs, round, sqrt } = Math;
+const { PI, sin, cos, atan, atan2, asin, acos, hypot, max, min, abs, round, sqrt } = Math;
 export const FPS = 30, DT = 1 / FPS;
 const CLASSES = ['rifleman', 'medic', 'engineer'];
 const JOG = 5.0, SPRINT = 7.4, AIMED = 3.0, CROUCH = 2.6;   // (constants.js PLAYER: walk, sprint, adsSpeed, crouchSpeed)
@@ -47,6 +47,9 @@ export const SCENES = [
     actors: [{ at: (t) => ({ x: 0, z: 0, yaw: facing(0, 1) + (PI / 2) * ease((t - 0.6) / 0.25) - PI * ease((t - 2.0) / 0.4) + (PI / 4) * ease((t - 3.4) / 0.2) }) }] },
   { id: 'deaths-standing', title: 'Shot from the front, behind, right and left', secs: 3.4, cam: { from: [0, 1.5, 9.5], at: [0, 0.7, 0], fov: 0.8 },
     actors: [0, 1, 2, 3].map((i) => ({ cls: i % 3, team: i === 3 ? 1 : 0, ...still((i - 1.5) * 2.6, 0, facing(0.25, 1), (t) => dying(t, 0.5 + i * 0.12, i)) })) },
+  // on a slope (stage 'slope': +x runs downhill): facing down it, up it and across it; seen from the side
+  { id: 'deaths-slope', title: 'Shot on a slope: facing down, up and across', secs: 3.4, stage: 'slope', cam: { from: [0, 1.4, 9], at: [0, 0.4, 0], fov: 0.8 },
+    actors: [[facing(1, 0), 0], [facing(-1, 0), 1], [facing(0, 1), 2]].map(([yaw, v], i) => ({ cls: i, ...still((i - 1) * 2.8, 0, yaw, (t) => dying(t, 0.5 + i * 0.12, v)) })) },
   { id: 'deaths-other', title: 'A blast, shot crouched, shot prone', secs: 3.6, cam: { from: [0, 1.4, 8.5], at: [0, 0.5, 0], fov: 0.8 },
     actors: [[4, {}], [5, { crouch: true }], [6, { prone: true }]].map(([v, state], i) => ({ cls: i, ...still((i - 1) * 3, 0, facing(0.25, 1), (t) => (t < 0.6 + i * 0.15 ? state : { ...state, ...dying(t, 0.6 + i * 0.15, v) })) })) },
   { id: 'squad-30m', title: 'Four moving together, at 30 m as a player sees them', secs: 4.0, cam: { from: [0, 1.62, 30], at: [0, 1.0, 0], fov: 1.36 },
@@ -63,7 +66,7 @@ const LIMBS = [['thigh_l', 'calf_l'], ['thigh_r', 'calf_r'], ['calf_l', 'foot_l'
 // The limits a finding is raised over (docs/polish-plan.md's rules; a human's fastest joints turn ~1000-1200 deg/s in
 // a sprint or a throw, so a limb past that for a frame is a pop). Deaths are exempt from the speed limits while a
 // body falls: a limp limb hitting the ground does stop in a frame
-export const LIMITS = { slide: 12, knee: 135, hipExt: 20, twist: 40, turn: 1200, under: 0.04 };   // (twist: between the hip joints' line and the shoulder joints', which the shoulder girdle adds a few degrees to - the spine's own limit is ~35)
+export const LIMITS = { slide: 12, knee: 135, hipExt: 20, twist: 40, turn: 1200, under: 0.04, rest: 0.18 };   // (twist: between the hip joints' line and the shoulder joints', which the shoulder girdle adds a few degrees to - the spine's own limit is ~35)
 function sample(rig, ground) {
   const o = {};
   for (const n of ['pelvis', 'spine_03', 'head', 'neck_01', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r', 'upperarm_l', 'upperarm_r', 'lowerarm_l', 'lowerarm_r', 'hand_l', 'hand_r']) o[n] = P(rig, n);
@@ -119,7 +122,17 @@ export class Meter {
     const q = (k) => (slide.length ? slide[min(slide.length - 1, Math.floor(slide.length * k))] : 0);
     const m = { rig: this.name, frames: R.length, ...alive, plant: r1(planted.reduce((a, b) => a + b, 0) / (planted.length || 1)), plantMax: r1(planted.length ? Math.max(...planted) : 0), slideMean: r1(slide.reduce((a, b) => a + b, 0) / (slide.length || 1)), slideP95: r1(q(0.95)), stance: uprights ? round((down.l + down.r) / (2 * uprights) * 100) : 0,
       kneeMax: r1(peak.knee), hipExtMax: r1(peak.hipExt), twistMax: r1(peak.twist), turnMax: round(peak.turn), turnAt: peak.turnAt, underMax: round(peak.under * 1000) / 10, underAt: peak.underAt, pelvisAccelMax: r1(peak.accel) };
+    // a fallen body at rest: the lowest of its pelvis, head, hands and feet over the ground in its last 0.3 s (a body
+    // lying on the ground holds those bones ~5-12 cm up; one floating over a slope's low side, more)
+    const F = R.filter((r) => r.fallen), tEnd = F.length ? F[F.length - 1].t : 0;
+    const rest = F.filter((r) => r.t > tEnd - 0.3).map(({ s }) => Math.min(...Object.values(s.gnd)));
+    m.restMax = rest.length ? r1(Math.max(...rest) * 100) : null;
+    // (and how far apart its parts' heights over the ground are: lying flat they're within a few cm; one end held up
+    // off a slope, or sunk into it, spreads them)
+    const spans = F.filter((r) => r.t > tEnd - 0.3).map(({ s }) => { const v = ['pelvis', 'head', 'foot_l', 'foot_r'].map((n) => s.gnd[n]).filter((g) => g != null); return v.length ? Math.max(...v) - Math.min(...v) : 0; });
+    m.restSpan = spans.length ? r1(Math.max(...spans) * 100) : null;
     const flags = [];
+    if (m.restMax != null && m.restMax > LIMITS.rest * 100) flags.push(`a fallen body rests ${m.restMax} cm over the ground at its lowest (lying on it: ~5-12)`);
     if (m.plant > LIMITS.slide) flags.push(`a planted foot slides ${m.plant} cm/s through the middle of its contact (the worst contact ${m.plantMax}; over every frame down, landing and lift-off too, ${m.slideMean})`);
     if (m.kneeMax > LIMITS.knee) flags.push(`a knee bends ${m.kneeMax} degrees (a human's: ~${LIMITS.knee})`);
     if (m.hipExtMax > LIMITS.hipExt) flags.push(`a thigh reaches ${m.hipExtMax} degrees behind the trunk (a human's: ~${LIMITS.hipExt})`);
@@ -155,6 +168,27 @@ function flatSpot(map) {
   return null;
 }
 
+// a stage on a slope (a scene's stage: 'slope'): open ground falling 12-24 degrees, evenly over 6 m round it; rot turns
+// the scene's own frame so its +x runs downhill
+function slopeSpot(map) {
+  const near = (list, x, z, r) => (list || []).some((t) => abs(t.x - x) < r && abs(t.z - z) < r);
+  const lim = (map.playBound || 180) - 30;
+  let best = null;
+  for (let x = -lim; x <= lim; x += 6) for (let z = -lim; z <= lim; z += 6) {
+    const y = map.heightAt(x, z);
+    if (y < 1.5 || near(map.trees, x, z, 9) || near(map.bushes, x, z, 7) || near(map.props, x, z, 9) || near(map.vehicleSpawns, x, z, 25)) continue;
+    const gx = (map.heightAt(x + 3, z) - map.heightAt(x - 3, z)) / 6, gz = (map.heightAt(x, z + 3) - map.heightAt(x, z - 3)) / 6, g = hypot(gx, gz);
+    if (g < 0.21 || g > 0.45) continue;
+    let dev = 0;   // (how far the ground leaves that plane over 6 m round: an even slope, not a bank or a gully)
+    for (let dx = -6; dx <= 6; dx += 3) for (let dz = -6; dz <= 6; dz += 3) { const h = map.heightAt(x + dx, z + dz); if (h < 1.2) dev = 9; dev = max(dev, abs(h - (y + gx * dx + gz * dz))); }
+    const score = dev + abs(g - 0.32);
+    if (!best || score < best.score) best = { x, y, z, rot: atan2(-gz, -gx), score, deg: round(atan(g) * 180 / PI) };
+  }
+  return best;
+}
+// a point of a scene's own frame (x, z from the stage's middle) in the world
+const toWorld = (st, x, z) => { const c = cos(st.rot || 0), s = sin(st.rot || 0); return [st.x + x * c - z * s, st.z + x * s + z * c]; };
+
 // ---- running. ctx (lab.js): { S, R, BF, useMap() -> the stage's middle on open ground, done() }
 let seed = 1;
 const seeded = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
@@ -162,23 +196,27 @@ export async function runReel(which, ctx) {
   const { S, R, BF } = ctx, list = which === 'all' ? SCENES : which.split(',').map((id) => SCENES.find((s) => s.id === id)).filter(Boolean);
   const note = Object.assign(document.createElement('div'), { style: 'position:fixed;left:12px;top:12px;z-index:99;font:12px ui-monospace,monospace;color:#e8e4d4;background:#0009;padding:6px 10px' });
   document.body.append(note); document.body.classList.add('ml-bare');
-  const own = ctx.useMap(), stage = flatSpot(BF.map) || own, ground = (x, z) => BF.map.heightAt(x, z), random = Math.random, run = new Date().toISOString().replace(/[:.]/g, '-');
+  const own = ctx.useMap(), flat = flatSpot(BF.map) || own; let slope = null, stage = flat;
+  const ground = (x, z) => BF.map.heightAt(x, z), random = Math.random, run = new Date().toISOString().replace(/[:.]/g, '-');
   const post = (path, body, type) => fetch(`/lab/api/${path}`, { method: 'POST', headers: type ? { 'Content-Type': type } : {}, body }).then((r) => r.json());
   const results = [];
   window.reelDone = false;
-  if (new URLSearchParams(location.search).get('life') === '0') BF.life = false;   // (&life=0: without the layer of life, to compare)
+  if (new URLSearchParams(location.search).get('life') === '0') BF.life = false;
+  if (new URLSearchParams(location.search).get('settle') === '0') BF.settle = false;   // (&settle=0: bodies left as their clips lay them, to compare)   // (&life=0: without the layer of life, to compare)
   for (const sc of list) {
+    stage = sc.stage === 'slope' ? (slope ||= slopeSpot(BF.map) || flat) : flat;
     const frames = round(sc.secs * FPS), sends = [], meters = new Map();
     const camAt = (t) => {
-      const c = sc.cam, o = c.follow ? sc.actors[0].at(t) : { x: 0, z: 0 }, fx = stage.x + o.x + c.from[0], fz = stage.z + o.z + c.from[2], ax = stage.x + o.x + c.at[0], az = stage.z + o.z + c.at[2];
+      const c = sc.cam, o = c.follow ? sc.actors[0].at(t) : { x: 0, z: 0 }, [fx, fz] = toWorld(stage, o.x + c.from[0], o.z + c.from[2]), [ax, az] = toWorld(stage, o.x + c.at[0], o.z + c.at[2]);
       const pos = [fx, ground(fx, fz) + c.from[1], fz], d = sub([ax, ground(ax, az) + c.at[1], az], pos), L = len(d);
       return { pos, yaw: atan2(-d[0], -d[2]), pitch: asin(d[1] / L) };
     };
     const setCam = (t) => { const c = camAt(t); Object.assign(S.reel.cam, c); BF.camOverride = c; };
     const actorsAt = (t) => sc.actors.map((a, i) => {
-      const s = a.at(t), b = a.at(t - DT), n = a.at(t + DT), x = stage.x + s.x, z = stage.z + s.z, vx = (n.x - b.x) / (2 * DT), vz = (n.z - b.z) / (2 * DT);
+      const s = a.at(t), b = a.at(t - DT), n = a.at(t + DT), [x, z] = toWorld(stage, s.x, s.z), r = stage.rot || 0;
+      const lvx = (n.x - b.x) / (2 * DT), lvz = (n.z - b.z) / (2 * DT), vx = lvx * cos(r) - lvz * sin(r), vz = lvx * sin(r) + lvz * cos(r);
       return { team: a.team ?? 0, cls: a.cls ?? 0, alive: s.dead ? 0 : 1, dead: 0, reload: 0, weapon: 0, prim: 0, pitch: 0, crouch: false, prone: false, ads: false, sprint: false, vy: 0, walk: 0,
-        ...s, x, z, y: ground(x, z), vx, vz, speed: hypot(vx, vz), key: `reel:${run}:${sc.id}:${i}` };
+        ...s, yaw: (s.yaw ?? 0) - r, x, z, y: ground(x, z), vx, vz, speed: hypot(vx, vz), key: `reel:${run}:${sc.id}:${i}` };
     });
     seed = 0x9e3779b9; Math.random = seeded;
     S.reel = { cam: {}, fov: sc.cam.fov, drawn: null };

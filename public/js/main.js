@@ -3,7 +3,7 @@ import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged } from './models.js';
-import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
+import { loadCharacters, Rig, animate, armIK, footIK, settleBody, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
@@ -570,6 +570,8 @@ function drawSoldier(p, key) {
   const ikOn = dead < 0.5 && !p.seated && !p.prone && !A.mv && !A.airborne && !p.root && !p.clip && dist < 28 && !!map;
   st.ikK = (st.ikK || 0) + ((ikOn ? 1 : 0) - (st.ikK || 0)) * Math.min(1, animDt * 8);
   if (st.ikK > 0.01 && map) footIK(rig, p.y, footGround, footNormal, st.ikK);
+  // a body settled on what's under it (settleBody: turned to the slope, its limbs onto the ground) as its fall ends
+  if (dead > 0.5 && map && !p.seated && dist < 60 && window.BF?.settle !== false) settleBody(rig, A.y, footGround, footNormal, smoothstep(0.45, 1, st.deathU || 0));
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
   else if (dead < 0.5 && !p.bare) {   // (bare, dev: the clip's own arms, no weapon)
     // weapon on an aim frame between the shoulders; arms reach it by IK

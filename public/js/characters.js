@@ -576,7 +576,7 @@ export function animate(rig, p, st, dt, aimOut) {
   if (osClip && osW > 1e-3) sampleInto(rig, osClip, osU, osW * alive * (1 - st.sitT), null, only);
   const sit = p.drive && C.drive ? C.drive : C.sit;
   sampleInto(rig, sit, still(sit), st.sitT * alive, null, only);
-  if (dead > 0) { const dc = st.deathClip || C.death; sampleInto(rig, dc, Math.min(1, st.deadT / (0.95 * dc.frames / 40)), dead, null, only); }   // (0.95 s for a 40-frame clip, the others in proportion)
+  if (dead > 0) { const dc = st.deathClip || C.death; st.deathU = Math.min(1, st.deadT / (0.95 * dc.frames / 40)); sampleInto(rig, dc, st.deathU, dead, null, only); }   // (0.95 s for a 40-frame clip, the others in proportion)
   }
   // fingers: grip pose on top of everything (weights there are zero in every other clip; a body mesh has it baked in)
   if (!only || armsOnly) {
@@ -974,6 +974,72 @@ export function footIK(rig, y0, ground, normal, k) {
       if (al > 1e-5) preRotateWorld(rig, iF, ax / al, 0, az / al, Math.acos(Math.min(1, n[1])) * 0.75 * k);
     }
     refreshChildren(rig, iF);
+  }
+}
+
+// A body settled on what's under it (docs/polish-plan.md 1d.1; main.js, once a death's fall is mostly played): the
+// death clips lie on flat ground, so on a slope, a kerb or stairs a body floated over the low side and sank into the
+// high one. Turned about its pelvis to the slope under it (normal), raised if its trunk or head would still be in the
+// ground, then each foot and hand set by two-bone IK onto the ground under it where that leaves the slope's plane
+// (ground(x, z, y) -> height: the land or a box's top, as for footIK). k: how much (0..1, eased in by the caller)
+const SETTLE = { most: 0.35, trunk: 0.08 };   // (m: the most a limb is moved off its plane; how far the trunk keeps over the ground)
+const _st = { p: V(), q: V(), m: M() };
+export function settleBody(rig, y0, ground, normal, k) {
+  if (k <= 0.001) return;
+  const I = rig.index, P = rig.world[I.pelvis], px = P[12], pz = P[14];
+  const list = rig.reduced ? rig.body : null, nb = list ? list.length : rig.nb;
+  const each = (fn) => { for (let q = 0; q < nb; q++) fn(list ? list[q] : q); };
+  // 1. turned to the slope: about the axis up x normal through the ground under the pelvis
+  const n = normal(px, pz) || [0, 1, 0], ax = n[2], az = -n[0], al = Math.hypot(ax, az), ang = Math.acos(Math.min(1, Math.max(-1, n[1]))) * k;
+  if (al > 1e-5 && ang > 1e-4) {
+    const ux = ax / al, uz = az / al, c = Math.cos(ang), s = Math.sin(ang), t = 1 - c;
+    // (the rotation about (ux, 0, uz): rows of its 3x3)
+    const r00 = t * ux * ux + c, r01 = -s * uz, r02 = t * ux * uz, r10 = s * uz, r11 = c, r12 = -s * ux, r20 = t * ux * uz, r21 = s * ux, r22 = t * uz * uz + c;
+    each((i) => {
+      const W = rig.world[i];
+      for (let col = 0; col < 3; col++) {
+        const o = col * 4, x = W[o], y = W[o + 1], z = W[o + 2];
+        W[o] = r00 * x + r01 * y + r02 * z; W[o + 1] = r10 * x + r11 * y + r12 * z; W[o + 2] = r20 * x + r21 * y + r22 * z;
+      }
+      const x = W[12] - px, y = W[13] - y0, z = W[14] - pz;
+      W[12] = px + r00 * x + r01 * y + r02 * z; W[13] = y0 + r10 * x + r11 * y + r12 * z; W[14] = pz + r20 * x + r21 * y + r22 * z;
+    });
+  }
+  const plane = (x, z) => y0 - (n[0] * (x - px) + n[2] * (z - pz)) / Math.max(0.3, n[1]) * k;
+  // 2. raised if the trunk or head is still in the ground (the slope's curve, a kerb under the chest)
+  let up = 0;
+  for (const name of ['pelvis', 'spine_02', 'spine_03', 'head']) {
+    const W = rig.world[I[name]]; if (!W) continue;
+    up = Math.max(up, ground(W[12], W[14], W[13]) + SETTLE.trunk - W[13]);
+  }
+  up = Math.min(0.5, up) * k;
+  if (up > 1e-4) each((i) => { rig.world[i][13] += up; });
+  // 3. each limb's end onto the ground under it, where that leaves the plane it was laid on
+  const limbs = rig.settleLimbs || (rig.settleLimbs = [['thigh_l', 'calf_l', 'foot_l'], ['thigh_r', 'calf_r', 'foot_r'], ['upperarm_l', 'lowerarm_l', 'hand_l'], ['upperarm_r', 'lowerarm_r', 'hand_r']].map((b) => b.map((x) => I[x])));
+  for (const [iA, iB, iC] of limbs) {
+    if (iA === undefined || iB === undefined || iC === undefined) continue;
+    const A = rig.world[iA], B = rig.world[iB], C = rig.world[iC];
+    const pl = plane(C[12], C[14]);
+    if (C[13] - pl > 0.25) continue;   // (a limb not lying on the ground - an arm flung up over the body - is left as it fell)
+    const g = ground(C[12], C[14], C[13]), d = Math.max(-SETTLE.most, Math.min(SETTLE.most, g - pl)) * k;
+    if (Math.abs(d) < 0.01) continue;
+    _hip[0] = A[12]; _hip[1] = A[13]; _hip[2] = A[14]; _knee[0] = B[12]; _knee[1] = B[13]; _knee[2] = B[14];
+    _tg[0] = C[12]; _tg[1] = C[13] + d; _tg[2] = C[14];
+    const la = Math.hypot(B[12] - A[12], B[13] - A[13], B[14] - A[14]), lb = Math.hypot(C[12] - B[12], C[13] - B[13], C[14] - B[14]);
+    const mx = (A[12] + C[12]) / 2, my = (A[13] + C[13]) / 2, mz = (A[14] + C[14]) / 2;
+    _pole[0] = B[12] - mx; _pole[1] = B[13] - my; _pole[2] = B[14] - mz;
+    if (len(_pole) < 1e-3) { _pole[0] = 0; _pole[1] = 1; _pole[2] = 0; }
+    normTo(_pole, _pole);
+    _fr.set(C);
+    const E = solveElbow(_hip, _tg, la, lb, _pole, _E);
+    aimBone(rig, iA, E); refreshChildren(rig, iA, iB);
+    const BW = rig.world[iB]; BW[12] = E[0]; BW[13] = E[1]; BW[14] = E[2];
+    aimBone(rig, iB, _tg);
+    const CW = rig.world[iC];
+    for (let q = 0; q < 12; q++) if (q % 4 !== 3) CW[q] = _fr[q];
+    const reach = Math.min(len(subTo(_d, _tg, _hip)), la + lb - 1e-4) / (len(subTo(_d, _tg, _hip)) || 1);
+    CW[12] = _hip[0] + (_tg[0] - _hip[0]) * reach; CW[13] = _hip[1] + (_tg[1] - _hip[1]) * reach; CW[14] = _hip[2] + (_tg[2] - _hip[2]) * reach;
+    refreshChildren(rig, iC);
   }
 }
 

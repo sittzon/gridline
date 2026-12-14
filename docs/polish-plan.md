@@ -340,6 +340,16 @@ The mocap path stays open and nothing here closes it: a session of your own late
    comes to rest believably in 95 of 100 seeded falls on the reel (no limb through a wall, no joint past its
    range, no jitter at rest) at under 0.2 ms each. Phones and soldiers past the budget keep step 1's canned fall
    settled on the ground, so both must look right.
+   *Done (2026-12-14):* `settleBody` in `characters.js`, from `drawSoldier` within 60 m as a death's fall ends
+   (`st.deathU`, eased in from 45% of the clip; `BF.settle = false` to compare, the reel's `&settle=0`): the body
+   turned about the ground under its pelvis to the slope there (`footNormal`), raised if its pelvis, chest or head
+   would still be under the ground (`SETTLE.trunk` 8 cm), then each foot and hand lying on the ground set by
+   two-bone IK onto the ground under it where that leaves the slope's plane (`footGround`: the land or a box's top;
+   at most `SETTLE.most` 35 cm; a limb up off the ground is left as it fell). The reel has a slope stage now
+   (`slopeSpot`: 12-24 degrees, even over 6 m; a scene's frame turned so +x runs downhill) and `deaths-slope`, and
+   the meter a resting body's lowest point and spread (`restMax`, `restSpan`). Seen: lying level across a slope the
+   uphill head had gone into the ground and the legs hung over the low side; settled they lie along it. Kerbs and
+   stairs are the same machinery, not yet seen on the reel.
 3. Pick by more than direction: momentum carries a sprinting soldier forward into the fall; a headshot drops
    straight down; a heavy round throws further than a pistol's.
 
