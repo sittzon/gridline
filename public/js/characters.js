@@ -241,6 +241,9 @@ function lookAt(F, p, st, key, me, social) {
 // Closed by a small turn of the jaw, the upper lip a little down and back, the upper lids raised to just touch the
 // iris; what opens the mouth (talking, panting, a wince, death) or closes the eyes (blinks, squints, heavy lids)
 // works from there. Exported to tune from the console (await import('/js/characters.js')).MOUTH_REST
+// The face's life between expressions (animateFace): m of drift for brows, mouth corners, cheeks and the upper lip;
+// rad of the jaw's give with the breath; the tension a fight sets (brow, lips pressed); rate of the drifts
+export const FACE_TONE = { brow: 0.0007, mouth: 0.0005, cheek: 0.0005, lip: 0.0003, breath: 0.012, tenseBrow: 0.45, tensePress: 1, rate: 1 };
 export const MOUTH_REST = { jaw: 0.065, lipY: -0.0014, lipZ: -0.0028, lidOpen: 0.2 };
 function animateFace(rig, p, st, dt) {
   const key = p.faceId ?? p.id, look = faceOf(key ?? 0), me = key != null && key === lookWorld.me, L0 = look;
@@ -296,6 +299,16 @@ function animateFace(rig, p, st, dt) {
     const e = Math.sin(Math.PI * Math.min(1, F.idleT / F.idleLen)) * (1 - aim) * alive * (1 - talk);
     if (F.idleK === 0) press = e; else if (F.idleK === 1) lift = e; else sniff = e * (1 - Math.abs(Math.sin(F.idleT * 9)) * 0.5);
   }
+  // tension: firing, being hit or a blast close by set the face - brows drawn down, lips pressed - and it eases off
+  // over ~15 s; a soldier in a fight doesn't wear the face of one standing about
+  F.tense = Math.min(1, Math.max(0, (F.tense || 0) - dt / 15) + (fire * 0.6 + wince + startle * 0.8) * dt * 3) * alive;
+  // muscle tone: never quite still between expressions - each brow, mouth corner and cheek and the upper lip drift a
+  // fraction of a millimetre on slow rhythms of their own (each soldier his own), and the jaw eases with the breath.
+  // Without it every face held a mask between its blinks (the user: 'very stiff')
+  const tone = FACE_TONE, tt = (F.toneT = (F.toneT ?? Math.random() * 100) + dt * tone.rate) * (st.toneK ||= 0.75 + Math.random() * 0.5);
+  const drift = (a, b) => (Math.sin(tt * a + b) * 0.6 + Math.sin(tt * a * 2.31 + b * 1.7) * 0.4) * alive * (1 - talk * 0.6);
+  const breathJaw = (0.5 + 0.5 * Math.sin(F.breath)) * tone.breath * alive * (1 - F.exert);
+  const tenseBrow = F.tense * tone.tenseBrow, tensePress = F.tense * tone.tensePress;
   const blink = o.blink ?? Math.max(bl * alive, dead * 0.72, startle, wince > 0.5 ? 1 : wince * 1.6);
   const squintL = o.squint ?? Math.max(aim * 0.7, F.exert * 0.12) + fire * 0.25 + wince * 0.4, squintR = o.squint ?? Math.max(aim * 0.22, F.exert * 0.12) + fire * 0.25 + wince * 0.4;
   const jaw = o.jaw ?? Math.max(0, pant * 0.3 + dead * 0.55 + wince * 0.3 + startle * 0.12 + talk * 0.34 - press * 0.1);
@@ -314,14 +327,15 @@ function animateFace(rig, p, st, dt) {
     rig.faceRot(N.lidUp, 1, 0, 0, -(cl * 0.52 - gy * 0.5) + MOUTH_REST.lidOpen * (1 - cl));
     rig.faceRot(N.lidLo, 1, 0, 0, cl * 0.16 + sq * 0.1);
     const bw = (L.brow + (left ? 1 : -1) * L.browTilt * 0.4) * 0.004 * k0;
-    rig.faceMove(N.brow, (left ? 1 : -1) * brow * 0.0012, -brow * 0.0035 + bw, 0);
-    rig.faceMove(N.mouth, (left ? -1 : 1) * snarl * 0.002, snarl * 0.003 - jaw * 0.004 + L.mouth * 0.0025 * k0, 0);
-    rig.faceMove(N.cheek, 0, (snarl * 0.5 + sq) * 0.003 + L.cheek * 0.003 * k0, L.cheek * 0.002 * k0);
+    const sd = left ? 0 : 2.4;   // (each side its own phase)
+    rig.faceMove(N.brow, (left ? 1 : -1) * (brow + tenseBrow) * 0.0012, -(brow + tenseBrow) * 0.0035 + bw + drift(0.37, sd) * tone.brow, 0);
+    rig.faceMove(N.mouth, (left ? -1 : 1) * snarl * 0.002, snarl * 0.003 - jaw * 0.004 + L.mouth * 0.0025 * k0 + drift(0.29, sd + 1.1) * tone.mouth - tensePress * 0.0008, 0);
+    rig.faceMove(N.cheek, 0, (snarl * 0.5 + sq) * 0.003 + L.cheek * 0.003 * k0 + drift(0.23, sd + 3.3) * tone.cheek, L.cheek * 0.002 * k0);
   }
   const MR = MOUTH_REST;
-  rig.faceRot('jaw', 1, 0, 0, -jaw * 0.42 + MR.jaw);
+  rig.faceRot('jaw', 1, 0, 0, -jaw * 0.42 + MR.jaw - breathJaw + tensePress * 0.02);
   rig.faceMove('jaw', 0, -Math.max(0, L.chin) * 0.0035 * k0, L.chin * 0.0045 * k0);
-  rig.faceMove('lip_up', 0, snarl * 0.0022 + L.lipUp * 0.001 * k0 + MR.lipY, MR.lipZ);
+  rig.faceMove('lip_up', 0, snarl * 0.0022 + L.lipUp * 0.001 * k0 + MR.lipY + drift(0.31, 5.2) * tone.lip - tensePress * 0.0006, MR.lipZ);
 }
 
 // ---------------------------------------------------------------- clip sampling & blending

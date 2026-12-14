@@ -406,6 +406,11 @@ move. Kessar's own versions after Vael's are approved on the reel.
   unprotected, brows not kept whole there); both now as on the middle level. Not done: the material mask (the per-
   vertex material id already separates cloth, webbing, leather, metal, skin, eyes, hair and lenses, so the shader
   can treat each its own way without one); stiffness in motion (expressions, the face's own idle life) is animation.
+- *The face's life between expressions (2026-12-14):* `animateFace` adds muscle tone - each brow, mouth corner, cheek
+  and the upper lip drifting under a millimetre on slow rhythms of their own, each soldier his own - the jaw easing
+  with the breath at rest, and tension: firing, a hit or a blast close by draw the brows down and press the lips,
+  easing off over ~15 s (`FACE_TONE` in `characters.js`, tunable from the console). Seen working in the lab at ten
+  times the size; at its own size it's for the user to judge in motion.
 - **Where he was hit:** up to four dark patches per soldier at hit points in the skin shader. Small, and it makes a
   hit feel like it landed.
 - *Done (2026-12-14), client only:* in `SKIN_FS`, in the rest frame (feet at 0, facing -z) so it stays on the cloth:
