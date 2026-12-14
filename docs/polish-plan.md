@@ -493,6 +493,12 @@ Always on screen, so every part counts double.
 Four to six spring bones a class in the character build (aerial, two pouch flaps, the helmet's strap ends, a sling
 on the long gun), stepped as damped pendulums after `animate` and before `writePalette`, on the full and middle
 levels only. A sling alone changes how a held rifle reads.
+*The sling, first (2026-12-14), procedural rather than spring bones:* every long gun within `SLING.reach` (25 m, in
+view) has a two-point sling drawn as webbing (`writeSling` in `main.js`): from the front swivel (under the handguard,
+along from the primary's `fore`) up to the top of the left shoulder, and from the stock's swivel to behind the right
+armpit, each hanging in a loop (`sag` of its span), its slack a damped pendulum driven by the front swivel's
+acceleration (`st.sling`), so it swings and settles after a turn, a stop or a shot. `BF.sling = false` to compare.
+Seen on the lab's rifleman; dark webbing on dark camouflage, it reads up close and is lost by ~15 m.
 
 ---
 

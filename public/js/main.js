@@ -647,6 +647,7 @@ function drawSoldier(p, key) {
     instKeep(st, hwW, mark, hargs);   // (what it wrote, kept: the frames between this soldier's updates move it along, carryPose)
     if ((act.k === 1 || act.k === 3) && !p.seated && !working) throwHand(ww || dynShadow, hw, act, mx, my, mz, p, dist > 30);
     armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL, hw.frames);
+    if ((p.weapon || 0) === 0 && ww === dyn && dist < SLING.reach && !working && window.BF?.sling !== false) writeSling(rig, hw.gun, p, st, animDt);   // (the rifle's sling: near, in view)
     (st.aim ||= new Float32Array(16)).set(aimM); st.armed = true;
   } else st.armed = false;
   if (window.BF?.charCheck) {   // dev: flag skeletons with a bone far from the soldier (stretched skin)
@@ -9512,6 +9513,51 @@ function vaultHand(h, s) {
   vaultFr.r = (h.frames?.r) || FP_GRIP.r; h.frames = vaultFr;
 }
 const VM_WALL = 0.85, LAND_KICK = 1.4, vmDir = [0, 0, 0];   // (m: a wall nearer draws the first-person gun back; the landing spring's kick, m/s at a 10 m/s fall)
+// the long gun's sling (1h, drawn within SLING.reach m): two lengths of webbing hanging in loops - from the front swivel
+// (under the handguard, `front` in the gun's frame, along from the primary's fore) up to the top of the left shoulder,
+// and from the stock's swivel (`rear`) to behind the right armpit - each a curve sagging `sag` of its span, its slack
+// a damped pendulum driven by how the gun moves (st.sling: `k`, `c`, `gain`, at most `most` m), so it swings and
+// settles after a turn, a stop or a shot
+const SLING = { reach: 25, w: 0.03, th: 0.005, n: 6, front: [-0.026, -0.02, -0.07], rear: [-0.024, -0.03, 0.24], sag: [0.22, 0.12], k: 55, c: 5, gain: 0.012, most: 0.14, col: [0.17, 0.17, 0.13] };
+const slA = [0, 0, 0], slB = [0, 0, 0], slC = [0, 0, 0], slP = [0, 0, 0], slQ = [0, 0, 0], slF = [0, 0, 0];
+function writeSling(rig, gun, p, st, dt) {
+  const S = SLING, I = rig.index, prim = PRIMARIES[p.prim || 0] || PRIMARIES[0];
+  const W = (i) => rig.world[i], cl = W(I.clavicle_l), ul = W(I.upperarm_l), ur = W(I.upperarm_r), ch = W(I.spine_03);
+  const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+  // the swing: the front swivel's acceleration (from its last two places) pushes the slack the other way
+  mat4.transformPoint(gun, S.front[0], S.front[1], prim.fore + S.front[2], slA);
+  const sw = st.sling || (st.sling = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, p: null, v: [0, 0, 0] });
+  const h = Math.max(1e-3, Math.min(0.05, dt));
+  if (sw.p) {
+    for (const [k, j] of [['x', 0], ['y', 1], ['z', 2]]) {
+      const v = (slA[j] - sw.p[j]) / h, acc = (v - sw.v[j]) / h; sw.v[j] = v;
+      sw['v' + k] += (-S.k * sw[k] - S.c * sw['v' + k] - Math.max(-60, Math.min(60, acc)) * S.gain * S.k) * h;
+      sw[k] = Math.max(-S.most, Math.min(S.most, sw[k] + sw['v' + k] * h));
+    }
+  } else sw.p = [0, 0, 0];
+  sw.p[0] = slA[0]; sw.p[1] = slA[1]; sw.p[2] = slA[2];
+  // 1: the front swivel to the top of the left shoulder (most of the way out along the clavicle, over it, a little back)
+  slB[0] = cl[12] + (ul[12] - cl[12]) * 0.55 - fx * 0.03; slB[1] = cl[13] + (ul[13] - cl[13]) * 0.55 + 0.07; slB[2] = cl[14] + (ul[14] - cl[14]) * 0.55 - fz * 0.03;
+  strap(slA, slB, S.sag[0], sw, 1, ch);
+  // 2: the stock's swivel to behind the right armpit
+  mat4.transformPoint(gun, S.rear[0], S.rear[1], S.rear[2], slA);
+  slB[0] = ur[12] - fx * 0.1; slB[1] = ur[13] - 0.14; slB[2] = ur[14] - fz * 0.1;
+  strap(slA, slB, S.sag[1], sw, 0.5, ch);
+}
+function strap(a, b, sag, sw, swing, ch) {
+  const S = SLING, span = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  // the middle hangs sag x span below the line between its ends, pushed by the swing; a quadratic through it
+  slC[0] = (a[0] + b[0]) / 2 + sw.x * swing * 2; slC[1] = (a[1] + b[1]) / 2 - sag * span * 2 + sw.y * swing * 2; slC[2] = (a[2] + b[2]) / 2 + sw.z * swing * 2;
+  slP[0] = a[0]; slP[1] = a[1]; slP[2] = a[2];
+  for (let i = 1; i <= S.n; i++) {
+    const t = i / S.n, u = 1 - t;
+    slQ[0] = u * u * a[0] + 2 * u * t * slC[0] + t * t * b[0]; slQ[1] = u * u * a[1] + 2 * u * t * slC[1] + t * t * b[1]; slQ[2] = u * u * a[2] + 2 * u * t * slC[2] + t * t * b[2];
+    // (the webbing's broad side away from the chest)
+    slF[0] = (slP[0] + slQ[0]) / 2 - ch[12]; slF[1] = 0; slF[2] = (slP[2] + slQ[2]) / 2 - ch[14];
+    beamMatrix(slP, slQ, S.th, S.w, slF); dyn.raw(segM, S.col, MAT.CLOTH, SHAPE.BOX);   // (its thin side along slF)
+    slP[0] = slQ[0]; slP[1] = slQ[1]; slP[2] = slQ[2];
+  }
+}
 const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
 function deathFall(rp, k, v, w, head = 0) {
   let sx, sz, blastD = Infinity;
