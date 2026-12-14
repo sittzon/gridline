@@ -387,7 +387,14 @@ The mocap path stays open and nothing here closes it: a session of your own late
    where he stands:* `death_drop` (`DEATHS[7]`, `build_characters.py`), death_fwd's fall with the knees going twice
    as soon, no shove or arch, the head lolling and the arms falling limp from the rifle's hold (the crouched death
    tried first, played from standing, flung an arm up). Its end is death_fwd's - face down, the arms out to the sides,
-   as death_fwd's own is on the medic. The heavier round's longer throw isn't done (it means scaling the clip's travel).
+   as death_fwd's own is on the medic. *A heavier round throws further (2026-12-14):* the kill's weapon gives the physical
+   fall a push along the shot (`KILL_PUSH` in `main.js` by `KW`, kept as `rp.killPush` by `deathFall`; `Ragdoll.push`):
+   a pistol 0.4 m/s, a rifle 1, the machine guns 1.5-1.8, the marksman rifle 2.2, a shotgun 2.6 up close (less with
+   distance), cannon and blasts 3-4.8 (a blast's by how near); halved for a runner, none for a head shot standing. It's
+   weighted by height over the feet, so the top of him is knocked back over feet that stay put (pushed alike, the
+   planted feet's friction ate it), and the ragdoll now follows the clip's shape for its first 0.8 s without being
+   drawn back to its place on the ground (which had undone the push). Reel `deaths-weapons`: the pistol's body lands
+   nearest, the marksman rifle's and shotgun's ~0.3 m further back; modest, as a round really is. `BF.killPush = false`.
 
 ### 1e. Missing states - M
 - **Swimming:** treading water and a stroke, blended by speed; the weapon slung. Today a swimmer plays a land gait.

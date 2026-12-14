@@ -93,6 +93,16 @@ export class Ragdoll {
     this.P0 = new Float32Array(this.P);
     this.held = new Set([...TRUNK, ...AIM.map((a) => a[0]), 'hand_l', 'hand_r', 'ball_l', 'ball_r'].map((n) => rig.index[n]).filter((i) => i !== undefined));
   }
+  // a push along (x, z), a little up, at v m/s (main.js KILL_PUSH): by height over the feet - the chest and head take
+  // all of it, the hips most, the knees some, the feet next to none - so a round knocks the top of him back over
+  // feet that stay put (pushed alike, the planted feet's friction ate it)
+  push(x, z, v) {
+    const P = this.P, fy = Math.min(P[IX.foot_l * 3 + 1], P[IX.foot_r * 3 + 1]), top = Math.max(0.5, P[IX.spine_03 * 3 + 1] - fy);
+    for (let i = 0; i < N; i++) {
+      const o = i * 3, w = Math.max(0.1, Math.min(1, (P[o + 1] - fy) / top)), d = v * w * RAG.sub;
+      this.Q[o] -= x * d; this.Q[o + 1] -= 0.18 * d; this.Q[o + 2] -= z * d;
+    }
+  }
   // dt in s; map: heightAt and queryBoxes (the live map); pose: the death clip's points this frame (ragPoints), followed
   // a while (RAG.follow)
   step(dt, map, pose) {
@@ -111,7 +121,10 @@ export class Ragdoll {
         }
       }
       const fk = pose ? RAG.follow * Math.max(0, 1 - this.t / RAG.followT) : 0;
-      if (fk > 0) for (let k = 0; k < N * 3; k++) P[k] += (pose[k] - P[k]) * fk;
+      if (fk > 0) {   // (the clip's shape, carried along with the body's own drift over the ground: drawn back to where the clip has him, a push was undone)
+        const ox = P[0] - pose[0], oz = P[2] - pose[2];
+        for (let k = 0; k < N * 3; k += 3) { P[k] += (pose[k] + ox - P[k]) * fk; P[k + 1] += (pose[k + 1] - P[k + 1]) * fk; P[k + 2] += (pose[k + 2] + oz - P[k + 2]) * fk; }
+      }
       for (let it = 0; it < RAG.iter; it++) {
         for (let L = 0; L < LINKS.length; L++) {
           const [a, b, lo, hi] = LINKS[L], r = this.rest[L], oa = a * 3, ob = b * 3;

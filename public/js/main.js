@@ -585,7 +585,7 @@ function drawSoldier(p, key) {
   // else the clip's, settled on what's under it as it ends (settleBody: turned to the slope, its limbs onto the ground)
   if (dead > 0 && map && !p.seated) {
     for (const r of ragAwake) if (G.time - r.seen > 1) ragAwake.delete(r);   // (one no longer drawn - out of view, its soldier gone - frees its place)
-    if (!st.rag && st.deadT >= RAGDOLL.after && st.deadT < RAGDOLL.until && dist < RAGDOLL.reach && ragdollOn() && map.heightAt(p.x, p.z) > WATER_LEVEL - SWIM.depth && ragAwake.size < RAGDOLL.most) { st.rag = new Ragdoll(rig, st.ragPrev); ragAwake.add(st.rag); }
+    if (!st.rag && st.deadT >= RAGDOLL.after && st.deadT < RAGDOLL.until && dist < RAGDOLL.reach && ragdollOn() && map.heightAt(p.x, p.z) > WATER_LEVEL - SWIM.depth && ragAwake.size < RAGDOLL.most) { st.rag = new Ragdoll(rig, st.ragPrev); ragAwake.add(st.rag); const kp = p.killPush; if (kp && kp.v > 0 && window.BF?.killPush !== false) st.rag.push(kp.x, kp.z, kp.v); }
     if (st.rag) st.rag.seen = G.time;
     if (st.rag) {
       if (!st.rag.asleep) { st.rag.step(Math.min(animDt, 0.05), map, ragPoints(rig, ragPose)); if (st.rag.asleep) ragAwake.delete(st.rag); }   // (the clip's pose, followed a while)
@@ -7754,7 +7754,7 @@ function newRemote(id, pa) {
   return {
     id, walk: Math.random() * 6, speed: 0, spotted: 0, deadAt: 0, x: pa.x, y: pa.y, z: pa.z, alive: pa.alive, seenStamp: 0,
     vx: 0, vz: 0, vy: 0, yaw: 0, pitch: 0, lean: 0, team: 0, crouch: 0, prone: 0, weapon: 0, prim: 0, att: 0, reload: 0, health: 0, ads: 0, sprint: 0,
-    veh: -1, seat: 0, spawnSafe: false, repairing: 0, squad: undefined, exposed: false, name: '', mv: 0, mvAt: undefined, chute: 0, chuteAt: 0, chuteYaw: 0, revivedAt: 0,
+    veh: -1, seat: 0, spawnSafe: false, repairing: 0, squad: undefined, exposed: false, name: '', mv: 0, mvAt: undefined, chute: 0, chuteAt: 0, chuteYaw: 0, revivedAt: 0, killPush: null,
     stepAcc: 0, stepSide: 0, toolK: 0, stabT: 0, shotAt: 0, shotN: 0, throwAt: undefined, throwWhat: undefined,
     flinchAt: undefined, flinchK: undefined, flinchX: 0, flinchZ: 0, flinchSide: 0, fallVar: undefined,
     board: null, rideVeh: undefined, seatAt: null, foot: undefined, body: null,
@@ -7806,7 +7806,7 @@ function updateRemote(renderTick, dt) {
     r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.prim = src.prim; r.att = src.att; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
     r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.repairing = src.alive && src.veh < 0 ? src.repairing : 0; r.squad = G.roster.get(id)?.squad;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
-    if (r.alive) { r.deadAt = 0; if (!wasAlive) { r.fallVar = null; r.markN = 0; r.mud = 0; } }   // (fallVar: set by E.KILL, which arrives before the interpolated snapshot shows the death; a new life comes clean)
+    if (r.alive) { r.deadAt = 0; if (!wasAlive) { r.fallVar = null; r.killPush = null; r.markN = 0; r.mud = 0; } }   // (fallVar: set by E.KILL, which arrives before the interpolated snapshot shows the death; a new life comes clean)
     // mud down the front: lying on wet ground builds it (soaked through in ~15 s of rain), and it dries and flakes off
     // over a few minutes (the skin shader's uDirt.x)
     if (dt > 0) { const wet = renderer.E?.wet || 0, pal = renderer.map && renderer.biomePal(), bio = !pal || !(pal.snow > 0 || pal.sand > 0); r.mud = clamp((r.mud || 0) + (r.prone && r.alive && bio ? wet * dt / 15 : -dt / 240), 0, 1); }
@@ -9668,6 +9668,10 @@ function strap(a, b, sag, sw, swing, ch) {
     slP[0] = slQ[0]; slP[1] = slQ[1]; slP[2] = slQ[2];
   }
 }
+// the push a kill gives the physical fall (m/s along the shot, a little up: Ragdoll.push), by what killed him (KW):
+// a pistol barely, a rifle a little, the marksman rifle and machine guns more, a shotgun up close most of the guns';
+// cannon and blasts the most, a blast's by how near (reach m)
+const KILL_PUSH = { reach: 9, 18: 0.4, 0: 1.0, 13: 0.95, 16: 0.8, 14: 1.5, 6: 1.6, 23: 1.8, 15: 2.2, 17: 2.6, 4: 4.2, 20: 3.2, 21: 3.4, 1: 4.5, 2: 4.0, 7: 4.2, 19: 4.8, 22: 4.5 };
 const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
 function deathFall(rp, k, v, w, head = 0) {
   let sx, sz, blastD = Infinity;
@@ -9685,6 +9689,11 @@ function deathFall(rp, k, v, w, head = 0) {
     if (kp) { sx = kp.x; sz = kp.z; }
   }
   const dx = sx === undefined ? 0 : rp.x - sx, dz = sx === undefined ? 0 : rp.z - sz, l = Math.hypot(dx, dz);
+  // what the round or the blast gives the physical fall (ragdoll.js, KILL_PUSH): a heavier round throws further, a
+  // blast by how near; running, his own pace does most of it; a head shot standing drops him where he is
+  const kp0 = KILL_PUSH[w] ?? 0, near = blastD < Infinity ? Math.max(0, 1 - blastD / KILL_PUSH.reach) : w === KW.SHOTGUN ? Math.max(0.25, 1 - l / 25) : 1;
+  const run = Math.hypot(rp.vx || 0, rp.vz || 0) > DEATH_RUN ? 0.5 : 1, dropped = head && Math.hypot(rp.vx || 0, rp.vz || 0) < 2.5 && !(blastD < 6);
+  rp.killPush = l < 0.3 || dropped ? null : { x: dx / l, z: dz / l, v: kp0 * near * run };
   const sy = Math.sin(rp.yaw || 0), cy = Math.cos(rp.yaw || 0);
   const f = l < 0.3 ? 0 : (-sy * dx - cy * dz) / l, rt = l < 0.3 ? 0 : (cy * dx - sy * dz) / l;   // along the victim's forward and right (shared/sim.js)
   if (blastD < 6 && f < -0.5) return 4;
