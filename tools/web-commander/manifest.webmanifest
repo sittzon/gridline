@@ -1,0 +1,17 @@
+{
+  "name": "Gridline Commander",
+  "short_name": "Commander",
+  "description": "Watch and run a Gridline server: the battle, its players, its history.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#121411",
+  "theme_color": "#1a1d19",
+  "icons": [
+    { "src": "/wc/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/wc/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/wc/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/wc/icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

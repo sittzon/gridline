@@ -46,7 +46,7 @@ const cars = (game) => game.vehicles.filter((v) => VDEF[v.type].rail);
 test('the armoured train runs the line end to end and back, its cars together', () => {
   const game = new Game({ seed: 44, bots: 0, log: () => {}, weather: 'clear' });
   const C = cars(game), rw = game.map.railways[0], [lo, hi] = trainLimits(game.map, rw);
-  assert.deepEqual(C.map((v) => v.type), [VT.TRAIN_CAR, VT.TRAIN_LOCO, VT.TRAIN_CAR], 'a locomotive between two wagons');
+  assert.deepEqual(C.map((v) => v.type), [VT.TRAIN_CAR, VT.TRAIN_CAR, VT.TRAIN_LOCO], 'the locomotive at an end, never between the wagons');
   let min = Infinity, max = -Infinity, turns = 0, last = C[0].rd;
   for (let t = 0; t < 360; t += 0.5) {
     seconds(game, 0.5);
@@ -147,6 +147,11 @@ test('a rocket cuts the line; an engineer standing at the cut mends it', () => {
   const C = cars(game), rw = game.map.railways[0], cum = railCum(rw), P = RAIL.piece / RAIL.step, [lo, hi] = trainLimits(game.map, rw);
   const k = rw.pieces.findIndex((_, k) => (cum[k * P] - C[1].rs) * C[1].rd > 60 && cum[k * P] > lo + 30 && cum[k * P] < hi - 30), id = rw.pieces[k];
   const at = railPieceAt(game.map, id), W = WEAPONS[1];
+  // the train's own shells don't cut it (Game.trainShot): its 30 mm fired down at the track, many times over
+  const pr = { veh: C[0].id };
+  assert.ok(game.trainShot(pr), 'a wagon\'s shell is the train\'s own');
+  for (let i = 0; i < 40; i++) game.explode(at[0], at[1] + 0.2, at[2], BOOM.ROCKET, W.radius, W.dmg, W.blockDmg, W.blockRadius, -1, KW.LAUNCHER, null, W.vehDmg, -1, game.trainShot(pr));
+  assert.equal(game.map.alive[id], 1, 'the train\'s own guns leave its track whole');
   game.explode(at[0], at[1] + 0.2, at[2], BOOM.ROCKET, W.radius, W.dmg, W.blockDmg, W.blockRadius, -1, KW.LAUNCHER, null, W.vehDmg, -1);
   assert.equal(game.map.alive[id], 0, 'a rocket on the track cuts it');
   assert.ok(game.destroyed.includes(id));
@@ -167,11 +172,11 @@ test('a rocket cuts the line; an engineer standing at the cut mends it', () => {
 import { BTN } from '../shared/constants.js';
 import { seatAim, WAGON_MG } from '../shared/vehicles.js';
 import { wrapAngle } from '../fieldkit/core/math.js';
-test('the wagons face out, their guns at the train\'s ends; its holders fire the 30 mm and the machine gun, never into their own train', () => {
+test('the wagons face away from the locomotive; its holders fire the 30 mm and the machine gun, never into their own train', () => {
   const game = new Game({ seed: 44, bots: 1, log: () => {}, weather: 'clear' });
   seconds(game, 1);
-  const C = cars(game), [W0, , W2] = C;
-  assert.ok(Math.abs(wrapAngle(W0.yaw - W2.yaw)) > 3, 'the leading wagon turned round');
+  const C = cars(game), [W0, W2, L] = C;
+  assert.ok(Math.abs(wrapAngle(W0.yaw - L.yaw)) > 3 && Math.abs(wrapAngle(W2.yaw - L.yaw)) > 3, 'both wagons turned round');
   const [p] = [...game.players.values()];
   p.bot = null; p.team = 0; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, false);
   game.holds[0].owner = 0; for (const v of C) v.team = 0;
@@ -188,11 +193,28 @@ test('the wagons face out, their guns at the train\'s ends; its holders fire the
   Object.assign(p.s, { veh: W2.id, seat: 0 }); W2.occ[0] = p.id;
   assert.ok(fire(W2.yaw + 0.5, 0.1) > 0, 'the 30 mm fires');
   assert.ok(Math.abs(wrapAngle(W2.turret - W2.yaw)) <= VDEF[VT.TRAIN_CAR].turret.arc + 1e-6, 'within its arc');
+  // the inner wagon's: laid straight ahead over the outer wagon, it holds its fire (the outer one's doesn't)
+  assert.equal(fire(W2.yaw, 0.05, 60), 0, 'not over the outer wagon');
+  W2.occ[0] = -1; W0.occ[0] = p.id; Object.assign(p.s, { veh: W0.id, seat: 0 });
+  assert.ok(fire(W0.yaw, 0.05, 60) > 0, 'the outer wagon\'s fires ahead');
+  W0.occ[0] = -1; W2.occ[0] = p.id; Object.assign(p.s, { veh: W2.id, seat: 0 });
   // the machine gun (seat 1): aimed straight back over the locomotive, it's held off it
   W2.occ[0] = -1; W2.occ[1] = p.id; Object.assign(p.s, { veh: W2.id, seat: 1 });
   const d = seatAim(W2, 1, W2.yaw + Math.PI, 0, [0, 0, 0]), back = wrapAngle(Math.atan2(-d[0], -d[2]) - (W2.yaw + Math.PI));
   assert.ok(Math.abs(back) >= WAGON_MG.clear - 1e-6, 'not back over the locomotive');
   assert.ok(fire(W2.yaw + Math.PI / 2, 0) > 0, 'the machine gun fires');
+});
+
+test('no seat in a train the other side holds; its riding seats while nobody does', () => {
+  const game = new Game({ seed: 44, bots: 1, log: () => {}, weather: 'clear' });
+  seconds(game, 1);
+  const [W0] = cars(game), [p] = [...game.players.values()];
+  p.team = 0;
+  game.holds[0].owner = 1;
+  for (let seat = 0; seat < 4; seat++) assert.equal(game.takeable(p, W0, seat), false, `seat ${seat} refused`);
+  game.holds[0].owner = -1;
+  assert.equal(game.takeable(p, W0, 0), false, 'its gun its holders\' alone');
+  assert.equal(game.takeable(p, W0, 2), true, 'a riding seat while nobody holds it');
 });
 
 // Never rails in the air: under every point of the line in the combat area, the ground as graded or its deck (the

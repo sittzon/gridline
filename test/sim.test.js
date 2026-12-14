@@ -1153,7 +1153,7 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: 'abf3e925', '42@countryside': '821e5b8d', 7: '18bfb9c3', '99@countryside': 'de083830', 2024: '1d146718' };   // (2024: a railway along the front, shared/map.js RAIL - refreshed for its bed graded clear of the land and a curve required, then for its bed filled by the shore and a deck wherever the ground still falls away under it. Refreshed for seeded shapes - 1337 kept classic - and then for the land beyond the combat area: the edge hills off the finished ground, the skirt, shared/skirt.js; then for the signature props on seeded levels; then for power lines joined to the nearest pole, ended with guy wires)
+  const GOLDEN = { 1337: '987b6e36', '42@countryside': 'c251ea1a', 7: '68a355db', '99@countryside': '9ee406fd', 2024: '216959db' };   // (refreshed for a jeep at every flag, FLAG_JEEP; 2024: a railway along the front, shared/map.js RAIL - refreshed for its bed graded clear of the land and a curve required, then for its bed filled by the shore and a deck wherever the ground still falls away under it. Refreshed for seeded shapes - 1337 kept classic - and then for the land beyond the combat area: the edge hills off the finished ground, the skirt, shared/skirt.js; then for the signature props on seeded levels; then for power lines joined to the nearest pole, ended with guy wires)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
 });
 
@@ -1507,7 +1507,7 @@ test('levels choose their size: alpine winter 600 m with its HQs, flags and cabl
       const own = m.vehicleSpawns.filter((sp) => sp.team === team && sp.type !== 3);
       assert.equal(own.filter((sp) => sp.type === 0).length, 2, `${lvl}: team ${team} two tanks`);
       assert.equal(own.filter((sp) => sp.type === 1 && !sp.field).length, 3, `${lvl}: team ${team} three depot jeeps`);
-      const out = own.filter((sp) => sp.field);
+      const out = own.filter((sp) => sp.field && !sp.flag);   // (not the flags' own jeeps, FLAG_JEEP)
       assert.equal(out.length, 1, `${lvl}: team ${team} a jeep out by a building`);
       const h = m.hqs[team], f = out[0];
       assert.ok(Math.hypot(f.x - h.x, f.z - h.z) > 80, `${lvl}: well out from the HQ`);
@@ -1518,7 +1518,7 @@ test('levels choose their size: alpine winter 600 m with its HQs, flags and cabl
       if (p.type !== 3 && q.type !== 3) assert.ok(Math.hypot(p.x - q.x, p.z - q.z) > 8, `${lvl}: vehicles ${i} and ${j} apart`);
     }
   }
-  assert.equal(c.vehicleSpawns.filter((sp) => sp.type !== 3).length, 8, 'a standard level keeps its eight');
+  assert.equal(c.vehicleSpawns.filter((sp) => sp.type !== 3 && !sp.flag).length, 8, 'a standard level keeps its eight (and the flags\' jeeps)');
   // a soldier walks on past the bigger level's combat line (288) into the land beyond it (shared/skirt.js), and is
   // held at its hard limit out there (the guard, not physics, keeps him in the fight: server tests)
   const s = createPlayerState(); s.alive = 1; s.x = 280; s.z = 0; s.y = a.heightAt(280, 0) + 1;

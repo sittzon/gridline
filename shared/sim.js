@@ -206,7 +206,7 @@ function moveOnFoot(s, map, dt, b, mx, mz, swim, ev) {
   if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone && !swim && !s.mv && mz > 0.3 && startClimb(s, map)) { ev.climbed = s.mv; stepClimb(s, dt, ev); return; }
   if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone) { s.vy = PLAYER.jump * (inWater ? 0.6 : wired ? 0.45 : 1); s.onGround = 0; ev.jumped = true; }
   if (s.chute === 1 && (s.vy <= CHUTE.openVy || s.y - (map.solidAt ? map.solidAt(s.x, s.z) : map.heightAt(s.x, s.z)) < CHUTE.openAgl)) { s.chute = 2; ev.chute = true; }
-  if (s.chute === 2) s.vy += (-CHUTE.sink - s.vy) * Math.min(1, CHUTE.brake * dt);   // under the canopy: braked hard, then sinking
+  if (s.chute === 2) s.vy += (-(b & (BTN.CROUCH | BTN.PRONE) ? CHUTE.spill : CHUTE.sink) - s.vy) * Math.min(1, CHUTE.brake * dt);   // under the canopy: braked hard, then sinking (faster with crouch or prone held: air spilled)
   else s.vy += PLAYER.gravity * dt;
   if (s.vy < -40) s.vy = -40;
 
@@ -364,7 +364,9 @@ export function stepPlayer(s, inp, map, dt) {
 
   // --- stance ---
   const swim = isSwimming(s, map);
-  const wantCrouch = (b & BTN.CROUCH) !== 0 && !swim, wantProne = (b & BTN.PRONE) !== 0;
+  // (under an open canopy crouch and prone don't change the stance - the handles and lines are hung off the standing
+  // eye - they spill air from it instead: moveOnFoot, CHUTE.spill)
+  const wantCrouch = (b & BTN.CROUCH) !== 0 && !swim && s.chute !== 2, wantProne = (b & BTN.PRONE) !== 0 && s.chute !== 2;
   const deep = s.y < WATER_LEVEL - 0.25;
   if (wantProne && s.onGround && !deep) { s.prone = 1; s.crouch = 0; }
   else if (s.prone && (!wantProne || deep)) {

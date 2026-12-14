@@ -43,6 +43,13 @@ function upgrade(headers) {
 test('the page and its scripts are served; nothing else without signing in', async () => {
   assert.equal((await fetch(`${B}/`)).status, 200);
   assert.equal((await fetch(`${B}/wc/core.js`)).status, 200);
+  const man = await fetch(`${B}/wc/manifest.webmanifest`);   // (installed as an app: its manifest and every icon it names)
+  assert.equal(man.status, 200);
+  for (const icon of (await man.json()).icons) {
+    const r = await fetch(`${B}${icon.src}`);
+    assert.equal(r.status, 200, icon.src);
+    assert.equal(r.headers.get('content-type'), icon.type, icon.src);
+  }
   assert.equal((await fetch(`${B}/shared/protocol.js`)).status, 200);
   assert.equal((await fetch(`${B}/api/stats`)).status, 401);
   assert.equal((await fetch(`${B}/index.html`)).status, 401);   // (the game's own files aren't this port's)
@@ -120,4 +127,17 @@ test('the history: a player joining shows online, and a kick ends their session'
   const s = after.recent.find((x) => x.name === 'Historian');
   assert.equal(s.why, 'kicked'); assert.ok(!s.live);
   ws.close();
+});
+
+test('the profiles: signed in only, and with records off the list is empty', async () => {
+  assert.equal((await fetch(`${B}/api/players`)).status, 401);
+  const r = await fetch(`${B}/api/players`, { headers: { Cookie: cookie } });
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  assert.equal(d.enabled, false);
+  assert.deepEqual(d.players, []);
+  const pid = 'A'.repeat(43), w = await (await fetch(`${B}/api/players?pid=${pid}`, { headers: { Cookie: cookie } })).json();   // (the code lookup: where a key's record is)
+  assert.deepEqual(w, { pid, now: pid, moved: false, known: false });
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/players`)).status, 404);   // (the game's port: loopback and the secret)
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/players`, { headers: { 'X-Gridline-Admin': ADMIN_TOKEN } })).status, 200);
 });

@@ -3,9 +3,10 @@
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
+  BONUS,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
-import { passPath, rampAt } from '../shared/flyover.js';
+import { passPath, rampAt, jumpTime } from '../shared/flyover.js';
 import { carrierCourses } from '../shared/carrier.js';
 import { cleanDevice } from '../shared/device.js';
 import {
@@ -86,7 +87,7 @@ class Player {
 }
 
 export const START_COUNTDOWN = 5;   // s from the commander's START to the battle (the match lobby)
-// the armoured train's cars (shared/train.js), after every other vehicle: wagon, locomotive, wagon on each railway
+// the armoured train's cars (shared/train.js), after every other vehicle: wagon, wagon, locomotive on each railway
 function trainSpawns(map) {
   const out = [];
   (map.railways || []).forEach((rw, line) => TRAIN_CARS.forEach((type, car) => out.push({ type, team: 0, x: rw.pts[0][0], z: rw.pts[0][2], yaw: 0, line, car })));
@@ -148,6 +149,7 @@ export class Game {
     this.vote = null;   // the next-map vote on the round-end card: { options: [level keys], votes: Map(player id -> option), open }
     this.bans = { tokens: new Set(), ips: new Map(), pids: new Set() };   // kicked by the commander: the token and profile for the match's life, the address a while   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
     this.mutedPids = new Set();   // muted profiles: a rejoin is still muted
+    this.kept = new Map();   // profile -> the round so far of a human who left it ({ score, kills, deaths, st, medals, team, squad }): back in the same round, they pick it up (attach)
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
     this.maps = maps || new MapFiles();   // what this server built, as the clients get it (server/maps.js; one store for every match: server/lobby.js)
@@ -182,8 +184,7 @@ export class Game {
     this.wildfire.onBurnt = (it) => this.evAll().u8(E.BURN).u8(it.kind | 4).u16(it.i).u8(it.dur);
     this.trains = null; this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map), ...trainSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js; then the armoured train's cars, shared/train.js)
     this.events = new EventQueue(1024);   // events for everyone
-    this.passes = [];   // the transport planes' passes under way (startPasses): { team, tick0, path, next }
-    this.passesLeft = 0; this.nextPass = 0;   // the round's mid-round passes still to come, and when the next sets out
+    this.passes = [];   // the transport planes' passes under way or mustering (startPasses, callPass): { team, tick0, path, next }
     if (this.started) this.startPasses();
     this.parked = []; this.parkedIds = new Uint8Array(256);   // this tick's parked tanks and jeeps (findParked)
     this.common = new Writer(4096);
@@ -300,6 +301,7 @@ export class Game {
     return true;
   }
   removePlayer(p, why = 'left') {
+    if (!p.bot && p.pid && why !== 'kicked') this.kept.set(p.pid, { score: p.score, kills: p.kills, deaths: p.deaths, st: p.st, medals: p.medals, team: p.team, squad: p.squad });   // (a closed window, a timeout, another device)
     this.leaveVehicle(p, false);
     this.players.delete(p.id);
     if (!p.bot) this.onSession?.('leave', p, why);
@@ -583,6 +585,7 @@ export class Game {
       p.pid = pid || '';
       if (p.pid && this.mutedPids.has(p.pid)) p.muted = true;
       p.level = this.levelOf?.(p) || 0;
+      this.restoreKept(p);
       this.joinFriend(p, withPid);
       this.onSession?.('join', p);
     }
@@ -607,6 +610,22 @@ export class Game {
     this.spectators.add(p);
     this.sendMap(p);
     return p;
+  }
+
+  // a profile back in the round it left (a closed window reopened, a new tab, the grace run out): its score, kills,
+  // deaths, stats and medals as they were, and its side and squad if there's room (else where addPlayer put it)
+  restoreKept(p) {
+    const k = p.pid && this.kept.get(p.pid);
+    if (!k) return;
+    this.kept.delete(p.pid);
+    p.score = k.score; p.kills = k.kills; p.deaths = k.deaths; p.st = k.st; p.medals = k.medals;
+    p.carried = { kills: k.kills, deaths: k.deaths, score: k.score, medals: k.medals, st: { ...k.st } };   // (counted already in the play history: server/history.js leaves it out)
+    if (k.team !== p.team || k.squad !== p.squad) {
+      const humans = (t) => [...this.players.values()].filter((q) => !q.bot && q !== p && q.team === t).length;
+      if (k.team === p.team || humans(k.team) <= humans(1 - k.team)) { this.assignSquad(p, k.team, k.squad) || this.assignSquad(p, k.team); this.balanceBots(); }
+    }
+    this.rosterDirty = true;
+    this.log(`[net] ${p.name} picked up their round (score ${p.score})`);
   }
 
   // the first half of a join or a new round: which map this is. Nothing of the world follows until it's confirmed.
@@ -738,7 +757,7 @@ export class Game {
         p.conn?.send(w.bytes());
         break;
       }
-      case C.SPAWN: { p.spawnChoice = r.u8(); const c = r.left ? r.u8() : p.cls; if (c <= CLASS.ENGINEER) p.cls = c; p.primChoice = r.left ? r.u8() : p.primChoice; p.attChoice = r.left ? r.u8() : p.attChoice; this.rosterDirty = true; break; }   // class, primary and attachments bytes optional
+      case C.SPAWN: { p.spawnChoice = r.u8(); if (p.spawnChoice === AIRDROP_SPAWN && !p.alive) this.callPass(p.team); const c = r.left ? r.u8() : p.cls; if (c <= CLASS.ENGINEER) p.cls = c; p.primChoice = r.left ? r.u8() : p.primChoice; p.attChoice = r.left ? r.u8() : p.attChoice; if (r.left) p.dropAt = r.u8() / 255; this.rosterDirty = true; break; }   // class, primary and attachments bytes optional
       case C.CHAT: {
         const msg = r.str().replace(/[\u0000-\u001f]/g, '').trim().slice(0, 120);
         if (msg && p.muted) { if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str('You are muted by the server admin'); }   // (only they hear it)
@@ -1031,7 +1050,10 @@ export class Game {
   // A seat a player can take: an empty one, or - for a real player - one a bot on their own team is sitting in
   // (the bot gives it up: see yieldSeat).
   takeable(p, v, seat) {
-    if (VDEF[v.type].rail && seat < 2 && this.holds?.[v.line]?.owner !== p.team) return false;   // (the train's guns: its holders' alone)
+    if (VDEF[v.type].rail) {   // the train: its guns its holders' alone, and none of it while the other side holds it (climb aboard to take it)
+      const owner = this.holds?.[v.line]?.owner ?? -1;
+      if (owner !== p.team && (seat < 2 || owner >= 0)) return false;
+    }
     const o = v.occ[seat];
     if (o < 0) return true;
     const q = !p.bot && this.players.get(o);
@@ -1285,6 +1307,12 @@ export class Game {
       if (attacker && amount > 0) {
         this.evTo(attacker).u8(E.VHIT).u8(v.id).u16(Math.round(amount)).u8(v.hp <= 0 ? 1 : 0);
         attacker.score += Math.round(amount * 0.15);
+        if (attacker.team !== v.team) {
+          const h = (v.hurtBy ||= new Map()), was = h.get(attacker.id);
+          h.set(attacker.id, { d: (was && this.tick - was.t <= BONUS.vehAssistWindow * TICK_RATE ? was.d : 0) + amount, t: this.tick });   // (for the wreck's assists)
+          const dr = this.crewDriver(attacker); if (dr) dr.driverAcc = (dr.driverAcc || 0) + amount * 0.15 * BONUS.driverDamage;
+          this.payDriverAcc(dr);
+        }
       }
       for (const id of v.occ) {
         const o = id >= 0 && this.players.get(id);
@@ -1316,7 +1344,17 @@ export class Game {
       v.occ[i] = -1;
       if (p && p.alive) { p.s.veh = -1; this.kill(p, attacker, KW.WRECK, false); }
     }
-    if (attacker && attacker.team !== v.team) { attacker.score += 300; if (!VDEF[v.type].invulnerable) this.stat(attacker, 'vehicles'); }
+    if (attacker && attacker.team !== v.team) {
+      attacker.score += 300; if (!VDEF[v.type].invulnerable) this.stat(attacker, 'vehicles');
+      for (const [id, h] of v.hurtBy || []) {   // those who'd done their share of wrecking it
+        const q = id !== attacker.id && this.players.get(id);
+        if (!q || q.team !== attacker.team || h.d < BONUS.vehAssistMin * VDEF[v.type].hp || this.tick - h.t > BONUS.vehAssistWindow * TICK_RATE) continue;
+        q.score += BONUS.vehAssist; this.aid(q, AID.VASSIST, attacker, BONUS.vehAssist); this.rosterDirty = true;
+      }
+      const dr = this.crewDriver(attacker);
+      if (dr) { dr.score += BONUS.driverVehicle; this.aid(dr, AID.DRIVER, attacker, BONUS.driverVehicle); this.rosterDirty = true; }
+    }
+    v.hurtBy?.clear();
     this.explode(v.x, v.y + 1.2, v.z, BOOM.VEHICLE, 8, 95, 220, 4, attacker ? attacker.id : -1, KW.WRECK, [3.6, 0.7], 120, v.id);
   }
 
@@ -1588,6 +1626,14 @@ export class Game {
     this.rosterDirty = true;
   }
   aid(q, kind, by, amount) { if (q.conn) this.evTo(q).u8(E.AID).u8(kind).u8(by ? by.id : 255).u8(clamp(Math.round(amount), 0, 255)); }
+  // the driver of the vehicle p fights from, when p is its crew and not its driver (the driver's bonus: BONUS)
+  crewDriver(p) {
+    if (!p || p.s.veh < 0 || p.s.seat === 0) return null;
+    const v = this.vehicles[p.s.veh], d = v && v.occ[0] >= 0 ? this.players.get(v.occ[0]) : null;
+    return d && d !== p && d.team === p.team ? d : null;
+  }
+  // a driver's share of the crew's damage points, paid in whole points as it adds up
+  payDriverAcc(d) { if (d && d.driverAcc >= 1) { const n = Math.floor(d.driverAcc); d.score += n; d.driverAcc -= n; this.rosterDirty = true; } }
   // the first hurt teammate on foot within reach of a kit takes it (the medic only once it's been out a moment)
   kitPickup(pr) {
     const age = (this.tick - pr.born) * DT;
@@ -1600,7 +1646,7 @@ export class Game {
       q.health = Math.min(PLAYER.maxHealth, q.health + KIT.heal);
       const medic = this.players.get(pr.owner) || null;
       this.aid(q, AID.KIT, medic, q.health - before);
-      if (medic && medic !== q) { medic.score += 10; this.aid(medic, AID.GAVE, q, q.health - before); this.stat(medic, 'healed', q.health - before); this.rosterDirty = true; }
+      if (medic && medic !== q && medic.team === q.team) { const pts = Math.round((q.health - before) * BONUS.heal); medic.score += pts; this.aid(medic, AID.GAVE, q, pts); this.stat(medic, 'healed', q.health - before); this.rosterDirty = true; }
       return true;
     }
     return false;
@@ -1643,7 +1689,7 @@ export class Game {
         const W = pr.def;
         if (pr.guide) this.steerGuided(pr, W);
         if (W.fuse && this.flakNear(pr, W)) {   // a flak round passing a helicopter: it bursts there
-          this.explode(pr.x, pr.y, pr.z, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg, -1);
+          this.explode(pr.x, pr.y, pr.z, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg, -1, this.trainShot(pr));
           this.dropProj(pr);
           continue;
         }
@@ -1667,7 +1713,7 @@ export class Game {
           const tt = Number.isFinite(t) ? Math.max(0, t - 0.15) : L;
           const owner = this.players.get(pr.owner) || null;
           if (hv) this.damageVehicle(hv, W.vehDmg * (rear ? 1.5 : 1), owner, W.kw);
-          this.explode(pr.x + dx * tt, pr.y + dy * tt, pr.z + dz * tt, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg * 0.45, hv ? hv.id : -1);
+          this.explode(pr.x + dx * tt, pr.y + dy * tt, pr.z + dz * tt, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg * 0.45, hv ? hv.id : -1, this.trainShot(pr));
           this.dropProj(pr);
           continue;
         }
@@ -1740,7 +1786,18 @@ export class Game {
     }
   }
 
-  explode(x, y, z, boom, radius, dmg, blockDmg, blockRadius, ownerId, weapon, crater = null, vehDmg = dmg, excludeVeh = -1) {
+  // a shell fired by the armoured train's own guns (pr.veh a car of it): its blast leaves the railway's track alone
+  trainShot(pr) {
+    const v = pr.veh >= 0 ? this.vehicles[pr.veh] : null;
+    return !!v && !!VDEF[v.type].rail;
+  }
+  // the railway's track pieces (map.railways[].pieces), as a set of box ids
+  trackIds() {
+    if (this._track?.map !== this.map) this._track = { map: this.map, ids: new Set((this.map.railways || []).flatMap((rw) => rw.pieces || [])) };
+    return this._track.ids;
+  }
+  // spareTrack: a blast of the train's own (trainShot) - the track it runs on isn't cut by it
+  explode(x, y, z, boom, radius, dmg, blockDmg, blockRadius, ownerId, weapon, crater = null, vehDmg = dmg, excludeVeh = -1, spareTrack = false) {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {   // (spawn beacons in reach: wrecked)
       const pr = this.projectiles[i];
       if (pr.type === PROJ.BEACON && Math.hypot(pr.x - x, pr.y - y, pr.z - z) < Math.max(BEACON.blast, radius * 0.5)) this.hurtBeacon(pr, BEACON.hp);
@@ -1772,7 +1829,7 @@ export class Game {
       if (d < radius * 0.8) this.damageVehicle(v, vehDmg * (1 - d / (radius * 0.8)), owner, weapon);
     }
     this.blastOwner = owner;   // credited if this brings a mast down on someone
-    const out = damageBoxesInRadius(this.map, x, y, z, blockRadius, blockDmg);
+    const out = damageBoxesInRadius(this.map, x, y, z, blockRadius, blockDmg, [], spareTrack ? this.trackIds() : null);
     if (boom !== BOOM.GRENADE) {
       // big blasts topple nearby trees and lamp posts
       const tr = Math.min(3.2, blockRadius);
@@ -1883,6 +1940,12 @@ export class Game {
     if (attacker && attacker !== victim) {
       this.evTo(attacker).u8(E.HIT).u8(victim.id).u8(Math.min(255, amount)).u8((head ? 1 : 0) | (killed ? 2 : 0) | (((weapon ?? KW.WORLD) & 31) << 2));
       attacker.score += Math.round(amount * 0.5);
+      if (attacker.team !== victim.team) {
+        const h = (victim.hurtBy ||= new Map()), was = h.get(attacker.id);
+        h.set(attacker.id, { d: (was && this.tick - was.t <= BONUS.assistWindow * TICK_RATE ? was.d : 0) + amount, t: this.tick });   // (for the kill's assists)
+        const dr = this.crewDriver(attacker); if (dr) dr.driverAcc = (dr.driverAcc || 0) + amount * 0.5 * BONUS.driverDamage;
+        this.payDriverAcc(dr);
+      }
     }
     if (killed) this.kill(victim, attacker, weapon, head);
   }
@@ -1892,6 +1955,15 @@ export class Game {
       // a kill on an enemy someone else on the team spotted: the spotter's assist
       const spotter = victim.spotUntil > this.tick && victim.spotTeam === attacker.team ? this.players.get(victim.spotBy) : null;
       if (spotter && spotter !== attacker && spotter.team === attacker.team) { spotter.score += SPOT.assist; this.aid(spotter, AID.SPOT, attacker, SPOT.assist); this.stat(spotter, 'spots'); this.rosterDirty = true; }
+      // everyone else who'd done their share of the damage lately: an assist
+      for (const [id, h] of victim.hurtBy || []) {
+        const q = id !== attacker.id && this.players.get(id);
+        if (!q || q.team !== attacker.team || h.d < BONUS.assistMin || this.tick - h.t > BONUS.assistWindow * TICK_RATE) continue;
+        q.score += BONUS.assist; this.aid(q, AID.ASSIST, victim, BONUS.assist); this.rosterDirty = true;
+      }
+      // a kill from a vehicle's gun: its driver drove them there
+      const dr = this.crewDriver(attacker);
+      if (dr) { dr.score += BONUS.driverKill; this.aid(dr, AID.DRIVER, attacker, BONUS.driverKill); this.rosterDirty = true; }
       // a kill near the point the attacker's squad was ordered to
       const ord = this.squadOrder(attacker);
       if (ord && (ord.kind === CALLOUT.GO || ord.kind === CALLOUT.DEFEND || ord.kind === CALLOUT.OBJECTIVE)) {
@@ -1899,7 +1971,7 @@ export class Game {
         if (at && Math.hypot(attacker.s.x - at.x, attacker.s.z - at.z) < ORDER.near) this.orderPaid(attacker, ORDER.kill);
       }
     }
-    victim.spotUntil = 0;
+    victim.spotUntil = 0; victim.hurtBy?.clear();
     this.leaveVehicle(victim, false);
     victim.s.alive = 0;
     victim.health = 0;
@@ -1986,7 +2058,7 @@ export class Game {
     best.health = ABILITY.reviveHealth; best.lastDamageTick = this.tick; best.inputs.length = 0; best.safeFall = false;
     best.spawnChoice = -1; best.deathPos = null; best.callout = null; best.deaths = Math.max(0, best.deaths - 1);
     this.tickets[best.team]++;                      // a revive refunds the ticket the death cost
-    p.score += 50; this.stat(p, 'revives');
+    p.score += BONUS.revive; this.stat(p, 'revives'); this.aid(p, AID.REVIVED, best, BONUS.revive);
     if (best.bot) best.bot.onSpawn();
     this.evAll().u8(E.REVIVE).u8(p.id).u8(best.id);
     this.rosterDirty = true;
@@ -2010,9 +2082,10 @@ export class Game {
           q.health = Math.min(PLAYER.maxHealth, q.health + (q === p ? ABILITY.selfHeal : ABILITY.heal) * dt);
           if (q === p) continue;
           q.aidHeal += q.health - before;
-          if (q.health > before) this.stat(p, 'healed', q.health - before);
+          if (q.health > before) { this.stat(p, 'healed', q.health - before); p.healPts = (p.healPts || 0) + (q.health - before) * BONUS.heal; p.healLast = q; }
           if (q.aidHeal >= 10 || q.health >= PLAYER.maxHealth) { this.aid(q, AID.HEAL, p, q.aidHeal); q.aidHeal = 0; }
         }
+        if (p.healPts >= BONUS.healStep) { const pts = Math.floor(p.healPts); p.score += pts; p.healPts -= pts; this.aid(p, AID.HEALED, p.healLast, pts); this.rosterDirty = true; }   // (the medic's points: in lumps)
       } else if (p.cls === CLASS.ENGINEER) {
         const v = this.repairTarget(p, was, moved);
         if (!v) { p.repairAcc = 0; this.mendRail(p, moved, dt); continue; }
@@ -2021,7 +2094,8 @@ export class Game {
         if (add > 0) this.stat(p, 'repaired', add / D.hp * 100);
         // every tenth of the vehicle mended: a little score, and its crew told
         if ((p.repairAcc += add / D.hp) >= 0.1 || v.hp >= D.hp) {
-          p.score += Math.round(p.repairAcc * 50); p.repairAcc = 0; this.rosterDirty = true;
+          const pts = Math.round(p.repairAcc * BONUS.repair);
+          p.score += pts; p.repairAcc = 0; this.rosterDirty = true; if (pts > 0) this.aid(p, AID.REPAIRED, null, pts);
           for (const id of v.occ) { const q = id >= 0 && this.players.get(id); if (q) this.aid(q, AID.REPAIR, p, v.hp / D.hp * 100); }
         }
       } else if (p.cls === CLASS.RIFLEMAN) {
@@ -2136,6 +2210,13 @@ export class Game {
     return null;
   }
 
+  // the squadmate picked is still in the squad but no spawn just now (safeSquadMate: in a fight, in the air, down, their
+  // vehicle full): the deploy waits for them. Gone from the squad or the match: no wait (the nearest base, spawn)
+  waitForMate(p, choice) {
+    if (choice < SQUAD_SPAWN || choice === 255) return false;
+    const mate = this.players.get(choice - SQUAD_SPAWN);
+    return !!mate && mate !== p && mate.team === p.team && mate.squad === p.squad;
+  }
   squadAnchor(p, choice) {
     if (choice < SQUAD_SPAWN || choice === 255) return null;
     const mate = this.players.get(choice - SQUAD_SPAWN);
@@ -2180,24 +2261,31 @@ export class Game {
   }
 
   // The transport planes (shared/flyover.js): one a side sets out as a round starts, and its side may jump from its ramp
-  // while it's over its drop zone (AIRDROP_SPAWN). E.PASS tells everyone when; WELCOME the ones still under way.
-  // startPasses: a round's first, then PASS.extra more while it lasts, each PASS.again s after the one before (updatePasses)
-  startPasses(first = true) {
+  // while it's over its drop zone (AIRDROP_SPAWN). After that a plane is on call (callPass): the first of a side to ask
+  // for the Airdrop with none on its way starts PASS.muster s of mustering, then it sets out. E.PASS tells everyone the
+  // tick it sets out (in the future while it musters); WELCOME the ones still under way.
+  startPasses() {
     if (!this.airdrop) { this.passes = []; return; }
     this.passes = [0, 1].map((team) => ({ team, tick0: this.tick, path: passPath(this.map, team), next: 0 }));
     for (const q of this.passes) this.evAll().u8(E.PASS).u8(q.team).u32(q.tick0);
-    if (first) this.passesLeft = PASS.extra;
-    const [lo, hi] = PASS.again;
-    this.nextPass = this.tick + Math.round((lo + Math.random() * (hi - lo)) * TICK_RATE);
+  }
+  // a side asked for the Airdrop: a plane musters, unless one is on its way already (or over its drop zone)
+  callPass(team) {
+    if (!this.airdrop || this.phase !== 0 || team > 1 || this.airdropOpen(team)) return;
+    this.passes = this.passes.filter((q) => this.tick - q.tick0 <= q.path.dur * TICK_RATE);   // (a plane climbing out stays in the sky till it's done)
+    const q = { team, tick0: this.tick + Math.round(PASS.muster * TICK_RATE), path: passPath(this.map, team), next: 0 };
+    this.passes.push(q);
+    this.evAll().u8(E.PASS).u8(q.team).u32(q.tick0);
   }
   updatePasses() {
-    if (this.airdrop && this.passesLeft > 0 && this.tick >= this.nextPass) { this.passesLeft--; this.startPasses(false); }
+    if (this.passes.length > 2) this.passes = this.passes.filter((q) => this.tick - q.tick0 <= q.path.dur * TICK_RATE);
   }
+  // the side's newest plane, mustering or in the air
   passFor(team) {
-    for (const q of this.passes) if (q.team === team && this.tick - q.tick0 <= q.path.dur * TICK_RATE) return q;
+    for (let i = this.passes.length - 1; i >= 0; i--) { const q = this.passes[i]; if (q.team === team && this.tick - q.tick0 <= q.path.dur * TICK_RATE) return q; }
     return null;
   }
-  // the side's plane is on its way to its drop zone or over it: a jump can still be waited for
+  // the side's plane is mustering, on its way to its drop zone or over it: a jump can still be waited for
   airdropOpen(team) {
     const q = this.passFor(team);
     return !!q && q.path.drop[1] > q.path.drop[0] && (this.tick - q.tick0) / TICK_RATE < q.path.drop[1];
@@ -2205,9 +2293,10 @@ export class Game {
 
   spawn(p, choice) {
     p.callout = null; p.deathPos = null;
+    if (choice === AIRDROP_SPAWN) this.callPass(p.team);   // (none on its way: one musters now)
     if (choice === AIRDROP_SPAWN && this.airdropOpen(p.team)) {   // from the plane's ramp: wait for it over the drop zone, then one at a time
       const q = this.passFor(p.team), t = (this.tick - q.tick0) / TICK_RATE;
-      if (t < q.path.drop[0] || this.tick < q.next) return;
+      if (t < jumpTime(q.path, p.dropAt) || this.tick < q.next) return;   // (where along the drop zone they picked: jumpTime)
       q.next = this.tick + Math.round(PASS.every * TICK_RATE);
       const o = rampAt(q.path, t);
       this.deployAt(p, o.x, o.y, o.z, o.yaw);
@@ -2236,6 +2325,7 @@ export class Game {
       }
     }
     const mate = this.squadAnchor(p, choice);
+    if (!mate && this.waitForMate(p, choice)) return;   // (a squadmate in a firefight, or with no seat free: held until they're clear, not sent elsewhere)
     if (mate && mate.s.veh >= 0) {   // into a free seat of the squadmate's vehicle
       const v = this.vehicles[mate.s.veh], seat = this.mateSeat(mate, p);
       if (seat !== null) {
@@ -2464,8 +2554,9 @@ export class Game {
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 })); this.holds = (this.map.railways || []).map(() => ({ owner: -1, cap: 0 }));   // (holds: the armoured train on each railway, held as a flag is)
     this.tickets = [this.startTickets, this.startTickets];
     this.phase = this.started ? 0 : 2; this.phaseTimer = 0; this.winner = -1;   // (a match lobby's map changed: still waiting, the countdown off)
+    this.kept.clear();   // (a new round: nobody's score to pick up)
     for (const p of this.players.values()) {
-      p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0; p.st = newStats(); p.medals = 0;
+      p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0; p.st = newStats(); p.medals = 0; p.carried = null; p.healPts = 0; p.driverAcc = 0; p.hurtBy?.clear();
       p.spawnChoice = -1; p.deathPos = null; p.callout = null; p.order = null; p.beaconMark = null; p.deployment = null; p.lastDamageTick = p.lastFireTick = -9999;
       p.inputs.length = 0; p.lastInput = { ...NEUTRAL_INPUT }; p.prevButtons = 0; p.hist.fill(0);
       p.events.reset();
@@ -2493,7 +2584,8 @@ export class Game {
     this.started = true; this.phase = 0; this.phaseTimer = 0;
     this.tickets = [this.startTickets, this.startTickets]; this.bleedAcc = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 })); this.holds = (this.map.railways || []).map(() => ({ owner: -1, cap: 0 }));   // (holds: the armoured train on each railway, held as a flag is)
-    for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; p.st = newStats(); p.medals = 0; }
+    for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; p.st = newStats(); p.medals = 0; p.carried = null; p.healPts = 0; p.driverAcc = 0; p.hurtBy?.clear(); }
+    this.kept.clear();
     this.botTarget = this.levelBots(); this.balanceBots();
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
     this.startPasses();

@@ -195,8 +195,9 @@ export const RELIEF = [
   { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
   { shadowMax: 512, shadowEvery: 3, bushK: 0.5, treeK: 0.6, grassK: 0.35, compositeLite: true },     // 6: smaller shadows every third frame, nearer foliage, simpler composite
   { grassK: 0, lodK: 0.45, treeK: 0.5, cloudsMax: 256, bloomDrop: 1 },        // 7: no grass blades, low-card trees early, the coarsest clouds
-  // (smoke keeps level 5's density and level 3's size cap from here down: thinner smoke would let a player on a light
-  // step see soldiers it hides from everyone else - a gameplay floor, docs/adaptive-plan.md decision 2)
+  // (smoke keeps level 5's density and level 3's size cap from here down; neither touches a smoke grenade's screen -
+  // never thinned, never capped - since thinner smoke would let a player on a light step see soldiers it hides from
+  // everyone else: a gameplay floor, docs/adaptive-plan.md decision 2)
   { scaleFloor: 0.45 },                                                         // 8: let the render resolution go below 60% (dynRes: effects go first)
 ];
 export function withRelief(base, level, terrainLite = false) {
@@ -2179,7 +2180,7 @@ export class Renderer {
       L.inst.set(m, b.id * S); L.inst.set([0.55, 0.62, 0.6, MAT.WINDOW + (f ? turnCode(f) : 0)], b.id * S + 16);
       return 3;
     }
-    if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE) return 0;   // trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
+    if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || b.railDeck) return 0;   // (railDeck: the railway's deck slabs, drawn along the line by drawTrack) trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
     if (b.kind === KIND.SANDBAG && L.bagsOn) {   // low preset: plain boxes
       const tmp = this.bagTmp || (this.bagTmp = new Float32Array(this.staticBags.capacity * S));
       const c = this.writeBags(b, tmp, 0, m);

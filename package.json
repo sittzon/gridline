@@ -21,6 +21,7 @@
     "model-lab": "node tools/model-lab/server.js",
     "mocap": "node tools/mocap/server.js",
     "model": "node tools/blender/model.js",
-    "telemetry": "node tools/telemetry.js"
+    "telemetry": "node tools/telemetry.js",
+    "index": "node tools/code-index.js"
   }
 }

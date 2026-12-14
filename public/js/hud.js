@@ -82,7 +82,8 @@ function mastIcon(ctx, x, y, h, col) {
   ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y - h * 0.75, h * 0.14, 0, 7); ctx.fill();
   canvasBack(ctx);
 }
-const SQUAD_COLOR = '#b6db85';
+const SQUAD_COLOR = '#5dff7a';   // (a vivid green: found at a glance on the maps and over the battle - it had been a pale sage)
+const SQUAD_TAG = 250;   // m a squadmate's tag shows over the battle (the rest of the team's: 70)
 // the vehicles a view has: the list handed in, else the game's own (the deploy screen's callers pass the state as it is)
 const vehiclesOf = (g) => g.vehiclesList || (g.vehicles?.values ? [...g.vehicles.values()] : []);
 // the squad on the maps: each squadmate alive, where they are - their vehicle's place if they're riding one
@@ -157,7 +158,7 @@ export class Hud {
       score: $('#scoreboard'), conn: $('#conn'), round: $('#roundEnd'), mini: $('#minimap'), overlay: $('#overlay'),
       teamTag: $('#teamTag'), veh: $('#vehHud'), vehName: $('#vehHud .vname'), vehHp: $('#vehHud .hp i'), vehFuel: $('#vehHud .fuel'), vehFuelBar: $('#vehHud .fuel i'), vehW: $('#vehHud .wname'),
       vehAmmo: $('#vehHud .ammo'), vehBar: $('#vehHud .wbar i'), vehSeats: $('#vehHud .seats'), prompt: $('#prompt'), health: $('#health'), ammo: $('#ammo'),
-      kit: $('#ammo .kit'), aidFeed: $('#aidFeed'), repair: $('#repair'), repLabel: $('#repair .label'), repBar: $('#repair .bar i'),
+      kit: $('#ammo .kit'), aidFeed: $('#aidFeed'), bonusFeed: $('#bonusFeed'), repair: $('#repair'), repLabel: $('#repair .label'), repBar: $('#repair .bar i'),
     };
     this.healedT = 0;
     this.cache = {};
@@ -430,6 +431,19 @@ export class Hud {
     setTimeout(() => el.remove(), 3300);
     if (heal) this.healedT = 0.9;
   }
+  // bonus points (main.js onAid): '+50  KILL ASSIST  name' under the kill banner, newest on top, up to four at once
+  bonus(pts, what, who = '') {
+    const feed = this.el.bonusFeed;
+    if (!feed) return;
+    const el = document.createElement('div');
+    el.className = 'new';
+    el.innerHTML = `<b>+${pts}</b>${esc(what)}${who ? `<span>${esc(who)}</span>` : ''}`;
+    feed.prepend(el);
+    while (feed.children.length > 4) feed.lastChild.remove();
+    requestAnimationFrame(() => el.classList.remove('new'));
+    setTimeout(() => el.classList.add('gone'), 2800);
+    setTimeout(() => el.remove(), 3400);
+  }
   vehicleHit(dmg) { this.vhitT = 0.4; this.notice(dmg <= 1 ? 'ARMOR GLANCE' : 'HULL −' + dmg, '#f2c14e', 0.7); }
 
   // a hit marker: white, gold for the head, red for a kill; a blast's heavier; it pops out bigger the more the hit
@@ -571,11 +585,16 @@ export class Hud {
       if (!p.alive || p.veh >= 0) continue;
       const dist = Math.hypot(p.x - g.pos[0], p.z - g.pos[2]);
       if (p.team === g.team) {
-        if (dist > 70 || !renderer.project(p.x, p.y + 2.15, p.z, pt)) continue;
-        ctx.globalAlpha = Math.max(0.25, 1 - dist / 70);
-        ctx.fillStyle = p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team]; setFont(ctx, '600 11px system-ui, sans-serif');
-        ctx.fillText(p.name, pt.x, pt.y - 9);
-        ctx.beginPath(); ctx.moveTo(pt.x - 5, pt.y - 2); ctx.lineTo(pt.x + 5, pt.y - 2); ctx.lineTo(pt.x, pt.y + 4); ctx.fill();
+        const sq = p.squad === g.squad, reach = sq ? SQUAD_TAG : 70;
+        if (dist > reach || !renderer.project(p.x, p.y + 2.15, p.z, pt)) continue;
+        ctx.globalAlpha = sq ? Math.max(0.8, 1 - dist / reach) : Math.max(0.25, 1 - dist / reach);
+        ctx.fillStyle = sq ? SQUAD_COLOR : TEAM_CSS[g.team]; setFont(ctx, sq ? '700 12px system-ui, sans-serif' : '600 11px system-ui, sans-serif');
+        if (sq) { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(p.name, pt.x, pt.y - 10); }   // (outlined: legible against sky and grass alike)
+        ctx.fillText(p.name, pt.x, pt.y - (sq ? 10 : 9));
+        const w = sq ? 7 : 5, h = sq ? 8 : 6;
+        ctx.beginPath(); ctx.moveTo(pt.x - w, pt.y - 2); ctx.lineTo(pt.x + w, pt.y - 2); ctx.lineTo(pt.x, pt.y - 2 + h); ctx.closePath();
+        if (sq) { ctx.lineWidth = 2; ctx.stroke(); }
+        ctx.fill();
       } else if (p.spotted > 0 && dist < 150) {
         if (!renderer.project(p.x, p.y + 2.2, p.z, pt)) continue;
         ctx.globalAlpha = Math.min(1, p.spotted);
@@ -739,7 +758,7 @@ export class Hud {
     for (const m of squadmates(g)) {
       const [x, y] = P(m.x, m.z);
       if (m.veh) { ctx.strokeStyle = SQUAD_COLOR; ctx.lineWidth = 2 * u; ctx.beginPath(); ctx.arc(x, y, 7 * u, 0, 7); ctx.stroke(); }
-      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.3 * u; ctx.beginPath(); ctx.arc(x, y, 4.2 * u, 0, 7); ctx.fill(); ctx.stroke(); }
+      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.3 * u; ctx.beginPath(); ctx.arc(x, y, 5.2 * u, 0, 7); ctx.fill(); ctx.stroke(); }
       if (m.name) { ctx.lineWidth = 3 * u; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(m.name, x, y - 11 * u); ctx.fillStyle = SQUAD_COLOR; ctx.fillText(m.name, x, y - 11 * u); }
     }
     for (const mark of g.marks.values()) {
@@ -807,7 +826,7 @@ export class Hud {
     // the squad, marked out: a bigger dot ringed light, a ring round the vehicle a squadmate rides
     for (const m of squadmates(g)) {
       if (m.veh) { ctx.strokeStyle = SQUAD_COLOR; ctx.lineWidth = 1.8 / scale; ctx.beginPath(); ctx.arc(m.x, m.z, 6 / scale, 0, 7); ctx.stroke(); }
-      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.2 / scale; ctx.beginPath(); ctx.arc(m.x, m.z, 3.6 / scale, 0, 7); ctx.fill(); ctx.stroke(); }
+      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.2 / scale; ctx.beginPath(); ctx.arc(m.x, m.z, 4.6 / scale, 0, 7); ctx.fill(); ctx.stroke(); }
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = '#000';
@@ -950,14 +969,16 @@ export class Hud {
     for (const m of squadmates(g)) {
       const c = P(m.x, m.y, m.z); if (!c) continue;
       if (m.veh) { ctx.strokeStyle = SQUAD_COLOR; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(c.x, c.y, 8, 0, 7); ctx.stroke(); }
-      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(c.x, c.y, 5, 0, 7); ctx.fill(); ctx.stroke(); }
+      else { ctx.fillStyle = SQUAD_COLOR; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(c.x, c.y, 6, 0, 7); ctx.fill(); ctx.stroke(); }
       if (m.name) { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(m.name, c.x, c.y + 15); ctx.fillStyle = SQUAD_COLOR; ctx.fillText(m.name, c.x, c.y + 15); }
     }
     // our side's transport plane: its drop zone along its track, dashed, an arrowhead the way it flies
     const dz = g.airdrop?.line;
+    this.dropLinePx = null;
     if (dz) {
       const a = P(dz[0], g.map.heightAt(dz[0], dz[1]), dz[1]), b = P(dz[2], g.map.heightAt(dz[2], dz[3]), dz[3]);
       if (a && b) {
+        this.dropLinePx = [a.x, a.y, b.x, b.y];   // (pickSpawnAt: a click along it picks where to jump)
         const sel = this.selectedSpawn === AIRDROP_SPAWN, ang = Math.atan2(b.y - a.y, b.x - a.x);
         ctx.strokeStyle = sel ? '#fff' : TEAM_CSS[g.team]; ctx.lineWidth = sel ? 3 : 2; ctx.setLineDash([8, 6]);
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
@@ -978,6 +999,10 @@ export class Hud {
       const c = P(p.x, y, p.z); if (!c) continue;
       this.deployPts.push({ id: p.id, x: c.x, y: c.y });
       const sel = p.id === this.selectedSpawn, rad = p.mate ? 11 : Math.max(24, FLAG.radius * pxPerM * 1.35);
+      if (p.blocked) {   // the squadmate picked, no spawn just now: why, over them
+        ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
+        ctx.strokeText(p.blocked, c.x, c.y + rad + 12); ctx.fillStyle = '#ff4a3a'; ctx.fillText(p.blocked, c.x, c.y + rad + 12);
+      }
       if (p.contested) {   // under attack: still a spawn point, with a warning over it
         ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
         ctx.strokeText('CONTESTED', c.x, c.y - rad - 8); ctx.fillStyle = '#ff4a3a'; ctx.fillText('CONTESTED', c.x, c.y - rad - 8);
@@ -989,16 +1014,17 @@ export class Hud {
     }
     ctx.setLineDash([]);
     const t = Math.max(0, g.respawn);
-    this.set('dinfo', this.el.deployInfo, g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
+    const held = pts.find((p) => p.blocked && p.id === this.selectedSpawn), why = held && { 'DOWN': 'is down', 'NO SEAT': 'has no free seat', 'IN THE AIR': 'is in the air', 'IN A FIREFIGHT': 'is in a firefight' }[held.blocked];
+    this.set('dinfo', this.el.deployInfo, held && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for ${held.name} · ${held.blocked.toLowerCase()}` : `${held.name} ${why} · you'll deploy when they're clear`) : g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
     this.set('dteam', this.el.teamTag, `${TEAM_NAMES[g.team]}`);
     this.el.teamTag.style.color = TEAM_CSS[g.team];
   }
   // the spawn choices as a list beside the map (the map stays clickable too)
   spawnListDom(g, pts) {
-    const key = pts.map((p) => `${p.id}:${p.mate || ''}:${p.contested ? 1 : 0}`).join(',') + '|' + this.selectedSpawn + '|' + g.team;
-    const drop = pts.find((p) => p.id === AIRDROP_SPAWN), dropText = drop ? (drop.wait > 0.05 ? `IN ${Math.ceil(drop.wait)} S` : 'JUMP NOW') : '';
+    const key = pts.map((p) => `${p.id}:${p.mate || ''}:${p.contested ? 1 : 0}:${p.blocked || ''}`).join(',') + '|' + this.selectedSpawn + '|' + g.team;
+    const drop = pts.find((p) => p.id === AIRDROP_SPAWN), dropText = drop ? (drop.call ? `ON CALL · ${Math.ceil(drop.wait)} S` : drop.wait > 0.05 ? `IN ${Math.ceil(drop.wait)} S` : 'JUMP NOW') : '';
     // (the airdrop's countdown is written into its row as it runs: the list rebuilt each second had swallowed clicks)
-    const fresh = !!drop && drop.wait > 0.05 && this.selectedSpawn !== AIRDROP_SPAWN;   // (flashing while the plane comes in and it isn't picked)
+    const fresh = !!drop && !drop.call && drop.wait > 0.05 && this.selectedSpawn !== AIRDROP_SPAWN;   // (flashing while the plane comes in and it isn't picked)
     if (this.cache.spawnList === key) {
       if (drop && this.cache.dropText !== dropText) { this.cache.dropText = dropText; const r = $('#spawnList .drop .ref'); if (r) r.textContent = dropText; }
       if (this.cache.dropFresh !== fresh) { this.cache.dropFresh = fresh; $('#spawnList .drop')?.classList.toggle('fresh', fresh); }
@@ -1012,6 +1038,7 @@ export class Hud {
       const sym = isHq ? 'HQ' : f ? f.name : '';
       const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
       if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}${fresh ? ' fresh' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
+      if (p.blocked) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">${p.blocked}</span></button>`;
       if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
       return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
     }).join('');
@@ -1030,25 +1057,36 @@ export class Hud {
     const beacon = g.marks?.get('beacon');   // (the squad's spawn beacon, while it stands)
     if (beacon) pts.push({ id: BEACON_SPAWN, x: beacon.x, y: beacon.y, z: beacon.z, mate: 'beacon' });
     const drop = g.airdrop;   // (our side's transport plane, on its way to its drop zone or over it: main.js airdropState)
-    if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait });
+    if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait, call: drop.call });
     (g.holds || []).forEach((h, li) => {   // the armoured train our side holds: aboard it (game.js spawn)
       if (h.owner !== g.team) return;
       const v = vehiclesOf(g).find((q) => q.alive && q.type === 10 && (q.line ?? 0) === li);
       if (v) pts.push({ id: TRAIN_SPAWN, x: v.x, y: v.y + 1.2, z: v.z, mate: 'Armoured train', contested: !!h.contested });
     });
     // squadmates: on foot somewhere safe, or in a vehicle with a free seat (the server's spawnSafe says which: game.js
-    // safeSquadMate), into that seat
+    // safeSquadMate), into that seat. The one picked stays listed while they're no spawn (blocked: why - in a firefight,
+    // in the air, down, no free seat), so the pick holds and comes good when they're clear (the server waits too:
+    // waitForMate) instead of moving to some other point
     for (const o of g.others || g.remote.values()) {
-      if (!o.spawnSafe || !o.alive || o.team !== g.team || o.squad !== g.squad || o.id === g.myId) continue;
-      const v = o.veh >= 0 ? vehiclesOf(g).find((q) => q.id === o.veh) : null;
-      if (o.veh >= 0 && !v) continue;
-      const kind = v ? MATE_RIDES[v.type] || 'vehicle' : '';
-      pts.push({ id: SQUAD_SPAWN + o.id, x: v ? v.x : o.x, y: v ? v.y : o.y, z: v ? v.z : o.z, mate: v ? `${o.name || 'squadmate'}’s ${kind}` : o.name || 'squadmate', veh: !!v });
+      if (o.team !== g.team || o.squad !== g.squad || o.id === g.myId) continue;
+      const id = SQUAD_SPAWN + o.id, ok = o.spawnSafe && o.alive;
+      if (!ok && id !== this.selectedSpawn) continue;
+      const v = o.alive && o.veh >= 0 ? vehiclesOf(g).find((q) => q.id === o.veh) : null;
+      if (ok && o.veh >= 0 && !v) continue;
+      const kind = v ? MATE_RIDES[v.type] || 'vehicle' : '', name = o.name || 'squadmate';
+      const blocked = ok ? '' : !o.alive ? 'DOWN' : o.veh >= 0 ? 'NO SEAT' : o.chute ? 'IN THE AIR' : 'IN A FIREFIGHT';
+      pts.push({ id, x: v ? v.x : o.x, y: v ? v.y : o.y, z: v ? v.z : o.z, mate: v ? `${name}’s ${kind}` : name, name, veh: !!v, blocked });
     }
     return pts;
   }
+  // -> where along the drop zone to jump (0..1) when the click was on its line (the Airdrop picked too), else undefined
   pickSpawnAt(g, clientX, clientY) {
     const r = this.el.deployMap.getBoundingClientRect(), x = clientX - r.left, y = clientY - r.top;
+    const L = this.dropLinePx;
+    if (L) {   // on the drop zone's line (or just past its ends): the Airdrop, jumping there
+      const dx = L[2] - L[0], dy = L[3] - L[1], len2 = dx * dx + dy * dy, u = len2 > 1 ? ((x - L[0]) * dx + (y - L[1]) * dy) / len2 : -1;
+      if (u > -0.08 && u < 1.08 && Math.hypot(L[0] + dx * u - x, L[1] + dy * u - y) < 18) { this.selectedSpawn = AIRDROP_SPAWN; this.cache.spawnList = ''; return Math.min(1, Math.max(0, u)); }
+    }
     let best = null, bd = 60;
     for (const p of this.deployPts || []) { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = p; } }
     if (best) this.selectedSpawn = best.id;

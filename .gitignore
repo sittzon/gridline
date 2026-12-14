@@ -33,3 +33,6 @@ tools/textures/cache/
 
 # the character build's own cache (tools/blender/build_characters.py): hidden-triangle answers and each class's full-detail mesh
 tools/blender/cache/
+
+# the code index (tools/code-index.js: symbols, sections and the code map)
+.code-index/

@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr } from './renderer.js';
+import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged } from './models.js';
@@ -47,7 +47,7 @@ import {
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { devFlag, hasDevFlag } from './devflags.js';
-import { passPath } from '/shared/flyover.js';
+import { passPath, jumpTime } from '/shared/flyover.js';
 import { carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
 import { damCovers, lakeStrips, DAM } from '/shared/dam.js';
 import { plantCovers } from '/shared/plant.js';
@@ -204,7 +204,7 @@ const G = {
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
   time: 0, deathCam: 0, spawnT: 99, killer: -1, streak: 0, lastKillT: -99, multi: 0, revived: false, suppress: 0, shocks: [], heat: [], inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
-  passes: [null, null], airdrop: null,   // the transport planes' passes ({ tick0 }; drawPlanes) and our side's jump, while it can still be had (airdropState)
+  passes: [null, null], passOut: [null, null], airdrop: null, dropFrac: Math.min(1, Math.max(0, Number(localStorage.getItem('gl.dropAt') ?? PASS.jumpAt) || 0)),   // (dropFrac: where along the drop zone we jump, 0 its start - 1 its end: jumpTime)   // the transport planes' passes ({ tick0 }; drawPlanes; a side's last one still climbing out as the next musters) and our side's jump (airdropState)
 };
 const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
 // objects outside the view frustum are written here instead: drawn into the shadow map only (their shadows can still
@@ -902,7 +902,9 @@ const settings = {
   // where the display runs at 120 or 240 Hz, whatever the device: every third refresh, halfway to 60 in frame time;
   // on 60 Hz it alternates one and two refreshes - fps40Offer) or 60
   fpsCap: ((v) => (v === '30' || v === '40' || v === '60' ? Number(v) : 'auto'))(localStorage.getItem('gl.auto.fps')),
-  resMode: localStorage.getItem('gl.auto.res') || 'auto',
+  // a share of the display's own size (100% native), or 1080p; gl.auto.resNative (gl.auto.res, from before, was a share
+  // of the device class's pixel budget: read through nativeMode until the player picks again)
+  resMode: localStorage.getItem('gl.auto.resNative') || nativeMode(localStorage.getItem('gl.auto.res')),
   // what Auto leans to: balanced, smooth (frame rate first), sharp (resolution first), battery (30 fps, lighter)
   prefer: ['balanced', 'smooth', 'sharp', 'battery'].includes(localStorage.getItem('gl.auto.prefer')) ? localStorage.getItem('gl.auto.prefer') : 'balanced',
   // the scenery past the edge (showOff, SCENERY_TIER): auto (standard on a desktop, reduced on a phone or tablet), full,
@@ -944,21 +946,32 @@ function fps40Offer() {
 fps40Offer();
 $('#resMode').value = settings.resMode;
 // The resolution setting as an absolute render scale (renderer.absScale: the device class's pixel budget at up to 2
-// device pixels per CSS pixel, a phone 3 - absDpr): a percentage of that budget, or a named resolution ('1080p': that
-// many lines' worth of pixels, in the display's shape; a phone's ceiling)
-function modeScale(mode) {
-  const d = absDpr();
-  return resScale(mode, Math.round(innerWidth * d), Math.round(innerHeight * d));
+// device pixels per CSS pixel, a phone 3 - absDpr). The setting is a share of the display's own size at that density
+// (100% native, on each side), or a named resolution ('1080p': that many lines' worth of pixels, in the display's
+// shape; a phone's ceiling); the governor's steps stay in units of the budget, so a share is turned into one here
+function nativeBase() {   // the budget's share of the display (renderSize at scale 1), 1 where the display is smaller
+  const d = absDpr(), [tw, th] = RES_TARGET[deviceClass()];
+  return Math.min(1, Math.sqrt((tw * th) / (Math.round(innerWidth * d) * Math.round(innerHeight * d))));
 }
-// the render-resolution choices name the size they render at on this display (100% = the device's pixel budget)
+function modeScale(mode) {
+  if (/p$/.test(mode)) { const d = absDpr(); return resScale(mode, Math.round(innerWidth * d), Math.round(innerHeight * d)); }
+  return (Number(mode) || 1) / nativeBase();
+}
+// an old gl.auto.res (a share of the budget) as the nearest of the choices now (shares of the display)
+function nativeMode(old) {
+  if (!old || old === 'auto' || /p$/.test(old)) return old || 'auto';
+  const f = (Number(old) || 1) * nativeBase(), opts = [...document.querySelectorAll('#resMode option')].map((o) => o.value).filter((v) => /^[\d.]+$/.test(v));
+  return opts.reduce((a, b) => (Math.abs(b - f) < Math.abs(a - f) ? b : a), opts[0] || '1');
+}
+// the render-resolution choices name the size they render at on this display (100% = its native resolution)
 function resLabels() {
   const d = absDpr(), cw = Math.round(innerWidth * d), ch = Math.round(innerHeight * d), at = (s) => renderSize(cw, ch, s).join('×');
   const top = Math.max(...gpuStepsFor(deviceClass()).steps.map((st) => st[0]));
   for (const o of $('#resMode').options) {
     const s = modeScale(o.value);
-    o.textContent = o.value === 'auto' ? `Auto · up to ${at(top)}` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(s * 100)}% · ${at(s)}`;
+    o.textContent = o.value === 'auto' ? `Auto · up to ${at(top)} (${Math.round(Math.min(1, top * nativeBase()) * 100)}%)` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(o.value * 100)}% · ${at(s)}`;
   }
-  $('#resMode').title = `100% is ${deviceClass() === 'phone' ? '720p' : deviceClass() === 'tablet' ? '1080p' : '1440p'}'s worth of pixels on this ${deviceClass()}${deviceClass() === 'phone' ? ', and 1080p its ceiling' : ''}, or the display's own size if smaller`;
+  $('#resMode').title = `100% is this display's own resolution (${at(1 / nativeBase())})`;
 }
 resLabels();
 addEventListener('resize', resLabels);
@@ -1000,7 +1013,7 @@ settingsEl.querySelector('summary').addEventListener('click', (e) => { e.prevent
 // (and a new default reaches everyone who never made one).
 const SAVE = {
   quality: () => localStorage.setItem('gl.auto.gfx', settings.gfx), fpsCap: () => localStorage.setItem('gl.auto.fps', String(settings.fpsCap)),
-  resMode: () => localStorage.setItem('gl.auto.res', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
+  resMode: () => localStorage.setItem('gl.auto.resNative', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
   vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
@@ -1185,7 +1198,7 @@ const net = new Net({
     G.lampsBroken.clear(); for (const i of w.brokenLamps || []) if (map.lamps[i]) { G.lampsBroken.add(i); extras.redo.add(i); }   // lamps already shot out
     for (const f of w.burnt || []) charred(f.kind, f.i);                     // trees and bushes the fire has been through
     for (const f of w.burning || []) catchFire(f.kind, f.i, f.dur, f.age);   // and those burning now
-    G.passes = [null, null]; for (const q of w.passes || []) G.passes[q.team] = { tick0: q.tick0 };   // transport planes still on their way
+    G.passes = [null, null]; G.passOut = [null, null]; for (const q of w.passes || []) G.passes[q.team] = { tick0: q.tick0 };   // transport planes still on their way (or mustering)
     renderer.refreshProps?.();
     w.towers.forEach(({ dir, landed }, i) => {   // masts already down (or coming down) when we arrive
       const t = map.towers[i]; if (!t || dir < 0) return;
@@ -1244,7 +1257,7 @@ const net = new Net({
     const flagName = mark.kind === CALLOUT.OBJECTIVE ? map.flags[mark.target].name : '';
     const label = mark.order ? 'Order · ' + (mark.kind === CALLOUT.OBJECTIVE ? (G.flags[mark.target]?.owner === G.team ? 'Defend ' : 'Take ') + flagName : CALLOUT_LABELS[mark.kind])
       : mark.kind === CALLOUT.OBJECTIVE ? 'Objective ' + flagName : CALLOUT_LABELS[mark.kind];
-    hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, mark.order ? '#f2c14e' : '#b6db85', mark.order ? 3 : 2, 2);
+    hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, mark.order ? '#f2c14e' : '#5dff7a', mark.order ? 3 : 2, 2);
     if (mark.order) audio.flagTone(true);
     const line = { [CALLOUT.MEDIC]: 'need_medic', [CALLOUT.AMMO]: 'need_ammo', [CALLOUT.GO]: 'moving_up' }[mark.kind];
     if (line && mark.id !== G.myId) say(line, mark.id);
@@ -1988,9 +2001,13 @@ function drawRadarStill(R, eye, k) {
 // each cached (still) by its cuts and how near the eye is (sleepers within 260 m)
 const RAIL_BALLAST = [0.4, 0.38, 0.35], RAIL_SLEEPER = [0.22, 0.17, 0.12], RAIL_STEEL = [0.34, 0.31, 0.28], RAIL_GAUGE = 0.72;
 const rlM = mat4.create();
-function railSeg(w, a, b, sleepers, torn) {   // one stretch of track from point a to b ([x, y, z])
+const RAIL_DECK = [0.49, 0.47, 0.42];   // (the deck's concrete: a LANDMARK box's own)
+function railSeg(w, a, b, sleepers, torn, slab) {   // one stretch of track from point a to b ([x, y, z]); slab: on its deck
   const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dz) || 1, yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(dy, L);
   mat4.compose(rlM, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, yaw, pitch, 0, 1, 1, 1);
+  // the deck under it, turned along the line (its colliders, generateMap's slabs, stand along the axes and aren't drawn:
+  // railDeck), a hair longer than the step so the joints close on a curve
+  if (slab) w.box(rlM, 0, -0.51, 0, 2 * RAIL.half + 1.2, 0.78, L + 0.12, RAIL_DECK, MAT.CONCRETE);
   // (whole, its top 6 cm over the rails' line, so the sleepers sit in it - level with the ground as graded, they had
   // looked laid on the bare earth; cut, it's churned down level. Info 7.5: no moss on it)
   if (torn) w.box(rlM, 0, -0.22, 0, 3.2, 0.44, L + 0.05, [0.24, 0.22, 0.2], MAT.ROCK, undefined, 0, 0, 7.5);
@@ -2019,7 +2036,7 @@ function drawTrack(eye) {
       cachedDraw(`rail${ri}:${c0}`, `${map.hash || 'rail'}|${cuts}|${near ? 1 : 0}`, dyn, (ww) => {
         for (let i = c0; i < c1; i++) {
           const k = Math.floor(i / P), cut = !alive[rw.pieces[k]];
-          railSeg(ww, pts[i], pts[i + 1], near, cut);
+          railSeg(ww, pts[i], pts[i + 1], near, cut, rw.slab?.[i]);
           if (!cut) continue;
           if (i % P === 0 && k > 0 && alive[rw.pieces[k - 1]]) railTorn(ww, pts[i], pts[i + 1], 1);   // (torn up where the cut begins and ends)
           if (i % P === P - 1 && alive[rw.pieces[k + 1]]) railTorn(ww, pts[i + 1], pts[i], -1);
@@ -2129,7 +2146,12 @@ function cableTop(rv) {
 // lamps at both ends, its engine's voice. Paint: armour grey-olive, worn
 const TR_ARMOUR = [0.29, 0.3, 0.25], TR_DARK = [0.11, 0.11, 0.1], TR_STEEL = [0.2, 0.2, 0.19];
 const trM = mat4.create(), trG = mat4.create(), trP = [0, 0, 0];
-const trAim = [0, 0, 0];
+const trAim = [0, 0, 0], trS = mat4.create();
+// a wagon's 30 mm gunner (writeRider): he stands `back` m behind the gun's pivot (2.75 m up over z -3.2) on a firing step
+// that goes round with the gun, its tread `step` m up (0.3 over the deck), his hands on grips at the breech's rear
+// (`grip`, in the gun's frame). He had stood on the deck 1.6 m under the pivot, the gun towering over him and his arms
+// reaching up and out to handles 0.58 m ahead at his shoulders
+const RAIL_GUNNER = { back: 1.2, step: 1.45, grip: [0.22, -0.05, 0.8] };
 // trG: a wagon's machine gun on its ring, laid as its gunner aims (rv.mgYaw / mgPitch: the vehicle loop; wagonMgPivot)
 function wagonMg(rv) {
   const yaw = rv.mgYaw ?? rv.yaw, cp = Math.cos(rv.mgPitch || 0);
@@ -2147,7 +2169,9 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
     w.box(trM, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm(k, lod), 0, 0, 0.45);
     w.box(trM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, sm(k + '_dark', lod));
     if (wagon) {
-      w.box(trM, 0, 0, 0, 1, 1, 1, [0.25, 0.22, 0.18], MAT.WOOD, sm('at_wagon_deck', lod));
+      // (its planking as timber: MAT.WOOD is the crates' shader, laid by a box's own 0..1 faces - on a mesh drawn at scale 1
+      // it painted the deck in grey bracket steel round a plank cross through the wagon's middle)
+      w.box(trM, 0, 0, 0, 1, 1, 1, [0.25, 0.22, 0.18], MAT.TIMBER, sm('at_wagon_deck', lod), 0, 0, 4);   // (info 4: timber that moves, patterned in its own space)
       toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, trP);
       mat4.compose(trG, trP[0], trP[1], trP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
       w.box(trG, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm('at_gun', lod), 0, 0, 0.45);
@@ -2192,17 +2216,28 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
       w.box(trM, 0.6, 3.35, -4.6, 0.35, 0.7, 0.35, TR_DARK, MAT.METAL);   // the exhaust stack
     }
   }
-  // lamps at the train's two ends - each wagon's outer end (its front, -z: the wagons face out, the locomotive between
-  // them, whose own lamps are hidden in the gaps): a pair of headlamps lit white the way it runs, throwing its light
-  // ahead, red markers the other; the locomotive's lit too, between the cars
-  const on = night > 0.4 ? 1 : 0, ahead = (rv.vx || 0) * -Math.sin(rv.yaw) + (rv.vz || 0) * -Math.cos(rv.yaw);
-  if (wagon) {
-    const head = ahead > 0.2, lit = head ? [3, 2.6, 1.8] : [2.4, 0.15, 0.08];
-    for (const sd of [-0.95, 0.95]) w.box(trM, sd, 1.75, -6.07, 0.24, 0.24, 0.08, on ? lit : [0.6, 0.6, 0.55], on ? MAT.EMISSIVE : MAT.GLASS);   // (up on its end wall: its buffers stand out to 6.45 m below)
-    if (on && head && d < 220) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 1.2, 9, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 20, cr: 1, cg: 0.92, cb: 0.75, i: 1.4, keep }); }
+  if (wagon) {   // the 30 mm gunner's firing step and the gun's grips at the breech's rear, going round with it
+    toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, trP);
+    const t = rv.turret ?? rv.yaw, G2 = RAIL_GUNNER.grip;
+    mat4.compose(trS, trP[0], trP[1], trP[2], t, 0, 0, 1, 1, 1);
+    w.box(trS, 0, (RAIL_GUNNER.step + 1.15) / 2 - 2.75, RAIL_GUNNER.back, 0.8, RAIL_GUNNER.step - 1.15, 0.6, TR_DARK, MAT.METAL);   // (the step, deck to tread)
+    w.box(trS, 0, RAIL_GUNNER.step - 2.75 - 0.015, RAIL_GUNNER.back, 0.84, 0.03, 0.64, TR_STEEL, MAT.METAL);   // (its tread plate)
+    mat4.compose(trS, trP[0], trP[1], trP[2], t, rv.gun || 0, 0, 1, 1, 1);
+    w.box(trS, 0, G2[1], (0.6 + G2[2]) / 2, 2 * G2[0] + 0.04, 0.04, 0.04, TR_STEEL, MAT.METAL);   // (the grips' bar, out from the breech)
+    for (const sd of [-1, 1]) {
+      w.box(trS, sd * (G2[0] - 0.08), G2[1], (0.6 + G2[2]) / 2, 0.035, 0.035, G2[2] - 0.55, TR_STEEL, MAT.METAL);   // (its arms back from the cradle)
+      w.box(trS, sd * G2[0], G2[1], G2[2], 0.05, 0.05, 0.13, TR_DARK, MAT.RUBBER);   // (the grips)
+    }
   }
+  // lamps at the train's two ends (wagon, wagon, locomotive: TRAIN_CARS) - the outer wagon's front (-z: the wagons face
+  // away from the locomotive) and the locomotive's (its front, -z, the other end): a pair of headlamps lit white the way
+  // it runs, throwing its light ahead, red markers the other; the lamps between the cars stay dark
+  const on = night > 0.4 ? 1 : 0, ahead = (rv.vx || 0) * -Math.sin(rv.yaw) + (rv.vz || 0) * -Math.cos(rv.yaw);
+  const end = wagon ? rv.car === 0 : true, head = ahead > 0.2, lit = head ? [3, 2.6, 1.8] : [2.4, 0.15, 0.08], off = [0.6, 0.6, 0.55];
+  if (wagon) for (const sd of [-0.95, 0.95]) w.box(trM, sd, 1.75, -6.07, 0.24, 0.24, 0.08, on && end ? lit : off, on && end ? MAT.EMISSIVE : MAT.GLASS);   // (up on its end wall: its buffers stand out to 6.45 m below)
+  else for (const ez of [-5.9, 5.9]) for (const sd of [-0.9, 0.9]) w.box(trM, sd, 1.55, ez, 0.25, 0.25, 0.06, on && ez < 0 ? lit : off, on && ez < 0 ? MAT.EMISSIVE : MAT.GLASS);
+  if (on && end && head && d < 220) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 1.2, 9, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 20, cr: 1, cg: 0.92, cb: 0.75, i: 1.4, keep }); }
   if (!wagon) {
-    for (const ez of [-5.9, 5.9]) for (const sd of [-0.9, 0.9]) w.box(trM, sd, 1.55, ez, 0.25, 0.25, 0.06, on ? [3, 2.6, 1.8] : [0.6, 0.6, 0.55], on ? MAT.EMISSIVE : MAT.GLASS);
     // its diesel and its wheels over the joints (audio.train: the freight train's voice, following its speed), the brakes
     // squealing as it slows to a stop; its exhaust
     const sp = Math.hypot(rv.vx || 0, rv.vz || 0), slowing = sp < (rv.lastSp ?? sp) - 0.002 && sp < 2.5 && sp > 0.15;
@@ -3488,6 +3523,28 @@ function kcAt(ring, R, id, out) {
   return out;
 }
 // worked out once the fall has played: the replay, if there's one to show
+// the killcam's frame report (telemetry event 'killcam', once it ends): per part - the fall before it, the flight to
+// the killer, the replay - how many frames, their intervals' mean / max and how many over 50 and 33 ms, the page's own
+// work, and how often the static shadow map was re-cast. Phones stutter there below the hitch log's 100 ms: this says
+// which part, and whether the page or the GPU
+const kcStat = { on: false, at: 0, parts: {}, shadow: 0 };
+function kcReport(part) {
+  const now = performance.now();
+  if (!part) {
+    if (kcStat.on && kcStat.parts.flight) {
+      for (const q of Object.values(kcStat.parts)) { q.mean = Math.round(q.sum / q.n * 10) / 10; q.max = Math.round(q.max); delete q.sum; }
+      telemetry?.event('killcam', { parts: kcStat.parts, size: renderer ? `${renderer.w}x${renderer.h}` : null, relief: renderer?.relief || 0, skipped: !!G.kc?.skipped, far: G.kc?.view && G.kc?.cam ? Math.round(Math.hypot(G.kc.view.pos[0] - G.kc.cam.pos[0], G.kc.view.pos[2] - G.kc.cam.pos[2])) : null });
+    }
+    kcStat.on = false; return;
+  }
+  const sh = renderer?.stats.shadowStatic || 0;
+  if (!kcStat.on) { kcStat.on = true; kcStat.parts = {}; kcStat.at = now; kcStat.shadow = sh; return; }
+  const q = kcStat.parts[part] ||= { n: 0, sum: 0, max: 0, over50: 0, over33: 0, shadow: 0 };
+  const iv = now - kcStat.at;
+  q.n++; q.sum += iv; if (iv > q.max) q.max = iv;
+  if (iv > 50) q.over50++; if (iv > 33) q.over33++;
+  q.shadow += sh - kcStat.shadow; kcStat.shadow = sh; kcStat.at = now;
+}
 function makeKillcam() {
   if (G.killFocus || G.killer < 0 || G.killer === G.myId || G.killTick == null || !kcRing.length) return null;
   const K = G.killTick, to = K + Math.round(KC.after * TICK_RATE);
@@ -3538,40 +3595,48 @@ const CHUTE_COL = [[0.33, 0.37, 0.27], [0.5, 0.45, 0.32]], CHUTE_LINE = [0.18, 0
 const chM = new Float32Array(16), chA = [0, 0, 0], chB = [0, 0, 0];
 // The transport planes' passes (shared/flyover.js): each side's flies in over its HQ as a round starts, and while it's over
 // its drop zone the side may deploy from its ramp (AIRDROP_SPAWN). Its path is the map's; only when it set out is sent.
-// passAt(team, tick) -> { P, t } while that side's plane is in the air at that server tick
-function passAt(team, tick) {
-  const q = G.passes[team];
+// passAt(team, tick) -> { P, t } while that side's plane is in the air at that server tick (early: or still mustering, t < 0)
+function passAt(team, tick, early = false, q = G.passes[team]) {
   if (!q || !map?.hqs) return null;
   if (q.map !== map) { q.P = passPath(map, team); q.map = map; }
   const t = (tick - q.tick0) / TICK_RATE;
-  return t >= 0 && t <= q.P.dur ? { P: q.P, t } : null;
+  return (t >= 0 || early) && t <= q.P.dur ? { P: q.P, t } : null;
 }
-// our side's jump, while it can still be had: where the plane is (or will be when the ramp opens) and how long until it does
+// our side's jump: where the plane is (or will be when the ramp opens) and how long until it does. The Airdrop is always
+// there to pick: with no plane on its way it's on call (call: picking it musters one, PASS.muster s, then it sets out)
 function airdropState() {
-  const n = G.inGame && G.team >= 0 && G.team < 2 ? passAt(G.team, net.serverTick()) : null, P = n?.P;
-  if (!P || P.drop[1] <= P.drop[0] || n.t > P.drop[1]) {
+  if (!(G.inGame && G.team >= 0 && G.team < 2 && map?.hqs)) return (G.airdrop = null);
+  const n = passAt(G.team, net.serverTick(), true);
+  let P = n?.P, t = n?.t, call = false;
+  if (!P || P.drop[1] <= P.drop[0] || t > P.drop[1]) {
+    if (G.callPath?.map !== map || G.callPath.team !== G.team) G.callPath = { map, team: G.team, P: passPath(map, G.team) };
+    P = G.callPath.P; t = -PASS.muster; call = true;
+  }
+  if (P.drop[1] <= P.drop[0]) {   // (no drop zone on this map)
     G.airdrop = null;
-    if (hud.selectedSpawn === AIRDROP_SPAWN) { hud.selectedSpawn = hud.nearestSpawn({ ...G, map }, G.deathPos); hud.cache.spawnList = ''; }   // (gone: the server sends us to the nearest base anyway)
+    if (hud.selectedSpawn === AIRDROP_SPAWN) { hud.selectedSpawn = hud.nearestSpawn({ ...G, map }, G.deathPos); hud.cache.spawnList = ''; }
     return null;
   }
-  const o = P.at(clamp(n.t, P.drop[0], P.drop[1]), G.airdrop?.at || {});
+  const jt = jumpTime(P, G.dropFrac);   // (where along the drop zone we jump: picked on the deploy map, hud.pickSpawnAt)
+  const o = P.at(clamp(Math.max(t, jt), P.drop[0], P.drop[1]), G.airdrop?.at || {});
   if (!P.line) { const a = P.at(P.drop[0]), b = P.at(P.drop[1]); P.line = [a.x, a.z, b.x, b.z]; }   // (the drop zone along its track, for the deploy map)
-  return (G.airdrop = { x: o.x, y: o.y, z: o.z, wait: Math.max(0, P.drop[0] - n.t), at: o, line: P.line });
+  return (G.airdrop = { x: o.x, y: o.y, z: o.z, wait: Math.max(0, jt - t), at: o, line: P.line, call, muster: !call && t < 0 });
 }
 // the deploy screen's line under the spawn points: our jump's countdown once we've asked for it, else (the plane on its way,
 // another point picked) that it's coming - in the accent colour, as the Airdrop row flashes (hud.spawnListDom)
 function airdropWait() {
   const a = airdropState(), mine = G.deployRequested && G.spawnWant === AIRDROP_SPAWN;
-  const hint = !!a && !G.deployRequested && a.wait > 0.05;
+  const hint = !!a && !a.call && !G.deployRequested && a.wait > 0.05;
   if (G.dropHint !== hint) { G.dropHint = hint; hud.el.deployInfo.classList.toggle('drop', hint); }
   if (a && mine && a.wait > 0.05) return `Jumping in ${Math.ceil(a.wait)} s`;
-  return hint ? `Transport inbound · airdrop in ${Math.ceil(a.wait)} s` : undefined;
+  if (a && !G.deployRequested && hud.selectedSpawn === AIRDROP_SPAWN) return 'Click along the drop zone to pick where you jump';
+  return hint ? `${a.muster ? 'Transport mustering' : 'Transport inbound'} · airdrop in ${Math.ceil(a.wait)} s` : undefined;
 }
 const planePose = {}, planeArgs = {}, planeVel = [0, 0, 0];
 function drawPlanes(eye, dt) {
   const rt = G.renderTick ?? 0;
-  for (let team = 0; team < 2; team++) {
-    const n = passAt(team, rt);
+  for (let j = 0; j < 4; j++) {
+    const team = j & 1, n = passAt(team, rt, false, j < 2 ? G.passes[team] : G.passOut[team]);
     if (!n) continue;
     const o = n.P.at(n.t, planePose), d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
     // the ramp opens over the 3 s before the drop zone and shuts over the 3 s after it
@@ -3584,7 +3649,7 @@ function drawPlanes(eye, dt) {
     // its four turboprops, heard from far off: the speed toward us bends their pitch (Doppler)
     planeVel[0] = o.vx; planeVel[1] = o.vy; planeVel[2] = o.vz;
     const toward = d > 1 ? -((o.x - eye[0]) * o.vx + (o.y - eye[1]) * o.vy + (o.z - eye[2]) * o.vz) / d : 0;
-    if (d < 3200) audio.plane?.(team, [o.x, o.y, o.z], 343 / (343 - clamp(toward, -200, 200)), d, G.frame);   // (out of hearing past 3.2 km: the bombers' gate)
+    if (d < 3200) audio.plane?.(j < 2 ? team : 'out' + team, [o.x, o.y, o.z], 343 / (343 - clamp(toward, -200, 200)), d, G.frame);   // (out of hearing past 3.2 km: the bombers' gate)
   }
   for (const b of window.BF?.debugPlanes || []) {   // (dev: BF.debugPlanes = [{ x, y, z, yaw, pitch, roll, team, ramp, lod }])
     writePlane(dyn, { prop: G.time * 27, beacon: (G.time % 1.2) < 0.12, ...b, lod: b.lod ?? 0 });
@@ -4340,7 +4405,7 @@ function drawSupply(eye, dt) {
     }
   }
 }
-const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, col: [0, 0, 0] };
+const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, jet2: {}, col: [0, 0, 0] };
 // Illumination flares at night (shared/flares.js): going up all round out past the combat area, hanging burning under
 // their parachutes and drifting down, the same for every client; each laid again every frame (a frame's life: the
 // particles update after this), its smoke left hanging over it
@@ -4368,13 +4433,17 @@ function drawNightWar(eye, dt) {
   if (!night.next) night.next = P.map((p) => p.guns.map((g, i) => t + 1 + ((p.team * 7 + i * 3) % 5)));
   for (const p of P) {
     // the enemy's fighters, if they're over this side's half now
+    // (the first light on the leader, the third on the wingman, each hunting round it in its own way: on the one plane
+    // they had moved as one)
     const jet = air.W ? jetAt(air.W, 1 - p.team, 0, t, night.jet) : null, target = jet && jet.over ? jet : null;
+    const jet2 = target ? jetAt(air.W, 1 - p.team, 1, t, night.jet2) : null, target2 = jet2 && jet2.over ? jet2 : target;
     for (let i = 0; i < p.lights.length; i++) {
       const L = p.lights[i];
       if (Math.hypot(L.x - eye[0], L.z - eye[2]) > 2200) continue;
       let d = lightAim(p.side, i, t, night.aim);
       if (target && i !== 1) {   // (two of the three swing onto the fighters; one keeps sweeping)
-        const ex = target.x - L.x, ey = target.y - L.y, ez = target.z - L.z, el = Math.hypot(ex, ey, ez);
+        const T = i === 0 ? target : target2, w = t * (0.9 + i * 0.35) + p.team * 2.3 + i;
+        const ex = T.x + Math.sin(w * 1.3) * 22 - L.x, ey = T.y + Math.sin(w * 0.9 + 1) * 14 - L.y, ez = T.z + Math.cos(w * 1.1) * 22 - L.z, el = Math.hypot(ex, ey, ez);
         d = night.aim; d[0] = ex / el; d[1] = ey / el; d[2] = ez / el;
       }
       fx.beam(L.x, L.y + 1.5, L.z, d[0], d[1], d[2], NIGHT.len, dt * 1.2, k);
@@ -5520,7 +5589,7 @@ function onEvents(r) {
         break;
       }
       case E.HIT: { const victim = r.u8(), dmg = r.u8(), f = r.u8(); faceEvent(victim, 'hit', f & 1 ? 1 : Math.min(1, 0.5 + dmg / 60)); hud.hitmarker(f & 1, f & 2, BLAST_KW.has(f >> 2), dmg); audio.hit(f & 1, f & 2); break; }
-      case E.VHIT: { const vt = G.vehicles.get(r.u8())?.type, dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.vehicleHit(!!VDEF[vt]?.armour, dmg <= 1, dead); if (dead) hud.notice('VEHICLE DESTROYED  +300', '#f2c14e', 2.5, 2); break; }
+      case E.VHIT: { const vt = G.vehicles.get(r.u8())?.type, dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.vehicleHit(!!VDEF[vt]?.armour, dmg <= 1, dead); if (dead) hud.notice(`${VDEF[vt]?.fixed ? VDEF[vt].name : 'VEHICLE'} DESTROYED  +300`, '#f2c14e', 2.5, 2); break; }   // (an emplacement by its name: HMG NEST, TOW LAUNCHER - not a vehicle)
       case E.DAMAGE: {
         const a = r.u8(), dmg = r.u8(), x = r.pos(), z = r.pos(), kind = r.u8();
         // any damage flashes the screen's edges red, a wire cut as much as a bullet; bullets and blasts also jolt
@@ -5570,11 +5639,16 @@ function onEvents(r) {
       }
       case E.AID: { const kind = r.u8(), by = r.u8(), n = r.u8(); onAid(kind, by, n); break; }   // help arriving (to us)
       case E.PASS: {   // a side's transport plane set out (shared/flyover.js: its path is the map's)
-        const team = r.u8(), tick0 = r.u32(); if (team < 2) G.passes[team] = { tick0 };
+        const team = r.u8(), tick0 = r.u32();
+        if (team < 2) {
+          const was = G.passes[team];   // (its last plane, still climbing out: drawn till it's gone)
+          if (was && was.tick0 !== tick0 && passAt(team, net.serverTick(), false, was)) G.passOut[team] = was;
+          G.passes[team] = { tick0 };
+        }
         // told in a line of text to those in the battle (ours: when its ramp opens; theirs: that it's coming); on the deploy
         // screen a cue, and the Airdrop flashes with its countdown (airdropWait)
         if (team < 2 && G.inGame && !net.spectate) {
-          const n = passAt(team, tick0), lead = n && n.P.drop[1] > n.P.drop[0] ? Math.ceil(n.P.drop[0]) : 0;
+          const n = passAt(team, net.serverTick(), true), lead = n && n.P.drop[1] > n.P.drop[0] ? Math.ceil(n.P.drop[0] - n.t) : 0;   // (a plane mustering sets out PASS.muster s on)
           if (G.alive) hud.chat(null, 0, team === G.team ? (lead ? `Transport inbound · airdrop in ${lead} s` : 'Transport inbound') : 'Enemy transport inbound');
           else if (team === G.team && lead) { audio.click(1300, 0.3); setTimeout(() => audio.click(1700, 0.3), 140); }
         }
@@ -5754,10 +5828,17 @@ function onAid(kind, by, n) {
   else if (kind === AID.KIT) { hud.aid(`+${n} HP · first aid kit`, who && by !== G.myId ? who : '', 'var(--good)', true); }
   else if (kind === AID.AMMO) hud.aid(`+${n} rounds`, who, 'var(--fg)');
   else if (kind === AID.REPAIR) hud.aid(`Repaired · ${n}%`, who && `engineer ${who}`, 'var(--fg)');
-  else if (kind === AID.GAVE) { hud.aid(`Kit taken · +${n} HP  +10`, who, 'var(--good)'); }
-  else if (kind === AID.SPOT) hud.aid(`Spot assist  +${n}`, who, 'var(--accent)');
-  else if (kind === AID.ORDER) hud.aid(`Squad order  +${n}`, who && `leader ${who}`, 'var(--accent)');
-  if (kind !== AID.GAVE && kind !== AID.SPOT && kind !== AID.ORDER) audio.aidSound(kind);
+  // bonus points of ours: a line each in the bonus feed under the kill banner
+  else if (kind === AID.GAVE) hud.bonus(n, 'First aid kit', who);
+  else if (kind === AID.SPOT) hud.bonus(n, 'Spot assist', who);
+  else if (kind === AID.ORDER) hud.bonus(n, 'Squad order', who && `leader ${who}`);
+  else if (kind === AID.ASSIST) hud.bonus(n, 'Kill assist', who);
+  else if (kind === AID.VASSIST) hud.bonus(n, 'Vehicle assist', who);
+  else if (kind === AID.DRIVER) hud.bonus(n, 'Driver bonus', who && `gunner ${who}`);
+  else if (kind === AID.HEALED) hud.bonus(n, 'Heal', who);
+  else if (kind === AID.REVIVED) hud.bonus(n, 'Revive', who);
+  else if (kind === AID.REPAIRED) hud.bonus(n, 'Repair');
+  if (kind <= AID.REPAIR) audio.aidSound(kind);
   if (kind === AID.AMMO && by !== G.myId) say('ammo_here', by);
   else if ((kind === AID.HEAL || kind === AID.KIT) && by !== G.myId) say('thanks', G.myId);
 }
@@ -5830,9 +5911,10 @@ function processEvents(renderTick) {
       rv.spotted = 3;
       const W = VW[e.w];
       if (W.kind === 'hitscan') {
+        // (the gun's own muzzle, seatMuzzle - a wagon's machine gun out on its ring - aimed at where the shot landed; it
+        // had been put 1.1 m out from the seat, off the gun)
         const base = seatWorld(rv, e.seat, [0, 0, 0]); base[1] += 0.25;
-        const d = dirTo(base, e);
-        const m = [base[0] + d[0] * 1.1, base[1] + d[1] * 1.1, base[2] + d[2] * 1.1];
+        const d0 = dirTo(base, e), m = seatMuzzle(rv, e.seat, Math.atan2(-d0[0], -d0[2]), Math.asin(clamp(d0[1], -1, 1)), [0, 0, 0]), d = dirTo(m, e);
         fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], false);
         rv.shotN = (rv.shotN || 0) + 1; scareBirds(m[0], m[2], 80);
         if (rv.shotN % 3 === 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.3);   // MG belts: every 3rd round
@@ -6565,6 +6647,7 @@ function arcView() {
 function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh) : null; }
 
 const camSeatA = [0, 0, 0], camSeatB = [0, 0, 0];
+const HELI_CAM = { back: 13, up: 3.2 };   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
 function vehicleCamera(rv, yaw, pitch) {
   const S = VDEF[rv.type].seats[G.pred.seat];
   const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
@@ -6578,18 +6661,26 @@ function vehicleCamera(rv, yaw, pitch) {
       // jeep gunner: over the standing gunner's helmet, looking along the gun (which turns under the view)
       const g = mat4.transformPoint(vehicleBody(rv, riderBody), JEEP_MG[0], JEEP_MG[1], JEEP_MG[2]);   // (the gun as drawn: on the tilted hull)
       eye = [g[0] - d[0] * 2.5, g[1] + 0.85 - d[1] * 2.5, g[2] - d[2] * 2.5];
+    } else if (VDEF[rv.type].heli && S.door) {
+      // a helicopter's door gun: as far out and as high as the pilot's view, behind the gun along the aim - close in, the
+      // cabin had filled the screen. (The crosshair's a little over the gun's line: aimMarker shows where it hits)
+      const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
+      eye = [m[0] - d[0] * HELI_CAM.back, rv.y + HELI_CAM.up - d[1] * HELI_CAM.back, m[2] - d[2] * HELI_CAM.back];
     } else {
       const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
       { const sp = VDEF[rv.type].seats[G.pred.seat].pos, lv = seatWorld(rv, G.pred.seat, camSeatA), tl = seatPointDrawn(rv, G.pred.seat, sp[0], sp[1], sp[2], camSeatB);
         m[0] += tl[0] - lv[0]; m[1] += tl[1] - lv[1]; m[2] += tl[2] - lv[2]; }   // the seat as drawn, on the tilted hull (the sim's muzzle is level)
-      const lift = rv.type === VT.TANK ? 0.85 : VDEF[rv.type].fixed || VDEF[rv.type].rail ? 1.1 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view; an emplacement's: over the gunner's helmet
-      eye = [m[0] - d[0] * 3.4, m[1] - d[1] * 3.4 + lift, m[2] - d[2] * 3.4];
+      const lift = rv.type === VT.TANK ? 0.85 : VDEF[rv.type].rail ? 2.0 : VDEF[rv.type].fixed ? 1.1 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view; an emplacement's: over the gunner's helmet
+      // (an armoured wagon's machine gun: further back and up, nearer the 30 mm's view over its turret - 3.4 m behind it the
+      // gunner and the wagon's wall filled the view)
+      const back = VDEF[rv.type].rail ? 7 : 3.4;
+      eye = [m[0] - d[0] * back, m[1] - d[1] * back + lift, m[2] - d[2] * back];
     }
   } else if (S.cam === 'chin') {
     const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
     eye = [m[0] - d[0] * 0.9, m[1] - d[1] * 0.9 + 0.1, m[2] - d[2] * 0.9];
   } else if (S.cam === 'heli') {
-    eye = [rv.x - d[0] * 13, rv.y + 3.2 - d[1] * 13, rv.z - d[2] * 13];
+    eye = [rv.x - d[0] * HELI_CAM.back, rv.y + HELI_CAM.up - d[1] * HELI_CAM.back, rv.z - d[2] * HELI_CAM.back];
   } else {
     eye = [rv.x - d[0] * 7.5, rv.y + 2.6 - d[1] * 7.5, rv.z - d[2] * 7.5];
   }
@@ -6636,16 +6727,19 @@ const profile = (seconds = 5) => prof.run(seconds, { start: (acc) => { renderer.
 // What each frame did, for telemetry's hitch log: a frame over 100 ms is sent with its own notes and the frame
 // before's (a long gap is usually the previous frame's GPU work or a task between them): world events played,
 // static patch or full rebuild, first use of a shader program, render targets reallocated, a burst of particles.
-const frameNotes = { cur: new Map(), prev: new Map(), parts: 0, reallocs: 0 };
+const frameNotes = { cur: new Map(), prev: new Map(), parts: 0, reallocs: 0, shadow: 0 };
 function note(k, n = 1) { frameNotes.cur.set(k, (frameNotes.cur.get(k) || 0) + n); }
 const EVENT_NAME = Object.fromEntries(Object.entries(E).map(([k, v]) => [v, k.toLowerCase()]));
 Program.onFirstUse = (p) => note('first use: ' + (p.name || 'program'));
 // The GPU's time for a whole frame, where the browser has no GPU timer (Safari, iPhones): a few frames each drawn four
 // times back to back and waited for once (the benchmark's method, bench.js), the time divided. Never in live play:
 // only on the title's view of the battle, the deploy screen or the pause menu, where a short stall costs nothing (the
-// four-fold frames take ~half a second). Resolves { ms, cpu, frames, size, preset, mode } (medians), or null.
+// four-fold frames take ~half a second) - on the deploy screen's still overhead view, not the death cam. Resolves { ms, cpu, frames, size, preset, mode } (medians), or null.
 function gpuProbe({ frames = 6, warm = 2, repeat = 4, timeout = 4000 } = {}) {
-  const live = G.inGame && G.alive && !G.menuOpen;
+  // (not over the death cam or the killcam either - dead, but a moving camera the player is watching: the probe's
+  // half second of four-fold frames had landed on the killcam's flight once a minute, the stutter phones saw there.
+  // Dead, only once the camera has settled on the overview, G.overhead 1)
+  const live = G.inGame && !G.menuOpen && (G.alive || G.overhead < 1);
   if (!renderer || live || G.benchHook || G.benching || G.mapOpen || document.hidden || (!G.inGame && !G.spectating)) return Promise.resolve(null);   // (the title's offline scenery draws no hook)
   const mode = !G.inGame ? 'title' : G.menuOpen ? 'menu' : 'deploy';
   return new Promise((resolve) => {
@@ -6672,6 +6766,7 @@ function frame(now) {
   try { frameBody(now); } finally {
     if (renderer && renderer.reallocs !== frameNotes.reallocs) { note('render targets reallocated'); frameNotes.reallocs = renderer.reallocs; }
     if (fx) { const d = fx.count - frameNotes.parts; if (d > 150) note('particles +', d); frameNotes.parts = fx.count; }
+    if (renderer && (renderer.stats.shadowStatic || 0) !== frameNotes.shadow) { note('shadow re-cast'); frameNotes.shadow = renderer.stats.shadowStatic || 0; }   // (the static shadow cache drawn again: the camera's moved a step, the sun or the world changed)
     telemetry?.work(performance.now() - t0, t0 - now);
   }
 }
@@ -6919,6 +7014,7 @@ function frameBody(now) {
   let yaw = input.yaw, pitch = input.pitch, roll = 0;
   if (G.deathPreview > 0) { G.deathPreview -= dt; G.alive = G.deathPreview <= 0; if (G.alive) G.deathCam = 0; }   // dev hook BF.previewDeath
   if (G.alive && (G.kc || G.kcTried)) { G.kc = null; G.kcTried = false; hud.killcamShow?.(false); }
+  if (G.alive) kcReport(null); else if (!G.kc) kcReport('fall');   // (the killcam's frame report: the fall before it, for comparison)
   let deathFov = 0; G.overhead = 0;
   if (!G.alive && G.deathCam >= KC.start + DEATH_EXTRA && !G.kcTried) { G.kcTried = true; G.kc = makeKillcam(); }
   const kc = !G.alive && G.deathCam ? G.kc : null;
@@ -6934,6 +7030,9 @@ function frameBody(now) {
     G.deathCam += dt;
     let kk = null;
     if (!kc.over) { const c = killcamStep(kc, dt); if (c) { kc.cam = { pos: c.pos.slice(), yaw: c.yaw, pitch: c.pitch }; kk = c.k; } else kc.over = true; }
+    if (!kc.over) note(!kc.noted ? 'killcam start' : kc.view && kc.flyT < kc.fly ? 'killcam flight' : 'killcam');   // (the telemetry's hitch log: which part of it a slow frame was)
+    kc.noted = true;
+    kcReport(kc.over ? null : kc.view && kc.flyT < kc.fly ? 'flight' : 'replay');
     const baseFov = (settings.fov * Math.PI) / 180, oc = overheadCam();
     if (!kc.cam) { eye = oc.pos; yaw = oc.yaw; pitch = oc.pitch; deathFov = oc.fov; G.overhead = 1; }
     else if (!kc.over && kc.view && kc.flyT < kc.fly && kk) {
@@ -7542,6 +7641,7 @@ function frameBody(now) {
   if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList }));
   if (!hud.el.deploy.hidden) {
     $('#requestRevive').hidden = !canRequestRevive();
+    if (G.deployRequested && G.phase === 0 && (hud.selectedSpawn !== G.spawnWant || G.dropSent !== G.dropFrac)) deployNow();   // (another point picked while waiting - for a squadmate, the plane: that one instead)
     const waitInfo = waitingPanel() ?? airdropWait();
     hud.drawDeploy(hudView('deploy', { map, others, waitInfo, vehiclesList: vehList }), renderer);
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
@@ -8081,10 +8181,10 @@ function writeRider(p, yaw, pitch) {
   mat4.compose(riderTmp, S.pos[0], S.pos[1] - (S.sit ?? (standing ? 1.5 : 0.27)), -S.pos[2], (gunning ? yaw : rv.yaw) - base, 0, 0, 1, 1, 1);
   mat4.multiply(riderRoot, riderRoot, riderTmp);
   if (rv.type === VT.TRAIN_CAR && p.seat === 0) {   // (a wagon's 30 mm turns on its ring 3.2 m ahead of the wagon's middle, not about the middle
-    // as onTurret's seats do: its gunner stands 1.2 m behind the gun's pivot on the ring's deck, 1.6 m under it, facing along it)
+    // as onTurret's seats do: its gunner stands RAIL_GUNNER.back behind the gun's pivot on his firing step, facing along it)
     toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, railGunP);
     const t = rv.turret ?? rv.yaw;
-    toWorld(railGunP[0], railGunP[1], railGunP[2], t, 0, 2.35 - (S.sit ?? 1.2) - 2.75, -1.2, railGunP);
+    toWorld(railGunP[0], railGunP[1], railGunP[2], t, 0, RAIL_GUNNER.step - 2.75, -RAIL_GUNNER.back, railGunP);
     mat4.compose(riderRoot, railGunP[0], railGunP[1], railGunP[2], t, 0, 0, 1, 1, 1);
   }
   riderPos[0] = riderRoot[12]; riderPos[1] = riderRoot[13]; riderPos[2] = riderRoot[14];
@@ -8114,10 +8214,11 @@ function writeRider(p, yaw, pitch) {
     mat4.compose(wheelM1, sx * THELI_DOOR[0], THELI_DOOR[1], THELI_DOOR[2], (a ? a.yaw : rv.yaw - sx * Math.PI / 2) - rv.yaw, (a ? a.pitch : -0.25) - (rv.pitch || 0), 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
-  } else if (rv.type === VT.TRAIN_CAR && p.seat === 0) {   // a wagon's 30 mm gunner on its traverse handles, either side of the breech's rear
+  } else if (rv.type === VT.TRAIN_CAR && p.seat === 0) {   // a wagon's 30 mm gunner on its grips, either side of the breech's rear
     toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, railGunP);   // (its pivot, as drawTrainCar lays the gun: at_gun's origin)
     mat4.compose(wheelM, railGunP[0], railGunP[1], railGunP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
-    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.22, -0.05, 0.62, wheelR), l: mat4.transformPoint(wheelM, -0.22, -0.05, 0.62, wheelL) };
+    const g = RAIL_GUNNER.grip;
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, g[0], g[1], g[2], wheelR), l: mat4.transformPoint(wheelM, -g[0], g[1], g[2], wheelL) };
   } else if (VDEF[rv.type].fixed) {   // at an emplacement: both hands on the gun as it traverses (the HMG's spade grips, the TOW's handles)
     mat4.compose(wheelM1, 0, rv.type === VT.HMG ? 1.0 : 1.05, 0, rv.turret - rv.yaw, rv.gun || 0, 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
@@ -8714,6 +8815,11 @@ function aimMarker(rv) {
     const m = seatMuzzle(src, 0, 0, 0, [0, 0, 0]), d = seatAim(src, 0, 0, 0, [0, 0, 0]);
     return [m[0] + d[0] * 150, m[1] + d[1] * 150, m[2] + d[2] * 150];
   }
+  if (VDEF[rv.type].heli && VDEF[rv.type].seats[seat]?.door) {   // a door gun, seen from out behind it: where its rounds go (its arc stops it short of the cabin)
+    const m = seatMuzzle(rv, seat, input.yaw, input.pitch, [0, 0, 0]), d = seatAim(rv, seat, input.yaw, input.pitch, [0, 0, 0]);
+    const h = map.raycast(m[0], m[1], m[2], d[0], d[1], d[2], 300), t = h.kind ? h.t : 150;
+    return [m[0] + d[0] * t, m[1] + d[1] * t, m[2] + d[2] * t];
+  }
   return null;
 }
 
@@ -8754,7 +8860,8 @@ function promptText(s, inVeh) {
     // the first seat that is free or held by a bot on our side (the bot gives it up to a player)
     const botIn = (i) => [...G.remote.values()].some((q) => q.veh === rv.id && q.seat === i && q.team === G.team && G.roster.get(q.id)?.bot);
     let seat = -1;
-    const ours = !D.rail || G.holds[rv.line ?? 0]?.owner === G.team;   // (the train's guns, seats 0 and 1: its holders' alone - game.js takeable)
+    const held = D.rail ? G.holds[rv.line ?? 0]?.owner ?? -1 : -1, ours = !D.rail || held === G.team;   // (the train's guns, seats 0 and 1: its holders' alone - game.js takeable)
+    if (D.rail && held >= 0 && !ours) continue;   // (the other side's: no seat in it - climbed aboard, it's taken as a flag is)
     for (let i = 0; i < D.seats.length; i++) if ((ours || i >= 2) && (!((rv.occ >> i) & 1) || botIn(i))) { seat = i; break; }
     if (seat >= 0) return [act('E', D.rail ? `Board the ${D.name.toLowerCase()} · ${D.seats[seat].w < 0 ? 'ride' : seat === 0 ? 'the 30 mm' : 'the machine gun'}` : D.cable ? `Ride the ${D.name.toLowerCase()} · ${cableTop(rv) ? 'down to the valley' : 'up to the mast'}` : `Enter ${D.name.toLowerCase()} · ${seat === 0 ? 'driver' : seat === 1 ? 'gunner' : 'passenger'}`, 'enter')];
   }
@@ -9259,15 +9366,18 @@ hud.el.chatInput.addEventListener('keydown', (e) => {
   e.stopPropagation();
 });
 
-hud.el.deployMap.addEventListener('pointerdown', (e) => hud.pickSpawnAt({ ...G, map }, e.clientX, e.clientY));
+hud.el.deployMap.addEventListener('pointerdown', (e) => {
+  const f = hud.pickSpawnAt({ ...G, map }, e.clientX, e.clientY);
+  if (f != null) { G.dropFrac = f; try { localStorage.setItem('gl.dropAt', f.toFixed(3)); } catch { /* private mode */ } }   // (a point along the drop zone: where we jump)
+});
 hud.el.deployBtn.addEventListener('click', () => {
   if (G.phase === 2) { if (command.isCommander && !(G.phaseTimer > 0)) net.sendCmd({ cmd: 'start' }); return; }   // the match lobby: START (the commander's), not a spawn
   deployNow();
 });
 function deployNow() {
   audio.init();
-  { const prim = primaryFor(settings.cls, settings.prim[settings.cls]); net.sendSpawn(hud.selectedSpawn, settings.cls, prim, attachFor(prim, settings.att[prim] || 0)); }
-  G.deployRequested = true; G.spawnWant = hud.selectedSpawn;
+  { const prim = primaryFor(settings.cls, settings.prim[settings.cls]); net.sendSpawn(hud.selectedSpawn, settings.cls, prim, attachFor(prim, settings.att[prim] || 0), G.dropFrac); }
+  G.deployRequested = true; G.spawnWant = hud.selectedSpawn; G.dropSent = G.dropFrac;
   if (input.cursor && !G.menuOpen) input.stopCursor();   // still captured: straight back to the fight, no new lock request
   else if (!input.locked) input.requestLock();
 }
@@ -10371,7 +10481,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, make: () => makeKillcam(),
+window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and
@@ -10579,5 +10689,6 @@ window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { 
   // carrier: false hides the archipelago's carriers; carrierT: s, draws them (and their jets) at that moment; carrierAt(i): where carrier i (0, 1) is now and how far
   carrierAt(i = 0) { const C = carriers.list[i]?.C; if (!C) return 'no carrier on this map'; const o = C.at(BF.carrierT ?? (G.renderTick ?? 0) / TICK_RATE, {}); const e = G.camEye || [0, 0, 0]; return { x: Math.round(o.x), z: Math.round(o.z), yaw: +o.yaw.toFixed(2), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; },
   // passPlane: the transport plane's pass flown again now for a side (visual only: nobody can jump from it); at: s already flown
+  smokeAt(x, z) { if (!map) return 'no game'; G.smokes.push({ x, y: map.heightAt(x, z), z, tick: G.renderTick ?? net.serverTick() }); return 'popped'; },   // (dev: a smoke grenade's screen there, drawn here only - smokeScreens)
   passPlane(team = 0, at = 0) { if (!G.passes) return 'no game'; G.passes[team] = { tick0: (G.renderTick ?? net.serverTick()) - at * TICK_RATE }; const P = passAt(team, (G.renderTick ?? 0))?.P; return P ? `${P.dur.toFixed(0)} s, the ramp open ${P.drop[0].toFixed(1)}-${P.drop[1].toFixed(1)} s, ${P.alt.toFixed(0)} m up` : 'no path'; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)
