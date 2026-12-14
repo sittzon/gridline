@@ -103,7 +103,7 @@ test('the train is taken by the soldiers aboard it, its guns are its holders\', 
   const game = new Game({ seed: 44, bots: 2, log: () => {}, weather: 'clear' });
   seconds(game, 1);
   const [a, b] = [...game.players.values()];
-  for (const p of [a, b]) { p.bot = null; if (!p.alive) game.spawn(p, 255); }
+  for (const p of [a, b]) { p.bot = null; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, false); }
   a.team = 0; b.team = 1;
   const C = cars(game), W = C[0];
   assert.equal(game.takeable(a, W, 0), false, 'a neutral train\'s guns: nobody\'s');
@@ -142,7 +142,8 @@ test('a rocket cuts the line; an engineer standing at the cut mends it', () => {
   const game = new Game({ seed: 44, bots: 1, log: () => {}, weather: 'clear' });
   seconds(game, 1);
   const [p] = [...game.players.values()];
-  p.bot = null; p.lastInput = { ...p.lastInput, buttons: 0 }; p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255);
+  p.bot = null; p.lastInput = { ...p.lastInput, buttons: 0, mx: 0, mz: 0 }; p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255);
+  game.leaveVehicle(p, false);   // (the bot it was may have taken a jeep from its depot in that first second: on foot, or nothing's mended)
   const C = cars(game), rw = game.map.railways[0], cum = railCum(rw), P = RAIL.piece / RAIL.step, [lo, hi] = trainLimits(game.map, rw);
   const k = rw.pieces.findIndex((_, k) => (cum[k * P] - C[1].rs) * C[1].rd > 60 && cum[k * P] > lo + 30 && cum[k * P] < hi - 30), id = rw.pieces[k];
   const at = railPieceAt(game.map, id), W = WEAPONS[1];
@@ -172,7 +173,7 @@ test('the wagons face out, their guns at the train\'s ends; its holders fire the
   const C = cars(game), [W0, , W2] = C;
   assert.ok(Math.abs(wrapAngle(W0.yaw - W2.yaw)) > 3, 'the leading wagon turned round');
   const [p] = [...game.players.values()];
-  p.bot = null; p.team = 0; if (!p.alive) game.spawn(p, 255);
+  p.bot = null; p.team = 0; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, false);
   game.holds[0].owner = 0; for (const v of C) v.team = 0;
   let seq = 1;
   const fire = (yaw, pitch, n = 30) => {
