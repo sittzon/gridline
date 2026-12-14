@@ -3,6 +3,7 @@ import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged } from './models.js';
+import { Ragdoll, ragPoints } from './ragdoll.js';
 import { loadCharacters, Rig, animate, armIK, footIK, settleBody, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -528,7 +529,7 @@ function drawSoldier(p, key) {
   const eye0 = G.camEye || [p.x, p.y, p.z], dist = p.portrait ? 3 : Math.hypot(p.x - eye0[0], p.y - eye0[1], p.z - eye0[2]);   // (the deploy screen's soldier: as if 3 m off, in view)
   const seen = p.portrait || !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5);
   if (!seen && dist > cpu.c.shadowCast) return;
-  const iv = (dead > 0 && dead < 1) || window.BF?.fixedDt > 0 ? 0 : cpu.animInterval(dist, seen, charFrame.fullRate);   // (the lab's reel, BF.fixedDt: every soldier every frame, whatever level the governor is at - it measures the skeletons as posed)
+  const iv = (dead > 0 && dead < 1) || (st.rag && !st.rag.asleep) || window.BF?.fixedDt > 0 ? 0 : cpu.animInterval(dist, seen, charFrame.fullRate);   // (the lab's reel, BF.fixedDt: every soldier every frame, whatever level the governor is at - it measures the skeletons as posed)
   if (iv === 0 && seen && dist < cpu.c.anim.near) charFrame.fullRate++;
   const dtF = G.frameDt || 0.016;
   st.dtAcc = (st.dtAcc || 0) + dtF;
@@ -570,8 +571,20 @@ function drawSoldier(p, key) {
   const ikOn = dead < 0.5 && !p.seated && !p.prone && !A.mv && !A.airborne && !p.root && !p.clip && dist < 28 && !!map;
   st.ikK = (st.ikK || 0) + ((ikOn ? 1 : 0) - (st.ikK || 0)) * Math.min(1, animDt * 8);
   if (st.ikK > 0.01 && map) footIK(rig, p.y, footGround, footNormal, st.ikK);
-  // a body settled on what's under it (settleBody: turned to the slope, its limbs onto the ground) as its fall ends
-  if (dead > 0.5 && map && !p.seated && dist < 60 && window.BF?.settle !== false) settleBody(rig, A.y, footGround, footNormal, smoothstep(0.45, 1, st.deathU || 0));
+  // the fall: a physical one (ragdoll.js) for the nearest few on a desktop, handed over after the hit's opening;
+  // else the clip's, settled on what's under it as it ends (settleBody: turned to the slope, its limbs onto the ground)
+  if (dead > 0 && map && !p.seated) {
+    for (const r of ragAwake) if (G.time - r.seen > 1) ragAwake.delete(r);   // (one no longer drawn - out of view, its soldier gone - frees its place)
+    if (!st.rag && st.deadT >= RAGDOLL.after && st.deadT < RAGDOLL.until && dist < RAGDOLL.reach && ragdollOn() && ragAwake.size < RAGDOLL.most) { st.rag = new Ragdoll(rig, st.ragPrev); ragAwake.add(st.rag); }
+    if (st.rag) st.rag.seen = G.time;
+    if (st.rag) {
+      if (!st.rag.asleep) { st.rag.step(Math.min(animDt, 0.05), map, ragPoints(rig, ragPose)); if (st.rag.asleep) ragAwake.delete(st.rag); }   // (the clip's pose, followed a while)
+      st.rag.apply(rig);
+    } else {
+      st.ragPrev = ragPoints(rig, st.ragPrev);   // (where its joints were this frame: the physical fall's speed, if it takes over)
+      if (dead > 0.5 && dist < 60 && window.BF?.settle !== false) settleBody(rig, A.y, footGround, footNormal, smoothstep(0.45, 1, st.deathU || 0));
+    }
+  } else if (st.rag || st.ragPrev) { if (st.rag) ragAwake.delete(st.rag); st.rag = null; st.ragPrev = null; }
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
   else if (dead < 0.5 && !p.bare) {   // (bare, dev: the clip's own arms, no weapon)
     // weapon on an aim frame between the shoulders; arms reach it by IK
@@ -9315,6 +9328,12 @@ let blastNext = 0;
 // down, they go limp where they lie (6) - unless a blast threw them. The source is a blast's own point if one went
 // off within 12 m in the last half second, else the killer's position. null: no way to tell (the old pick by id
 // stands). Visual only.
+// the physical fall (ragdoll.js): handed over this long into a death, while the fall is still under way (the hit's opening is the clip's), within reach
+// m of the eye, at most this many falling at once; on a desktop only (phones keep the settled clip). BF.ragdoll:
+// false off, true on any device
+const RAGDOLL = { after: 0.3, until: 1.2, reach: 40, most: 4 };   // (until: not taken over later - a body first seen lying keeps the clip's settled pose)
+const ragAwake = new Set(), ragPose = new Float32Array(54);
+const ragdollOn = () => (window.BF?.ragdoll ?? deviceClass() === 'desktop') && window.BF?.ragdoll !== false;
 const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
 function deathFall(rp, k, v, w, head = 0) {
   let sx, sz, blastD = Infinity;

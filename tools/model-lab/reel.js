@@ -207,7 +207,8 @@ export async function runReel(which, ctx) {
   const results = [];
   window.reelDone = false;
   if (new URLSearchParams(location.search).get('life') === '0') BF.life = false;
-  if (new URLSearchParams(location.search).get('settle') === '0') BF.settle = false;   // (&settle=0: bodies left as their clips lay them, to compare)   // (&life=0: without the layer of life, to compare)
+  if (new URLSearchParams(location.search).get('settle') === '0') BF.settle = false;
+  if (new URLSearchParams(location.search).get('ragdoll') === '0') BF.ragdoll = false;   // (&ragdoll=0: the clips' falls, settled)   // (&settle=0: bodies left as their clips lay them, to compare)   // (&life=0: without the layer of life, to compare)
   for (const sc of list) {
     stage = sc.stage === 'slope' ? (slope ||= slopeSpot(BF.map) || flat) : flat;
     const frames = round(sc.secs * FPS), sends = [], meters = new Map();

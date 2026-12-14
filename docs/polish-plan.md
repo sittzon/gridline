@@ -350,6 +350,23 @@ The mocap path stays open and nothing here closes it: a session of your own late
    the meter a resting body's lowest point and spread (`restMax`, `restSpan`). Seen: lying level across a slope the
    uphill head had gone into the ground and the legs hung over the low side; settled they lie along it. Kerbs and
    stairs are the same machinery, not yet seen on the reel.
+   *The physical fall done (2026-12-14):* `public/js/ragdoll.js`. 18 points at the joints (hips, chest, head and a
+   point 18 cm up it, shoulders, elbows, hands, knees, ankles, toes) on sticks: the trunk's six braced rigid, the
+   limbs' bones fixed, elbows and knees held between straight and ~140 / ~120 degrees by their span (the limb's two
+   bones end to end), the knees kept from swinging up through the belly; Verlet at 120 Hz, 8 passes, the last three
+   colliding each point (a radius each) with the land and the unturned boxes `queryBoxes` returns, with friction.
+   Handed over `RAGDOLL.after` (0.3 s) into a death and not after `until` (1.2 s: a body first seen lying keeps the
+   settled clip), within `reach` (40 m), at most `most` (4) falling at once, on a desktop (`BF.ragdoll` true / false
+   overrides; the reel's `&ragdoll=0`); its speed from where the joints were the frame before, so a sprinter and a
+   blast's victim carry on; for its first `followT` (0.8 s) each point is drawn `follow` (10%) a step toward the
+   clip's pose - left to gravity alone at once, every body sank into a heap - then damped harder once down
+   (`rest`, from 1.2 s), asleep when still and given up after `life` (4.5 s), its pose kept. The skeleton follows it
+   (`apply`): the trunk's bones carried with the trunk's frame, each limb bone the trunk's turn then the least turn
+   onto where it points now (its twist kept), hands and toes with their parents, fingers and face riding along. Seen
+   on the reel: the four standing deaths, the slope's three, the blast, crouched and prone ones and the sprinter all
+   come to rest on the ground and along the slope; dropped across a 0.5 m wall in the page a body lies over it, the
+   pelvis on top and head and legs hanging either side. ~0.06 ms a body a frame on an M1-class Mac. Not yet seen:
+   tank decks and stairs on the reel (no scene stages them), and 100 seeded falls counted.
 3. Pick by more than direction: momentum carries a sprinting soldier forward into the fall; a headshot drops
    straight down; a heavy round throws further than a pistol's.
    *Momentum done (2026-12-14):* `deathFall` in `main.js` - a soldier killed at over `DEATH_RUN` (4.2 m/s) falls the
