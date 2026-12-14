@@ -920,11 +920,24 @@ export const PISTOL_KEYS = [
   [0.90, [-0.01, 0.02, 0.02, 0.1, 0.06, 0.06],         [-0.04, 0.0, 0.06, 0, -0.1, -0.2],                ['w', 0, 0]],
   [1.00, [0, 0, 0, 0, 0, 0],                           H0P,                                              ['w', 0, 0]],
 ];
-// the key table a weapon reloads by (weapon 0: its primary's; the AR-7, carbine, SMG and DMR share the rifle's)
-export function reloadKeys(weapon, prim = 0) {
-  if (weapon === 3) return PISTOL_KEYS;
-  const id = PRIMARIES[prim]?.id;
-  return id === 'lmg' ? LMG_KEYS : id === 'shotgun' ? SHOTGUN_KEYS : RELOAD_KEYS;
+// a tactical reload's keys (a round still chambered: the magazine changed, the charging handle or the slide left
+// alone): from the first key late in it where the left hand goes up over the gun (to the handle or the slide) to the
+// end, one key easing the gun and the hand back on the way - the same length, so the sim's timing stands
+function tactical(K) {
+  const i = K.findIndex((k) => k[0] > 0.5 && k[2][1] > 0);
+  if (i < 1) return K;
+  const a = K[i - 1], e = K[K.length - 1], t = a[0] + (1 - a[0]) * 0.45;
+  const mid = [t, a[1].map((v, j) => v + (e[1][j] - v) * 0.55), a[2].map((v, j) => v + (e[2][j] - v) * 0.6), ['w', 0, 0]];
+  return [...K.slice(0, i), mid, e];
+}
+const TAC = new Map();
+// the key table a weapon reloads by (weapon 0: its primary's; the AR-7, carbine, SMG and DMR share the rifle's);
+// tac: a tactical reload (tactical)
+export function reloadKeys(weapon, prim = 0, tac = false) {
+  const id = PRIMARIES[prim]?.id, K = weapon === 3 ? PISTOL_KEYS : id === 'lmg' ? LMG_KEYS : id === 'shotgun' ? SHOTGUN_KEYS : RELOAD_KEYS;
+  if (!tac) return K;
+  let T = TAC.get(K); if (!T) TAC.set(K, T = tactical(K));
+  return T;
 }
 const reloadOut = { gun: [0, 0, 0, 0, 0, 0], hand: [0, 0, 0, 0, 0, 0], mag: 'w', depth: 0, tilt: 0 };
 export function reloadPose(r, K = RELOAD_KEYS, fore = null) {
@@ -1228,7 +1241,7 @@ function writeViewModelMesh(w, v) {
   }
   let magDrop = 0, pose = null;
   if (v.reload >= 0 && (v.weapon === 0 || v.weapon === 3)) {   // a primary or the pistol: the full reload (reloadPose, its weapon's keys)
-    pose = reloadPose(v.reload, reloadKeys(v.weapon, v.prim || 0), v.weapon === 0 ? (PRIMARIES[v.prim || 0] || PRIMARIES[0]).fore : null);
+    pose = reloadPose(v.reload, reloadKeys(v.weapon, v.prim || 0, !!v.tactical), v.weapon === 0 ? (PRIMARIES[v.prim || 0] || PRIMARIES[0]).fore : null);
     const g = pose.gun;
     ox += g[0]; oy += g[1]; oz += g[2]; yaw += g[3]; pitch += g[4]; roll += g[5];
   } else if (v.reload >= 0) {

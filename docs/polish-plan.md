@@ -454,6 +454,12 @@ Small, and it feeds what already works best, the squad play:
 Always on screen, so every part counts double.
 - **Empty and tactical reloads**: with a round chambered the bolt isn't worked; dry, it is. (Visual only if the
   timings stay as they are; otherwise it's a `shared/` change. Keep the timings.)
+  *Done (2026-12-14), visual only:* a reload started with rounds still in the magazine (`G.reloadTac`, from the
+  predicted state as `ev.reloadStarted` comes) plays its weapon's keys with the charging handle or the slide left
+  alone (`tactical` / `reloadKeys(weapon, prim, tac)` in `models.js`: from the first late key where the left hand goes
+  up over the gun to the end, one key easing the gun and hand back - the same length, the sim's timing kept; the
+  rifle's, the LMG's, the shotgun's and the pistol's), and the bolt's sound plays only after a dry one. First person
+  only: others' magazines aren't sent, so their reloads keep the full keys.
 - **First draw** on deploy: a press check or charging handle pull, once per life.
 - **Movement through the hands:** a dip on landing, a push forward at the vault with the support hand on the top
   (today the gun swings down), the weapon canted while leaning, look-lag when the view turns fast.

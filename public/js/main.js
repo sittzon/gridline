@@ -6513,9 +6513,9 @@ function onLocalEvents(ev, inp) {
     }
   }
   if (ev.threw) { audio.throwSound(null); G.throwT = G.time; G.throwWhat = 2; }   // (the left hand's lob: the viewmodel)
-  if (ev.reloadStarted) audio.reload('release');
+  if (ev.reloadStarted) { audio.reload('release'); G.reloadTac = (s.mag[s.weapon] || 0) > 0; }   // (rounds left in it: a tactical reload, the charging handle left alone - the viewmodel)
   if (ev.magSeated) audio.reload('seat');
-  if (ev.reloaded) audio.reload('ready');
+  if (ev.reloaded && !G.reloadTac) audio.reload('ready');   // (the bolt: only when it ran dry)
   if (ev.jumped) audio.step(null, true, false);
   if (ev.climbed) moveSound(ev.climbed, null);
   if (ev.slid) moveSound(MOVE.SLIDE, null);
@@ -7306,7 +7306,7 @@ function frameBody(now) {
   // holding it would see them - no bob, sway or switch
   const dv = window.BF?.camOverride && window.BF?.debugViewModel;
   if (dv) {
-    const vmIn = { land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: eye, yaw, pitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
+    const vmIn = { tactical: !!dv.tactical, land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: eye, yaw, pitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
       reload: dv.reload ?? -1, switchT: 0, stowK: 0, stowW: dv.weapon ?? 0, drawing: false, sprint: dv.sprint ?? 0, team: dv.team ?? 0, hasRocket: true,
       skinArms: !!CHARS && !window.BF?.primitiveSoldiers, tool: -1, toolDip: 0, throwU: -1, throwWhat: 2 };
     G.vmGun = writeViewModel(vm, vmIn);
@@ -7327,7 +7327,7 @@ function frameBody(now) {
       stab: G.stabT || 0, recoil: G.recoil, reload: holster ? -1 : reloadP, switchT: 0, stowK, stowW: showW, drawing: !holster && stowK > 0, sprint: G.sprintT, team: G.team,
       hasRocket: s.mag[1] > 0, skinArms: !!CHARS && !window.BF?.primitiveSoldiers,
       tool: G.toolT >= 0.5 ? G.toolK : -1, toolDip: G.toolT >= 0.5 ? (1 - G.toolT) * 2 : 0, throwU: -1, throwWhat: 2,
-      land: G.landKick || 0, lean: s.lean || 0, wall: G.vmWall || 0,
+      land: G.landKick || 0, lean: s.lean || 0, wall: G.vmWall || 0, tactical: !!G.reloadTac,
     };
     // a wall close ahead (the eye's ray out to VM_WALL m: the first-person gun drawn back from it, VM_BODY.wall*)
     if (map && showW !== 2) {
