@@ -7146,7 +7146,7 @@ function frameBody(now) {
     let by = p.y;
     if (!p.alive) { by = fallingBody(p, dt); } else p.body = null;
     const a = soldierArgs.get(p) || (soldierArgs.set(p, {}), soldierArgs.get(p));   // (each player's own: no field carried over from another)
-    Object.assign(a, p); a.y = by; a.dead = dead; a.seated = false; a.cls = ro ? ro.cls : 0; a.far = (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2 > 3025;   // (seated: boardingSoldier shares this object, and a ride ended by death, with no climb-out, left it seated)
+    Object.assign(a, p); a.yaw = p.yawDraw ?? p.yaw; a.pitch = p.pitchDraw ?? p.pitch; a.y = by; a.dead = dead; a.seated = false; a.cls = ro ? ro.cls : 0; a.far = (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2 > 3025;   // (seated: boardingSoldier shares this object, and a ride ended by death, with no climb-out, left it seated)
     drawSoldier(a, p.id);
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
@@ -7525,6 +7525,10 @@ function newRemote(id, pa) {
   };
 }
 const projPool = [];
+// the drawn turn's spring (1/s) and the fastest it turns (rad/s): a person turns half round in ~0.4 s, looks up or
+// down quicker; tune from the console (BF.turnDraw)
+const TURN_DRAW = { k: 14, yaw: 8, pitch: 6 };
+const src0Alive = (pa, pb) => pa.alive && pb.alive;
 function updateRemote(renderTick, dt) {
   const smp = net.sample(renderTick);
   if (!smp) return;
@@ -7549,6 +7553,15 @@ function updateRemote(renderTick, dt) {
     } else { r.vx = r.vz = r.vy = 0; }
     r.x = nx; r.y = ny; r.z = nz;
     r.yaw = lerpAngle(pa.yaw, pb.yaw, tt); r.pitch = lerp(pa.pitch, pb.pitch, tt); r.lean = lerp(pa.lean || 0, pb.lean || 0, tt);
+    // the turn as drawn (docs/polish-plan.md 1f): eased toward the real one on a spring, no faster than a person
+    // turns (TURN_DRAW) - most soldiers on screen are bots, whose input snaps (instant half turns, a jerk at every
+    // aim). What others see only: shots, hitboxes and lag compensation keep r.yaw / r.pitch
+    if (teleport || !src0Alive(pa, pb) || r.yawDraw == null || dt <= 0) { r.yawDraw = r.yaw; r.pitchDraw = r.pitch; }
+    else {
+      const T = TURN_DRAW, ky = 1 - Math.exp(-dt * T.k), dy = wrapAngle(r.yaw - r.yawDraw), dp = r.pitch - r.pitchDraw;
+      r.yawDraw = wrapAngle(r.yawDraw + clamp(dy * ky, -T.yaw * dt, T.yaw * dt));
+      r.pitchDraw += clamp(dp * ky, -T.pitch * dt, T.pitch * dt);
+    }
     const src = tt < 0.5 ? pa : pb;
     const mv = src.alive && src.veh < 0 ? src.mv || 0 : 0;
     if (mv !== (r.mv || 0)) { if (mv) { r.mvAt = G.time; if (id !== G.myId) moveSound(mv, [r.x, r.y, r.z]); } r.mv = mv; }
@@ -10170,6 +10183,7 @@ window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { 
   }, { stop() { const w = window.BF.watch.last; if (!w?.running) return 'not watching'; w.running = false; return w.stop(); } }),
   // taa(on, upscale): temporal anti-aliasing (renderer.taaJitter / taaResolve) whatever the setting, rendering
   // 1 / upscale a side of the output; taa() hands it back to Settings > Post effects
+  turnDraw: TURN_DRAW,   // the drawn turn of others' soldiers (updateRemote): { k, yaw, pitch }; yaw: 1e9 draws them as before
   taa(on, upscale = 1) { if (on === undefined) { renderer.taaDev = false; renderer.applyQuality(); return 'TAA as set'; } renderer.taaDev = true; renderer.taa = !!on; renderer.upscale = upscale; renderer.resize(true); return { render: [renderer.w, renderer.h], output: [renderer.ow, renderer.oh] }; },
   bench(opts) { return benchViewsHere(opts).then((rows) => { telemetry?.bench({ source: 'console', kind: 'views', ...benchContext(), views: rows }); return rows; }); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing

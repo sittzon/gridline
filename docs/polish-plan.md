@@ -344,6 +344,11 @@ Small, and it feeds what already works best, the squad play:
   180s, stop-start strafing. Ease the *drawn* yaw of remote soldiers (already interpolated) with a turn-rate cap that
   the lag compensation ignores, and look at whether bots' aim input can ramp without changing how well they shoot
   (a server change: measure win rates before and after at the levels' own bot counts).
+  *Drawn turn eased (2026-12-14):* `updateRemote` keeps `r.yawDraw` / `r.pitchDraw`, eased toward the real heading
+  on a spring and capped at a person's turn rate (`TURN_DRAW`: 8 rad/s, pitch 6; `BF.turnDraw`), snapped on a
+  teleport, death or respawn; `drawSoldier` gets the drawn one, everything else (shots, hitboxes, lag compensation,
+  hit marks) the real one. In a live battle the bots' heading turned at up to 13 rad/s; drawn, a half turn takes
+  ~0.4 s. The bots' aim input itself is untouched (that's the server change above).
 
 ### 1g. First-person handling - M
 Always on screen, so every part counts double.
