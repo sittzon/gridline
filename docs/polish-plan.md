@@ -415,6 +415,16 @@ The mocap path stays open and nothing here closes it: a session of your own late
   with `chute` draws its canopy (`chuteYaw`, `chuteAt`). The landing's run-out or roll isn't done.
 - **Wounded:** within the revive window the body isn't a corpse yet: on its back, a hand raised now and then; the
   medic's kneel-and-work from 1c; the revived soldier is pulled up.
+  *Done but the medic's work (2026-12-14):* `woundedLayer` in `characters.js`, from `drawSoldier` inside the revive
+  window (`ABILITY.reviveWindow`, from `deadAt`; within 45 m; never a headshot's drop; `BF.wounded = false` to
+  compare): over whatever posed the body (the fall, the ragdoll), each part turned rigidly with what hangs off it
+  (`rotateSubtree`) - laboured breath through the chest, the head rolling slowly side to side, now and then a hand
+  raised off the ground toward the sky with the elbow bent after it (the arms in turn) and a knee drawn up, eased in
+  after the fall, weaker as the window runs on, out at its end (`WOUNDED`). Revived (`E.REVIVE` -> `revivedAt`), he
+  gets up through the going-to-ground clip played back at `REVIVE_UP` (1.8/s, ~1.3 s), eased from the pose he lay
+  in over `REVIVE_BLEND` (0.5 s; `blendFromPose`, the pose kept each frame in the window) - a cut had turned a
+  forearm at 4260 degrees/s; now 988, the pelvis's jerk 834 -> 18 m/s². Reel: `wounded` (`p.wounded`, the time
+  since he fell; `p.revived`). The medic kneeling at the body isn't done.
 - **Carrying on:** the knife's draw and stab, the mine and beacon placement, repair at a hull, as clips of their own.
 
 ### 1f. Acting - S-M

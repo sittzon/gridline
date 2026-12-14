@@ -4,7 +4,7 @@ import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
-import { loadCharacters, Rig, animate, armIK, footIK, settleBody, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
+import { loadCharacters, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
@@ -502,7 +502,7 @@ function newCharState(posePhase) {
   return {
     posePhase, poseInterval: 0, poseTick: 0, seen: 0, dtAcc: 0, state: 0, def: null, pal: null, at: null, aim: null, wk: null, armed: false, ikK: 0, runT: 0, reloadT0: 0,
     crouchT: 0, proneT: 0, airT: 0, aimT: 0, sitT: 0, mvW: 0, mvK: 0, mvU: 0, v: 0, acc: 0, fallV: 0, inAir: false, land: 0, landT: 0, landK: 0,
-    footYaw: undefined, turnStep: false, ts: null, tlocks: null, aimStill: 0, lastYaw: undefined, twist: 0, dir: undefined, lean: 0,
+    footYaw: undefined, turnStep: false, ts: null, tlocks: null, slowUp: false, revSeen: undefined, revT: undefined, lastPose: null, lastPoseAt: 0, aimStill: 0, lastYaw: undefined, twist: 0, dir: undefined, lean: 0,
     phase: undefined, clock: undefined, deathClip: null, deadT: 0,
   };
 }
@@ -572,6 +572,9 @@ function drawSoldier(p, key) {
   // and well off the ground: belly down, arms out) - the rifle stowed either way
   const agl = map ? p.y - map.heightAt(p.x, p.z) : 99;
   A.chute = dead < 0.5 && !p.seated && !!p.chute; A.freefall = dead < 0.5 && !p.seated && !p.chute && !A.swim && (p.vy || 0) < FREEFALL.vy && agl > FREEFALL.agl;
+  // revived: up off the ground (the going-to-ground clip played back, as from lying prone) the first time he's drawn
+  // alive after it
+  if (p.revivedAt && st.revSeen !== p.revivedAt && dead === 0) { st.revSeen = p.revivedAt; if (p.revived || G.time - p.revivedAt < 2) { st.proneT = 1; st.slowUp = true; st.revT = 0; } }   // (p.revived, dev: the reel's)
   A.body = body && !window.BF?.fullRigs;   // (BF.fullRigs, dev: every soldier on all 67 bones, to compare)
   animate(rig, A, st, animDt);
   // feet on the ground (footIK): standing, walking or crouched up close, faded in and out
@@ -592,6 +595,14 @@ function drawSoldier(p, key) {
       if (dead > 0.5 && dist < 60 && window.BF?.settle !== false) settleBody(rig, A.y, footGround, footNormal, smoothstep(0.45, 1, st.deathU || 0));
     }
   } else if (st.rag || st.ragPrev) { if (st.rag) ragAwake.delete(st.rag); st.rag = null; st.ragPrev = null; }
+  // wounded, not dead yet (woundedLayer): inside the revive window (ABILITY.reviveWindow) the body breathes, rolls its
+  // head and now and then raises a hand or a knee, after the fall and fading out at the window's end; never one shot
+  // in the head (p.wounded, dev: the time since he fell)
+  const wAge = p.wounded !== undefined ? p.wounded : !p.alive && p.deadAt ? G.time - p.deadAt : -1;
+  if (dead > 0.5 && wAge >= 0 && wAge < ABILITY.reviveWindow && dist < WOUND_REACH && !p.seated && A.deathVar !== 7 && window.BF?.wounded !== false) {
+    const wk = smoothstep(1.1, 2.2, wAge) * clamp(ABILITY.reviveWindow - wAge, 0, 1);
+    if (wk > 0.01) woundedLayer(rig, wk, wAge, typeof p.id === 'number' ? p.id : (p.key || '').length);
+  }
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
   else if (A.swim) { swimHands(rig, p, st, animDt); armIK(rig, swimM, swimM, swimR, swimL, SWIM_GRIP); st.armed = false; }
   else if (A.chute) { chuteHands(p, agl); armIK(rig, chuteM, chuteM, chuteR, chuteL, WHEEL_GRIP); st.armed = false; }   // on the toggles
@@ -642,6 +653,16 @@ function drawSoldier(p, key) {
     let far = 0;
     for (const W of rig.world) far = Math.max(far, Math.hypot(W[12] - p.x, W[13] - p.y, W[14] - p.z));
     if (far > 2.6) (window.BF.charWarn ||= []).push({ key, far: +far.toFixed(2), speed: p.speed, crouch: p.crouch, prone: p.prone, dead, seated: p.seated, vy: p.vy });
+  }
+  // a body in the revive window keeps its pose as last drawn (st.lastPose); revived, he's eased from it into getting
+  // up over REVIVE_BLEND s (else the pose jumped from where he lay to the prone one in a frame: a forearm at 4260 deg/s)
+  if (dead > 0.5 && wAge >= 0 && wAge < ABILITY.reviveWindow + 1 && dist < WOUND_REACH) {
+    const lp = st.lastPose && st.lastPose.length === rig.nb * 16 ? st.lastPose : (st.lastPose = new Float32Array(rig.nb * 16));
+    for (let i = 0; i < rig.nb; i++) lp.set(rig.world[i], i * 16);
+    st.lastPoseAt = G.time;
+  } else if (st.revT !== undefined && st.revT < REVIVE_BLEND && st.lastPose && dead === 0) {
+    st.revT += animDt; const u = clamp(st.revT / REVIVE_BLEND, 0, 1);
+    blendFromPose(rig, st.lastPose, 1 - u * u * (3 - 2 * u));
   }
   { const len = CHARS.nb * 12, pal = st.pal && st.pal.length === len ? st.pal : (st.pal = new Float32Array(len));   // kept for the frames in between
     writePalette(rig, pal, 0); charFrame.palette.set(pal, charFrame.rows * len);
@@ -5618,7 +5639,7 @@ function onEvents(r) {
         if (m === G.myId) { hintUsed('revive'); hud.notice(`REVIVED ${vic ? vic.name : 'TEAMMATE'}  +50`, '#8fd28a', 2, 2); audio.flagTone(true); }
         if (medic?.team === G.team && m !== G.myId) say('reviving', m);
         if (G.marks.get(v)?.kind === CALLOUT.REVIVE) G.marks.delete(v);
-        const rp = G.remote.get(v); if (rp) rp.deadAt = 0;
+        const rp = G.remote.get(v); if (rp) { rp.deadAt = 0; rp.revivedAt = G.time; }   // (revivedAt: drawSoldier has him get up off the ground)
         break;
       }
       case E.FLAG: {
@@ -7581,7 +7602,7 @@ function newRemote(id, pa) {
   return {
     id, walk: Math.random() * 6, speed: 0, spotted: 0, deadAt: 0, x: pa.x, y: pa.y, z: pa.z, alive: pa.alive, seenStamp: 0,
     vx: 0, vz: 0, vy: 0, yaw: 0, pitch: 0, lean: 0, team: 0, crouch: 0, prone: 0, weapon: 0, prim: 0, att: 0, reload: 0, health: 0, ads: 0, sprint: 0,
-    veh: -1, seat: 0, spawnSafe: false, repairing: 0, squad: undefined, exposed: false, name: '', mv: 0, mvAt: undefined, chute: 0, chuteAt: 0, chuteYaw: 0,
+    veh: -1, seat: 0, spawnSafe: false, repairing: 0, squad: undefined, exposed: false, name: '', mv: 0, mvAt: undefined, chute: 0, chuteAt: 0, chuteYaw: 0, revivedAt: 0,
     stepAcc: 0, stepSide: 0, toolK: 0, stabT: 0, shotAt: 0, shotN: 0, throwAt: undefined, throwWhat: undefined,
     flinchAt: undefined, flinchK: undefined, flinchX: 0, flinchZ: 0, flinchSide: 0, fallVar: undefined,
     board: null, rideVeh: undefined, seatAt: null, foot: undefined, body: null,
@@ -9407,6 +9428,7 @@ function fallHands(rig, p) {
   mat4.transformPoint(chuteM, 0.62, 0.12, -0.12, chuteR);
   mat4.transformPoint(chuteM, -0.62, 0.12, -0.12, chuteL);
 }
+const WOUND_REACH = 45, REVIVE_BLEND = 0.5;   // (m: the wounded's movements drawn within it)
 const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
 function deathFall(rp, k, v, w, head = 0) {
   let sx, sz, blastD = Infinity;

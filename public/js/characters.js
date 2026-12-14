@@ -445,7 +445,8 @@ export function animate(rig, p, st, dt, aimOut) {
   // pelvis jerked at ~140 m/s² - and a body gathers itself and settles. Down in ~0.45 s, as the ease was)
   { const w = CROUCH_W, x = st.crouchT ?? 0, v = st.crouchV ?? 0, h = Math.min(dt, 0.05), tgt = p.crouch && !p.prone ? 1 : 0;
     const nv = (v + h * w * w * (tgt - x)) / (1 + 2 * h * w + h * h * w * w); st.crouchV = nv; st.crouchT = Math.min(1, Math.max(0, x + h * nv)); }
-  st.proneT = smooth(st.proneT ?? 0, p.prone ? 1 : 0, 4, dt);
+  if (st.slowUp && (p.prone || (st.proneT ?? 0) < 0.02)) st.slowUp = false;   // (revived: getting up slower, main.js)
+  st.proneT = smooth(st.proneT ?? 0, p.prone ? 1 : 0, st.slowUp ? REVIVE_UP : 4, dt);
   st.airT = smooth(st.airT ?? 0, p.airborne ? 1 : 0, p.airborne ? 10 : 7, dt);
   st.aimT = smooth(st.aimT ?? 0, p.ads && !p.sprint ? 1 : 0, 8, dt);
   st.sitT = smooth(st.sitT ?? 0, p.seated ? 1 : 0, 10, dt);
@@ -834,6 +835,76 @@ function preRotateWorld(rig, i, ax, ay, az, ang) {
   W[12] = W[13] = W[14] = 0;
   mul(W, _r, W);   // (in place: mat4.multiply is alias-safe)
   W[12] = px; W[13] = py; W[14] = pz;
+}
+
+// bone i and everything under it turned rigidly about a world axis through i's origin (whatever posed them: the
+// clips, the ragdoll)
+function rotateSubtree(rig, i, ax, ay, az, ang) {
+  if (Math.abs(ang) < 1e-5) return;
+  const l = Math.sqrt(ax * ax + ay * ay + az * az); if (l < 1e-6) return;
+  ax /= l; ay /= l; az /= l;
+  const s = Math.sin(ang), c = Math.cos(ang), t = 1 - c, R = _w;
+  R[0] = t * ax * ax + c; R[1] = t * ax * ay + s * az; R[2] = t * ax * az - s * ay; R[3] = 0;
+  R[4] = t * ax * ay - s * az; R[5] = t * ay * ay + c; R[6] = t * ay * az + s * ax; R[7] = 0;
+  R[8] = t * ax * az + s * ay; R[9] = t * ay * az - s * ax; R[10] = t * az * az + c; R[11] = 0;
+  R[12] = R[13] = R[14] = 0; R[15] = 1;
+  const P = rig.world[i], px = P[12], py = P[13], pz = P[14], list = descendants(rig, i);
+  for (let k = -1; k < list.length; k++) {
+    const W = rig.world[k < 0 ? i : list[k]], x = W[12] - px, y = W[13] - py, z = W[14] - pz;
+    W[12] = W[13] = W[14] = 0; mul(W, R, W);
+    W[12] = px + R[0] * x + R[4] * y + R[8] * z; W[13] = py + R[1] * x + R[5] * y + R[9] * z; W[14] = pz + R[2] * x + R[6] * y + R[10] * z;
+  }
+}
+// The wounded (docs/polish-plan.md 1e): inside the revive window a body isn't a corpse yet. Over whatever posed it
+// (the fall, the ragdoll), worked out a soldier a frame from the time since he fell (t) and his own seed: laboured
+// breath through the chest, the head rolling slowly side to side, now and then a hand raised off the ground (the
+// upper arm swung up toward the sky, the elbow bent after it; the arms in turn) and a knee drawn up, weaker as the
+// window runs on. k: how much (eased in after the fall, out at the window's end)
+const REVIVE_UP = 1.8;   // (1/s: a revived soldier getting up off the ground, against 4 for getting up from prone)
+// the pose a moment ago (from, a Float32Array of nb x 16 kept by the caller) laid over the pose now by k (1: all of
+// it): each bone's place eased and its turn slerped - a revived body handed from where it lay to getting up
+const _qa = [0, 0, 0, 1], _qb = [0, 0, 0, 1];
+function m2q(m, o, q) {
+  const a = m[o], b = m[o + 5], c = m[o + 10], t = a + b + c;
+  if (t > 0) { const s = 0.5 / Math.sqrt(t + 1); q[3] = 0.25 / s; q[0] = (m[o + 6] - m[o + 9]) * s; q[1] = (m[o + 8] - m[o + 2]) * s; q[2] = (m[o + 1] - m[o + 4]) * s; }
+  else if (a > b && a > c) { const s = 2 * Math.sqrt(1 + a - b - c); q[3] = (m[o + 6] - m[o + 9]) / s; q[0] = 0.25 * s; q[1] = (m[o + 4] + m[o + 1]) / s; q[2] = (m[o + 8] + m[o + 2]) / s; }
+  else if (b > c) { const s = 2 * Math.sqrt(1 + b - a - c); q[3] = (m[o + 8] - m[o + 2]) / s; q[0] = (m[o + 4] + m[o + 1]) / s; q[1] = 0.25 * s; q[2] = (m[o + 9] + m[o + 6]) / s; }
+  else { const s = 2 * Math.sqrt(1 + c - a - b); q[3] = (m[o + 1] - m[o + 4]) / s; q[0] = (m[o + 8] + m[o + 2]) / s; q[1] = (m[o + 9] + m[o + 6]) / s; q[2] = 0.25 * s; }
+  return q;
+}
+export function blendFromPose(rig, from, k) {
+  if (k <= 0) return;
+  for (let i = 0; i < rig.nb; i++) {
+    const W = rig.world[i], o = i * 16;
+    m2q(from, o, _qa); m2q(W, 0, _qb);
+    let d = _qa[0] * _qb[0] + _qa[1] * _qb[1] + _qa[2] * _qb[2] + _qa[3] * _qb[3];
+    const sg = d < 0 ? -1 : 1; d *= sg;
+    let x = _qb[0] + (_qa[0] * sg - _qb[0]) * k, y = _qb[1] + (_qa[1] * sg - _qb[1]) * k, z = _qb[2] + (_qa[2] * sg - _qb[2]) * k, w = _qb[3] + (_qa[3] * sg - _qb[3]) * k;
+    const l = Math.sqrt(x * x + y * y + z * z + w * w) || 1; x /= l; y /= l; z /= l; w /= l;   // (nlerp: near enough over a third of a second)
+    W[0] = 1 - 2 * (y * y + z * z); W[1] = 2 * (x * y + z * w); W[2] = 2 * (x * z - y * w);
+    W[4] = 2 * (x * y - z * w); W[5] = 1 - 2 * (x * x + z * z); W[6] = 2 * (y * z + x * w);
+    W[8] = 2 * (x * z + y * w); W[9] = 2 * (y * z - x * w); W[10] = 1 - 2 * (x * x + y * y);
+    W[12] += (from[o + 12] - W[12]) * k; W[13] += (from[o + 13] - W[13]) * k; W[14] += (from[o + 14] - W[14]) * k;
+  }
+}
+export const WOUNDED = { breath: 0.05, rate: 0.6, head: 0.32, headRate: 0.19, reach: 0.8, elbow: 0.7, every: 4.6, knee: 0.45, kneeEvery: 7.3, fade: 0.55 };
+const _wv = [0, 0, 0];
+function raise(rig, a, b, ang) {   // bone a's subtree swung so a -> b turns toward the sky by ang
+  const A = rig.world[a], B = rig.world[b];
+  _wv[0] = B[12] - A[12]; _wv[2] = B[14] - A[14];
+  rotateSubtree(rig, a, -_wv[2], 0, _wv[0], ang);   // (about the bone's way crossed with up: the turn takes it toward the sky)
+}
+const wBump = (u, rise, hold, fall) => (u < 0 ? 0 : u < rise ? (u /= rise, u * u * (3 - 2 * u)) : u < rise + hold ? 1 : u < rise + hold + fall ? (u = 1 - (u - rise - hold) / fall, u * u * (3 - 2 * u)) : 0);
+export function woundedLayer(rig, k, t, seed) {
+  const I = rig.index, W = WOUNDED, weak = 1 - W.fade * Math.min(1, t / 10);
+  const S2 = rig.world[I.spine_02];
+  rotateSubtree(rig, I.spine_02, S2[0], S2[1], S2[2], W.breath * k * Math.sin(t * Math.PI * 2 * W.rate) * weak);
+  const N = rig.world[I.neck_01];
+  rotateSubtree(rig, I.neck_01, N[4], N[5], N[6], W.head * k * Math.sin(t * Math.PI * 2 * W.headRate + seed * 1.7));
+  const ra = (t + seed * 3.1) / W.every, side = (Math.floor(ra) + seed) & 1 ? 'l' : 'r', b = wBump((ra % 1) * W.every - 0.4, 0.7, 0.6, 1.1) * k * weak;
+  if (b > 0.002) { raise(rig, I['upperarm_' + side], I['lowerarm_' + side], W.reach * b); raise(rig, I['lowerarm_' + side], I['hand_' + side], W.elbow * b); }
+  const rk = (t + seed * 1.7) / W.kneeEvery, leg = (Math.floor(rk) + seed + 1) & 1 ? 'l' : 'r', c = wBump((rk % 1) * W.kneeEvery - 2, 0.9, 1.2, 1.3) * k * weak;
+  if (c > 0.002) { raise(rig, I['thigh_' + leg], I['calf_' + leg], W.knee * c); raise(rig, I['calf_' + leg], I['foot_' + leg], -W.knee * 1.3 * c); }
 }
 
 // the descendants of bone `from` in bone order (parents before children), leaving out those under `skip`'s children

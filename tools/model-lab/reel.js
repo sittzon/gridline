@@ -44,6 +44,12 @@ export const SCENES = [
   { id: 'chute', title: 'Under the canopy, and falling free', secs: 4.0, cam: { from: [0, 6.5, 9.5], at: [0, 7.6, 0], fov: 0.95 },
     actors: [{ cls: 0, at: (t) => ({ x: -1.6, z: 0, yaw: facing(0.3, 1) + 0.9 * ease((t - 1.0) / 0.6) - 0.9 * ease((t - 2.2) / 0.5), chuteYaw: facing(0.3, 1), chute: 1, vy: -5, lift: max(0.6, 9.5 - 2.2 * t) }) },
       { cls: 2, at: (t) => ({ x: 2.2, z: -1, yaw: facing(-0.6, 1), vy: -22, lift: 9.5 }) }] },
+  // wounded inside the revive window (main.js woundedLayer: p.wounded, the time since he fell): three shot down, the
+  // middle one revived at 6 s and getting up (p.revived)
+  { id: 'wounded', title: 'Wounded in the revive window, one revived', secs: 8.0, cam: { from: [0, 1.6, 7.5], at: [0, 0.3, 0], fov: 0.85 },
+    actors: [0, 1, 2].map((i) => ({ cls: i, at: (t) => { const t0 = 0.4 + i * 0.15;
+      if (i === 1 && t > 6) return { x: (i - 1) * 2.4, z: 0, yaw: facing(0.2, 1), revived: true, revivedAt: 'reel' };
+      return { x: (i - 1) * 2.4, z: 0, yaw: facing(0.2, 1), ...dying(t, t0, i), ...(t >= t0 ? { wounded: t - t0 } : null) }; } })) },
   { id: 'jog-by', title: 'Jog past a standing camera at 10 m, as a player sees it', secs: 3.6, cam: { from: [0, 1.62, 10], at: [0, 1.0, 0], fov: 1.36 }, actors: [along(-9, 9, JOG)] },
   { id: 'start-stop', title: 'Start, jog, stop', secs: 4.2, cam: { from: [0, 1.4, 11], at: [0, 0.95, 0], fov: 0.75 },
     // standing 0.6 s, up to pace over 0.35 s, a jog, down to a stop over 0.3 s by 2.9 s, standing on
