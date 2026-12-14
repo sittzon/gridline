@@ -2622,6 +2622,34 @@ void main(){
   float ao = wsum > 1e-4 ? sum / wsum : 1.0;
   outColor = vec4(vec3(ao), 1.0);
 }`;
+// The deploy screen's soldier (renderer.drawPortrait): drawn at twice the size into a target of its own under a studio
+// light, laid over the canvas here - each pixel the average of its 2 x 2 (one bilinear tap at their middle: edges
+// anti-aliased, coverage in alpha), toned as the composite tones the scene (exposure, ACES, the gritty grade's
+// drained colour) and laid premultiplied
+export const PORTRAIT_FS = /* glsl */ `
+in vec2 vUV;
+uniform sampler2D uTex;
+uniform vec2 uScale;   // the frame's share of the target
+uniform float uExposure;
+out vec4 o;
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+void main(){
+  vec4 c = texture(uTex, vUV * uScale);
+  // the backdrop: the panel's near-black, a little lighter behind him, and a soft pool of light on the floor at his feet
+  vec2 q = vUV - vec2(0.5, 0.55);
+  vec3 bg = mix(vec3(0.035, 0.04, 0.038), vec3(0.085, 0.092, 0.086), exp(-dot(q * vec2(2.2, 1.1), q * vec2(2.2, 1.1)) * 3.0));
+  vec2 f = (vUV - vec2(0.5, 0.075)) * vec2(2.6, 9.0);
+  bg += vec3(0.05, 0.05, 0.045) * exp(-dot(f, f));
+  vec3 col = bg;
+  if (c.a > 0.002) {
+    vec3 s = aces(max(c.rgb / c.a, 0.0) * uExposure);
+    float l = dot(s, vec3(0.3, 0.55, 0.15));
+    s = max(mix(vec3(l), s, 0.8), 0.0);
+    s = s * s * (3.0 - 2.0 * s) * 0.5 + s * 0.5;
+    col = mix(bg, pow(s, vec3(1.0 / 2.2)), c.a);
+  }
+  o = vec4(col, 1.0);
+}`;
 export const PART_UP_FS = /* glsl */ `
 precision highp float;
 uniform highp sampler2D uDepth;      // the scene's depth, full size

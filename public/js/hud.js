@@ -863,6 +863,8 @@ export class Hud {
       ctx.fillStyle = 'rgba(6, 8, 10, .82)'; ctx.beginPath(); ctx.rect(0, 0, W, H);
       ctx.moveTo(corners[0].x, corners[0].y); for (let i = 3; i >= 0; i--) ctx.lineTo(corners[i].x, corners[i].y);
       ctx.closePath(); ctx.fill('evenodd');
+      this.sheetRight = Math.max(...corners.map((c) => c.x));   // (main.js portraitRoom: the room between the sheet and the panel)
+      const pr = this.portraitRect; if (pr && cv === this.el.deployMap) ctx.clearRect(pr.x, pr.y, pr.w, pr.h);   // (the deploy screen's soldier shows through)
       ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1; ctx.beginPath(); corners.forEach((c, i) => (i ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y))); ctx.closePath(); ctx.stroke();
     }
     // 100 m grid with references along the edges: the deploy view is a map sheet

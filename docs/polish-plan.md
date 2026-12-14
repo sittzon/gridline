@@ -421,6 +421,12 @@ move. Kessar's own versions after Vael's are approved on the reel.
   round-end line-up. Check the middle level against 2b's new bake: it is the one players actually see.
 - **Separation.** A sky-facing rim term and a hemisphere ambient with the baked occlusion, so a soldier in shade
   has form. A soft contact patch under each soldier where the shadow map is too coarse or off (low preset).
+- *Full detail by size, done (2026-12-14):* `soldierLod` takes the full model for the nearest-looking soldiers in view,
+  their distance over the view's zoom (`lookNear`: a scope's narrow field brings a far one near), ranked each frame
+  from the last one's (`fullFrame`, `fullPick`), within the old reach (9 m on desktop high, 7 m else) and budget (4,
+  2, none on low); it had gone to whichever were drawn first. The middle and far levels by that zoomed distance too.
+  Checked in the lab: the long lens from ~28 m gets the full model. Contact shadows (3a) are the contact patch on
+  medium and high; on low there's still none.
 
 ---
 
@@ -509,6 +515,18 @@ The character work is wasted if the only close-up is the killcam.
 - **Deploy screen:** the soldier you're about to play, in class kit with the chosen weapon and attachments, on the
   lab's studio lighting beside the class list; changing class, weapon or attachment changes him at once (a weapon
   swap plays the draw). Drag to turn.
+  *Done (2026-12-14), in part:* the soldier stands in the gap between the map sheet and the panel where a landscape
+  window has ~150 px of it (16:9 and wider; none on phones or in portrait), your side's make of the class with its
+  primary and attachments, at the low ready with the life layer, turning slowly about a three-quarter view; a class,
+  weapon or attachment change shows at once. `portraitSoldier` in `main.js` draws him by `drawSoldier` ~2 km off the
+  map and takes his rows and weapon instances out of the frame; `renderer.drawPortrait` draws them at twice the size
+  into a target of their own under a studio light (noon's, the key from the front-left, no fog or lamps) and lays
+  them over the canvas with `PORTRAIT_FS` (the composite's exposure, ACES and the gritty grade's drained colour, on a
+  dark backdrop with a pool of light at his feet); the map sheet's overlay is cleared there (`hud.portraitRect`).
+  Not done: drag to turn (the deploy screen keeps the pointer captured and drives the game's own cursor), the draw on
+  a weapon swap.
+  *Behind a setting, off by default (2026-12-14):* the user isn't sure it belongs on the deploy screen - a screen for
+  quick decisions - so it's Settings > Graphics > Your soldier on the deploy screen (`gl.deploySoldier`) until decided.
 - **Round end:** the winning side's top three in a line-up with their medals and names, the MVP in front, behind
   the round-end card. Then the summary.
 - **Play of the round:** the killcam already keeps 7 s of everything drawn. Keep the best moment's window per

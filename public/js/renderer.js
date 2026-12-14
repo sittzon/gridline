@@ -508,6 +508,7 @@ export const PROGRAMS = {
   part: [SH.PART_VS, SH.PART_FS],
   partDown: [SH.FS_TRI_VS, SH.PART_DOWN_FS],   // the half-resolution particles' depth (renderer.halfParticles)
   partUp: [SH.FS_TRI_VS, SH.PART_UP_FS],       // and their composite over the scene
+  portrait: [SH.FS_TRI_VS, SH.PORTRAIT_FS],    // the deploy screen's soldier laid over the canvas (renderer.drawPortrait)
   ao: [SH.FS_TRI_VS, SH.AO_FS],                // ambient occlusion from the depth buffer (renderer.drawAO)
   aoApply: [SH.FS_TRI_VS, SH.AO_APPLY_FS],     // and its blur by depth over the scene's colour
   taa: [SH.FS_TRI_VS, SH.TAA_FS],              // temporal anti-aliasing and upscaling (renderer.taa)
@@ -825,12 +826,13 @@ export class Renderer {
     const sk = (!depth && this.skip) || {}, flat = !!sk.charsShade;
     const gl = this.gl, P = depth || flat ? this.programs.skinD : this.programs.skin;
     P.use();
-    if (depth) P.m4('uViewProj', this.lightVP); else if (flat) P.m4('uViewProj', this.viewProj); else this.setCommon(P, this.viewProj);
+    if (depth) P.m4('uViewProj', this.lightVP); else if (flat) P.m4('uViewProj', this.viewProj); else if (this.portraitPass) this.portraitPass(P); else this.setCommon(P, this.viewProj);   // (portraitPass: drawPortrait's camera and studio light)
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); P.i('uBones', 6);
     P.i('uAlbedo', 7); P.i('uNormalMap', 8);
     if (!sk.charsCull) gl.disable(gl.CULL_FACE);
     for (const c of fc.list) {
-      if (!depth && !this.sphereVisible(c.x, c.y + 0.9, c.z, 1.4)) continue;
+      if (!!c.portrait !== !!this.portraitPass) continue;   // (the deploy screen's soldier: drawPortrait's alone)
+      if (!depth && !this.portraitPass && !this.sphereVisible(c.x, c.y + 0.9, c.z, 1.4)) continue;
       const C = this.chars.classes[c.cls]; if (!C) continue;
       const L = C.lods[sk.charsLow ? C.lods.length - 1 : Math.min(c.lod + (depth ? 1 : 0), C.lods.length - 1)];   // shadows from the next LOD down
       gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, C.albedo);
@@ -1042,6 +1044,7 @@ export class Renderer {
     this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
     this.dynShadowShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 2000 : 1000, k));
     this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : 160, k));
+    this.portraitShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : 160, k));   // (the deploy screen's soldier's weapon: drawPortrait)
     // still groups (main.js cachedDraw's still): the instances the view frustum holds, drawn in the main pass only, and
     // all of them, cast into the cached shadow map with the static boxes (uploaded when f.still's version moves)
     this.viewShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
@@ -1210,6 +1213,7 @@ export class Renderer {
       this.dynShapes.push(grow(512));
       this.dynShadowShapes.push(grow(256));
       this.vmShapes.push(this.makeBoxSet(cap(8), id));
+      this.portraitShapes.push(this.makeBoxSet(cap(8), id));
       this.viewShapes.push(grow(512));
       this.stillShapes.push(grow(512));
       this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
@@ -2785,6 +2789,57 @@ export class Renderer {
   // one sample of each pixel), the estimate at half size, then the scene's colour multiplied by it, its alpha (the
   // open-sky mask) kept. On the medium and high presets until relief 3 (q.ao), Settings > Post effects' switch
   // (postFx.ao), BF.bench pass 'ao'. Called between the grass and the sky; leaves the scene's target bound
+  // The deploy screen's soldier (docs/polish-plan.md 4a; main.js portraitSoldier): his row in the frame's soldiers and
+  // his weapon's instances (portraitShapes) drawn at twice the size into a target of their own, by a camera framing him
+  // and under a studio light of their own - the day's at noon, the sun from the front and a little to one side, no
+  // fog, no lamps; he stands ~2 km off the map, so the shadow map has nothing of him and leaves him lit - then laid
+  // over the canvas where main.js has room for him (portraitReq.rect, CSS pixels) by PORTRAIT_FS
+  drawPortrait(f, ow, oh) {
+    const gl = this.gl, P = this.programs, R = this.portraitReq, cs = cssSize(this.canvas);
+    if (!cs.w || !cs.h || !this.chars) return;
+    const kx = ow / cs.w, ky = oh / cs.h, ss = 2;
+    const x0 = Math.round(R.rect.x * kx), y0 = Math.round(oh - (R.rect.y + R.rect.h) * ky), w = Math.round(R.rect.w * kx), h = Math.round(R.rect.h * ky);
+    if (w < 16 || h < 16) return;
+    let T = this.portraitT;
+    if (!T || T.W < w * ss || T.H < h * ss) {   // (grown as needed, never shrunk: a window resize reallocates once)
+      if (T) { gl.deleteTexture(T.tex); gl.deleteRenderbuffer(T.depth); gl.deleteFramebuffer(T.fbo); }
+      const W = Math.ceil(w * ss / 64) * 64, H = Math.ceil(h * ss / 64) * 64;
+      T = this.portraitT = { W, H, tex: this.colorTex(W, H), depth: gl.createRenderbuffer(), fbo: gl.createFramebuffer() };
+      gl.bindRenderbuffer(gl.RENDERBUFFER, T.depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, W, H);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, T.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T.tex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, T.depth);
+    }
+    const tw = w * ss, th = h * ss;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.fbo); gl.viewport(0, 0, tw, th);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
+    // the camera: 2.15 m of him in the frame's height, a little above his middle, looking slightly down
+    const [sx, sy, sz] = R.pos, fov = 0.6, d = 1.1 / Math.tan(fov / 2);
+    const V = this._ptV ||= mat4.create(), Pm = this._ptP ||= mat4.create(), VP = this._ptVP ||= mat4.create();
+    const eye = [sx, sy + 1.2, sz + d];
+    mat4.lookAt(V, eye, [sx, sy + 0.98, sz], [0, 1, 0]); mat4.perspective(Pm, fov, w / h, 0.1, 30); mat4.multiply(VP, Pm, V);
+    const KEY = this._ptKey ||= (() => { const v = [0.55, 0.72, 0.42], l = Math.hypot(...v); return v.map((c) => c / l); })();
+    const studio = (p) => {   // (the frame's common uniforms, then the studio's in their place)
+      p.use(); this.setCommon(p, VP);
+      p.v3('uCamPos', eye).v3('uSunDir', KEY).v3('uSunColor', [2.6, 2.38, 2.05]).v3('uAmbSky', [0.36, 0.39, 0.44]).v3('uAmbGnd', [0.22, 0.2, 0.17])
+        .v3('uFlashAmb', [0, 0, 0]).f('uFogDensity', 0).f('uNight', 0).f('uCloud', 0).i('uNumLights', 0).f('uRain', 0);
+      if (p.u('uUnder')) p.f('uUnder', 0);
+    };
+    gl.enable(gl.CULL_FACE);
+    studio(P.box); P.box.v2('uMask', 0, 0);
+    this.drawShapes(P.box, this.portraitShapes);
+    this.portraitPass = studio; this.drawCharacters(f.chars, false); this.portraitPass = null;
+    // laid over the canvas
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(x0, y0, w, h);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.tex);
+    P.portrait.use().i('uTex', 0).v2('uScale', tw / T.W, th / T.H).f('uExposure', 0.72);
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.BLEND);
+    this.stats.draws += 2;
+  }
   // TAA's reactive mask written (MASK_ON) or not by what's drawn next; the scene's framebuffer bound. Nothing without TAA
   mask(on) { if (this.maskTex) this.gl.drawBuffers(on ? MASK_ON : MASK_OFF); }
   drawAO() {
@@ -3426,6 +3481,7 @@ export class Renderer {
       this.shadowStaticDirty = true; this.shadowMoved = true;
     } else if (!f.still && this.stillVersion !== -1) { this.stillVersion = -1; for (const t of this.stillShapes) t.count = 0; this.shadowStaticDirty = true; }
     this.vmShapes.forEach((t, k) => { const b = f.vm.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
+    const pq = this.portraitReq; if (pq) this.portraitShapes.forEach((t, k) => { const b = pq.shapes.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
     this.flushSplats();
     if (f.benders) this.benders.set(f.benders);
     if (!this.skip?.bonesOnce) this.uploadBones(f.chars);   // (BF.bench 'bonesOnce': the soldiers keep the bones already uploaded - what re-uploading them each frame costs)
@@ -3893,6 +3949,7 @@ export class Renderer {
     gl.uniform4fv(P.comp.u('uHeat[0]'), post.heat || ZERO24); gl.uniform4fv(P.comp.u('uShock[0]'), post.shocks || ZERO12);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (sk.composite2) gl.drawArrays(gl.TRIANGLES, 0, 3);   // BF.bench(): drawn twice, the difference is its cost (it can't be left out: it's what the readback waits on)
+    if (this.portraitReq && !sk.portrait) this.drawPortrait(f, ow, oh);
     gl.bindVertexArray(null);
     this.pmark(null);
     // BF.bench(): wait for the whole frame. A pixel of the final image depends on every pass before it, so reading it

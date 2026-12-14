@@ -525,8 +525,8 @@ function drawSoldier(p, key) {
   // pose carried along with the soldier. (14 soldiers fully animated were most of a phone's frame; on a desktop the
   // reduced rates read as a stutter in the gaits, so C0 animates every soldier every frame.) A dying soldier always
   // animates every frame. Out of view beyond the shadows' reach, nothing at all.
-  const eye0 = G.camEye || [p.x, p.y, p.z], dist = Math.hypot(p.x - eye0[0], p.y - eye0[1], p.z - eye0[2]);
-  const seen = !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5);
+  const eye0 = G.camEye || [p.x, p.y, p.z], dist = p.portrait ? 3 : Math.hypot(p.x - eye0[0], p.y - eye0[1], p.z - eye0[2]);   // (the deploy screen's soldier: as if 3 m off, in view)
+  const seen = p.portrait || !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5);
   if (!seen && dist > cpu.c.shadowCast) return;
   const iv = (dead > 0 && dead < 1) || window.BF?.fixedDt > 0 ? 0 : cpu.animInterval(dist, seen, charFrame.fullRate);   // (the lab's reel, BF.fixedDt: every soldier every frame, whatever level the governor is at - it measures the skeletons as posed)
   if (iv === 0 && seen && dist < cpu.c.anim.near) charFrame.fullRate++;
@@ -534,7 +534,7 @@ function drawSoldier(p, key) {
   st.dtAcc = (st.dtAcc || 0) + dtF;
   // its detail level now, before it's animated: a mid or far mesh built skinned to the body bones alone (the fingers'
   // grip baked in, the face on the head: build_characters.py) is animated on those 21 of 67 bones
-  const lod = soldierLod(p, dist), body = !!def.lods?.[lod]?.body;
+  const lod = soldierLod(p, dist, key, seen), body = !!def.lods?.[lod]?.body;
   const state = (dead >= 0.5 ? 1 : 0) | (p.seated ? 2 : 0) | (p.wheel ? 4 : 0) | ((p.weapon || 0) << 3) | (body ? 1 << 12 : 0);   // (with the class: st.def; body: a palette for a body mesh has no fingers or face)
   const due = soldierPoseDue(st, G.time, iv);
   const fresh = due || !st.pal || st.state !== state || st.def !== def;
@@ -602,7 +602,7 @@ function drawSoldier(p, key) {
       const off = act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0;
       mat4.compose(aimM, mx + sy * kb + cy * (side - off * 0.12), my + 0.035 - off * 0.1 + lz - low * 0.03, mz + cy * kb - sy * (side - off * 0.12), p.yaw + st.runT * 0.45 + ready * 0.1 + off * 0.5 + low * 0.3 + ly, (p.pitch || 0) * (1 - low * 0.7) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12 - off * 0.8 - low * 0.5 + lp, ready * 0.1 + off * 0.3 + low * 0.12, 1, 1, 1);
     }
-    const ww = writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK);
+    const ww = p.portrait ? dyn : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK);
     const mark = instMark(hwW);
     const hw = writeHeldWeapon(hwW, aimM, hargs);
     instKeep(st, hwW, mark, hargs);   // (what it wrote, kept: the frames between this soldier's updates move it along, carryPose)
@@ -626,7 +626,7 @@ function carryPose(p, st, rig, def, dist, lod) {
   out.set(st.pal, o);
   for (let k = o; k < o + len; k += 12) { out[k + 3] += dx; out[k + 7] += dy; out[k + 11] += dz; }
   if (st.armed && p.weapon !== undefined) {
-    const ww = writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, far = !ww || ww === dynShadow || dist > 30, mid = dist > 9;
+    const ww = p.portrait ? dyn : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, far = !ww || ww === dynShadow || dist > 30, mid = dist > 9;
     // the weapon as the last full update wrote it, moved along (its instances copied, the soldier's travel added): it
     // had been put together again every frame - a dozen meshes, joints and mesh names a soldier - just to move it
     if (!instReplay(st, hwW, p, far, mid, dx, dy, dz)) {
@@ -692,13 +692,69 @@ const off0 = (act) => (act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(
 function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone, ready = 0) { const h = heldArg; h.ready = ready; h.weapon = p.weapon; h.prim = p.prim || 0; h.att = p.att || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
 // a soldier's mesh detail this frame: full only for the few right in front of the camera (the low preset never uses
 // it); worked out before it's animated (drawSoldier: a mid or far mesh may need only the body bones)
-function soldierLod(p, d) {
+// The deploy screen's soldier (docs/polish-plan.md 4a): the one you're about to play - your side's make of the class,
+// its chosen primary and attachments - standing at ease in the gap between the map sheet and the panel, studio-lit
+// (renderer.drawPortrait). Drawn by drawSoldier like any other (the life layer, the low ready) out past the map, ~2 km
+// off, then taken out of the frame: his rows are drawn only by the portrait pass, his weapon's instances moved from
+// the frame's writer to the portrait's (pw). Turns slowly about a three-quarter view. Only where there's room: a
+// landscape window with ~150 px between the sheet and the panel (16:9 and wider), none on a phone. Off unless switched
+// on (Settings > Graphics, gl.deploySoldier): whether it helps the screen is undecided
+const pw = new ShapeWriter([256, 160, 160, 160, 160], 8), PT = { args: { key: 'portrait' }, rect: null, at: 0 };
+function portraitRoom() {
+  if (!settings.deploySoldier || !G.inGame || hud.el.deploy.hidden || G.phase === 1 || !CHARS || !hud.sheetRight || innerHeight > innerWidth || deviceClass() === 'phone') return null;
+  const panel = cssSize(hud.el.deployPanel || (hud.el.deployPanel = $('#deploy .panel')));
+  const left = innerWidth - 16 - panel.w, gap = left - hud.sheetRight - 24;
+  if (gap < 150 || !panel.w) return null;
+  const w = Math.min(gap, 300), h = Math.min(innerHeight * 0.86, w * 2.6);
+  return { x: hud.sheetRight + 12 + (gap - w) / 2, y: (innerHeight - h) / 2, w, h };
+}
+function portraitSoldier() {
+  renderer.portraitReq = null; hud.portraitRect = null; pw.reset();
+  const r = portraitRoom();
+  if (!r) return;
+  const a = PT.args, cls = settings.cls ?? 0, prim = settings.prim?.[cls] ?? 0, half = (map.half || 200) + (map.skirt?.width || 150);
+  Object.assign(a, { id: G.myId, portrait: true, lod: 0, x: 0, y: 40, z: -(half + 2000), yaw: Math.PI - 0.5 + Math.sin(G.time * 0.25) * 0.35, pitch: 0,
+    team: G.team, cls, alive: 1, dead: 0, weapon: 0, prim, att: settings.att?.[prim] ?? 0, crouch: 0, prone: 0, ads: 0, sprint: 0, reload: 0,
+    speed: 0, vx: 0, vz: 0, vy: 0, walk: 0, seated: false, far: false, faceId: G.myId });
+  const before = dyn.buckets.map((b) => b.n), rows = charFrame.list.length;
+  drawSoldier(a, 'portrait');
+  if (charFrame.list.length === rows) return;
+  dyn.buckets.forEach((b, k) => {   // (his weapon's instances: the portrait's, not the frame's)
+    const n0 = before[k] ?? 0;
+    if (b.n <= n0) return;
+    const t = pw.bucket(k), n = Math.min(b.n - n0, t.cap);
+    t.data.set(b.data.subarray(n0 * BOX_STRIDE, (n0 + n) * BOX_STRIDE)); t.n = n; b.n = n0;
+  });
+  renderer.portraitReq = { rect: r, pos: [a.x, a.y, a.z], shapes: pw };
+  hud.portraitRect = r;
+}
+// The full model goes by size on screen (docs/polish-plan.md 2e): each soldier drawn in view records how near it
+// looks this frame - its distance over the view's zoom (a scope's narrow field brings a far one near) - and at the
+// next frame's start the nearest-looking few within the full model's reach get it (fullFrame), as the trees' near
+// budget is spent on the largest; it had gone to whichever were drawn first. One frame late, as a tree's is
+const fullPick = { keys: [], near: [], set: new Set() };
+function fullFrame() {
+  const F = fullPick, n = F.keys.length, roomy = viewQuality() === 'high' && deviceClass() === 'desktop', max = viewQuality() === 'low' ? 0 : roomy ? 4 : 2;
+  F.set.clear();
+  if (max && n) {
+    const order = [...Array(n).keys()].sort((i, j) => F.near[i] - F.near[j]);
+    for (let i = 0; i < n && F.set.size < max; i++) F.set.add(F.keys[order[i]]);
+  }
+  F.keys.length = 0; F.near.length = 0;
+}
+// how near a soldier at d looks: d over the zoom (the player's own field of view against the one drawn now)
+function lookNear(d) {
+  const c = renderer?.cam, base = (settings.fov * Math.PI) / 180;
+  return c && c.fov && c.fov < base ? d * Math.tan(c.fov / 2) / Math.tan(base / 2) : d;
+}
+function soldierLod(p, d, key, seen) {
   const k = cpu.c.lodK, vq = viewQuality();
   // (on a desktop at high the full model reaches a little further and to four soldiers at once: a room's worth of a
   // close fight had shown two of them whole and the rest a level down)
-  const roomy = vq === 'high' && deviceClass() === 'desktop';
-  let lod = d < (roomy ? 9 : 7) * k ? 0 : d < (vq === 'high' ? 34 : 24) * k ? 1 : 2;
-  if (lod === 0 && (vq === 'low' || charFrame.full >= (roomy ? 4 : 2))) lod = 1;
+  const roomy = vq === 'high' && deviceClass() === 'desktop', dz = lookNear(d);
+  const reach = (roomy ? 9 : 7) * k;
+  if (seen && !p.portrait && dz < reach && key != null) { fullPick.keys.push(key); fullPick.near.push(dz); }
+  let lod = dz < reach && fullPick.set.has(key) ? 0 : dz < (vq === 'high' ? 34 : 24) * k ? 1 : 2;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
   if (p.lod != null) lod = p.lod;   // dev (BF.debugSoldiers): this soldier's level, whatever the distance
   if (lod === 0) charFrame.full++;
@@ -707,7 +763,7 @@ function soldierLod(p, d) {
 function pushSoldierRow(p, def, lod) {
   const e = rowPool[charFrame.list.length] || (rowPool[charFrame.list.length] = {});   // (the renderer reads the list this frame)
   e.cls = def.name; e.lod = lod; e.row = charFrame.rows; e.team = p.team || 0; e.x = p.x; e.y = p.y; e.z = p.z; e.face = faceOf(p.faceId ?? p.id ?? 0);   // (faces.js: this soldier's skin and paint)
-  e.mud = p.mud || 0; e.marks = p.markN ? p.marks : null;   // (the world on him: mud from lying in the wet, where he was hit)
+  e.mud = p.mud || 0; e.marks = p.markN ? p.marks : null; e.portrait = !!p.portrait;   // (the world on him: mud from lying in the wet, where he was hit)
   charFrame.list.push(e);
   charFrame.rows++;
 }
@@ -761,7 +817,8 @@ const settings = {
   fov: Number(localStorage.getItem('bf.fov') || 78),
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
   music: Number(localStorage.getItem('gl.music') ?? 0.6),   // the score's level, times Volume
-  grain: localStorage.getItem('gl.grain') !== '0',   // film grain in the final image (on unless switched off)
+  grain: localStorage.getItem('gl.grain') !== '0',
+  deploySoldier: localStorage.getItem('gl.deploySoldier') === '1',   // the soldier beside the deploy panel (portraitSoldier: off unless switched on)   // film grain in the final image (on unless switched off)
   post: postFxStored(),   // the post effects on (Settings > Post effects, POST_FX)
   // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (offered
   // where the display runs at 120 or 240 Hz, whatever the device: every third refresh, halfway to 60 in frame time;
@@ -786,7 +843,7 @@ startSound();   // (the context at once: running where the browser allows sound 
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
-$('#grain').checked = settings.grain;
+$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier;
 $('#scenery').value = settings.scenery;
 // what the scenery choice draws, said under it (Auto names the level it picked)
 function sceneryNote() {
@@ -869,12 +926,12 @@ const SAVE = {
   vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
-  scenery: () => localStorage.setItem('gl.scenery', settings.scenery),
+  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'),
 };
 for (const [id, k, kind] of POST_FX) SAVE[id] = () => localStorage.setItem('gl.post.' + k, kind === 'select' ? settings.post[k] : settings.post[k] ? '1' : '0');
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
   for (const [id, k, kind] of POST_FX) settings.post[k] = kind === 'select' ? $('#' + id).value : $('#' + id).checked;
   renderer?.setPostFx(settings.post);
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
@@ -6979,7 +7036,7 @@ function frameBody(now) {
   pm('camera+fx');
   // ---- dynamic instances ----
   dyn.reset(); dynShadow.reset(); dynView.reset();
-  charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.fullRate = 0; charFrame.vm = null; G.frameDt = dt;
+  fullFrame(); charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.fullRate = 0; charFrame.vm = null; G.frameDt = dt;
   lookFrame(G.inGame || window.BF?.debugSoldiers ? eye : null, G.myId);   // (faces.js: the soldiers' eyes may settle on the player close by - or the model lab's camera)
   kcRecord(eye);
   const kcPlaying = !G.alive && G.kc && !G.kc.over && G.kc.cam;
@@ -7066,7 +7123,8 @@ function frameBody(now) {
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
   const labT = window.BF?.labTally ? dyn.buckets.map((b) => b.n) : null, labRows = charFrame.list.length;   // (the model lab: what these add, below)
-  if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, d.key || 'dbg' + i));   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
+  if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, d.key || 'dbg' + i));
+  portraitSoldier();   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = d.forceLod ?? vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
   // dev (the model lab): any mesh alone, { m: 4x4 world matrix, shape: MESH[name], col, mat, wear }
   if (window.BF?.debugMeshes) for (const d of window.BF.debugMeshes) if (d.shape !== undefined) dyn.box(d.m, 0, 0, 0, 1, 1, 1, d.col, d.mat, d.shape, 0, 0, d.wear || 0);
