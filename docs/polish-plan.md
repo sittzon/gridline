@@ -434,6 +434,18 @@ The mocap path stays open and nothing here closes it: a session of your own late
   since he fell; `p.revived`). The medic who revives him goes down on a knee and reaches to the body (`E.REVIVE`:
   `throwWhat` 7 in `soldierAct`, the act of setting something down over `REVIVE_SECS` 1.6 s, nothing in the hand).
 - **Carrying on:** the knife's draw and stab, the mine and beacon placement, repair at a hull, as clips of their own.
+  *Done but the knife's draw (2026-12-14):* three clips in `build_characters.py` (`--stage clips --clip
+  place,stab,repair`), keying the legs, hips, trunk and head while the hands stay the IK's (the knife, the thing set
+  down, the wrench): `stab` (12 frames: from a ready crouch a lunge - the left foot driven forward, the right leg long
+  behind on its toes, the hips dropped and carried ahead, the right shoulder turned through - and back), `place` (27:
+  a step ahead and down onto the right knee, bowed lower over the spot as the hand reaches it, and up; `KNEEL`) for a
+  mine, a beacon and the medic's revive, and `repair` (a 22-frame loop, one wrench stroke: on the right knee, leaning
+  in and shifting into each pull). `animate` plays the first two from the act's own timing (`p.act` / `p.actU`, in
+  over 8% and out over the last 12%) and the repair at the strokes' phase (`p.working`, `p.toolK`, `st.workT`), each
+  over the stance (`free`); the procedural lunge and bow and the crouch for the work stay only for a file without
+  them. Reel `actions`; checks: `place`'s left foot turns 11 degrees into its last frame and `repair`'s right foot 9
+  once (both where the clip is blended). The knife's draw (third person) isn't done: others see the weapon switch at
+  once.
 
 ### 1f. Acting - S-M
 Small, and it feeds what already works best, the squad play:

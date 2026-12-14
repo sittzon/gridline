@@ -546,7 +546,8 @@ function drawSoldier(p, key) {
   const A = animArgs;   // (one object for every soldier, every field set each time: animate keeps none of it)
   A.x = p.x; A.y = p.y; A.z = p.z; A.yaw = p.yaw; A.pitch = p.pitch || 0; A.speed = p.speed || 0; A.vx = p.vx || 0; A.vz = p.vz || 0; A.vy = p.vy || 0;
   const working = !!p.repairing && dead < 0.5 && !p.seated && !p.prone;   // an engineer at a vehicle: crouched over the work, tools out
-  A.crouch = p.crouch || working; A.prone = p.prone; A.ads = p.ads && !p.reload && !working; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
+  const ownClips = def?.clips || CHARS?.clips;   // (the actions' clips, where the characters have them: animate's place / stab / repair)
+  A.crouch = p.crouch || (working && !ownClips?.repair); A.working = working; A.toolK = p.toolK || 0; A.prone = p.prone; A.ads = p.ads && !p.reload && !working; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
   A.root = p.root || null;
   A.leanSide = p.alive !== 0 ? p.lean || 0 : 0;
@@ -564,7 +565,7 @@ function drawSoldier(p, key) {
   A.duck = dT < 0.6 ? (p.duckK || 0) * (dT < 0.08 ? dT / 0.08 : (1 - (dT - 0.08) / 0.52) ** 1.5) : 0; A.duckSide = p.duckSide || 0; A.duckAt = p.duckAt;
   const act = soldierAct(p);
   A.act = act.k; A.actU = act.u; A.openR = act.open; A.openL = 0;
-  if (act.k === 3 && act.u < 0.85) A.crouch = true;   // (down on a knee to set a mine or beacon)
+  if (act.k === 3 && act.u < 0.85 && !ownClips?.place) A.crouch = true;   // (down on a knee to set a mine or beacon: the place clip's, where there is one)
   // afloat in deep water (as the sim's isSwimming: the ground or a box under him deeper than SWIM.depth and him at
   // the surface): swimming, the rifle stowed (p.swim, dev: forced)
   A.swim = dead < 0.5 && !p.seated && !p.root && !!map && (p.swim ?? ((map.solidAt ? map.solidAt(p.x, p.z) : map.heightAt(p.x, p.z)) < WATER_LEVEL - SWIM.depth && p.y < WATER_LEVEL - SWIM.depth + 0.15));

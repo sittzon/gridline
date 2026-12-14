@@ -578,7 +578,15 @@ export function animate(rig, p, st, dt, aimOut) {
     if (osU >= 1 || p.airborne || p.prone || p.crouch || p.seated || mvClip || alive < 0.5) st.os = null;
     else { osClip = C[O.c]; osW = osClip ? Math.min(1, O.t / 0.12) * Math.min(1, (1 - osU) / 0.3) : 0; }   // (in over 0.06 s, the trail leg had whipped round at ~1350 deg/s)
   }
-  const free = (mvClip ? 1 - st.mvW : 1) * (1 - osW);
+  // an action as a clip of its own (docs/polish-plan.md 1e): the knife's stab (p.act 2) and setting something down or
+  // kneeling at a casualty (p.act 3) from the act's own timing (p.actU), and an engineer's repair (p.working, a loop at
+  // the wrench strokes' phase, p.toolK), each over the stance; the hands stay the IK's (the knife, the thing set down,
+  // the wrench). Clips a file lacks: the procedural lean and bow below, the crouch for the work
+  const AC = p.act === 2 ? C.stab : p.act === 3 ? C.place : null, acU = p.actU || 0;
+  const acW = AC && alive > 0.5 && !p.seated && !p.prone && !mvClip ? Math.max(0, Math.min(1, acU / 0.08, (1 - acU) / 0.12)) : 0;
+  st.workT = smooth(st.workT ?? 0, p.working && C.repair && !p.seated && !p.prone && alive > 0.5 ? 1 : 0, 6, dt);
+  const wkT = C.repair ? st.workT : 0;
+  const free = (mvClip ? 1 - st.mvW : 1) * (1 - osW) * (1 - acW) * (1 - wkT);
   const ground = (1 - st.airT) * alive * (1 - st.sitT) * free;
   if (p.clip && C[p.clip]) sampleInto(rig, C[p.clip], p.clipU || 0, 1, null, only);   // dev (the model lab): one clip alone at 0..1 of its length
   else {
@@ -606,6 +614,8 @@ export function animate(rig, p, st, dt, aimOut) {
   if (chT > 1e-3) { const w = chT * alive * free; sampleInto(rig, C.idle, still(C.idle), w * (1 - CHUTE_POSE.seat), null, only); if (C.sit) sampleInto(rig, C.sit, 0, w * CHUTE_POSE.seat, null, only); }
   if (ffT > 1e-3 && C.prone) sampleInto(rig, C.prone, 0, ffT * alive * free, null, only);
   if (mvClip) sampleInto(rig, mvClip, Math.min(1, st.mvU), st.mvW * alive * (1 - st.sitT), null, only);
+  if (acW > 1e-3) sampleInto(rig, AC, Math.min(0.999, acU), acW * alive * (1 - st.sitT), null, only);
+  if (wkT > 1e-3) sampleInto(rig, C.repair, (p.toolK || 0) % 1, wkT * alive * (1 - st.sitT), null, only);
   if (osClip && osW > 1e-3) sampleInto(rig, osClip, osU, osW * alive * (1 - st.sitT), null, only);
   const sit = p.drive && C.drive ? C.drive : C.sit;
   sampleInto(rig, sit, still(sit), st.sitT * alive, null, only);
@@ -672,10 +682,10 @@ export function animate(rig, p, st, dt, aimOut) {
     if (p.act === 1) {   // throw: wind-up to 0.3, release at ~0.42, follow-through to 0.7, back
       const wind = u < 0.3 ? Math.sin(u / 0.3 * Math.PI / 2) : u < 0.45 ? 1 - (u - 0.3) / 0.15 * 2 : u < 0.7 ? -1 : -1 + (u - 0.7) / 0.3;
       actYaw = -0.55 * wind; actPitch = u < 0.3 ? 0.18 * wind : u < 0.7 ? -0.28 * Math.sin((u - 0.3) / 0.4 * Math.PI) : 0;
-    } else if (p.act === 2) {   // knife: a short lunge, turned into the stab
+    } else if (p.act === 2 && !C.stab) {   // knife: a short lunge, turned into the stab (the stab clip's, where there is one)
       const e = Math.sin(Math.min(1, u * 1.6) * Math.PI);
       actYaw = 0.3 * e; actPitch = -0.32 * e;
-    } else if (p.act === 3) {   // setting something down: bowed over it
+    } else if (p.act === 3 && !C.place) {   // setting something down: bowed over it (the place clip's, where there is one)
       const e = Math.sin(Math.min(1, u) * Math.PI);
       actPitch = -0.75 * e;
     }

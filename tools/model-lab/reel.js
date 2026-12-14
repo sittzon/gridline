@@ -49,6 +49,13 @@ export const SCENES = [
   // back away from the camera - a pistol, a rifle, the marksman rifle, a shotgun up close
   { id: 'deaths-weapons', title: 'Shot by a pistol, a rifle, the marksman rifle and a shotgun', secs: 3.4, cam: { from: [0, 3.6, 9], at: [0, 0.3, -1.5], fov: 0.85 },
     actors: [0.4, 1.0, 2.2, 2.6].map((v, i) => ({ cls: i % 3, team: i === 3 ? 1 : 0, ...still((i - 1.5) * 2.4, 0, facing(0, 1), (t) => ({ ...dying(t, 0.5, 0), ...(t >= 0.5 ? { killPush: { x: 0, z: -1, v } } : null) })) })) },
+  // the actions as clips of their own (characters.js animate: the stab, place and repair clips): a knife stab every
+  // second, a mine set down every 2 s, an engineer at work (p.repairing, the wrench's strokes at p.toolK)
+  { id: 'actions', title: 'Stabbing, setting a mine down, repairing', secs: 4.0, cam: { from: [0, 1.6, 7.5], at: [0, 0.7, 0], fov: 0.85 },
+    actors: [
+      { cls: 0, ...still(-2.4, 0, facing(1, 0.5), (t) => { const u = (t % 1) / 0.4; return { weapon: 2, ...(u < 1 ? { actK: 2, actU: u } : null) }; }) },
+      { cls: 2, ...still(0, 0, facing(0.4, 1), (t) => { const u = (t % 2) / 0.9; return u < 1 ? { actK: 3, actU: u } : {}; }) },
+      { cls: 2, team: 1, ...still(2.4, 0, facing(-1, 0.4), (t) => ({ repairing: 1, toolK: (t * 1.4) % 1 })) }] },
   // wounded inside the revive window (main.js woundedLayer: p.wounded, the time since he fell): three shot down, the
   // middle one revived at 6 s and getting up (p.revived)
   { id: 'wounded', title: 'Wounded in the revive window, one revived', secs: 8.0, cam: { from: [0, 1.6, 7.5], at: [0, 0.3, 0], fov: 0.85 },
