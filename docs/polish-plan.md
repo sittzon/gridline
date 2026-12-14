@@ -461,6 +461,10 @@ Always on screen, so every part counts double.
   rifle's, the LMG's, the shotgun's and the pistol's), and the bolt's sound plays only after a dry one. First person
   only: others' magazines aren't sent, so their reloads keep the full keys.
 - **First draw** on deploy: a press check or charging handle pull, once per life.
+  *Done (2026-12-14):* as the deploy's drop ends (`G.firstDraw`, set at the spawn; not after a revive) the gun comes up
+  into view over `FIRST_DRAW.up` (0.35 s) and the left hand racks the charging handle over `rack` (0.75 s: the
+  reload's keys from 0.745 on, the bolt's sound as it goes home), given up the moment he aims, fires, switches or
+  reloads.
 - **Movement through the hands:** a dip on landing, a push forward at the vault with the support hand on the top
   (today the gun swings down), the weapon canted while leaning, look-lag when the view turns fast.
 - **Close to a wall** the weapon comes back and up instead of through it. (Check what `main.js` already does here.)

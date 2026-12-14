@@ -3377,6 +3377,7 @@ function reconcile(ack) {
     if (!G.revived) input.weapon = 0;
     input.crouchToggle = input.proneToggle = input.adsLatch = input.runLatch = false; input.mouse.r = false;
     endWatch();
+    G.firstDraw = G.revived ? -1 : 0;   // (a fresh life: the gun comes up and its handle is racked once - FIRST_DRAW; not after a revive)
     G.alive = true; G.deployRequested = false; G.deathCam = 0; G.spawnT = G.revived ? SPAWN_DUR : 0; G.spawnedAt = G.time;   // starts the drop from the overview (not after a revive)
     G.revived = false;
     G.adsT = G.adsV = G.aimRecovery = 0;
@@ -7335,6 +7336,20 @@ function frameBody(now) {
       const want = hit && hit.kind ? clamp((VM_WALL - hit.t) / (VM_WALL - 0.25), 0, 1) : 0;
       G.vmWall = (G.vmWall || 0) + (want - (G.vmWall || 0)) * Math.min(1, dt * 9); vmIn.wall = G.vmWall;
     }
+    // the first draw of a life (G.firstDraw: 0 waiting for the deploy's drop to end, then when it began): the gun up
+    // into view, then the left hand over to the charging handle and racking it, as the reload's last keys do;
+    // given up the moment he aims, fires, switches or reloads
+    if (G.firstDraw === 0 && G.spawnT >= SPAWN_DUR * 0.9) G.firstDraw = G.time;
+    if (G.firstDraw > 0) {
+      const u = G.time - G.firstDraw, F = FIRST_DRAW;
+      if (u > F.up + F.rack || s.weapon !== 0 || reloadP >= 0 || G.adsT > 0.15 || G.recoil > 0.04 || holster) G.firstDraw = -1;
+      else if (u < F.up) { const e = u / F.up; vmIn.stowK = Math.max(vmIn.stowK, 1 - e * e * (3 - 2 * e)); vmIn.stowW = 0; vmIn.drawing = true; }
+      else {
+        const e = (u - F.up) / F.rack; vmIn.reload = F.from + (1 - F.from) * e; vmIn.tactical = false;
+        if (!G.firstDrawRack && vmIn.reload > F.sound) { G.firstDrawRack = true; audio.reload('ready'); }
+      }
+      if (u < F.up) G.firstDrawRack = false;
+    }
     if (G.toolT > 0 && G.toolT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, G.toolT * 2);   // the gun dips out before the wrench comes up
     if (G.mvDip > 0) vmIn.switchT = Math.max(vmIn.switchT, G.mvDip);   // over a wall the gun swings down out of the way
     // a throw: the left hand lobs it (a grenade, smoke, a kit) while the gun dips a little; a mine is set down: the gun drops a moment
@@ -9445,6 +9460,8 @@ function fallHands(rig, p) {
   mat4.transformPoint(chuteM, -0.62, 0.12, -0.12, chuteL);
 }
 const WOUND_REACH = 45, REVIVE_BLEND = 0.5;   // (m: the wounded's movements drawn within it)
+// the first draw (s): the gun coming up, then the rack (the reload's keys from `from` on, the bolt's sound at `sound`)
+const FIRST_DRAW = { up: 0.35, rack: 0.75, from: 0.745, sound: 0.86 };
 const VM_WALL = 0.85, LAND_KICK = 1.4, vmDir = [0, 0, 0];   // (m: a wall nearer draws the first-person gun back; the landing spring's kick, m/s at a 10 m/s fall)
 const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
 function deathFall(rp, k, v, w, head = 0) {
