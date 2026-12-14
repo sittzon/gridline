@@ -1213,6 +1213,7 @@ function vmThrow(w, v) {
     if (v.throwWhat === 3) kitMesh(w, tmp); else if (v.throwWhat === 4) smokeCanMesh(w, tmp); else grenadeMesh(w, tmp);
   }
 }
+export const VM_BODY = { landY: 0.5, landP: 1.4, lean: 0.36, wallZ: 0.1, wallX: 0.06, wallY: 0.0, wallP: 0.38, wallYaw: 0.4, wallRoll: 0.3 };
 function writeViewModelMesh(w, v) {
   const t = TEAM[v.team] || TEAM[0];
   mat4.compose(vmRoot, v.camPos[0], v.camPos[1], v.camPos[2], v.yaw, v.pitch, 0, 1, 1, 1);
@@ -1255,6 +1256,13 @@ function writeViewModelMesh(w, v) {
     else { oy -= sk * 0.32; ox += sk * 0.08; pitch -= sk * 0.9 - settle; roll += sk * 0.6; yaw += sk * 0.25; }
   }
   oy -= v.sprint * 0.04;
+  // the body in the hands (VM_BODY): a landing's dip (v.land < 0, a spring: the gun drops and tips down, then comes
+  // back), leaning (v.lean -1..1: the gun canted with the head as the view rolls, and a little more into the lean), and
+  // a wall close ahead (v.wall 0..1: drawn back and turned aside, the muzzle up and out to the right, not through it;
+  // straight up, the support forearm filled the view, and muzzle down the stock rose into the middle of it)
+  if (v.land) { oy += v.land * VM_BODY.landY; pitch += v.land * VM_BODY.landP; }
+  if (v.lean) roll -= v.lean * VM_BODY.lean;   // (the view's roll tips its up toward the lean, a weapon's roll the other way: renderer.js / mat4.compose)
+  if (v.wall > 0.001) { const k = v.wall * v.wall * (3 - 2 * v.wall); oz += k * VM_BODY.wallZ; ox += k * VM_BODY.wallX; oy -= k * VM_BODY.wallY; pitch += k * VM_BODY.wallP; yaw -= k * VM_BODY.wallYaw; roll -= k * VM_BODY.wallRoll; }
   if (v.tool >= 0) {   // an engineer at work (main.js: the gun dipped out first, then the wrench comes up)
     // the wrench held as the knife is, low right, turned to and fro on a bolt ahead; the left hand braced beside it
     const d = v.toolDip || 0, sw = Math.sin(v.tool * Math.PI * 2), pull = Math.max(0, sw);

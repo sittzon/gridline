@@ -458,6 +458,14 @@ Always on screen, so every part counts double.
 - **Movement through the hands:** a dip on landing, a push forward at the vault with the support hand on the top
   (today the gun swings down), the weapon canted while leaning, look-lag when the view turns fast.
 - **Close to a wall** the weapon comes back and up instead of through it. (Check what `main.js` already does here.)
+  *Done (2026-12-14), with the landing dip and the cant while leaning* (`VM_BODY` in `models.js`; `land`, `lean`,
+  `wall` on the view model's input, the debug view model's too): nothing kept the gun out of walls before. The eye's
+  ray out to `VM_WALL` (0.85 m; one raycast a frame, not with the knife) draws the gun back and turns it aside - the
+  muzzle up and out to the right, low right (straight up, the support forearm filled the view; muzzle down, the stock
+  rose into the middle of it). A landing (`G.landKick`, a spring kicked by the fall's speed, `LAND_KICK`) dips the
+  eye and the gun, which tips down and comes back. Leaning, the gun rolls with the head as the view does (it had
+  stayed level while the view tilted) and a little further into the lean. Looked at with `BF.debugViewModel`; the
+  lean's direction from the camera's up (`renderer.js`) against `mat4.compose`'s roll.
 - **Your own body:** legs and shadow when looking down. A shadow with a rifle is cheap (the third-person model in
   the shadow pass only) and reads at once.
 - **Aimed:** depth of field on the rear of the weapon and the sight housing (3g).

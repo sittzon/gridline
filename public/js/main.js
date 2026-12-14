@@ -6869,6 +6869,14 @@ function frameBody(now) {
   if (sprinting !== !!G.wasSprinting) { G.sprintKickV += sprinting ? -0.22 : 0.16; G.wasSprinting = sprinting; }
   G.sprintKickV += (-G.sprintKick * 90 - G.sprintKickV * 13) * dt;
   G.sprintKick += G.sprintKickV * dt;
+  // landing: a dip through the knees on the eye and the gun (G.landKick, a spring), deeper the harder the fall
+  if (!Number.isFinite(G.landKick)) { G.landKick = 0; G.landKickV = 0; }
+  if (!s.onGround && G.alive && !inVeh) G.fallVy = Math.min(G.fallVy || 0, s.vy);
+  else if (s.onGround && G.wasOnGround === false && G.alive && !inVeh && (G.fallVy || 0) < -2.5) G.landKickV -= Math.min(1, -(G.fallVy || 0) / 10) * LAND_KICK;
+  if (s.onGround) G.fallVy = 0;
+  G.wasOnGround = !!s.onGround;
+  G.landKickV += (-G.landKick * 110 - G.landKickV * 15) * dt;
+  G.landKick += G.landKickV * dt;
   if (s.onGround && G.alive && !inVeh) {
     G.lastStepDist += hs * dt;
     if (G.lastStepDist > (s.sprint ? 2.6 : 2.0)) {
@@ -7088,7 +7096,7 @@ function frameBody(now) {
     const lat = side * 0.02 * k;
     eye[0] += Math.cos(yaw) * lat; eye[2] -= Math.sin(yaw) * lat;
     roll += side * 0.009 * k;
-    pitch += G.sprintKick; eye[1] += G.sprintKick * 0.6;
+    pitch += G.sprintKick; eye[1] += G.sprintKick * 0.6 + (G.landKick || 0) * 0.55; pitch += (G.landKick || 0) * 0.35;
     yaw += Math.sin(G.bob + 0.6) * 0.004 * k;
   }
   const fovBase = (settings.fov * Math.PI) / 180;
@@ -7298,7 +7306,7 @@ function frameBody(now) {
   // holding it would see them - no bob, sway or switch
   const dv = window.BF?.camOverride && window.BF?.debugViewModel;
   if (dv) {
-    const vmIn = { camPos: eye, yaw, pitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
+    const vmIn = { land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: eye, yaw, pitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
       reload: dv.reload ?? -1, switchT: 0, stowK: 0, stowW: dv.weapon ?? 0, drawing: false, sprint: dv.sprint ?? 0, team: dv.team ?? 0, hasRocket: true,
       skinArms: !!CHARS && !window.BF?.primitiveSoldiers, tool: -1, toolDip: 0, throwU: -1, throwWhat: 2 };
     G.vmGun = writeViewModel(vm, vmIn);
@@ -7319,7 +7327,14 @@ function frameBody(now) {
       stab: G.stabT || 0, recoil: G.recoil, reload: holster ? -1 : reloadP, switchT: 0, stowK, stowW: showW, drawing: !holster && stowK > 0, sprint: G.sprintT, team: G.team,
       hasRocket: s.mag[1] > 0, skinArms: !!CHARS && !window.BF?.primitiveSoldiers,
       tool: G.toolT >= 0.5 ? G.toolK : -1, toolDip: G.toolT >= 0.5 ? (1 - G.toolT) * 2 : 0, throwU: -1, throwWhat: 2,
+      land: G.landKick || 0, lean: s.lean || 0, wall: G.vmWall || 0,
     };
+    // a wall close ahead (the eye's ray out to VM_WALL m: the first-person gun drawn back from it, VM_BODY.wall*)
+    if (map && showW !== 2) {
+      const d = dirFromAngles(yaw, pitch, vmDir), hit = map.raycast(eye[0], eye[1], eye[2], d[0], d[1], d[2], VM_WALL, true);
+      const want = hit && hit.kind ? clamp((VM_WALL - hit.t) / (VM_WALL - 0.25), 0, 1) : 0;
+      G.vmWall = (G.vmWall || 0) + (want - (G.vmWall || 0)) * Math.min(1, dt * 9); vmIn.wall = G.vmWall;
+    }
     if (G.toolT > 0 && G.toolT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, G.toolT * 2);   // the gun dips out before the wrench comes up
     if (G.mvDip > 0) vmIn.switchT = Math.max(vmIn.switchT, G.mvDip);   // over a wall the gun swings down out of the way
     // a throw: the left hand lobs it (a grenade, smoke, a kit) while the gun dips a little; a mine is set down: the gun drops a moment
@@ -9430,6 +9445,7 @@ function fallHands(rig, p) {
   mat4.transformPoint(chuteM, -0.62, 0.12, -0.12, chuteL);
 }
 const WOUND_REACH = 45, REVIVE_BLEND = 0.5;   // (m: the wounded's movements drawn within it)
+const VM_WALL = 0.85, LAND_KICK = 1.4, vmDir = [0, 0, 0];   // (m: a wall nearer draws the first-person gun back; the landing spring's kick, m/s at a 10 m/s fall)
 const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
 function deathFall(rp, k, v, w, head = 0) {
   let sx, sz, blastD = Infinity;
