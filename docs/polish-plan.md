@@ -461,6 +461,16 @@ first-person weapon, velocity for skinned soldiers and vehicles so they don't sm
 default on desktop high, with FXAA + MSAA the fallback, and TAA upscaling a governor step in place of plain
 resolution drops.
 
+*Reactive mask done (2026-12-14):* while TAA is on the scene target has a second colour attachment (`maskTex`, RGBA8),
+written only by the passes that turn it on (`renderer.mask()`, `uMask` in `BOX_FS`, `SKIN_FS`, `PART_FS`,
+`PART_UP_FS`): r what moves on its own - the dynamic instances 0.5, soldiers 0.7, particles 0.8 by their coverage -
+and g what's held to the camera, the weapon and arms in hand. `TAA_FS` dilates it a pixel; r raises the current frame's
+weight (to 0.3) and tightens the history's clip (1.25 to 0.7 deviations), g takes the history from the same place on
+screen (the camera's reprojection was wrong for the weapon: its depth is the view model's own). Checked in play: the
+mask holds the weapon and arms (23% of a portrait view) and the smoke on the horizon. Still open: real motion vectors
+for soldiers and vehicles (the mask trades their anti-aliasing for no smear), and the decision to make it the default
+on desktop high - it changes the look, so the user's call.
+
 **3c.** Per make and type: tactical numbers and each nation's marking (a decal sheet, as 2a's); panel lines and
 weld seams in a detail normal; stowage that looks used; then the world on the vehicle - dust that builds with
 distance driven in the desert, mud up the sides after wet ground, rain sheen, snow on the decks. Tracks and wheels

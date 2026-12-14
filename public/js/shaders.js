@@ -923,7 +923,9 @@ ${COMMON}
 in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale; in float vAO; in float vInfo;
 uniform float uRound; // 1 for round primitives (no box edge wear)
 uniform float uBackFaces; // > 0: back faces drawn magenta (the model lab's "back faces": culling is off for the dynamic shapes then)
-out vec4 outColor;
+layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 oMask;   // TAA's reactive mask (renderer.maskTex): r moving, g held to the camera; drawn only where the pass turns it on
+uniform vec2 uMask;
 // stable per-part pattern coordinates (stick to moving soldiers/vehicles)
 vec3 partCoord(){ return vLocal * vScale + vColor.rgb * 37.0; }
 // ---- masonry & structure helpers (world-space, so patterns run continuously across wall blocks) ----
@@ -974,6 +976,7 @@ vec3 bump(vec3 n, vec3 an, float h0, float hu, float hv, float e, float k){
 }
 ${HD_GLSL}
 void main(){
+  oMask = vec4(uMask, 0.0, 1.0);
   vec3 n = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 wp = vWorld;
   int mat = int(vColor.a + 0.5);
@@ -2377,7 +2380,9 @@ export const PART_FS = /* glsl */ `
 ${COMMON}
 in vec2 vUV; in vec4 vColor; in vec4 vParam; in vec3 vWorld; in float vTumble;
 in vec3 vLit;
-out vec4 outColor;
+layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 oMask;   // TAA's reactive mask (renderer.maskTex): r moving, g held to the camera; drawn only where the pass turns it on
+uniform vec2 uMask;
 void main(){
   float r = length(vUV);
   int type = int(vParam.x + 0.5);
@@ -2427,6 +2432,7 @@ void main(){
     vec3 lit = col * (uAmbSky * ambK + uSunColor * sunK + uFlashAmb) + pointLights(col, vec3(0, 1, 0), vWorld) * 0.8;
     outColor = vec4(fog(lit, vWorld) * a, a);
   }
+  oMask = vec4(uMask * a, 0.0, a);   // (premultiplied, as the colour)
 }`;
 
 // ---------------- Temporal anti-aliasing and upscaling ----------------
@@ -2448,6 +2454,7 @@ uniform vec2 uHistScale;             // the output's share of the history target
 uniform vec2 uJit;                   // this frame's jitter, in the frame's uv
 uniform mat4 uReproj;
 uniform float uBlend;                // the current frame's weight (1: start afresh)
+uniform sampler2D uMaskT;            // the reactive mask (render size): r moving (soldiers, vehicles, smoke), g held to the camera (the weapon in hand)
 out vec4 o;
 vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 fromY(vec3 y) { return vec3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z); }
@@ -2464,10 +2471,22 @@ void main(){
   }
   m1 /= 9.0; m2 /= 9.0;
   vec3 sd = sqrt(max(m2 - m1 * m1, 0.0)), lo = m1 - 1.25 * sd, hi = m1 + 1.25 * sd;
-  float d = texelFetch(uDepth, clamp(ivec2(cu * vec2(uCurSize)), ivec2(0), uCurSize - 1), 0).r;
+  ivec2 ci = clamp(ivec2(cu * vec2(uCurSize)), ivec2(0), uCurSize - 1), cm = uCurSize - 1;
+  float d = texelFetch(uDepth, ci, 0).r;
   vec4 p = uReproj * vec4(vUV * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   vec2 pu = p.xy / p.w * 0.5 + 0.5;
   float b = uBlend;
+  // reactive: what moves on its own has no motion vectors here, so it trusts this frame more and its history is held
+  // closer to the neighbourhood (no smear behind a running soldier); what's held to the camera takes its history from
+  // the same place on screen, not reprojected by the camera's turn (the weapon had left a trail as the view swung).
+  // Dilated a pixel, so the edges are counted
+  vec2 mk = texelFetch(uMaskT, ci, 0).rg;
+  mk = max(mk, max(max(texelFetch(uMaskT, min(ci + ivec2(1, 0), cm), 0).rg, texelFetch(uMaskT, max(ci - ivec2(1, 0), ivec2(0)), 0).rg),
+                   max(texelFetch(uMaskT, min(ci + ivec2(0, 1), cm), 0).rg, texelFetch(uMaskT, max(ci - ivec2(0, 1), ivec2(0)), 0).rg)));
+  if (mk.g > 0.5) pu = vUV;
+  b = max(b, max(mk.r * 0.3, mk.g * 0.25));
+  float kc = mix(1.25, 0.7, max(mk.r, mk.g));
+  lo = m1 - kc * sd; hi = m1 + kc * sd;
   if (any(lessThan(pu, vec2(0.0))) || any(greaterThan(pu, vec2(1.0)))) b = 1.0;
   vec3 hy = clamp(toY(max(texture(uHist, clamp(pu, vec2(0.0), vec2(1.0)) * uHistScale).rgb, 0.0)), lo, hi);
   float wc = b / (1.0 + cy.x), wh = (1.0 - b) / (1.0 + hy.x);
@@ -2610,7 +2629,9 @@ uniform highp sampler2D uHalfDepth;  // the half target's (PART_DOWN_FS)
 uniform sampler2D uPart;             // the puffs, premultiplied, half size
 uniform ivec2 uHalfMax;
 uniform vec2 uNearFar;
-out vec4 outColor;
+layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 oMask;   // TAA's reactive mask (renderer.maskTex): r moving, g held to the camera; drawn only where the pass turns it on
+uniform vec2 uMask;
 float lin(float d) { float n = uNearFar.x, f = uNearFar.y; return n * f / (f - d * (f - n)); }
 void main(){
   float z = lin(texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r);
@@ -2631,6 +2652,7 @@ void main(){
     if (e.w < m) { c = c3; }
   }
   outColor = c;
+  oMask = vec4(uMask * c.a, 0.0, c.a);
 }`;
 
 // ---------------- Ground FX splats (tracks, scorch, churn) ----------------
@@ -3476,8 +3498,11 @@ uniform vec3 uEyeL, uEyeR;
 // places he was hit this life (rest frame xyz; w how hard, 0 none)
 uniform float uMud;
 uniform vec4 uMarks[4];
-out vec4 outColor;
+layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 oMask;   // TAA's reactive mask (renderer.maskTex): r moving, g held to the camera; drawn only where the pass turns it on
+uniform vec2 uMask;
 void main(){
+  oMask = vec4(uMask, 0.0, 1.0);
   vec4 A = texture(uAlbedo, vUV);
   if (A.a < 0.5) discard;
   vec3 wp = vWorld;

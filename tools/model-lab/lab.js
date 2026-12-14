@@ -201,7 +201,14 @@ function findStage(map) {
 // the studio's: far out in empty space, off the map's skirt by more than the camera's far plane (1500 m), so nothing of
 // the world is drawn round it - the passes STUDIO_SKIP switches off, and what the game draws outside them too (radio
 // masts, flag poles, the fort, cable cars, the battle's kit)
-const studioSpot = (map) => ({ x: 0, y: 30, z: -((map.half || 200) + (map.skirt?.width || 150) + 2000) });
+// (30 m up, or 30 m over the land there where it stands higher: the camera keeps above the ground, and the alpine
+// maps' land out there is ~110 m up - it had held the camera 80 m over the soldier)
+const studioSpot = (map) => {
+  const z = -((map.half || 200) + (map.skirt?.width || 150) + 2000);
+  let g = -Infinity;
+  for (let x = -40; x <= 40; x += 10) for (let dz = -40; dz <= 40; dz += 10) g = max(g, map.heightAt(x, z + dz));
+  return { x: 0, y: max(30, Math.ceil(g) + 30), z };
+};
 const stageFor = (map) => (S.stage === 'studio' ? studioSpot(map) : findStage(map));
 let stage = stageFor(BF.map), stageHash = BF.map.hash;
 const stageAt = [0, 0, 0];   // (the stage as an array: the shadows' centre in the studio)

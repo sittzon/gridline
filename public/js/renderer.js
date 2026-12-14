@@ -175,6 +175,8 @@ export const QUALITY = {
   medium: { scale: 0.85, msaa: 2, ao: true, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
   high: { scale: 1.0, msaa: 4, ao: true, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
 };
+// TAA's reactive mask (maskTex): the scene's draw buffers with it written or not (constants of WebGL2's, 0x8CE0 = COLOR_ATTACHMENT0)
+const MASK_ON = [0x8CE0, 0x8CE1], MASK_OFF = [0x8CE0, 0];
 const NO_MARKS = new Float32Array(16);   // a soldier with no hit marks (SKIN_FS uMarks)
 const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', ao: true, motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
@@ -2627,12 +2629,20 @@ export class Renderer {
     if (this.rays) { gl.deleteTexture(this.rays.tex); gl.deleteFramebuffer(this.rays.fbo); this.rays = null; }
     if (this.aoT) { gl.deleteTexture(this.aoT.tex); gl.deleteFramebuffer(this.aoT.fbo); this.aoT = null; }
     if (this.taaHist) { for (const t of this.taaHist) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); } this.taaHist = null; }
+    if (this.maskTex) { gl.deleteTexture(this.maskTex); this.maskTex = null; }
     if (this.halfPart) { const H = this.halfPart; for (const t of [H.depthCopy, H.tex, H.depth]) gl.deleteTexture(t); gl.deleteFramebuffer(H.copyFbo); gl.deleteFramebuffer(H.fbo); this.halfPart = null; }
 
     this.sceneTex = this.colorTex(w, h);
     this.sceneFbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sceneTex, 0);
+    if (this.taa && samples === 1) {   // TAA's reactive mask beside the colour (TAA_FS uMaskT): written only where a pass turns it on (mask())
+      const t = this.maskTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, t, 0);
+      gl.drawBuffers(MASK_OFF);
+    }
     this.samples = samples;
     if (samples > 1) {
       this.msFbo = gl.createFramebuffer();
@@ -2755,8 +2765,9 @@ export class Renderer {
     gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
     gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
     gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, src.tex);
-    gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex); gl.activeTexture(gl.TEXTURE0);
-    P.taa.use().i('uDepth', 12).i('uHist', 13).i('uCur', 14)
+    gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
+    gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D, this.maskTex); gl.activeTexture(gl.TEXTURE0);
+    P.taa.use().i('uDepth', 12).i('uHist', 13).i('uCur', 14).i('uMaskT', 15)
       .v4('uCurVp', [w / this.W, h / this.H, 1 / w, 1 / h]).v2('uHistScale', this.ow / dst.W, this.oh / dst.H).i2('uCurSize', w, h)
       .v2('uJit', this.taaJit[0], this.taaJit[1]).m4('uReproj', R).f('uBlend', cut ? 1 : this.taaBlend ?? (this.upscale > 1 ? 0.08 : 0.1));
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2774,6 +2785,8 @@ export class Renderer {
   // one sample of each pixel), the estimate at half size, then the scene's colour multiplied by it, its alpha (the
   // open-sky mask) kept. On the medium and high presets until relief 3 (q.ao), Settings > Post effects' switch
   // (postFx.ao), BF.bench pass 'ao'. Called between the grass and the sky; leaves the scene's target bound
+  // TAA's reactive mask written (MASK_ON) or not by what's drawn next; the scene's framebuffer bound. Nothing without TAA
+  mask(on) { if (this.maskTex) this.gl.drawBuffers(on ? MASK_ON : MASK_OFF); }
   drawAO() {
     const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h, E = this.E;
     if (!H || !this.aoT) return;
@@ -3500,6 +3513,7 @@ export class Renderer {
     gl.viewport(0, 0, this.w, this.h);
     gl.clearColor(0.5, 0.6, 0.7, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (this.maskTex) { gl.drawBuffers(MASK_ON); gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]); gl.drawBuffers(MASK_OFF); }
     // Depth first: the buildings drawn once with a shader that writes only depth, before anything is shaded - each
     // pixel then runs the costly material shader for the one surface it shows: not for every floor, partition and
     // roof layer behind a wall (they were shaded and then covered: in a town street the buildings' pass cost several
@@ -3576,11 +3590,12 @@ export class Renderer {
     this.pmark('dynamic');
     if (!sk.dynamic) {
       if (this.backFaces) { gl.disable(gl.CULL_FACE); P.box.f('uBackFaces', 1); }   // (the model lab: back faces shown, in magenta)
-      this.drawShapes(P.box, this.dynShapes); this.drawShapes(P.box, this.viewShapes);
+      this.mask(true); P.box.v2('uMask', 0.5, 0); this.drawShapes(P.box, this.dynShapes); this.mask(false);   // (what moves on its own: TAA's reactive mask)
+      this.drawShapes(P.box, this.viewShapes);
       if (this.backFaces) { gl.enable(gl.CULL_FACE); P.box.f('uBackFaces', 0); }
     }
     this.pmark('chars');
-    if (!sk.chars) this.drawCharacters(f.chars, false);
+    if (!sk.chars) { this.mask(true); this.programs.skin.use().v2('uMask', 0.7, 0); this.drawCharacters(f.chars, false); this.mask(false); }
 
     this.pmark('flagCloths');
     gl.disable(gl.CULL_FACE);
@@ -3693,7 +3708,10 @@ export class Renderer {
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
     this.pmark('particles');
-    if (f.parts.count && !sk.particles) this.drawParticles(f.parts, cam);
+    if (f.parts.count && !sk.particles) {
+      this.mask(true); P.part.use().v2('uMask', 0.8, 0); P.partUp.use().v2('uMask', 0.8, 0);
+      this.drawParticles(f.parts, cam); this.mask(false);
+    }
 
     // rain streaks
     if (E.rain > 0.02 && !sk.rain) {
@@ -3728,6 +3746,7 @@ export class Renderer {
         P.boxD.use().m4('uViewProj', this.vmViewProj).f('uSway', 0); this.drawShapes(P.boxD, this.vmShapes);
         gl.colorMask(true, true, true, true);   // (the scene's depth test is LEQUAL: the shading pass passes on equal depth)
       }
+      this.mask(true); P.box.use().v2('uMask', 0, 1); this.programs.skin.use().v2('uMask', 0, 1); P.part.use().v2('uMask', 0, 1);   // (held to the camera)
       P.box.use(); this.setCommon(P.box, this.vmViewProj);
       this.drawShapes(P.box, this.vmShapes);
       const fv = f.chars && f.chars.vm, C = fv && this.chars && this.chars.classes[fv.cls];
@@ -3759,6 +3778,7 @@ export class Renderer {
         gl.disable(gl.BLEND); gl.depthMask(true);
       }
     }
+    this.mask(false);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.DEPTH_TEST);
 
