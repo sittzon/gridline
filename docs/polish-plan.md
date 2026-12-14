@@ -278,6 +278,11 @@ hand down). Timing must match the sim's stance times exactly so the hitbox and t
 jerked at 141 m/s² (now 94, the rest from the prone changes); and `footIK` holds the ankle and the ball of the foot
 over the ground (`FLOOR`: 4.5 and 1.2 cm) - blending two clips' joint turns carried a foot 9 cm under mid-crouch
 (now 2.1 cm, left in the prone change, where the foot fix is off), 2.4 cm turning on the spot (now 0.2).
+Then braking and pushing off, still procedural: a hard slowing from pace dips the knees as a landing does (`BRAKE`:
+from 4.5 m/s² of slowing at over 2.2 m/s, the dip 0.035 per m/s² up to 0.42), a hard pick-up from little pace a
+smaller one, once each until the pace settles; the lean into a start and back against a stop given more room
+(±0.2 / 0.17 rad). On the reel's stop it reads, but faintly: the strides still just shorten to a stand. The real
+thing is an authored braking step (the lead leg planted ahead) and a push-off step - next.
 
 ### 1c. Keyed, but to measured motion - L
 Decided: the clips stay authored in `build_characters.py`, and the bar is realistic and detailed. Posing by eye

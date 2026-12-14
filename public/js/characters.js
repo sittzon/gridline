@@ -364,7 +364,10 @@ function sampleInto(rig, clip, u, w, mask, list = null) {   // (list: only those
 }
 
 const smooth = (cur, target, rate, dt) => cur + (target - cur) * Math.min(1, dt * rate);
-const CROUCH_W = 11;   // the crouch spring's rate (1/s): ~95% of the way in 0.43 s
+const CROUCH_W = 11;
+// braking and pushing off (animate): m/s² of slowing or pick-up that sets the dip off, the pace (m/s) a stop starts
+// from or a start from under, the dip's size per m/s² and at most, and the m/s² under which it re-arms
+const BRAKE = { stop: 4.5, pace: 2.2, start: 5, slow: 1.2, stopK: 0.035, startK: 0.02, most: 0.42, settle: 1.2 };   // the crouch spring's rate (1/s): ~95% of the way in 0.43 s
 const wrapPi = (a) => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };
 const tri = (v, a, b, c) => (v <= a || v >= c ? 0 : v < b ? (v - a) / (b - a) : (c - v) / (c - b));
 
@@ -440,6 +443,13 @@ export function animate(rig, p, st, dt, aimOut) {
   st.v = smooth(st.v ?? 0, v, 8, dt);
   // starting and stopping: the trunk leans into a pick-up of pace and back against a stop (st.acc: m/s², smoothed)
   st.acc = smooth(st.acc ?? 0, dt > 1e-4 ? (st.v - vWas) / dt : 0, 6, dt);
+  // a stop is braked and a start pushed off (docs/polish-plan.md 1b): a hard slowing from pace bends the knees to take
+  // the body's way, harder the harder it stops; a hard pick-up from little pace loads them a moment before the drive.
+  // Once each (st.brake: armed again when the pace has settled), played as the landing's dip
+  const A = BRAKE, onFoot = !p.airborne && !p.prone && !p.seated && !p.mv;
+  if (onFoot && !st.brake && st.acc < -A.stop && vWas > A.pace) { st.brake = 1; st.land = Math.max(st.landK || 0, Math.min(A.most, -st.acc * A.stopK)); st.landT = 0; }
+  else if (onFoot && !st.brake && st.acc > A.start && vWas < A.slow) { st.brake = 1; st.land = Math.max(st.landK || 0, Math.min(A.most * 0.6, st.acc * A.startK)); st.landT = 0; }
+  else if (st.brake && Math.abs(st.acc) < A.settle) st.brake = 0;
   // landing: a fall's speed kept while in the air, then a dip at the knees on touching down that sinks and recovers
   // over ~0.4 s, deeper the harder the landing (st.landK 0..1, played as a share of the crouch)
   if (p.airborne) { st.fallV = Math.min(st.fallV ?? 0, p.vy || 0); st.inAir = true; }
@@ -585,7 +595,7 @@ export function animate(rig, p, st, dt, aimOut) {
   //   round, the head lagging, a little give at the knees (st.landK's dip)
   // - act (p.act: 1 throw, 2 knife, 3 set down; p.actU 0..1): a throw's wind-up (turned away, leaning back) and release
   //   (turned through, leaning in); the knife's lunge; setting a mine down, bowed over
-  const accLean = Math.max(-0.13, Math.min(0.11, -(st.acc || 0) * 0.016)) * body;
+  const accLean = Math.max(-0.2, Math.min(0.17, -(st.acc || 0) * 0.02)) * body;   // (±0.13 / 0.11 at 0.016 a m/s² had read as no lean at all on the reel's stop)
   // - life (lifeLayer): what a body does on top of any clip because it's a body - the trunk folding a little under each
   //   footfall, the shoulders turning against the hips, sway over the standing foot, breath, a head that leads a turn,
   //   no two strides alike; and for whoever holds the weapon (st.life.gun*: main.js lays them on the aim) its weight
