@@ -61,6 +61,10 @@ function swing(ax, ay, az, bx, by, bz, out) {
   out[6] = t * kx * kz + s * ky; out[7] = t * ky * kz - s * kx; out[8] = t * kz * kz + c;
   return out;
 }
+const mul4 = (o, A, B) => {   // o = A * B (4x4, column-major; o not A or B)
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = A[r] * B[c * 4] + A[4 + r] * B[c * 4 + 1] + A[8 + r] * B[c * 4 + 2] + A[12 + r] * B[c * 4 + 3];
+  return o;
+};
 const mul3 = (o, A, B) => {   // o = A * B (3x3, column-major)
   for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) o[c * 3 + r] = A[r] * B[c * 3] + A[3 + r] * B[c * 3 + 1] + A[6 + r] * B[c * 3 + 2];
   return o;
@@ -69,7 +73,9 @@ const rot3 = (W, o) => { o[0] = W[0]; o[1] = W[1]; o[2] = W[2]; o[3] = W[4]; o[4
 const setRot = (W, R) => { W[0] = R[0]; W[1] = R[1]; W[2] = R[2]; W[4] = R[3]; W[5] = R[4]; W[6] = R[5]; W[8] = R[6]; W[9] = R[7]; W[10] = R[8]; };
 
 // the points' places in a posed rig (out: Float32Array(N * 3))
-export function ragPoints(rig, out = new Float32Array(N * 3)) {
+export function ragPoints(rig, out) {
+  out ||= new Float32Array(N * 3);   // (null too: a soldier's state clears it to null when he's alive again - a default
+  // parameter covers only undefined, and the next death threw here every frame, halting the picture till he respawned)
   for (let i = 0; i < N; i++) {
     const name = PTS[i][0], o = i * 3;
     if (name === 'headTop') { const H = rig.world[rig.index.head]; out[o] = H[12] + H[4] * 0.18; out[o + 1] = H[13] + H[5] * 0.18; out[o + 2] = H[14] + H[6] * 0.18; continue; }
@@ -90,6 +96,14 @@ export class Ragdoll {
     // place and turn then (the ones it doesn't hold ride along with their parents)
     this.F0 = new Float32Array(9); frame(this.P, 0, this.F0);
     this.nb = rig.nb; this.W0 = rig.world.map((W) => new Float32Array(W));
+    // (a soldier drawn at the middle or far level was animated on the body's 23 bones alone, and a class's rig is
+    // shared: the fingers' and face's matrices then are another soldier's, anywhere on the map. Kept so, a body handed
+    // over far off and drawn near after had its hands and face flung across the map - stray triangles in the sky.
+    // Those bones are put back on their parents in their rest pose)
+    if (rig.reduced && rig.body && rig.def) {
+      const inBody = new Uint8Array(rig.nb); for (const i of rig.body) inBody[i] = 1;
+      for (let i = 0; i < rig.nb; i++) { const pa = rig.parent[i]; if (!inBody[i] && pa >= 0) mul4(this.W0[i], this.W0[pa], rig.def.bones[i].local); }
+    }
     this.P0 = new Float32Array(this.P);
     this.held = new Set([...TRUNK, ...AIM.map((a) => a[0]), 'hand_l', 'hand_r', 'ball_l', 'ball_r'].map((n) => rig.index[n]).filter((i) => i !== undefined));
   }

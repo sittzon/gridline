@@ -1342,7 +1342,7 @@ function leaveHulk(rv) {
   hulks.push({ v: { ...rv, id: -1, alive: 0, burning: 0, occ: 0, occupied: false, lights: false, rotorSpeed: 0, susp: rv.susp ? { ...rv.susp } : null }, until: pl.t0 + pl.dur + 20 });
   if (hulks.length > 8) hulks.shift();
 }
-function addPlume(x, y, z, dur, k, veh = -1) { plumes.push({ x, y, z, t0: G.time, dur, k, veh }); if (plumes.length > 24) plumes.shift(); }
+function addPlume(x, y, z, dur, k, veh = -1, on = -1) { plumes.push({ x, y, z, t0: G.time, dur, k, veh, on }); if (plumes.length > 24) plumes.shift(); }
 function battleScars() {
   const rnd = seededRng((G.seed || 1) * 7919 + 13), F = map.flags;
   const onLand = (x, z) => Math.abs(x) < 190 && Math.abs(z) < 190 && map.heightAt(x, z) > 0.4;
@@ -1388,6 +1388,7 @@ function battleAmbience(eye, dt) {
       const rv = G.vehicles.get(s.veh);
       if (!rv || rv.alive || Math.hypot(rv.x - s.x, rv.z - s.z) > 4) { s.dur = Math.min(s.dur, G.time - s.t0); s.veh = -1; }
     }
+    if (s.on >= 0 && !G.visAlive[s.on]) { s.dur = Math.min(s.dur, G.time - s.t0); s.on = -1; }   // (a collapse's fire on a floor that has gone since: out, its smoke clearing)
     const age = G.time - s.t0;
     // fire ramps up over ~3 s, burns, dies down over the last 40% of its life; smoke lingers ~20 s after
     const fire = age < 3 ? age / 3 : 1 - clamp((age - s.dur * 0.6) / (s.dur * 0.4), 0, 1);
@@ -6037,17 +6038,18 @@ function processEvents(renderTick) {
       // a big collapse sometimes leaves the ruin burning
       // (not a bridge: its timbers drop into the river). The pile goes on whatever the debris lands on below.
       const building = e.fell && [...e.fell].some((id) => map.boxes[id].kind !== KIND.BRIDGE);
-      let fx_ = 0, fz = 0, fy = Infinity, gy = -Infinity;
+      let fx_ = 0, fz = 0, fy = Infinity, gy = -Infinity, under = -1;
       if (building && e.fell.size >= 6 && Math.random() < 0.5) {
         for (const id of e.fell) { const b = map.boxes[id]; fx_ += (b.min[0] + b.max[0]) / 2; fz += (b.min[2] + b.max[2]) / 2; fy = Math.min(fy, b.min[1]); }
         fx_ /= e.fell.size; fz /= e.fell.size;
         const hit = map.raycast(fx_, fy + 0.2, fz, 0, -1, 0, 60, true);   // fallen blocks are already gone from the map
         gy = hit && hit.t < 60 ? fy + 0.2 - hit.t : map.heightAt(fx_, fz);
+        if (hit && hit.kind === 'box' && hit.box) under = hit.box.id;   // (what it lies on: a floor or slab that goes in the next collapse takes it with it - left, it hung in the air)
       }
       if (gy > WATER_LEVEL + 0.1) {
-        map.props.push({ t: 'rubble', x: fx_, y: gy, z: fz, yaw: Math.random() * 6.28, s: 1.2 + Math.random() * 0.4, boxId: -1, support: -1 });   // what's burning
+        map.props.push({ t: 'rubble', x: fx_, y: gy, z: fz, yaw: Math.random() * 6.28, s: 1.2 + Math.random() * 0.4, boxId: -1, support: under });   // what's burning
         renderer.refreshProps();
-        addPlume(fx_, gy + 0.3, fz, 40 + Math.random() * 40, 0.75);
+        addPlume(fx_, gy + 0.3, fz, 40 + Math.random() * 40, 0.75, -1, under);
       }
       G.staticDirty = true;
     } else if (e.type === E.VDESTROY) {
