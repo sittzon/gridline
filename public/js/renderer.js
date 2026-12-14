@@ -832,6 +832,7 @@ export class Renderer {
     if (!sk.charsCull) gl.disable(gl.CULL_FACE);
     for (const c of fc.list) {
       if (!!c.portrait !== !!this.portraitPass) continue;   // (the deploy screen's soldier: drawPortrait's alone)
+      if (!depth && c.shadowOnly) continue;   // (one's own soldier in first person: his shadow alone, main.js)
       if (!depth && !this.portraitPass && !this.sphereVisible(c.x, c.y + 0.9, c.z, 1.4)) continue;
       const C = this.chars.classes[c.cls]; if (!C) continue;
       const L = C.lods[sk.charsLow ? C.lods.length - 1 : Math.min(c.lod + (depth ? 1 : 0), C.lods.length - 1)];   // shadows from the next LOD down

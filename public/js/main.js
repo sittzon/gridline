@@ -641,7 +641,7 @@ function drawSoldier(p, key) {
       const off = act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0;
       mat4.compose(aimM, mx + sy * kb + cy * (side - off * 0.12), my + 0.035 - off * 0.1 + lz - low * 0.03, mz + cy * kb - sy * (side - off * 0.12), p.yaw + st.runT * 0.45 + ready * 0.1 + off * 0.5 + low * 0.3 + ly, (p.pitch || 0) * (1 - low * 0.7) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12 - off * 0.8 - low * 0.5 + lp, ready * 0.1 + off * 0.3 + low * 0.12, 1, 1, 1);
     }
-    const ww = p.portrait ? dyn : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK);
+    const ww = p.portrait ? dyn : p.shadowOnly ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK);
     const mark = instMark(hwW);
     const hw = writeHeldWeapon(hwW, aimM, hargs);
     instKeep(st, hwW, mark, hargs);   // (what it wrote, kept: the frames between this soldier's updates move it along, carryPose)
@@ -675,7 +675,7 @@ function carryPose(p, st, rig, def, dist, lod) {
   out.set(st.pal, o);
   for (let k = o; k < o + len; k += 12) { out[k + 3] += dx; out[k + 7] += dy; out[k + 11] += dz; }
   if (st.armed && p.weapon !== undefined) {
-    const ww = p.portrait ? dyn : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, far = !ww || ww === dynShadow || dist > 30, mid = dist > 9;
+    const ww = p.portrait ? dyn : p.shadowOnly ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, far = !ww || ww === dynShadow || dist > 30, mid = dist > 9;
     // the weapon as the last full update wrote it, moved along (its instances copied, the soldier's travel added): it
     // had been put together again every frame - a dozen meshes, joints and mesh names a soldier - just to move it
     if (!instReplay(st, hwW, p, far, mid, dx, dy, dz)) {
@@ -839,7 +839,7 @@ function soldierLod(p, d, key, seen) {
 function pushSoldierRow(p, def, lod) {
   const e = rowPool[charFrame.list.length] || (rowPool[charFrame.list.length] = {});   // (the renderer reads the list this frame)
   e.cls = def.name; e.lod = lod; e.row = charFrame.rows; e.team = p.team || 0; e.x = p.x; e.y = p.y; e.z = p.z; e.face = faceOf(p.faceId ?? p.id ?? 0);   // (faces.js: this soldier's skin and paint)
-  e.mud = p.mud || 0; e.marks = p.markN ? p.marks : null; e.portrait = !!p.portrait;   // (the world on him: mud from lying in the wet, where he was hit)
+  e.mud = p.mud || 0; e.marks = p.markN ? p.marks : null; e.portrait = !!p.portrait; e.shadowOnly = !!p.shadowOnly;   // (the world on him: mud from lying in the wet, where he was hit)
   charFrame.list.push(e);
   charFrame.rows++;
 }
@@ -7271,6 +7271,20 @@ function frameBody(now) {
     boardingSoldier(me, G.roster.get(G.myId), CTb.kind === 'enter', CTb.dur, eye);
   } else if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
   if (G.alive && !inVeh && s.veh < 0) { const f = G.selfFoot || (G.selfFoot = { pos: [0, 0, 0], yaw: 0 }); f.pos[0] = s.x; f.pos[1] = s.y; f.pos[2] = s.z; f.yaw = input.yaw; }
+  // one's own shadow: in first person only the weapon and arms are drawn, so on foot one's own soldier, posed as others
+  // see him from what's predicted, is drawn into the shadow map alone (shadowOnly: no row in the view, the weapon into
+  // dynShadow) - a body and a rifle on the ground under the sun. BF.selfShadow = false to compare
+  if (G.alive && G.inGame && !inVeh && s.veh < 0 && !boarding && G.spawnT >= SPAWN_DUR && !kcPlaying && window.BF?.selfShadow !== false && (!window.BF?.camOverride || window.BF?.selfShadow === true)) {   // (true: drawn under a dev camera too)
+    const me = G.selfShadow || (G.selfShadow = { id: G.myId, shadowOnly: true, lod: 1, dead: 0, alive: 1, seated: false });
+    const a = clamp(G.acc / DT, 0, 1), pv = G.prev;   // (where the camera has him: infantryEye's own interpolation)
+    me.x = lerp(pv.x, s.x, a) + G.visOff[0]; me.y = lerp(pv.y, s.y, a) + G.visOff[1]; me.z = lerp(pv.z, s.z, a) + G.visOff[2];
+    me.yaw = input.yaw; me.pitch = input.pitch; me.vx = s.vx; me.vz = s.vz; me.vy = s.vy; me.speed = Math.hypot(s.vx, s.vz);
+    me.crouch = !!s.crouch; me.prone = !!s.prone; me.ads = G.adsT > 0.5; me.sprint = !!s.sprint; me.weapon = s.weapon || 0; me.prim = s.prim || 0; me.att = s.att || 0;
+    me.reload = s.reload > 0 ? 1 : 0; me.team = G.team; me.cls = settings.cls ?? 0; me.lean = s.lean || 0; me.mv = s.mv || 0; me.mvAt = G.selfMvAt; me.chute = s.chute === 2 ? 1 : 0; me.chuteYaw = G.chuteYaw;
+    if (me.mv && me.mvPrev !== me.mv) G.selfMvAt = me.mvAt = G.time - (s.mvT || 0);
+    me.mvPrev = me.mv;
+    drawSoldier(me, 'selfShadow');
+  }
   else if (inVeh) G.selfSeat = { pos: riderFeet(inVeh, s.seat, G.selfSeat?.pos || [0, 0, 0]), yaw: inVeh.yaw, veh: s.veh, seat: s.seat };
   // own body, once the death cam pulls away from it
   if (!G.alive && G.deathCam > 1.8 + DEATH_EXTRA && G.death && !G.death.inVeh && !kcPlaying) {
@@ -7311,6 +7325,12 @@ function frameBody(now) {
       reload: dv.reload ?? -1, switchT: 0, stowK: 0, stowW: dv.weapon ?? 0, drawing: false, sprint: dv.sprint ?? 0, team: dv.team ?? 0, hasRocket: true,
       skinArms: !!CHARS && !window.BF?.primitiveSoldiers, tool: -1, toolDip: 0, throwU: -1, throwWhat: 2 };
     G.vmGun = writeViewModel(vm, vmIn);
+    // (dv.vault: { u: 0..1 of a vault, top: the wall's top's height under the eye in m } - the left hand planted on it)
+    if (vmIn.hands && dv.vault) {
+      const V = dv.vault, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+      if (!V.s) { V.s = { mv: MOVE.VAULT, mvT: 0, mvDur: 1, mvX0: eye[0], mvZ0: eye[2], mvX1: eye[0] + fx * 2, mvZ1: eye[2] + fz * 2, mvTop: eye[1] - (V.top ?? 0.7) + MOVE.clear }; G.plant = null; }
+      V.s.mvT = V.u; vaultHand(vmIn.hands, V.s);
+    }
     if (vmIn.hands) firstPersonArms(vmIn.hands, eye, yaw, pitch, { cls: dv.cls ?? 0, team: dv.team ?? 0 });
     if (window.BF?.labTally) window.BF.labTally.fp = { shapes: vm.buckets.map((b, k) => [k, b.n]).filter((x) => x[1] > 0), arms: vmIn.hands ? (CLASS_NAMES[dv.cls ?? 0] || 'RIFLEMAN').toLowerCase() : null };   // (the model lab's count)
   } else if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9 && !G.scoped) {
@@ -7359,7 +7379,7 @@ function frameBody(now) {
     if (nadeT < 0.55 && s.weapon !== 2 && s.weapon !== 1) { vmIn.throwU = nadeT / 0.55; vmIn.throwWhat = G.throwWhat ?? 2; vmIn.switchT = Math.max(vmIn.switchT, Math.sin(nadeT / 0.55 * Math.PI) * 0.25); }
     else if (nadeT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, Math.sin(nadeT / 0.5 * Math.PI) * 0.8);
     G.vmGun = writeViewModel(vm, vmIn); pm('v.weapon');
-    if (vmIn.hands) firstPersonArms(vmIn.hands, eye, yaw, pitch);
+    if (vmIn.hands) { if (s.mv === MOVE.VAULT || s.mv === MOVE.MANTLE) vaultHand(vmIn.hands, s); else G.plant = null; firstPersonArms(vmIn.hands, eye, yaw, pitch); }
     pm('v.arms');
     if (G.vmFlashT > 0) {
       G.vmFlashT -= dt;
@@ -9462,6 +9482,35 @@ function fallHands(rig, p) {
 const WOUND_REACH = 45, REVIVE_BLEND = 0.5;   // (m: the wounded's movements drawn within it)
 // the first draw (s): the gun coming up, then the rack (the reload's keys from `from` on, the bolt's sound at `sound`)
 const FIRST_DRAW = { up: 0.35, rack: 0.75, from: 0.745, sound: 0.86 };
+// over a wall (vault, mantle) the left hand leaves the handguard and is planted on the top (G.plant: found once as the
+// move starts - the wall's face by a ray ahead at the top's height, the hand a little past its edge, left of the middle),
+// held there while the body goes over, then back to the gun (VAULT_HAND: over the move's share, `on` reaching it, `off`
+// letting go); its turn eased from the grip's to palm down, fingers ahead
+const VAULT_HAND = { on: [0.04, 0.2], off: [0.62, 0.82], past: 0.1, left: 0.17 }, vaultFr = { r: null, l: { y: [0, 0, -1], z: [0, -1, 0] } }, plantW = [0, 0, 0];
+function vaultHand(h, s) {
+  if (!h.wristL || !h.fore) return;
+  if (!G.plant) {
+    const dx = s.mvX1 - s.mvX0, dz = s.mvZ1 - s.mvZ0, l = Math.hypot(dx, dz) || 1, fx = dx / l, fz = dz / l, top = s.mvTop - MOVE.clear;
+    const hit = map.raycast(s.mvX0, top - 0.12, s.mvZ0, fx, 0, fz, MOVE.depth + 0.6, true);
+    const d = (hit && hit.kind ? hit.t : 0.55) + VAULT_HAND.past, rx = -fz, rz = fx;   // (right: forward turned a quarter clockwise, seen from above)
+    G.plant = { x: s.mvX0 + fx * d - rx * VAULT_HAND.left, y: top, z: s.mvZ0 + fz * d - rz * VAULT_HAND.left, fx, fz, rx, rz };
+  }
+  const P = G.plant, u = s.mvDur ? s.mvT / s.mvDur : 1, A = VAULT_HAND;
+  const e = (a, b) => { const t = clamp((u - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const w = e(A.on[0], A.on[1]) * (1 - e(A.off[0], A.off[1]));
+  if (w < 0.002) return;
+  plantW[0] = P.x - P.fx * 0.07; plantW[1] = P.y + 0.04; plantW[2] = P.z - P.fz * 0.07;   // (the wrist: behind the fingers, just over the top)
+  const W = h.wristL; W[0] += (plantW[0] - W[0]) * w; W[1] += (plantW[1] - W[1]) * w; W[2] += (plantW[2] - W[2]) * w;
+  // the planted hand's turn in the fore matrix's frame (its rotation's transpose), blended from the grip's
+  const F = h.fore, G0 = (h.frames?.l) || FP_GRIP.l, L = vaultFr.l;
+  const toLocal = (vx, vy, vz, out) => {
+    const a = F[0] * vx + F[1] * vy + F[2] * vz, b = F[4] * vx + F[5] * vy + F[6] * vz, c = F[8] * vx + F[9] * vy + F[10] * vz;
+    out[0] = a; out[1] = b; out[2] = c; return out;
+  };
+  toLocal(P.fx + P.rx * 0.25, 0, P.fz + P.rz * 0.25, L.y); toLocal(0, -1, 0, L.z);
+  for (const k of ['y', 'z']) { const o = L[k], g = G0[k]; for (let j = 0; j < 3; j++) o[j] = g[j] + (o[j] - g[j]) * w; const n = Math.hypot(o[0], o[1], o[2]) || 1; o[0] /= n; o[1] /= n; o[2] /= n; }
+  vaultFr.r = (h.frames?.r) || FP_GRIP.r; h.frames = vaultFr;
+}
 const VM_WALL = 0.85, LAND_KICK = 1.4, vmDir = [0, 0, 0];   // (m: a wall nearer draws the first-person gun back; the landing spring's kick, m/s at a 10 m/s fall)
 const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
 function deathFall(rp, k, v, w, head = 0) {

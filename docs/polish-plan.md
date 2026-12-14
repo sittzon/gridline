@@ -467,6 +467,11 @@ Always on screen, so every part counts double.
   reloads.
 - **Movement through the hands:** a dip on landing, a push forward at the vault with the support hand on the top
   (today the gun swings down), the weapon canted while leaning, look-lag when the view turns fast.
+  *The vault's hand (2026-12-14):* over a wall (vault, mantle) the left hand leaves the handguard and is planted on
+  the top a little past its face and left of the middle (`vaultHand`, `VAULT_HAND`, `G.plant` found once as the move
+  starts by a ray ahead at the top's height), held there in the world while the body goes over, then back to the gun;
+  its turn eased from the grip's to palm down. Posed with the debug view model's `vault: { u, top }`; not seen in a
+  live vault (no pointer lock in the test browser).
 - **Close to a wall** the weapon comes back and up instead of through it. (Check what `main.js` already does here.)
   *Done (2026-12-14), with the landing dip and the cant while leaning* (`VM_BODY` in `models.js`; `land`, `lean`,
   `wall` on the view model's input, the debug view model's too): nothing kept the gun out of walls before. The eye's
@@ -478,6 +483,10 @@ Always on screen, so every part counts double.
   lean's direction from the camera's up (`renderer.js`) against `mat4.compose`'s roll.
 - **Your own body:** legs and shadow when looking down. A shadow with a rifle is cheap (the third-person model in
   the shadow pass only) and reads at once.
+  *Shadow done (2026-12-14):* on foot one's own soldier, posed from what's predicted as others see him, is drawn into
+  the shadow map alone (`G.selfShadow`, `shadowOnly` on its row and the weapon into `dynShadow`; the renderer leaves
+  the row out of every pass but the shadow's; `BF.selfShadow = false` to compare, `true` to draw it under a dev
+  camera too). The legs in view aren't done.
 - **Aimed:** depth of field on the rear of the weapon and the sight housing (3g).
 
 ### 1h. Things that swing - S-M
