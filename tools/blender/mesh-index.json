@@ -80,7 +80,7 @@
   ]
  },
  "build_primaries": {
-  "secs": 5.7,
+  "secs": 5.4,
   "meshes": [
    "att_agrip",
    "att_holo",

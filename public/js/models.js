@@ -789,19 +789,19 @@ function pistolMesh(w, G0, magDrop = 0, pose = null) {
   const G = mat4.multiply(pistolS, G0, pistolSc);
   if (pose) magDrop = pose.mag === 'w' ? pose.depth : 1;   // (out of the well: dropped, or in the hand below)
   if (MESH.gun_pistol !== undefined) {
-    w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, FAR ? MESH.gun_pistol_l2 ?? MESH.gun_pistol : lm('gun_pistol'));
-    w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, FAR ? MESH.gun_pistol_poly_l2 ?? MESH.gun_pistol_poly : lm('gun_pistol_poly'));
-    if (LODK === 0 && !FAR) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.METAL, MESH.gun_pistol_steel);
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, FAR ? MESH.gun_pistol_l2 ?? MESH.gun_pistol : lm('gun_pistol'));
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.POLY, FAR ? MESH.gun_pistol_poly_l2 ?? MESH.gun_pistol_poly : lm('gun_pistol_poly'));
+    if (LODK === 0 && !FAR) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.GUNSTEEL, MESH.gun_pistol_steel);
   } else {
-    w.box(G, 0, 0.009, -0.035, 0.03, 0.028, 0.19, GUN, MAT.METAL);                 // slide
-    w.box(G, 0, -0.012, -0.03, 0.028, 0.018, 0.16, GUN2, MAT.METAL);               // frame
+    w.box(G, 0, 0.009, -0.035, 0.03, 0.028, 0.19, GUN, MAT.ANOD);                 // slide
+    w.box(G, 0, -0.012, -0.03, 0.028, 0.018, 0.16, GUN2, MAT.POLY);               // frame
     joint(tmp, G, 0, -0.068, 0.07, 0, -0.3, 0);
-    w.box(tmp, 0, 0, 0, 0.03, 0.095, 0.042, GUN2, MAT.METAL);                       // grip, raked back
+    w.box(tmp, 0, 0, 0, 0.03, 0.095, 0.042, GUN2, MAT.POLY);                       // grip, raked back
   }
   if (magDrop < 0.95 && !FAR) {
     joint(magM, G, 0, -0.04 - magDrop * 0.21, 0.062 + magDrop * 0.065, 0, -0.3, 0);   // (along the grip's rake, out of its foot)
-    if (MESH.gun_pistol_mag !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('gun_pistol_mag'));
-    else if (magDrop > 0.02) w.box(magM, 0, -0.045, 0, 0.024, 0.09, 0.036, GUN, MAT.METAL);
+    if (MESH.gun_pistol_mag !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, GUN, MAT.GUNSTEEL, lm('gun_pistol_mag'));
+    else if (magDrop > 0.02) w.box(magM, 0, -0.045, 0, 0.024, 0.09, 0.036, GUN, MAT.ANOD);
   }
   joint(tmp, G, 0, -0.045, 0.062, 0, -0.32, 0);
   joint(gripM, tmp, 0, -0.055, 0, 0, 0, 0);                                        // the right hand round the grip (2 cm lower than a rifle's: the web of the hand under the slide)
@@ -810,21 +810,21 @@ function pistolMesh(w, G0, magDrop = 0, pose = null) {
     const h = pose.hand; joint(foreM, G, h[0], h[1], h[2], h[3], h[4], h[5]);
     if (pose.mag === 'h' && !FAR) {
       joint(magM, foreM, 0.0, 0.05, -0.01, 0, -0.3, 0);
-      if (MESH.gun_pistol_mag !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('gun_pistol_mag'));
-      else w.box(magM, 0, -0.045, 0, 0.024, 0.09, 0.036, GUN, MAT.METAL);
+      if (MESH.gun_pistol_mag !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, GUN, MAT.GUNSTEEL, lm('gun_pistol_mag'));
+      else w.box(magM, 0, -0.045, 0, 0.024, 0.09, 0.036, GUN, MAT.ANOD);
     }
   }
 }
 
 function launcherMesh(w, G, s, loaded) {
-  w.box(G, 0, 0, 0, s, s, s, TUBE, MAT.METAL, lm('launcher'));
-  if (!FAR) w.box(G, 0, 0, 0, s, s, s, GUN, MAT.METAL, lm('launcher_gear'));
+  w.box(G, 0, 0, 0, s, s, s, TUBE, MAT.POLY, lm('launcher'));
+  if (!FAR) w.box(G, 0, 0, 0, s, s, s, GUN, MAT.ANOD, lm('launcher_gear'));
   if (loaded) rocketMesh(w, G, -0.3 * s, s);
 }
 export function rocketMesh(w, M, z, s) {
   if (MESH.rocket === undefined) return w.box(M, 0, 0, z, 0.09 * s, 0.09 * s, 0.45 * s, ROCKETC, MAT.METAL, SPH);
   w.box(M, 0, 0, z, s, s, s, ROCKETC, MAT.METAL, MESH.rocket);
-  w.box(M, 0, 0, z, s, s, s, GUN2, MAT.METAL, MESH.rocket_tip);
+  w.box(M, 0, 0, z, s, s, s, GUN2, MAT.POLY, MESH.rocket_tip);
 }
 const GRENADE = [0.22, 0.26, 0.18], FUZE = [0.4, 0.4, 0.38];
 export function grenadeMesh(w, M) {
@@ -841,19 +841,19 @@ export function weaponLook(name) {
   if (n === 'knife_grip') return m(HANDLE, MAT.RUBBER);
   if (n === 'grenade') return m(GRENADE);
   if (n === 'grenade_fuze') return m(FUZE);
-  if (n === 'launcher') return m(TUBE);
+  if (n === 'launcher') return m(TUBE, MAT.POLY);
   if (n === 'launcher_gear') return m(GUN);
   if (n === 'rocket') return m(ROCKETC);
   if (n === 'rocket_tip') return m(GUN2);
-  if (n === 'mag') return m(FDE);
+  if (n === 'mag') return m(FDE, MAT.POLY);
   if (n === 'mag_round') return m(BRASS);
-  if (n === 'gun_pistol_mag') return m(GUN);
+  if (n === 'gun_pistol_mag') return m(GUN, MAT.GUNSTEEL);
   if (n === 'gun_shotgun_mag' || /^gun_[a-z]+_shells$/.test(n)) return { col: SHELL, mat: MAT.PAINT, wear: 0.1 };
   if (/^gun_[a-z]+_(mag_)?brass$/.test(n)) return m(BRASS);
-  if (/^(rifle|gun_[a-z]+)_steel$/.test(n)) return m(BARE);
-  if (/^(rifle|gun_[a-z]+)_poly$/.test(n) || n === 'att_vgrip' || n === 'att_agrip') return m(GUN2);
-  if (/^gun_[a-z]+_mag$/.test(n)) return m(FDE);
-  if (/^(rifle|gun_[a-z]+|gun_dmr_scope|att_[a-z0-9]+)$/.test(n)) return m(GUN);
+  if (/^(rifle|gun_[a-z]+)_steel$/.test(n)) return m(BARE, MAT.GUNSTEEL);
+  if (/^(rifle|gun_[a-z]+)_poly$/.test(n) || n === 'att_vgrip' || n === 'att_agrip') return m(GUN2, MAT.POLY);
+  if (/^gun_[a-z]+_mag$/.test(n)) return m(FDE, MAT.POLY);
+  if (/^(rifle|gun_[a-z]+|gun_dmr_scope|att_[a-z0-9]+)$/.test(n)) return m(GUN, MAT.ANOD);
   return null;
 }
 
@@ -966,7 +966,7 @@ function reloadMag(w, G, pose, magName = 'mag') {
   if (pose.mag === '-') return;
   if (pose.mag === 'w') joint(magM, G, 0, -0.08 - pose.depth * 0.17, -0.068 - pose.depth * 0.01, 0, 0.2 + pose.tilt, 0);
   else { const h = pose.hand; joint(magM, G, h[0], h[1] + 0.06, h[2] + 0.005, h[3], 0.2 + (h[4] - 0.6) * 0.8, h[5]); }
-  w.box(magM, 0, 0, 0, 1, 1, 1, magCol(magName), MAT.METAL, lm(magName));
+  w.box(magM, 0, 0, 0, 1, 1, 1, magCol(magName), MAT.POLY, lm(magName));
   if (LODK === 0 && magName === 'mag') w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
   if (MESH[kn(magName, '_brass')] !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, lm(kn(magName, '_brass')));   // (the M-12's shells' heads)
 }
@@ -981,11 +981,11 @@ function reloadMag(w, G, pose, magName = 'mag') {
 const attM = mat4.create();
 function drawAttachments(w, G, prim, att, noScope) {
   const P = PRIMARIES[prim] || PRIMARIES[0], W = primaryWith(prim, att || 0), at = (name) => (FAR ? MESH[kn(name, '_l2')] ?? MESH[name] : lm(name));
-  if (W.optic && MESH[W.optic.mesh] !== undefined && !(noScope && (W.zoom ?? 1) < 0.5)) w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, at(W.optic.mesh));
-  if (W.muzzleDev?.mesh && MESH[W.muzzleDev.mesh] !== undefined) { joint(attM, G, 0, 0.012, P.muzzle, 0, 0, 0); w.box(attM, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, at(W.muzzleDev.mesh)); }
+  if (W.optic && MESH[W.optic.mesh] !== undefined && !(noScope && (W.zoom ?? 1) < 0.5)) w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, at(W.optic.mesh));
+  if (W.muzzleDev?.mesh && MESH[W.muzzleDev.mesh] !== undefined) { joint(attM, G, 0, 0.012, P.muzzle, 0, 0, 0); w.box(attM, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, at(W.muzzleDev.mesh)); }
   if (FAR || !W.grip?.mesh || MESH[W.grip.mesh] === undefined) return;
   joint(attM, G, 0, P.under, P.fore + 0.065, 0, 0, 0);
-  w.box(attM, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, lm(W.grip.mesh));
+  w.box(attM, 0, 0, 0, 1, 1, 1, GUN2, MAT.POLY, lm(W.grip.mesh));
 }
 function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false, att = 0) {
   const P = PRIMARIES[prim] || PRIMARIES[0], gun = prim ? 'gun_' + P.id : null;
@@ -993,28 +993,28 @@ function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false, att = 
   if (MESH.rifle !== undefined) drawAttachments(w, G, 0, att, noScope);   // (the AR-7's model has no sight of its own: att_holo by default)
   const look = P.look, L = look?.len ?? 1;
   if (FAR) {   // distant: receiver + barrel + mag as three boxes
-    w.box(G, 0, 0.0, -0.1 * L, 0.05, 0.09, 0.62 * L, GUN, MAT.METAL);
-    w.box(G, 0, 0.02, -0.52 * L, 0.025, 0.025, 0.26 * L, GUN, MAT.METAL);
-    if (magDrop < 0.95) w.box(G, 0, look?.drum ? -0.09 : -0.1, -0.06, look?.drum ? 0.07 : 0.03, look?.drum ? 0.11 : 0.14, look?.drum ? 0.11 : 0.06, FDE, MAT.METAL);
+    w.box(G, 0, 0.0, -0.1 * L, 0.05, 0.09, 0.62 * L, GUN, MAT.ANOD);
+    w.box(G, 0, 0.02, -0.52 * L, 0.025, 0.025, 0.26 * L, GUN, MAT.ANOD);
+    if (magDrop < 0.95) w.box(G, 0, look?.drum ? -0.09 : -0.1, -0.06, look?.drum ? 0.07 : 0.03, look?.drum ? 0.11 : 0.14, look?.drum ? 0.11 : 0.06, FDE, MAT.POLY);
     joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);
     joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);
     return;
   }
-  w.box(G, 0, 0, 0, 1, 1, L, GUN, MAT.METAL, lm('rifle'));
-  if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, L, BARE, MAT.METAL, MESH.rifle_steel);
-  w.box(G, 0, 0, 0, 1, 1, L, GUN2, MAT.METAL, lm('rifle_poly'));
-  if (look?.bipod) for (const sx of SIDES) w.box(G, sx * 0.016, -0.012, -0.47 * L, 0.009, 0.009, 0.2, GUN, MAT.METAL, CYL);   // legs folded along the barrel
+  w.box(G, 0, 0, 0, 1, 1, L, GUN, MAT.ANOD, lm('rifle'));
+  if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, L, BARE, MAT.GUNSTEEL, MESH.rifle_steel);
+  w.box(G, 0, 0, 0, 1, 1, L, GUN2, MAT.POLY, lm('rifle_poly'));
+  if (look?.bipod) for (const sx of SIDES) w.box(G, sx * 0.016, -0.012, -0.47 * L, 0.009, 0.009, 0.2, GUN, MAT.ANOD, CYL);   // legs folded along the barrel
   if (look?.scope && !noScope) {
-    w.box(G, 0, 0.094, -0.05, 0.032, 0.032, 0.25, GUN, MAT.METAL, CYL);            // the tube
-    w.box(G, 0, 0.098, -0.2, 0.046, 0.046, 0.07, GUN, MAT.METAL, CYL);             // the objective bell
-    w.box(G, 0, 0.068, -0.05, 0.02, 0.022, 0.12, GUN, MAT.METAL);                  // its mount
+    w.box(G, 0, 0.094, -0.05, 0.032, 0.032, 0.25, GUN, MAT.ANOD, CYL);            // the tube
+    w.box(G, 0, 0.098, -0.2, 0.046, 0.046, 0.07, GUN, MAT.ANOD, CYL);             // the objective bell
+    w.box(G, 0, 0.068, -0.05, 0.02, 0.022, 0.12, GUN, MAT.ANOD);                  // its mount
   }
   if (pose) reloadMag(w, G, pose);
   else if (magDrop < 0.95) {
     joint(magM, G, 0, -0.08 - magDrop * 0.25, -0.068, 0, 0.2, 0);
-    if (look?.drum) w.box(magM, 0, -0.045, 0, 0.07, 0.1, 0.11, FDE, MAT.METAL);   // a 100-round box
+    if (look?.drum) w.box(magM, 0, -0.045, 0, 0.07, 0.1, 0.11, FDE, MAT.POLY);   // a 100-round box
     else {
-      w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, lm('mag'));   // (its levels: build_models.py WEAPON_LODS)
+      w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.POLY, lm('mag'));   // (its levels: build_models.py WEAPON_LODS)
       if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
     }
   }
@@ -1026,13 +1026,13 @@ function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false, att = 
 // a primary's own model (rifleMesh)
 function primaryMesh(w, G, magDrop, pose, gun, noScope) {
   if (FAR) {   // distant: its far meshes (a few hundred triangles; held soldiers past 30 m are drawn this way)
-    w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH[kn(gun, '_l2')] ?? MESH[gun]);
-    w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, MESH[kn(gun, '_poly_l2')] ?? MESH[kn(gun, '_poly')]);
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, MESH[kn(gun, '_l2')] ?? MESH[gun]);
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.POLY, MESH[kn(gun, '_poly_l2')] ?? MESH[kn(gun, '_poly')]);
   } else {
-    w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm(gun));
-    if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.METAL, MESH[kn(gun, '_steel')]);
-    w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, lm(kn(gun, '_poly')));
-    if (MESH[kn(gun, '_scope')] !== undefined && !noScope) w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm(kn(gun, '_scope')));
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, lm(gun));
+    if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.GUNSTEEL, MESH[kn(gun, '_steel')]);
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.POLY, lm(kn(gun, '_poly')));
+    if (MESH[kn(gun, '_scope')] !== undefined && !noScope) w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, lm(kn(gun, '_scope')));
     if (MESH[kn(gun, '_shells')] !== undefined) {   // (the M-12's side-saddle)
       w.box(G, 0, 0, 0, 1, 1, 1, SHELL, MAT.PAINT, lm(kn(gun, '_shells')), 0, 0, 0.1);
       w.box(G, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, lm(kn(gun, '_brass')));
@@ -1042,7 +1042,7 @@ function primaryMesh(w, G, magDrop, pose, gun, noScope) {
   if (pose) reloadMag(w, G, pose, magName);
   else if (magDrop < 0.95) {
     joint(magM, G, 0, -0.08 - magDrop * 0.25, -0.068, 0, tilt, 0);
-    w.box(magM, 0, 0, 0, 1, 1, 1, magCol(magName), MAT.METAL, FAR ? MESH[kn(magName, '_l2')] ?? MESH[magName] : lm(magName));
+    w.box(magM, 0, 0, 0, 1, 1, 1, magCol(magName), MAT.POLY, FAR ? MESH[kn(magName, '_l2')] ?? MESH[magName] : lm(magName));
     if (!FAR && MESH[kn(magName, '_brass')] !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, lm(kn(magName, '_brass')));
   }
   joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);

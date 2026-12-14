@@ -3213,6 +3213,42 @@ def aim_pose():
             'pelvis': (3, 0, 22), 'spine_01': (4, 0, -10), 'spine_02': (5, 0, -8), 'spine_03': (3, 0, -4), 'neck_01': (-4, 0, 0), 'head': (-4, 0, 0),
             'pelvis@': (0, 0.0, -0.035)}
 
+# ---- actions as clips of their own (docs/polish-plan.md 1e): the game plays each over the stance from the action's own
+# timing (characters.js animate: p.act / p.actU, p.working / p.toolK); the hands stay the IK's (the knife, the thing set
+# down, the wrench), so these key the legs, hips, trunk and head
+# down on the right knee, the left foot forward flat with its shin upright, the trunk bowed over the ground ahead and the
+# head down to it (the right shin along the ground behind, its toes tucked)
+KNEEL = {'thigh_l': (-84, -6, 0), 'calf_l': (86, 0, 0), 'foot_l': (-6, 0, 0),
+         'thigh_r': (6, 8, 0), 'calf_r': (108, 0, 0), 'foot_r': (-48, 0, 0), 'ball_r': (-42, 0, 0),
+         'pelvis': (12, 0, 0), 'spine_01': (9, 0, 0), 'spine_02': (9, 0, 0), 'spine_03': (6, 0, 0), 'neck_01': (8, 0, 0), 'head': (8, 0, 0),
+         'pelvis@': (0, -0.05, -0.47)}
+
+def place_pose(f):
+    """setting a mine or a beacon down, or kneeling at a casualty (f 0..1 of PLACE_SECS / REVIVE_SECS): a step ahead with
+    the left foot and down onto the right knee, bowed lower over the spot as the hand reaches it, and back up"""
+    reach = {**KNEEL, 'spine_01': (13, 0, 0), 'spine_02': (13, 0, 0), 'spine_03': (9, 0, 0), 'neck_01': (12, 0, 0), 'head': (10, 0, 0),
+             'pelvis': (18, 0, 0), 'pelvis@': (0, -0.07, -0.49)}
+    return pose_spline(f, [(0.0, stand()), (0.3, KNEEL), (0.55, reach), (0.75, KNEEL), (1.0, stand())])
+
+def stab_pose(f):
+    """the knife's stab (f 0..1 of its ~0.4 s): from a ready crouch, a lunge - the left foot driven forward, the right leg
+    long behind on its toes, the hips dropped and carried ahead, the right shoulder turned through into it - then back"""
+    ready = {**stand(), 'thigh_l': (-14, 4, 0), 'calf_l': (22, 0, 0), 'thigh_r': (-6, -4, 0), 'calf_r': (20, 0, 0), 'foot_l': (-8, 0, 0), 'foot_r': (-10, 0, 0),
+             'spine_01': (5, 0, 0), 'spine_02': (5, 0, 0), 'pelvis@': (0, 0.0, -0.05)}
+    lunge = {'thigh_l': (-40, 2, 0), 'calf_l': (38, 0, 0), 'foot_l': (2, 0, 0),
+             'thigh_r': (20, -4, 0), 'calf_r': (16, 0, 0), 'foot_r': (-18, 0, 0), 'ball_r': (-28, 0, 0),
+             'pelvis': (6, 0, 10), 'spine_01': (6, 0, 6), 'spine_02': (7, 0, 9), 'spine_03': (5, 0, 8), 'neck_01': (-6, 0, -10), 'head': (-4, 0, -8),
+             'pelvis@': (0, -0.16, -0.09)}
+    return pose_spline(f, [(0.0, ready), (0.32, lunge), (0.55, lunge), (1.0, ready)])
+
+def repair_pose(t):
+    """an engineer at a hull (one wrench stroke, t 0..1: the game plays it at the stroke's own phase, p.toolK): down on
+    the right knee as KNEEL but upright enough to reach the hull, the trunk leaning in and the hips shifting into each
+    pull and easing back"""
+    sw = math.sin(2 * math.pi * t); pull = max(0.0, sw)
+    return {**KNEEL, 'pelvis': (6 + 3 * pull, 0, 2 * sw), 'spine_01': (4 + 2 * pull, 0, 2 * sw), 'spine_02': (3 + 3 * pull, 0, 3 * sw), 'spine_03': (2 + 2 * pull, 0, 2 * sw),
+            'neck_01': (-6, 0, -2 * sw), 'head': (-6, 0, -2 * sw), 'pelvis@': (0, -0.05 - 0.02 * pull, -0.44)}
+
 GRIP = {f'{f}_0{i}_{s_}': ('L', (55 if f != 'thumb' else 18) + (8 if i > 1 else 0)) for f in ('index', 'middle', 'ring', 'pinky', 'thumb') for i in (1, 2, 3) for s_ in ('l', 'r')}
 
 def build_clips():
@@ -3242,6 +3278,9 @@ def build_clips():
         'slide':       (30, False, 0.0, slide_pose),
         'brake':       (14, False, 0.0, brake_pose),   # (one-shots animate plays at a hard stop and a standing start)
         'push':        (12, False, 0.0, push_pose),
+        'place':       (27, False, 0.0, place_pose),   # (actions: animate plays them from the act's own timing)
+        'stab':        (12, False, 0.0, stab_pose),
+        'repair':      (22, True, 0.0, repair_pose),
         'sit':         (120, True, 0.0, sit_pose),
         'drive':       (120, True, 0.0, drive_pose),
         'grip':        (2, True, 0.0, lambda t: dict(GRIP)),
@@ -3322,7 +3361,7 @@ def pose_to_basis(rig, pose):
 #   dead   as lie, and the arms too (a living soldier's arms are on the rifle by IK in the game)
 # The clips are solved on the first class's skeleton and shared, as before.
 GROUND = {'idle': 'plant', 'aim': 'plant', 'crouch': 'plant', 'to_prone': 'lie',
-          'walk': 'lift', 'run': 'lift', 'sprint': 'lift', 'crouch_walk': 'lift', 'jump': 'lift', 'vault': 'lift', 'mantle': 'lift', 'slide': 'lift', 'brake': 'lift', 'push': 'lift',
+          'walk': 'lift', 'run': 'lift', 'sprint': 'lift', 'crouch_walk': 'lift', 'jump': 'lift', 'vault': 'lift', 'mantle': 'lift', 'slide': 'lift', 'brake': 'lift', 'push': 'lift', 'place': 'lift', 'stab': 'lift', 'repair': 'plant',
           'strafe_l': 'lift', 'strafe_r': 'lift', 'strafe_l_run': 'lift', 'strafe_r_run': 'lift', 'back': 'lift', 'back_run': 'lift',
           'crouch_strafe_l': 'lift', 'crouch_strafe_r': 'lift', 'crouch_back': 'lift',
           **{f'{pre}diag_{fb}{lr}': 'lift' for pre in ('', 'run_', 'crouch_') for fb in ('f', 'b') for lr in ('l', 'r')},

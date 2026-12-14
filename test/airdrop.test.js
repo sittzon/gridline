@@ -38,9 +38,12 @@ test('the airdrop: jumpers wait for the ramp, leave one at a time and land alive
     assert.equal(g.passes.length, 2, 'a plane a side as the round starts');
     const bots = [...g.players.values()].filter((p) => p.bot);
     for (const p of bots) p.spawnChoice = AIRDROP_SPAWN;   // (sticky while the jump can be had: Bot.chooseSpawn)
-    const left = new Map();
+    const left = new Map(), down = new Map();   // (down: each one as he touched down - on the ground or a roof - alive, and whether his canopy was packed away)
     for (let i = 0; i < 75 * TICK_RATE; i++) {
       g.update();
+      for (const p of bots) if (left.has(p.id) && !down.has(p.id) && (!p.alive || p.s.onGround)) {
+        down.set(p.id, { alive: p.alive, chute: p.s.chute });
+      }
       for (const p of bots) if (p.alive && !left.has(p.id)) {
         const q = g.passFor(p.team), t = (g.tick - q.tick0) / TICK_RATE;
         left.set(p.id, { tick: g.tick, t, y: p.s.y, agl: p.s.y - g.map.heightAt(p.s.x, p.s.z), chute: p.s.chute, team: p.team, P: q.path });
@@ -56,10 +59,12 @@ test('the airdrop: jumpers wait for the ramp, leave one at a time and land alive
       }
       for (let k = 1; k < js.length; k++) assert.ok(js[k].tick - js[k - 1].tick >= Math.round(PASS.every * TICK_RATE), 'one at a time');
     }
+    // (as each touched down, not at the end: landed, the bots fight, and one may be shot by then)
     for (const p of bots) {
-      assert.ok(p.alive, `${p.name} came down alive`);
-      assert.ok(p.s.onGround || p.s.y < g.map.heightAt(p.s.x, p.s.z) + 2, `${p.name} is down (${(p.s.y - g.map.heightAt(p.s.x, p.s.z)).toFixed(1)} m up)`);
-      assert.equal(p.s.chute, 0, 'the canopy packed away');
+      const d = down.get(p.id);
+      assert.ok(d, `${p.name} came down`);
+      assert.ok(d.alive, `${p.name} came down alive`);
+      assert.equal(d.chute, 0, 'the canopy packed away');
     }
     // once the ramp has shut the choice is gone: a late one deploys at a base
     const late = bots[0];

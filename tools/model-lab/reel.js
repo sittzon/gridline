@@ -14,7 +14,7 @@
 const { PI, sin, cos, atan, atan2, asin, acos, hypot, max, min, abs, round, sqrt } = Math;
 export const FPS = 30, DT = 1 / FPS;
 const CLASSES = ['rifleman', 'medic', 'engineer'];
-const JOG = 5.0, SPRINT = 7.4, AIMED = 3.0, CROUCH = 2.6, SWIM_PACE = 5.0 * 0.42;   // (constants.js PLAYER: walk, sprint, adsSpeed, crouchSpeed)
+const JOG = 5.0, SPRINT = 7.4, AIMED = 3.0, CROUCH = 2.6, SWIM_PACE = 5.0 * 0.42, WALK_PACE = 1.6;   // (constants.js PLAYER: walk, sprint, adsSpeed, crouchSpeed)
 const clamp01 = (x) => max(0, min(1, x)), ease = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
 const facing = (dx, dz) => atan2(-dx, -dz);   // the yaw that looks along (dx, dz): the game looks along (-sin yaw, -cos yaw)
 
@@ -28,6 +28,7 @@ const dying = (t, t0, variant) => (t < t0 ? { ads: true } : { dead: min(1, (t - 
 // passes under - a planted foot that slides shows against it
 const SIDE = { from: [0, 1.3, 6.5], at: [0, 0.95, 0], fov: 0.62, follow: true };
 export const SCENES = [
+  { id: 'walk-past', title: 'Walk, from the side', secs: 4.0, cam: SIDE, actors: [along(-3.3, 3.3, WALK_PACE)] },
   { id: 'jog-past', title: 'Jog, from the side', secs: 3.6, cam: SIDE, actors: [along(-9, 9, JOG)] },
   { id: 'sprint-past', title: 'Sprint, from the side', secs: 3.0, cam: SIDE, actors: [along(-11, 11, SPRINT, { sprint: true })] },
   { id: 'aimed-past', title: 'Aimed walk, from the side', secs: 4.0, cam: SIDE, actors: [along(-6, 6, AIMED, { ads: true })] },
@@ -44,6 +45,17 @@ export const SCENES = [
   { id: 'chute', title: 'Under the canopy, and falling free', secs: 4.0, cam: { from: [0, 6.5, 9.5], at: [0, 7.6, 0], fov: 0.95 },
     actors: [{ cls: 0, at: (t) => ({ x: -1.6, z: 0, yaw: facing(0.3, 1) + 0.9 * ease((t - 1.0) / 0.6) - 0.9 * ease((t - 2.2) / 0.5), chuteYaw: facing(0.3, 1), chute: 1, vy: -5, lift: max(0.6, 9.5 - 2.2 * t) }) },
       { cls: 2, at: (t) => ({ x: 2.2, z: -1, yaw: facing(-0.6, 1), vy: -22, lift: 9.5 }) }] },
+  // the push a kill gives the physical fall (main.js KILL_PUSH, p.killPush): four shot from in front, pushed straight
+  // back away from the camera - a pistol, a rifle, the marksman rifle, a shotgun up close
+  { id: 'deaths-weapons', title: 'Shot by a pistol, a rifle, the marksman rifle and a shotgun', secs: 3.4, cam: { from: [0, 3.6, 9], at: [0, 0.3, -1.5], fov: 0.85 },
+    actors: [0.4, 1.0, 2.2, 2.6].map((v, i) => ({ cls: i % 3, team: i === 3 ? 1 : 0, ...still((i - 1.5) * 2.4, 0, facing(0, 1), (t) => ({ ...dying(t, 0.5, 0), ...(t >= 0.5 ? { killPush: { x: 0, z: -1, v } } : null) })) })) },
+  // the actions as clips of their own (characters.js animate: the stab, place and repair clips): a knife stab every
+  // second, a mine set down every 2 s, an engineer at work (p.repairing, the wrench's strokes at p.toolK)
+  { id: 'actions', title: 'Stabbing, setting a mine down, repairing', secs: 4.0, cam: { from: [0, 1.6, 7.5], at: [0, 0.7, 0], fov: 0.85 },
+    actors: [
+      { cls: 0, ...still(-2.4, 0, facing(1, 0.5), (t) => { const u = (t % 1) / 0.4; return { weapon: 2, ...(u < 1 ? { actK: 2, actU: u } : null) }; }) },
+      { cls: 2, ...still(0, 0, facing(0.4, 1), (t) => { const u = (t % 2) / 0.9; return u < 1 ? { actK: 3, actU: u } : {}; }) },
+      { cls: 2, team: 1, ...still(2.4, 0, facing(-1, 0.4), (t) => ({ repairing: 1, toolK: (t * 1.4) % 1 })) }] },
   // wounded inside the revive window (main.js woundedLayer: p.wounded, the time since he fell): three shot down, the
   // middle one revived at 6 s and getting up (p.revived)
   { id: 'wounded', title: 'Wounded in the revive window, one revived', secs: 8.0, cam: { from: [0, 1.6, 7.5], at: [0, 0.3, 0], fov: 0.85 },

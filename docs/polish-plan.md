@@ -387,7 +387,14 @@ The mocap path stays open and nothing here closes it: a session of your own late
    where he stands:* `death_drop` (`DEATHS[7]`, `build_characters.py`), death_fwd's fall with the knees going twice
    as soon, no shove or arch, the head lolling and the arms falling limp from the rifle's hold (the crouched death
    tried first, played from standing, flung an arm up). Its end is death_fwd's - face down, the arms out to the sides,
-   as death_fwd's own is on the medic. The heavier round's longer throw isn't done (it means scaling the clip's travel).
+   as death_fwd's own is on the medic. *A heavier round throws further (2026-12-14):* the kill's weapon gives the physical
+   fall a push along the shot (`KILL_PUSH` in `main.js` by `KW`, kept as `rp.killPush` by `deathFall`; `Ragdoll.push`):
+   a pistol 0.4 m/s, a rifle 1, the machine guns 1.5-1.8, the marksman rifle 2.2, a shotgun 2.6 up close (less with
+   distance), cannon and blasts 3-4.8 (a blast's by how near); halved for a runner, none for a head shot standing. It's
+   weighted by height over the feet, so the top of him is knocked back over feet that stay put (pushed alike, the
+   planted feet's friction ate it), and the ragdoll now follows the clip's shape for its first 0.8 s without being
+   drawn back to its place on the ground (which had undone the push). Reel `deaths-weapons`: the pistol's body lands
+   nearest, the marksman rifle's and shotgun's ~0.3 m further back; modest, as a round really is. `BF.killPush = false`.
 
 ### 1e. Missing states - M
 - **Swimming:** treading water and a stroke, blended by speed; the weapon slung. Today a swimmer plays a land gait.
@@ -427,6 +434,18 @@ The mocap path stays open and nothing here closes it: a session of your own late
   since he fell; `p.revived`). The medic who revives him goes down on a knee and reaches to the body (`E.REVIVE`:
   `throwWhat` 7 in `soldierAct`, the act of setting something down over `REVIVE_SECS` 1.6 s, nothing in the hand).
 - **Carrying on:** the knife's draw and stab, the mine and beacon placement, repair at a hull, as clips of their own.
+  *Done but the knife's draw (2026-12-14):* three clips in `build_characters.py` (`--stage clips --clip
+  place,stab,repair`), keying the legs, hips, trunk and head while the hands stay the IK's (the knife, the thing set
+  down, the wrench): `stab` (12 frames: from a ready crouch a lunge - the left foot driven forward, the right leg long
+  behind on its toes, the hips dropped and carried ahead, the right shoulder turned through - and back), `place` (27:
+  a step ahead and down onto the right knee, bowed lower over the spot as the hand reaches it, and up; `KNEEL`) for a
+  mine, a beacon and the medic's revive, and `repair` (a 22-frame loop, one wrench stroke: on the right knee, leaning
+  in and shifting into each pull). `animate` plays the first two from the act's own timing (`p.act` / `p.actU`, in
+  over 8% and out over the last 12%) and the repair at the strokes' phase (`p.working`, `p.toolK`, `st.workT`), each
+  over the stance (`free`); the procedural lunge and bow and the crouch for the work stay only for a file without
+  them. Reel `actions`; checks: `place`'s left foot turns 11 degrees into its last frame and `repair`'s right foot 9
+  once (both where the clip is blended). The knife's draw (third person) isn't done: others see the weapon switch at
+  once.
 
 ### 1f. Acting - S-M
 Small, and it feeds what already works best, the squad play:
@@ -511,6 +530,34 @@ Seen on the lab's rifleman; dark webbing on dark camouflage, it reads up close a
   shading), read by the weapon material as: bare metal on worn edges, grime in recesses, phosphate steel against
   polymer against anodised aluminium as three distinct responses, a fine cast texture on polymer. Then markings: a
   small decal sheet (selector marks, serial, maker's stamp) placed per gun.
+- *Weapons' surfaces and first-person detail, done (2026-12-14):* three weapon materials in `BOX_FS` (`MAT.GUNSTEEL`
+  29 phosphated steel, `POLY` 30 polymer, `ANOD` 31 anodised aluminium; models.js's weapon parts and `weaponLook`), each
+  its own response to the light - phosphate dark and matte with a crystalline grain, polymer flat with a cast stipple
+  and a broad soft sheen, anodised satin with machining lines - and, rather than a per-vertex curvature bake, the
+  curvature taken in the shader from the normal's screen derivatives (`curv`, once at the top of `main`): edges under a
+  few mm across worn to bright steel or aluminium (polymer scuffed paler), grime settled in what curves in and where
+  the baked occlusion is dark; the grain and stipple fade where a pixel is wider than they are. Then modelled detail
+  where first person looks (the preview renders gained an `fp` view, `arms_<gun>_fp.png`: from behind, over the left
+  side): on every gun on the AR-7's receiver (`upper_detail`) the charging handle's latches both sides with grip
+  ridges, the rail's left edge marked every other slot, a relief panel down the upper's left side, the bolt catch's
+  pin, the rail's teeth bevelled (they catch the light along the top); the AR-7's cheek rest with its rubber pad,
+  screws and release button (the biggest thing at the bottom of the view); the holographic sight rebuilt round the
+  same window - its buttons on a housing at its back (they had floated 3-5 cm behind it), bezels round the window
+  back and front, ridges on the hood, a QD clamp on the rail's edge with its lever and cross-bolt, the battery cap
+  knurled; the scopes (`scope_detail`: the 3x and the DMR's) a knurled focus ring on the eyepiece, a magnification
+  ring with its throw lever, knurled turret caps with a zero line, the rings' cap screws; the P-9's slide a ribbed
+  anti-glare top between the sights, the rear sight's base, front serrations, the extractor, a back plate with the
+  striker's tip. Then, the user's two notes: **the AR-7's stock**, nearest the eye and filling the view's bottom
+  right, was still bare - its cheek riser is now a faceted profile on a seam strip, its top's edges cut to facets, a
+  ridged pad, side panels, cross screws with their sockets and height buttons, a release button on its sloping front,
+  the stock's upper panels, a collar round the buffer tube and a QD sling cup, the castle nut's lugs; and **bevels are
+  chamfers, not rounds** (`@chamfered` on `build_rifle`, `build_primaries`, `build_pistol`, `build_attachments`:
+  `box` / `plate` / `cyl` bevel in one flat, hard-edged step, which catches the light as a machined or moulded edge
+  does - the shader's worn-edge term lights it - where the two-step rounds read as toys; fewer triangles too, the
+  AR-7 5.2k against 7.1k). All of it 1-16 mm, so the middle levels leave it out (`LOD_OVERRIDE` drops for `att_holo`,
+  `att_scope3`, `gun_dmr_scope`, `gun_pistol`: the middle level is what every soldier holds from 9 to 30 m); the full
+  AR-7 5.2k triangles and its stock 2.5k, the holo 1.2k (1k before), the 3x scope 2.3k (1.4k), the P-9's slide 1.2k (0.6k). The shotgun
+  and launcher, and the markings, are still to do.
 - **Glass:** optic lenses with a coating reflection and the sky in them; the scope's ring shadow.
 - **Brass and heat:** ejected cases catching light as they pass the view; barrel shimmer after a long burst on the
   LMG.

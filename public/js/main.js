@@ -548,7 +548,8 @@ function drawSoldier(p, key) {
   const A = animArgs;   // (one object for every soldier, every field set each time: animate keeps none of it)
   A.x = p.x; A.y = p.y; A.z = p.z; A.yaw = p.yaw; A.pitch = p.pitch || 0; A.speed = p.speed || 0; A.vx = p.vx || 0; A.vz = p.vz || 0; A.vy = p.vy || 0;
   const working = !!p.repairing && dead < 0.5 && !p.seated && !p.prone;   // an engineer at a vehicle: crouched over the work, tools out
-  A.crouch = p.crouch || working; A.prone = p.prone; A.ads = p.ads && !p.reload && !working; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
+  const ownClips = def?.clips || CHARS?.clips;   // (the actions' clips, where the characters have them: animate's place / stab / repair)
+  A.crouch = p.crouch || (working && !ownClips?.repair); A.working = working; A.toolK = p.toolK || 0; A.prone = p.prone; A.ads = p.ads && !p.reload && !working; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
   A.root = p.root || null;
   A.leanSide = p.alive !== 0 ? p.lean || 0 : 0;
@@ -566,7 +567,7 @@ function drawSoldier(p, key) {
   A.duck = dT < 0.6 ? (p.duckK || 0) * (dT < 0.08 ? dT / 0.08 : (1 - (dT - 0.08) / 0.52) ** 1.5) : 0; A.duckSide = p.duckSide || 0; A.duckAt = p.duckAt;
   const act = soldierAct(p);
   A.act = act.k; A.actU = act.u; A.openR = act.open; A.openL = 0;
-  if (act.k === 3 && act.u < 0.85) A.crouch = true;   // (down on a knee to set a mine or beacon)
+  if (act.k === 3 && act.u < 0.85 && !ownClips?.place) A.crouch = true;   // (down on a knee to set a mine or beacon: the place clip's, where there is one)
   // afloat in deep water (as the sim's isSwimming: the ground or a box under him deeper than SWIM.depth and him at
   // the surface): swimming, the rifle stowed (p.swim, dev: forced)
   A.swim = dead < 0.5 && !p.seated && !p.root && !!map && (p.swim ?? ((map.solidAt ? map.solidAt(p.x, p.z) : map.heightAt(p.x, p.z)) < WATER_LEVEL - SWIM.depth && p.y < WATER_LEVEL - SWIM.depth + 0.15));
@@ -587,7 +588,7 @@ function drawSoldier(p, key) {
   // else the clip's, settled on what's under it as it ends (settleBody: turned to the slope, its limbs onto the ground)
   if (dead > 0 && map && !p.seated) {
     for (const r of ragAwake) if (G.time - r.seen > 1) ragAwake.delete(r);   // (one no longer drawn - out of view, its soldier gone - frees its place)
-    if (!st.rag && st.deadT >= RAGDOLL.after && st.deadT < RAGDOLL.until && dist < RAGDOLL.reach && ragdollOn() && map.heightAt(p.x, p.z) > WATER_LEVEL - SWIM.depth && ragAwake.size < RAGDOLL.most) { st.rag = new Ragdoll(rig, st.ragPrev); ragAwake.add(st.rag); }
+    if (!st.rag && st.deadT >= RAGDOLL.after && st.deadT < RAGDOLL.until && dist < RAGDOLL.reach && ragdollOn() && map.heightAt(p.x, p.z) > WATER_LEVEL - SWIM.depth && ragAwake.size < RAGDOLL.most) { st.rag = new Ragdoll(rig, st.ragPrev); ragAwake.add(st.rag); const kp = p.killPush; if (kp && kp.v > 0 && window.BF?.killPush !== false) st.rag.push(kp.x, kp.z, kp.v); }
     if (st.rag) st.rag.seen = G.time;
     if (st.rag) {
       if (!st.rag.asleep) { st.rag.step(Math.min(animDt, 0.05), map, ragPoints(rig, ragPose)); if (st.rag.asleep) ragAwake.delete(st.rag); }   // (the clip's pose, followed a while)
@@ -1348,7 +1349,7 @@ function leaveHulk(rv) {
   hulks.push({ v: { ...rv, id: -1, alive: 0, burning: 0, occ: 0, occupied: false, lights: false, rotorSpeed: 0, susp: rv.susp ? { ...rv.susp } : null }, until: pl.t0 + pl.dur + 20 });
   if (hulks.length > 8) hulks.shift();
 }
-function addPlume(x, y, z, dur, k, veh = -1) { plumes.push({ x, y, z, t0: G.time, dur, k, veh }); if (plumes.length > 24) plumes.shift(); }
+function addPlume(x, y, z, dur, k, veh = -1, on = -1) { plumes.push({ x, y, z, t0: G.time, dur, k, veh, on }); if (plumes.length > 24) plumes.shift(); }
 function battleScars() {
   const rnd = seededRng((G.seed || 1) * 7919 + 13), F = map.flags;
   const onLand = (x, z) => Math.abs(x) < 190 && Math.abs(z) < 190 && map.heightAt(x, z) > 0.4;
@@ -1394,6 +1395,7 @@ function battleAmbience(eye, dt) {
       const rv = G.vehicles.get(s.veh);
       if (!rv || rv.alive || Math.hypot(rv.x - s.x, rv.z - s.z) > 4) { s.dur = Math.min(s.dur, G.time - s.t0); s.veh = -1; }
     }
+    if (s.on >= 0 && !G.visAlive[s.on]) { s.dur = Math.min(s.dur, G.time - s.t0); s.on = -1; }   // (a collapse's fire on a floor that has gone since: out, its smoke clearing)
     const age = G.time - s.t0;
     // fire ramps up over ~3 s, burns, dies down over the last 40% of its life; smoke lingers ~20 s after
     const fire = age < 3 ? age / 3 : 1 - clamp((age - s.dur * 0.6) / (s.dur * 0.4), 0, 1);
@@ -6389,17 +6391,18 @@ function processEvents(renderTick) {
       // a big collapse sometimes leaves the ruin burning
       // (not a bridge: its timbers drop into the river). The pile goes on whatever the debris lands on below.
       const building = e.fell && [...e.fell].some((id) => map.boxes[id].kind !== KIND.BRIDGE);
-      let fx_ = 0, fz = 0, fy = Infinity, gy = -Infinity;
+      let fx_ = 0, fz = 0, fy = Infinity, gy = -Infinity, under = -1;
       if (building && e.fell.size >= 6 && Math.random() < 0.5) {
         for (const id of e.fell) { const b = map.boxes[id]; fx_ += (b.min[0] + b.max[0]) / 2; fz += (b.min[2] + b.max[2]) / 2; fy = Math.min(fy, b.min[1]); }
         fx_ /= e.fell.size; fz /= e.fell.size;
         const hit = map.raycast(fx_, fy + 0.2, fz, 0, -1, 0, 60, true);   // fallen blocks are already gone from the map
         gy = hit && hit.t < 60 ? fy + 0.2 - hit.t : map.heightAt(fx_, fz);
+        if (hit && hit.kind === 'box' && hit.box) under = hit.box.id;   // (what it lies on: a floor or slab that goes in the next collapse takes it with it - left, it hung in the air)
       }
       if (gy > WATER_LEVEL + 0.1) {
-        map.props.push({ t: 'rubble', x: fx_, y: gy, z: fz, yaw: Math.random() * 6.28, s: 1.2 + Math.random() * 0.4, boxId: -1, support: -1 });   // what's burning
+        map.props.push({ t: 'rubble', x: fx_, y: gy, z: fz, yaw: Math.random() * 6.28, s: 1.2 + Math.random() * 0.4, boxId: -1, support: under });   // what's burning
         renderer.refreshProps();
-        addPlume(fx_, gy + 0.3, fz, 40 + Math.random() * 40, 0.75);
+        addPlume(fx_, gy + 0.3, fz, 40 + Math.random() * 40, 0.75, -1, under);
       }
       G.staticDirty = true;
     } else if (e.type === E.VDESTROY) {
@@ -8126,7 +8129,7 @@ function newRemote(id, pa) {
   return {
     id, walk: Math.random() * 6, speed: 0, spotted: 0, deadAt: 0, x: pa.x, y: pa.y, z: pa.z, alive: pa.alive, seenStamp: 0,
     vx: 0, vz: 0, vy: 0, yaw: 0, pitch: 0, lean: 0, team: 0, crouch: 0, prone: 0, weapon: 0, prim: 0, att: 0, reload: 0, health: 0, ads: 0, sprint: 0,
-    veh: -1, seat: 0, spawnSafe: false, repairing: 0, squad: undefined, exposed: false, name: '', mv: 0, mvAt: undefined, chute: 0, chuteAt: 0, chuteYaw: 0, revivedAt: 0,
+    veh: -1, seat: 0, spawnSafe: false, repairing: 0, squad: undefined, exposed: false, name: '', mv: 0, mvAt: undefined, chute: 0, chuteAt: 0, chuteYaw: 0, revivedAt: 0, killPush: null,
     stepAcc: 0, stepSide: 0, toolK: 0, stabT: 0, shotAt: 0, shotN: 0, throwAt: undefined, throwWhat: undefined,
     flinchAt: undefined, flinchK: undefined, flinchX: 0, flinchZ: 0, flinchSide: 0, fallVar: undefined,
     board: null, rideVeh: undefined, seatAt: null, foot: undefined, body: null,
@@ -8178,7 +8181,7 @@ function updateRemote(renderTick, dt) {
     r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.prim = src.prim; r.att = src.att; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
     r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.repairing = src.alive && src.veh < 0 ? src.repairing : 0; r.squad = G.roster.get(id)?.squad;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
-    if (r.alive) { r.deadAt = 0; if (!wasAlive) { r.fallVar = null; r.markN = 0; r.mud = 0; } }   // (fallVar: set by E.KILL, which arrives before the interpolated snapshot shows the death; a new life comes clean)
+    if (r.alive) { r.deadAt = 0; if (!wasAlive) { r.fallVar = null; r.killPush = null; r.markN = 0; r.mud = 0; } }   // (fallVar: set by E.KILL, which arrives before the interpolated snapshot shows the death; a new life comes clean)
     // mud down the front: lying on wet ground builds it (soaked through in ~15 s of rain), and it dries and flakes off
     // over a few minutes (the skin shader's uDirt.x)
     if (dt > 0) { const wet = renderer.E?.wet || 0, pal = renderer.map && renderer.biomePal(), bio = !pal || !(pal.snow > 0 || pal.sand > 0); r.mud = clamp((r.mud || 0) + (r.prone && r.alive && bio ? wet * dt / 15 : -dt / 240), 0, 1); }
@@ -10085,6 +10088,10 @@ function strap(a, b, sag, sw, swing, ch) {
     slP[0] = slQ[0]; slP[1] = slQ[1]; slP[2] = slQ[2];
   }
 }
+// the push a kill gives the physical fall (m/s along the shot, a little up: Ragdoll.push), by what killed him (KW):
+// a pistol barely, a rifle a little, the marksman rifle and machine guns more, a shotgun up close most of the guns';
+// cannon and blasts the most, a blast's by how near (reach m)
+const KILL_PUSH = { reach: 9, 18: 0.4, 0: 1.0, 13: 0.95, 16: 0.8, 14: 1.5, 6: 1.6, 23: 1.8, 15: 2.2, 17: 2.6, 4: 4.2, 20: 3.2, 21: 3.4, 1: 4.5, 2: 4.0, 7: 4.2, 19: 4.8, 22: 4.5 };
 const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
 function deathFall(rp, k, v, w, head = 0) {
   let sx, sz, blastD = Infinity;
@@ -10102,6 +10109,11 @@ function deathFall(rp, k, v, w, head = 0) {
     if (kp) { sx = kp.x; sz = kp.z; }
   }
   const dx = sx === undefined ? 0 : rp.x - sx, dz = sx === undefined ? 0 : rp.z - sz, l = Math.hypot(dx, dz);
+  // what the round or the blast gives the physical fall (ragdoll.js, KILL_PUSH): a heavier round throws further, a
+  // blast by how near; running, his own pace does most of it; a head shot standing drops him where he is
+  const kp0 = KILL_PUSH[w] ?? 0, near = blastD < Infinity ? Math.max(0, 1 - blastD / KILL_PUSH.reach) : w === KW.SHOTGUN ? Math.max(0.25, 1 - l / 25) : 1;
+  const run = Math.hypot(rp.vx || 0, rp.vz || 0) > DEATH_RUN ? 0.5 : 1, dropped = head && Math.hypot(rp.vx || 0, rp.vz || 0) < 2.5 && !(blastD < 6);
+  rp.killPush = l < 0.3 || dropped ? null : { x: dx / l, z: dz / l, v: kp0 * near * run };
   const sy = Math.sin(rp.yaw || 0), cy = Math.cos(rp.yaw || 0);
   const f = l < 0.3 ? 0 : (-sy * dx - cy * dz) / l, rt = l < 0.3 ? 0 : (cy * dx - sy * dz) / l;   // along the victim's forward and right (shared/sim.js)
   if (blastD < 6 && f < -0.5) return 4;
