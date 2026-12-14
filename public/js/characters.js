@@ -369,6 +369,10 @@ const CROUCH_W = 11;
 // from or a start from under, the dip's size per m/s² and at most, and the m/s² under which it re-arms
 const ONE_SHOT = { brake: 0.45, push: 0.4 };
 // each one-shot's feet down, [left, right]: [from, to] of the clip (0..1), null when that foot moves throughout
+// turning on the spot in steps (animate): each step turns the feet up to `most` (rad) over `dur` s (`fast` for a
+// turn of over 80 degrees still to go), the stepping foot lifted `lift` m at its middle; `first` the foot that opens a
+// turn toward + yaw (0 left, 1 right); a foot within `home` m of its place under the facing counts as home
+export const TURN = { most: 1.0, dur: 0.3, fast: 0.24, lift: 0.07, first: 0, home: 0.03 };
 const ONE_SHOT_PLANT = { brake: [[0.18, 1], [0.78, 1]], push: [[0, 0.55], [0, 0.2]] };   // (s: the braking step's and the push-off's length, their clips' 14 and 12 frames at ~30 a second)
 const BRAKE = { stop: 4.5, pace: 2.2, start: 5, slow: 1.2, stopK: 0.035, startK: 0.02, most: 0.42, settle: 1.2 };   // the crouch spring's rate (1/s): ~95% of the way in 0.43 s
 const wrapPi = (a) => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };
@@ -474,19 +478,32 @@ export function animate(rig, p, st, dt, aimOut) {
   // shoulders 74 degrees round from the hips on a quarter turn, a corkscrew
   const canPlant = !p.root && !p.seated && !p.prone && !p.mv && !p.airborne && !(p.dead > 0) && !p.clip && (st.v ?? 0) < 0.4;
   const reset = st.footYaw === undefined || !!p.root || !!p.seated || !!p.clip;
-  if (reset || !canPlant) { st.footYaw = reset ? p.yaw : st.footYaw + wrapPi(p.yaw - st.footYaw) * Math.min(1, dt * 12); st.turnStep = false; }
+  const TS = st.ts || (st.ts = { on: false, j: 0, u: 0, dur: TURN.dur, from: 0, to: 0, k: 0, home: false });
+  if (reset || !canPlant) { st.footYaw = reset ? p.yaw : st.footYaw + wrapPi(p.yaw - st.footYaw) * Math.min(1, dt * 12); st.turnStep = false; TS.on = false; }
   else {
     const off = wrapPi(p.yaw - st.footYaw), turning = Math.abs(wrapPi(p.yaw - (st.lastYaw ?? p.yaw))) > dt * 0.35;
     st.aimStill = turning ? 0 : (st.aimStill || 0) + dt;
     if (!st.turnStep && (Math.abs(off) > Math.min(0.56, twistMax(p, off) - 0.05) || (Math.abs(off) > 0.35 && st.aimStill > 0.45))) st.turnStep = true;
-    if (st.turnStep) {
-      const step = Math.sign(off) * Math.min(Math.abs(off), dt * Math.max(3.6, Math.min(7.5, Math.abs(off) * 6)));
-      st.footYaw += step; st.stepPh = ((st.stepPh ?? 0) + Math.abs(step) * 0.7) % 1;
-      if (Math.abs(off) < 0.03) st.turnStep = false;
+    // the turn taken in steps (TURN): each one foot lifted and set down round to the new facing while the other
+    // stays where it stands, the root turning with the step, the feet taking turns until the facing is reached and
+    // both are home under it (animate's end holds them: rig.footLock)
+    if (TS.on) {
+      TS.u += dt / TS.dur;
+      const e = Math.min(1, TS.u), es = e * e * (3 - 2 * e);
+      st.footYaw = TS.from + (TS.to - TS.from) * es;
+      if (TS.u >= 1) { TS.on = false; st.footYaw = TS.to; TS.j = 1 - TS.j; }
+    }
+    if (!TS.on && st.turnStep) {
+      const o2 = wrapPi(p.yaw - st.footYaw);
+      if (Math.abs(o2) > 0.03 || !TS.home) {   // (another step: on round, or the last foot brought home)
+        const big = Math.abs(o2) > 1.4;
+        if (TS.k < 0.05) TS.j = o2 > 0 ? TURN.first : 1 - TURN.first;   // (a new turn: the foot on the side it turns to first)
+        TS.on = true; TS.u = 0; TS.id = (TS.id || 0) + 1; TS.dur = big ? TURN.fast : TURN.dur; TS.from = st.footYaw;
+        TS.to = st.footYaw + Math.sign(o2) * Math.min(Math.abs(o2), TURN.most);
+      } else st.turnStep = false;
     }
   }
   st.lastYaw = p.yaw;
-  st.stepW = smooth(st.stepW ?? 0, st.turnStep ? 1 : 0, st.turnStep ? 10 : 6, dt);
   let twist = reset ? 0 : wrapPi(p.yaw - st.footYaw);
   const tMax = twistMax(p, twist);
   if (Math.abs(twist) > tMax) { twist = Math.sign(twist) * tMax; st.footYaw = p.yaw - twist; }   // (a snap turn: the feet carried round with it)
@@ -552,21 +569,17 @@ export function animate(rig, p, st, dt, aimOut) {
   const ground = (1 - st.airT) * alive * (1 - st.sitT) * free;
   if (p.clip && C[p.clip]) sampleInto(rig, C[p.clip], p.clipU || 0, 1, null, only);   // dev (the model lab): one clip alone at 0..1 of its length
   else {
-  const sw = (st.stepW || 0) * (1 - k) * 0.6;   // (turning on the spot: short steps from the walk, or the crouched walk)
-  sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT) * (1 - sw), null, only);
-  sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT * (1 - sw), null, only);
-  if (sw > 0.001) sampleInto(rig, C.walk, st.stepPh || 0, ground * stand * sw, null, only);
+  sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT), null, only);
+  sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT, null, only);
   // (the walk, run and sprint written out: a loop over [[g, w], ...] made four arrays and an iterator a soldier a frame)
   const gk = ground * stand * k / wsum;
   let w = gk * wWalk; if (w > 1e-4) { sampleInto(rig, gW.c[0], ph, w * gW.w[0], null, only); sampleInto(rig, gW.c[1], ph, w * gW.w[1], null, only); }
   w = gk * wRun; if (w > 1e-4) { sampleInto(rig, gR.c[0], ph, w * gR.w[0], null, only); sampleInto(rig, gR.c[1], ph, w * gR.w[1], null, only); }
   w = gk * wSpr; if (w > 1e-4) { sampleInto(rig, gS.c[0], ph, w * gS.w[0], null, only); sampleInto(rig, gS.c[1], ph, w * gS.w[1], null, only); }
   const kc = Math.min(1, sv / 0.5);
-  const swc = (st.stepW || 0) * (1 - kc) * 0.6 * (1 - landC);
-  sampleInto(rig, C.crouch, still(C.crouch), ground * cr * (1 - kc) * (1 - swc), null, only);
+  sampleInto(rig, C.crouch, still(C.crouch), ground * cr * (1 - kc), null, only);
   sampleInto(rig, gC.c[0], ph, ground * cr * kc * gC.w[0], null, only);
   sampleInto(rig, gC.c[1], ph, ground * cr * kc * gC.w[1], null, only);
-  if (swc > 0.001) sampleInto(rig, C.crouch_walk, st.stepPh || 0, ground * cr * swc, null, only);
   const kp = Math.min(1, sv / 0.3);
   if (prT > 1e-4) sampleInto(rig, TP, tpU, ground * prT, null, only);
   sampleInto(rig, C.prone, still(C.prone), ground * pr * (1 - kp), null, only);
@@ -686,9 +699,34 @@ export function animate(rig, p, st, dt, aimOut) {
   // first frame and holds it, eased in and out
   const FL = rig.footLock || (rig.footLock = [{ k: 0 }, { k: 0 }]), win = osClip && osW > 0 ? ONE_SHOT_PLANT[st.os?.c] : null;
   const locks = st.locks || (st.locks = [{ on: false, x: 0, z: 0 }, { on: false, x: 0, z: 0 }]);
+  // turning on the spot (st.ts): the standing foot held where it was set down, the stepping one carried from there to
+  // its place under the new facing in an arc, lifted TURN.lift at the middle; once the turn is done both are home
+  // and the hold eases off
+  const turnOn = !win && TS && (TS.on || st.turnStep) && !(p.dead > 0);
+  TS && (TS.k = Math.max(0, Math.min(1, TS.k + (turnOn ? dt / 0.08 : -dt / 0.15))));
+  if (!win && TS && TS.k > 0) {
+    const tl = st.tlocks || (st.tlocks = [{ x: 0, z: 0, sx: 0, sz: 0 }, { x: 0, z: 0, sx: 0, sz: 0 }]);
+    let home = true;
+    for (let j = 0; j < 2; j++) {
+      const W = rig.world[I[j ? 'foot_r' : 'foot_l']], T = tl[j], F = FL[j];
+      if (TS.fresh !== false) { T.x = W[12]; T.z = W[14]; }   // (a turn starting: each foot from where it stands)
+      if (TS.on && TS.j === j) {
+        if (T.su !== TS.id) { T.sx = T.x; T.sz = T.z; T.su = TS.id; }   // (the step's start)
+        const e = Math.min(1, TS.u), es = e * e * (3 - 2 * e);
+        T.x = T.sx + (W[12] - T.sx) * es; T.z = T.sz + (W[14] - T.sz) * es;
+        F.lift = TURN.lift * Math.sin(Math.PI * e) * (TS.dur === TURN.fast ? 1.3 : 1);
+      } else F.lift = 0;
+      if (Math.hypot(T.x - W[12], T.z - W[14]) > TURN.home) home = false;
+      F.x = T.x; F.z = T.z; F.k = TS.k;
+    }
+    TS.home = home; TS.fresh = false;
+    if (TS.k <= 0) TS.fresh = true;
+    return rig.world;
+  }
+  if (TS) TS.fresh = true;
   for (let j = 0; j < 2; j++) {
     const w = win && win[j], L = locks[j], F = FL[j];
-    if (!w || osU < w[0] || osU > w[1]) { L.on = false; F.k = 0; continue; }
+    if (!w || osU < w[0] || osU > w[1]) { L.on = false; F.k = 0; F.lift = 0; continue; }
     const fi = I[j ? 'foot_r' : 'foot_l'], W = rig.world[fi];
     if (!L.on) { L.on = true; L.x = W[12]; L.z = W[14]; }
     // (given way once the hips are well past it: still travelling, he'd have stretched the leg out behind him, the
@@ -952,7 +990,7 @@ export function footIK(rig, y0, ground, normal, k) {
     const gy = y0 + off[j] * k, ballY = iB !== undefined ? rig.world[iB][13] : Infinity;
     lift += Math.max(0, gy + FLOOR.ankle - (_ank[1] + lift), gy + FLOOR.ball - (ballY + lift)) * k;
     if (Math.abs(lift) < 0.004 && _nrm[j][1] > 0.9995 && !lockK) continue;
-    _tg[0] = _ank[0] + (lockK ? (FLk.x - _ank[0]) * lockK : 0); _tg[1] = _ank[1] + lift; _tg[2] = _ank[2] + (lockK ? (FLk.z - _ank[2]) * lockK : 0);
+    _tg[0] = _ank[0] + (lockK ? (FLk.x - _ank[0]) * lockK : 0); _tg[1] = _ank[1] + lift + (lockK && FLk.lift ? FLk.lift * lockK : 0); _tg[2] = _ank[2] + (lockK ? (FLk.z - _ank[2]) * lockK : 0);
     // the knee's way: where it points now, off the hip-ankle line
     const mx = (_hip[0] + _ank[0]) / 2, my = (_hip[1] + _ank[1]) / 2, mz = (_hip[2] + _ank[2]) / 2;
     _pole[0] = _knee[0] - mx; _pole[1] = _knee[1] - my; _pole[2] = _knee[2] - mz;

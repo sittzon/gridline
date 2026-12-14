@@ -502,7 +502,7 @@ function newCharState(posePhase) {
   return {
     posePhase, poseInterval: 0, poseTick: 0, seen: 0, dtAcc: 0, state: 0, def: null, pal: null, at: null, aim: null, wk: null, armed: false, ikK: 0, runT: 0, reloadT0: 0,
     crouchT: 0, proneT: 0, airT: 0, aimT: 0, sitT: 0, mvW: 0, mvK: 0, mvU: 0, v: 0, acc: 0, fallV: 0, inAir: false, land: 0, landT: 0, landK: 0,
-    footYaw: undefined, turnStep: false, aimStill: 0, stepPh: 0, lastYaw: undefined, stepW: 0, twist: 0, dir: undefined, lean: 0,
+    footYaw: undefined, turnStep: false, ts: null, tlocks: null, aimStill: 0, lastYaw: undefined, twist: 0, dir: undefined, lean: 0,
     phase: undefined, clock: undefined, deathClip: null, deadT: 0,
   };
 }

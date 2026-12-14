@@ -291,6 +291,18 @@ still the dip). Played in place while the sim slows him, keyed angles alone slid
 reel, so each clip's planted windows (`ONE_SHOT_PLANT`) hold the foot where it came down through `footIK`
 (`rig.footLock`), giving way once the hips are ~0.45 m past it. Reel: planted slide 7.2 cm/s (the baseline's 9.7),
 no pop, the thigh 19 degrees back at most; he plants, sinks onto bent knees and stands, and a start loads and drives.
+*Turns on the spot as steps, done (2026-12-14):* procedural, no clip. Past the old threshold (32 degrees off, or 20
+once the aim settles) `animate` plans steps (`TURN` in `characters.js`, `st.ts`): each turns the feet up to `most`
+(1 rad) over `dur` (0.3 s; `fast` 0.24 with over 80 degrees to go), the root easing round with it; the foot on the
+side it turns to first, then the feet in turn until the facing is reached and both are within `home` (3 cm) of
+their place under it. Through `footIK`'s lock (`rig.footLock`, now with a `lift`): the standing foot held where it
+was set down, the stepping one carried from there to its place under the new facing in an arc, lifted `lift` (7 cm)
+at the middle; the hold eases off once the turn is done. The short steps sampled from the walk are gone (they slid
+the feet round with the root). A snap faster than the steps still drags the hips round with the aim at the trunk's
+40 degree limit, the planted feet pivoting where they stand, and the steps follow. Reel (`turn-spot`): the quarter
+turn three steps (left, right, left; 6-9 cm up), the half turn four and a closing one (up to 13 cm), both feet down
+between; the shoulders against the hips 73 -> 35 degrees, the pelvis's jerk 36 -> 12 m/s², the foot's slide over
+every frame down 33 -> 11 cm/s.
 
 ### 1c. Keyed, but to measured motion - L
 Decided: the clips stay authored in `build_characters.py`, and the bar is realistic and detailed. Posing by eye
