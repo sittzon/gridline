@@ -558,6 +558,9 @@ function drawSoldier(p, key) {
   const fT = p.flinchAt !== undefined ? G.time - p.flinchAt : 9;
   A.flinch = fT < 0.45 ? (p.flinchK ?? 0.8) * (fT < 0.06 ? fT / 0.06 : (1 - (fT - 0.06) / 0.39) ** 2) : 0;
   A.flinchX = p.flinchX || 0; A.flinchZ = p.flinchZ || 0; A.flinchSide = p.flinchSide || 0;
+  // ducking a near miss (nearMiss): down in 80 ms, held a moment, eased out by 0.6 s
+  const dT = p.duckAt !== undefined ? G.time - p.duckAt : 9;
+  A.duck = dT < 0.6 ? (p.duckK || 0) * (dT < 0.08 ? dT / 0.08 : (1 - (dT - 0.08) / 0.52) ** 1.5) : 0; A.duckSide = p.duckSide || 0; A.duckAt = p.duckAt;
   const act = soldierAct(p);
   A.act = act.k; A.actU = act.u; A.openR = act.open; A.openL = 0;
   if (act.k === 3 && act.u < 0.85) A.crouch = true;   // (down on a knee to set a mine or beacon)
@@ -5652,6 +5655,26 @@ function faceBlast(x, y, z, reach = 14) {
     if (d < reach) { faceEvent(p.id, d < 4 ? 'hit' : 'flinch', d < 4 ? 0.7 : 1 - d / reach); if (d < 9) flinchBody(p, x, z, p.x - x, p.z - z, Math.min(1, 1.3 - d / 9)); }
   }
 }
+// a round passing close (docs/polish-plan.md 1f): a soldier on foot it went by within NEAR_MISS m of the head,
+// without hitting him, ducks for half a second - the trunk and head bowed, the head turned away from the side it
+// passed, a little give at the knees (animate's duck); harder the closer. Visual only, as the flinch is
+const NEAR_MISS = 1.6;
+function nearMiss(m, e, shooter) {
+  const dx = e.x - m[0], dy = e.y - m[1], dz = e.z - m[2], L2 = dx * dx + dy * dy + dz * dz;
+  if (L2 < 1) return;
+  for (const p of G.remote.values()) {
+    if (!p.alive || p.veh >= 0 || p.id === shooter || p.id === G.myId) continue;
+    const hy = p.y + (p.prone ? 0.35 : p.crouch ? 1.05 : 1.5);
+    const t = ((p.x - m[0]) * dx + (hy - m[1]) * dy + (p.z - m[2]) * dz) / L2;
+    if (t <= 0.02 || t >= 1.1) continue;   // (behind the muzzle, or it stopped well short of him)
+    const cx = m[0] + dx * t - p.x, cy = m[1] + dy * t - hy, cz = m[2] + dz * t - p.z, d = Math.hypot(cx, cy, cz);
+    if (d > NEAR_MISS || Math.hypot(e.x - p.x, e.y - hy, e.z - p.z) < 0.7) continue;   // (a hit is the flinch's)
+    const k = Math.min(1, 1.25 - d / NEAR_MISS) * (p.ads ? 0.5 : 1);
+    if (G.time - (p.duckAt ?? -9) < 0.3 && (p.duckK || 0) >= k) continue;
+    const fx = -Math.sin(p.yaw || 0), fz = -Math.cos(p.yaw || 0);
+    p.duckAt = G.time; p.duckK = k; p.duckSide = Math.sign(cx * -fz + cz * fx) || 1;   // (+1: it passed on his right)
+  }
+}
 // a soldier's body knocked by a hit (animate's flinch): the chest pushed along the shot (dx, dz) and turned by where
 // it struck (x, z) against the middle of the body, a little give at the knees; ~0.45 s
 function flinchBody(p, x, z, dx, dz, k) {
@@ -5720,6 +5743,7 @@ function processEvents(renderTick) {
       const quiet = e.w === 0 && !!rp && primaryWith(rp.prim || 0, rp.att || 0).quiet;   // (a suppressor: a faint flash, no minimap mark, heard only close by)
       if (!quiet) fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
       if (rp) { rp.shotAt = G.time; faceEvent(e.id, 'fire'); }
+      if (e.w === 0 || e.w === 3) nearMiss(m, e, e.id);   // (others the round passed close to duck)
       scareBirds(m[0], m[2], e.w === 1 ? 110 : 60);
       if (e.w === 0 || e.w === 3) {   // a primary or the pistol
         const GW = e.w === 3 ? WEAPONS[3] : primaryWith(rp?.prim || 0, rp?.att || 0);

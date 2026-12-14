@@ -587,6 +587,10 @@ export function animate(rig, p, st, dt, aimOut) {
   //   no two strides alike; and for whoever holds the weapon (st.life.gun*: main.js lays them on the aim) its weight
   const life = !p.root && !p.arms && !p.seated && !p.clip && alive > 0.5 && globalThis.BF?.life !== false ? lifeLayer(st, p, dt, body, k) : null;   // (BF.life = false: without it, to compare)
   const fl = (p.flinch || 0) * alive, flx = p.flinchX || 0, flz = p.flinchZ || 0, flS = (p.flinchSide || 0) * fl;
+  // - duck (p.duck 0..1, main.js nearMiss): a round passing close - the trunk and head bowed, the head turned away
+  //   from the side it passed (p.duckSide +1: his right), and a dip at the knees (st.landK's, as a landing's)
+  const dk = (p.duck || 0) * alive * (1 - st.proneT) * (1 - (st.sitT || 0)), dkS = (p.duckSide || 0) * dk;
+  if (p.duckAt !== undefined && p.duckAt !== st.duckSeen) { st.duckSeen = p.duckAt; if (alive > 0.5 && !st.proneT) { st.land = Math.max(st.landK || 0, (p.duck || 0.5) * 0.35 + 0.15); st.landT = 0; } }
   let actYaw = 0, actPitch = 0;
   if (p.act && alive > 0.5) {
     const u = p.actU || 0;
@@ -626,6 +630,11 @@ export function animate(rig, p, st, dt, aimOut) {
     }
     if (actYaw && (i === iS1 || i === iS2 || i === iS3)) preRotateWorld(rig, i, 0, 1, 0, actYaw * (i === iS3 ? 0.4 : 0.3));
     if (actPitch && (i === iS1 || i === iS2 || i === iS3)) preRotateWorld(rig, i, rx, 0, rz, actPitch * (i === iS1 ? 0.45 : i === iS2 ? 0.35 : 0.2));
+    if (dk > 0.002) {
+      if (i === iS2 || i === iS3) preRotateWorld(rig, i, rx, 0, rz, -dk * (i === iS2 ? 0.09 : 0.12));
+      else if (i === iNeck) preRotateWorld(rig, i, rx, 0, rz, -dk * 0.16);
+      else if (i === iHead) { preRotateWorld(rig, i, rx, 0, rz, -dk * 0.12); preRotateWorld(rig, i, 0, 1, 0, dkS * 0.3); }
+    }
     if (fl > 0.002) {
       // (about the axis that tips the top of the bone along the push: up x push)
       if (i === iS2 || i === iS3) preRotateWorld(rig, i, flz, 0, -flx, fl * (i === iS2 ? 0.16 : 0.12));

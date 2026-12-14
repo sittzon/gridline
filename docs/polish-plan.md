@@ -340,6 +340,11 @@ Small, and it feeds what already works best, the squad play:
 - **Idle life:** a soldier standing more than a few seconds looks about, shifts weight, checks the weapon (1c's idles).
   Squadmates near each other glance at one another (`lookAt` does this for faces; give it the head and shoulders).
 - **Under fire:** rounds passing close make a remote soldier duck the head and hunch for half a second, visual only.
+  *Done (2026-12-14):* each bullet played (`nearMiss` in `main.js`, from the shot's muzzle to its impact) is tested
+  against every other soldier on foot; one it passed within `NEAR_MISS` (1.6 m) of the head without hitting him
+  ducks, harder the closer (half as hard aiming): down in 80 ms, eased out by 0.6 s - the trunk and head bowed, the
+  head turned away from the side it passed, a dip at the knees (`animate`'s duck, with the landing's dip). Checked
+  held in the lab. The user's rule (2026-12-14): in a firefight it's the body others see; face detail is for idle.
 - **Bots' body language.** Most soldiers on screen are bots, so bots set the standard. Their inputs snap: instant
   180s, stop-start strafing. Ease the *drawn* yaw of remote soldiers (already interpolated) with a turn-rate cap that
   the lag compensation ignores, and look at whether bots' aim input can ramp without changing how well they shoot
