@@ -2814,11 +2814,20 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.fbo); gl.viewport(0, 0, tw, th);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
-    // the camera: 2.15 m of him in the frame's height, a little above his middle, looking slightly down
-    const [sx, sy, sz] = R.pos, fov = 0.6, d = 1.1 / Math.tan(fov / 2);
+    // the camera: R.frame's half height and half width about its middle (at) in the frame, from straight ahead (+z) a
+    // little above, looking slightly down
+    const F = R.frame, fov = 0.6, t = Math.tan(fov / 2), d = Math.max(F.halfH / t, F.halfW / (t * (w / h)));
     const V = this._ptV ||= mat4.create(), Pm = this._ptP ||= mat4.create(), VP = this._ptVP ||= mat4.create();
-    const eye = [sx, sy + 1.2, sz + d];
-    mat4.lookAt(V, eye, [sx, sy + 0.98, sz], [0, 1, 0]); mat4.perspective(Pm, fov, w / h, 0.1, 30); mat4.multiply(VP, Pm, V);
+    const eye = [F.at[0], F.at[1] + 0.22, F.at[2] + d];
+    mat4.lookAt(V, eye, F.at, [0, 1, 0]); mat4.perspective(Pm, fov, w / h, 0.1, 40); mat4.multiply(VP, Pm, V);
+    if (R.tags) {   // (where each tag's point lands, in CSS pixels: main.js lays the names there)
+      const out = this.portraitTags ||= [];
+      out.length = R.tags.length;
+      R.tags.forEach(([x, y, z], i) => {
+        const cx = VP[0] * x + VP[4] * y + VP[8] * z + VP[12], cy = VP[1] * x + VP[5] * y + VP[9] * z + VP[13], cw = VP[3] * x + VP[7] * y + VP[11] * z + VP[15];
+        out[i] = { x: R.rect.x + (cx / cw * 0.5 + 0.5) * R.rect.w, y: R.rect.y + (0.5 - cy / cw * 0.5) * R.rect.h };
+      });
+    }
     const KEY = this._ptKey ||= (() => { const v = [0.55, 0.72, 0.42], l = Math.hypot(...v); return v.map((c) => c / l); })();
     const studio = (p) => {   // (the frame's common uniforms, then the studio's in their place)
       p.use(); this.setCommon(p, VP);

@@ -699,7 +699,7 @@ function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && 
 // the frame's writer to the portrait's (pw). Turns slowly about a three-quarter view. Only where there's room: a
 // landscape window with ~150 px between the sheet and the panel (16:9 and wider), none on a phone. Off unless switched
 // on (Settings > Graphics, gl.deploySoldier): whether it helps the screen is undecided
-const pw = new ShapeWriter([256, 160, 160, 160, 160], 8), PT = { args: { key: 'portrait' }, rect: null, at: 0 };
+const pw = new ShapeWriter([256, 160, 160, 160, 160], 8), PT = { args: [{}, {}, {}], line: null };
 function portraitRoom() {
   if (!settings.deploySoldier || !G.inGame || hud.el.deploy.hidden || G.phase === 1 || !CHARS || !hud.sheetRight || innerHeight > innerWidth || deviceClass() === 'phone') return null;
   const panel = cssSize(hud.el.deployPanel || (hud.el.deployPanel = $('#deploy .panel')));
@@ -708,25 +708,52 @@ function portraitRoom() {
   const w = Math.min(gap, 300), h = Math.min(innerHeight * 0.86, w * 2.6);
   return { x: hud.sheetRight + 12 + (gap - w) / 2, y: (innerHeight - h) / 2, w, h };
 }
+// The round's end (docs/polish-plan.md 4a): the winning side's top three by score (a draw: the field's) standing in a
+// line to the left of the card - the MVP in front, second and third behind either side - each in his side's make of
+// his class with its first primary (the player's own: as chosen), their names, scores and medals under them
+// (hud.lineup). Where the card leaves ~320 px beside it; off unless switched on (Settings > Graphics, gl.lineup): the
+// soldiers aren't yet a look to show off
+const LINE_AT = [[0, 0.55, Math.PI - 0.15], [-0.95, -0.35, Math.PI + 0.3], [0.95, -0.35, Math.PI - 0.45]];   // x, z, facing
+function lineupRoom() {
+  if (!settings.lineup || !G.inGame || G.phase !== 1 || G.winner == null || G.winner < 0 || !CHARS || innerHeight > innerWidth || deviceClass() === 'phone') return null;
+  const card = cssSize(hud.el.round), left = (innerWidth - card.w) / 2 - 24;
+  if (!card.w || left - 24 < 320) return null;
+  const ps = [...G.roster.values()].filter((p) => G.winner === 2 || p.team === G.winner).sort((a, b) => b.score - a.score).slice(0, 3);
+  if (!ps.length) return null;
+  const w = Math.min(left - 24, 620), h = Math.min(innerHeight * 0.8, w * 1.05);
+  return { rect: { x: 24 + (left - 24 - w) / 2, y: (innerHeight - h) / 2, w, h }, ps };
+}
 function portraitSoldier() {
   renderer.portraitReq = null; hud.portraitRect = null; pw.reset();
-  const r = portraitRoom();
-  if (!r) return;
-  const a = PT.args, cls = settings.cls ?? 0, prim = settings.prim?.[cls] ?? 0, half = (map.half || 200) + (map.skirt?.width || 150);
-  Object.assign(a, { id: G.myId, portrait: true, lod: 0, x: 0, y: 40, z: -(half + 2000), yaw: Math.PI - 0.5 + Math.sin(G.time * 0.25) * 0.35, pitch: 0,
-    team: G.team, cls, alive: 1, dead: 0, weapon: 0, prim, att: settings.att?.[prim] ?? 0, crouch: 0, prone: 0, ads: 0, sprint: 0, reload: 0,
-    speed: 0, vx: 0, vz: 0, vy: 0, walk: 0, seated: false, far: false, faceId: G.myId });
-  const before = dyn.buckets.map((b) => b.n), rows = charFrame.list.length;
-  drawSoldier(a, 'portrait');
+  const one = portraitRoom(), line = one ? null : lineupRoom();
+  hud.lineup(line ? line.ps : null, renderer.portraitTags);
+  if (!one && !line) return;
+  const half = (map.half || 200) + (map.skirt?.width || 150), X = 0, Z = -(half + 2000), sway = Math.sin(G.time * 0.25);
+  // (30 m over the land out there, as the model lab's studio: the feet are planted on whatever ground is in reach, and
+  // the alpine maps' land there stands ~110 m up)
+  const Y = PT.y?.map === map ? PT.y.v : (PT.y = { map, v: Math.ceil(Math.max(...[-3, 0, 3].flatMap((dx) => [-3, 0, 3].map((dz) => map.heightAt(X + dx, Z + dz))))) + 30 }).v;
+  const who = one ? [{ id: G.myId, team: G.team, cls: settings.cls ?? 0 }] : line.ps;
+  const before = dyn.buckets.map((b) => b.n), rows = charFrame.list.length, tags = [];
+  who.forEach((q, i) => {
+    const a = PT.args[i], cls = q.cls ?? 0, prim = q.id === G.myId ? settings.prim?.[cls] ?? 0 : LOADOUTS[cls]?.[0] ?? 0;
+    const [ox, oz, face] = one ? [0, 0, Math.PI - 0.5 + sway * 0.35] : LINE_AT[i];
+    Object.assign(a, { id: q.id, portrait: true, lod: 0, x: X + ox, y: Y, z: Z + oz, yaw: face + (one ? 0 : sway * 0.06), pitch: 0,
+      team: q.team, cls, alive: 1, dead: 0, weapon: 0, prim, att: q.id === G.myId ? settings.att?.[prim] ?? 0 : 0, crouch: 0, prone: 0, ads: 0, sprint: 0, reload: 0,
+      speed: 0, vx: 0, vz: 0, vy: 0, walk: 0, seated: false, far: false, faceId: q.id, markN: 0, mud: 0 });
+    drawSoldier(a, 'portrait' + i);
+    tags.push([a.x, Y - 0.02, a.z]);
+  });
   if (charFrame.list.length === rows) return;
-  dyn.buckets.forEach((b, k) => {   // (his weapon's instances: the portrait's, not the frame's)
+  dyn.buckets.forEach((b, k) => {   // (their weapons' instances: the portrait's, not the frame's)
     const n0 = before[k] ?? 0;
     if (b.n <= n0) return;
     const t = pw.bucket(k), n = Math.min(b.n - n0, t.cap);
     t.data.set(b.data.subarray(n0 * BOX_STRIDE, (n0 + n) * BOX_STRIDE)); t.n = n; b.n = n0;
   });
-  renderer.portraitReq = { rect: r, pos: [a.x, a.y, a.z], shapes: pw };
-  hud.portraitRect = r;
+  const rect = one || line.rect;
+  renderer.portraitReq = { rect, shapes: pw, tags: line ? tags : null,
+    frame: one ? { at: [X, Y + 0.98, Z], halfH: 1.1, halfW: 0.45 } : { at: [X, Y + 0.92, Z + 0.1], halfH: 1.08, halfW: 1.4 } };
+  hud.portraitRect = one ? rect : null;
 }
 // The full model goes by size on screen (docs/polish-plan.md 2e): each soldier drawn in view records how near it
 // looks this frame - its distance over the view's zoom (a scope's narrow field brings a far one near) - and at the
@@ -818,7 +845,8 @@ const settings = {
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
   music: Number(localStorage.getItem('gl.music') ?? 0.6),   // the score's level, times Volume
   grain: localStorage.getItem('gl.grain') !== '0',
-  deploySoldier: localStorage.getItem('gl.deploySoldier') === '1',   // the soldier beside the deploy panel (portraitSoldier: off unless switched on)   // film grain in the final image (on unless switched off)
+  deploySoldier: localStorage.getItem('gl.deploySoldier') === '1',
+  lineup: localStorage.getItem('gl.lineup') === '1',   // the round end's line-up of the winners' top three (portraitSoldier: off unless switched on)   // the soldier beside the deploy panel (portraitSoldier: off unless switched on)   // film grain in the final image (on unless switched off)
   post: postFxStored(),   // the post effects on (Settings > Post effects, POST_FX)
   // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (offered
   // where the display runs at 120 or 240 Hz, whatever the device: every third refresh, halfway to 60 in frame time;
@@ -843,7 +871,7 @@ startSound();   // (the context at once: running where the browser allows sound 
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
-$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier;
+$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier; $('#lineup').checked = settings.lineup;
 $('#scenery').value = settings.scenery;
 // what the scenery choice draws, said under it (Auto names the level it picked)
 function sceneryNote() {
@@ -926,12 +954,12 @@ const SAVE = {
   vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
-  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'),
+  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), lineup: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
 };
 for (const [id, k, kind] of POST_FX) SAVE[id] = () => localStorage.setItem('gl.post.' + k, kind === 'select' ? settings.post[k] : settings.post[k] ? '1' : '0');
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; settings.lineup = $('#lineup').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
   for (const [id, k, kind] of POST_FX) settings.post[k] = kind === 'select' ? $('#' + id).value : $('#' + id).checked;
   renderer?.setPostFx(settings.post);
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;

@@ -2220,10 +2220,10 @@ def make_lod(ob, level, tris):
         if mid == MID['eye'] or (m and 'brow' in m.name): whole.update(p.vertices)
     # (up close the face keeps its shape; on the middle level, never nearer than 7 m, it barely does, and there the body
     # below the head is the part held back: the limbs' roundness and the kit's outline are what reads at that range)
-    W = {0: (0.3, 1.0, 0.75), 1: (0.25, 0.45, 0.65)}.get(level, (1.0, 1.0, 1.0))   # (the face, the rest of the head and its gear, the body. The middle level at (0.8, 1, 0.6) left the head 7% of its triangles for 11% of its surface, and at (0.45, 0.8, 0.6) its brows and the helmet's straps still tore into black spikes: the face and its gear need about the protection they had before the re-spread, 0.3)
+    W = {0: (0.3, 0.5, 0.8), 1: (0.25, 0.45, 0.65)}.get(level, (1.0, 1.0, 1.0))   # (the full level's head gear at 1.0, as the body, had gone faceted - the helmet's dome in big flat triangles - and it's the level the killcam shows)   # (the face, the rest of the head and its gear, the body. The middle level at (0.8, 1, 0.6) left the head 7% of its triangles for 11% of its surface, and at (0.45, 0.8, 0.6) its brows and the helmet's straps still tore into black spikes: the face and its gear need about the protection they had before the re-spread, 0.3)
     for v in me.vertices:
         head = v.co.z > face_z
-        g.add([v.index], 0.05 if v.index in whole and level == 1 else W[0] if head and v.index in keep and v.co.y < 0.02 else W[1] if head else W[2], 'REPLACE')
+        g.add([v.index], 0.05 if v.index in whole and level <= 1 else W[0] if head and v.index in keep and v.co.y < 0.02 else W[1] if head else W[2], 'REPLACE')
     # The eyeballs are thinned on their own from the middle level on, a sphere to a coarser sphere: collapsed with
     # the face round them they went to dark shards reaching out to the temples. Split off, the rest thinned, then
     # joined back

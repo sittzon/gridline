@@ -1114,6 +1114,24 @@ export class Hud {
   // series: { to, wins, over } in a match with rounds to win (over: this round won the match)
   // vote: { open, mine, options: [{ name, votes }], left } - the next-map vote (1 / 2 / 3, or a click: onVote)
   // summary (E.SUMMARY, ours): the round in numbers and the medals earned, under the highlights
+  // the round end's line-up (main.js portraitSoldier): each soldier's place, name, score and medals under his feet
+  // (tags: where renderer.drawPortrait put them last frame, CSS pixels); null hides it
+  lineup(ps, tags) {
+    let el = this.el.lineup;
+    if (!ps) { if (el && !el.hidden) el.hidden = true; this.cache.lineup = ''; return; }
+    if (!el) el = this.el.lineup = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'lineup' }));
+    const key = ps.map((p) => `${p.id}:${p.score}:${p.medals}:${p.name}`).join(',');
+    if (this.cache.lineup !== key) {
+      this.cache.lineup = key;
+      el.innerHTML = ps.map((p, i) => `<div class="tag${i ? '' : ' mvp'}"><small>${['MVP', '2ND', '3RD'][i]}</small>`
+        + `<b style="color:${TEAM_CSS[p.team]}">${esc(p.name)}</b><span>${p.score} pts · ${p.kills} kills</span><i>${ribbons(p.medals)}</i></div>`).join('');
+    }
+    el.hidden = false;
+    for (let i = 0; i < el.children.length; i++) {
+      const t = tags?.[i], c = el.children[i];
+      this.sty(c, 'transform', t ? `translate(${Math.round(t.x)}px, ${Math.round(t.y)}px) translate(-50%, 4px)` : 'translate(-9999px, 0)');
+    }
+  }
   roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null, vote = null, summary = null) {
     if (winner < 0) {
       this.hide(this.el.round, true); this.cache.round = '';

@@ -3488,7 +3488,8 @@ layout(location=5) in vec4 aW;
 uniform mat4 uViewProj;
 uniform highp sampler2D uBones;
 uniform int uRow;
-out vec3 vWorld; out vec3 vN; out vec4 vT; out vec2 vUV; out vec3 vRest; flat out int vMat;
+uniform vec3 uEyeL, uEyeR;   // (the eyeballs' rest centres: carried through the skinning as each eye's own centre, vEyeC)
+out vec3 vWorld; out vec3 vN; out vec4 vT; out vec2 vUV; out vec3 vRest; out vec3 vEyeC; flat out int vMat;
 void main(){
   vec4 r0 = vec4(0), r1 = vec4(0), r2 = vec4(0);
   for (int k = 0; k < 4; k++) {
@@ -3506,12 +3507,14 @@ void main(){
   vT = vec4(normalize(vec3(dot(r0.xyz, aTan.xyz), dot(r1.xyz, aTan.xyz), dot(r2.xyz, aTan.xyz))), aTan.w);
   vUV = aUV; vRest = aPos; vMat = int(aNrm.w * 127.0 + 0.5);
   vWorld = wp;
+  vec4 ec = vec4(aPos.x - (uEyeL.x + uEyeR.x) * 0.5 > 0.0 ? uEyeL : uEyeR, 1.0);   // (an eye's vertices move with its bone alone: its centre moves with them)
+  vEyeC = vec3(dot(r0, ec), dot(r1, ec), dot(r2, ec));
   gl_Position = uViewProj * vec4(wp, 1.0);
 }`;
 
 export const SKIN_FS = /* glsl */ `
 ${COMMON}
-in vec3 vWorld; in vec3 vN; in vec4 vT; in vec2 vUV; in vec3 vRest; flat in int vMat;
+in vec3 vWorld; in vec3 vN; in vec4 vT; in vec2 vUV; in vec3 vRest; in vec3 vEyeC; flat in int vMat;
 uniform sampler2D uAlbedo, uNormalMap;   // normal map: rg = tangent-space normal xy, b = roughness
 uniform vec3 uCloth, uGear, uBand;   // team kit colours
 uniform int uFaction;                // 0 the Vael Federation (a four-tone disruptive pattern), 1 the Kessar Republic (tiger stripe)
@@ -3559,6 +3562,9 @@ void main(){
   }
   vec3 tn = vec3(nxy, sqrt(max(0.04, 1.0 - dot(nxy, nxy))));
   n = normalize(t * tn.x + b * tn.y + n * tn.z);
+  // the eye shaded as the ball it is: its mesh's normals all but face straight ahead, so a highlight or the sky's
+  // reflection lit the whole eye or none of it, and it looked dead
+  if (mat == 5 && uFaceOn > 0.5 && uEyeL.y > 0.0) n = normalize(vWorld - vEyeC);
   vec3 alb = A.rgb;
   float spec = 0.04, gloss = 10.0, wetK = 1.0;
   // team tint: the baked cloth is neutral grey with coloured dirt; only the grey takes the team camo
@@ -3657,6 +3663,7 @@ void main(){
     }
   }
   float ao = 1.0, aoSpec = 1.0;
+  float thin = 0.0, catchK = 0.0;   // (skin: how thin it is there, for the light through it; the eye: how open to the sky, for its catchlight)
   if (uFaceOn > 0.5 && (mat == 0 || mat == 5)) {
     vec3 mid = (uEyeL + uEyeR) * 0.5, f = vRest - mid;
     vec3 eyeC = f.x > 0.0 ? uEyeL : uEyeR;
@@ -3678,6 +3685,11 @@ void main(){
       alb = mix(alb, alb * vec3(0.55, 0.48, 0.4), g * uFaceTone.w * head);
       // the eyes sit in their sockets: shade under the brow and round the eye, the lids' red rims eased
       float sock = (1.0 - smoothstep(0.016, 0.034, dE)) * (0.75 + 0.25 * smoothstep(-0.012, 0.012, pe.y));
+      // the ears (out at the sides, a little below the eyes, well behind them) and the nose's tip and wings: thin
+      // enough for the sun to shine through
+      float ear = smoothstep(0.055, 0.068, abs(f.x)) * (1.0 - smoothstep(0.025, 0.05, abs(f.y + 0.02))) * smoothstep(-0.03, -0.07, fwd);
+      float nose = (1.0 - smoothstep(0.01, 0.022, abs(f.x))) * (1.0 - smoothstep(0.012, 0.028, abs(f.y + 0.036))) * smoothstep(0.0, 0.02, fwd);
+      thin = max(ear, nose * 0.6);
       ao = 1.0 - 0.26 * sock * front; aoSpec = ao;
       float rim = 1.0 - smoothstep(0.0165, 0.022, dE);
       float red = 1.0 - smoothstep(0.42, 0.6, alb.g / max(alb.r, 1e-3));
@@ -3721,9 +3733,14 @@ void main(){
       // the eye: the upper lid and lashes shade its top, the corners sink into the socket, the white is never paper-white
       vec3 ne = pe / max(dE, 1e-4);
       float lidSh = smoothstep(0.0, 0.45, ne.y), corner = smoothstep(0.35, 0.6, abs(ne.x)), low = smoothstep(-0.15, -0.42, ne.y);
-      ao = (1.0 - 0.6 * lidSh) * (1.0 - 0.3 * corner) * (1.0 - 0.35 * low) * 0.9;   // (the lower lid's rim shades the white below the iris too)
+      ao = (1.0 - 0.45 * lidSh) * (1.0 - 0.3 * corner) * (1.0 - 0.3 * low) * 0.95;   // (at 0.6 and 0.9 the white under the lid had gone a dead grey)   // (the lower lid's rim shades the white below the iris too)
       aoSpec = 1.0 - 0.75 * lidSh;
       alb *= 0.9;
+      // the iris's rim: a dark ring where it meets the white (the limbus - what makes an eye read as an eye, and
+      // younger, livelier), the iris a little darker toward it; the eye looks along -z at rest, the iris ~30 degrees across
+      float fe = -ne.z, limb = 1.0 - smoothstep(0.0, 0.035, abs(fe - 0.865));
+      alb *= (1.0 - 0.55 * limb) * mix(1.0, 0.85, smoothstep(0.87, 0.93, fe) * (1.0 - smoothstep(0.93, 0.98, fe)));
+      catchK = 1.0 - 0.55 * lidSh;   // (the lid's shade dims the catchlight, never quite kills it: it sits just under the lid)
     }
   }
   // the baked roughness shapes the highlight: 0.55 is each material's own default
@@ -3732,7 +3749,9 @@ void main(){
   spec *= mix(1.7, 0.45, smoothstep(0.2, 0.9, rough));
   if (mat != 5) wetten(alb, spec, gloss, uWet * wetK * 0.7);
   // lighting: as shade(), plus light wrapping through skin, and the sky mirrored at grazing angles
-  float sh = shadowAt(wp, n);
+  // (skin facing away from the sun looks up its shadow a little toward the sun: the head's own back mustn't hide the
+  // light that comes through an ear. One lookup: ANGLE compiles every call inline)
+  float sh = shadowAt(wp + uSunDir * (mat == 0 ? 0.22 * clamp(0.2 - dot(n, uSunDir), 0.0, 1.0) : 0.0), n);
   float ndl = dot(n, uSunDir);
   vec3 amb = mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb;
   vec3 dif = vec3(max(ndl, 0.0));
@@ -3757,6 +3776,17 @@ void main(){
   vec3 env = r.y > 0.0 ? skyColor(normalize(vec3(r.x, max(r.y, 0.04), r.z))) : uAmbGnd * 1.5;
   col += env * (0.04 + fres * 0.5) * smoothK * (mat == 5 ? 1.1 : mat == 4 || mat == 8 ? 2.0 : 1.0) * mix(1.0, aoSpec, 0.7);
   if (mat == 0 && uFaceOn > 0.5) col += alb * amb * pow(1.0 - ndv, 3.0) * 0.3 * ao;   // the fine down on skin catches the light at its edges
+  if (mat == 0) {   // backscatter: sunlight through thin skin - the ears, the nose, every edge of the face - glowing red with the sun behind it
+    vec3 tv = -normalize(uSunDir + n * 0.35);
+    float back = pow(clamp(dot(v, tv), 0.0, 1.0), 4.0), th = max(thin, 0.5 * pow(1.0 - ndv, 3.0));   // (the general term at the silhouette's very edge only: wider, it reddened the whole face)
+    col += alb * vec3(1.0, 0.3, 0.13) * uSunColor * back * th * sh * 1.1;
+  }
+  if (mat == 5) {   // the cornea: the sky above caught in it, small and bright, and the sun's glint - what makes an eye look wet and alive
+    // (a small spot, not a band: reflecting the whole sky band over the eye had silvered it blind)
+    vec3 kd = normalize(vec3(v.x, 0.0, v.z) + vec3(0.0, 0.7, 0.0));   // the sky up behind whoever looks at him
+    col += skyColor(kd) * pow(max(dot(r, kd), 0.0), 36.0) * catchK * 1.7;   // (~1.5 mm across on the cornea: tighter, it was under a pixel at arm's length)
+    col += uSunColor * pow(max(dot(r, uSunDir), 0.0), 900.0) * 4.0 * sh * catchK;
+  }
   // cloth and webbing catch the sky along their edges (the nap of the weave scatters it back at grazing angles): the
   // soft rim that lifts a figure off what's behind it - in shade a soldier had been one flat dark shape. Most where
   // the surface faces the sky at all, none from below

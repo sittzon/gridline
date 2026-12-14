@@ -391,6 +391,21 @@ move. Kessar's own versions after Vael's are approved on the reel.
 - **The world on the soldier,** as the static materials already do it: wet cloth darkens and glosses in rain
   (`wet`), snow settles on shoulders and helmet in a blizzard, dust on boots and knees in the desert, mud after
   wading or going prone on wet ground (a per-soldier amount that builds and dries).
+- *Skin and eyes, done (2026-12-14), from the user's first complaint - stiff faces, dead eyes, no light through the
+  skin:* in `SKIN_FS`, **backscatter**: sunlight through thin skin with the sun behind (the ears and nose found in the
+  face's own frame, `thin`, and every edge of the face at the silhouette's rim), glowing red; skin facing away from
+  the sun looks its shadow up a little toward the sun, so the head's own back doesn't hide it (still one lookup).
+  **The eyes shaded as balls**: their mesh normals all but faced straight ahead, so a highlight or the sky's
+  reflection lit the whole eye or none of it; each eye's rest centre is carried through the skinning (`vEyeC` in
+  `SKIN_VS`) and the eye's normal taken from it. Then a dark limbal ring round the iris, a small catchlight of the
+  sky up behind the viewer, the sun's glint, and the lids' shade on the white eased (it had gone a dead grey).
+  **The face's rest set** (`MOUTH_REST` in `characters.js`, tunable from the console): the jaw turned a little closed
+  and the upper lip down and back (the mesh's neutral had the lips apart with the teeth showing, which the user read
+  as an open mouth and over-full lips), the upper lids raised to just touch the iris (they had hung half over it).
+  Also found and fixed: my triangle re-spread had left the full level's helmet faceted and its brows torn (head gear
+  unprotected, brows not kept whole there); both now as on the middle level. Not done: the material mask (the per-
+  vertex material id already separates cloth, webbing, leather, metal, skin, eyes, hair and lenses, so the shader
+  can treat each its own way without one); stiffness in motion (expressions, the face's own idle life) is animation.
 - **Where he was hit:** up to four dark patches per soldier at hit points in the skin shader. Small, and it makes a
   hit feel like it landed.
 - *Done (2026-12-14), client only:* in `SKIN_FS`, in the rest frame (feet at 0, facing -z) so it stays on the cloth:
@@ -527,6 +542,15 @@ The character work is wasted if the only close-up is the killcam.
   a weapon swap.
   *Behind a setting, off by default (2026-12-14):* the user isn't sure it belongs on the deploy screen - a screen for
   quick decisions - so it's Settings > Graphics > Your soldier on the deploy screen (`gl.deploySoldier`) until decided.
+- *Round-end line-up, done (2026-12-14):* the winning side's top three by score (a draw: the field's) stand to the
+  left of the round-end card for as long as it's up - the MVP in front, second and third behind either side, each
+  in his side's make of his class with its first primary (the player's own as chosen) - studio-lit by the same pass
+  (`portraitSoldier` stages one soldier or three; `renderer.drawPortrait` frames `portraitReq.frame` and projects the
+  name tags' points, `portraitTags`), each named with score, kills and medal ribbons under him (`hud.lineup`).
+  Beside the card, not before it: the vote runs from the card's first second. Where the card leaves ~320 px beside
+  it, landscape, not on phones; off unless switched on, Settings > Graphics (`gl.lineup`): the user isn't proud of the
+  soldiers' look yet, so neither the line-up nor the deploy screen's soldier shows them off until it's better (2b, 2c). The staged soldiers stand 30 m
+  over the land out there (on South Gate the land ~2 km out is ~110 m up, and their feet reached for it).
 - **Round end:** the winning side's top three in a line-up with their medals and names, the MVP in front, behind
   the round-end card. Then the summary.
 - **Play of the round:** the killcam already keeps 7 s of everything drawn. Keep the best moment's window per

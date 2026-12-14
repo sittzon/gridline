@@ -236,6 +236,12 @@ function lookAt(F, p, st, key, me, social) {
   F.tx = Math.max(-0.42, Math.min(0.42, -best[0])); F.ty = Math.max(-0.22, Math.min(0.22, best[1] - (p.pitch || 0)));
   return true;
 }
+// The face at rest: the mesh's neutral has the lips a little apart (the teeth showing: every soldier looked to be
+// about to speak), the upper lip full and forward, and the upper lids low over the irises (dull, half asleep).
+// Closed by a small turn of the jaw, the upper lip a little down and back, the upper lids raised to just touch the
+// iris; what opens the mouth (talking, panting, a wince, death) or closes the eyes (blinks, squints, heavy lids)
+// works from there. Exported to tune from the console (await import('/js/characters.js')).MOUTH_REST
+export const MOUTH_REST = { jaw: 0.065, lipY: -0.0014, lipZ: -0.0028, lidOpen: 0.2 };
 function animateFace(rig, p, st, dt) {
   const key = p.faceId ?? p.id, look = faceOf(key ?? 0), me = key != null && key === lookWorld.me, L0 = look;
   const F = (st.face ||= { blinkIn: 1 + Math.random() * 3, blink: 0, gx: 0, gy: 0, tx: 0, ty: 0, look: 0.5, exert: 0, breath: Math.random() * 6, mx: 0, my: 0, micro: 0 });
@@ -305,16 +311,17 @@ function animateFace(rig, p, st, dt) {
     // eye: yaw about up, then pitch about right (small angles: compose as one axis-angle)
     const ay = -gx, ap = gy, an = Math.hypot(ay, ap);
     if (an > 1e-4) rig.faceRot(N.eye, ap / an, ay / an, 0, an);
-    rig.faceRot(N.lidUp, 1, 0, 0, -(cl * 0.52 - gy * 0.5));
+    rig.faceRot(N.lidUp, 1, 0, 0, -(cl * 0.52 - gy * 0.5) + MOUTH_REST.lidOpen * (1 - cl));
     rig.faceRot(N.lidLo, 1, 0, 0, cl * 0.16 + sq * 0.1);
     const bw = (L.brow + (left ? 1 : -1) * L.browTilt * 0.4) * 0.004 * k0;
     rig.faceMove(N.brow, (left ? 1 : -1) * brow * 0.0012, -brow * 0.0035 + bw, 0);
     rig.faceMove(N.mouth, (left ? -1 : 1) * snarl * 0.002, snarl * 0.003 - jaw * 0.004 + L.mouth * 0.0025 * k0, 0);
     rig.faceMove(N.cheek, 0, (snarl * 0.5 + sq) * 0.003 + L.cheek * 0.003 * k0, L.cheek * 0.002 * k0);
   }
-  rig.faceRot('jaw', 1, 0, 0, -jaw * 0.42);
+  const MR = MOUTH_REST;
+  rig.faceRot('jaw', 1, 0, 0, -jaw * 0.42 + MR.jaw);
   rig.faceMove('jaw', 0, -Math.max(0, L.chin) * 0.0035 * k0, L.chin * 0.0045 * k0);
-  rig.faceMove('lip_up', 0, snarl * 0.0022 + L.lipUp * 0.001 * k0, 0);
+  rig.faceMove('lip_up', 0, snarl * 0.0022 + L.lipUp * 0.001 * k0 + MR.lipY, MR.lipZ);
 }
 
 // ---------------------------------------------------------------- clip sampling & blending
