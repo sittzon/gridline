@@ -3099,6 +3099,39 @@ def vault_pose(f):
             'neck_01': (-lean * 0.5, 0, 0), 'head': (-lean * 0.4, 0, 0),
             'pelvis@': (0, 0.02, -k([(0, 0.06), (0.12, 0.02), (0.3, 0.16), (0.45, 0.32), (0.62, 0.22), (0.85, 0.1), (0.92, 0.16), (1, 0.08)]))}
 
+def brake_pose(f):
+    """stopping from a run (f 0..1 of ~0.45 s; played in place while the sim slows him, animate's one-shot): the lead
+    (left) leg plants out ahead, heel first, the knee bending to take his way as the body passes over it, the trunk
+    tipped back against it and coming up; the trail leg comes through and sets down beside it, and he stands, knees
+    soft. In place, so the planted foot moves back under him as he goes on over it"""
+    def k(keys): return curve(min(0.99999, max(0.0, f)), keys)
+    lean = k([(0, 6), (0.2, -6), (0.5, -11), (0.8, -3), (1, 2)])   # (+ forward: back against the stop, then up)
+    return {'thigh_l': (-k([(0, 32), (0.2, 36), (0.55, 16), (0.85, 6), (1, 4)]), -3, 0),
+            'calf_l': (k([(0, 12), (0.2, 18), (0.5, 36), (0.8, 18), (1, 8)]), 0, 0),
+            'foot_l': (k([(0, -14), (0.22, -6), (0.5, 6), (1, 2)]), 0, 0),
+            'thigh_r': (-k([(0, -22), (0.25, -12), (0.55, 22), (0.8, 10), (1, 3)]), 3, 0),
+            'calf_r': (k([(0, 55), (0.25, 72), (0.55, 58), (0.8, 22), (1, 8)]), 0, 0),
+            'foot_r': (k([(0, 22), (0.45, 12), (0.8, 2), (1, 2)]), 0, 0),
+            'pelvis': (lean * 0.45, 0, 0), 'spine_01': (lean * 0.2, 0, 0), 'spine_02': (lean * 0.2, 0, 0), 'spine_03': (lean * 0.15, 0, 0),
+            'neck_01': (-lean * 0.5, 0, 0), 'head': (-lean * 0.4, 0, 0),
+            'pelvis@': (0, 0.0, -k([(0, 0.05), (0.22, 0.07), (0.5, 0.11), (0.8, 0.05), (1, 0.025)]))}
+
+def push_pose(f):
+    """a standing start (f 0..1 of ~0.4 s, animate's one-shot): a small load - knees in, the trunk tipping forward -
+    then the drive: the left leg straightening behind him and pushing off the ball, the right knee driving through
+    and up, the trunk leaning into the pace and easing off as the run takes over"""
+    def k(keys): return curve(min(0.99999, max(0.0, f)), keys)
+    lean = k([(0, 4), (0.2, 14), (0.5, 18), (1, 10)])
+    return {'thigh_l': (-k([(0, 4), (0.2, 10), (0.55, -18), (1, -14)]), -2, 0),
+            'calf_l': (k([(0, 10), (0.2, 22), (0.55, 10), (0.85, 30), (1, 40)]), 0, 0),
+            'foot_l': (k([(0, 2), (0.2, -4), (0.55, 28), (1, 20)]), 0, 0),
+            'thigh_r': (-k([(0, 4), (0.2, 12), (0.55, 52), (0.85, 46), (1, 38)]), 2, 0),
+            'calf_r': (k([(0, 10), (0.2, 24), (0.55, 85), (0.85, 60), (1, 40)]), 0, 0),
+            'foot_r': (k([(0, 2), (0.3, 6), (0.55, 18), (1, 10)]), 0, 0),
+            'pelvis': (lean * 0.45, 0, 0), 'spine_01': (lean * 0.2, 0, 0), 'spine_02': (lean * 0.2, 0, 0), 'spine_03': (lean * 0.15, 0, 0),
+            'neck_01': (-lean * 0.5, 0, 0), 'head': (-lean * 0.4, 0, 0),
+            'pelvis@': (0, 0.0, -k([(0, 0.025), (0.2, 0.07), (0.55, 0.03), (1, 0.05)]))}
+
 def mantle_pose(f):
     """up onto a ledge (the sim lifts him over 0..0.7 and moves him on over 0.4..1; the hands stay on the rifle): a
     deep crouch and an explosive push, the legs running up the wall as he's driven up, the trunk thrown forward over
@@ -3192,6 +3225,8 @@ def build_clips():
         'vault':       (24, False, 0.0, vault_pose),
         'mantle':      (30, False, 0.0, mantle_pose),
         'slide':       (30, False, 0.0, slide_pose),
+        'brake':       (14, False, 0.0, brake_pose),   # (one-shots animate plays at a hard stop and a standing start)
+        'push':        (12, False, 0.0, push_pose),
         'sit':         (120, True, 0.0, sit_pose),
         'drive':       (120, True, 0.0, drive_pose),
         'grip':        (2, True, 0.0, lambda t: dict(GRIP)),
@@ -3272,7 +3307,7 @@ def pose_to_basis(rig, pose):
 #   dead   as lie, and the arms too (a living soldier's arms are on the rifle by IK in the game)
 # The clips are solved on the first class's skeleton and shared, as before.
 GROUND = {'idle': 'plant', 'aim': 'plant', 'crouch': 'plant', 'to_prone': 'lie',
-          'walk': 'lift', 'run': 'lift', 'sprint': 'lift', 'crouch_walk': 'lift', 'jump': 'lift', 'vault': 'lift', 'mantle': 'lift', 'slide': 'lift',
+          'walk': 'lift', 'run': 'lift', 'sprint': 'lift', 'crouch_walk': 'lift', 'jump': 'lift', 'vault': 'lift', 'mantle': 'lift', 'slide': 'lift', 'brake': 'lift', 'push': 'lift',
           'strafe_l': 'lift', 'strafe_r': 'lift', 'strafe_l_run': 'lift', 'strafe_r_run': 'lift', 'back': 'lift', 'back_run': 'lift',
           'crouch_strafe_l': 'lift', 'crouch_strafe_r': 'lift', 'crouch_back': 'lift',
           **{f'{pre}diag_{fb}{lr}': 'lift' for pre in ('', 'run_', 'crouch_') for fb in ('f', 'b') for lr in ('l', 'r')},

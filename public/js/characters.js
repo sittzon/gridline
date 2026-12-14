@@ -367,6 +367,9 @@ const smooth = (cur, target, rate, dt) => cur + (target - cur) * Math.min(1, dt 
 const CROUCH_W = 11;
 // braking and pushing off (animate): m/s² of slowing or pick-up that sets the dip off, the pace (m/s) a stop starts
 // from or a start from under, the dip's size per m/s² and at most, and the m/s² under which it re-arms
+const ONE_SHOT = { brake: 0.45, push: 0.4 };
+// each one-shot's feet down, [left, right]: [from, to] of the clip (0..1), null when that foot moves throughout
+const ONE_SHOT_PLANT = { brake: [[0.18, 1], [0.78, 1]], push: [[0, 0.55], [0, 0.2]] };   // (s: the braking step's and the push-off's length, their clips' 14 and 12 frames at ~30 a second)
 const BRAKE = { stop: 4.5, pace: 2.2, start: 5, slow: 1.2, stopK: 0.035, startK: 0.02, most: 0.42, settle: 1.2 };   // the crouch spring's rate (1/s): ~95% of the way in 0.43 s
 const wrapPi = (a) => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };
 const tri = (v, a, b, c) => (v <= a || v >= c ? 0 : v < b ? (v - a) / (b - a) : (c - v) / (c - b));
@@ -447,8 +450,16 @@ export function animate(rig, p, st, dt, aimOut) {
   // the body's way, harder the harder it stops; a hard pick-up from little pace loads them a moment before the drive.
   // Once each (st.brake: armed again when the pace has settled), played as the landing's dip
   const A = BRAKE, onFoot = !p.airborne && !p.prone && !p.seated && !p.mv;
-  if (onFoot && !st.brake && st.acc < -A.stop && vWas > A.pace) { st.brake = 1; st.land = Math.max(st.landK || 0, Math.min(A.most, -st.acc * A.stopK)); st.landT = 0; }
-  else if (onFoot && !st.brake && st.acc > A.start && vWas < A.slow) { st.brake = 1; st.land = Math.max(st.landK || 0, Math.min(A.most * 0.6, st.acc * A.startK)); st.landT = 0; }
+  const Cl = rig.def.clips || rig.data.clips, upright = onFoot && !p.crouch;
+  if (onFoot && !st.brake && st.acc < -A.stop && vWas > A.pace) {
+    st.brake = 1;
+    if (upright && Cl.brake) st.os = { c: 'brake', t: 0, d: ONE_SHOT.brake };   // (the braking step: the dip is in the clip)
+    else { st.land = Math.max(st.landK || 0, Math.min(A.most, -st.acc * A.stopK)); st.landT = 0; }
+  } else if (onFoot && !st.brake && st.acc > A.start && vWas < A.slow) {
+    st.brake = 1;
+    if (upright && Cl.push) st.os = { c: 'push', t: 0, d: ONE_SHOT.push };
+    else { st.land = Math.max(st.landK || 0, Math.min(A.most * 0.6, st.acc * A.startK)); st.landT = 0; }
+  }
   else if (st.brake && Math.abs(st.acc) < A.settle) st.brake = 0;
   // landing: a fall's speed kept while in the air, then a dip at the knees on touching down that sinks and recovers
   // over ~0.4 s, deeper the harder the landing (st.landK 0..1, played as a share of the crouch)
@@ -528,7 +539,16 @@ export function animate(rig, p, st, dt, aimOut) {
   rig.reduced = !!only && !armsOnly; rig.armsOnly = armsOnly;
   rig.loc.fill(0); rig.rot.fill(0);
   const ph = st.phase, k = Math.min(1, sv / 0.6);
-  const dead = p.dead || 0, alive = 1 - dead, mvClip = st.mvW > 0.001 && C[MOVE_CLIPS[st.mvK]], free = mvClip ? 1 - st.mvW : 1;
+  const dead = p.dead || 0, alive = 1 - dead, mvClip = st.mvW > 0.001 && C[MOVE_CLIPS[st.mvK]];
+  // a one-shot (the braking step, the push-off: st.os, set above): in over 60 ms, out over its last 30%; the stance
+  // blend gives way to it while it plays. Dropped if he leaves his feet, goes down or a move takes over
+  let osClip = null, osW = 0, osU = 0;
+  if (st.os) {
+    const O = st.os; O.t += dt; osU = O.t / O.d;
+    if (osU >= 1 || p.airborne || p.prone || p.crouch || p.seated || mvClip || alive < 0.5) st.os = null;
+    else { osClip = C[O.c]; osW = osClip ? Math.min(1, O.t / 0.12) * Math.min(1, (1 - osU) / 0.3) : 0; }   // (in over 0.06 s, the trail leg had whipped round at ~1350 deg/s)
+  }
+  const free = (mvClip ? 1 - st.mvW : 1) * (1 - osW);
   const ground = (1 - st.airT) * alive * (1 - st.sitT) * free;
   if (p.clip && C[p.clip]) sampleInto(rig, C[p.clip], p.clipU || 0, 1, null, only);   // dev (the model lab): one clip alone at 0..1 of its length
   else {
@@ -553,6 +573,7 @@ export function animate(rig, p, st, dt, aimOut) {
   sampleInto(rig, C.crawl, ph, ground * pr * kp, null, only);
   sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT) * free, null, only);
   if (mvClip) sampleInto(rig, mvClip, Math.min(1, st.mvU), st.mvW * alive * (1 - st.sitT), null, only);
+  if (osClip && osW > 1e-3) sampleInto(rig, osClip, osU, osW * alive * (1 - st.sitT), null, only);
   const sit = p.drive && C.drive ? C.drive : C.sit;
   sampleInto(rig, sit, still(sit), st.sitT * alive, null, only);
   if (dead > 0) { const dc = st.deathClip || C.death; sampleInto(rig, dc, Math.min(1, st.deadT / (0.95 * dc.frames / 40)), dead, null, only); }   // (0.95 s for a 40-frame clip, the others in proportion)
@@ -658,6 +679,22 @@ export function animate(rig, p, st, dt, aimOut) {
     // aim pitch: spread over the chest, neck and head (about the soldier's right axis)
     const share = i === iS2 ? 0.22 : i === iS3 ? 0.28 : i === iNeck ? 0.2 : i === iHead ? 0.3 : 0;
     if (share) preRotateWorld(rig, i, rx, 0, rz, pitch * share);
+  }
+  // a one-shot's planted feet held where they came down (footIK reads rig.footLock): the clips play in place while
+  // the sim moves him at whatever pace he's slowing from or picking up, so keyed angles alone left the planted foot
+  // sliding (the reel: 158 cm/s). Each foot's window of its clip (ONE_SHOT_PLANT) records the foot's place on its
+  // first frame and holds it, eased in and out
+  const FL = rig.footLock || (rig.footLock = [{ k: 0 }, { k: 0 }]), win = osClip && osW > 0 ? ONE_SHOT_PLANT[st.os?.c] : null;
+  const locks = st.locks || (st.locks = [{ on: false, x: 0, z: 0 }, { on: false, x: 0, z: 0 }]);
+  for (let j = 0; j < 2; j++) {
+    const w = win && win[j], L = locks[j], F = FL[j];
+    if (!w || osU < w[0] || osU > w[1]) { L.on = false; F.k = 0; continue; }
+    const fi = I[j ? 'foot_r' : 'foot_l'], W = rig.world[fi];
+    if (!L.on) { L.on = true; L.x = W[12]; L.z = W[14]; }
+    // (given way once the hips are well past it: still travelling, he'd have stretched the leg out behind him, the
+    // thigh 36 degrees back)
+    const Pw = rig.world[I.pelvis], far = Math.hypot(L.x - Pw[12], L.z - Pw[14]);
+    F.x = L.x; F.z = L.z; F.k = osW * Math.min(1, (osU - w[0]) / 0.08, (w[1] - osU) / 0.08 + (w[1] >= 1 ? 1 : 0)) * Math.max(0, Math.min(1, (0.5 - far) / 0.12));
   }
   return rig.world;
 }
@@ -909,12 +946,13 @@ export function footIK(rig, y0, ground, normal, k) {
     _knee[0] = Cm[12]; _knee[1] = Cm[13]; _knee[2] = Cm[14];
     _ank[0] = F[12]; _ank[1] = F[13]; _ank[2] = F[14];
     let lift = off[j] * k - drop;
+    const FLk = rig.footLock && rig.footLock[j], lockK = FLk && FLk.k > 0 ? FLk.k : 0;   // (a one-shot's planted foot held in place: animate)
     // and never into the ground: blending two clips' joint turns (standing into a crouch) can carry a foot under it
     // mid-way though neither clip does (the reel: the ball 9 cm under at 0.8 s); the ankle and the ball held over it
     const gy = y0 + off[j] * k, ballY = iB !== undefined ? rig.world[iB][13] : Infinity;
     lift += Math.max(0, gy + FLOOR.ankle - (_ank[1] + lift), gy + FLOOR.ball - (ballY + lift)) * k;
-    if (Math.abs(lift) < 0.004 && _nrm[j][1] > 0.9995) continue;
-    _tg[0] = _ank[0]; _tg[1] = _ank[1] + lift; _tg[2] = _ank[2];
+    if (Math.abs(lift) < 0.004 && _nrm[j][1] > 0.9995 && !lockK) continue;
+    _tg[0] = _ank[0] + (lockK ? (FLk.x - _ank[0]) * lockK : 0); _tg[1] = _ank[1] + lift; _tg[2] = _ank[2] + (lockK ? (FLk.z - _ank[2]) * lockK : 0);
     // the knee's way: where it points now, off the hip-ankle line
     const mx = (_hip[0] + _ank[0]) / 2, my = (_hip[1] + _ank[1]) / 2, mz = (_hip[2] + _ank[2]) / 2;
     _pole[0] = _knee[0] - mx; _pole[1] = _knee[1] - my; _pole[2] = _knee[2] - mz;

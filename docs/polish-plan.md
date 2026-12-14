@@ -283,6 +283,14 @@ from 4.5 m/s² of slowing at over 2.2 m/s, the dip 0.035 per m/s² up to 0.42), 
 smaller one, once each until the pace settles; the lean into a start and back against a stop given more room
 (±0.2 / 0.17 rad). On the reel's stop it reads, but faintly: the strides still just shorten to a stand. The real
 thing is an authored braking step (the lead leg planted ahead) and a push-off step - next.
+*The braking and push-off steps, done (2026-12-14):* two authored clips (`brake_pose`, 14 frames, and `push_pose`, 12,
+in `build_characters.py`, grounded 'lift'; `--stage clips --clip brake,push`, ~30 s), played by `animate` as
+one-shots (`st.os`, `ONE_SHOT`: in over 0.12 s, out over the last 30%, the stance blend giving way; dropped if he
+leaves his feet, crouches, goes down or a move takes over) where the braking dip had been (standing; crouched it's
+still the dip). Played in place while the sim slows him, keyed angles alone slid the planted foot at 158 cm/s on the
+reel, so each clip's planted windows (`ONE_SHOT_PLANT`) hold the foot where it came down through `footIK`
+(`rig.footLock`), giving way once the hips are ~0.45 m past it. Reel: planted slide 7.2 cm/s (the baseline's 9.7),
+no pop, the thigh 19 degrees back at most; he plants, sinks onto bent knees and stands, and a start loads and drives.
 
 ### 1c. Keyed, but to measured motion - L
 Decided: the clips stay authored in `build_characters.py`, and the bar is realistic and detailed. Posing by eye
