@@ -2510,7 +2510,14 @@ uniform vec4 uProj;               // the projection: P[0], P[5], P[8], P[9]
 uniform vec2 uZ;                  // P[10], P[14]: view z from depth
 uniform float uPxR;               // pixels a metre spans at 1 m (P[5] x half the render height)
 uniform float uRadius, uStrength;
+// contact shadows: a short march toward the sun through the depth buffer (uContact: its length in m, 0 none)
+uniform mat4 uView;
+uniform vec3 uSunDir, uCamPos;
+uniform highp sampler2DShadow uShadow;
+uniform mat4 uShadowMat;
+uniform float uContact, uSunK;
 out vec4 outColor;
+float viewZ(ivec2 p) { return -uZ.y / (texelFetch(uDepth, clamp(p, ivec2(0), uMax), 0).r * 2.0 - 1.0 + uZ.x); }
 vec3 viewAt(ivec2 p) {
   p = clamp(p, ivec2(0), uMax);
   float d = texelFetch(uDepth, p, 0).r;
@@ -2531,9 +2538,34 @@ void main(){
   if (dot(n, P) > 0.0) n = -n;
   float dist = -P.z, fade = 1.0 - smoothstep(60.0, 140.0, dist);
   float rp = uRadius * uPxR / dist;   // the disc's radius in full-size pixels
-  if (fade <= 0.0 || rp < 1.5) { outColor = vec4(1.0, dist, 1.0, 1.0); return; }
-  rp = min(rp, 110.0);
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  // contact shadow: lit by the sun (the shadow map's one tap, its own filter), facing it, near enough to matter, then
+  // 10 steps along the sun's way: a step behind the depth buffer's surface by less than a thickness is in shadow
+  float contact = 1.0;
+  vec3 sv = mat3(uView) * uSunDir;
+  float ndl = dot(n, sv), cf = (1.0 - smoothstep(25.0, 50.0, dist)) * uSunK * smoothstep(0.0, 0.25, ndl);
+  if (uContact > 0.0 && cf > 0.01) {
+    vec3 wp = uCamPos + P * mat3(uView), wn = n * mat3(uView);
+    vec4 sc = uShadowMat * vec4(wp + wn * 0.12, 1.0);
+    float lit = (sc.x > 0.0 && sc.x < 1.0 && sc.y > 0.0 && sc.y < 1.0 && sc.z < 1.0) ? textureLod(uShadow, vec3(sc.xy, sc.z - 0.0006), 0.0) : 1.0;
+    cf *= lit;
+    if (cf > 0.01) {
+      float bias = 0.015 + 0.0015 * dist, thick = 0.35 + 0.01 * dist, hit = 0.0;
+      vec3 o = P + n * bias;
+      for (int i = 0; i < 10; i++) {
+        vec3 q = o + sv * (uContact * (float(i) + noise) / 10.0);
+        if (q.z > -0.1) break;
+        vec2 ndc = vec2((uProj.x * q.x + uProj.z * q.z) / -q.z, (uProj.y * q.y + uProj.w * q.z) / -q.z);
+        ivec2 pq = ivec2((ndc * 0.5 + 0.5) * vec2(uMax + 1));
+        if (any(lessThan(pq, ivec2(0))) || any(greaterThan(pq, uMax))) break;
+        float dz = viewZ(pq) - q.z;   // > 0: the surface there is nearer the camera than the step
+        if (dz > bias && dz < thick) { hit = 1.0 - float(i) / 10.0 * 0.5; break; }
+      }
+      contact = 1.0 - 0.55 * hit * cf;
+    }
+  }
+  if (fade <= 0.0 || rp < 1.5) { outColor = vec4(1.0, dist, contact, 1.0); return; }
+  rp = min(rp, 110.0);
   float occ = 0.0, R2 = uRadius * uRadius;
   const int N = 12;
   for (int i = 0; i < N; i++) {
@@ -2545,7 +2577,7 @@ void main(){
     occ += max(0.0, vn * inversesqrt(vv + 1e-4) - 0.12) * max(0.0, 1.0 - vv / R2);
   }
   float ao = clamp(1.0 - uStrength * occ / float(N), 0.0, 1.0);
-  outColor = vec4(mix(1.0, ao, fade), dist, 1.0, 1.0);   // (its distance beside it, for the blur)
+  outColor = vec4(mix(1.0, ao, fade), dist, contact, 1.0);   // (its distance beside it, for the blur)
 }`;
 // the occlusion over the scene: each full-size pixel takes a 4 x 4 block of the half-size estimate round it, each
 // weighed by how near its distance (kept beside it, AO_FS's g) is to its own (no darkening bleeding across a
@@ -2564,9 +2596,9 @@ void main(){
   ivec2 h = p / 2 - 1;
   float sum = 0.0, wsum = 0.0;
   for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
-    vec2 a = texelFetch(uAO, clamp(h + ivec2(i, j), ivec2(0), uHalfMax), 0).rg;
+    vec3 a = texelFetch(uAO, clamp(h + ivec2(i, j), ivec2(0), uHalfMax), 0).rgb;
     float w = exp(-abs(a.g - z) * k);
-    sum += a.r * w; wsum += w;
+    sum += a.r * a.b * w; wsum += w;   // (the occlusion times the contact shadow)
   }
   float ao = wsum > 1e-4 ? sum / wsum : 1.0;
   outColor = vec4(vec3(ao), 1.0);
@@ -3440,6 +3472,10 @@ uniform float uHit;                  // brief flash when hit (unused: 0)
 uniform float uFaceOn;
 uniform vec4 uFaceTone, uFacePaint;
 uniform vec3 uEyeL, uEyeR;
+// the world on the soldier (main.js): uMud, mud down the front from lying on wet ground (0..1); uMarks, up to four
+// places he was hit this life (rest frame xyz; w how hard, 0 none)
+uniform float uMud;
+uniform vec4 uMarks[4];
 out vec4 outColor;
 void main(){
   vec4 A = texture(uAlbedo, vUV);
@@ -3535,6 +3571,38 @@ void main(){
   }
   else if (mat == 8) { spec = 0.9; gloss = 120.0; wetK = 0.2; }        // lenses, plastic
   // the face, placed by the eyeballs' rest centres (rest space: x to the soldier's left, y up, forward -z)
+  // The world on him, over what he wears (not skin, eyes or lenses): the desert's dust caked on boots and shins and
+  // over the knees and a film of it everywhere; mud on the boots on wet ground, and down the front after lying in it;
+  // snow lying on what faces up in the winter, thicker while it falls; and where he was hit, the cloth soaked dark.
+  // In the rest frame (vRest: feet at 0, facing -z), so it stays put on the cloth as he moves
+  if (mat != 0 && mat != 5 && mat != 8) {
+    vec3 r = vRest;
+    float nz = vnoise(vec2(r.x * 31.0 + r.z * 17.0, r.y * 27.0)) * 0.6 + vnoise(r.xy * 93.0 + r.z * 41.0) * 0.4;
+    float boots = 1.0 - smoothstep(0.1, 0.5, r.y + (nz - 0.5) * 0.12);
+    float front = smoothstep(0.01, -0.05, r.z);
+    float knees = (1.0 - smoothstep(0.05, 0.13, abs(r.y - 0.5))) * front;
+    float dust = uSand * clamp(boots + knees * 0.6 + 0.12, 0.0, 1.0) * smoothstep(0.3, 0.62, nz + boots * 0.25);
+    alb = mix(alb, vec3(0.56, 0.47, 0.34) * (0.82 + 0.36 * nz), dust * 0.8);
+    rough = mix(rough, 0.92, dust);
+    float clean = (1.0 - uSnow) * (1.0 - uSand);
+    float mud = clamp(clean * smoothstep(0.2, 0.7, uWet) * boots * 0.95 + uMud * front * (1.0 - smoothstep(1.2, 1.45, r.y)) * 0.9, 0.0, 1.0)
+              * smoothstep(0.25, 0.55, nz + 0.15);
+    alb = mix(alb, vec3(0.13, 0.1, 0.07) * (0.8 + 0.4 * nz), mud * 0.85);
+    spec = mix(spec, 0.25, mud); gloss = mix(gloss, 30.0, mud);
+    float snow = uSnow * (0.35 + 0.65 * clamp(uRain * 1.5, 0.0, 1.0)) * smoothstep(0.45, 0.85, n.y) * smoothstep(0.35, 0.6, nz + 0.1);
+    alb = mix(alb, vec3(0.86, 0.89, 0.93), snow * 0.9);
+    rough = mix(rough, 0.75, snow); wetK *= 1.0 - snow;
+    for (int k = 0; k < 4; k++) {
+      vec4 M = uMarks[k];
+      if (M.w <= 0.0) continue;
+      float d = length((r.xy - M.xy) * vec2(1.0, 0.85)) + (nz - 0.5) * 0.025;   // (across the body; front or back by z's sign, whatever the kit's depth)
+      float side = smoothstep(0.0, 0.05, r.z * sign(M.z)) * M.w;
+      float m = (1.0 - smoothstep(0.03, 0.07, d)) * side, halo = (1.0 - smoothstep(0.06, 0.11, d)) * side;
+      alb = mix(alb, alb * vec3(0.55, 0.35, 0.3), halo * 0.6);   // (soaking out round it)
+      alb = mix(alb, vec3(0.075, 0.012, 0.008), m * 0.92);           // (wet blood: near black, a deep red where the light catches it)
+      spec = mix(spec, 0.55, m); gloss = mix(gloss, 60.0, m);
+    }
+  }
   float ao = 1.0, aoSpec = 1.0;
   if (uFaceOn > 0.5 && (mat == 0 || mat == 5)) {
     vec3 mid = (uEyeL + uEyeR) * 0.5, f = vRest - mid;

@@ -393,6 +393,16 @@ move. Kessar's own versions after Vael's are approved on the reel.
   wading or going prone on wet ground (a per-soldier amount that builds and dries).
 - **Where he was hit:** up to four dark patches per soldier at hit points in the skin shader. Small, and it makes a
   hit feel like it landed.
+- *Done (2026-12-14), client only:* in `SKIN_FS`, in the rest frame (feet at 0, facing -z) so it stays on the cloth:
+  the desert's dust caked on boots, shins and knee pads and a film everywhere (`uSand`); mud on the boots on wet ground
+  (`uWet`, not on snow or sand) and down the front after lying in the wet (`uMud`: per soldier, `r.mud` in
+  `updateRemote`, soaked in ~15 s prone in rain, gone in ~4 min); snow on what faces up in winter, thicker while it
+  falls (`uSnow`, `uRain`); and up to four hit marks (`uMarks`, `hitMark` in `main.js` from `faceHitAt`: across from
+  where the round struck, front or back by its way, on the torso, for the rest of that life): wet blood, near black
+  with a soaked edge, glossy. Not on skin, eyes or lenses. `BF.labSoldier` in the model lab adds any of it to its
+  soldier (`{ mud: 1, markN: 1, marks }`). Seen in the lab on Opus Crossing and Copper Pines; the winter's snow
+  not seen yet (the lab's studio on South Gate put the camera 88 m off the soldier: a lab bug to look at).
+  Still open here: the material mask.
 
 ### 2d. Who is that? - S-M
 - **Friend or foe at 30-80 m.** Shoot the two factions against each biome's ground at 20 / 40 / 80 m and measure
@@ -439,7 +449,12 @@ not ambient only: the scene has no ambient term left by then, and the shadow map
 share. Medium and high, off from relief 3; Settings > Post effects > Ambient occlusion (`gl.post.ao`); `BF.bench`
 pass `ao`. ~1.0 ms of a ~12 ms frame at 1920x1080 on an M1-class Mac (the blur reading full-size depth per tap had
 cost twice that). Seen in town at noon: the ground along walls and plinths, the wall under an awning, a house's inner
-corner. Still to do: the contact shadows toward the sun, and a look on a phone and an Intel laptop.
+corner. *Contact shadows (2026-12-14), in the same pass:* where the shadow map has a pixel in sunlight and it faces
+the sun, within 50 m, 10 steps of 5 cm toward the sun through the depth buffer; a step behind a surface by less than a
+thickness (0.35 m + 1% of the distance) darkens it up to 55%, weighed by the sun's strength (none at night, less under
+cloud), blurred with the occlusion. Seen at noon and at 17:36: the ground beside boots, under a kneeling soldier and
+along a crate's foot; no streaks with a low sun. Within the noise of the occlusion alone (0.3-1 ms at 1080p). Still to
+do: a look on a phone and an Intel laptop.
 
 **3b.** Settle the open questions from its first commit (`702e579`): reactive masking for particles and the
 first-person weapon, velocity for skinned soldiers and vehicles so they don't smear, sharpening after. Then it's the

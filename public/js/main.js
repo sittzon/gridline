@@ -707,6 +707,7 @@ function soldierLod(p, d) {
 function pushSoldierRow(p, def, lod) {
   const e = rowPool[charFrame.list.length] || (rowPool[charFrame.list.length] = {});   // (the renderer reads the list this frame)
   e.cls = def.name; e.lod = lod; e.row = charFrame.rows; e.team = p.team || 0; e.x = p.x; e.y = p.y; e.z = p.z; e.face = faceOf(p.faceId ?? p.id ?? 0);   // (faces.js: this soldier's skin and paint)
+  e.mud = p.mud || 0; e.marks = p.markN ? p.marks : null;   // (the world on him: mud from lying in the wet, where he was hit)
   charFrame.list.push(e);
   charFrame.rows++;
 }
@@ -5544,7 +5545,20 @@ function say(line, who) { if (G.inGame && !net.spectate && G.team >= 0 && voices
 function faceHitAt(x, y, z, k = 0.8, dx = 0, dy = 0, dz = 0) {
   let best = null, bd = 0.8;
   for (const p of G.remote.values()) { if (!p.alive) continue; const d = Math.hypot(p.x - x, p.z - z); if (d < bd && y > p.y - 0.2 && y < p.y + 2.1) { bd = d; best = p; } }
-  if (best) { faceEvent(best.id, 'hit', k); flinchBody(best, x, z, dx || best.x - x, dz || best.z - z, k); }
+  if (best) { faceEvent(best.id, 'hit', k); flinchBody(best, x, z, dx || best.x - x, dz || best.z - z, k); hitMark(best, x, y, z, dx, dz, k); }
+}
+// where a round struck a soldier: a dark patch on the torso for the rest of that life (up to four, the skin shader's
+// uMarks), placed in the character's rest frame - across from where it struck, front or back by the round's way,
+// its height on the chest or belly - since a hit point on a moving limb can't be followed through the pose
+function hitMark(p, x, y, z, dx, dz, k) {
+  const fx = -Math.sin(p.yaw || 0), fz = -Math.cos(p.yaw || 0), rx = -fz, rz = fx;   // (forward; to his right)
+  const ox = x - p.x, oz = z - p.z, side = ox * rx + oz * rz;
+  const back = dx || dz ? (dx * fx + dz * fz > 0) : (ox * fx + oz * fz < 0);   // (a round going his way struck his back)
+  const up = p.prone ? 0.25 : p.crouch ? 0.7 : 1;
+  const m = p.marks || (p.marks = new Float32Array(16)), i = (p.markN || 0) % 4;
+  m[i * 4] = clamp(side, -0.13, 0.13); m[i * 4 + 1] = clamp(0.95 + Math.max(0, y - p.y) / up * 0.3, 0.98, 1.42);
+  m[i * 4 + 2] = back ? 0.12 : -0.12; m[i * 4 + 3] = clamp(0.55 + k * 0.45, 0, 1);
+  p.markN = (p.markN || 0) + 1;
 }
 function faceBlast(x, y, z, reach = 14) {
   for (const p of G.remote.values()) {
@@ -7457,7 +7471,10 @@ function updateRemote(renderTick, dt) {
     r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.prim = src.prim; r.att = src.att; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
     r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.repairing = src.alive && src.veh < 0 ? src.repairing : 0; r.squad = G.roster.get(id)?.squad;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
-    if (r.alive) { r.deadAt = 0; if (!wasAlive) r.fallVar = null; }   // (fallVar: set by E.KILL, which arrives before the interpolated snapshot shows the death)
+    if (r.alive) { r.deadAt = 0; if (!wasAlive) { r.fallVar = null; r.markN = 0; r.mud = 0; } }   // (fallVar: set by E.KILL, which arrives before the interpolated snapshot shows the death; a new life comes clean)
+    // mud down the front: lying on wet ground builds it (soaked through in ~15 s of rain), and it dries and flakes off
+    // over a few minutes (the skin shader's uDirt.x)
+    if (dt > 0) { const wet = renderer.E?.wet || 0, pal = renderer.map && renderer.biomePal(), bio = !pal || !(pal.snow > 0 || pal.sand > 0); r.mud = clamp((r.mud || 0) + (r.prone && r.alive && bio ? wet * dt / 15 : -dt / 240), 0, 1); }
     if (src.firing && id !== G.myId && !(src.weapon === 0 && primaryWith(src.prim || 0, src.att || 0).quiet)) r.spotted = Math.max(r.spotted, 1.5);   // (firing shows on the map; suppressed, it doesn't)
     if (r.repairing && dt > 0) {   // an engineer's strokes: a knock on the hull at the end of each, now and then a spark
       const k0 = r.toolK || 0; r.toolK = (k0 + dt * TOOL_RATE) % 1;

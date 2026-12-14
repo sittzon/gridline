@@ -370,7 +370,7 @@ function frame(now) {
       const wy = yaw - S.way * PI / 180, fx = -sin(wy), fz = -cos(wy), v = clip ? 0 : S.walk;
       soldiers.push({ x: ox, y: oy, z: oz, yaw, pitch: 0, team, cls, alive: 1, dead: 0, reload: 0, weapon: S.weapon, prim: S.weapon === 0 ? S.prim : 0,
         crouch: !clip && S.stance === 'crouch', prone: !clip && S.stance === 'prone', ads: !clip && S.ads, speed: v, vx: fx * v, vz: fz * v, vy: 0, walk: gait,   // (walk: the gait phase, as main.js keeps for every remote soldier; the primitive soldier, BF.primitiveSoldiers, needs it)
-        clip, clipU: S.u, bare: clip ? S.bare : false, lod: lod ?? undefined });   // (S.bare starts on, a clip's own arms; then the user's)
+        clip, clipU: S.u, bare: clip ? S.bare : false, lod: lod ?? undefined, ...BF.labSoldier });   // (S.bare starts on, a clip's own arms; then the user's. BF.labSoldier: anything more for every soldier, e.g. { mud: 1, markN: 1, marks } - main.js pushSoldierRow)
     } else if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
       const [type, make] = VEH[a.id.slice(4)];
       vehs.push(Object.assign(vehPool[i] ||= {}, { id: 'lab' + i, type, team: make, make, x: ox, y: oy + (type === 4 ? 0.55 : 0), z: oz, yaw, pitch: S.vPitch * PI / 180, roll: S.vRoll * PI / 180, alive: true,

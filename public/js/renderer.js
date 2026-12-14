@@ -175,6 +175,7 @@ export const QUALITY = {
   medium: { scale: 0.85, msaa: 2, ao: true, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
   high: { scale: 1.0, msaa: 4, ao: true, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
 };
+const NO_MARKS = new Float32Array(16);   // a soldier with no hit marks (SKIN_FS uMarks)
 const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', ao: true, motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
 const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLevels));
@@ -840,6 +841,7 @@ export class Renderer {
         P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band).i('uFaction', c.team === 1 ? 1 : 0);
         const F = c.face || PLAIN_FACE;   // (faces.js: this soldier's skin, paint and the class's eyes)
         P.f('uFaceOn', F.on).v4('uFaceTone', F.tone).v4('uFacePaint', F.paint).v3('uEyeL', C.eyes ? C.eyes[0] : NO_EYE).v3('uEyeR', C.eyes ? C.eyes[1] : NO_EYE);
+        P.f('uMud', c.mud || 0); gl.uniform4fv(P.u('uMarks[0]'), c.marks || NO_MARKS);   // (the world on him: main.js pushSoldierRow)
       }
       gl.bindVertexArray(L.vao);
       gl.drawElements(gl.TRIANGLES, L.count, L.type, 0);
@@ -2773,7 +2775,7 @@ export class Renderer {
   // open-sky mask) kept. On the medium and high presets until relief 3 (q.ao), Settings > Post effects' switch
   // (postFx.ao), BF.bench pass 'ao'. Called between the grass and the sky; leaves the scene's target bound
   drawAO() {
-    const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h;
+    const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h, E = this.E;
     if (!H || !this.aoT) return;
     this.pmark('ao');
     const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1), scene = this.samples > 1 ? this.msFbo : this.sceneFbo;
@@ -2785,7 +2787,10 @@ export class Renderer {
     gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
     gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
     P.ao.use().i('uDepth', 12).i2('uMax', w - 1, h - 1).v4('uProj', [Pr[0], Pr[5], Pr[8], Pr[9]]).v2('uZ', Pr[10], Pr[14])
-      .f('uPxR', Pr[5] * h * 0.5).f('uRadius', this.aoRadius ?? 1.0).f('uStrength', this.aoStrength ?? 4.0);
+      .f('uPxR', Pr[5] * h * 0.5).f('uRadius', this.aoRadius ?? 1.0).f('uStrength', this.aoStrength ?? 4.0)
+      .m4('uView', this.view).v3('uSunDir', E.light).v3('uCamPos', this.camPos).m4('uShadowMat', this.shadowMat).i('uShadow', 14)
+      .f('uContact', this.contactLen ?? 0.5).f('uSunK', (1 - E.night) * (1 - 0.75 * E.cloud) * Math.min(1, Math.max(0, E.light[1]) * 6));
+    gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, scene); gl.viewport(0, 0, w, h);
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE);   // (colour times the occlusion; alpha as it was)
@@ -3734,6 +3739,7 @@ export class Renderer {
         const T = TEAM_KIT[fv.team] || TEAM_KIT[0];
         PS.i('uRow', fv.row).v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band).i('uFaction', fv.team === 1 ? 1 : 0);
         if (this.lodLive) PS.v4('uLodTint', this.highlight?.arms ? hlPulse() : this.highlight ? HL_DIM : NO_TINT);   // (not a soldier's tint left on the program)
+        PS.f('uMud', 0); gl.uniform4fv(PS.u('uMarks[0]'), NO_MARKS);   // (the player's own arms: clean)
         PS.f('uFaceOn', faceCfg.off ? 0 : 1).v4('uFaceTone', PLAIN_FACE.tone).v4('uFacePaint', PLAIN_FACE.paint).v3('uEyeL', NO_EYE).v3('uEyeR', NO_EYE);   // (the player's own hands)
         gl.disable(gl.CULL_FACE);
         gl.bindVertexArray(C.arms.vao); gl.drawElements(gl.TRIANGLES, C.arms.count, C.arms.type, 0);
