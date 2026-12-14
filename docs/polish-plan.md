@@ -530,6 +530,34 @@ Seen on the lab's rifleman; dark webbing on dark camouflage, it reads up close a
   shading), read by the weapon material as: bare metal on worn edges, grime in recesses, phosphate steel against
   polymer against anodised aluminium as three distinct responses, a fine cast texture on polymer. Then markings: a
   small decal sheet (selector marks, serial, maker's stamp) placed per gun.
+- *Weapons' surfaces and first-person detail, done (2026-12-14):* three weapon materials in `BOX_FS` (`MAT.GUNSTEEL`
+  29 phosphated steel, `POLY` 30 polymer, `ANOD` 31 anodised aluminium; models.js's weapon parts and `weaponLook`), each
+  its own response to the light - phosphate dark and matte with a crystalline grain, polymer flat with a cast stipple
+  and a broad soft sheen, anodised satin with machining lines - and, rather than a per-vertex curvature bake, the
+  curvature taken in the shader from the normal's screen derivatives (`curv`, once at the top of `main`): edges under a
+  few mm across worn to bright steel or aluminium (polymer scuffed paler), grime settled in what curves in and where
+  the baked occlusion is dark; the grain and stipple fade where a pixel is wider than they are. Then modelled detail
+  where first person looks (the preview renders gained an `fp` view, `arms_<gun>_fp.png`: from behind, over the left
+  side): on every gun on the AR-7's receiver (`upper_detail`) the charging handle's latches both sides with grip
+  ridges, the rail's left edge marked every other slot, a relief panel down the upper's left side, the bolt catch's
+  pin, the rail's teeth bevelled (they catch the light along the top); the AR-7's cheek rest with its rubber pad,
+  screws and release button (the biggest thing at the bottom of the view); the holographic sight rebuilt round the
+  same window - its buttons on a housing at its back (they had floated 3-5 cm behind it), bezels round the window
+  back and front, ridges on the hood, a QD clamp on the rail's edge with its lever and cross-bolt, the battery cap
+  knurled; the scopes (`scope_detail`: the 3x and the DMR's) a knurled focus ring on the eyepiece, a magnification
+  ring with its throw lever, knurled turret caps with a zero line, the rings' cap screws; the P-9's slide a ribbed
+  anti-glare top between the sights, the rear sight's base, front serrations, the extractor, a back plate with the
+  striker's tip. Then, the user's two notes: **the AR-7's stock**, nearest the eye and filling the view's bottom
+  right, was still bare - its cheek riser is now a faceted profile on a seam strip, its top's edges cut to facets, a
+  ridged pad, side panels, cross screws with their sockets and height buttons, a release button on its sloping front,
+  the stock's upper panels, a collar round the buffer tube and a QD sling cup, the castle nut's lugs; and **bevels are
+  chamfers, not rounds** (`@chamfered` on `build_rifle`, `build_primaries`, `build_pistol`, `build_attachments`:
+  `box` / `plate` / `cyl` bevel in one flat, hard-edged step, which catches the light as a machined or moulded edge
+  does - the shader's worn-edge term lights it - where the two-step rounds read as toys; fewer triangles too, the
+  AR-7 5.2k against 7.1k). All of it 1-16 mm, so the middle levels leave it out (`LOD_OVERRIDE` drops for `att_holo`,
+  `att_scope3`, `gun_dmr_scope`, `gun_pistol`: the middle level is what every soldier holds from 9 to 30 m); the full
+  AR-7 5.2k triangles and its stock 2.5k, the holo 1.2k (1k before), the 3x scope 2.3k (1.4k), the P-9's slide 1.2k (0.6k). The shotgun
+  and launcher, and the markings, are still to do.
 - **Glass:** optic lenses with a coating reflection and the sky in them; the scope's ring shadow.
 - **Brass and heat:** ejected cases catching light as they pass the view; barrel shimmer after a long burst on the
   LMG.

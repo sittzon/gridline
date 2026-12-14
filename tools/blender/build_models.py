@@ -58,8 +58,22 @@ def xform(bm, fn):
     for v in bm.verts:
         v.co = Vector(fn(*v.co))
 
-def box(c, s, bevel=0.0, seg=2, rot=None, fn=None, sharp=35, name='box'):
+BEVEL_SEGS = None   # (set by @chamfered: the bevels of box / plate / cyl made in a builder so marked are one flat step)
+
+def chamfered(fn):
+    """a builder whose bevels are chamfers - one flat, hard-edged step that catches the light as a machined or moulded edge
+    does - rather than rounded (the held weapons: the user's call, 2026-12-14, rounded edges read as toys)"""
+    def run(*a, **k):
+        global BEVEL_SEGS
+        old = BEVEL_SEGS; BEVEL_SEGS = 1
+        try: return fn(*a, **k)
+        finally: BEVEL_SEGS = old
+    run.__name__ = fn.__name__; run.__doc__ = fn.__doc__
+    return run
+
+def box(c, s, bevel=0.0, seg=None, rot=None, fn=None, sharp=35, name='box'):
     """box centred at c with full size s; fn(x,y,z) deforms unit-cube coords (-0.5..0.5) before scaling"""
+    if seg is None: seg = BEVEL_SEGS or 2
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
     if fn:
@@ -188,7 +202,7 @@ def tube(path, radii, N=8, cap=True, sharp=None, name='tube', flat=1.0):
 def cyl(p0, p1, r0, r1=None, N=16, sharp=40, bevel=0.0, name='cyl'):
     ob = tube([p0, p1], [r0, r1 if r1 is not None else r0], N=N, sharp=sharp, name=name)
     if bevel > 0:
-        modifier(ob, 'BEVEL', width=bevel, segments=2, limit_method='ANGLE', angle_limit=math.radians(40))
+        modifier(ob, 'BEVEL', width=bevel, segments=BEVEL_SEGS or 2, limit_method='ANGLE', angle_limit=math.radians(40))
         apply(ob); smooth(ob, sharp)
     return ob
 
@@ -308,7 +322,10 @@ LOD_OVERRIDE = {'hub': {'drop': (0.12, 0.12)},   # (the jeep rim's middle and fa
                 'theli_gear': {'drop': (0.012, 0.012)}, 'thelib_gear': {'drop': (0.012, 0.012)},
                 # (the other side's tank hull: chunky enough for the whole-hull shortcut, and at the shared far tolerance,
                 # ~0.56 m on its 8 m, an 18-triangle wedge passed - the wheel bays under the fenders filled in, 55% of the surface)
-                'tankb_hull': {'tol': (0.02, 0.03)}}
+                'tankb_hull': {'tol': (0.02, 0.03)},
+                # (the sights' first-person detail - knurling, ring screws, bezels, the clamp's lever - is 9-16 mm: past
+                # 9 m it's a pixel, and at the shared drop it had kept their middle and far levels at 4x the triangles)
+                'att_holo': {'drop': (0.1, 0.14)}, 'gun_pistol': {'drop': (0.065, 0.1)}, 'att_scope3': {'drop': (0.07, 0.1)}, 'gun_dmr_scope': {'drop': (0.06, 0.1)}}
 def lod_param(name, what, k):
     if what in LOD_OVERRIDE.get(name, {}): return LOD_OVERRIDE[name][what][k]
     return WEAPON_LOD[what][k] if name in WEAPON_LODS or name.startswith(('gun_', 'att_')) else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
@@ -700,7 +717,7 @@ def plate(pts, axis, a, b, bevel=0.0, sharp=35, name='plate'):
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     ob = obj_from_bm(bm, name)
     if bevel > 0:
-        modifier(ob, 'BEVEL', width=bevel, segments=2, limit_method='ANGLE', angle_limit=math.radians(30)); apply(ob)
+        modifier(ob, 'BEVEL', width=bevel, segments=BEVEL_SEGS or 2, limit_method='ANGLE', angle_limit=math.radians(30)); apply(ob)
     return smooth(ob, sharp)
 
 def arc(cu, cv, r, a0, a1, n):
@@ -728,6 +745,7 @@ def bent(path, r, N=8, round_=0.06):
 def at(ob, M):
     ob.data.transform(M); return ob
 
+@chamfered
 def build_rifle():
     """AR-7 carbine (gun space: bore along -Z at y = 0.012, muzzle at z = -0.64). The game needs: the sight line at
     (0, 0.083, -0.03) (the optic, an attachment: build_attachments; the reticle is drawn in its window), the pistol grip at (0, -0.06, 0.07), the support
@@ -752,6 +770,8 @@ def build_rifle():
     m.append(cyl((0, 0.004, 0.07), (0, 0.004, 0.21), 0.0145, None, 14)); m.append(cyl((0, 0.004, 0.103), (0, 0.004, 0.113), 0.019, None, 12, 40, 0.002))     # buffer tube, castle nut
     m.append(box((0, -0.004, 0.102), (0.03, 0.036, 0.004), 0.001)); m.append(cyl((-0.014, 0.004, 0.1), (-0.024, 0.004, 0.1), 0.006, None, 8))                # end plate with a sling socket
     for i in range(6): m.append(box((0, -0.0115, 0.125 + i * 0.014), (0.008, 0.004, 0.007)))                                  # stock position notches
+    upper_detail(m, st)
+    knurl(m, (0, 0.004, 0.108), 'z', 0.0192, 0.008, 8, 0.0035)                                                       # the castle nut's lugs
     # barrel, gas system, muzzle brake
     st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.59), 0.0092, None, 12)); st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.2), 0.0125, 0.0105, 12))
     m.append(box((0, 0.028, -0.42), (0.026, 0.028, 0.03), 0.004)); st.append(cyl((0, 0.036, -0.16), (0, 0.036, -0.41), 0.0032, None, 6))                    # gas block and tube
@@ -771,7 +791,7 @@ def build_rifle():
     for i in range(48):
         z = 0.115 - i * 0.012
         if -0.066 < z < 0.008: continue                     # under the sight
-        m.append(box((0, 0.0585, z), (0.022, 0.004, 0.0055)))
+        m.append(box((0, 0.0585, z), (0.022, 0.004, 0.0055), 0.0007, 1))
     m.append(box((0, 0.064, 0.085), (0.02, 0.008, 0.04), 0.002)); m.append(box((0, 0.068, 0.07), (0.016, 0.005, 0.03), 0.001))          # rear sight, folded
     m.append(box((0, 0.064, -0.41), (0.02, 0.008, 0.04), 0.002)); m.append(box((0, 0.068, -0.395), (0.006, 0.005, 0.03), 0.001))        # front sight, folded
     # (the sight is an attachment of its own: att_holo, build_attachments)
@@ -784,12 +804,33 @@ def build_rifle():
     part('rifle', *m); AO['rifle'] = (0.03, 0.65)
     part('rifle_steel', *st); AO['rifle_steel'] = (0.02, 0.5)
     # furniture: skeleton stock with a ribbed butt pad and cheek rest, raked grip, hand stop under the guard
+    # (the stock and its cheek riser are what's nearest the eye in first person, filling the bottom right: faceted and
+    # chamfered, a riser of facets on a seam strip, its pad, side panels, cross screws and buttons, the stock's panels,
+    # a sling cup, a collar round the buffer tube - all in the stock's mesh, so the metal's box stays the receiver's)
     stock = plate([(0.165, 0.03), (0.165, -0.012), (0.2, -0.03), (0.215, -0.07), (0.335, -0.078), (0.335, 0.032), (0.21, 0.032)], 'x', -0.021, 0.021, 0.004)
     p.append(stock)
     p.append(box((0, -0.024, 0.34), (0.047, 0.116, 0.012), 0.004))
     for i in range(7): p.append(box((0, -0.072 + i * 0.016, 0.3465), (0.047, 0.006, 0.004), 0.001))
-    p.append(box((0, 0.043, 0.25), (0.032, 0.022, 0.13), 0.008)); p.append(box((0, -0.02, 0.215), (0.046, 0.018, 0.035), 0.004))       # cheek rest, adjustment lever
-    for sx in (-1, 1): p.append(box((sx * 0.0215, -0.03, 0.28), (0.003, 0.05, 0.07), 0.001))                                           # side panels inset
+    p.append(box((0, 0.0335, 0.252), (0.036, 0.004, 0.13), 0.001))                                                    # the riser's seam strip on the stock
+    riser = [(0.317, 0.034), (0.317, 0.05), (0.309, 0.0555), (0.222, 0.0555), (0.196, 0.047), (0.188, 0.034)]           # its side profile (z, y): sloping front
+    p.append(plate(riser, 'x', -0.0165, 0.0165, 0.003))
+    for sx in (-1, 1):                                                                                                # its top's side facets
+        p.append(box((sx * 0.0142, 0.0538, 0.266), (0.004, 0.004, 0.082), 0.0008, rot=rot_z(sx * 0.6)))
+    p.append(box((0, 0.0562, 0.266), (0.019, 0.0016, 0.074), 0.0007))                                                 # the pad on top
+    for i in range(9): p.append(box((0, 0.0574, 0.232 + i * 0.0085), (0.016, 0.0008, 0.0022), 0.0, 1))              # its grip ridges
+    for sx in (-1, 1):
+        p.append(box((sx * 0.0172, 0.044, 0.262), (0.0018, 0.012, 0.07), 0.0006))                                    # side panels on the riser
+        p.append(box((sx * 0.0172, 0.0395, 0.209), (0.0018, 0.005, 0.016), 0.0005))                                  # height buttons, ahead of them
+        for z in (0.214, 0.304):                                                                                      # cross screws: head and hex socket's rim
+            p.append(cyl((sx * 0.0158, 0.04, z), (sx * 0.0178, 0.04, z), 0.0029, None, 12, 40, 0.0005))
+            p.append(cyl((sx * 0.0177, 0.04, z), (sx * 0.0181, 0.04, z), 0.0016, None, 6))
+        p.append(box((sx * 0.0215, -0.03, 0.28), (0.003, 0.05, 0.07), 0.001))                                       # the stock's side panels
+        p.append(box((sx * 0.0215, 0.012, 0.29), (0.003, 0.012, 0.05), 0.0008))                                      # and its upper ones under the riser
+    p.append(box((0, 0.0415, 0.1925), (0.012, 0.007, 0.005), 0.0012, rot=rot_x(-0.55)))                              # the riser's release button, on its sloping front
+    p.append(box((0, -0.02, 0.215), (0.046, 0.018, 0.035), 0.004))                                                    # the adjustment lever
+    p.append(cyl((0, 0.004, 0.163), (0, 0.004, 0.18), 0.0195, None, 16, 40, 0.0012))                                  # the stock's collar round the buffer tube
+    p.append(cyl((-0.0205, -0.05, 0.312), (-0.0232, -0.05, 0.312), 0.0078, None, 16, 40, 0.0006))                     # a QD sling cup on the left
+    p.append(at(torus((0, 0, 0), 0.0058, 0.0014, 16, 4), Matrix.Translation((-0.0238, -0.05, 0.312)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))
     grip = plate([(0.052, -0.04), (0.094, -0.04), (0.118, -0.132), (0.08, -0.14), (0.062, -0.09)], 'x', -0.015, 0.015, 0.006)
     p.append(grip)
     for i in range(5): p.append(box((0, -0.066 - i * 0.014, 0.084 + i * 0.0045), (0.033, 0.004, 0.03), 0.001, rot=rot_x(-0.26)))       # grip ribs
@@ -828,25 +869,82 @@ def ar_receiver(m, st):
     m.append(cyl((0, 0.004, 0.07), (0, 0.004, 0.21), 0.0145, None, 14)); m.append(cyl((0, 0.004, 0.103), (0, 0.004, 0.113), 0.019, None, 12, 40, 0.002))     # buffer tube, castle nut
     m.append(box((0, -0.004, 0.102), (0.03, 0.036, 0.004), 0.001)); m.append(cyl((-0.014, 0.004, 0.1), (-0.024, 0.004, 0.1), 0.006, None, 8))                # end plate with a sling socket
     for i in range(6): m.append(box((0, -0.0115, 0.125 + i * 0.014), (0.008, 0.004, 0.007)))                                  # stock position notches
+    upper_detail(m, st)
+    knurl(m, (0, 0.004, 0.108), 'z', 0.0192, 0.008, 8, 0.0035)                                                       # the castle nut's lugs
     # barrel, gas system, muzzle brake
 
-def holo_sight(m):
-    """the AR-7's holographic sight: its open window centred on (0, 0.083, -0.03), where the reticle is drawn"""
-    # holographic sight: open window so the reticle shows through, hood, base with a clamp and a battery cap
-    m.append(box((0, 0.064, -0.03), (0.036, 0.016, 0.078), 0.004))
-    m.append(box((0, 0.106, -0.03), (0.048, 0.007, 0.072), 0.003))
+def upper_detail(m, st):
+    """what first person sees of the upper receiver past its blocks (build_rifle and ar_receiver): the charging handle's
+    latches both sides with grip ridges, the rail's left edge marked every other slot, a relief panel down the upper's
+    left side, the bolt catch's pin"""
     for sx in (-1, 1):
-        m.append(box((sx * 0.0215, 0.084, -0.03), (0.006, 0.044, 0.072), 0.002))
-        m.append(plate([(-0.07, 0.072), (-0.066, 0.108), (-0.094, 0.072)], 'x', sx * 0.0185, sx * 0.0245, 0.001))            # hood wings forward
-    m.append(cyl((0.02, 0.066, 0.012), (0.034, 0.066, 0.012), 0.009, None, 10)); m.append(box((-0.022, 0.062, -0.03), (0.008, 0.012, 0.03), 0.002))   # battery cap, clamp lever
-    for dz in (-0.045, -0.03): m.append(box((0, 0.064, dz + 0.086), (0.008, 0.008, 0.003), 0.001))                             # buttons on the rear face, below the sill
+        if sx > 0: m.append(box((0.03, 0.042, 0.104), (0.012, 0.01, 0.012), 0.002))                                    # the right latch (ambidextrous)
+        for i in range(3): m.append(box((sx * 0.031, 0.0475, 0.1 + i * 0.0038), (0.01, 0.0016, 0.0016), 0.0004, 1))      # its ridges
+    m.append(box((0, 0.0475, 0.108), (0.03, 0.0016, 0.004), 0.0005, 1))                                                # the handle's rear lip
+    for i in range(0, 48, 2):
+        z = 0.115 - i * 0.012
+        if -0.072 < z < 0.014 or z < -0.15: continue
+        m.append(box((-0.0116, 0.0552, z + 0.006), (0.0012, 0.0024, 0.0014), 0.0, 1))                                  # rail marks, every other slot
+    m.append(box((-0.0256, 0.024, -0.075), (0.0016, 0.024, 0.13), 0.0006, 1))                                          # relief panel, upper's left
+    st.append(cyl((-0.0262, 0.012, -0.013), (-0.0272, 0.012, -0.013), 0.0022, None, 8))                                # bolt catch roll pin
+
+def knurl(lst, c, axis, r, length, n, w=0.0016):
+    """n ribs of w x w round an axis ('x', 'y' or 'z') through c at radius r, each length long: a knurled ring or cap"""
+    for k in range(n):
+        a = k * math.tau / n; u, v = math.cos(a) * r, math.sin(a) * r
+        if axis == 'z': lst.append(box((c[0] + u, c[1] + v, c[2]), (w, w, length), 0.0, 1, rot=rot_z(a)))
+        elif axis == 'y': lst.append(box((c[0] + u, c[1], c[2] + v), (w, length, w), 0.0, 1, rot=rot_y(-a)))
+        else: lst.append(box((c[0], c[1] + v, c[2] + u), (length, w, w), 0.0, 1, rot=rot_x(-a)))
+
+def scope_detail(sc, eye_z, eye_r, power_z, tube_r, turret_top, turret_z, turret_r, rings, ring_r, windage=None):
+    """what first person sees of a scope from behind: the eyepiece's knurled focus ring, the magnification ring with its
+    throw lever, knurled turret caps, the rings' cap screws"""
+    sc.append(cyl((0, 0.083, eye_z + 0.006), (0, 0.083, eye_z - 0.006), eye_r, None, 24, 40, 0.0006))             # the eyepiece's focus ring
+    knurl(sc, (0, 0.083, eye_z), 'z', eye_r, 0.0095, 30, 0.0012)
+    sc.append(cyl((0, 0.083, power_z + 0.006), (0, 0.083, power_z - 0.006), tube_r + 0.002, None, 18, 40, 0.001))     # magnification ring
+    knurl(sc, (0, 0.083, power_z), 'z', tube_r + 0.0022, 0.008, 18)
+    a = 0.85; sc.append(box((math.sin(a) * (tube_r + 0.0058), 0.083 + math.cos(a) * (tube_r + 0.0058), power_z), (0.004, 0.008, 0.005), 0.001, 1, rot=rot_z(-a)))   # throw lever
+    knurl(sc, (0, turret_top - 0.004, turret_z), 'y', turret_r + 0.0002, 0.007, 16)
+    sc.append(box((0, turret_top + 0.0003, turret_z + turret_r * 0.6), (0.0012, 0.0008, turret_r * 0.7), 0.0, 1))    # its zero line
+    if windage: knurl(sc, (windage - 0.004, 0.083, turret_z), 'x', turret_r + 0.0002, 0.007, 16)
+    for z in rings:
+        for a in (0.8, -0.8):                                                                                       # cap screws, upper left and right
+            d = Vector((math.sin(a), math.cos(a), 0))
+            sc.append(cyl(Vector((0, 0.083, z)) + d * (ring_r - 0.0008), Vector((0, 0.083, z)) + d * (ring_r + 0.0011), 0.0028, None, 10))
+
+def holo_sight(m):
+    """the AR-7's holographic sight: its open window centred on (0, 0.083, -0.03), where the reticle is drawn (open x
+    +-0.0165, y 0.074..0.1005 inside the bezels); hood, base with a QD clamp on the left and a battery cap on the right,
+    the controls on a housing at its back"""
+    m.append(box((0, 0.064, -0.03), (0.036, 0.016, 0.078), 0.004))                                                   # body under the window
+    m.append(box((0, 0.064, 0.0155), (0.032, 0.014, 0.015), 0.002))                                                   # control housing at its back
+    for x in (-0.009, 0.0, 0.009): m.append(box((x, 0.0645, 0.0235), (0.0065, 0.0065, 0.002), 0.0009, 1))             # its three buttons
+    m.append(box((0, 0.0715, 0.0155), (0.034, 0.002, 0.016), 0.0006, 1))                                              # a guard ridge over them
+    m.append(box((0, 0.106, -0.03), (0.048, 0.007, 0.072), 0.003))                                                    # hood
+    for k in range(-2, 3): m.append(box((0, 0.1101, -0.03 + k * 0.012), (0.038, 0.0016, 0.004), 0.0005, 1))          # its grip ridges
+    for sx in (-1, 1):
+        m.append(box((sx * 0.0215, 0.084, -0.03), (0.006, 0.044, 0.072), 0.002))                                       # window posts
+        m.append(plate([(-0.065, 0.072), (-0.065, 0.108), (-0.094, 0.072)], 'x', sx * 0.0185, sx * 0.0245, 0.001))      # hood wings forward
+        for z in (0.006, -0.066):                                                                                     # window bezels, back and front
+            m.append(box((sx * 0.0175, 0.08725, z), (0.002, 0.0305, 0.003), 0.0, 1))
+    for z in (0.006, -0.066):
+        m.append(box((0, 0.1015, z), (0.037, 0.002, 0.003), 0.0, 1)); m.append(box((0, 0.073, z), (0.037, 0.002, 0.003), 0.0, 1))
+    m.append(cyl((0.02, 0.066, 0.012), (0.034, 0.066, 0.012), 0.009, None, 12))                                       # battery cap
+    for k in range(14):
+        a = k * math.tau / 14
+        m.append(box((0.029, 0.066 + math.sin(a) * 0.0092, 0.012 + math.cos(a) * 0.0092), (0.009, 0.0016, 0.0016), 0.0, 1, rot=rot_x(-a)))   # its knurl
+    m.append(box((-0.0165, 0.0555, -0.03), (0.007, 0.01, 0.034), 0.0015))                                             # clamp jaw on the rail's edge
+    m.append(cyl((-0.0198, 0.0545, -0.042), (-0.0222, 0.0545, -0.042), 0.0042, None, 6))                               # cross-bolt's nut
+    m.append(cyl((-0.0175, 0.0635, -0.018), (-0.0215, 0.0635, -0.018), 0.0038, None, 10))                              # QD lever's pivot on the body
+    m.append(box((-0.0205, 0.0635, -0.031), (0.003, 0.006, 0.026), 0.001, 1))                                          # the lever, shut along it
+    m.append(box((-0.0215, 0.0632, -0.045), (0.0045, 0.0085, 0.005), 0.0015))                                         # its thumb tab
 
 def rail(m, z0, z1, y=0.053):
     """a top rail from z0 (rear) to z1 (front), slotted except under the sight"""
     m.append(box((0, y, (z0 + z1) / 2), (0.022, 0.007, z0 - z1), 0.001))
     z = z0 - 0.006
     while z > z1 + 0.006:
-        if not (-0.066 < z < 0.008): m.append(box((0, y + 0.0055, z), (0.022, 0.004, 0.0055)))
+        if not (-0.066 < z < 0.008): m.append(box((0, y + 0.0055, z), (0.022, 0.004, 0.0055), 0.0007, 1))
         z -= 0.012
 
 def pistol_grip(p):
@@ -862,6 +960,7 @@ def straight_mag(name, h, w, d, ribs=2, rake=0.0):
     mg.append(cyl((0, 0.014, d * 0.35), (0, 0.014, -d * 0.4), 0.0045, None, 8))
     part(name, *mg); AO[name] = (0.02, 0.5)
 
+@chamfered
 def build_primaries():
     """The loadouts' primaries (shared/constants.js PRIMARIES), each on the AR-7's receiver so the game's anchors hold:
     pistol grip (0, -0.06, 0.07), magazine well (0, -0.08, -0.068), sight line y = 0.083 at z = -0.03 (a holographic
@@ -950,6 +1049,7 @@ def build_primaries():
     for z in (0.02, -0.15):
         scope.append(torus((0, 0, 0), 0.0175, 0.004, 16, 4)); at(scope[-1], Matrix.Translation((0, 0.083, z)))       # rings
         scope.append(box((0, 0.064, z), (0.018, 0.024, 0.014), 0.002))                                               # ring bases on the rail
+    scope_detail(scope, 0.094, 0.0203, 0.05, 0.0155, 0.108, -0.06, 0.011, (0.02, -0.15), 0.0215, windage=0.04)
     part('gun_dmr_scope', *scope); AO['gun_dmr_scope'] = (0.02, 0.5)
     p.append(plate([(0.14, 0.034), (0.14, -0.015), (0.21, -0.07), (0.36, -0.075), (0.36, 0.03), (0.2, 0.03)], 'x', -0.022, 0.022, 0.006))   # precision stock
     p.append(box((0, 0.05, 0.27), (0.03, 0.022, 0.11), 0.006))                                                       # cheek riser
@@ -1008,6 +1108,7 @@ def build_primaries():
     build_pistol()
     build_attachments()
 
+@chamfered
 def build_attachments():
     """The primaries' attachments (shared/constants.js OPTICS, GRIPS, MUZZLES; models.js drawAttachments), each where
     every gun has its anchor. Optics sit on the top rail with the sight line at (0, 0.083, -0.03) - the reticle drawn in
@@ -1029,6 +1130,7 @@ def build_attachments():
     for z in (0.015, -0.1):
         sc.append(torus((0, 0, 0), 0.0155, 0.0035, 16, 4)); at(sc[-1], Matrix.Translation((0, 0.083, z)))            # rings
         sc.append(box((0, 0.065, z), (0.016, 0.022, 0.012), 0.002))                                                    # their bases on the rail
+    scope_detail(sc, 0.06, 0.0183, 0.033, 0.0135, 0.102, -0.048, 0.008, (0.015, -0.1), 0.019)
     part('att_scope3', *sc); AO['att_scope3'] = (0.02, 0.5)
     vg = [box((0, -0.006, 0), (0.022, 0.012, 0.04), 0.002), cyl((0, -0.01, 0.0), (0, -0.092, 0.008), 0.0135, 0.0145, 14, 40, 0.003)]   # rail clamp, the grip
     for i in range(5): vg.append(cyl((0, -0.03 - i * 0.012, 0.002 + i * 0.0012), (0, -0.034 - i * 0.012, 0.002 + i * 0.0012), 0.0152, None, 14))   # finger rings
@@ -1043,6 +1145,7 @@ def build_attachments():
     for z in (-0.05, -0.145): sp.append(cyl((0, 0, z), (0, 0, z - 0.004), 0.0201, None, 20))                               # seams
     part('att_supp', *sp); AO['att_supp'] = (0.02, 0.55)
 
+@chamfered
 def build_pistol():
     """The P-9 pistol (shared/constants.js WEAPONS[3]; models.js pistolMesh): the bore along -Z at y = 0, muzzle at z =
     -0.135, the sights' line at y = 0.03, the grip raked back 0.3 rad from under the slide's rear (the right hand's frame
@@ -1057,6 +1160,17 @@ def build_pistol():
     m.append(box((0.0148, 0.016, -0.012), (0.0016, 0.01, 0.032), 0.0))                                               # ejection port's edge
     m.append(box((0, 0.0265, -0.117), (0.0042, 0.0075, 0.006), 0.001))                                                 # front sight
     for sx in (-1, 1): m.append(box((sx * 0.0062, 0.0265, 0.047), (0.0048, 0.0075, 0.007), 0.001))                      # rear sight, its notch between
+    # what first person sees of it: the rear sight's base, an anti-glare ribbed top between the sights, front serrations,
+    # the extractor on the right, the slide's back plate with the striker's tip (all of it past 9 m only a pixel or two: dropped
+    # from the middle level, LOD_OVERRIDE)
+    m.append(box((0, 0.0245, 0.047), (0.017, 0.003, 0.008), 0.0008, 1))
+    z = 0.036
+    while z > -0.108:
+        m.append(box((0, 0.0239, z), (0.011, 0.0012, 0.0011), 0.0, 1)); z -= 0.003
+    for z in (-0.084, -0.091, -0.098, -0.105):
+        for sx in (-1, 1): m.append(box((sx * 0.0148, 0.012, z), (0.0016, 0.012, 0.0025), 0.0))
+    m.append(box((0.0149, 0.0165, -0.006), (0.0014, 0.0045, 0.02), 0.0004, 1))
+    m.append(box((0, 0.009, 0.0606), (0.014, 0.017, 0.0016), 0.0005, 1)); m.append(cyl((0, 0.005, 0.061), (0, 0.005, 0.0625), 0.0022, None, 10))
     st.append(cyl((0, 0.0, -0.118), (0, 0.0, -0.135), 0.0074, None, 14))                                               # barrel's crown out of the slide
     st.append(plate([(0.004, -0.014), (0.011, -0.014), (0.014, -0.035), (0.008, -0.037)], 'x', -0.0035, 0.0035, 0.001))   # trigger
     st.append(box((-0.0155, -0.004, -0.022), (0.003, 0.006, 0.024), 0.001))                                            # slide stop
@@ -5940,9 +6054,9 @@ if PREVIEW:
             pts = [o.matrix_world @ Vector(c_) for o in whole for c_ in o.bound_box]
             lo = Vector((min(q.x for q in pts), min(q.y for q in pts), min(q.z for q in pts))); hi = Vector((max(q.x for q in pts), max(q.y for q in pts), max(q.z for q in pts)))
             c, r = (lo + hi) / 2, (hi - lo).length / 2
-            for view, d in (('right', (1.0, 0.25, -0.35)), ('left', (-1.0, 0.3, 0.3))):
+            for view, d in (('right', (1.0, 0.25, -0.35)), ('left', (-1.0, 0.3, 0.3)), ('fp', (-0.3, 0.42, 1.0))):     # fp: from behind, above its left side, as the player sees it
                 for o in COL.objects: o.hide_render = o not in whole
-                d = Vector(d).normalized(); cam.location = c + d * r * 2.3
+                d = Vector(d).normalized(); cam.location = c + d * r * (1.8 if view == 'fp' else 2.3)
                 f = (c - cam.location).normalized(); rt = f.cross(Vector((0, 1, 0))).normalized(); up = rt.cross(f)
                 m = Matrix((rt, up, -f)).transposed().to_4x4(); m.translation = cam.location
                 cam.matrix_world = m; cam.data.clip_start = 0.01; cam.data.clip_end = 20

@@ -1002,6 +1002,10 @@ void main(){
   // (and the container's and bridge deck's: a derivative under the material branches is a gradient op there, and ANGLE
   // on Direct3D flattens the whole chain round it - every material's noise run for every pixel)
   vec3 dLx = dFdx(vLocal), dLy = dFdy(vLocal), dWx = dFdx(wp), dWy = dFdy(wp);
+  // the surface's curvature where the pixel is (1/m, signed: + convex, an edge; - concave, a recess), from how fast the
+  // normal turns against the step across the pixel: the weapons' worn edges and grime (no curvature is baked)
+  vec3 dNx = dFdx(n), dNy = dFdy(n);
+  float curv = (dot(dNx, dWx) + dot(dNy, dWy)) / max(dot(dWx, dWx) + dot(dWy, dWy), 1e-10);
   if (mat == 0) { // plaster over brick: chips, base band, run-off, soot, bullet pocks, relief
     bool clad = vInfo > 50000.0;                                                 // a barn: weatherboarding over a stone plinth
     vec3 tint0 = alb;                                                            // the boards' own colour
@@ -1451,6 +1455,31 @@ void main(){
       spec += algae * 0.25; gloss += algae * 30.0;
       ao *= 0.75 + 0.25 * smoothstep(-0.5, 2.0, wl);
     }
+  } else if (mat >= 29 && mat <= 31) { // a weapon's own surfaces (docs/polish-plan.md 2a): 29 phosphated steel, 30
+    // polymer, 31 anodised aluminium - three responses to the light; edges worn (curv: radius under a few mm), grime in
+    // the recesses and the baked occlusion; the fine grain and stipple fade out where a pixel is wider than they are
+    vec3 q = partCoord();
+    float px = max(length(dLx), length(dLy)) * max(vScale.x, max(vScale.y, vScale.z));
+    float fine = 1.0 - smoothstep(0.0012, 0.004, px);
+    float worn = smoothstep(160.0, 520.0, curv), cav = max(smoothstep(-160.0, -520.0, curv), 1.0 - smoothstep(0.5, 0.95, vAO));
+    if (mat == 29) {        // phosphate: dark, matte, a fine crystalline grain; bright steel on the worn edges
+      float grain = vnoise(q.xy * 190.0 + q.z * 97.0);
+      alb *= 0.9 + 0.22 * (grain - 0.5) * fine;
+      spec = 0.16 + 0.08 * grain * fine; gloss = 24.0;
+      alb = mix(alb, vec3(0.44, 0.44, 0.45), worn * 0.75); spec = mix(spec, 0.65, worn); gloss = mix(gloss, 80.0, worn);
+    } else if (mat == 30) { // polymer: flat, a fine cast stipple, a broad soft sheen; scuffed paler on the edges
+      float st = vnoise(q.xy * 280.0 + q.z * 150.0);
+      alb *= 0.95 + 0.14 * (st - 0.5) * fine;
+      spec = 0.06; gloss = 9.0;
+      alb = mix(alb, alb * 1.4 + 0.025, worn * 0.4);
+    } else {                // anodised aluminium: satin, a tighter sheen, fine machining lines; bright aluminium worn through
+      float lines = vnoise(vec2(q.z * 420.0, q.x * 24.0 + q.y * 24.0));
+      alb *= 0.93 + 0.12 * (lines - 0.5) * fine;
+      spec = 0.3; gloss = 52.0;
+      alb = mix(alb, vec3(0.64, 0.64, 0.66), worn * 0.65); spec = mix(spec, 0.85, worn); gloss = mix(gloss, 120.0, worn);
+    }
+    alb = mix(alb, alb * vec3(0.5, 0.46, 0.38), cav * 0.55);   // oily grime settled in
+    spec *= 1.0 - cav * 0.5;
   } else if (mat == 28) { // polished floor (dev: the model lab's studio plate): a hard, glossy sheen; the sky's reflection below
     spec = 0.9; gloss = 240.0; wetK = 0.0;
   } else if (mat == 26) { // painted steel (cable cars, pumpjacks): enamel with a soft sheen, uneven where it was
