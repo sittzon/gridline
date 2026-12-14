@@ -425,7 +425,7 @@ const TWIST_MAX = 0.7;   // radians the trunk may turn from the feet, standing (
 // ...and less the way a long gun's stance already turns the shoulders (p.blade, the same way as a negative twist): the
 // spine takes three quarters of the twist and all of the blade, and the two together stay inside its 35 degrees
 const twistMax = (p, way) => (way < 0 && p.blade ? Math.min(TWIST_MAX, Math.max(0.3, (0.61 - p.blade) / 0.75)) : TWIST_MAX);
-export const DEATHS = ['death', 'death_fwd', 'death_side', 'death_side_r', 'death_blast', 'death_crouch', 'death_prone'];
+export const DEATHS = ['death', 'death_fwd', 'death_side', 'death_side_r', 'death_blast', 'death_crouch', 'death_prone', 'death_drop'];   // (7: a headshot standing, main.js deathFall)
 // p: { x, y, z, yaw, pitch, speed, vx, vz, vy, crouch, prone, ads, sprint, dead (0..1), seated, drive, airborne, recoil (0..1), deathVar }
 // st: persistent per-soldier state. dt in seconds. Returns world bone matrices in rig.world.
 export function animate(rig, p, st, dt, aimOut) {

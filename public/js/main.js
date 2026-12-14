@@ -9338,13 +9338,13 @@ function deathFall(rp, k, v, w, head = 0) {
   if (rp.prone && blastD >= 6) return 6;
   if (rp.crouch && blastD >= 6) return 5;
   // (docs/polish-plan.md 1d.3) running, he falls the way he was going - a round's push is nothing against his own
-  // pace. (A headshot standing should drop him where he stands: the crouched death played from standing flung an arm
-  // up and twisted - it wants a collapse of its own, authored)
+  // pace - and shot in the head standing or walking, he drops where he stands (death_drop: the legs go at once)
   const sp = Math.hypot(rp.vx || 0, rp.vz || 0);
   if (sp > DEATH_RUN && blastD >= 6) {
     const mf = (-sy * rp.vx - cy * rp.vz) / sp, mr = (cy * rp.vx - sy * rp.vz) / sp;
     return mf > 0.5 ? 1 : mf < -0.5 ? 0 : mr > 0 ? 3 : 2;   // (2: the fall to his left, as shot from his right; 3: to his right)
   }
+  if (head && blastD >= 6 && sp < 2.5) return 7;
   if (l < 0.3) return null;
   if (rt < -0.55) return 2;
   if (rt > 0.55) return 3;

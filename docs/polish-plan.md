@@ -354,9 +354,11 @@ The mocap path stays open and nothing here closes it: a session of your own late
    straight down; a heavy round throws further than a pistol's.
    *Momentum done (2026-12-14):* `deathFall` in `main.js` - a soldier killed at over `DEATH_RUN` (4.2 m/s) falls the
    way he was going (forward, back or to the side he ran), whatever the shot's direction; the reel's
-   `deaths-momentum` (killed mid-sprint: pitches forward onto his face). The headshot's drop wants an authored
-   collapse: the crouched death played from standing flung an arm up and twisted, so it isn't used. The heavier
-   round's longer throw isn't done (it means scaling the clip's travel).
+   `deaths-momentum` (killed mid-sprint: pitches forward onto his face). *A headshot standing or walking drops him
+   where he stands:* `death_drop` (`DEATHS[7]`, `build_characters.py`), death_fwd's fall with the knees going twice
+   as soon, no shove or arch, the head lolling and the arms falling limp from the rifle's hold (the crouched death
+   tried first, played from standing, flung an arm up). Its end is death_fwd's - face down, the arms out to the sides,
+   as death_fwd's own is on the medic. The heavier round's longer throw isn't done (it means scaling the clip's travel).
 
 ### 1e. Missing states - M
 - **Swimming:** treading water and a stroke, blended by speed; the weapon slung. Today a swimmer plays a land gait.

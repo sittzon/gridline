@@ -2988,6 +2988,20 @@ def death_fwd_pose(f):
     # at the end - the left swung under the chest had propped the body 11 cm up)
     return death_layer(P, f, 'back', knock=(0.0, -0.08, 0.0), arch=-14.0, whip=-16.0)
 
+def death_drop_pose(f):
+    """shot in the head standing (main.js deathFall): no shove, no arch - the legs go at once and he drops where he
+    stands onto his knees, folds forward and goes down onto his face, the head lolling, the arms falling limp from the
+    rifle rather than flung. death_fwd's fall to the same end, the knees going sooner and nearly in place"""
+    e, k, bn = settle(f, 0.62)
+    kneel = math.sin(min(1.0, f / 0.42) * math.pi) if f < 0.42 else 0.0   # (on the knees by 0.21, out from under him by 0.42: death_fwd's by 0.25 / 0.5)
+    P = {'pelvis': (84 * e - 30 * bn, 6 * e, -12 * e), 'spine_01': (8 * kneel - 4 * e, 0, 6 * e), 'spine_02': (12 * kneel - 5 * e, 0, 5 * e), 'spine_03': (-6 * e, 0, 0),
+         'neck_01': (14 * kneel - 12 * e + 30 * bn, 0, 20 * e), 'head': (10 * kneel - 10 * e, 0, 38 * e),
+         'thigh_l': (-70 * kneel - 4 * e, -3 * e, 0), 'calf_l': (105 * kneel + 14 * e, 0, 0), 'thigh_r': (-55 * kneel + 3 * e, 5 * e, 3 * e), 'calf_r': (100 * kneel + 30 * e, 0, 0),
+         'foot_l': (50 * e, 0, 0), 'foot_r': (45 * e, 0, 0),
+         'pelvis@': (0, -0.16 * e, -0.84 * e - 0.34 * kneel * (1 - e))}
+    # (the arms from the rifle's hold straight to lying along his sides: no fling, a dead man's arms just fall)
+    return death_layer(P, f, 'back', knock=(0.0, 0.0, 0.0), arch=0.0, whip=6.0, arms=(HOLD_ARMS[0], HOLD_ARMS[1], DEATH_ARMS['back'][2], DEATH_ARMS['back'][3]))
+
 def death_side_pose(f):
     """spun by the hit: staggers, sinks at the knees, then topples onto the left side - the tip-over comes late and
     fast (sinking first keeps the feet on the ground; tipping from standing height had swung them up), landing hard,
@@ -3221,6 +3235,7 @@ def build_clips():
         'death_side_r': (40, False, 0.0, death_side_r_pose),
         'death_blast': (48, False, 0.0, death_blast_pose),
         'death_crouch': (40, False, 0.0, death_crouch_pose),
+        'death_drop':  (40, False, 0.0, death_drop_pose),   # (a headshot standing: main.js deathFall)
         'death_prone': (36, False, 0.0, death_prone_pose),
         'vault':       (24, False, 0.0, vault_pose),
         'mantle':      (30, False, 0.0, mantle_pose),
@@ -3312,7 +3327,7 @@ GROUND = {'idle': 'plant', 'aim': 'plant', 'crouch': 'plant', 'to_prone': 'lie',
           'crouch_strafe_l': 'lift', 'crouch_strafe_r': 'lift', 'crouch_back': 'lift',
           **{f'{pre}diag_{fb}{lr}': 'lift' for pre in ('', 'run_', 'crouch_') for fb in ('f', 'b') for lr in ('l', 'r')},
           'prone': 'lie', 'crawl': 'lie',
-          'death': 'dead', 'death_fwd': 'dead', 'death_side': 'dead', 'death_side_r': 'dead', 'death_blast': 'dead', 'death_crouch': 'dead', 'death_prone': 'dead'}
+          'death': 'dead', 'death_fwd': 'dead', 'death_side': 'dead', 'death_side_r': 'dead', 'death_blast': 'dead', 'death_crouch': 'dead', 'death_drop': 'dead', 'death_prone': 'dead'}
 GROUND_FLAT = 0.06
 Z = Vector((0, 0, 1))
 

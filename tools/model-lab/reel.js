@@ -47,9 +47,11 @@ export const SCENES = [
     actors: [{ at: (t) => ({ x: 0, z: 0, yaw: facing(0, 1) + (PI / 2) * ease((t - 0.6) / 0.25) - PI * ease((t - 2.0) / 0.4) + (PI / 4) * ease((t - 3.4) / 0.2) }) }] },
   { id: 'deaths-standing', title: 'Shot from the front, behind, right and left', secs: 3.4, cam: { from: [0, 1.5, 9.5], at: [0, 0.7, 0], fov: 0.8 },
     actors: [0, 1, 2, 3].map((i) => ({ cls: i % 3, team: i === 3 ? 1 : 0, ...still((i - 1.5) * 2.6, 0, facing(0.25, 1), (t) => dying(t, 0.5 + i * 0.12, i)) })) },
-  // killed sprinting (main.js deathFall: he falls the way he ran, clip 1); he stops where he died, as the server holds him
-  { id: 'deaths-momentum', title: 'Killed sprinting', secs: 3.0, cam: { from: [0, 1.4, 9], at: [0, 0.6, 0], fov: 0.8 },
-    actors: [{ cls: 0, at: (t) => { const t0 = 0.9, u = min(t, t0); return { x: -5.5 + SPRINT * u, z: 0, yaw: facing(1, 0), ...(t < t0 ? { sprint: true } : dying(t, t0, 1)) }; } }] },
+  // killed sprinting (main.js deathFall: he falls the way he ran, clip 1; he stops where he died, as the server holds
+  // him) and shot in the head standing (he drops where he stands: death_drop, clip 7)
+  { id: 'deaths-momentum', title: 'Killed sprinting, and a headshot standing', secs: 3.2, cam: { from: [0, 1.4, 10], at: [0.5, 0.6, 0], fov: 0.8 },
+    actors: [{ cls: 0, at: (t) => { const t0 = 0.9, u = min(t, t0); return { x: -5.5 + SPRINT * u, z: -1, yaw: facing(1, 0), ...(t < t0 ? { sprint: true } : dying(t, t0, 1)) }; } },
+      { cls: 1, ...still(3.2, 1, facing(-0.4, 1), (t) => dying(t, 1.1, 7)) }] },
   // on a slope (stage 'slope': +x runs downhill): facing down it, up it and across it; seen from the side
   { id: 'deaths-slope', title: 'Shot on a slope: facing down, up and across', secs: 3.4, stage: 'slope', cam: { from: [0, 1.4, 9], at: [0, 0.4, 0], fov: 0.8 },
     actors: [[facing(1, 0), 0], [facing(-1, 0), 1], [facing(0, 1), 2]].map(([yaw, v], i) => ({ cls: i, ...still((i - 1) * 2.8, 0, yaw, (t) => dying(t, 0.5 + i * 0.12, v)) })) },
