@@ -182,3 +182,24 @@ test('parachute: bailing out low opens it at once; nothing armed falls as before
   run(f, open, 60, 0, 0);
   assert.equal(f.chute, 0); assert.ok(f.vy < -15, 'a jump off a roof is a plain fall');
 });
+
+test('vault: a sandbag wall running diagonally - its chain of square boxes ~1 m across - is vaulted, not climbed onto', () => {
+  // (a sandbag wall's collision is a chain of world-aligned boxes along its curve, map.js bagWall: where it runs at
+  // 45 degrees each 0.8 m piece of the 0.6 m thick wall is a box ~1 m square, its neighbours overlapping it; MOVE.depth
+  // had been 1.1 m, so most jumps at a curved wall had climbed onto it)
+  const boxes = [], k = Math.SQRT1_2;
+  for (let i = -4; i <= 4; i++) {
+    const cx = i * 0.8 * k, cz = -2 - i * 0.8 * k, e = (0.8 + 0.6) * k / 2;   // the wall along (1, -1), 2 m ahead along -z... turned
+    boxes.push({ min: [cx - e, G0, cz - e], max: [cx + e, G0 + 0.95, cz + e], kind: 0 });
+  }
+  const map = flatMap(boxes), s = soldier();
+  // face the wall square on: its normal is (-1, -1) / sqrt 2 toward the soldier, so he looks along (1, 1)... along -x -z
+  const yaw = Math.PI / 4;   // yaw 0 faces -z; pi/4 faces (-sin, -cos) = (-0.71, -0.71)
+  Object.assign(s, { x: 1.2, z: -0.8 + 1.2, yaw });
+  const inp = (b) => quantizeInput({ buttons: b, yaw, pitch: 0, mx: 0, mz: 1, weapon: 0 });
+  for (let i = 0; i < 20; i++) stepPlayer(s, inp(0), map, DT);
+  let kind = 0;
+  for (let i = 0; i < 120 && !(kind && !s.mv); i++) { stepPlayer(s, inp(kind ? 0 : BTN.JUMP), map, DT); kind ||= s.mv; }
+  assert.equal(kind, MOVE.VAULT);
+  assert.ok(Math.abs(s.y - G0) < 1e-6, `landed on the ground past it (y ${s.y.toFixed(2)})`);
+});

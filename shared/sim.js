@@ -264,7 +264,10 @@ function moveOnFoot(s, map, dt, b, mx, mz, swim, ev) {
 // A jump with a low wall in front, moving forward: over it if it's thin enough and there's somewhere to land on the far
 // side (a vault), else up onto it if there's room to stand on top (a mantle). Found with the same box queries as
 // movement, so the server and the predicting client agree. The move itself is a scripted path (stepClimb).
-const PROBE = 0.2, tmp2 = [];
+// (the far side is looked for with a thin column: the finding column's width had added 0.4 m to every wall's thickness,
+// and a sandbag wall's chain of world-aligned boxes is up to ~1.4 m across where it runs diagonally - those were climbed
+// onto, not vaulted; the landing is checked for room on its own)
+const PROBE = 0.2, FAR_PROBE = 0.05, tmp2 = [];
 function nearBox(map, b, x, z, rad) {
   if (b.fr === undefined) return true;
   map.nearestXZ(b, x, z, nq);
@@ -272,10 +275,10 @@ function nearBox(map, b, x, z, rad) {
   return dx * dx + dz * dz < rad * rad;
 }
 // the highest top of the boxes in a thin column at (x, z) reaching into [y0, y1]; -Infinity: none
-function obstacleTop(map, x, z, y0, y1) {
+function obstacleTop(map, x, z, y0, y1, pr = PROBE) {
   let top = -Infinity;
-  for (const b of map.queryBoxes(x - PROBE, y0, z - PROBE, x + PROBE, y1, z + PROBE, tmp2)) {
-    if (b.ramp || !nearBox(map, b, x, z, PROBE)) continue;
+  for (const b of map.queryBoxes(x - pr, y0, z - pr, x + pr, y1, z + pr, tmp2)) {
+    if (b.ramp || !nearBox(map, b, x, z, pr)) continue;
     const t = boxTop(b, x, z);
     if (t > top) top = t;
   }
@@ -310,7 +313,7 @@ function startClimb(s, map) {
     if (h <= MOVE.vaultMax) {
       for (let k = 1; k * 0.2 <= MOVE.depth + 1e-6; k++) {
         const ex = x + fx * k * 0.2, ez = z + fz * k * 0.2;
-        if (obstacleTop(map, ex, ez, top - 0.3, top - 0.05) !== -Infinity) continue;   // still over the wall
+        if (obstacleTop(map, ex, ez, top - 0.3, top - 0.05, FAR_PROBE) !== -Infinity) continue;   // still over the wall
         const lx = ex + fx * (PLAYER.radius + 0.15), lz = ez + fz * (PLAYER.radius + 0.15);
         const ly = groundUnder(map, lx, lz, top - 0.05);
         if (ly < s.y - MOVE.drop || blocked(map, lx, ly + EPS, lz, PLAYER.height) || blocked(map, ex, top + EPS, ez, PLAYER.crouchHeight)) break;
