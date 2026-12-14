@@ -39,7 +39,7 @@ if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
+import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
@@ -565,17 +565,20 @@ function drawSoldier(p, key) {
   const act = soldierAct(p);
   A.act = act.k; A.actU = act.u; A.openR = act.open; A.openL = 0;
   if (act.k === 3 && act.u < 0.85) A.crouch = true;   // (down on a knee to set a mine or beacon)
+  // afloat in deep water (as the sim's isSwimming: the ground or a box under him deeper than SWIM.depth and him at
+  // the surface): swimming, the rifle stowed (p.swim, dev: forced)
+  A.swim = dead < 0.5 && !p.seated && !p.root && !!map && (p.swim ?? ((map.solidAt ? map.solidAt(p.x, p.z) : map.heightAt(p.x, p.z)) < WATER_LEVEL - SWIM.depth && p.y < WATER_LEVEL - SWIM.depth + 0.15));
   A.body = body && !window.BF?.fullRigs;   // (BF.fullRigs, dev: every soldier on all 67 bones, to compare)
   animate(rig, A, st, animDt);
   // feet on the ground (footIK): standing, walking or crouched up close, faded in and out
-  const ikOn = dead < 0.5 && !p.seated && !p.prone && !A.mv && !A.airborne && !p.root && !p.clip && dist < 28 && !!map;
+  const ikOn = dead < 0.5 && !p.seated && !p.prone && !A.swim && !A.mv && !A.airborne && !p.root && !p.clip && dist < 28 && !!map;
   st.ikK = (st.ikK || 0) + ((ikOn ? 1 : 0) - (st.ikK || 0)) * Math.min(1, animDt * 8);
   if (st.ikK > 0.01 && map) footIK(rig, p.y, footGround, footNormal, st.ikK);
   // the fall: a physical one (ragdoll.js) for the nearest few on a desktop, handed over after the hit's opening;
   // else the clip's, settled on what's under it as it ends (settleBody: turned to the slope, its limbs onto the ground)
   if (dead > 0 && map && !p.seated) {
     for (const r of ragAwake) if (G.time - r.seen > 1) ragAwake.delete(r);   // (one no longer drawn - out of view, its soldier gone - frees its place)
-    if (!st.rag && st.deadT >= RAGDOLL.after && st.deadT < RAGDOLL.until && dist < RAGDOLL.reach && ragdollOn() && ragAwake.size < RAGDOLL.most) { st.rag = new Ragdoll(rig, st.ragPrev); ragAwake.add(st.rag); }
+    if (!st.rag && st.deadT >= RAGDOLL.after && st.deadT < RAGDOLL.until && dist < RAGDOLL.reach && ragdollOn() && map.heightAt(p.x, p.z) > WATER_LEVEL - SWIM.depth && ragAwake.size < RAGDOLL.most) { st.rag = new Ragdoll(rig, st.ragPrev); ragAwake.add(st.rag); }
     if (st.rag) st.rag.seen = G.time;
     if (st.rag) {
       if (!st.rag.asleep) { st.rag.step(Math.min(animDt, 0.05), map, ragPoints(rig, ragPose)); if (st.rag.asleep) ragAwake.delete(st.rag); }   // (the clip's pose, followed a while)
@@ -586,6 +589,7 @@ function drawSoldier(p, key) {
     }
   } else if (st.rag || st.ragPrev) { if (st.rag) ragAwake.delete(st.rag); st.rag = null; st.ragPrev = null; }
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
+  else if (A.swim) { swimHands(rig, p, st, animDt); armIK(rig, swimM, swimM, swimR, swimL, SWIM_GRIP); st.armed = false; }   // swimming: the rifle stowed, the hands sculling
   else if (dead < 0.5 && !p.bare) {   // (bare, dev: the clip's own arms, no weapon)
     // weapon on an aim frame between the shoulders; arms reach it by IK
     const Lm = boneMat(rig, 'upperarm_l'), Rm = boneMat(rig, 'upperarm_r'), mx = (Lm[12] + Rm[12]) / 2, my = (Lm[13] + Rm[13]) / 2, mz = (Lm[14] + Rm[14]) / 2;
@@ -9331,9 +9335,40 @@ let blastNext = 0;
 // the physical fall (ragdoll.js): handed over this long into a death, while the fall is still under way (the hit's opening is the clip's), within reach
 // m of the eye, at most this many falling at once; on a desktop only (phones keep the settled clip). BF.ragdoll:
 // false off, true on any device
-const RAGDOLL = { after: 0.3, until: 1.2, reach: 40, most: 4 };   // (until: not taken over later - a body first seen lying keeps the clip's settled pose)
+const RAGDOLL = { after: 0.3, until: 1.2, reach: 40, most: 4 };   // (until: not taken over later - a body first seen lying keeps the clip's settled pose; nor in water too deep to stand in, where it would sink to the bottom)
 const ragAwake = new Set(), ragPose = new Float32Array(54);
 const ragdollOn = () => (window.BF?.ragdoll ?? deviceClass() === 'desktop') && window.BF?.ragdoll !== false;
+// swimming's hands (drawSoldier, A.swim): a frame at the surface under the shoulders, turned with him (+x right, +y up,
+// -z ahead), the wrists on it. Treading, they scull out and in just under the surface, palms down and tipping with
+// the sweep; swimming, a breaststroke (SWIM_STROKE: reach forward together, sweep out and pull back under the chest,
+// then forward again), blended in with his pace. SWIM_GRIP: the hands' frames (knuckles, palm)
+const SWIM_HANDS = { surf: -0.04, rate: [0.9, 0.85], full: 1.2 };
+const SWIM_STROKE = [[0, 0.08, -0.04, -0.6], [0.3, 0.36, -0.1, -0.38], [0.5, 0.16, -0.26, -0.14], [0.62, 0.07, -0.2, -0.2], [1, 0.08, -0.04, -0.6]];   // [phase, x, y, z]
+const swimM = mat4.create(), swimR = [0, 0, 0], swimL = [0, 0, 0];
+const SWIM_GRIP = { r: { y: [0, 0, -1], z: [0, -1, 0] }, l: { y: [0, 0, -1], z: [0, -1, 0] } };
+const _sw = [0, 0, 0];
+function swimHands(rig, p, st, dt) {
+  const k = Math.min(1, (st.v || 0) / SWIM_HANDS.full);
+  st.swimHand = ((st.swimHand ?? Math.random()) + dt * (SWIM_HANDS.rate[0] + (SWIM_HANDS.rate[1] - SWIM_HANDS.rate[0]) * k)) % 1;
+  const u = st.swimHand, Lm = boneMat(rig, 'upperarm_l'), Rm = boneMat(rig, 'upperarm_r');
+  mat4.compose(swimM, (Lm[12] + Rm[12]) / 2, p.y + SWIM.depth + SWIM_HANDS.surf, (Lm[14] + Rm[14]) / 2, p.yaw, 0, 0, 1, 1, 1);
+  // treading: out and in (s), the palm tipped toward the way it sweeps (c)
+  const s = Math.sin(u * Math.PI * 2), c = Math.cos(u * Math.PI * 2);
+  // the stroke: between its keys, eased
+  let i = 0; while (i < SWIM_STROKE.length - 2 && u > SWIM_STROKE[i + 1][0]) i++;
+  const A = SWIM_STROKE[i], B = SWIM_STROKE[i + 1], e0 = (u - A[0]) / (B[0] - A[0]), e = e0 * e0 * (3 - 2 * e0);
+  _sw[0] = A[1] + (B[1] - A[1]) * e; _sw[1] = A[2] + (B[2] - A[2]) * e; _sw[2] = A[3] + (B[3] - A[3]) * e;
+  const pull = u > 0.22 && u < 0.6 ? Math.sin((u - 0.22) / 0.38 * Math.PI) : 0;   // (the palms turned back as they pull)
+  for (const side of [1, -1]) {
+    const tx = (0.3 + 0.13 * s) * side, ty = -0.03, tz = -0.32 + 0.04 * c;
+    const x = tx + (_sw[0] * side - tx) * k, y = ty + (_sw[1] - ty) * k, z = tz + (_sw[2] - tz) * k;
+    mat4.transformPoint(swimM, x, y, z, side > 0 ? swimR : swimL);
+    const G = side > 0 ? SWIM_GRIP.r : SWIM_GRIP.l;
+    const tip = 0.45 * c * (1 - k), px = side * tip * (1 - k) + side * 0.5 * pull * k, pz = 0.9 * pull * k;
+    const zl = Math.hypot(px, 1, pz); G.z[0] = px / zl; G.z[1] = -1 / zl; G.z[2] = pz / zl;
+    const yl = Math.hypot(0.35, 1); G.y[0] = side * 0.35 / yl; G.y[1] = 0; G.y[2] = -1 / yl;
+  }
+}
 const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
 function deathFall(rp, k, v, w, head = 0) {
   let sx, sz, blastD = Infinity;

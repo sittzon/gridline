@@ -391,6 +391,17 @@ The mocap path stays open and nothing here closes it: a session of your own late
 
 ### 1e. Missing states - M
 - **Swimming:** treading water and a stroke, blended by speed; the weapon slung. Today a swimmer plays a land gait.
+  *Done (2026-12-14), procedural:* `drawSoldier` knows a swimmer as the sim does (`A.swim`: deep water under him and
+  him at the surface); the rifle is stowed as a driver's is, and the hands go by `swimHands` in `main.js` (a frame
+  just under the surface, turned with him, through `armIK`): treading, they scull out and in, palms down and tipping
+  with the sweep; swimming, a breaststroke (`SWIM_STROKE`: reach forward together, sweep out, pull back under the
+  chest), blended in with his pace. `animate` (`SWIM_POSE`, `st.swimT`): the legs cycle slowly (the walk at half
+  weight over the stance, on a clock of its own), the body leans forward about a point at the chest that the sim
+  holds at the surface (0.12 rad treading, to 0.67 at full pace), so the head stays out and the legs swing back, and
+  the neck and head hold the head up out of the lean; no stepping on the spot, no foot IK. A soldier killed in water
+  too deep to stand in keeps the clip's death (the ragdoll would sink him). Reel: `swim` (held up 1.3 m so the land
+  doesn't cut the legs: `lift`); in the sea at Quiet Bend the swimmer's head and pack ride above the surface and the
+  one treading shows head and shoulders, where both had stood holding the rifle up out of the water.
 - **Parachute:** hanging in the harness with hands on the risers (the canopy already draws riser handles), steering
   lean, the flare and a landing run-out or roll.
 - **Wounded:** within the revive window the body isn't a corpse yet: on its back, a hand raised now and then; the

@@ -372,6 +372,9 @@ const ONE_SHOT = { brake: 0.45, push: 0.4 };
 // turning on the spot in steps (animate): each step turns the feet up to `most` (rad) over `dur` s (`fast` for a
 // turn of over 80 degrees still to go), the stepping foot lifted `lift` m at its middle; `first` the foot that opens a
 // turn toward + yaw (0 left, 1 right); a foot within `home` m of its place under the facing counts as home
+// swimming: the legs' cycle (cycles a second, treading + more at full pace `full` m/s), the walk's share of the legs,
+// the lean forward (rad, treading + more at full pace) about a point `pivot` m over the feet
+export const SWIM_POSE = { rate: [0.55, 0.65], full: 1.2, legs: 0.5, lean: [0.12, 0.55], pivot: 1.25 };
 export const TURN = { most: 1.0, dur: 0.3, fast: 0.24, lift: 0.07, first: 0, home: 0.03 };
 const ONE_SHOT_PLANT = { brake: [[0.18, 1], [0.78, 1]], push: [[0, 0.55], [0, 0.2]] };   // (s: the braking step's and the push-off's length, their clips' 14 and 12 frames at ~30 a second)
 const BRAKE = { stop: 4.5, pace: 2.2, start: 5, slow: 1.2, stopK: 0.035, startK: 0.02, most: 0.42, settle: 1.2 };   // the crouch spring's rate (1/s): ~95% of the way in 0.43 s
@@ -476,7 +479,7 @@ export function animate(rig, p, st, dt, aimOut) {
   // what the root faces. The trunk never turns more than 40 degrees from the feet (TWIST_MAX: 30 of it through the
   // spine, a spine's own range): they had waited until 54 and been dragged only from 74 - the reel measured the
   // shoulders 74 degrees round from the hips on a quarter turn, a corkscrew
-  const canPlant = !p.root && !p.seated && !p.prone && !p.mv && !p.airborne && !(p.dead > 0) && !p.clip && (st.v ?? 0) < 0.4;
+  const canPlant = !p.root && !p.seated && !p.prone && !p.swim && !p.mv && !p.airborne && !(p.dead > 0) && !p.clip && (st.v ?? 0) < 0.4;
   const reset = st.footYaw === undefined || !!p.root || !!p.seated || !!p.clip;
   const TS = st.ts || (st.ts = { on: false, j: 0, u: 0, dur: TURN.dur, from: 0, to: 0, k: 0, home: false });
   if (reset || !canPlant) { st.footYaw = reset ? p.yaw : st.footYaw + wrapPi(p.yaw - st.footYaw) * Math.min(1, dt * 12); st.turnStep = false; TS.on = false; }
@@ -531,7 +534,13 @@ export function animate(rig, p, st, dt, aimOut) {
   // out of the crouch, tpU, and the upright poses hand over across the first third, or the shins whipped round at 1300 degrees/s)
   const pk = Math.min(1, tp / 0.3), tpU = tp * tp * (3 - 2 * tp);
   const pf = going ? pk * pk * (3 - 2 * pk) : tp, pe = going ? Math.max(0, Math.min(1, (tp - 0.88) / 0.12)) : 1;
-  const sv = st.v, stand = Math.max(0, (1 - st.crouchT) * (1 - pf) - landC), cr = st.crouchT * (1 - pf) + landC, pr = going ? pf * pe * pe * (3 - 2 * pe) : tp, prT = pf - pr;
+  // swimming (p.swim, st.swimT): treading water - slow cycling legs (the walk at half weight over the stance, on a
+  // clock of its own, SWIM_POSE.rate) - and leaning into a head-up stroke as he moves (the root, below; the hands:
+  // main.js, swimHands)
+  st.swimT = smooth(st.swimT ?? 0, p.swim && !(p.dead > 0) ? 1 : 0, 5, dt);
+  const swT = st.swimT;
+  if (swT > 1e-3) st.swimPh = ((st.swimPh ?? Math.random()) + dt * (SWIM_POSE.rate[0] + SWIM_POSE.rate[1] * Math.min(1, st.v / SWIM_POSE.full))) % 1;
+  const sv = st.v, stand = Math.max(0, (1 - st.crouchT) * (1 - pf) - landC) * (1 - swT), cr = (st.crouchT * (1 - pf) + landC) * (1 - swT), pr = going ? pf * pe * pe * (3 - 2 * pe) : tp, prT = pf - pr;
   const wWalk = sv <= 1.6 ? 1 : tri(sv, 0, 1.6, 5.0);
   const wRun = tri(sv, 1.6, 5.0, 7.4), wSpr = sv >= 7.4 ? 1 : tri(sv, 5.0, 7.4, 99);
   const wsum = Math.max(1e-3, wWalk + wRun + wSpr);
@@ -571,6 +580,7 @@ export function animate(rig, p, st, dt, aimOut) {
   else {
   sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT), null, only);
   sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT, null, only);
+  if (swT > 1e-3) { sampleInto(rig, C.idle, still(C.idle), ground * swT * (1 - SWIM_POSE.legs), null, only); sampleInto(rig, C.walk, st.swimPh, ground * swT * SWIM_POSE.legs, null, only); }
   // (the walk, run and sprint written out: a loop over [[g, w], ...] made four arrays and an iterator a soldier a frame)
   const gk = ground * stand * k / wsum;
   let w = gk * wWalk; if (w > 1e-4) { sampleInto(rig, gW.c[0], ph, w * gW.w[0], null, only); sampleInto(rig, gW.c[1], ph, w * gW.w[1], null, only); }
@@ -616,7 +626,13 @@ export function animate(rig, p, st, dt, aimOut) {
   const root = rig.tmp;
   const backOff = st.proneT * 0.62 * (1 - dead);           // lying down the body extends forward from the hips: keep the head over the player
   if (p.root) root.set(p.root);   // a root given whole: first-person arms fixed to the camera, a rider tilted with the vehicle
-  else mat4.compose(root, p.x - fx * backOff, p.y, p.z - fz * backOff, p.yaw - twist, 0, 0, 1, 1, 1);
+  else {
+    // (swimming: the body leaned forward about a point at the chest, SWIM_POSE.pivot m up, which the sim holds at the
+    // surface - the head stays out and the legs swing back - more the faster he swims)
+    const a = st.swimA = swT * (SWIM_POSE.lean[0] + SWIM_POSE.lean[1] * Math.min(1, sv / SWIM_POSE.full)) * (1 - dead), h = SWIM_POSE.pivot;
+    const sa = Math.sin(a), up = h * (1 - Math.cos(a)), yw = p.yaw - twist;
+    mat4.compose(root, p.x - fx * backOff + Math.sin(yw) * h * sa, p.y + up, p.z - fz * backOff + Math.cos(yw) * h * sa, yw, -a, 0, 1, 1, 1);
+  }
   const bones = rig.def.bones;
   const T = rig.tmp2, Rm = rig.R;
   // (the trunk's procedural layers, hoisted: the same for every bone)
@@ -689,6 +705,7 @@ export function animate(rig, p, st, dt, aimOut) {
       if (i === iS3) preRotateWorld(rig, i, 0, 1, 0, flS * 0.32);
       if (i === iHead) preRotateWorld(rig, i, flz, 0, -flx, -fl * 0.1);
     }
+    if (st.swimA > 1e-3 && (i === iNeck || i === iHead)) preRotateWorld(rig, i, rx, 0, rz, st.swimA * (i === iNeck ? 0.45 : 0.4));   // (swimming: the head held up out of the lean)
     // aim pitch: spread over the chest, neck and head (about the soldier's right axis)
     const share = i === iS2 ? 0.22 : i === iS3 ? 0.28 : i === iNeck ? 0.2 : i === iHead ? 0.3 : 0;
     if (share) preRotateWorld(rig, i, rx, 0, rz, pitch * share);

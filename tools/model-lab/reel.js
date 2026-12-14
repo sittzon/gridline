@@ -14,7 +14,7 @@
 const { PI, sin, cos, atan, atan2, asin, acos, hypot, max, min, abs, round, sqrt } = Math;
 export const FPS = 30, DT = 1 / FPS;
 const CLASSES = ['rifleman', 'medic', 'engineer'];
-const JOG = 5.0, SPRINT = 7.4, AIMED = 3.0, CROUCH = 2.6;   // (constants.js PLAYER: walk, sprint, adsSpeed, crouchSpeed)
+const JOG = 5.0, SPRINT = 7.4, AIMED = 3.0, CROUCH = 2.6, SWIM_PACE = 5.0 * 0.42;   // (constants.js PLAYER: walk, sprint, adsSpeed, crouchSpeed)
 const clamp01 = (x) => max(0, min(1, x)), ease = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
 const facing = (dx, dz) => atan2(-dx, -dz);   // the yaw that looks along (dx, dz): the game looks along (-sin yaw, -cos yaw)
 
@@ -34,6 +34,11 @@ export const SCENES = [
   { id: 'crouch-past', title: 'Crouched advance, from the side', secs: 4.0, cam: { ...SIDE, from: [0, 1.0, 6], at: [0, 0.7, 0] }, actors: [along(-5.2, 5.2, CROUCH, { crouch: true })] },
   { id: 'jog-toward', title: 'Jog, from the front', secs: 3.6, cam: { from: [0.9, 1.4, 7], at: [0, 0.95, 0], fov: 0.62, follow: true },
     actors: [{ at: (t) => ({ x: 0, z: -9 + JOG * t, yaw: facing(0, 1) }) }] },
+  // swimming (main.js A.swim, forced: p.swim), held up `lift` m so the land doesn't cut the legs: one treading water
+  // and turning to look about, one swimming past at the sim's pace (PLAYER.walk x SWIM.speed)
+  { id: 'swim', title: 'Treading water and swimming', secs: 4.0, cam: { from: [0, 2.8, 7.5], at: [0, 2.2, 0], fov: 0.8 },
+    actors: [{ cls: 0, ...still(-1.6, -1, facing(0.4, 1), (t) => ({ swim: true, lift: 1.3, yaw: facing(0.4, 1) + 1.2 * ease((t - 1.6) / 0.5) })) },
+      { cls: 1, at: (t) => ({ x: -4.2 + SWIM_PACE * t, z: 1.2, yaw: facing(1, 0), swim: true, lift: 1.3 }) }] },
   { id: 'jog-by', title: 'Jog past a standing camera at 10 m, as a player sees it', secs: 3.6, cam: { from: [0, 1.62, 10], at: [0, 1.0, 0], fov: 1.36 }, actors: [along(-9, 9, JOG)] },
   { id: 'start-stop', title: 'Start, jog, stop', secs: 4.2, cam: { from: [0, 1.4, 11], at: [0, 0.95, 0], fov: 0.75 },
     // standing 0.6 s, up to pace over 0.35 s, a jog, down to a stop over 0.3 s by 2.9 s, standing on
@@ -222,7 +227,7 @@ export async function runReel(which, ctx) {
       const s = a.at(t), b = a.at(t - DT), n = a.at(t + DT), [x, z] = toWorld(stage, s.x, s.z), r = stage.rot || 0;
       const lvx = (n.x - b.x) / (2 * DT), lvz = (n.z - b.z) / (2 * DT), vx = lvx * cos(r) - lvz * sin(r), vz = lvx * sin(r) + lvz * cos(r);
       return { team: a.team ?? 0, cls: a.cls ?? 0, alive: s.dead ? 0 : 1, dead: 0, reload: 0, weapon: 0, prim: 0, pitch: 0, crouch: false, prone: false, ads: false, sprint: false, vy: 0, walk: 0,
-        ...s, yaw: (s.yaw ?? 0) - r, x, z, y: ground(x, z), vx, vz, speed: hypot(vx, vz), key: `reel:${run}:${sc.id}:${i}` };
+        ...s, yaw: (s.yaw ?? 0) - r, x, z, y: ground(x, z) + (s.lift || 0), vx, vz, speed: hypot(vx, vz), key: `reel:${run}:${sc.id}:${i}` };
     });
     seed = 0x9e3779b9; Math.random = seeded;
     S.reel = { cam: {}, fov: sc.cam.fov, drawn: null };
