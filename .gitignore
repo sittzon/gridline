@@ -30,3 +30,6 @@ tools/mocap/**/take-*.json
 
 # the HD texture pack build's downloads (tools/textures/build.js)
 tools/textures/cache/
+
+# the character build's own cache (tools/blender/build_characters.py): hidden-triangle answers and each class's full-detail mesh
+tools/blender/cache/

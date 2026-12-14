@@ -30,11 +30,12 @@ import { runChecks } from './checks.js';
 import { readModels } from '../blender/model-packs.js';
 import { measureAsset } from './measure.js';
 import { clipError } from '../mocap/retarget.js';
+import { saveFrame, endScene, keepBaseline, serveReelFile, reelPage } from './reel-store.js';
 
 const MOCAP_FILES = new Set(['retarget.js', 'linalg.js']), MOCAP_TAKE = /^take-\d{8}-\d{6}\.3d\.json$/;
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url)), OUT = NOTES_OUT;   // (notes.js: out/, or MODEL_LAB_OUT)
 const MOCAP_TAKES = process.env.MOCAP_TAKES || join(ROOT, 'tools/mocap/out/takes'), MOCAP_CLIPS = process.env.MOCAP_CLIPS || join(ROOT, 'tools/blender/mocap');   // (the motion capture's takes, played on the rig)
-const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['parts.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
+const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['parts.js', 'text/javascript; charset=utf-8'], ['reel.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
 const ID = /^[a-z]+:[\w-]{1,80}$/, SHOT_MAX = 12 << 20, NOTE_MAX = 64 << 10;
 
@@ -152,6 +153,14 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
       const r = switchMap(JSON.parse((await body(req, 1024)).toString('utf8') || '{}').level);
       return sendJson(res, r.ok ? 200 : 400, r, HEADERS);
     }
+    // the reel (reel.js records fixed scenes at a fixed step; reel-store.js keeps them): a frame, a scene's end, the baseline
+    if (name === 'reel-frame') return sendJson(res, 200, saveFrame(url.searchParams.get('scene') || '', Number(url.searchParams.get('frame')), await body(req, 4 << 20)), HEADERS);
+    if (name === 'reel-end') {
+      const r = await endScene(url.searchParams.get('scene') || '', JSON.parse((await body(req, 1 << 20)).toString('utf8') || '{}'));
+      if (r.ok) log(`[model lab] reel ${r.scene}: ${r.frames} frames${r.flags.length ? `, ${r.flags.length} findings` : ''}`);
+      return sendJson(res, r.ok ? 200 : 400, r, HEADERS);
+    }
+    if (name === 'reel-keep') return sendJson(res, 200, keepBaseline(), HEADERS);
     const id = url.searchParams.get('asset') || '';
     if (!ID.test(id)) return sendJson(res, 400, { ok: false, error: 'bad asset id' }, HEADERS);
     await mkdir(join(OUT, 'shots'), { recursive: true });
@@ -210,6 +219,8 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
         res.writeHead(200, { ...HEADERS, 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
         return res.end(readFileSync(join(OUT, 'shots', f)));
       }
+      if (path === '/lab/reel') { res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(reelPage()); }
+      if (path.startsWith('/lab/reel/')) { const [which, file] = path.slice(10).split('/'); return serveReelFile(req, res, which, file || '', HEADERS); }
       if (path.startsWith('/lab/mocap/')) {   // the motion capture's retargeting, run in the page (tools/mocap)
         const f = path.slice(11);
         if (!MOCAP_FILES.has(f)) { res.writeHead(404, HEADERS); return res.end(); }

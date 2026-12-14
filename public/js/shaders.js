@@ -1998,11 +1998,16 @@ uniform float uHeightRes;
 uniform float uSea;   // open sea (the archipelago): clear salt water, turquoise over the sand, blue in the deep
 uniform sampler2D uIceHole;   // where blasts broke the ice (renderer.updateIceHoles): 1/3 at a hole's edge, 0 beyond its cracked rim
 out vec4 outColor;
-// sum of wind-aligned travelling waves (analytic slopes) + fine noise chop
-vec2 waveSlope(vec2 p){
+// sum of wind-aligned travelling waves (analytic slopes) + fine noise chop. dpx, dpy: the water a pixel step covers,
+// each way. A wave whose phase runs on more than a third of a turn from pixel to pixel can't be drawn (it beat against
+// the pixel grid), so it fades out of the slope and into rough - the slope variance it would have had - which widens
+// the sun's glint instead. Each wave by its own direction: one running across the view stays long after one running
+// along it has gone
+vec2 waveSlope(vec2 p, vec2 dpx, vec2 dpy, out float rough){
   vec2 wd = normalize(uWind.xy + vec2(1e-4));
   float ws = uWind.z;
   vec2 g = vec2(0.0);
+  rough = 0.0;
   for (int i = 0; i < 6; i++) {
     float fi = float(i);
     float ang = (fi - 2.5) * 0.32 + sin(fi * 7.1) * 0.15;
@@ -2011,16 +2016,22 @@ vec2 waveSlope(vec2 p){
     float k = 6.2831853 / L, w = sqrt(9.8 * k);
     float steep = (0.035 + ws * 0.006) * (1.0 - fi * 0.08);
     float ph = dot(d, p) * k - w * uTime + fi * 1.7;
-    g += d * steep * cos(ph);
+    float keep = 1.0 - smoothstep(1.0, 2.1, max(abs(dot(d, dpx)), abs(dot(d, dpy))) * k);   // (pixels a wave: 6 .. 3)
+    g += d * steep * cos(ph) * keep;
+    rough += steep * steep * 0.5 * (1.0 - keep * keep);
   }
   float e = 0.08;
   vec2 q = p * 2.2 + uDrift.xy * 0.6;
   float n0 = vnoise(q), nx = vnoise(q + vec2(e, 0.0)), nz = vnoise(q + vec2(0.0, e));
-  g += vec2(nx - n0, nz - n0) / e * (0.015 + ws * 0.002);
+  float chop = 0.015 + ws * 0.002, keepC = 1.0 - smoothstep(0.075, 0.16, max(length(dpx), length(dpy)));   // (the chop: ~0.45 m a cell)
+  g += vec2(nx - n0, nz - n0) / e * chop * keepC;
+  rough += chop * chop * 0.5 * (1.0 - keepC * keepC);
   return g;
 }
 void main(){
   vec2 p = vWorld.xz;
+  vec2 dpx = dFdx(p), dpy = dFdy(p);                                   // the water a pixel covers (derivatives once, up here: ANGLE)
+  float fp = sqrt(abs(dpx.x * dpy.y - dpx.y * dpy.x)) + 1e-4;          // its side in metres, were it square
   // one way out, one shadow lookup, one point-light loop (Direct3D inlines every call: each copy is compiled again)
   float sh = shadowAt(vWorld, vec3(0, 1, 0));
   vec3 outC, plAlb = vec3(0.0), plN = vec3(0.0, 1.0, 0.0); float outA = 1.0, plK = 0.0;
@@ -2042,7 +2053,8 @@ void main(){
     outC = sunLit(ice, vec3(0.0, 1.0, 0.0), vec3(vWorld.x, WATER_Y + 0.05, vWorld.z), mix(0.35, 0.06, drift), mix(90.0, 20.0, drift), 1.0, sh);
     plAlb = ice; plK = 1.0;
   } else {
-  vec2 g = waveSlope(p) * (uSnow > 0.0 ? 0.35 : 1.0);   // (a hole in the ice: sheltered, a ripple)
+  float rough;
+  vec2 g = waveSlope(p, dpx, dpy, rough) * (uSnow > 0.0 ? 0.35 : 1.0);   // (a hole in the ice: sheltered, a ripple)
   // raindrop ripples
   if (uRain > 0.01) {
     vec2 rg = p * 3.0; vec2 id = floor(rg);
@@ -2094,8 +2106,15 @@ void main(){
   // sun glint with sparkle
   vec3 h = normalize(v + uSunDir);
   float nh = max(dot(n, h), 0.0);
-  float sparkle = step(0.985, hash12(floor(p * 18.0) + floor(uTime * 12.0)));
-  col += uSunColor * (pow(nh, 700.0) * 6.0 + pow(nh, 90.0) * 0.25 + pow(nh, 300.0) * sparkle * 4.0) * sh;
+  // The ripples too small to draw at all (capillary waves: most of a breeze's slope variance, Cox and Munk's ~0.003 +
+  // 0.005 a m/s) count once a pixel covers enough water to hold many: from high up the glint is a broad sheen, where
+  // a mirror's pin-point glint on the drawn waves alone had striped every lake black and white from the deploy
+  // screen's camera. The lobe widens with the variance (a Blinn exponent n is a slope variance of ~1/n) and keeps its
+  // energy (peak ~ n). The sparkle's cells are 5.5 cm: gone where a pixel covers more than a few
+  rough += (0.003 + 0.005 * uWind.z) * smoothstep(0.05, 0.6, fp);
+  float sparkle = step(0.985, hash12(floor(p * 18.0) + floor(uTime * 12.0))) * smoothstep(0.2, 0.05, fp);
+  float gn = 1.0 / (1.0 / 700.0 + rough * 2.0), bn = 1.0 / (1.0 / 90.0 + rough * 2.0);
+  col += uSunColor * (pow(nh, gn) * 6.0 * gn / 700.0 + pow(nh, bn) * 0.25 * bn / 90.0 + pow(nh, 300.0) * sparkle * 4.0) * sh;
   plAlb = vec3(0.5 * 0.35); plN = n; plK = 1.0;   // (the lamps on the water: added below, over the foam)
   // shoreline & crest foam, dirty and broken up
   float fn = vnoise(p * 2.4 + vec2(uTime * 0.3, -uTime * 0.2)) * 0.6 + vnoise(p * 7.0 - uTime * 0.5) * 0.4;
@@ -2475,6 +2494,82 @@ void main(){
                 max(texelFetch(uDepth, min(p + ivec2(0, 1), uMax), 0).r, texelFetch(uDepth, min(p + ivec2(1, 1), uMax), 0).r));
   gl_FragDepth = d;
   outColor = vec4(0.0);
+}`;
+// ---------------- Ambient occlusion (renderer.drawAO) ----------------
+// How much of the sky each point of the opaque scene can see, from the depth buffer alone, at half the render size:
+// round each pixel's point in view space, N points on a disc in screen space a metre across in the world (fewer
+// pixels the further off), each counting as cover by how far above the surface's own plane it lies (Alchemy's
+// estimate, a falloff past the radius); the disc turned per pixel by interleaved gradient noise. Fades out past
+// 60-140 m: far off it only darkened the haze. AO_APPLY_FS blurs it by depth and multiplies the scene's colour by it,
+// before the sky, the water and the smoke (so none of those is darkened) and before the weapon in hand
+export const AO_FS = /* glsl */ `
+precision highp float;
+uniform highp sampler2D uDepth;   // the scene's depth, full size (a frame fills its lower-left part)
+uniform ivec2 uMax;               // the full-size frame's last pixel
+uniform vec4 uProj;               // the projection: P[0], P[5], P[8], P[9]
+uniform vec2 uZ;                  // P[10], P[14]: view z from depth
+uniform float uPxR;               // pixels a metre spans at 1 m (P[5] x half the render height)
+uniform float uRadius, uStrength;
+out vec4 outColor;
+vec3 viewAt(ivec2 p) {
+  p = clamp(p, ivec2(0), uMax);
+  float d = texelFetch(uDepth, p, 0).r;
+  vec2 ndc = (vec2(p) + 0.5) / vec2(uMax + 1) * 2.0 - 1.0;
+  float z = -uZ.y / (d * 2.0 - 1.0 + uZ.x);
+  return vec3((ndc.x + uProj.z) * -z / uProj.x, (ndc.y + uProj.w) * -z / uProj.y, z);
+}
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy) * 2;
+  float d = texelFetch(uDepth, clamp(p, ivec2(0), uMax), 0).r;
+  if (d >= 0.99999) { outColor = vec4(1.0, 1e5, 1.0, 1.0); return; }
+  vec3 P = viewAt(p);
+  // the surface's normal from its neighbours, each way the nearer one (a silhouette's far side would bend it)
+  vec3 r = viewAt(p + ivec2(2, 0)) - P, l = P - viewAt(p - ivec2(2, 0));
+  vec3 u = viewAt(p + ivec2(0, 2)) - P, dn = P - viewAt(p - ivec2(0, 2));
+  vec3 dx = abs(r.z) < abs(l.z) ? r : l, dy = abs(u.z) < abs(dn.z) ? u : dn;
+  vec3 n = normalize(cross(dx, dy));
+  if (dot(n, P) > 0.0) n = -n;
+  float dist = -P.z, fade = 1.0 - smoothstep(60.0, 140.0, dist);
+  float rp = uRadius * uPxR / dist;   // the disc's radius in full-size pixels
+  if (fade <= 0.0 || rp < 1.5) { outColor = vec4(1.0, dist, 1.0, 1.0); return; }
+  rp = min(rp, 110.0);
+  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float occ = 0.0, R2 = uRadius * uRadius;
+  const int N = 12;
+  for (int i = 0; i < N; i++) {
+    float t = (float(i) + noise) / float(N);
+    float a = (float(i) + noise) * 2.39996323;   // the golden angle
+    vec2 o = vec2(cos(a), sin(a)) * rp * sqrt(t);
+    vec3 v = viewAt(p + ivec2(o)) - P;
+    float vv = dot(v, v), vn = dot(v, n);
+    occ += max(0.0, vn * inversesqrt(vv + 1e-4) - 0.12) * max(0.0, 1.0 - vv / R2);
+  }
+  float ao = clamp(1.0 - uStrength * occ / float(N), 0.0, 1.0);
+  outColor = vec4(mix(1.0, ao, fade), dist, 1.0, 1.0);   // (its distance beside it, for the blur)
+}`;
+// the occlusion over the scene: each full-size pixel takes a 4 x 4 block of the half-size estimate round it, each
+// weighed by how near its distance (kept beside it, AO_FS's g) is to its own (no darkening bleeding across a
+// silhouette), and is multiplied by it. (Reading the full-size depth for each tap cost twice as much)
+export const AO_APPLY_FS = /* glsl */ `
+precision highp float;
+uniform highp sampler2D uDepth;
+uniform highp sampler2D uAO;
+uniform ivec2 uHalfMax;
+uniform vec2 uNearFar;
+out vec4 outColor;
+float lin(float d) { float n = uNearFar.x, f = uNearFar.y; return n * f / (f - d * (f - n)); }
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float z = lin(texelFetch(uDepth, p, 0).r), k = 1.0 / (0.03 * z + 0.02);
+  ivec2 h = p / 2 - 1;
+  float sum = 0.0, wsum = 0.0;
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+    vec2 a = texelFetch(uAO, clamp(h + ivec2(i, j), ivec2(0), uHalfMax), 0).rg;
+    float w = exp(-abs(a.g - z) * k);
+    sum += a.r * w; wsum += w;
+  }
+  float ao = wsum > 1e-4 ? sum / wsum : 1.0;
+  outColor = vec4(vec3(ao), 1.0);
 }`;
 export const PART_UP_FS = /* glsl */ `
 precision highp float;
@@ -3541,6 +3636,10 @@ void main(){
   vec3 env = r.y > 0.0 ? skyColor(normalize(vec3(r.x, max(r.y, 0.04), r.z))) : uAmbGnd * 1.5;
   col += env * (0.04 + fres * 0.5) * smoothK * (mat == 5 ? 1.1 : mat == 4 || mat == 8 ? 2.0 : 1.0) * mix(1.0, aoSpec, 0.7);
   if (mat == 0 && uFaceOn > 0.5) col += alb * amb * pow(1.0 - ndv, 3.0) * 0.3 * ao;   // the fine down on skin catches the light at its edges
+  // cloth and webbing catch the sky along their edges (the nap of the weave scatters it back at grazing angles): the
+  // soft rim that lifts a figure off what's behind it - in shade a soldier had been one flat dark shape. Most where
+  // the surface faces the sky at all, none from below
+  if (mat == 1 || mat == 2) col += alb * uAmbSky * pow(1.0 - ndv, 2.5) * 0.55 * ao * smoothstep(-0.35, 0.45, n.y);
   col += pointLights(alb, n, wp);
   outColor = vec4(fog(lodTint(col), wp), 1.0);
 }`;

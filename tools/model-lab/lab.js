@@ -210,6 +210,11 @@ const stageAt = [0, 0, 0];   // (the stage as an array: the shadows' centre in t
 const render = R.render.bind(R);
 R.render = (f) => {
   f.title = false;   // the player's own preset, not the title's lighter one
+  if (S.reel) {   // the reel's own camera; each frame drawn is recorded and measured (reel.js)
+    f.overhead = 0; f.cam = { ...f.cam, pos: S.reel.cam.pos, yaw: S.reel.cam.yaw, pitch: S.reel.cam.pitch, roll: 0, fov: S.reel.fov };
+    render(f); S.reel.drawn?.();
+    return;
+  }
   const c = camPose(), o = BF.camOverride, ours = !!o && f.cam.pos[0] === o.pos[0] && f.cam.pos[1] === o.pos[1] && f.cam.pos[2] === o.pos[2];
   if (f.overhead > 0 || !ours) { f.overhead = 0; f.cam = { ...f.cam, pos: c.pos, yaw: c.yaw, pitch: c.pitch, roll: 0, fov: camFov() }; }
   else f.cam = { ...f.cam, fov: camFov() };
@@ -345,6 +350,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = min(0.1, (now - lastT) / 1000); lastT = now;
   if (BF.map.hash !== stageHash) { stage = stageFor(BF.map); stageHash = BF.map.hash; fit(); }
+  if (S.reel) return;   // (the reel has the stage: reel.js sets the soldiers and the camera, a step of game time a frame)
   const a = asset();
   if (!a) return;
   if (isPrim(a) !== primOn) { primOn = isPrim(a); BF.primitiveSoldiers = primOn; }
@@ -1022,3 +1028,10 @@ async function swapMeshes(names) {
 { let want = null; try { want = localStorage.getItem('gl.lab.map'); } catch { /* no storage */ }
   if (want && labMaps.maps.some((m) => String(m.key) === want)) pickMap(want); }
 labReady = true;
+// the reel (?reel=all, or scene ids): fixed scenes of soldiers in motion at a fixed step, recorded and measured (reel.js)
+{ const q = new URLSearchParams(location.search).get('reel');
+  if (q) {
+    const { runReel } = await import('/lab/reel.js');
+    await until(() => BF.chars.CHARS && Object.keys(BF.rigs).length >= 0 && BF.map);
+    runReel(q, { S, R, BF, useMap() { S.stage = 'map'; stage = stageFor(BF.map); stageHash = BF.map.hash; applyToggles(); return stage; }, done() { applyToggles(); fit(); } });
+  } }

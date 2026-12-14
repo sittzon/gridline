@@ -514,8 +514,12 @@ def build_human(cls):
                               ('teeth', 'teeth_base', 'Teeth'), ('tongue', 'tongue01', 'Tongue')):
         if not name: continue
         parts[kind] = HumanService.add_mhclo_asset(mhclo(kind, name), h, asset_type=atype, subdiv_levels=0, material_type='MAKESKIN')
-    dc = parts['teeth'].modifiers.new('dec', 'DECIMATE'); dc.ratio = 0.55
+    # (the inside of a mouth that is shut but for a callout: the teeth had kept 3.9k triangles and the tongue 450 through
+    # every level - a tenth of the full soldier)
+    dc = parts['teeth'].modifiers.new('dec', 'DECIMATE'); dc.ratio = 0.16
     apply_mods(parts['teeth'], keep_armature=True)
+    dc = parts['tongue'].modifiers.new('dec', 'DECIMATE'); dc.ratio = 0.35
+    apply_mods(parts['tongue'], keep_armature=True)
     for k, o in parts.items(): print('ASSET', k, len(o.data.vertices), sorted(g.name for g in o.vertex_groups if g.name in rig.data.bones)[:8])
     # drop helper geometry (joint cubes, clothing helpers) now that everything is fitted
     bm = bmesh.new(); bm.from_mesh(h.data)
@@ -1882,6 +1886,10 @@ CULL_POSES = [('idle', 0.0), ('sprint', 0.3), ('prone', 0.0), ('death_fwd', 1.0)
               ('death_blast', 1.0), ('crouch_walk', 0.3), ('crawl', 0.3), ('slide', 0.5), ('vault', 0.45), ('jump', 0.4), ('mantle', 0.6),
               ('strafe_l', 0.0), ('strafe_l_run', 0.15), ('strafe_r_run', 0.15), ('crouch_strafe_l', 0.2)]   # (the legs spread and crossed: the inner thighs in view)
 HIDDEN_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'model-lab', 'hidden.js')
+# What the build keeps between runs (gitignored): each class's hidden-triangle answer (cull_hidden: three quarters of a
+# full build, and the same answer whenever the joined soldier and its poses are the same) and its finished full-detail
+# mesh (<class>.blend: --stage lods remakes the detail levels from it in minutes). --no-cache: neither read nor written
+CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cache', 'chars')
 
 def cull_hidden(ob, rig):
     import subprocess, tempfile
@@ -1896,6 +1904,11 @@ def cull_hidden(ob, rig):
     clips = build_clips()
     for pb in rig.pose.bones: pb.rotation_mode = 'QUATERNION'
     tmp = tempfile.mkdtemp()
+    # every pose's vertices first (quick), and a hash of everything the answer depends on: the triangles, what may be
+    # taken, the soldier in each pose (to a hundredth of a millimetre) and the tester itself. The same hash, the same
+    # answer: read back instead of cast again (~7 of a class's ~9 minutes)
+    import hashlib
+    poses = []
     for name, u in [(None, 0.0)] + CULL_POSES:
         pose = {} if name is None else CULL_ARMS[name] if name in CULL_ARMS else clips[name][3](u)
         basis = pose_to_basis(rig, pose)
@@ -1904,6 +1917,18 @@ def cull_hidden(ob, rig):
         bpy.context.view_layer.update()
         dg = bpy.context.evaluated_depsgraph_get(); ev = ob.evaluated_get(dg); em = ev.to_mesh()
         co = np.empty(len(em.vertices) * 3, dtype=np.float32); em.vertices.foreach_get('co', co); ev.to_mesh_clear()
+        poses.append((name, u, co))
+    hh = hashlib.sha256(); hh.update(idx.tobytes()); hh.update(flags); hh.update(open(HIDDEN_JS, 'rb').read()); hh.update(b'v1 192 64 0.004')
+    for _, _, co in poses: hh.update(np.round(co * 1e5).astype(np.int32).tobytes())
+    cache = os.path.join(CACHE, f'{ob.name}-{hh.hexdigest()[:24]}.hidden')
+    cached = None
+    if '--no-cache' not in argv and os.path.exists(cache):
+        cached = np.frombuffer(open(cache, 'rb').read(), dtype=np.uint8)
+        if len(cached) != len(tris): cached = None
+    if cached is not None:
+        hidden = cached.copy(); poses = []
+        print('CULL', ob.name, 'as kept from an earlier build:', int(hidden.sum()), 'of', len(tris), 'hidden', flush=True)
+    for name, u, co in poses:
         test = bytes(int(h) | (f & 2) for h, f in zip(hidden, flags))
         with open(os.path.join(tmp, 'in.bin'), 'wb') as f:
             # the bind pose gets the full test (dense: hairline slits along seams, which no pose changes); the others the
@@ -1917,6 +1942,9 @@ def cull_hidden(ob, rig):
         res = np.frombuffer(open(os.path.join(tmp, 'out.bin'), 'rb').read(), dtype=np.uint8)
         hidden &= (res > 0).astype(np.uint8)
         print('CULL', ob.name, name or 'bind', u, 'still hidden', int(hidden.sum()), 'of', len(tris), f'({time.time() - t0:.1f} s)', flush=True)
+    if cached is None and '--no-cache' not in argv:
+        os.makedirs(CACHE, exist_ok=True)
+        with open(cache, 'wb') as f: f.write(hidden.astype(np.uint8).tobytes())
     for pb in rig.pose.bones: pb.location = (0, 0, 0); pb.rotation_quaternion = (1, 0, 0, 0)
     bpy.context.view_layer.update()
     # a polygon goes when all its triangles are hidden
@@ -2118,29 +2146,42 @@ def uv_islands(me, layer='atlas'):
     bm.free()
     return isl, n
 
-def reproject_uvs(src, dst):
+def reproject_uvs(src, dst, skip=()):
     """decimation smears UVs across island seams: give every LOD face the UVs of the source surface, sampled only
-    from the one island its centre lies on"""
+    from the one island its centre lies on. skip: source materials (by index) never sampled from"""
     sme, dme = src.data, dst.data
     isl, n = uv_islands(sme)
     suv = sme.uv_layers['atlas'].data
     tris = {}
     sme.calc_loop_triangles()
-    for t in sme.loop_triangles: tris.setdefault(isl[t.polygon_index], []).append(t)
+    for t in sme.loop_triangles:
+        if t.material_index not in skip: tris.setdefault(isl[t.polygon_index], []).append(t)
     trees = {}
     for k, ts in tris.items():
         verts = [sme.vertices[v].co.copy() for t in ts for v in t.vertices]
         trees[k] = (BVHTree.FromPolygons(verts, [(3 * i, 3 * i + 1, 3 * i + 2) for i in range(len(ts))]), ts)
     allv = [v.co.copy() for v in sme.vertices]
-    alltree = BVHTree.FromPolygons(allv, [tuple(t.vertices) for t in sme.loop_triangles])
-    alltris = list(sme.loop_triangles)
+    alltris = [t for t in sme.loop_triangles if t.material_index not in skip]
+    alltree = BVHTree.FromPolygons(allv, [tuple(t.vertices) for t in alltris])
+    # and by material: a face takes its UVs from the source's faces of its own material where it has any (a brow card
+    # lying on the skin had taken the skin's, and drawn as a dark wedge with the card's alpha over the wrong texels)
+    bym = {}
+    for t in alltris: bym.setdefault(t.material_index, []).append(t)
+    mtrees = {k: (BVHTree.FromPolygons(allv, [tuple(t.vertices) for t in ts]), ts) for k, ts in bym.items()}
+    same = len(dme.materials) == len(sme.materials) and all(a == b for a, b in zip(dme.materials, sme.materials))
     duv = dme.uv_layers['atlas'].data
     from mathutils.geometry import barycentric_transform
     for poly in dme.polygons:
         c = poly.center
-        _, _, ti, _ = alltree.find_nearest(c)
-        if ti is None: continue
-        k = isl[alltris[ti].polygon_index]
+        mt = mtrees.get(poly.material_index) if same else None
+        if mt:
+            _, _, ti, _ = mt[0].find_nearest(c)
+            if ti is None: continue
+            k = isl[mt[1][ti].polygon_index]
+        else:
+            _, _, ti, _ = alltree.find_nearest(c)
+            if ti is None: continue
+            k = isl[alltris[ti].polygon_index]
         tree, ts = trees[k]
         for li in poly.loop_indices:
             co = dme.vertices[dme.loops[li].vertex_index].co
@@ -2159,18 +2200,58 @@ def make_lod(ob, level, tris):
         if m.type == 'ARMATURE': a = lod.modifiers.new('Armature', 'ARMATURE'); a.object = m.object
     bm = bmesh.new(); bm.from_mesh(me)
     mats = me.materials
-    if level >= 2:      # far: no lashes or brows (sub-pixel alpha cards shimmer)
-        kill = [f for f in bm.faces if mats[f.material_index] and ('lash' in mats[f.material_index].name or 'brow' in mats[f.material_index].name)]
+    if level >= 1:      # no lashes from the middle level on (under a pixel past 7 m: decimated, their cards tore into black shards across the eyes), no brows on the far one
+        kill = [f for f in bm.faces if mats[f.material_index] and ('lash' in mats[f.material_index].name or (level >= 2 and 'brow' in mats[f.material_index].name))]
         bmesh.ops.delete(bm, geom=kill, context='FACES')
         bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
     bm.to_mesh(me); bm.free()
     cur = sum(len(p.vertices) - 2 for p in me.polygons)
-    # face is decimated less: 'decimable' weight 1 everywhere except the face
+    # The face is decimated less: 'decimable' weight 1 everywhere but the face's own skin and the eyes. (It had been
+    # everything in the front of the top 30 cm - helmet, headset, straps and scarf with the face - at 0.12: thinned
+    # to its budget, the full soldier kept 58% of its triangles on the head and neck, 13% of its surface, and the
+    # middle level, the one seen from 7 to 34 m, 48%; the torso and its kit, 41% of the surface, got 13%. The budget
+    # now goes where the surface is)
     g = lod.vertex_groups.get('decimable') or lod.vertex_groups.new(name='decimable')
     face_z = max(v.co.z for v in me.vertices) - 0.3
+    keep = set(); whole = set()   # (whole: the eyes and brows, barely thinned - collapsed with the rest, the eyeballs and the brows' cards went to shards)
+    for p in me.polygons:
+        m = mats[p.material_index]; mid = m.get('mid') if m else None
+        if mid == MID['eye'] or (mid == MID['skin'] and not any(k in m.name for k in ('teeth', 'tongue'))): keep.update(p.vertices)
+        if mid == MID['eye'] or (m and 'brow' in m.name): whole.update(p.vertices)
+    # (up close the face keeps its shape; on the middle level, never nearer than 7 m, it barely does, and there the body
+    # below the head is the part held back: the limbs' roundness and the kit's outline are what reads at that range)
+    W = {0: (0.3, 1.0, 0.75), 1: (0.25, 0.45, 0.65)}.get(level, (1.0, 1.0, 1.0))   # (the face, the rest of the head and its gear, the body. The middle level at (0.8, 1, 0.6) left the head 7% of its triangles for 11% of its surface, and at (0.45, 0.8, 0.6) its brows and the helmet's straps still tore into black spikes: the face and its gear need about the protection they had before the re-spread, 0.3)
     for v in me.vertices:
-        protect = v.co.z > face_z and v.co.y < 0.0
-        g.add([v.index], (0.12 if level == 0 else 0.3 if level == 1 else 1.0) if protect else 1.0, 'REPLACE')
+        head = v.co.z > face_z
+        g.add([v.index], 0.05 if v.index in whole and level == 1 else W[0] if head and v.index in keep and v.co.y < 0.02 else W[1] if head else W[2], 'REPLACE')
+    # The eyeballs are thinned on their own from the middle level on, a sphere to a coarser sphere: collapsed with
+    # the face round them they went to dark shards reaching out to the temples. Split off, the rest thinned, then
+    # joined back
+    eye_ob = None
+    if level >= 1:
+        eye_mats = {i for i, m in enumerate(mats) if m and m.get('mid') == MID['eye']}
+        brow_eye = eye_mats | {i for i, m in enumerate(mats) if m and 'brow' in m.name}
+        if eye_mats and any(p.material_index in eye_mats for p in me.polygons):
+            eye_ob = bpy.data.objects.new(lod.name + '_eyes', me.copy()); link(eye_ob); eye_ob.parent = lod.parent; eye_ob.matrix_world = lod.matrix_world.copy()
+            for vg in lod.vertex_groups:
+                if vg.name not in eye_ob.vertex_groups: eye_ob.vertex_groups.new(name=vg.name)
+            for src_, keep_eyes in ((eye_ob, True), (lod, False)):
+                bm = bmesh.new(); bm.from_mesh(src_.data)
+                bmesh.ops.delete(bm, geom=[f for f in bm.faces if (f.material_index in brow_eye) != keep_eyes], context='FACES')
+                bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+                bm.to_mesh(src_.data); bm.free()
+            # (the eyeballs down to a coarser sphere; the brows' cards, in the same piece, kept whole - thinned, their
+            # few triangles stretched into dark wedges over the eyes)
+            ebm = bmesh.new(); ebm.from_mesh(eye_ob.data)
+            et = sum(len(f.verts) - 2 for f in ebm.faces if f.material_index in eye_mats); ebm.free()
+            g2 = eye_ob.vertex_groups.get('decimable')
+            if g2:
+                bw = {v for p in eye_ob.data.polygons if p.material_index not in eye_mats for v in p.vertices}
+                for v in eye_ob.data.vertices: g2.add([v.index], 0.0 if v.index in bw else 1.0, 'REPLACE')
+            ed = eye_ob.modifiers.new('dec', 'DECIMATE'); ed.ratio = min(1.0, ((160 if level == 1 else 60) + sum(len(p.vertices) - 2 for p in eye_ob.data.polygons) - et) / max(1, sum(len(p.vertices) - 2 for p in eye_ob.data.polygons))); ed.use_collapse_triangulate = True
+            if g2: ed.vertex_group = 'decimable'; ed.vertex_group_factor = 1.0
+            select_only(eye_ob); bpy.ops.object.modifier_apply(modifier='dec')
+            cur = sum(len(p.vertices) - 2 for p in me.polygons); tris -= sum(len(p.vertices) - 2 for p in eye_ob.data.polygons)
     ratio = min(1.0, tris / max(1, cur))
     if ratio < 0.999:
         d = lod.modifiers.new('dec', 'DECIMATE'); d.ratio = ratio; d.use_collapse_triangulate = True
@@ -2179,6 +2260,10 @@ def make_lod(ob, level, tris):
         select_only(lod)
         while lod.modifiers[0].name != 'dec': bpy.ops.object.modifier_move_up(modifier='dec')
         bpy.ops.object.modifier_apply(modifier='dec')
+    if eye_ob:   # (the eyes back in: the join keeps their materials, weights and UVs)
+        if 'decimable' in eye_ob.vertex_groups: eye_ob.vertex_groups.remove(eye_ob.vertex_groups['decimable'])
+        select_only(lod, eye_ob); bpy.context.view_layer.objects.active = lod
+        bpy.ops.object.join()
     lod.vertex_groups.remove(lod.vertex_groups['decimable'])
     if ratio < 0.999: reproject_uvs(ob, lod)
     return lod
@@ -2209,6 +2294,11 @@ def make_proxy(ob, level, tris):
     # materials: the nearest source face's
     sme = ob.data; sme.calc_loop_triangles()
     stris = list(sme.loop_triangles)
+    # (never the eyes' or the brows' and lashes': remeshed at 1 cm the eyeballs merge with the lids into one band, and that band shaded as
+    # eyeballs - sclera and iris by the eye centres - showed as a pale, hollow strip across the face. The skin round
+    # them takes it, and the skin shader shades the sockets)
+    eyes = {i for i, m in enumerate(sme.materials) if m and (m.get('mid') == MID['eye'] or any(k in m.name for k in ('lash', 'brow', 'teeth', 'tongue')))}   # (and no brow's or lashes' card: a brow's or lashes' material on a remeshed face cut it out, and the head's dark inside showed through round one eye)
+    stris = [t for t in stris if t.material_index not in eyes]
     tree = BVHTree.FromPolygons([v.co.copy() for v in sme.vertices], [tuple(t.vertices) for t in stris])
     me.materials.clear()
     for m in sme.materials: me.materials.append(m)
@@ -2224,7 +2314,7 @@ def make_proxy(ob, level, tris):
     select_only(lod); bpy.ops.object.modifier_apply(modifier='weights')
     # UVs: the atlas, sampled from the source surface (one island per face, as for the decimated levels)
     if 'atlas' not in me.uv_layers: me.uv_layers.new(name='atlas')
-    reproject_uvs(ob, lod)
+    reproject_uvs(ob, lod, eyes)
     for m in ob.modifiers:
         if m.type == 'ARMATURE': a = lod.modifiers.new('Armature', 'ARMATURE'); a.object = m.object
     return lod
@@ -2342,110 +2432,30 @@ def loop_spline(u, keys):
     return ((2 * f ** 3 - 3 * f * f + 1) * V[j] + (f ** 3 - 2 * f * f + f) * h * m0
             + (-2 * f ** 3 + 3 * f * f) * V[j + 1] + (f ** 3 - f * f) * h * m1)
 
-RUN_SPREAD = -10.0   # (thighs drawn in from the A-pose: the feet land a hand's width apart, either side of the line, never across it)
 
-def run_gait(t, D, hip, knee, foot, drop, base, lean, tilt, rot, obl, sway, spread, impact, knee_u, hip_u):
-    """a running cycle (t 0..1: the left foot strikes at 0, the right at 0.5), as runners move rather than as a
-    fast walk: each foot is on the ground for D of the cycle (the stance), and the hips are lowest at mid-stance -
-    the knee gives under the landing (to `knee[1]` degrees) and drives the body up off it into the flight; a walk
-    vaults over a straight leg and is highest there. In the swing the heel folds up toward the seat (`knee[3]` at
-    knee_u) as the thigh drives through to its highest (`hip[2]` at hip_u), then the shank reaches out and the thigh
-    claws back into the next strike. hip: world flexion of the thigh (strike, toe-off, peak); knee (strike,
-    mid-stance, toe-off, swing peak, late swing); foot: its pitch against the ground (strike, toe-off). The trunk
-    leans into the run from the hips (`lean`, of which `tilt` in the pelvis), its turn with the stride undone by the
-    spine so the shoulders - and the rifle - stay square; each landing folds the trunk a little (`impact`
-    degrees at mid-stance) while the head stays level."""
-    P = {}
-    mid = 0.42 * D                       # (mid-stance: lowest hips, foot flat, knee most bent)
-    c2 = math.cos(4 * math.pi * (t - mid))                       # (twice a cycle: +1 at each mid-stance)
-    tr = math.cos(2 * math.pi * (t - (hip_u - 0.05)))           # (+1 as the left thigh drives through)
-    ob = math.sin(2 * math.pi * (t - mid + 0.25))                # (+1 at the left's mid-stance)
-    for side, ph in (('l', 0.0), ('r', 0.5)):
-        u = (t + ph) % 1.0
-        hw = loop_spline(u, [(0.0, hip[0]), (mid, hip[0] * 0.55), (D, -hip[1]), (hip_u, hip[2])])
-        kn = loop_spline(u, [(0.0, knee[0]), (mid, knee[1]), (D, knee[2]), (knee_u, knee[3]), (0.86, knee[4])])
-        shank = kn - hw                  # (the shank's pitch in the world: + its top forward of the ankle)
-        fa = loop_spline(u, [(0.0, foot[0]), (mid, 0.0), (0.62 * D, 7.0), (0.85 * D, foot[1] * 0.6), (D, foot[1]), (0.5 + 0.5 * D, 10.0)])   # (the heel rising from mid-stance: lifted all at once it flicked 40 degrees in a frame)
-        st_ = fa - shank                 # the foot against the ground through the stance (its pitch in the world)
-        sw = loop_spline(u, [(D, foot[1] - (knee[2] + hip[1])), (D + 0.12, 24.0), (knee_u, 8.0), (0.9, -6.0)])   # and against the shank in the swing
-        w = smooth01(D - 0.04, D + 0.07, u) * (1 - smooth01(0.88, 0.99, u))
-        sp = -spread if side == 'l' else spread
-        # (the hip joints take the pelvis's roll and turn back out of the legs: rolled with the pelvis the standing
-        # foot swung 7 cm out, and turned with it the forward foot came down across the line - the knees track the run)
-        P[f'thigh_{side}'] = (-hw - tilt, sp + obl * ob, rot * tr); P[f'calf_{side}'] = (kn, 0, 0)
-        P[f'foot_{side}'] = (st_ * (1 - w) + sw * w, 0, 0)
-        # the toes stay on the ground as the heel rises into the push-off, then ease straight in the air: a curve of
-        # their own from mid-stance to toe-off, within a few degrees of the heel's lift (fa) all the way (following fa
-        # itself, the sprint's toe bent 14 -> 34 degrees in one frame: its heel rises 45 degrees in two)
-        peak = 0.85 * min(40.0, max(0.0, foot[1] - 4))
-        P[f'ball_{side}'] = (-peak * smooth01(0.45 * D, D, u) * (1 - smooth01(D, D + 0.18, u)), 0, 0)
-    # each landing taken through the trunk: it folds a little over the stance, most at mid-stance, and the neck takes
-    # it back out so the head stays level and steady, as a runner's does (a jolt a frame wide had nodded the head 4
-    # degrees and thrown it 2 cm forward and 3.4 cm back from one frame to the next)
-    load = impact * (0.5 + 0.5 * c2) ** 2
-    trunk = lean - tilt
-    P['pelvis'] = (tilt + 0.3 * load, -obl * ob, -rot * tr)
-    P['spine_01'] = (trunk * 0.3 + 0.25 * load, obl * 0.5 * ob, rot * 0.3 * tr)
-    P['spine_02'] = (trunk * 0.35 + 0.3 * load, obl * 0.3 * ob, rot * 0.35 * tr)
-    P['spine_03'] = (trunk * 0.35 + 0.15 * load, obl * 0.2 * ob, rot * 0.35 * tr)
-    P['neck_01'] = (-lean * 0.45 - 0.5 * load, 0, 0)
-    P['head'] = (-lean * 0.4 - 0.5 * load, 0, 0)
-    P['clavicle_l'] = (0, -1.2 * load / max(1e-6, impact), 0); P['clavicle_r'] = (0, 1.2 * load / max(1e-6, impact), 0)
-    P['pelvis@'] = (sway * ob, 0.0, base - drop * (0.5 + 0.5 * c2))
-    return P
+KNEE_REST = 6.5   # (the legs at rest are not straight: the knee bent 6.5 degrees)
 
-THIGH_L, SHANK_L, HIP_H, ANKLE_H = 0.41, 0.44, 0.92, 0.071   # (the first class's legs, armature metres: lengths, hip and ankle heights at rest)
-THIGH_REST, KNEE_REST = 4.6, 6.5   # (its legs at rest are not straight: the thigh 4.6 degrees forward, the knee bent 6.5)
-
-def leg_to(x, h):
-    """the leg's angles that put the ankle x ahead of the hip joint (behind: negative) and h below it, the knee
-    forward: (the thigh's flexion in the world, the knee's bend), degrees - planted feet stay where the path puts
-    them, where angles authored by hand drift into the ground or off it"""
-    d = max(abs(THIGH_L - SHANK_L) + 1e-3, min(THIGH_L + SHANK_L - 1e-3, math.hypot(x, h)))
-    K = math.acos((THIGH_L ** 2 + SHANK_L ** 2 - d * d) / (2 * THIGH_L * SHANK_L))
-    B = math.acos((THIGH_L ** 2 + d * d - SHANK_L ** 2) / (2 * THIGH_L * d))
-    return math.degrees(math.atan2(x, h) + B), 180 - math.degrees(K)
-
-def crouch_gait(t, D, reach, back, lift, hip, drop, lean, tilt, spread, rot):
-    """a crouched advance (t 0..1, the left foot down at 0): low and hunched, the feet carried along a path - on the
-    ground from `reach` ahead of the hip to `back` behind it over the stance (D of the cycle), lifted `lift` and
-    swung through - and the legs solved to it (leg_to), so a planted foot stays planted; the hips `hip` (metres,
-    from rest) down and lowest at mid-stance by `drop`, the trunk hunched forward `lean` degrees over them with the
-    head up, the pelvis's turn with the stride kept out of the knees and the shoulders"""
-    P = {}
-    mid = 0.45 * D
-    c2 = math.cos(4 * math.pi * (t - mid)); tr = math.cos(2 * math.pi * (t - 0.75))
-    Hh = HIP_H + hip - drop * (0.5 + 0.5 * c2)
-    for side, ph in (('l', 0.0), ('r', 0.5)):
-        u = (t + ph) % 1.0
-        if u < D:                         # stance: along the ground, an even pace
-            f = u / D; x = reach + (back - reach) * f
-            fa = 34.0 * smooth01(0.6, 1.0, f) if f > 0.12 else -6.0 * (1 - f / 0.12)
-            y = ANKLE_H + 0.11 * math.sin(math.radians(max(0.0, fa)))   # (the heel lifting about the ball)
-        else:                             # swing: up, through and reaching down for the next step
-            f = (u - D) / (1 - D); e = f * f * (3 - 2 * f)
-            x = back + (reach - back) * e
-            y = ANKLE_H + 0.11 * math.sin(math.radians(34 * (1 - smooth01(0.0, 0.35, f)))) + lift * math.sin(math.pi * f) ** 1.5
-            fa = 34.0 * (1 - smooth01(0.0, 0.4, f)) - 8.0 * smooth01(0.6, 1.0, f)
-        th, kn = leg_to(x, Hh - y)
-        sp = -spread if side == 'l' else spread
-        P[f'thigh_{side}'] = (THIGH_REST - th - tilt, sp, rot * tr * 0.8); P[f'calf_{side}'] = (kn - KNEE_REST, 0, 0)
-        P[f'foot_{side}'] = (fa - (kn - th) + (KNEE_REST - THIGH_REST), 0, 0)
-        P[f'ball_{side}'] = (-0.85 * max(0.0, fa) if u < D else -0.85 * max(0.0, fa) * (1 - smooth01(0.0, 0.3, (u - D) / (1 - D))), 0, 0)
-    trunk = lean - tilt
-    P['pelvis'] = (tilt, 0, -rot * tr)
-    P['spine_01'] = (trunk * 0.35, 0, rot * 0.35 * tr); P['spine_02'] = (trunk * 0.35, 0, rot * 0.35 * tr); P['spine_03'] = (trunk * 0.3, 0, rot * 0.3 * tr)
-    P['neck_01'] = (-lean * 0.5, 0, 0); P['head'] = (-lean * 0.38, 0, 0)
-    P['pelvis@'] = (0.008 * math.sin(2 * math.pi * (t - mid + 0.25)), 0.0, Hh - HIP_H)
-    return P
-
-# ---- side-steps, crossovers and backpedals: the feet carried along paths and the legs solved to them exactly
-# The first class's legs at rest, armature metres (+X the character's left, -Y forward, +Z up): the pelvis, the left
-# hip, knee, ankle and ball (the right mirrored in X). A bone's turn in a pose dict is about armature axes, and
 # Euler(..., 'ZYX') is Rx @ Ry @ Rz: the leg's own turn (Z) first, then out to the side (Y), then forward (X) - and a
 # bone's turn in the world is its parent's times its own (pose_to_basis), so the IK below is exact on this skeleton.
 LEG_REST = {'pelvis': (0.0, -0.0063, 0.9291), 'hip': (0.1098, 0.0041, 0.9198), 'knee': (0.1482, -0.0294, 0.5114),
             'ankle': (0.1942, -0.0153, 0.0712), 'ball': (0.1972, -0.1423, 0.0082)}
+
+# The gaits solved to a foot's path (path_gait, stride_gait) are keyed for each class on its own legs: author_actions
+# calls use_legs with the class's rig first, which puts that class's joints in LEG_REST and its leg length against
+# the first class's in LEG_K[0]; every length a gait is given (stride, reach, lift, the hips' drop) is in the first
+# class's metres and scaled by it. Solved on the first class's legs for all, a planted foot held still only on the
+# first class: the medic's, 11% shorter in the armature, crept and lunged through each stance (its pace anywhere
+# between 3.4 and 5.5 m/s in one contact of the run)
+LEG_REF = dict(LEG_REST); LEG_K = [1.0]
+def _leg_len(R): return (Vector(R['knee']) - Vector(R['hip'])).length + (Vector(R['ankle']) - Vector(R['knee'])).length
+def use_legs(rig):
+    B = rig.data.bones
+    for key, bone in (('pelvis', 'pelvis'), ('hip', 'thigh_l'), ('knee', 'calf_l'), ('ankle', 'foot_l'), ('ball', 'ball_l')):
+        h = B[bone].head_local; LEG_REST[key] = (abs(h.x) if key != 'pelvis' else h.x, h.y, h.z)
+    LEG_K[0] = _leg_len(LEG_REST) / _leg_len(LEG_REF)
+    if abs(LEG_K[0] - 1) < 0.002 and all((Vector(LEG_REST[k_]) - Vector(LEG_REF[k_])).length < 2e-4 for k_ in LEG_REF):   # (the first class itself: the reference's own rounded numbers, so its clips stay as they were to the byte)
+        LEG_REST.update(LEG_REF); LEG_K[0] = 1.0
+    print('LEGS', ' '.join(f'{k} ({v[0]:.4f}, {v[1]:.4f}, {v[2]:.4f})' for k, v in LEG_REST.items()), f'k {LEG_K[0]:.4f}', flush=True)
 
 def _rest(name, side):
     x, y, z = LEG_REST[name]; return Vector((x if side == 'l' else -x, y, z))
@@ -2501,7 +2511,8 @@ def path_gait(t, way, frames, D, feet, lift, drop, bob, lean, tilt, yaw=0.0, rol
     T = frames / FPS
     a = math.radians({'left': 90.0, 'back': 180.0}.get(way, way))
     dirv = Vector((math.sin(a), -math.cos(a), 0.0))
-    speed = feet['l']['R'] / (D * T)
+    speed = feet['l']['R'] / (D * T)                              # (the first class's: every length below is the class's own, by LEG_K)
+    k = LEG_K[0]; lift, drop, bob, sway = lift * k, drop * k, bob * k, sway * k
     st_c = math.cos(4 * math.pi * (t - low_at * D))               # (+1 at each stance's lowest point)
     side_ph = math.cos(2 * math.pi * (t - 0.5 * D))               # (+1 with the left foot down mid-stance)
     rot_ph = math.sin(2 * math.pi * (t - 0.5 * D))
@@ -2511,7 +2522,7 @@ def path_gait(t, way, frames, D, feet, lift, drop, bob, lean, tilt, yaw=0.0, rol
     fa = {}
     for side, ph in (('l', 0.0), ('r', 0.5)):
         F = feet[side]; u = (t + ph) % 1.0
-        land = Vector((F['at'][0], F['at'][1], 0.0)); R = F['R']
+        land = Vector((F['at'][0] * k, F['at'][1] * k, 0.0)); R = F['R'] * k
         off = land - dirv * R                                     # (where it lifts off)
         if u < D:                                                 # on the ground: the ball planted, moving with the ground
             f = u / D; ball = land + (off - land) * f; h = 0.0
@@ -2542,6 +2553,198 @@ def path_gait(t, way, frames, D, feet, lift, drop, bob, lean, tilt, yaw=0.0, rol
     P['pelvis@'] = pel_off
     P['_legs'] = fa
     return P, speed
+
+def stride_gait(t, frames, speed, R, reach, width, toe, land, off, kick, lift, hips, lean, tilt, yaw, roll, sway, impact, ease=0.7, ease_off=0.3, strike=0.0, flat_at=0.2):
+    """a running cycle straight ahead with the feet on a path (the left foot down at t = 0, the right at 0.5): each
+    is on the ground while the body travels R (m) over it - so for D = R / (speed x the cycle's time) of the cycle,
+    a runner's short contact - and while it's down its ball moves back under the hips at exactly `speed`, the legs
+    solved to it (leg_ik). run_gait keyed the same cycle in joint angles: its thigh swung 28 degrees ahead to 15
+    behind, which carried the foot 0.6 m while the body went 1.3, and the foot slid the rest. The ball lands `reach`
+    ahead of the hips, `width` out from the middle, toed out `toe` degrees, the heel `land` degrees up (a
+    forefoot strike), rolls flat, and the heel rises to `off` by lift-off. In the air the heel folds up toward the
+    seat first (the ball `lift` m up a third of the way through, the foot pitched `kick` degrees: toes down and
+    back), then the knee drives through and the foot reaches for the ground, travelling back at `ease` of the pace
+    as it lands (it claws back: no braking scuff; `ease_off`: its share as it leaves the ground - the heel whips up,
+    it doesn't trail on behind an overstretched leg). hips: (their height against standing as a foot lands and
+    leaves, how much lower at mid-stance), m - a runner sits lower than he stands, since both ends of the stance
+    are reached with the leg at a slant. The trunk leans `lean` (of it `tilt` in the pelvis), the pelvis
+    turns `yaw` with the stride and drops `roll` on the swing side, the spine turning both back so the shoulders and
+    the rifle stay square; each landing folds the trunk `impact` degrees, the neck taking it out. Returns (pose, D)"""
+    T = frames / FPS; D = R / (speed * T)
+    k = LEG_K[0]; R, reach, width, lift, sway = R * k, reach * k, width * k, lift * k, sway * k   # (the class's own legs: use_legs)
+    # the hips' height: h0 as each foot lands and leaves, `dip` lower at mid-stance (a spring taking the weight and
+    # giving it back), and on a body's own arc through the flight between - as high over h0 as leaving the ground at
+    # the stance's own speed takes it, so the two curves meet without a corner. A runner's whole rise and fall is the
+    # two together: ~8.5 cm at 5 m/s, ~6 cm sprinting (docs/human-motion.md). (A cosine from one height to another had
+    # tied the top of the flight to what the landing leg can reach: 5 cm, and the body looked weightless)
+    h0, dip = hips[0] * k, hips[1] * k
+    rise = dip * math.pi * (0.5 - D) / (4 * D)
+    uu = t % 0.5
+    hz = h0 - dip * math.sin(math.pi * uu / D) if uu < D else h0 + rise * 4 * ((uu - D) / (0.5 - D)) * (1 - (uu - D) / (0.5 - D))
+    st_c = math.cos(4 * math.pi * (t - 0.5 * D))                  # (+1 at each mid-stance)
+    side_ph = math.cos(2 * math.pi * (t - 0.5 * D))               # (+1 with the left foot down mid-stance)
+    rot_ph = math.sin(2 * math.pi * (t - 0.5 * D))
+    load = impact * (0.5 + 0.5 * st_c) ** 2
+    pel_rot = (tilt + 0.3 * load, roll * side_ph, yaw * rot_ph)
+    pel_off = (sway * side_ph, 0.0, hz)
+    P = {'pelvis': pel_rot}
+    fa = {}
+    for side, ph, sg in (('l', 0.0, 1.0), ('r', 0.5, -1.0)):
+        u = (t + ph) % 1.0
+        land_p = Vector((width * sg, -reach, 0.0)); off_p = land_p + Vector((0.0, R, 0.0))   # (the ball's place on the ground as the foot lands and as it leaves; ahead is -Y)
+        yawm = Matrix.Rotation(math.radians(toe * sg), 3, 'Z')
+        a_b = _rest('ankle', side) - _rest('ball', side)           # (the ball to the ankle, and to the heel's point of contact, as walk_gait)
+        h_b = Vector((a_b.x, a_b.y * 1.36, 0.0)); a_h = a_b - h_b
+        z0 = LEG_REST['ball'][2]
+        # strike > 0: heel first, the toes that many degrees up, the foot lowered flat about the heel over the first
+        # `flat_at` of the stance - a booted soldier under a load, not a track runner up on his toes
+        ball_strike = land_p + yawm @ h_b + yawm @ Matrix.Rotation(math.radians(-strike), 3, 'X') @ (-h_b) if strike > 0 else land_p
+        if u < D:
+            f = u / D; spot = land_p + (off_p - land_p) * f
+            if strike > 0 and f < flat_at:
+                pitch = -strike * (1 - smooth01(0.0, flat_at, f) ** 0.8)
+                Rf = yawm @ Matrix.Rotation(math.radians(pitch), 3, 'X')
+                ankle = Vector((spot.x, spot.y, z0)) + yawm @ h_b + Rf @ a_h
+            else:
+                pitch = (land * (1 - smooth01(0.0, 0.28, f)) if strike <= 0 else 0.0) + off * smooth01(0.3, 1.0, f) ** 1.25   # (the heel coming up from a third of the way through: later and sharper, the toes bent 33 degrees in one frame)
+                Rf = yawm @ Matrix.Rotation(math.radians(max(0.0, pitch)), 3, 'X')
+                ankle = Vector((spot.x, spot.y, z0)) + Rf @ a_b
+        else:
+            f = (u - D) / (1 - D)
+            Lf = off_p.y - ball_strike.y                           # (how far the ball is carried forward against the hips)
+            m0, m1 = -ease_off * R / D * (1 - D), -ease * R / D * (1 - D)   # (the ball's speed over the swing at each end: back, against the ground)
+            h10, h01, h11 = f ** 3 - 2 * f * f + f, -2 * f ** 3 + 3 * f * f, f ** 3 - f * f
+            y = off_p.y - (h10 * m0 + h01 * Lf + h11 * m1)
+            h = max(0.0, loop_spline(f, [(0.0, 0.0), (0.16, 0.6 * lift), (0.34, lift), (0.58, 0.5 * lift), (0.82, 0.16 * lift)]))
+            h += max(0.0, hz - h0) * smooth01(0.55, 0.75, f)   # (coming down to land, the foot comes down with the body: the hips are still over their landing height, and a foot already at the ground would be out of the leg's reach)
+            h += ball_strike.z * smooth01(0.7, 1.0, f)          # (and the toes are up as the heel comes down)
+            pitch = key_spline(f, [(0.0, off), (0.2, kick), (0.42, 0.8 * kick), (0.68, 0.3 * kick), (0.9, land + 3.0 if strike <= 0 else -0.6 * strike), (1.0, land if strike <= 0 else -strike)])
+            Rf = yawm @ Matrix.Rotation(math.radians(pitch if strike > 0 else max(0.0, pitch)), 3, 'X')
+            ankle = Vector((land_p.x, y, z0 + h)) + Rf @ a_b
+        ent, knee, ok = leg_ik(side, ankle, pel_rot, pel_off, toe * sg, Rf)
+        P.update(ent)
+        # (the toes flat on the ground as the heel rises, straight again in the air)
+        P[f'ball_{side}'] = (-0.9 * min(55.0, max(0.0, pitch)) * (1 if u < D else 1 - smooth01(0.0, 0.3, f)), 0, 0)
+        fa[side] = (knee, ok)
+    trunk = lean - tilt
+    tw = yaw * rot_ph
+    P['spine_01'] = (trunk * 0.3 + 0.25 * load, -roll * 0.5 * side_ph, -tw * 0.35)
+    P['spine_02'] = (trunk * 0.35 + 0.3 * load, -roll * 0.3 * side_ph, -tw * 0.35)
+    P['spine_03'] = (trunk * 0.35 + 0.15 * load, -roll * 0.2 * side_ph, -tw * 0.3)
+    P['neck_01'] = (-lean * 0.45 - 0.5 * load, 0, 0); P['head'] = (-lean * 0.4 - 0.5 * load, 0, 0)
+    P['clavicle_l'] = (0, -1.2 * load / max(1e-6, impact), 0); P['clavicle_r'] = (0, 1.2 * load / max(1e-6, impact), 0)
+    P['pelvis@'] = pel_off
+    P['_legs'] = fa
+    return P, D
+
+def key_spline(x, keys):
+    """a smooth curve through (x, value) keys (x ascending), held at its ends: cubic Hermite with monotone tangents
+    (no overshoot past a key, a key between a rise and a fall a turning point) - loop_spline without the wrap"""
+    if x <= keys[0][0]: return keys[0][1]
+    if x >= keys[-1][0]: return keys[-1][1]
+    j = next(j for j in range(len(keys) - 1) if keys[j][0] <= x < keys[j + 1][0])
+    def sec(i): return (keys[i + 1][1] - keys[i][1]) / max(1e-6, keys[i + 1][0] - keys[i][0])
+    def slope(i):
+        if i == 0: return sec(0)
+        if i == len(keys) - 1: return sec(i - 1)
+        d0, d1 = sec(i - 1), sec(i)
+        return 0.0 if d0 * d1 <= 0 else 2 * d0 * d1 / (d0 + d1)
+    h = keys[j + 1][0] - keys[j][0]; f = (x - keys[j][0]) / h; m0, m1 = slope(j), slope(j + 1)
+    return ((2 * f ** 3 - 3 * f * f + 1) * keys[j][1] + (f ** 3 - 2 * f * f + f) * h * m0
+            + (-2 * f ** 3 + 3 * f * f) * keys[j + 1][1] + (f ** 3 - f * f) * h * m1)
+
+def walk_gait(t, frames, speed, R, reach, width, toe, strike, off, lift, hips, lean, tilt, yaw, roll, sway, flat_at=0.16, ease=0.5):
+    """a walking cycle straight ahead with the feet on a path, and a foot that works as one: the heel comes down
+    first, `strike` degrees of toes-up, and the foot is lowered flat about it over the first `flat_at` of the stance;
+    then it stands flat while the body passes over; then the heel rises about the ball, to `off` degrees by the time
+    the toes leave. Heel and ball both stay where they're put while they carry the weight, moving back under the hips
+    at exactly `speed`: the stance lasts while the body travels R (m) over it. `reach`: how far ahead of the hips the
+    ball's place on the ground is as the heel strikes. In the air the foot is carried through low (`lift` m at the
+    ball) and the toes come up to land on the heel again. A walker vaults over the standing leg: the hips are highest
+    at mid-stance and lowest with both feet down (hips: those two heights against standing, m), swaying `sway` over
+    the standing foot, the pelvis dropping `roll` on the swing side and turning `yaw` with the stride, the spine
+    turning both back. gait() keyed the walk in joint angles, and its feet never held one pace. Returns (pose, D)"""
+    T = frames / FPS; D = R / (speed * T)
+    k = LEG_K[0]; R, reach, width, lift, sway = R * k, reach * k, width * k, lift * k, sway * k   # (the class's own legs: use_legs)
+    low, high = hips[0] * k, hips[1] * k
+    up_c = math.cos(4 * math.pi * (t - 0.5 * D))                  # (+1 at each mid-stance: the top of the vault)
+    side_ph = math.cos(2 * math.pi * (t - 0.5 * D))               # (+1 with the left foot down mid-stance)
+    rot_ph = math.sin(2 * math.pi * (t - 0.5 * D))
+    pel_rot = (tilt, roll * side_ph, yaw * rot_ph)
+    pel_off = (sway * side_ph, 0.0, low + (high - low) * (0.5 + 0.5 * up_c))
+    P = {'pelvis': pel_rot}
+    fa = {}
+    for side, ph, sg in (('l', 0.0, 1.0), ('r', 0.5, -1.0)):
+        u = (t + ph) % 1.0
+        yawm = Matrix.Rotation(math.radians(toe * sg), 3, 'Z')
+        a_b = _rest('ankle', side) - _rest('ball', side)           # (the ball to the ankle, and to the heel's point of contact: under the ankle's back edge, at the ball's height)
+        h_b = Vector((a_b.x, a_b.y * 1.36, 0.0)); a_h = a_b - h_b
+        land_p = Vector((width * sg, -reach, 0.0)); off_p = land_p + Vector((0.0, R, 0.0))   # (the ball's place on the ground at heel strike and at toe-off; ahead is -Y)
+        z0 = LEG_REST['ball'][2]
+        down = Matrix.Rotation(math.radians(-strike), 3, 'X')
+        ball_strike = land_p + yawm @ h_b + yawm @ down @ (-h_b)   # (where the ball is as the heel strikes: toes up, about the heel)
+        if u < D:
+            f = u / D; spot = land_p + (off_p - land_p) * f
+            if f < flat_at:                                       # on the heel, the foot coming down flat
+                pitch = -strike * (1 - smooth01(0.0, flat_at, f) ** 0.8)
+                Rf = yawm @ Matrix.Rotation(math.radians(pitch), 3, 'X')
+                ankle = Vector((spot.x, spot.y, z0)) + yawm @ h_b + Rf @ a_h
+            else:                                                 # flat, then up onto the ball
+                pitch = off * smooth01(0.5, 1.0, f) ** 1.4
+                Rf = yawm @ Matrix.Rotation(math.radians(pitch), 3, 'X')
+                ankle = Vector((spot.x, spot.y, z0)) + Rf @ a_b
+        else:
+            f = (u - D) / (1 - D)
+            L = off_p.y - ball_strike.y                           # (how far the ball is carried forward against the hips)
+            m0, m1 = -0.3 * R / D * (1 - D), -ease * R / D * (1 - D)
+            h10, h01, h11 = f ** 3 - 2 * f * f + f, -2 * f ** 3 + 3 * f * f, f ** 3 - f * f
+            y = off_p.y - (h10 * m0 + h01 * L + h11 * m1)
+            h = key_spline(f, [(0.0, 0.0), (0.22, 0.7 * lift), (0.45, lift), (0.72, 0.55 * lift), (1.0, ball_strike.z)])
+            pitch = key_spline(f, [(0.0, off), (0.25, 0.75 * off), (0.55, 0.12 * off), (0.8, -0.6 * strike), (1.0, -strike)])
+            Rf = yawm @ Matrix.Rotation(math.radians(pitch), 3, 'X')
+            ankle = Vector((off_p.x + (ball_strike.x - off_p.x) * f, y, z0 + h)) + Rf @ a_b
+        ent, knee, ok = leg_ik(side, ankle, pel_rot, pel_off, toe * sg, Rf)
+        P.update(ent)
+        P[f'ball_{side}'] = (-0.9 * min(45.0, max(0.0, pitch)) * (1 if u < D else 1 - smooth01(0.0, 0.3, f)), 0, 0)
+        fa[side] = (knee, ok)
+    trunk = lean - tilt
+    tw = yaw * rot_ph
+    P['spine_01'] = (trunk * 0.35, -roll * 0.5 * side_ph, -tw * 0.35)
+    P['spine_02'] = (trunk * 0.35, -roll * 0.3 * side_ph, -tw * 0.35)
+    P['spine_03'] = (trunk * 0.3, -roll * 0.2 * side_ph, -tw * 0.3)
+    P['neck_01'] = (-lean * 0.5, 0, 0); P['head'] = (-lean * 0.45, 0, 0)
+    P['pelvis@'] = pel_off
+    P['_legs'] = fa
+    return P, D
+
+# the patrol walk (walk_gait): 1.6 m/s at 129 steps a minute, each foot down for 0.5 s, the hips rising and falling 4.6 cm
+WALK = dict(frames=28, speed=1.6, R=0.80, reach=0.42, width=0.085, toe=7, strike=14, off=50, lift=0.07, hips=(-0.05, -0.004),
+            lean=5, tilt=3, yaw=5, roll=4, sway=0.02, ease=0.2)
+
+def walk_clip():
+    """the walk's clip entry, its left foot's stance centred where the walking band's other gaits have theirs"""
+    frames = WALK['frames']; D = walk_gait(0.0, **WALK)[1]; off = GAIT_MID['walk'] - D / 2
+    def fn(t):
+        P, _ = walk_gait((t - off) % 1.0, **WALK)
+        return {k: v for k, v in P.items() if k != '_legs'}
+    return (frames, True, WALK['speed'], fn)
+
+# the forward run and sprint (stride_gait): contacts of 0.18 s and 0.12 s, as a runner's at those paces
+STRIDE = {
+    'run': dict(frames=21, speed=5.0, R=0.82, reach=0.36, width=0.075, toe=6, land=0, off=72, kick=95, lift=0.32, hips=(-0.045, 0.04), lean=12, tilt=8, yaw=7, roll=4, sway=0.012, impact=3.0, ease=0.25, ease_off=0.1, strike=9),
+    'sprint': dict(frames=16, speed=7.4, R=0.84, reach=0.37, width=0.06, toe=4, land=1, off=72, kick=110, lift=0.40, hips=(-0.052, 0.03), lean=20, tilt=12, yaw=8, roll=4, sway=0.008, impact=3.5, ease=0.25, ease_off=0.1),
+}
+
+def stride_clip(name, band='run'):
+    """a clip entry (frames, loop, speed, sampler) for stride_gait, its left foot's stance centred where the band's
+    other gaits have theirs (GAIT_MID): the game blends them at one phase"""
+    spec = STRIDE[name]; frames = spec['frames']
+    D = stride_gait(0.0, **spec)[1]
+    off = GAIT_MID[band] - D / 2
+    def fn(t):
+        P, _ = stride_gait((t - off) % 1.0, **spec)
+        return {k: v for k, v in P.items() if k != '_legs'}
+    return (frames, True, spec['speed'], fn)
 
 def strafe_feet(lead_at, trail_at, R, lead_y, trail_y, lead_yaw, trail_yaw, land, off):
     """moving left: the left foot leads, landing `lead_at` out (m from the middle, + left) and the right trails,
@@ -2601,6 +2804,10 @@ BACK = {
 # trunk hunched forward, the trail leg crossing in front as in the run; the crouched backpedal short-stepped under it
 CROUCH_SIDE = dict(frames=20, D=0.42, feet=strafe_feet(0.34, 0.03, 0.40, 0.10, -0.14, 8, 0, 8, 22), lift=0.11, drop=0.29, bob=0.02,
                    lean=34, tilt=14, yaw=3, roll=1.5, ease=0.15)
+# the crouched advance, straight ahead: as the crouched diagonals, the feet on their own lines (crouch_gait keyed its legs
+# to a path by the first class's lengths alone, and its feet kept no one pace: 2.9 m/s under a clip played at 2.6)
+CROUCH_FWD = dict(way=0, frames=20, D=0.42, feet=diag_feet(0, 0.72, 0.36, 0.14, 0, 6, 22), lift=0.12, drop=0.28, bob=0.04,
+                  lean=38, tilt=16, yaw=4, roll=2.5, ease=0.15)
 CROUCH_BACK = dict(frames=20, D=0.5, feet={'l': {'at': (0.15, 0.10), 'R': 0.48, 'yaw': 6, 'land': 14, 'off': 10},
                                           'r': {'at': (-0.15, 0.10), 'R': 0.48, 'yaw': -6, 'land': 14, 'off': 10}},
                    lift=0.09, drop=0.33, bob=0.015, lean=34, tilt=12, roll=1.5, ease=0.15)
@@ -2665,6 +2872,26 @@ def prone_pose(t=None):
             P[f'calf_{side}'] = (8 + 70 * u, 0, 0)
         P['pelvis'] = (88, 0, 6 * s(t)); P['spine_02'] = (-6, 0, -5 * s(t))
     return P
+
+def pose_spline(f, keys):
+    """a pose from (f, pose) keys (f ascending): every bone's every axis on a smooth curve through its values
+    (key_spline: velocity carried through the keys, no stop at each as blend_pose between neighbours makes)"""
+    names = set().union(*(P for _, P in keys))
+    return {n: tuple(key_spline(f, [(u, P.get(n, (0, 0, 0))[a]) for u, P in keys]) for a in range(3)) for n in names}
+
+def to_prone_pose(f):
+    """going to ground from a crouch (and, played backwards, getting up): forward onto the knees with the trunk coming
+    down over them, the legs shot out behind and the hips lowered, the chest set down last. The game plays it a frame
+    for each share of the way down the soldier is (characters.js animate: proneT), in place of cross-fading the crouch
+    with the lying pose - halfway between those the thighs hung straight down from hips a foot off the ground, and
+    the feet went 36 cm into it. Put on the ground like any lying clip (GROUND: lie)"""
+    knees = {'pelvis': (52, 0, 0), 'spine_01': (2, 0, 0), 'spine_02': (0, 0, 0), 'spine_03': (-2, 0, 0), 'neck_01': (-24, 0, 0), 'head': (-18, 0, 0),
+             'thigh_l': (-66, -9, 0), 'thigh_r': (-58, 9, 0), 'calf_l': (96, 0, 0), 'calf_r': (100, 0, 0), 'foot_l': (38, 0, 0), 'foot_r': (42, 0, 0),
+             'pelvis@': (0, -0.16, -0.55)}                        # (on both knees, the shins along the ground behind, the trunk half down)
+    out = {'pelvis': (78, 0, 0), 'spine_01': (-2, 0, 0), 'spine_02': (-5, 0, 0), 'spine_03': (-7, 0, 0), 'neck_01': (-34, 0, 0), 'head': (-24, 0, 0),
+           'thigh_l': (6, -12, 0), 'thigh_r': (-10, 12, 0), 'calf_l': (14, 0, 0), 'calf_r': (30, 0, 0), 'foot_l': (52, 0, 0), 'foot_r': (50, 0, 0),
+           'pelvis@': (0, -0.06, -0.70)}                          # (the legs out behind, one a beat after the other; the hips a hand off the ground)
+    return pose_spline(f, [(0.0, crouch_pose()), (0.4, knees), (0.74, out), (1.0, prone_pose())])
 
 def jump_pose(f):
     """f 0..1 of the flight (the game picks it from the vertical speed: ~0.2 rising off the ground, 0.45 the top,
@@ -2945,15 +3172,14 @@ def build_clips():
     """name -> (frames, loop, natural speed m/s, sampler(t in 0..1) -> pose dict)"""
     return {
         'idle':        (240, True, 0.0, lambda t: alive(stand(0.0), t)),
-        'walk':        (34, True, 1.6, lambda t: gait(t, 26, 16, 58, 12, 0.018, 7, 6, sway=0.013, lst=3.5, toe=38, strike=13, flex=8)),   # (a patrol walk: soft knees, a little into it)
-        'run':         (22, True, 5.0, lambda t: run_gait(t, 0.36, hip=(28, 15, 58), knee=(18, 42, 18, 110, 42), foot=(-6, 46), drop=0.09, base=0.03,
-                                                          lean=12, tilt=8, rot=7, obl=5, sway=0.01, spread=RUN_SPREAD, impact=3.0, knee_u=0.6, hip_u=0.8)),
-        'sprint':      (18, True, 7.4, lambda t: run_gait(t, 0.29, hip=(33, 15, 74), knee=(22, 46, 22, 128, 48), foot=(4, 52), drop=0.085, base=0.02,
-                                                          lean=20, tilt=12, rot=8, obl=5, sway=0.008, spread=RUN_SPREAD, impact=3.5, knee_u=0.52, hip_u=0.77)),
+        'walk':        walk_clip(),              # (heel first, the feet on a path at the pace: walk_gait)
+        'run':         stride_clip('run'),       # (the feet on a path at the pace: stride_gait)
+        'sprint':      stride_clip('sprint'),
         'crouch':      (240, True, 0.0, lambda t: alive(crouch_pose(), t, 1.2, 0.35, 0.7)),
-        'crouch_walk': (20, True, 2.6, lambda t: crouch_gait(t, 0.55, reach=0.45, back=-0.5, lift=0.13, hip=-0.34, drop=0.02, lean=40, tilt=18, spread=-9, rot=5)),
+        'crouch_walk': side_clip(0, CROUCH_FWD, 'crouch'),
         'prone':       (240, True, 0.0, lambda t: {**prone_pose(), 'spine_02': (-6 + 1.0 * s(t * 2), 0, 0), 'head': (-28 + 0.8 * s(t * 2, 0.3), 0, 5 * s(t, 0.13))}),
         'crawl':       (48, True, 1.15, lambda t: prone_pose(t)),
+        'to_prone':    (16, False, 0.0, to_prone_pose),
         'aim':         (240, True, 0.0, lambda t: alive(aim_pose(), t, 0.8, 0.3, 0.0)),
         'jump':        (24, False, 0.0, jump_pose),
         'death':       (40, False, 0.0, death_pose),
@@ -3045,7 +3271,7 @@ def pose_to_basis(rig, pose):
 #   lie    the trunk raised to rest on the ground if it's under it, then the legs lifted as above
 #   dead   as lie, and the arms too (a living soldier's arms are on the rifle by IK in the game)
 # The clips are solved on the first class's skeleton and shared, as before.
-GROUND = {'idle': 'plant', 'aim': 'plant', 'crouch': 'plant',
+GROUND = {'idle': 'plant', 'aim': 'plant', 'crouch': 'plant', 'to_prone': 'lie',
           'walk': 'lift', 'run': 'lift', 'sprint': 'lift', 'crouch_walk': 'lift', 'jump': 'lift', 'vault': 'lift', 'mantle': 'lift', 'slide': 'lift',
           'strafe_l': 'lift', 'strafe_r': 'lift', 'strafe_l_run': 'lift', 'strafe_r_run': 'lift', 'back': 'lift', 'back_run': 'lift',
           'crouch_strafe_l': 'lift', 'crouch_strafe_r': 'lift', 'crouch_back': 'lift',
@@ -3277,6 +3503,7 @@ def author_actions(rig, clips, ground=None):
     """keyframe every clip as a Blender action on the rig (inspectable in Blender) and return sampled data; ground (a
     Ground): each frame put in contact with the ground first (GROUND)"""
     rig.animation_data_create()
+    use_legs(rig)
     sampled = {}
     for name, spec in clips.items():
         frames, loop, speed, fn = spec[:4]
@@ -3456,6 +3683,12 @@ def copy_clip(old, c, n, blob):
     c = dict(c); c['off'] = len(blob); blob += seg
     return c
 
+def gait_paces():
+    """each class's own pace for each gait into the manifest (tools/model-lab/gait.js --write): measured on the
+    class's skeleton from the files just written - the pace at which the clip's feet stay where they're put"""
+    import subprocess
+    subprocess.run(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'model-lab', 'gait.js'), '--write', '--dir', OUT], check=True)
+
 def write_clips_only():
     """--stage clips: the clips authored and put on the ground again, the meshes in OUT kept to the byte (~20 s a class
     against ~7 min for a full build). Each class is built for its skeleton, and its clips are solved on its far level
@@ -3509,6 +3742,48 @@ def write_clips_only():
     with open(path + '.bin', 'wb') as f: f.write(blob)
     with open(path + '.json', 'w') as f: json.dump(man, f, separators=(',', ':'))
     print('WROTE clips', len(blob) // 1024, 'KB', flush=True)
+    gait_paces()
+
+def write_lods_only():
+    """--stage lods: the three detail levels made again from each class's kept full-detail mesh (CACHE/<class>.blend,
+    saved by the last full build), everything else as it is - the body, kit, hidden-triangle cull, atlas and textures
+    aren't touched, and every clip is copied to the byte. For work on how a level is thinned (make_lod's weights,
+    LOD_TRIS, the proxy): a few minutes against most of an hour. A class with no kept mesh, or left out by --only,
+    keeps its levels as they are. (The clips were put on the ground against the far level as it was: remake them,
+    --stage clips, if the far level's shape changes much.)"""
+    import subprocess
+    path = os.path.join(OUT, 'characters')
+    old = open(path + '.bin', 'rb').read(); man = json.load(open(path + '.json'))
+    blob = bytearray(); nb = len(man['boneNames'])
+    man['clips'] = {n: copy_clip(old, c, nb, blob) for n, c in man['clips'].items()}
+    for cls, entry in man['classes'].items():
+        f = os.path.join(CACHE, cls + '.blend')
+        if (ONLY and cls not in ONLY) or not os.path.exists(f):
+            if not (ONLY and cls not in ONLY): print('LODS', cls, 'has no kept mesh (run a full build once): left as it is', flush=True)
+            for lod in entry['lods']:
+                vb, ib = old[lod['vo']:lod['vo'] + lod['vc'] * 32], old[lod['io']:lod['io'] + lod['ic'] * (4 if lod['u32'] else 2)]
+                while len(blob) % 4: blob.append(0)
+                lod['vo'] = len(blob); blob += vb
+                while len(blob) % 4: blob.append(0)
+                lod['io'] = len(blob); blob += ib
+        else:
+            t0 = time.time()
+            bpy.ops.wm.open_mainfile(filepath=f)
+            global SCENE; SCENE = bpy.context.scene   # (the opened file's: the one the build started with is gone)
+            lod0 = next(o for o in bpy.data.objects if o.type == 'MESH' and o.get('lod0_of') == cls)
+            rig = next(m.object for m in lod0.modifiers if m.type == 'ARMATURE')
+            LT = LOD_TRIS_DETAIL if CLASSES[cls].get('detail') else LOD_TRIS
+            lods = [make_lod(lod0, 0, LT[0]), bake_body(make_lod(lod0, 1, LT[1])), bake_body(make_proxy(lod0, 2, LT[2]))]
+            tmp = {'classes': {}}
+            export_class(cls, rig, lods, None, OUT, blob, tmp)
+            entry.update({k: v for k, v in tmp['classes'][cls].items() if k in ('scale', 'height', 'bones', 'lods')})
+            print('LODS', cls, [l['ic'] // 3 for l in entry['lods']], f'({time.time() - t0:.0f} s)', flush=True)
+        if 'clips' in entry: entry['clips'] = {n: copy_clip(old, c, len(c['bones']), blob) for n, c in entry['clips'].items()}
+    with open(path + '.bin', 'wb') as f_: f_.write(blob)
+    with open(path + '.json', 'w') as f_: json.dump(man, f_, separators=(',', ':'))
+    print('WROTE lods', len(blob) // 1024, 'KB', flush=True)
+    subprocess.run(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'flush-layers.js'), OUT], check=True)
+    gait_paces()
 
 def main():
     if STAGES == ['small']:   # --stage small: only the half-size maps of the classes already in OUT (write_small), into its manifest
@@ -3518,6 +3793,7 @@ def main():
         with open(path, 'w') as f: json.dump(man, f, separators=(',', ':'))
         print('WROTE small maps', list(man['classes'])); return
     if STAGES == ['clips'] or STAGES == ['mocap']: return write_clips_only()
+    if STAGES == ['lods']: return write_lods_only()
     blob, manifest = bytearray(), {'version': 2, 'format': 'normal map: rg = tangent normal xy, b = roughness; pos f32x3 | normal i8x4 (w=mat) | tangent i8x4 (w=sign) | uv u16x2 | joints u8x4 | weights u8x4; clips f32 loc3 quat4 (wxyz) per bone per frame', 'classes': {}}
     clips_done = False
     for cls in CLASSES:
@@ -3561,9 +3837,10 @@ def main():
         if '--no-cull' not in argv: cull_hidden(lod0, rig)
         pack_atlas(lod0)
         bake_images(cls, lod0, OUT)
-        if '--save-lod0' in argv:   # (dev: the joined, atlased character before its LODs, to try LOD methods on: <dir>/<cls>.blend)
-            d_ = argv[argv.index('--save-lod0') + 1]; os.makedirs(d_, exist_ok=True)
-            bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(os.path.join(d_, cls + '.blend')), copy=True)
+        if '--save-lod0' in argv or '--no-cache' not in argv:   # the joined, culled, atlased character before its levels: <dir>/<cls>.blend (--stage lods starts from it)
+            d_ = argv[argv.index('--save-lod0') + 1] if '--save-lod0' in argv else CACHE; os.makedirs(d_, exist_ok=True)
+            lod0['lod0_of'] = cls
+            bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(os.path.join(d_, cls + '.blend')), copy=True, compress=True)
         LT = LOD_TRIS_DETAIL if CLASSES[cls].get('detail') else LOD_TRIS
         lods = [make_lod(lod0, 0, LT[0]), bake_body(make_lod(lod0, 1, LT[1])), bake_body(make_proxy(lod0, 2, LT[2]))]   # (the far one remeshed: make_proxy; the mid and far on the body bones: bake_body)
         sampled = author_actions(rig, all_clips(), Ground(rig, lods[2]))   # (on this class's own skeleton: CLASS_TRACKS)
@@ -3587,5 +3864,6 @@ def main():
         # depth buffer: the smaller of each pair is grown a fraction of a millimetre (tools/blender/flush-layers.js)
         import subprocess
         subprocess.run(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'flush-layers.js'), OUT], check=True)
+        gait_paces()
 
 main()

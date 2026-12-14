@@ -72,6 +72,13 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       }
       classes[name].clips = own;
     }
+    // the class's own pace for each gait (tools/model-lab/gait.js --write, run by the build): the clips are keyed on the
+    // first class's legs, and shorter legs carry a planted foot less far - played at one pace for all, the others' slid
+    if (c.speeds) {
+      const own = classes[name].clips === clips ? { ...clips } : classes[name].clips;
+      for (const [cn, v] of Object.entries(c.speeds)) if (own[cn] && v > 0) own[cn] = { ...own[cn], speed: v };
+      classes[name].clips = own;
+    }
   }
   return { boneNames: manifest.boneNames, nb, clips, classes };
 }
@@ -386,6 +393,10 @@ function gaitDirs(C, band, a, out) {
 }
 const _gd = { walk: { c: [null, null], w: [0, 0], stride: 1 }, run: { c: [null, null], w: [0, 0], stride: 1 },
   sprint: { c: [null, null], w: [0, 0], stride: 1 }, crouch: { c: [null, null], w: [0, 0], stride: 1 } };
+const TWIST_MAX = 0.7;   // radians the trunk may turn from the feet, standing (animate: turning on the spot)
+// ...and less the way a long gun's stance already turns the shoulders (p.blade, the same way as a negative twist): the
+// spine takes three quarters of the twist and all of the blade, and the two together stay inside its 35 degrees
+const twistMax = (p, way) => (way < 0 && p.blade ? Math.min(TWIST_MAX, Math.max(0.3, (0.61 - p.blade) / 0.75)) : TWIST_MAX);
 export const DEATHS = ['death', 'death_fwd', 'death_side', 'death_side_r', 'death_blast', 'death_crouch', 'death_prone'];
 // p: { x, y, z, yaw, pitch, speed, vx, vz, vy, crouch, prone, ads, sprint, dead (0..1), seated, drive, airborne, recoil (0..1), deathVar }
 // st: persistent per-soldier state. dt in seconds. Returns world bone matrices in rig.world.
@@ -410,17 +421,20 @@ export function animate(rig, p, st, dt, aimOut) {
   else if (st.inAir) { st.inAir = false; st.land = Math.min(1, Math.max(0.2, -(st.fallV ?? 0) / 9)); st.landT = 0; st.fallV = 0; }
   if (st.land) { st.landT += dt; const t = st.landT; st.landK = st.land * (t < 0.07 ? t / 0.07 : Math.max(0, 1 - (t - 0.07) / 0.38) ** 2); if (t > 0.45) st.land = st.landK = 0; }
   // turning on the spot: standing still the feet stay planted while the aim turns (the trunk twists to it); past
-  // ~55 degrees, or once the aim has settled 20 degrees or more off, the feet step round to it (a couple of short
-  // steps from the walk). Moving, the feet follow the aim at once. st.footYaw is what the root faces
+  // ~32 degrees, or once the aim has settled 20 degrees or more off, the feet step round to it (a couple of short
+  // steps from the walk, quicker the further there is to go). Moving, the feet follow the aim at once. st.footYaw is
+  // what the root faces. The trunk never turns more than 40 degrees from the feet (TWIST_MAX: 30 of it through the
+  // spine, a spine's own range): they had waited until 54 and been dragged only from 74 - the reel measured the
+  // shoulders 74 degrees round from the hips on a quarter turn, a corkscrew
   const canPlant = !p.root && !p.seated && !p.prone && !p.mv && !p.airborne && !(p.dead > 0) && !p.clip && (st.v ?? 0) < 0.4;
   const reset = st.footYaw === undefined || !!p.root || !!p.seated || !!p.clip;
   if (reset || !canPlant) { st.footYaw = reset ? p.yaw : st.footYaw + wrapPi(p.yaw - st.footYaw) * Math.min(1, dt * 12); st.turnStep = false; }
   else {
     const off = wrapPi(p.yaw - st.footYaw), turning = Math.abs(wrapPi(p.yaw - (st.lastYaw ?? p.yaw))) > dt * 0.35;
     st.aimStill = turning ? 0 : (st.aimStill || 0) + dt;
-    if (!st.turnStep && (Math.abs(off) > 0.95 || (Math.abs(off) > 0.35 && st.aimStill > 0.45))) st.turnStep = true;
+    if (!st.turnStep && (Math.abs(off) > Math.min(0.56, twistMax(p, off) - 0.05) || (Math.abs(off) > 0.35 && st.aimStill > 0.45))) st.turnStep = true;
     if (st.turnStep) {
-      const step = Math.sign(off) * Math.min(Math.abs(off), dt * 3.6);
+      const step = Math.sign(off) * Math.min(Math.abs(off), dt * Math.max(3.6, Math.min(7.5, Math.abs(off) * 6)));
       st.footYaw += step; st.stepPh = ((st.stepPh ?? 0) + Math.abs(step) * 0.7) % 1;
       if (Math.abs(off) < 0.03) st.turnStep = false;
     }
@@ -428,7 +442,8 @@ export function animate(rig, p, st, dt, aimOut) {
   st.lastYaw = p.yaw;
   st.stepW = smooth(st.stepW ?? 0, st.turnStep ? 1 : 0, st.turnStep ? 10 : 6, dt);
   let twist = reset ? 0 : wrapPi(p.yaw - st.footYaw);
-  if (Math.abs(twist) > 1.3) { twist = Math.sign(twist) * 1.3; st.footYaw = p.yaw - twist; }   // (a snap turn: the feet carried round with it)
+  const tMax = twistMax(p, twist);
+  if (Math.abs(twist) > tMax) { twist = Math.sign(twist) * tMax; st.footYaw = p.yaw - twist; }   // (a snap turn: the feet carried round with it)
   st.twist = twist;
   // travel direction relative to facing (st.dir, radians: 0 ahead, + to the right, ±π behind): the gaits are blended
   // by it (gaitDirs: ahead, the diagonals, to the side, backing off), each stepping that way with the shoulders square.
@@ -444,7 +459,16 @@ export function animate(rig, p, st, dt, aimOut) {
   // by the way the soldier travels, gaitDirs), the phase run at the blend's own stride so that a
   // planted foot stays planted
   const landC = (st.landK || 0) * 0.65 * (1 - st.crouchT) * (1 - st.proneT);   // (the landing's dip: a share of the crouch)
-  const sv = st.v, stand = (1 - st.crouchT) * (1 - st.proneT) - landC, cr = st.crouchT * (1 - st.proneT) + landC, pr = st.proneT;
+  // Going to ground and getting up follow a clip of their own (to_prone: from the crouch onto the knees, the legs out
+  // behind, the chest down), a frame of it for each share of the way down (proneT). The lying pose takes over only at
+  // its end, and the upright ones give way to it within the first third: cross-faded with the lying pose all the way,
+  // the legs hung straight down from hips half-way to the ground and the feet went 36 cm into it
+  const tp = st.proneT, TP = C.to_prone, going = !!TP && tp > 0.002 && tp < 0.998;
+  // (proneT closes on its end like a spring let go - an eighth of the way in the first frame: the clip's own time eases
+  // out of the crouch, tpU, and the upright poses hand over across the first third, or the shins whipped round at 1300 degrees/s)
+  const pk = Math.min(1, tp / 0.3), tpU = tp * tp * (3 - 2 * tp);
+  const pf = going ? pk * pk * (3 - 2 * pk) : tp, pe = going ? Math.max(0, Math.min(1, (tp - 0.88) / 0.12)) : 1;
+  const sv = st.v, stand = Math.max(0, (1 - st.crouchT) * (1 - pf) - landC), cr = st.crouchT * (1 - pf) + landC, pr = going ? pf * pe * pe * (3 - 2 * pe) : tp, prT = pf - pr;
   const wWalk = sv <= 1.6 ? 1 : tri(sv, 0, 1.6, 5.0);
   const wRun = tri(sv, 1.6, 5.0, 7.4), wSpr = sv >= 7.4 ? 1 : tri(sv, 5.0, 7.4, 99);
   const wsum = Math.max(1e-3, wWalk + wRun + wSpr);
@@ -489,6 +513,7 @@ export function animate(rig, p, st, dt, aimOut) {
   sampleInto(rig, gC.c[1], ph, ground * cr * kc * gC.w[1], null, only);
   if (swc > 0.001) sampleInto(rig, C.crouch_walk, st.stepPh || 0, ground * cr * swc, null, only);
   const kp = Math.min(1, sv / 0.3);
+  if (prT > 1e-4) sampleInto(rig, TP, tpU, ground * prT, null, only);
   sampleInto(rig, C.prone, still(C.prone), ground * pr * (1 - kp), null, only);
   sampleInto(rig, C.crawl, ph, ground * pr * kp, null, only);
   sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT) * free, null, only);
@@ -536,6 +561,10 @@ export function animate(rig, p, st, dt, aimOut) {
   // - act (p.act: 1 throw, 2 knife, 3 set down; p.actU 0..1): a throw's wind-up (turned away, leaning back) and release
   //   (turned through, leaning in); the knife's lunge; setting a mine down, bowed over
   const accLean = Math.max(-0.13, Math.min(0.11, -(st.acc || 0) * 0.016)) * body;
+  // - life (lifeLayer): what a body does on top of any clip because it's a body - the trunk folding a little under each
+  //   footfall, the shoulders turning against the hips, sway over the standing foot, breath, a head that leads a turn,
+  //   no two strides alike; and for whoever holds the weapon (st.life.gun*: main.js lays them on the aim) its weight
+  const life = !p.root && !p.arms && !p.seated && !p.clip && alive > 0.5 && globalThis.BF?.life !== false ? lifeLayer(st, p, dt, body, k) : null;   // (BF.life = false: without it, to compare)
   const fl = (p.flinch || 0) * alive, flx = p.flinchX || 0, flz = p.flinchZ || 0, flS = (p.flinchSide || 0) * fl;
   let actYaw = 0, actPitch = 0;
   if (p.act && alive > 0.5) {
@@ -568,6 +597,12 @@ export function animate(rig, p, st, dt, aimOut) {
     // over the whole spine: the left hand reaches the handguard across the chest, which square on it could not
     if (p.blade && (i === iS1 || i === iS2 || i === iS3)) preRotateWorld(rig, i, 0, 1, 0, -p.blade * body * (i === iS1 ? 0.3 : 0.35));
     if (accLean && (i === iS1 || i === iS2)) preRotateWorld(rig, i, rx, 0, rz, accLean * 0.5);
+    if (life) {
+      if (i === iS1 || i === iS2) { preRotateWorld(rig, i, rx, 0, rz, life.fold * 0.5); preRotateWorld(rig, i, fx, 0, fz, life.sway * 0.5); }
+      else if (i === iS3) preRotateWorld(rig, i, 0, 1, 0, life.counter);
+      else if (i === iNeck) preRotateWorld(rig, i, rx, 0, rz, -life.fold * 0.45);          // (the head keeps its own level: half the trunk's nod taken back out)
+      else if (i === iHead) { preRotateWorld(rig, i, rx, 0, rz, -life.fold * 0.35 + life.nod); preRotateWorld(rig, i, 0, 1, 0, life.lead - life.counter * 0.6); }
+    }
     if (actYaw && (i === iS1 || i === iS2 || i === iS3)) preRotateWorld(rig, i, 0, 1, 0, actYaw * (i === iS3 ? 0.4 : 0.3));
     if (actPitch && (i === iS1 || i === iS2 || i === iS3)) preRotateWorld(rig, i, rx, 0, rz, actPitch * (i === iS1 ? 0.45 : i === iS2 ? 0.35 : 0.2));
     if (fl > 0.002) {
@@ -581,6 +616,61 @@ export function animate(rig, p, st, dt, aimOut) {
     if (share) preRotateWorld(rig, i, rx, 0, rz, pitch * share);
   }
   return rig.world;
+}
+
+// ---- the layer of life (docs/polish-plan.md, "The broad view"; figures: docs/human-motion.md). The clips carry the
+// legs and the hips; this is everything else a living body adds, worked out once a soldier a frame from its speed, its
+// stride's phase and its own slow clocks, the same for every clip. All of it is for whoever looks at the soldier: none
+// of it is the player's aim, which stays exactly theirs in their own view.
+//   fold     the trunk tips forward as each foot takes the weight and comes back (twice a stride), radians (- forward)
+//   counter  the shoulders turn against the hips' swing (once a stride): less with a long gun in both hands than
+//            with free arms, but never none
+//   sway     the trunk leans over the standing foot; standing still, the slow sway of someone keeping their balance
+//   nod      the head's own small lag;  lead: the head turns into a turn before the body has got there
+//   gunP / gunY / gunZ  the weapon's weight, for main.js: it dips and rises a beat behind the trunk at each footfall,
+//            trails a turn and swings past it (a spring), wanders off the aim and is brought back, rides the breath
+//   low      0..1: carried at the low ready (nothing to shoot at this second) - the muzzle down and across, up to the
+//            shoulder at once to aim or fire, down again a moment after
+//   wind     0..1: out of breath after sprinting - deeper, faster breathing, a looser hold
+const TAU = Math.PI * 2;
+function lifeLayer(st, p, dt, body, k) {
+  const L = st.life || (st.life = { s: Math.random() * 1000, wind: 0, hot: 0, low: 1, wy: 0, wyv: 0, wp: 0, wpv: 0, yaw: p.yaw, breath: Math.random() * TAU, bias: Math.random() - 0.5,
+    fold: 0, counter: 0, sway: 0, nod: 0, lead: 0, gunP: 0, gunY: 0, gunZ: 0 });
+  const sv = st.v || 0, t = (st.clock || 0) + L.s, ph = st.phase || 0, up = body, mv = k * up;
+  // slow noise: three sines that never line up, -1..1 (its own for each soldier: L.s)
+  const n = (f, o) => (Math.sin(t * f + o) + 0.6 * Math.sin(t * f * 1.93 + o * 2.1 + 1.3) + 0.4 * Math.sin(t * f * 3.17 + o * 0.7 + 4.1)) * 0.5;
+  // out of breath: builds over ~6 s of sprinting, goes in ~12
+  const sprinting = sv > 6.2;
+  L.wind = Math.max(0, Math.min(1, L.wind + dt * (sprinting ? 1 / 6 : -1 / 12)));
+  L.breath = (L.breath + dt * TAU * (0.25 + 0.45 * L.wind)) % TAU;   // 15 breaths a minute at rest, ~40 winded
+  const breath = Math.sin(L.breath) * (1 + 1.8 * L.wind);
+  // a stride is never the last one over again: its reach varies a tenth, and each soldier favours a side a little
+  const vary = 1 + 0.1 * n(0.83, 1.7), pace = Math.min(1.5, sv / 4);
+  const foot = Math.sin(2 * TAU * (ph - 0.06)), step = Math.sin(TAU * (ph - 0.2)), lean = 1 + L.bias * 0.3 * Math.sign(step);
+  L.fold = -mv * (0.01 + 0.02 * pace) * vary * Math.max(-0.5, foot) + up * (0.006 * breath + 0.008 * n(0.31, 0.4) * (1 - k));
+  L.counter = mv * (0.035 + 0.05 * pace) * (p.blade ? 0.7 : 1) * vary * lean * Math.sin(TAU * (ph - 0.2) - Math.PI / 2);
+  L.sway = mv * 0.035 * lean * step + up * (1 - k) * (0.012 * n(0.23, 2.9) + 0.006 * n(0.71, 5.3));
+  L.nod = up * (0.01 * n(0.47, 7.7) + 0.004 * breath);
+  // the head leads a turn; the weapon trails it and swings a little past (a spring let go: ~2.6 Hz, half damped)
+  const w = dt > 1e-4 ? wrapPi(p.yaw - L.yaw) / dt : 0; L.yaw = p.yaw;
+  L.lead += (Math.max(-0.22, Math.min(0.22, w * 0.07)) * up - L.lead) * Math.min(1, dt * 9);
+  const tgtY = Math.max(-0.2, Math.min(0.2, -w * 0.05)), tgtP = Math.max(-0.1, Math.min(0.1, (st.acc || 0) * 0.006));
+  for (let i = 0, h = dt / 3; i < 3; i++) {
+    L.wyv += ((tgtY - L.wy) * 260 - L.wyv * 16) * h; L.wy += L.wyv * h;
+    L.wpv += ((tgtP - L.wp) * 260 - L.wpv * 16) * h; L.wp += L.wpv * h;
+  }
+  // low ready: up when aiming, firing or reloading and for a moment after (hot: set by whoever knows a shot was fired)
+  if (p.ads || p.recoil > 0.05 || p.act) L.hot = 1.4; else L.hot -= dt;
+  const want = L.hot > 0 || p.prone ? 0 : 1;
+  L.low += (want - L.low) * Math.min(1, dt * (want ? 3 : 14));   // (up in a snap, down at ease)
+  // the weapon: a beat behind the trunk at each footfall, wandering off the aim (more at the low ready, moving and
+  // winded; least aimed and still), and on the breath
+  const loose = (0.35 + 0.65 * L.low) * (1 + 1.5 * L.wind) * (1 + 0.6 * k);
+  const bounce = mv * (0.014 + 0.03 * pace) * (1 - 0.5 * (st.crouchT || 0)) * vary * Math.sin(2 * TAU * (ph - 0.06) - 0.9);
+  L.gunP = -bounce + L.wp + 0.011 * loose * n(0.9, 3.3) + 0.0035 * breath;
+  L.gunY = L.wy + 0.012 * loose * n(0.67, 9.1) + mv * 0.02 * step;
+  L.gunZ = -mv * (0.006 + 0.012 * pace) * Math.sin(2 * TAU * (ph - 0.06) - 0.5) + 0.002 * breath;
+  return L;
 }
 
 // rotate bone i's world matrix about a world axis through its own origin (children are computed after, so they follow)

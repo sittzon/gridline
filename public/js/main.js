@@ -528,7 +528,7 @@ function drawSoldier(p, key) {
   const eye0 = G.camEye || [p.x, p.y, p.z], dist = Math.hypot(p.x - eye0[0], p.y - eye0[1], p.z - eye0[2]);
   const seen = !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5);
   if (!seen && dist > cpu.c.shadowCast) return;
-  const iv = dead > 0 && dead < 1 ? 0 : cpu.animInterval(dist, seen, charFrame.fullRate);
+  const iv = (dead > 0 && dead < 1) || window.BF?.fixedDt > 0 ? 0 : cpu.animInterval(dist, seen, charFrame.fullRate);   // (the lab's reel, BF.fixedDt: every soldier every frame, whatever level the governor is at - it measures the skeletons as posed)
   if (iv === 0 && seen && dist < cpu.c.anim.near) charFrame.fullRate++;
   const dtF = G.frameDt || 0.016;
   st.dtAcc = (st.dtAcc || 0) + dtF;
@@ -592,9 +592,15 @@ function drawSoldier(p, key) {
       // bent round it (it had read as a twisted hand); aimed, it straightens out along the aim
       const ready = (1 - (st.aimT || 0)) * (1 - st.runT), side = 0.035 + 0.02 * (st.aimT || 0);
       readyK = ready;
+      // the layer of life (characters.js lifeLayer, st.life): a long gun at the low ready when there's nothing to shoot at
+      // this second - the muzzle down and across the body, the stock still at the shoulder - and its weight: bouncing
+      // a beat behind the stride, trailing a turn, wandering off the aim and on the breath. What others see of a
+      // soldier, not that player's own aim: theirs is exact in their own view
+      const L = window.BF?.life === false ? null : st.life, long = (p.weapon || 0) === 0 || p.weapon === 1, low = L && long && !p.reload ? L.low * (1 - st.runT) * (1 - off0(act)) * (1 - 0.65 * (st.crouchT || 0)) : 0;   // (crouched, the gun stays nearer the shoulder: bent over a gun carried low the right hand came down by the thigh, and the arm's solve flicked)
+      const lp = L ? L.gunP : 0, ly = L ? L.gunY : 0, lz = L ? L.gunZ : 0;
       // throwing or setting something down: the gun swung down and across in the left hand, out of the right's way
       const off = act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0;
-      mat4.compose(aimM, mx + sy * kb + cy * (side - off * 0.12), my + 0.035 - off * 0.1, mz + cy * kb - sy * (side - off * 0.12), p.yaw + st.runT * 0.45 + ready * 0.1 + off * 0.5, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12 - off * 0.8, ready * 0.1 + off * 0.3, 1, 1, 1);
+      mat4.compose(aimM, mx + sy * kb + cy * (side - off * 0.12), my + 0.035 - off * 0.1 + lz - low * 0.03, mz + cy * kb - sy * (side - off * 0.12), p.yaw + st.runT * 0.45 + ready * 0.1 + off * 0.5 + low * 0.3 + ly, (p.pitch || 0) * (1 - low * 0.7) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12 - off * 0.8 - low * 0.5 + lp, ready * 0.1 + off * 0.3 + low * 0.12, 1, 1, 1);
     }
     const ww = writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK);
     const mark = instMark(hwW);
@@ -682,13 +688,17 @@ function classDef(cls, team) {
   return (classDefs[k] = (team === 1 && CHARS.classes[name + '_k']) || CHARS.classes[name] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0]);
 }
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
+const off0 = (act) => (act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0);   // (a throw or setting down has the gun already: no low ready under it)
 function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone, ready = 0) { const h = heldArg; h.ready = ready; h.weapon = p.weapon; h.prim = p.prim || 0; h.att = p.att || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
 // a soldier's mesh detail this frame: full only for the few right in front of the camera (the low preset never uses
 // it); worked out before it's animated (drawSoldier: a mid or far mesh may need only the body bones)
 function soldierLod(p, d) {
   const k = cpu.c.lodK, vq = viewQuality();
-  let lod = d < 7 * k ? 0 : d < (vq === 'high' ? 34 : 24) * k ? 1 : 2;
-  if (lod === 0 && (vq === 'low' || charFrame.full >= 2)) lod = 1;
+  // (on a desktop at high the full model reaches a little further and to four soldiers at once: a room's worth of a
+  // close fight had shown two of them whole and the rest a level down)
+  const roomy = vq === 'high' && deviceClass() === 'desktop';
+  let lod = d < (roomy ? 9 : 7) * k ? 0 : d < (vq === 'high' ? 34 : 24) * k ? 1 : 2;
+  if (lod === 0 && (vq === 'low' || charFrame.full >= (roomy ? 4 : 2))) lod = 1;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
   if (p.lod != null) lod = p.lod;   // dev (BF.debugSoldiers): this soldier's level, whatever the distance
   if (lod === 0) charFrame.full++;
@@ -715,7 +725,7 @@ let extraStatic = [];
 // distort, aberr and mini are applied to the frame's post values in main.js) and its gl.post.* storage key. Selects
 // keep their value, checkboxes on unless switched off. Film grain keeps its own key (gl.grain).
 const POST_FX = [
-  ['fxAa', 'aa', 'select'], ['fxGrade', 'grade', 'select'], ['fxSharpen', 'sharpen'], ['fxBloom', 'bloom'], ['fxDirt', 'dirt'], ['fxRays', 'rays'],
+  ['fxAa', 'aa', 'select'], ['fxGrade', 'grade', 'select'], ['fxSharpen', 'sharpen'], ['fxAo', 'ao'], ['fxBloom', 'bloom'], ['fxDirt', 'dirt'], ['fxRays', 'rays'],
   ['fxFlare', 'flare'], ['fxVignette', 'vignette'], ['fxMotion', 'motion'], ['fxLens', 'lens'], ['fxDistort', 'distort'], ['fxAberr', 'aberr'], ['fxMini', 'mini'],
 ];
 const POST_CHOICES = { aa: ['both', 'fxaa', 'msaa', 'taa', 'taaUp', 'off'], grade: ['gritty', 'vivid', 'neutral'] };   // (the first is the default)
@@ -6511,14 +6521,17 @@ function frameBody(now) {
   if (renderer && !gov) startGovernor();
   gov?.tick(now);
   // frame pacing: the governor skips refreshes to hold its frame rate (an even divisor of the refresh)
-  if (gov && !shotTest?.free && !gov.shouldDraw(now)) return;   // (the frame test lets frames run as fast as they come)
+  // dev (the model lab's reel, BF.fixedDt = seconds): every frame is that step of game time, however fast or slowly
+  // frames come, and none is paced away - so a recorded scene is the same frames on any machine, in view or not
+  const fixed = window.BF?.fixedDt > 0 ? window.BF.fixedDt : 0;
+  if (gov && !shotTest?.free && !fixed && !gov.shouldDraw(now)) return;   // (the frame test lets frames run as fast as they come)
   // a benchmark freezes the battle (G.benchFreeze, bench.js): snapshots and world events are held, the timeline stays
   // where it was and the world steps a hair's breadth, so every frame of every configuration draws the same scene
   // (soldiers, smoke and shots don't walk in and out of view between configurations); let go, held shots are dropped
   // and the other events play as stale ones do
   const freeze = !!G.benchFreeze;
   if (!freeze && G.frozenTick != null) { G.frozenTick = null; G.events.remove((e) => e.type === E.SHOT || e.type === E.VFIRE); }
-  const dt = freeze ? 1e-4 : Math.min(0.1, raw / 1000);
+  const dt = freeze ? 1e-4 : fixed || Math.min(0.1, raw / 1000);
   lastFrame = now;
   telemetry?.frame(raw);
   musicLevel();   // (the title's, before the map is in too)
@@ -7039,7 +7052,7 @@ function frameBody(now) {
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
   const labT = window.BF?.labTally ? dyn.buckets.map((b) => b.n) : null, labRows = charFrame.list.length;   // (the model lab: what these add, below)
-  if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, 'dbg' + i));
+  if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, d.key || 'dbg' + i));   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = d.forceLod ?? vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
   // dev (the model lab): any mesh alone, { m: 4x4 world matrix, shape: MESH[name], col, mat, wear }
   if (window.BF?.debugMeshes) for (const d of window.BF.debugMeshes) if (d.shape !== undefined) dyn.box(d.m, 0, 0, 0, 1, 1, 1, d.col, d.mat, d.shape, 0, 0, d.wear || 0);

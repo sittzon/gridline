@@ -12,6 +12,7 @@
 //   node tools/model-lab/checks.js --resolved [--only <s>]  the notes marked fixed, with what was done
 //     (default: the assets with findings or feedback; --all: every one; --feedback: only those the user wrote about.
 //     The user's ratings, tags, notes and screenshots from the lab, out/notes.json, are printed under the findings.)
+import { loadChars, measureGait } from './gait.js';
 import { readModels } from '../blender/model-packs.js';
 import { readNotes, readResolved, resolveNote, reopenNote } from './notes.js';
 import { readFileSync } from 'node:fs';
@@ -229,6 +230,7 @@ export function checkCharacters(root = ROOT) {
   // clips: rotation steps frame to frame per bone; a step far above the clip's usual is a pop, a loop's last frame back
   // to its first a seam. (Face bones are animated in the game, characters.js animateFace, and fingers only take the grip.)
   const skip = (b) => /^(jaw|eye|lid|brow|index|middle|ring|pinky|thumb)/.test(b);
+  const gaitChars = { man, bin, nb };
   for (const [name, clip] of Object.entries(man.clips)) {
     const D = new Float32Array(bin.buffer, bin.byteOffset + clip.off, clip.frames * nb * 7), F = [];
     const at = (f, b) => (f * nb + b) * 7;
@@ -256,6 +258,13 @@ export function checkCharacters(root = ROOT) {
         let step = 0; for (let f = 0; f + 1 < clip.frames; f++) { const p = at(f, pi), q = at(f + 1, pi); step = Math.max(step, Math.hypot(D[p] - D[q], D[p + 1] - D[q + 1], D[p + 2] - D[q + 2])); }
         if (d > Math.max(0.02, step * 2.5)) F.push({ sev: 'warn', text: `the pelvis ends ${Math.round(d * 100)} cm from where it starts: the loop slides` });
       }
+    }
+    // a gait's feet (gait.js): while a foot is flat on the ground it should move back under the hips at the pace the
+    // clip is played at - on the first class, at its own pace where the build measured one
+    if (clip.loop && clip.speed > 0 && !/crawl|prone/.test(name)) {
+      const g = measureGait(gaitChars, Object.keys(man.classes)[0], name);
+      if (g && g.flat < 2) F.push({ sev: 'note', text: `no two frames with a foot flat on the ground: keyed in joint angles, its feet have no one pace and slide whatever it's played at (plays ${g.plays} m/s, the ball covering ${g.travel} m a contact)` });
+      else if (g && g.slide > 0.1) F.push({ sev: 'warn', text: `its feet move at ${g.feet} m/s while on the ground but it plays at ${g.plays}: they slide ${g.slide} m/s` });
     }
     const peak = steps.length ? Math.max(...steps) : 0;
     out.push({ id: `clip:${name}`, kind: 'clip', name, frames: clip.frames, fps: clip.fps, secs: r2(clip.frames / clip.fps), loop: !!clip.loop, speed: clip.speed ?? null, peakStepDeg: Math.round(peak * 573) / 10, findings: F });

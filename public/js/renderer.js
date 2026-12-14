@@ -172,11 +172,11 @@ const RANK = { low: 0, medium: 1, high: 2 };
 export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
   low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512, lights: 6 },   // lights: point and spot lights at once (each pixel near them looks them up: the night's dearest work on a phone)
-  medium: { scale: 0.85, msaa: 2, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
-  high: { scale: 1.0, msaa: 4, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
+  medium: { scale: 0.85, msaa: 2, ao: true, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
+  high: { scale: 1.0, msaa: 4, ao: true, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
 };
 const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
+export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', ao: true, motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
 const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLevels));
 
 // Relief: with auto resolution, when even the lowest render scale can't hold the frame rate (or lowering it didn't
@@ -186,7 +186,7 @@ export const RELIEF = [
   null,                                                                         // 0: the preset as chosen
   { rays: 0, bloomDrop: 1 },                                                    // 1: no light shafts, one bloom level less
   { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65 },                             // 2: 2x MSAA, shadows every other frame, a smaller dense grass field
-  { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3 },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke
+  { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3, ao: false },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke, no ambient occlusion
   { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75, shortFade: true, smoothGround: false },   // 4: cheaper shadows (and short re-cast fades), nearer grass and trees, the coarse ground all the way in
   // Further reductions to terrain and weather effects, including on the low preset.
   { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
@@ -219,6 +219,7 @@ export function withRelief(base, level, terrainLite = false) {
     if (r.rainK) q.rain = Math.round(base.rain * r.rainK);
     if (r.scaleFloor) q.scaleFloor = r.scaleFloor;
     if (r.partCap) q.partCap = r.partCap;
+    if (r.ao === false) q.ao = false;
     if (r.smokeK) q.smokeK = r.smokeK;
     if (r.smoothGround === false) q.smoothGround = false;
   }
@@ -504,6 +505,8 @@ export const PROGRAMS = {
   part: [SH.PART_VS, SH.PART_FS],
   partDown: [SH.FS_TRI_VS, SH.PART_DOWN_FS],   // the half-resolution particles' depth (renderer.halfParticles)
   partUp: [SH.FS_TRI_VS, SH.PART_UP_FS],       // and their composite over the scene
+  ao: [SH.FS_TRI_VS, SH.AO_FS],                // ambient occlusion from the depth buffer (renderer.drawAO)
+  aoApply: [SH.FS_TRI_VS, SH.AO_APPLY_FS],     // and its blur by depth over the scene's colour
   taa: [SH.FS_TRI_VS, SH.TAA_FS],              // temporal anti-aliasing and upscaling (renderer.taa)
   splat: [SH.SPLAT_VS, SH.SPLAT_FS],
   decal: [SH.DECAL_VS, SH.DECAL_FS],
@@ -2620,6 +2623,7 @@ export class Renderer {
     for (const k of ['sceneFbo', 'msFbo']) if (this[k]) { gl.deleteFramebuffer(this[k]); this[k] = null; }
     if (this.bloom) for (const b of this.bloom) { gl.deleteTexture(b.tex); gl.deleteFramebuffer(b.fbo); }
     if (this.rays) { gl.deleteTexture(this.rays.tex); gl.deleteFramebuffer(this.rays.fbo); this.rays = null; }
+    if (this.aoT) { gl.deleteTexture(this.aoT.tex); gl.deleteFramebuffer(this.aoT.fbo); this.aoT = null; }
     if (this.taaHist) { for (const t of this.taaHist) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); } this.taaHist = null; }
     if (this.halfPart) { const H = this.halfPart; for (const t of [H.depthCopy, H.tex, H.depth]) gl.deleteTexture(t); gl.deleteFramebuffer(H.copyFbo); gl.deleteFramebuffer(H.fbo); this.halfPart = null; }
 
@@ -2663,6 +2667,11 @@ export class Renderer {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       this.bloom.push({ tex, fbo, w: bw, h: bh });
       bw >>= 1; bh >>= 1;
+    }
+    {   // ambient occlusion (drawAO): its estimate at half the render size, then blurred over the scene
+      const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1), tex = this.colorTex(hw, hh), fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      this.aoT = { tex, fbo };
     }
     {   // half-resolution particles (drawParticles): a copy of the scene's depth, and a half-size colour + depth target
       const depthTex = (dw, dh) => {
@@ -2759,6 +2768,32 @@ export class Renderer {
   // The rest (sparks, streaks, glows, cards) stay full size. halfParticles: false (or BF.bench pass 'partFull')
   // draws them all full size as before. The half path's fixed cost (a depth copy, its downsample, the composite) is
   // scissored to the puffs' box on screen.
+  // Ambient occlusion over the opaque scene (AO_FS, AO_APPLY_FS): the depth copied out (a multisampled one resolved to
+  // one sample of each pixel), the estimate at half size, then the scene's colour multiplied by it, its alpha (the
+  // open-sky mask) kept. On the medium and high presets until relief 3 (q.ao), Settings > Post effects' switch
+  // (postFx.ao), BF.bench pass 'ao'. Called between the grass and the sky; leaves the scene's target bound
+  drawAO() {
+    const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h;
+    if (!H || !this.aoT) return;
+    this.pmark('ao');
+    const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1), scene = this.samples > 1 ? this.msFbo : this.sceneFbo;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, H.copyFbo);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    this.aoCopied = true;   // (the particle pass's copy of the depth is this one too, until the weapon clears it)
+    const Pr = this.proj;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.aoT.fbo); gl.viewport(0, 0, hw, hh);
+    gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
+    gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
+    P.ao.use().i('uDepth', 12).i2('uMax', w - 1, h - 1).v4('uProj', [Pr[0], Pr[5], Pr[8], Pr[9]]).v2('uZ', Pr[10], Pr[14])
+      .f('uPxR', Pr[5] * h * 0.5).f('uRadius', this.aoRadius ?? 1.0).f('uStrength', this.aoStrength ?? 4.0);
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene); gl.viewport(0, 0, w, h);
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE);   // (colour times the occlusion; alpha as it was)
+    gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, this.aoT.tex);
+    P.aoApply.use().i('uDepth', 12).i('uAO', 13).i2('uHalfMax', hw - 1, hh - 1).v2('uNearFar', this.nearFar[0], this.nearFar[1]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST);
+  }
   drawParticles(parts, cam) {
     const gl = this.gl, P = this.programs, sk = this.skip || {};
     const pc = Math.min(parts.count, this.parts.capacity);
@@ -3614,6 +3649,7 @@ export class Renderer {
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
 
+    if (this.q.ao && (this.postFx || POST_DEFAULTS).ao !== false && !sk.ao && !f.overhead) this.drawAO();
     this.pmark('sky');
     P.sky.use(); this.setCommon(P.sky, this.viewProj); P.sky.m4('uInvViewProj', this.invViewProj).v3('uMoonDir', E.moon);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.cloudDome.tex); P.sky.i('uClouds', 3);

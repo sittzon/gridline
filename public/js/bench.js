@@ -33,7 +33,7 @@
 // 'cellOrder' (the building cells in map order instead of nearest first: likewise), 'noPrepass' (no depth pre-pass
 // for the buildings: likewise), 'interiors' (furniture in whole houses drawn from any distance: likewise), 'smallCull' (static boxes and props drawn however few pixels they cover - renderer SMALL_PX: likewise), 'propLod' / 'bagBoxes' (props at full detail, sandbags as bags at any distance), 'waterTiles' (the whole water plane, not just its tiles that can show water), 'treeLodRing' (trees' near mesh by the old distance ring, not by size on screen within a budget), 'farTrees' (the low-card trees left out, main and shadow passes: what impostors could save at most), 'partFull' (the soft particles at full size, not the half-size path), 'terrainLamps' (all the ground in the terrain variant with the lamps, not just what a lamp reaches) and 'staticShade' (the buildings drawn with a trivial shader: what their pixel shading
 // costs).
-export const BENCH_PASSES = ['shadow', 'terrain', 'skirt', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'clouds', 'sky', 'water', 'particles', 'rain', 'post', 'composite2'];
+export const BENCH_PASSES = ['shadow', 'terrain', 'skirt', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'ao', 'clouds', 'sky', 'water', 'particles', 'rain', 'post', 'composite2'];
 
 // Tests of how a pass is drawn rather than passes (cost = what the change saves): terrainShade / staticShade (the same
 // triangles, a trivial shader), and for the soldiers charsShade (skinned the same, not shaded), charsLow (all at the

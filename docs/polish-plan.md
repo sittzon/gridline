@@ -1,0 +1,594 @@
+# Polish plan: characters, animation, picture, presentation
+
+`aaa-plan.md` was about what the game lacked: sound, loadouts, squad play, vehicles, identity. Most of it is built.
+This plan is about finish: how the soldiers look and move, how the picture holds up when you stop and look, and how
+the game presents itself from the title to the round-end card.
+
+**What this plan leaves alone.** Gunplay and movement feel, the tank, squad and match play are where the game is
+strongest. Nothing here changes `shared/` physics, weapon tables, vehicle handling or the netcode, except where a
+step says so and bumps `PROTOCOL_VERSION`. Almost every step is client-only or build-time.
+
+**Priorities, as given:** characters and animation first, then graphics and presentation. Stages 5-6 are what I'd
+add to those.
+
+Still open in `aaa-plan.md` and not repeated here: Stage 3's modes (Rush, small infantry modes) and Stage 6 (scale).
+Stage 5's leftovers there (firing range, spectator camera, accessibility) are taken up below.
+
+---
+
+## Where it stands
+
+Looked at on 2026-12-13 (`acb7c20`): the model lab (soldiers at full detail in the studio, clips frame by frame, the
+first-person rifle), the title, lobby, deploy screen and a first-person view on Opus Crossing at noon, plus the lab's
+automatic checks and notes. Stills only, in a throttled preview pane: **nothing below is a judgement of motion at
+speed**, which is why Stage 0 comes first.
+
+**Soldiers**
+- The body is sound: proportions, the face work (per-soldier faces, expressions, eyes), two factions with their own
+  kit. At 3 m the face reads as a person.
+- The kit is where it falls short. Pouches and the radio are plain boxes, the carrier has no webbing, straps or
+  buckles, cloth has no weave or seams, gloves and boots are one flat tone. Everything answers light the same way:
+  helmet shell, cloth, nylon, rubber and skin differ in colour only.
+- Seen from the shaded side a soldier is close to one dark shape: nothing lifts him off the background.
+- At most two soldiers are drawn at full detail, within 7 m. The 36k-triangle model is rarely what a player sees;
+  the 8k one is.
+- Nothing on a soldier moves on its own: aerial, pouches, straps, sling (there is no sling).
+
+**Animation**
+- 44 clips, every one authored as pose functions in `build_characters.py`. The mocap pipeline is built through to
+  "into the game" and ten takes were recorded on 2026-12-04, but `tools/blender/mocap/` has no clip: nothing
+  captured is in the game yet.
+- With the hands on the rifle by IK the upper body is quiet. In the run the trunk stays upright and square and the
+  arms hold one shape through the stride.
+- Changes of state are cross-fades: stand to crouch, crouch to prone, getting up, stopping from a sprint.
+- No clips for swimming, hanging under the parachute, or lying wounded waiting for a medic.
+- Deaths are seven canned falls, settled on flat ground at build time. In play a body doesn't know the slope, stair
+  or wall it lands on. The lab's checks flag a pop in six of the seven (frames 0-1 or 4-5).
+- First person has one reload per weapon family: no empty-magazine variant, no first draw.
+
+**Picture**
+- No ambient occlusion and no contact shadows: shaded ground under vehicles, room corners, and soldiers' feet are
+  flat. This is the largest single gap between the picture now and a current shooter's.
+- TAA and TAA upscaling exist (`renderer.taa`, `BF.taa`) but aren't the default anywhere.
+- Vehicles are clean single-tone paint: no markings, numbers, stowage dirt or mud. The tank drives better than it
+  looks.
+- The first-person rifle is near-uniform black: steel and polymer barely differ, no edge wear, no markings.
+- Grass up close is sparse dark tufts that don't take the ground's colour at the root.
+- From the overview cameras (lobby, deploy) water shows a moiré of its wave highlights.
+
+**Presentation**
+- The title, lobby and deploy screen have a clear identity (the field-map look) and are laid out well.
+- The soldier you are about to play is never shown: class, weapon and attachments are text buttons and bars.
+- The kill feed names weapons as text (`[RL-2]`, `[ROADKILL]`). There is one UI sound (`audio.click`).
+- Not there: key remapping, colour-blind palettes, subtitles for callouts, sensitivity per zoom, crosshair options,
+  gamepad rumble, a place to practise, a photo mode, client error reporting.
+
+---
+
+## The broad view: why the soldier doesn't look alive (2026-12-13)
+
+After the gaits were rebuilt with planted feet, the verdict on the reel was that the baselines mostly looked better:
+the new jog and sprint "fly", the aimed walk and crouched advance lost their up-and-down, the crouched advance's
+feet look too fast. Planted feet were the wrong thing to chase first. Stepping back, the soldier falls short as a
+whole in six ways, in the order they cost:
+
+1. **The upper body is a turret.** The rifle is fixed to the aim, the arms are solved to the rifle, so from the hips
+   up nothing moves with the stride at any pace: a soldier jogging holds the gun shouldered and dead level. There
+   are no carry states (patrol or low ready when not about to shoot, port arms at a sprint), and the weapon has no
+   weight: it doesn't bounce, lag a turn or settle. This is most of "floating", more than the legs.
+2. **No weight.** The hips' rise and fall is small and smooth, a footfall doesn't arrive anywhere (no give at the
+   knee that reads, no drop of the trunk, no jolt in the kit), and starts, stops and turns have no anticipation or
+   overshoot. My gait rebuild made this worse: it cut the hips' travel (run 9 cm to 5, sprint 9 to 4) to keep the
+   legs in reach.
+3. **No imperfection.** Every stride is the same stride; left mirrors right; a standing soldier's aim is as still as
+   a tripod's. Nothing sways, drifts, corrects or varies from one soldier to the next.
+4. **Nothing follows through.** Kit, sling, aerial, head and shoulders all move as one piece with the pelvis.
+5. **The polygons are in the wrong place.** Measured from the model files: on the rifleman 58% of the full level's
+   36k triangles are on the head and neck (face, helmet, headset: 13% of the surface) and 13% on the torso and
+   pelvis (41% of the surface, where a soldier's shape is: carrier, pouches, belt). On the medic 68% are on the
+   head and 5% on the legs. The middle level, the one a player actually sees from 7 to 34 m, keeps the same split
+   (48% on the head). So the detail that reads at fighting distance - the kit's silhouette, the limbs' roundness,
+   the folds - is the detail that's missing, and the detail that's paid for (pores of topology in a face under a
+   helmet) can't be seen. The body wants rebuilding to a budget by what shows, not decimating as it is.
+6. **He's seldom seen well.** At most two soldiers within 7 m get the full model; lighting flattens him in shade;
+   there is no screen that shows him on purpose.
+
+What works and stays: the blending between poses, the faces, the two factions' identity, hit reactions and falls by
+direction, feet on the ground up close, and now feet that hold their place.
+
+**What this changes in the plan.** Stage 1 is reordered round life, not round clips:
+- **1a first, and bigger: a layer of life over every state** (in `animate`, so it reaches every clip at once): the
+  weapon as a mass on springs, carry states, shoulders against hips, the trunk taking each footfall, breathing,
+  aim that wanders and corrects, stride-to-stride variation and a little asymmetry per soldier, the head leading a
+  turn. Numbers from a study of measured human motion (`docs/human-motion.md`, being gathered).
+- **The gaits get their weight back** inside the path solver: hips on a flight's own curve (a dip through the
+  stance, a parabola in the air: 8 cm at a jog, not 5), a slower crouched advance with longer steps. Judged on the
+  reel against the baseline; a gait that isn't clearly better goes back to the baseline clip.
+- **Stage 2 starts from a re-budgeted body**, before any kit detail: triangles by what shows at 10-30 m.
+- The reel gains what it couldn't see: hips' vertical travel, sway, trunk motion and shoulder counter-turn beside
+  the foot slide, each against the baseline and against the human figures, so "alive" has numbers too.
+
+---
+
+## House rules for this plan
+
+1. **Phones don't regress.** Every step that costs GPU or CPU is a governor step or a preset level, off at the low
+   preset, and is measured with `BF.bench` before and after (`render-opt-plan.md`'s rule).
+2. **Soldier work is spent where it's seen**: first-person arms and weapon (always on screen), then soldiers at
+   10-40 m in motion (most of what a player sees of anyone), then close-ups (killcam, deploy screen, round end).
+   A detail that only shows within 2 m in the lab waits.
+3. **Animation is judged in motion, by you, on a reel** (Stage 0), and in numbers: joint ranges (hip extension
+   <= 20 degrees, knee <= 135, spine twist <= 30-35), foot slide, pops, ground contact. Exaggerate timing and pose,
+   never twist.
+4. **One map and one faction first.** Each stage is taken to finished on Opus Crossing with the Vael rifleman, then
+   rolled out to the other classes, Kessar and the other biomes.
+5. Zero npm dependencies; Blender, mocap and the labs stay dev-time tools.
+
+---
+
+## Stage 0: A yardstick
+
+Work: S-M. Nothing a player sees, but everything after is judged by it.
+
+- **The reel.** A lab page (or `?reel`) that plays fixed scenes with debug soldiers on a fixed camera at a fixed
+  time step and records them (`MediaRecorder` on the canvas, or PNG frames): run past at 10 m and at 30 m, start and
+  stop, strafe while firing, turn on the spot, stand-crouch-prone-up, vault and mantle, throw, reload, being shot
+  from four sides on flat ground / a slope / stairs, getting into a tank, a squad of four moving together. One file
+  per scene in `tools/model-lab/out/reel/`, with a kept baseline to play side by side, as the sound lab does.
+- **Numbers on the blend, not only the clips.** `checks.js` tests each clip alone. Add the game's own blend
+  (`animate` at a speed and way of travel): foot slide in cm/s while a foot is planted, joint angles against the
+  limits above, the pelvis's jerk, ground penetration. Printed per scene of the reel.
+- **Ten moments.** The shots a trailer would use, each with a console line to stage it (`BF.camOverride`,
+  `BF.env`, `BF.debugSoldiers`): deploy fly-in, first contact in town, a tank firing, a wall coming down, a
+  helicopter pass, a flag turning, a revive, the killcam, a mast falling, the round-end card. A screenshot of each is
+  kept per stage, so "better" is a comparison and not a memory.
+- **Known defects, cleared first** (S): the six death-clip pops; the lab's four warnings (`cs_dark`, `ca_dark`,
+  `hs_dark`, `hs_boats` levels straying 22-91%); degenerate triangles (`grenade_fuze`, `boat_glass`, `bb_glass`);
+  the carrier's angled deck note; the water's moiré from above (fade the wave normals by their size on screen).
+  (The airship drifting over the deploy map stays: it's liked there.)
+
+**Status (2026-12-13, branch `polish`).**
+- **The reel: built** (`tools/model-lab/reel.js`, `reel-store.js`; CLAUDE.md, "The reel"). `?reel=all` in the model
+  lab records 13 scenes at a fixed step (`BF.fixedDt`), each to a video and a contact sheet, and measures the posed
+  skeletons every frame; `/lab/reel` plays each scene beside the kept baseline; `node tools/model-lab/reel-store.js`
+  prints the numbers and what changed. The blend's numbers are part of it (foot slide, stance share, knee, hip
+  extension, twist, the fastest a limb turns, anything under the ground). Not yet in it: vault, mantle and slide,
+  throws and reloads, slopes and stairs, a tank being boarded.
+- **Its first finding:** at a jog (5 m/s) a foot on the ground slides forward at ~2.5 m/s. `run_gait` is keyed in
+  joint angles: the thigh swings 28 degrees ahead to 15 behind over the stance, which carries the foot 0.6 m back
+  under the hips while the body travels 1.2 m. The gaits made with `path_gait` (the strafes and diagonals) put the
+  foot on a path at the clip's speed; the run and sprint never did. This is step 4's (1c) first job.
+- **The baseline's other findings** (13 scenes, kept 2026-12-13; numbers from the Vael rifleman unless said):
+  | Scene | A foot on the ground slides (mean) | Also |
+  |---|---|---|
+  | jog, 5 m/s | 2.5 m/s | stance 33% of the cycle |
+  | sprint, 7.4 m/s | 3.7 m/s | stance 18%; a knee to 136 degrees |
+  | aimed walk, 3 m/s | 1.1 m/s | |
+  | crouched advance, 2.6 m/s | 0.8 m/s | a knee to 140 degrees |
+  | turning on the spot | | shoulders 74 degrees round from the hips before the feet step (`animate` allows 1.3 rad) |
+  | stand, crouch, prone, up | | a foot 36 cm under the ground on the way up from prone |
+  | deaths | | a knee to 158 degrees shot crouched (medic); hands and feet 5-6 cm into the ground at rest |
+  | four at 30 m | | feet up to 14 cm into a slope: the foot IK stops at 28 m |
+  The slide is the headline: every forward gait is keyed in joint angles and none carries its foot back at the pace
+  it's played at. The twist on the spot is the corkscrew the animation rules forbid. The measure itself still needs
+  care on slopes and for a body lying down (its stance share there means nothing).
+- **Step 4 begun (2026-12-13): the run and sprint rebuilt** (`stride_gait` in `build_characters.py`). Feet on a path
+  at the clip's exact pace, contacts of 0.17 s and 0.12 s with a flight between, a heel-kick swing, the hips sitting
+  lower than standing all the way round. Every path-solved gait (these and the strafes, backpedals and diagonals) is
+  now keyed for each class on its own legs, and each class plays each gait at its own measured pace
+  (`classes[c].speeds`): the medic's feet had crept through every contact of every strafe, solved on the rifleman's
+  legs. Measured from the files (`node tools/model-lab/gait.js`): slide 0 on all 23 path gaits on all six classes
+  (`test/gait.test.js`). On the reel, in the game's blend on sloping ground: a planted foot's slide at a jog
+  2.5 m/s -> 0.2, sprinting 3.7 -> 0.4 (what's left is the foot IK on the slope and the 30 frames a second a
+  5-frame contact is keyed at). **Not yet judged in motion by you**: play `jog-past`, `sprint-past` and
+  `squad-30m` at `/lab/reel` against the baseline. Known flag: the sprint's toes bend 27 degrees in one frame at
+  push-off (its whole contact is under four frames).
+- **The walk and the crouched advance too** (`walk_gait`, `CROUCH_FWD`): the walk lands on its heel, toes up, is
+  lowered flat, vaults over the standing leg and rises onto the ball (1c's "the foot is a foot", for the walk); the
+  crouched advance is a path gait like its diagonals. Every upright gait is now solved to a foot's path: slide 0 on
+  all 25 on all six classes, from the files.
+- **Turning on the spot:** the trunk may turn 40 degrees from the feet (30 of it through the spine), and the feet
+  start stepping at 32 degrees and step faster the further there is to go; they had waited until 54 and were only
+  dragged from 74. Less still the way a long gun's stance already turns the shoulders. On the reel the shoulders
+  against the hips on a quarter turn: 74 degrees -> 37.
+- **The reel after these** (the Vael rifleman, a planted foot's slide through the middle of its contact): aimed walk
+  at 3 m/s 0.26 m/s (it blends the walk's heel strike with the run's forefoot one at one phase: what's left),
+  crouched advance 0.04, start-stop 0.15. Not re-recorded since: jog-toward, jog-by, strafe-ring, stances, the deaths.
+- **1b begun: going to ground and getting up** are a clip of their own (`to_prone`: onto the knees, the legs out
+  behind, the chest down; played backwards to get up), which the game follows a frame for each share of the way
+  down, in place of a cross-fade. On the reel: a foot 36 cm under the ground on the way up -> 7 (what's left is at
+  the second crouch-to-stand, on the slope). To come in 1b: stand to crouch as a clip, the stop from a sprint, the
+  standing start, turns on the spot as steps of their own, the heavy landing.
+- **The layer of life, first cut (2026-12-13)** (`lifeLayer` in `characters.js`; `BF.life = false` to compare): the
+  low-ready carry, the weapon's weight (a bounce a beat behind the stride, trailing a turn, wander, breath), the
+  trunk folding under each footfall, shoulders against hips, sway, a head that leads a turn, stride-to-stride
+  variation, getting winded. Others' view of a soldier only; it need not match that player's own aim. On the reel's
+  jog: shoulders against hips 0 -> 8 degrees either way, the trunk's nod 0 -> 5.5 degrees (people: up to 5).
+- **The gaits' weight back** from `docs/human-motion.md`: the running hips on a spring-and-arc curve (jog 5.4 ->
+  8.0 cm; a person ~8.5; the baseline 9.2), sprint 3.9 -> 6.2 (a person ~6), walk 3.4 -> 4.7 (a person 4.8) at 129
+  steps a minute, the crouched advance with longer steps at its old cadence and twice the bob. Feet still planted.
+  **Awaiting the eye again**: jog-past, sprint-past, aimed-past, crouch-past against the baseline.
+  (The reel's own `bob` reads too high on its sloping stage - 12 cm at the jog, 24 sprinting - since the hips'
+  height is taken over the ground under them and the foot IK lowers them for the lower foot: the figures above are
+  the clips' own, from `gait.js`. The reel wants a level stage before that number is trusted.)
+- **From the second look (2026-12-13):** the jog now lands on its heel (toes 9 degrees up, lowered flat over the
+  first fifth of the stance) and the sprint flat-footed - a booted soldier under a load, not a runner on his toes
+  (`stride_gait`'s `strike`); both land with the knee already bent ~30 degrees and nearer under the body, where
+  they had reached out on an almost straight leg and folded 30 degrees in the first frame of the stance (the snap
+  seen from the front); the jog a step slower (171 a minute). Crouched, the gun stays nearer the shoulder (bent
+  over a gun at the low ready, the right arm's solve flicked - the likely cause of its snap, not confirmed).
+  **Open:** why four at 30 m read better in the baseline. Candidates: the low ready hides the rifle's line, which
+  is most of a soldier's shape at that size; quicker, lighter steps; beyond 28 m there is no foot IK, so deeper
+  knees sink or float on a slope. `?reel=squad-30m&life=0` records it without the layer, to tell the first apart.
+- **Stage 2 begun: the triangles re-spread (2e, and the body's re-budget's first step).** `make_lod` protected the
+  whole front of the top 30 cm from thinning (helmet, headset, straps and scarf with the face) and kept the teeth
+  and tongue nearly whole; now only the face's skin and eyes are held back up close, and on the middle level the
+  body is. A soft sky rim on cloth and webbing lifts a soldier off the background in shade; on a desktop at high,
+  four soldiers within 9 m get the full model (two within 7 m before). The kit's own shapes are still boxes: 2b.
+  **Done 2026-12-14:** rebuilt with the middle level's head given some back. The full models: head and neck 18-24%
+  of the triangles (58% before). The middle level: head 9-12% for 9-15% of the surface, torso and legs about at
+  their share; its helmet whole again, the face low but readable at 7 m, where it's first drawn.
+  **Faces fixed (2026-12-14, from the user's look in the lab):** the middle level's face was torn - my re-spread
+  had taken the protection off its eyes, brows and helmet straps (the git version's middle face was whole) - and
+  the far level's eyes were hollow, from before (its remeshed face took the brows' and lashes' see-through card
+  materials round one eye, and the eye material's shading round the other). Now: the middle level's face and head
+  gear at about their old protection (0.25 / 0.45, the body 0.65), its eyeballs thinned on their own to a coarser
+  sphere and its brows kept whole (`make_lod`), the lashes gone from it (under a pixel past 7 m); the far level
+  takes no eye, brow or lash material (`make_proxy`; the hair cards' it keeps: without them the medic's and engineer's hair was gone); and every lower level takes its texture coordinates from the source
+  faces of its own material (`reproject_uvs`: a brow card on the skin had taken the skin's). Head and neck on the
+  middle level 22-30% of its triangles (12-16% of the surface), 48% in the git version.
+  **Faster rebuilds (2026-12-13, late):** the build now keeps each class's hidden-triangle answer and its finished
+  full-detail mesh (`tools/blender/cache/chars/`, gitignored), and `--stage lods` remakes only the detail levels
+  from them. A full build with nothing changed in the body skips the ray-testing; a change to how a level is thinned
+  no longer needs a full build at all. Measured: `--stage lods` takes 35 s for all six classes (the full build
+  ~55 min) and reproduces the full build's levels byte for byte from the same weights; the cache is 15 MB.
+- **Next:** carry states beyond the low ready (port arms at a sprint, a patrol carry), the idles' life (weight
+  shifts, fidgets every ~20 s), starts and stops with overshoot, then the body's re-budget (Stage 2).
+- **Done:** the water's stripes from above (the sun's pin-point glint on the drawn waves, not aliasing: ripples too
+  small to draw now widen the glint once a pixel holds many, and each wave fades by its own size on screen).
+- **Open:** the ten moments' staging lines; the lab's four LOD warnings, the degenerate triangles and the carrier's
+  deck marks (mesh rebuilds); the six death-clip pops, which go with 1d since the hit's first 0.3 s is what stays
+  canned.
+
+---
+
+## Stage 1: Animation
+
+### 1a. Life in the upper body (client only, no new clips) - M
+The cheapest large gain: it changes every soldier in every state.
+- **The weapon has weight.** The held weapon's frame rides a damped spring driven by the pelvis's acceleration:
+  it dips at each footfall, lags a turn, settles after a stop. Same idea as `viewKick`, applied to `RIFLE_AT`.
+- **Shoulders against hips.** Clavicles and upper spine counter the pelvis through the stride (a few degrees, inside
+  the twist limit); the head stays on the aim while the body moves under it.
+- **Sprint carry.** At a sprint the long gun comes off the shoulder to port arms and both arms pump with the
+  stride; it comes back up over ~0.2 s. (First person already does this for pistol and launcher; check what third
+  person does today before starting.)
+- **Lean into it.** Forward lean scales with speed and acceleration; into a turn at a run the body banks a little.
+- **Aim that settles.** After a fast turn the weapon overshoots slightly and settles; aimed and still, breathing
+  moves the muzzle.
+
+### 1b. Transitions - M
+Authored clips (by 1c's method) in place of cross-fades, played as one-shots over the stance blend (the way `MOVE_CLIPS` play):
+stand to crouch and back; crouch to prone (hands down first) and getting up (a push, one knee, up); sprint to stop
+(a plant step); standing start (a push-off step); 90 and 180 degree turns on the spot; a heavy landing (deep dip,
+hand down). Timing must match the sim's stance times exactly so the hitbox and the picture agree: the clip follows
+`crouchT` / `proneT`, never the other way round.
+
+### 1c. Keyed, but to measured motion - L
+Decided: the clips stay authored in `build_characters.py`, and the bar is realistic and detailed. Posing by eye
+won't reach that, so the method changes: **each clip is built from what human motion measures as, in layers, and
+checked against those numbers.**
+
+1. **The source is data.** Published gait kinematics give every joint's angle through the cycle for walking and
+   running at a range of speeds, in all three planes: hip, knee and ankle; the pelvis's tilt, drop on the swing side
+   and turn; the trunk's counter-turn; the hips' rise and fall (~4-5 cm walking, ~8-10 running) and their sway over
+   the standing foot; step width; how long a foot stays down against speed (60% of the cycle walking, ~36% at a
+   run, ~25% sprinting) and the flight between. Each gait is authored as those curves (a few harmonics per joint,
+   kept in a table beside the pose functions with its source), then bent to the job: a rifle in both hands, a load
+   on the back, a crouch. `run_gait` and `path_gait` already work this way for a few numbers; this makes it the
+   rule for every joint. The feet are still solved to a path so nothing slides.
+2. **The foot is a foot.** Heel strike, foot flat, heel off, toe off, with the toe joint bending at push-off and the
+   ankle rolling over it, in place of a sole that lands and leaves whole.
+3. **Layers every clip gets,** each a number that can be turned up or down on the reel:
+   - *Overlap:* the pelvis leads, chest, head and arms follow 2-4 frames behind, and overshoot a little when it stops.
+   - *Settle:* a stop, a landing, a kneel end in a damped wobble and a breath, not at a key.
+   - *Asymmetry:* loops are two strides long with the sides 5-8% apart in timing and reach, so no gait is a mirror
+     of itself; idles drift on slow band-limited noise so no two seconds are the same.
+   - *Weight:* the body's centre of mass, worked out from the rig's segment masses, stays over the standing foot
+     (or between both) in every still pose and leads the feet in every start.
+   - *Anticipation:* a dip before a jump, a wind-up before a throw, a look before a turn.
+4. **Hands:** finger poses per weapon and per job: the index finger along the frame until firing, the thumb round
+   the grip, the support hand shaped to each handguard, an open hand that isn't a mannequin's when it's free.
+5. **More keys where it's fast:** impacts, footfalls and hits are keyed every frame; slow passages are curves.
+6. **Checked in numbers** (Stage 0's blend checks, plus): every joint inside its range and under a human's turning
+   speed; balance as above; contact times against the table for that speed; no frame-to-frame pop; then by eye on
+   the reel against the clip it replaces.
+
+**Order:** idle and aimed idle (seen most while still); walk; run; sprint; the eight ways of travel at each pace;
+crouched advance; then 1b's transitions, the throws, the third-person reloads, the medic's and engineer's work, the
+hand signals for 1f and the reactions. Each class's clips are solved on its own skeleton, as now.
+
+The mocap path stays open and nothing here closes it: a session of your own later, or clips from a public library
+(CMU's is free to use) through the same retarget, judged on the reel against the keyed clip.
+
+### 1d. Deaths that fit the ground - M, then L
+1. **Settle at run time** (M). When a death clip ends, the body is fitted to what's under it: the ground's normal
+   under the pelvis, then each limb lowered or raised onto the ground or the box below it (`footIK`'s machinery, the
+   build's `settle_limbs` idea). Covers slopes, kerbs and stairs. Bodies stop floating and sinking.
+2. **A physical fall** (L; decided: build it). Client-only, for the nearest few bodies: after the canned
+   opening (the hit, ~0.3 s) hand the 23 body bones to a small particle-and-stick ragdoll (11 capsules, angle
+   limits, collision against `queryBoxes` and the ground), blending to rest. Bodies then drape over walls,
+   sandbags and tank decks, and roll down slopes. It never touches the sim: a corpse isn't collided with. The bar: a body
+   comes to rest believably in 95 of 100 seeded falls on the reel (no limb through a wall, no joint past its
+   range, no jitter at rest) at under 0.2 ms each. Phones and soldiers past the budget keep step 1's canned fall
+   settled on the ground, so both must look right.
+3. Pick by more than direction: momentum carries a sprinting soldier forward into the fall; a headshot drops
+   straight down; a heavy round throws further than a pistol's.
+
+### 1e. Missing states - M
+- **Swimming:** treading water and a stroke, blended by speed; the weapon slung. Today a swimmer plays a land gait.
+- **Parachute:** hanging in the harness with hands on the risers (the canopy already draws riser handles), steering
+  lean, the flare and a landing run-out or roll.
+- **Wounded:** within the revive window the body isn't a corpse yet: on its back, a hand raised now and then; the
+  medic's kneel-and-work from 1c; the revived soldier is pulled up.
+- **Carrying on:** the knife's draw and stab, the mine and beacon placement, repair at a hull, as clips of their own.
+
+### 1f. Acting - S-M
+Small, and it feeds what already works best, the squad play:
+- **Pings point.** A soldier who spots or pings raises the support hand and points at it (or the 'move up' / 'halt'
+  signal for those orders) for a second. The callout's talking face is already there.
+- **Idle life:** a soldier standing more than a few seconds looks about, shifts weight, checks the weapon (1c's idles).
+  Squadmates near each other glance at one another (`lookAt` does this for faces; give it the head and shoulders).
+- **Under fire:** rounds passing close make a remote soldier duck the head and hunch for half a second, visual only.
+- **Bots' body language.** Most soldiers on screen are bots, so bots set the standard. Their inputs snap: instant
+  180s, stop-start strafing. Ease the *drawn* yaw of remote soldiers (already interpolated) with a turn-rate cap that
+  the lag compensation ignores, and look at whether bots' aim input can ramp without changing how well they shoot
+  (a server change: measure win rates before and after at the levels' own bot counts).
+
+### 1g. First-person handling - M
+Always on screen, so every part counts double.
+- **Empty and tactical reloads**: with a round chambered the bolt isn't worked; dry, it is. (Visual only if the
+  timings stay as they are; otherwise it's a `shared/` change. Keep the timings.)
+- **First draw** on deploy: a press check or charging handle pull, once per life.
+- **Movement through the hands:** a dip on landing, a push forward at the vault with the support hand on the top
+  (today the gun swings down), the weapon canted while leaning, look-lag when the view turns fast.
+- **Close to a wall** the weapon comes back and up instead of through it. (Check what `main.js` already does here.)
+- **Your own body:** legs and shadow when looking down. A shadow with a rifle is cheap (the third-person model in
+  the shadow pass only) and reads at once.
+- **Aimed:** depth of field on the rear of the weapon and the sight housing (3g).
+
+### 1h. Things that swing - S-M
+Four to six spring bones a class in the character build (aerial, two pouch flaps, the helmet's strap ends, a sling
+on the long gun), stepped as damped pendulums after `animate` and before `writePalette`, on the full and middle
+levels only. A sling alone changes how a held rifle reads.
+
+---
+
+## Stage 2: How the soldiers look
+
+### 2a. First-person arms and weapons - M-L
+- **Arms:** a first-person mesh of their own (the class's sleeves, gloves with seams and knuckle padding, a cuff, a
+  watch) with its own 1k texture, rather than the body's arms at 1.2x.
+- **Weapons' surfaces.** Curvature and occlusion baked per vertex at build (`build_models.py` already bakes
+  shading), read by the weapon material as: bare metal on worn edges, grime in recesses, phosphate steel against
+  polymer against anodised aluminium as three distinct responses, a fine cast texture on polymer. Then markings: a
+  small decal sheet (selector marks, serial, maker's stamp) placed per gun.
+- **Glass:** optic lenses with a coating reflection and the sky in them; the scope's ring shadow.
+- **Brass and heat:** ejected cases catching light as they pass the view; barrel shimmer after a long burst on the
+  LMG.
+
+### 2b. The kit, rebuilt and baked - L
+In `build_characters.py`, per class and faction: a carrier with webbing rows; pouches of real shapes (magazines
+showing in open tops, a medical pouch, a radio with its cable to the headset, a hydration carrier); belt and
+buckles; knee pads with straps; boots with soles and laces; gloves; helmet rails, cover and scrim. Model the detail
+once at high density and **bake it into the normal map** over today's low mesh, so triangle counts and LODs barely
+move. Kessar's own versions after Vael's are approved on the reel.
+
+### 2c. Materials and weathering - M
+- **A material mask** in the texture set (cloth / webbing / hard shell / rubber / metal / skin) driving roughness,
+  a weave micro-normal on cloth, sheen on nylon, the skin's softer terminator. The normal map's blue channel is
+  roughness already; this gives it something to say.
+- **The world on the soldier,** as the static materials already do it: wet cloth darkens and glosses in rain
+  (`wet`), snow settles on shoulders and helmet in a blizzard, dust on boots and knees in the desert, mud after
+  wading or going prone on wet ground (a per-soldier amount that builds and dries).
+- **Where he was hit:** up to four dark patches per soldier at hit points in the skin shader. Small, and it makes a
+  hit feel like it landed.
+
+### 2d. Who is that? - S-M
+- **Friend or foe at 30-80 m.** Shoot the two factions against each biome's ground at 20 / 40 / 80 m and measure
+  what separates them (helmet silhouette, overall value, the shoulder tape). Set a floor. Decided: where it measures weak the
+  uniforms themselves may differ more boldly (base colour and value, the cut of the kit, head-gear), not only the
+  markings. Each side still gets a camouflage that works in every biome; neither may become easier to see than
+  the other, so both are measured against every ground before and after.
+- **Not clones.** Two or three head-gear and kit variants per class picked by id, as faces are (cap under the
+  helmet, goggles up or down, sleeves rolled, a scarf, pack or no pack).
+- **Rank on the sleeve.** The player's rank band (`shared/ranks.js`, already in the roster) as a patch, and the
+  squad leader's mark. Identity that costs nothing on the wire.
+
+### 2e. Detail and light on soldiers - M
+- **Full detail where it shows.** On desktop high, pick the full level by size on screen with a budget (as trees
+  are picked) instead of "two within 7 m"; force it for the killcam's subject, the deploy screen's soldier and the
+  round-end line-up. Check the middle level against 2b's new bake: it is the one players actually see.
+- **Separation.** A sky-facing rim term and a hemisphere ambient with the baked occlusion, so a soldier in shade
+  has form. A soft contact patch under each soldier where the shadow map is too coarse or off (low preset).
+
+---
+
+## Stage 3: The picture
+
+| # | Step | Buys | Work | Risk |
+|---|---|---|---|---|
+| 3a | Ambient occlusion + contact shadows | things sit on the ground; rooms have corners | M | cost on integrated GPUs: a governor step |
+| 3b | TAA finished and made the desktop default | grass, foliage, wire and highlight shimmer gone | S-M | ghosting on particles and soldiers |
+| 3c | Vehicles' surfaces | the tank looks like it feels | M-L | mesh rebuilds (`cullBy` pairs) |
+| 3d | Grass and ground | the nearest 20 m of every outdoor view | M | grass is fill-rate heavy on phones |
+| 3e | Water | the islands' whole look; overview cameras | S-M | |
+| 3f | An FX lab, and a pass over every effect | blasts, impacts, smoke | M | must not touch smoke's gameplay floor |
+| 3g | Grade per biome; depth of field where it counts | each biome its own mood | S-M | readability of soldiers in shade |
+
+**3a.** Half-resolution horizon-based occlusion from the depth buffer (the pre-passes already lay depth early),
+blurred depth-aware, applied to ambient light only. Plus a short screen-space march toward the sun for contact
+shadows under soldiers, vehicles, grass and props, where the cached shadow map is too coarse. Desktop medium and
+high; off on phones unless `BF.benchSteps` says it's cheap there.
+
+*First part done (2026-12-14):* the occlusion (`drawAO` in `renderer.js`, `AO_FS` / `AO_APPLY_FS`): the depth copied
+out after the grass, 12 samples on a disc a metre across at half size (Alchemy's estimate, turned per pixel by
+interleaved gradient noise, faded out past 60-140 m), its distance kept beside it, then a 4 x 4 blur weighed by
+distance multiplying the scene's colour, before the sky, water, smoke and the weapon in hand. It darkens all light,
+not ambient only: the scene has no ambient term left by then, and the shadow map already takes most of the sun's
+share. Medium and high, off from relief 3; Settings > Post effects > Ambient occlusion (`gl.post.ao`); `BF.bench`
+pass `ao`. ~1.0 ms of a ~12 ms frame at 1920x1080 on an M1-class Mac (the blur reading full-size depth per tap had
+cost twice that). Seen in town at noon: the ground along walls and plinths, the wall under an awning, a house's inner
+corner. Still to do: the contact shadows toward the sun, and a look on a phone and an Intel laptop.
+
+**3b.** Settle the open questions from its first commit (`702e579`): reactive masking for particles and the
+first-person weapon, velocity for skinned soldiers and vehicles so they don't smear, sharpening after. Then it's the
+default on desktop high, with FXAA + MSAA the fallback, and TAA upscaling a governor step in place of plain
+resolution drops.
+
+**3c.** Per make and type: tactical numbers and each nation's marking (a decal sheet, as 2a's); panel lines and
+weld seams in a detail normal; stowage that looks used; then the world on the vehicle - dust that builds with
+distance driven in the desert, mud up the sides after wet ground, rain sheen, snow on the decks. Tracks and wheels
+throw what they're driving on. At night: instrument glow in the open cabs, headlamp cones. **The tank first**: gun
+smoke curling from the muzzle and the fume extractor after a shot, a dust ring kicked off the ground under the
+muzzle, the hull's paint scorched round the muzzle brake, sight glass with a real reticle.
+
+**3d.** Grass roots take the terrain's colour and lighten toward the tip; denser within 15 m, thinning smoothly;
+gusts cross a field as visible waves (`uDrift`); soldiers and vehicles press it down where they pass (a small
+trample texture round the camera, the ground-FX texture's neighbour). Tyre and track marks that last on soft
+ground. **HD textures by default on desktop high** (decided): the 1K set is fetched in the background at low
+priority once the world is up and eased in when complete; 2K stays a choice, phones and tablets stay opt-in, and
+Settings can turn it off and remove the files. Check the title-to-play time and the first minutes' frame times
+don't move while it downloads and decodes.
+
+**3e.** The moiré fix from Stage 0; foam where waves meet a shore and round hulls and bridge piers; rain rings;
+a wet band on sand and rock above the waterline; shallow-water caustics on the islands.
+
+**3f.** A tab in the model lab that fires any `fx.*` at a point on the stage, in slow motion, day and night, with
+a note and rating per effect, as the sound lab does for sounds. Then a pass in order of how often they're seen:
+muzzle flashes (variety, the light they cast), bullet impacts per surface (chips and dust that match the
+material), grenade and shell blasts as stages (flash, fireball, dirt thrown up and falling back, a dust ring along
+the ground, smoke that hangs), a building's collapse (dust rolling out along the street), tracers, vehicle fires.
+Smoke screens keep their density floor.
+
+**3g.** A grade per biome and hour on top of the gritty default: cold and clear in the alps, bleached and warm in
+the desert, saturated on the islands, a readable blue night. Depth of field in three places only: the weapon's rear
+when aimed (1g), the killcam, and the deploy and round-end soldiers (4a).
+
+---
+
+## Stage 4: Presentation
+
+### 4a. Show the soldier - M
+The character work is wasted if the only close-up is the killcam.
+- **Deploy screen:** the soldier you're about to play, in class kit with the chosen weapon and attachments, on the
+  lab's studio lighting beside the class list; changing class, weapon or attachment changes him at once (a weapon
+  swap plays the draw). Drag to turn.
+- **Round end:** the winning side's top three in a line-up with their medals and names, the MVP in front, behind
+  the round-end card. Then the summary.
+- **Play of the round:** the killcam already keeps 7 s of everything drawn. Keep the best moment's window per
+  client as the server names it (the highest-scoring 5 s: a multi-kill, a mast, a tank kill - one small event at
+  round end naming player and tick) and replay it before the card. Nothing does more for "one more round".
+
+### 4b. A round that opens - S-M
+At a round's first deploy: a four-second pass over the map from your HQ toward the front naming the sheet, the
+biome, the hour and the flags, with the sting (`music_start`) and one line from your side's radio voice. Skippable,
+once per round, never on a mid-round join.
+
+### 4c. Interface finish - M
+- **Icons:** drawn silhouettes for weapons, gadgets, vehicles and classes, used in the kill feed, deploy screen,
+  vehicle panel and scoreboard in place of text tags.
+- **Motion:** one set of timings and easings for panels, toasts and tabs; scores and tickets count rather than
+  jump; the XP bar fills on the round-end card with a real moment for a promotion (today it's a chat line).
+- **Sound:** hover, press, back, tab, error, deploy, countdown ticks - a small synthesised family in the flag
+  tones' mallet voice.
+- **States:** every wait has a designed state (connecting, loading a map, reconnecting, kicked, out of date,
+  server full), not a line of text.
+- **A consistency sweep:** capitalisation, units, key caps, spacing and wording across every screen, phones
+  included.
+
+### 4d. Options and accessibility - M
+Key and button remapping (the controls sheet is generated from `CONTROLS`, so the table becomes editable);
+sensitivity per zoom level (hip, aimed, scoped) and stick curves and dead zones; hold or toggle for crouch and
+sprint; crosshair colour, size and style; colour-blind-safe team colours (and anything where red alone carries
+meaning); subtitles for radio callouts; HUD scale; a reduce-motion switch gathering the camera shake, bob and blur
+settings.
+
+### 4e. Rumble - S
+`GamepadHapticActuator.playEffect('dual-rumble')` where the browser has it: a tick per shot scaled by weapon, a
+thump for hits taken by direction and damage, the tank's cannon and its engine at idle, near blasts, landing.
+`navigator.vibrate` on Android for hits and deaths. A switch and a strength slider. Small work for how much it adds
+to the tank on a pad.
+
+### 4f. A place to learn - M
+A private-match preset, "Proving ground": no tickets, bots that stand and move but don't shoot, every vehicle at
+the HQ, and a short guided run of prompts (move, shoot, vault, gadget, revive, tank, helicopter, spot and ping).
+Offered once from the title to a new profile (`gl.profile.joined`), always there in the lobby.
+
+### 4g. Photo mode and a free camera - S-M
+From the pause menu in a private match or as a viewer: free flight, field of view, depth of field, time and weather
+(`BF.env`), HUD off, save a PNG at the full pixel budget. It's also how the ten moments and any trailer get shot.
+
+---
+
+## Stage 5: Sound finish
+
+- **The listener's open notes:** scenes still at 3 (rifle at 150 and 400 m, MG at 100 m, vehicle explosion,
+  crumble, thunder, impacts, hit markers, hurt, kill stings), the flag tones' latest version unrated, and the music
+  cues, which were picked by analysis and never listened to in play.
+- **Bodies make sound:** kit rattle and cloth by gait and stance, timed to the clips' footfalls; effort on vault,
+  mantle and landing; breath after a long sprint; a voice when hit and when dying (per voice, per faction).
+- **An announcer per faction** over the radio for the round's turns: a flag lost or taken by name, the mast down,
+  tickets low, the transport inbound, the train changing hands. One line at a time, under `LINES`' rules.
+- **Positional callouts** for teammates within earshot, radio for the rest.
+- **Mix:** a pass on priorities (your own weapon and near threats over everything, the war past the edge under
+  them), checked in the sound lab on laptop and phone speakers.
+
+## Stage 6: The outside of the box, and not breaking
+
+- **Errors reported:** `window.onerror` and unhandled rejections as telemetry events with the build's commit, so a
+  broken client is known the day it breaks. A WebGL context loss recovers in place (rebuild the renderer from the
+  map in hand) instead of reloading.
+- **A release sweep**, written down and walked before a build goes from qa to main: five biomes, three device
+  classes, the ten moments, the reel, the lab's checks at zero warnings.
+- **First impressions:** app icons and splash screens for the PWA and the desktop app, a share image and
+  description for links, a 30-second trailer cut from the ten moments with photo mode.
+- **Curated maps:** the ten-map set (two per biome) each given an art pass once Stages 2-3 are in: dressing at the
+  flags, a signature view, a default hour and weather that flatters it.
+
+---
+
+## Order of work
+
+Interleaved so something visible lands early in each area, characters and animation always ahead.
+
+| # | Step | Area | Work |
+|---|---|---|---|
+| 1 | Stage 0: reel, blend checks, ten moments, known defects | yardstick | S-M |
+| 2 | 1a upper-body life, 1h spring bones | animation | M |
+| 3 | 1d.1 deaths settled on the ground; the six pops | animation | M |
+| 4 | 1c gaits and idles rebuilt to measured motion, then 1b transitions | animation | L |
+| 5 | 1d.2 physical falls | animation | L |
+| 6 | 2a first-person arms and weapon surfaces; 1g handling | characters | M-L |
+| 7 | 3a ambient occlusion and contact shadows; 3b TAA | picture | M |
+| 8 | 2b kit rebuilt and baked; 2c materials; 2e detail and light | characters | L |
+| 9 | 4a soldier on the deploy screen and round-end line-up | presentation | M |
+| 10 | 1e missing states; 1f acting; 2d readability and variation | animation / characters | M |
+| 11 | 3c vehicles (tank first); 3d grass; 3e water | picture | L |
+| 12 | 3f FX lab and pass; 3g grades | picture | M |
+| 13 | 4c interface finish; 4d options; 4e rumble | presentation | M |
+| 14 | 4b round opening; play of the round; 4f proving ground; 4g photo mode | presentation | M |
+| 15 | Stage 5 sound; Stage 6 | finish | M |
+
+Steps 1-6 are all client or build work with no wire change. The first wire change is the play of the round (a
+round-end event) and, if chosen, bot aim easing (server behaviour, no format change).
+
+## Decided (2026-12-13)
+
+1. **Animation stays keyed** for now (no capture set-up to hand), to a realistic and detailed standard: 1c's method.
+2. **Physical falls: yes** (1d.2).
+3. **HD textures by default on desktop high: yes** (3d).
+4. **Bolder uniforms: yes**, where friend-or-foe at range measures weak (2d).
+5. **Bots' aim easing (1f):** visual only, until said otherwise. Changing their inputs touches balance.
+
+Work is on the branch `polish`, cut from `main`.
