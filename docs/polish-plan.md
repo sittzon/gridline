@@ -352,6 +352,11 @@ The mocap path stays open and nothing here closes it: a session of your own late
    stairs are the same machinery, not yet seen on the reel.
 3. Pick by more than direction: momentum carries a sprinting soldier forward into the fall; a headshot drops
    straight down; a heavy round throws further than a pistol's.
+   *Momentum done (2026-12-14):* `deathFall` in `main.js` - a soldier killed at over `DEATH_RUN` (4.2 m/s) falls the
+   way he was going (forward, back or to the side he ran), whatever the shot's direction; the reel's
+   `deaths-momentum` (killed mid-sprint: pitches forward onto his face). The headshot's drop wants an authored
+   collapse: the crouched death played from standing flung an arm up and twisted, so it isn't used. The heavier
+   round's longer throw isn't done (it means scaling the clip's travel).
 
 ### 1e. Missing states - M
 - **Swimming:** treading water and a stroke, blended by speed; the weapon slung. Today a swimmer plays a land gait.

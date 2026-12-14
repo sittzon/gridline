@@ -5441,7 +5441,7 @@ function onEvents(r) {
         const k = r.u8(), v = r.u8(), w = r.u8(), head = r.u8();
         const killer = G.roster.get(k), victim = G.roster.get(v);
         const vrp = v !== G.myId && G.remote.get(v);
-        if (vrp) vrp.fallVar = deathFall(vrp, k, v, w);
+        if (vrp) vrp.fallVar = deathFall(vrp, k, v, w, head);
         if (victim) hud.killfeed(killer && k !== v ? killer : null, victim, w, head, G.myId);
         if (k === G.myId && v !== G.myId) killConfirmed(victim, head);
         if (v === G.myId) {
@@ -9315,7 +9315,8 @@ let blastNext = 0;
 // down, they go limp where they lie (6) - unless a blast threw them. The source is a blast's own point if one went
 // off within 12 m in the last half second, else the killer's position. null: no way to tell (the old pick by id
 // stands). Visual only.
-function deathFall(rp, k, v, w) {
+const DEATH_RUN = 4.2;   // (m/s: past this a death falls the way he ran)
+function deathFall(rp, k, v, w, head = 0) {
   let sx, sz, blastD = Infinity;
   if (BLAST_KW.has(w)) {
     let best = 144;
@@ -9336,6 +9337,14 @@ function deathFall(rp, k, v, w) {
   if (blastD < 6 && f < -0.5) return 4;
   if (rp.prone && blastD >= 6) return 6;
   if (rp.crouch && blastD >= 6) return 5;
+  // (docs/polish-plan.md 1d.3) running, he falls the way he was going - a round's push is nothing against his own
+  // pace. (A headshot standing should drop him where he stands: the crouched death played from standing flung an arm
+  // up and twisted - it wants a collapse of its own, authored)
+  const sp = Math.hypot(rp.vx || 0, rp.vz || 0);
+  if (sp > DEATH_RUN && blastD >= 6) {
+    const mf = (-sy * rp.vx - cy * rp.vz) / sp, mr = (cy * rp.vx - sy * rp.vz) / sp;
+    return mf > 0.5 ? 1 : mf < -0.5 ? 0 : mr > 0 ? 3 : 2;   // (2: the fall to his left, as shot from his right; 3: to his right)
+  }
   if (l < 0.3) return null;
   if (rt < -0.55) return 2;
   if (rt > 0.55) return 3;
