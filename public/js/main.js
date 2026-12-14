@@ -436,12 +436,12 @@ function loadShowMeshes() {
 function smallMaps() { const q = devFlag('smallmaps'); return q === null ? deviceClass() !== 'desktop' : q !== '0'; }
 // what a soldier is doing with its hands, besides holding the gun (animate's act): 1 a throw (grenade, smoke, first aid
 // kit: E.THROW), 3 setting something down (a mine, the squad beacon), 2 the knife's stab; u 0..1 through it
-const THROW_SECS = 0.7, PLACE_SECS = 0.9, actOut = { k: 0, u: 0 };
+const THROW_SECS = 0.7, PLACE_SECS = 0.9, REVIVE_SECS = 1.6, actOut = { k: 0, u: 0 };
 function soldierAct(p) {
   actOut.k = 0; actOut.u = 0; actOut.open = 0;
   if (p.actK) { actOut.k = p.actK; actOut.u = p.actU || 0; actOut.open = p.actK === 3 ? handOpen(actOut.u, 0.5, 0.7) : p.actK === 1 ? handOpen(actOut.u, 0.42, 0.72) : 0; return actOut; }   // dev (BF.debugSoldiers): an act frozen at a point
   if (p.throwAt !== undefined && !(p.dead > 0)) {
-    const place = p.throwWhat === 5 || p.throwWhat === 6, u = (G.time - p.throwAt) / (place ? PLACE_SECS : THROW_SECS);
+    const place = p.throwWhat >= 5, u = (G.time - p.throwAt) / (p.throwWhat === 7 ? REVIVE_SECS : place ? PLACE_SECS : THROW_SECS);   // (7: a medic's revive, down on a knee at the body)
     // (the event comes as the thing leaves the hand: the arm starts most of the way into its wind-up)
     if (u < 1) { actOut.k = place ? 3 : 1; actOut.u = place ? u : 0.22 + u * 0.78; actOut.open = place ? handOpen(actOut.u, 0.5, 0.7) : handOpen(actOut.u, 0.42, 0.72); return actOut; }
   }
@@ -475,7 +475,7 @@ function throwHand(w, hw, act, mx, my, mz, p, far) {
   hw.grip = throwM;
   mat4.transformPoint(throwM, 0.03, 0.05, 0.06, throwW); hw.wristR = throwW;
   const held = act.k === 1 ? u < 0.42 : u < 0.5;
-  if (held && !far && p.throwWhat !== 6) {
+  if (held && !far && p.throwWhat < 6) {   // (6 a beacon, 7 a revive: nothing in the hand)
     mat4.compose(throwT, 0, -0.005, -0.012, 0, 0, 0, 0.7, 0.7, 0.7); mat4.multiply(throwT, throwM, throwT);   // (in the cupped palm, at life size: the meshes are drawn half again over it to read in flight)
     if (p.throwWhat === 3) kitMesh(w, throwT); else if (p.throwWhat === 4) smokeCanMesh(w, throwT); else if (p.throwWhat === 5) mineMesh(w, throwT, p.team || 0); else grenadeMesh(w, throwT);
   }
@@ -5639,7 +5639,8 @@ function onEvents(r) {
         if (m === G.myId) { hintUsed('revive'); hud.notice(`REVIVED ${vic ? vic.name : 'TEAMMATE'}  +50`, '#8fd28a', 2, 2); audio.flagTone(true); }
         if (medic?.team === G.team && m !== G.myId) say('reviving', m);
         if (G.marks.get(v)?.kind === CALLOUT.REVIVE) G.marks.delete(v);
-        const rp = G.remote.get(v); if (rp) { rp.deadAt = 0; rp.revivedAt = G.time; }   // (revivedAt: drawSoldier has him get up off the ground)
+        const rp = G.remote.get(v); if (rp) { rp.deadAt = 0; rp.revivedAt = G.time; }
+        const mp = G.remote.get(m); if (mp && m !== G.myId) { mp.throwAt = G.time; mp.throwWhat = 7; }   // (the medic down on a knee at the body: soldierAct)   // (revivedAt: drawSoldier has him get up off the ground)
         break;
       }
       case E.FLAG: {

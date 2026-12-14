@@ -49,7 +49,10 @@ export const SCENES = [
   { id: 'wounded', title: 'Wounded in the revive window, one revived', secs: 8.0, cam: { from: [0, 1.6, 7.5], at: [0, 0.3, 0], fov: 0.85 },
     actors: [0, 1, 2].map((i) => ({ cls: i, at: (t) => { const t0 = 0.4 + i * 0.15;
       if (i === 1 && t > 6) return { x: (i - 1) * 2.4, z: 0, yaw: facing(0.2, 1), revived: true, revivedAt: 'reel' };
-      return { x: (i - 1) * 2.4, z: 0, yaw: facing(0.2, 1), ...dying(t, t0, i), ...(t >= t0 ? { wounded: t - t0 } : null) }; } })) },
+      return { x: (i - 1) * 2.4, z: 0, yaw: facing(0.2, 1), ...dying(t, t0, i), ...(t >= t0 ? { wounded: t - t0 } : null) }; } })).concat(
+      // the medic who revives him, walking up and down on a knee at him (soldierAct's 7: actK 3 over REVIVE_SECS)
+      [{ cls: 1, team: 0, at: (t) => { const x = 1.1, z0 = -3.2, z1 = -0.9, w = ease((t - 4.2) / 1.6); const k = t > 5.9 && t < 7.5 ? (t - 5.9) / 1.6 : 0;
+        return { x, z: z0 + (z1 - z0) * w, yaw: t < 5.9 ? facing(0, 1) : facing(-1, 0.4), ...(k > 0 ? { actK: 3, actU: k } : null) }; } }]) },
   { id: 'jog-by', title: 'Jog past a standing camera at 10 m, as a player sees it', secs: 3.6, cam: { from: [0, 1.62, 10], at: [0, 1.0, 0], fov: 1.36 }, actors: [along(-9, 9, JOG)] },
   { id: 'start-stop', title: 'Start, jog, stop', secs: 4.2, cam: { from: [0, 1.4, 11], at: [0, 0.95, 0], fov: 0.75 },
     // standing 0.6 s, up to pace over 0.35 s, a jog, down to a stop over 0.3 s by 2.9 s, standing on

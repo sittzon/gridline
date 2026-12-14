@@ -424,7 +424,8 @@ The mocap path stays open and nothing here closes it: a session of your own late
   gets up through the going-to-ground clip played back at `REVIVE_UP` (1.8/s, ~1.3 s), eased from the pose he lay
   in over `REVIVE_BLEND` (0.5 s; `blendFromPose`, the pose kept each frame in the window) - a cut had turned a
   forearm at 4260 degrees/s; now 988, the pelvis's jerk 834 -> 18 m/s². Reel: `wounded` (`p.wounded`, the time
-  since he fell; `p.revived`). The medic kneeling at the body isn't done.
+  since he fell; `p.revived`). The medic who revives him goes down on a knee and reaches to the body (`E.REVIVE`:
+  `throwWhat` 7 in `soldierAct`, the act of setting something down over `REVIVE_SECS` 1.6 s, nothing in the hand).
 - **Carrying on:** the knife's draw and stab, the mine and beacon placement, repair at a hull, as clips of their own.
 
 ### 1f. Acting - S-M
