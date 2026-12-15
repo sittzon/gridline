@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
 import { loadCharacters, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
@@ -457,8 +457,9 @@ const THROW_PATH = [[0, 0.1, -0.12, -0.25, -0.32], [0.3, 0.26, 0.24, 0.16, 2.6],
 const PLACE_PATH = [[0, 0.1, -0.12, -0.25, -0.32], [0.45, 0.14, -0.78, -0.5, -0.98], [0.6, 0.14, -0.8, -0.5, -0.98], [1, 0.1, -0.12, -0.25, -0.32]];
 // how open the throwing hand is (animate's openR / openL: 0 the grip clip's fist, 1 flat): cupped round the thing
 // while it's held, spread as it's let go, closing back onto the gun
-function handOpen(u, release, back) {
-  return u < release ? 0.22 : u < release + 0.07 ? 0.22 + 0.78 * (u - release) / 0.07 : u < back ? 1 : u < back + 0.2 ? 1 - (u - back) / 0.2 : 0;
+const FP_THROW_HOLD = 0.5;   // (first person: how open the left hand is round the thing it lobs - a near fist had stood it on the knuckles)
+function handOpen(u, release, back, hold = 0.22) {
+  return u < release ? hold : u < release + 0.07 ? 0.22 + 0.78 * (u - release) / 0.07 : u < back ? 1 : u < back + 0.2 ? 1 - (u - back) / 0.2 : 0;
 }
 const throwM = mat4.create(), throwT = mat4.create(), throwW = [0, 0, 0], throwP = [0, 0, 0, 0];
 function throwHand(w, hw, act, mx, my, mz, p, far) {
@@ -7485,7 +7486,7 @@ function frameBody(now) {
     const vEye = dv.at?.eye || eye, vYaw = dv.at?.yaw ?? yaw, vPitch = dv.at?.pitch ?? pitch;
     const vmIn = { glass: vmGlass, tactical: !!dv.tactical, land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: vEye, yaw: vYaw, pitch: vPitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
       reload: dv.reload ?? -1, switchT: 0, stowK: 0, stowW: dv.weapon ?? 0, drawing: false, sprint: dv.sprint ?? 0, team: dv.team ?? 0, hasRocket: true,
-      skinArms: !!CHARS && !window.BF?.primitiveSoldiers, tool: -1, toolDip: 0, throwU: -1, throwWhat: 2 };
+      skinArms: !!CHARS && !window.BF?.primitiveSoldiers, tool: -1, toolDip: 0, throwU: dv.throwU ?? -1, throwWhat: dv.throwWhat ?? 2 };   // (throwU 0..1: a throw scrubbed, vmThrow)
     G.vmGun = writeViewModel(vm, vmIn);
     // (dv.vault: { u: 0..1 of a vault, top: the wall's top's height under the eye in m } - the left hand planted on it)
     if (vmIn.hands && dv.vault) {
@@ -8065,10 +8066,10 @@ function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls
   mat4.multiply(fpRoot, fpRoot, fpOff);
   mat4.compose(fpOff, -sh[0] * K, -sh[1] * K, -sh[2] * K, 0, 0, 0, K, K, K);
   mat4.multiply(fpRoot, fpRoot, fpOff);
-  const tu = h.throwU ?? -1;   // (the left hand lobbing: cupped round it, spread as it goes, closing on the gun again)
+  const tu = h.throwU ?? -1;   // (the left hand lobbing: cupped round it (FP_THROW_HOLD open), spread as it goes, closing on the gun again)
   // (its arguments, the IK's inputs and the frame's note in objects of their own, filled in place: they had been
   // eight new objects and arrays a frame)
-  const A = fpArgs; A.root = fpRoot; A.x = eye[0]; A.y = eye[1]; A.z = eye[2]; A.yaw = yaw; A.openL = tu >= 0 && tu < 1 ? handOpen(tu, 0.2, 0.55) : 0;
+  const A = fpArgs; A.root = fpRoot; A.x = eye[0]; A.y = eye[1]; A.z = eye[2]; A.yaw = yaw; A.openL = tu >= 0 && tu < 1 ? handOpen(tu, VM_THROW_GO, 0.6, FP_THROW_HOLD) : 0;
   A.openR = h.long ? FP_GRIP_LONG.open || 0 : 0;   // (the firing hand eased open round a long gun's grip: the grip clip's fist, drawn 1.2x, closed through it)
   animate(rig, A, fpState, G.frameDt || 0.016);
   // knife: no left-hand grip, so the left arm hangs down out of view

@@ -1229,10 +1229,14 @@ export function writeHeldWeapon(w, aimM, p) {
   return { grip: gripM, fore: foreM, wristR: hwR, wristL: hwL, gun: gunM };
 }
 
-// a throw in first person (v.throwU 0..1 over ~0.55 s, v.throwWhat as E.THROW's): the left hand comes off the gun
-// with the thing in it, back by the shoulder, then over and forward, letting go early (it's already in the air: the
-// throw is predicted at the press), following through low and back to the gun. In camera space: -z ahead.
-const VM_THROW = [[0, -0.1, -0.2, -0.3, 0.2], [0.14, -0.2, -0.04, -0.3, 1.1], [0.3, -0.07, 0.02, -0.55, -0.1], [0.55, -0.05, -0.26, -0.5, -0.6], [1, -0.1, -0.2, -0.3, 0.2]];
+// a throw in first person (v.throwU 0..1 over ~0.55 s, v.throwWhat as E.THROW's): the left hand comes off the gun and
+// drops out of view to the pouch, comes up with the thing in it (it's drawn from VM_THROW_SHOW, the hand out of sight:
+// drawn from the start, it had appeared on the gun out of nothing), cocked back by the shoulder, then over and forward,
+// letting go at VM_THROW_GO (the throw is predicted at the press: the world's grenade shows about then), following
+// through low and back to the gun. In camera space: -z ahead.
+export const VM_THROW = [[0, -0.1, -0.2, -0.3, 0.2], [0.08, -0.17, -0.42, -0.25, 0.6], [0.2, -0.27, -0.1, -0.24, 1.1], [0.34, -0.07, 0.02, -0.55, -0.1], [0.58, -0.05, -0.26, -0.5, -0.6], [1, -0.1, -0.2, -0.3, 0.2]];   // (u, x, y, z, pitch; cocked out by the left edge, not in front of the eye)
+export const VM_THROW_HOLD = [0.025, -0.02, -0.03];   // (the thing in the hand, in its frame: in the cupped palm, the fingers round it - it had stood on the knuckles)
+export const VM_THROW_SHOW = 0.07, VM_THROW_GO = 0.3;
 const vmThrowM = mat4.create(), vmThrowS = mat4.create();
 function vmThrow(w, v) {
   const u = v.throwU, K = VM_THROW;
@@ -1242,10 +1246,10 @@ function vmThrow(w, v) {
   joint(vmThrowM, vmRoot, x, y, z, 0.3, pi, 0.6);
   const k = u < 0.1 ? u / 0.1 : u > 0.8 ? (1 - u) / 0.2 : 1;   // (off the gun and back onto it)
   for (let j = 0; j < 16; j++) foreM[j] += (vmThrowM[j] - foreM[j]) * k;
-  if (u < 0.2) {   // still in the hand
+  if (u >= VM_THROW_SHOW && u < VM_THROW_GO) {   // fetched, still in the hand
     // (in the cupped fingers, on their palm side, showing over them from behind the hand; at life size: the meshes are
     // drawn half again over it so they read in flight)
-    mat4.compose(vmThrowS, 0.025, 0.03, -0.05, 0, 0, 0, 0.7, 0.7, 0.7); mat4.multiply(tmp, foreM, vmThrowS);
+    const H = VM_THROW_HOLD; mat4.compose(vmThrowS, H[0], H[1], H[2], 0, 0, 0, 0.7, 0.7, 0.7); mat4.multiply(tmp, foreM, vmThrowS);
     if (v.throwWhat === 3) kitMesh(w, tmp); else if (v.throwWhat === 4) smokeCanMesh(w, tmp); else grenadeMesh(w, tmp);
   }
 }
@@ -1358,6 +1362,10 @@ function writeViewModelMesh(w, v) {
     const lh = pose ? Math.min(1, Math.max(0, -pose.hand[1] / 0.4)) : 0;
     rElbow = [0.085, -0.21, 0.4]; lElbow = [-0.1 + (pose ? pose.hand[0] : 0), -0.42 - lh * 0.15, -0.02 + lh * 0.12];
   }
+  // (a long gun's support hand on its front handle - set before the throw, which carries the hand off it and back: set
+  // after, it had put the hand back on the gun every frame, and the grenade flew up on the left alone)
+  const handle = v.skinArms && v.weapon === 0 && !pose && FP_SUPPORT.handle[(PRIMARIES[v.prim || 0] || PRIMARIES[0]).id];
+  if (handle) joint(foreM, G, 0, handle[0], handle[1], 0, 0, 0);
   if (v.throwU >= 0 && v.throwU < 1) vmThrow(w, v);   // the left hand off the gun, lobbing (grenade, smoke, kit)
   if (v.skinArms && v.weapon === 3) {   // the pistol: the right hand on its grip as third person fits it (PISTOL_FRAMES), the left too unless it's reloading or throwing
     const wristR = pt(gripM, PISTOL_FP.wrist[0], PISTOL_FP.wrist[1], PISTOL_FP.wrist[2], [0, 0, 0]);
@@ -1366,8 +1374,7 @@ function writeViewModelMesh(w, v) {
     return vmGun;
   }
   if (v.skinArms) {   // the character's own arms reach these grips (main.js poses them by IK)
-    const long = v.weapon === 0, handle = long && !pose && FP_SUPPORT.handle[(PRIMARIES[v.prim || 0] || PRIMARIES[0]).id];   // (long: the firing hand's hold, through a reload too - it stays on the grip)
-    if (handle) joint(foreM, G, 0, handle[0], handle[1], 0, 0, 0);   // (the support hand on the front handle)
+    const long = v.weapon === 0;   // (long: the firing hand's hold, through a reload too - it stays on the grip; the support hand's handle: above)
     const wl = FP_SUPPORT.support, wf = long ? FP_SUPPORT.fire : FP_WRIST_R;
     v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, wf[0], wf[1], wf[2], [0, 0, 0]), wristL: pt(foreM, wl[0], wl[1], wl[2], [0, 0, 0]), reach: v.weapon === 3 ? 1 : 0, throwU: v.throwU, long, ads: v.ads || 0 };   // (reach: the pistol, held at arm's length; throwU: the left hand's lob)
     return vmGun;
