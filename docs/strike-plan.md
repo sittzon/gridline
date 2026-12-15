@@ -70,9 +70,14 @@ defender at a bunker takes its gun `gun` (75%) of the time; at a flak gun it lea
 `lead` + skill x `leadSkill`) out to `flak` m. A defending engineer goes to the nearest downed block of the base
 within `mend` m and rebuilds it (job `'base'`), first thing if deployed by one. **Flak against bombers:** a flak round
 bursts within its radius + `STRIKE.flakReach` (3 m) of the airframe (its 31 m of wing, not its middle), each burst
-vehDmg x `flakK` (1.0), less the further off (`flakNear` in `game.js`). Tuned in whole bot rounds (16 bots, 600 m maps):
+vehDmg x `flakK` (1.7), less the further off (`flakNear` in `game.js`). Tuned in whole bot rounds (16 bots, 600 m maps):
 bomber hp 1600, 8 bombs a load (`blockDmg` 320, `blockRadius` 5), a 60 s rearm, `inAir` 2 - the rounds split both
-ways, 9-15 minutes, ~5-10 bombers shot down a round. Tests: the bot pilot's runs, the flak gunner, bots boarding only
+ways, 9-15 minutes, ~5-10 bombers shot down a round. **Tuned again (2026-12-15)** after the heavy flak, the bunkers'
+tanks, jeeps and HMG nests and the attackers losing their HQ: at `inAir` 2, reserve 10, `flakK` 1.0 the attackers won
+13 of 36 bot rounds (South Gate, Bitter Saddle, Quiet Bend; 16 and 17 bots; each side attacking half), 22 of the 23
+defender wins on the clock with 5-7 bombers unused - starved of time, not airframes, ~3 shot down a round. Now `inAir`
+3, reserve 7, `flakK` 1.7: 37 of 72 (51%), ending on the base 37, the reserve 22, the clock 13, a median 10 minutes,
+~5 bombers shot down a round, so the flak decides rounds. (`inAir` 3 alone: 25 of 36.) Tests: the bot pilot's runs, the flak gunner, bots boarding only
 what's boardable, the bot engineer.
 
 **Phase 6 built:** sound and naming. A bomb whistles down (`audio.bombWhistle`: its fins' shriek falling from
