@@ -1280,6 +1280,16 @@ def combat_helmet(cls, body, dom, lm, rig, M):
         P.append(box(f'{cls}_buckle{s_}', (0.006, 0.02, 0.014), M['black'], 0.002, tuple(snap(bvh, [yj], 0.005)[0][0])))
     pp, nn = snap(bvh, [Vector((x, cup_c.y - 0.012, cup_c.z)) for x in (-0.03, -0.018, -0.006, 0.006, 0.018, 0.03)], 0.004, 0.04)
     P.append(ribbon(cls + '_chincup', pp, nn, 0.036, 0.005, M['strap']))
+    # scrim: strips of hessian tucked under the cover's band, hanging and curling off the back and sides (drawn: they
+    # break up the helmet's round outline, as they're there to)
+    rng = random.Random(7)
+    for k, az in enumerate((2.4, 2.7, 2.98, 3.3, 3.58, 3.88)):   # (the back only: the rails and cups are at the sides)
+        a_, n_ = on_dome(D, az, 0.36, 0.003)
+        L_ = 0.05 + 0.04 * rng.random(); w_ = 0.01 + 0.007 * rng.random()
+        down = Vector((0, 0, -1)); out_ = Vector((n_.x, n_.y, 0)).normalized(); tw = Vector((-out_.y, out_.x, 0)) * rng.uniform(-0.012, 0.012)
+        rim, _ = on_dome(D, az, 0.04, 0.006)                    # (down over the shell first, then hanging free off the rim)
+        path = chaikin([a_, rim, rim + out_ * 0.008 + down * L_ * 0.45 + tw, rim + out_ * 0.014 + down * L_ + tw * 1.8], 2)
+        P.append(ribbon(f'{cls}_scrim{k}', path, [out_] * len(path), lambda t, w_=w_: w_ * (1.0 - 0.7 * t), 0.001, M['scrim']))
     return P, helm
 
 def shemagh(cls, body, dom, lm, rig, mat):
@@ -1461,6 +1471,70 @@ def helmet_seams(cls, helm, M):
     for k, az in enumerate((0.0, math.pi, 0.95, -0.95, 2.25, -2.25)):
         P, Nn = snap(bvh, [on_dome(D, az, el, 0.004)[0] for el in [0.25 + (1.45 - 0.25) * i / 14 for i in range(15)]], 0.0, 0.03)
         cord(f'{cls}_hcseam{k}', P, 0.0024, 0.0013, Nn, mat)
+
+def helmet_net(cls, helm, M):
+    """an elastic net over the helmet's cover: two families of cords spiralling over the crown, crossing in diamonds"""
+    D = helm['dome']; bvh = bvh_of(helm)
+    for fam in (-1, 1):
+        for k in range(14):
+            az0 = 2 * math.pi * k / 14
+            pts = [on_dome(D, az0 + fam * 0.9 * (el - 0.3), el, 0.004)[0] for el in [0.3 + 1.1 * i / 18 for i in range(19)]]
+            P, Nn = snap(bvh, pts, 0.0, 0.03)
+            cord(f'{cls}_net{fam}{k}', P, 0.0013, 0.0004, Nn, M['strap'] if 'strap' in M else M['black'])
+
+def sole_tread(cls, soles, rig):
+    """the soles' lugs: chevrons in rows under each foot, half sunk into its underside; a rib round its side"""
+    bvh = bvh_of(soles); mat = soles.data.materials[0]
+    for side in ('l', 'r'):
+        fb = rig.data.bones['foot_' + side]; ax_ = fb.head_local.x
+        vs = [v.co for v in soles.data.vertices if abs(v.co.x - ax_) < 0.08]
+        if not vs: continue
+        x0, x1 = min(p.x for p in vs), max(p.x for p in vs); y0, y1 = min(p.y for p in vs), max(p.y for p in vs); zb = min(p.z for p in vs)
+        bm = bmesh.new(); row = 0
+        y = y0 + 0.012
+        while y < y1 - 0.01:
+            x = x0 + 0.01
+            while x < x1 - 0.008:
+                hit = bvh.ray_cast(Vector((x, y, zb - 0.05)), Vector((0, 0, 1)), 0.08)
+                if hit[0] is not None and hit[1].z < -0.6:
+                    ang = 0.5 if (x < (x0 + x1) / 2) == (row % 2 == 0) else -0.5
+                    g = bmesh.ops.create_cube(bm, size=1.0)['verts']
+                    M_ = Matrix.Translation(hit[0]) @ Matrix.Rotation(ang, 4, 'Z') @ Matrix.Diagonal((0.016, 0.007, 0.006, 1.0))
+                    bmesh.ops.transform(bm, matrix=M_, verts=g)
+                x += 0.02
+            y += 0.016; row += 1
+        me = bpy.data.meshes.new(f'{cls}_tread{side}'); bm.to_mesh(me); bm.free()
+        ob = bpy.data.objects.new(f'{cls}_tread{side}', me); link(ob); set_material(ob, mat); high(ob)
+        c = Vector((ax_, (y0 + y1) / 2, 0))
+        P, Nn = ring_path(bvh, c, zb + 0.012, 64, reach=0.2, keep=lambda p, x=ax_: abs(p.x - x) < 0.08)
+        if len(P) > 8: cord(f'{cls}_solerib{side}', P + P[:1], 0.0018, 0.0008, Nn + Nn[:1], mat)
+
+def glove_seams(cls, gl, rig, M, kind):
+    """a glove's seams: down both sides of each finger (found from inside it: from outside a ray meets the next
+    finger), and a work glove's gauntlet stitched round its top with a strap"""
+    bvh = bvh_of(gl); B = rig.data.bones; mat = gl.data.materials[0]
+    for sd in ('l', 'r'):
+        h, f, across, dorsal = hand_frame(rig, sd)
+        for fn in ('index', 'middle', 'ring', 'pinky'):
+            chain = [B[f'{fn}_0{i}_{sd}'] for i in (1, 2, 3) if f'{fn}_0{i}_{sd}' in B]
+            if not chain: continue
+            line = [chain[0].head_local] + [b_.tail_local for b_ in chain]
+            for s_ in (-1, 1):
+                P, Nn = [], []
+                for q in resample(line, 4):
+                    hit = inner_hit(bvh, q, across * s_, 0.02)
+                    if hit: P.append(hit[0]); Nn.append(hit[1])
+                if len(P) > 3: cord(f'{cls}_gseam{fn}{sd}{s_}', P, 0.0011, 0.0006, Nn, M['strap'] if 'strap' in M else mat)
+        if kind == 'gauntlet':
+            lb = B['lowerarm_' + sd]; a, dvec = lb.head_local, lb.tail_local - lb.head_local; ax = dvec.normalized()
+            out = (dorsal - ax * dorsal.dot(ax)).normalized(); side = ax.cross(out).normalized()
+            for t, r_, nm in ((0.62, 0.0012, 'gstitch'), (0.665, 0.004, 'gstrap')):
+                P, Nn = [], []
+                for k in range(40):
+                    ang = k / 40 * math.tau; d = out * math.cos(ang) + side * math.sin(ang)
+                    hit = outer_hit(bvh, a + dvec * t, d)
+                    if hit: P.append(hit[0]); Nn.append(hit[1])
+                if len(P) > 8: cord(f'{cls}_{nm}{sd}', P + P[:1], r_, r_ * 0.55, Nn + Nn[:1], M['tan'] if nm == 'gstitch' else M['leather_dk'])
 
 def make_boots(cls, body, dom, LM, M):
     """combat boots: the foot's own convex shape (toes smoothed away) welded to a lofted shaft round the ankle and
@@ -1667,6 +1741,7 @@ def build_kit(cls, body, rig, region, dom):
         'leather': proc_material(cls + '_leather', 'matte', (0.2, 0.11, 0.06), 0.55, 'leather'),
         'leather_dk': proc_material(cls + '_leatherdk', 'matte', (0.13, 0.075, 0.045), 0.5, 'leather'),
         'brass': proc_material(cls + '_brass', 'metal', (0.42, 0.32, 0.14), 0.4, 'metal'),
+        'scrim': proc_material(cls + '_scrim', 'matte', (0.27, 0.24, 0.16), 0.95, 'fabric', 1.3),
         'scarf': proc_material(cls + '_scarf', 'matte', (0.3, 0.29, 0.22) if not c.get('detail') else (0.2, 0.185, 0.13), 0.95, 'fabric', 1.2 if not c.get('detail') else 0.5),
     }
     if c.get('detail'):
@@ -1966,6 +2041,11 @@ def kit_detail(cls, rig, LM, M, top, pants, boots, helm, parts, z_belt):
             if len(P) > 8: cord(f'{cls}_beltst{k}', P, 0.0016, 0.0009, Nn, W)
     boot_seams(cls, boots, rig, M)
     helmet_seams(cls, helm, M)
+    if helm is not None and helm.name.endswith('_helmet') and CLASSES[cls]['kit']['head'] == 'helmet': helmet_net(cls, helm, M)
+    soles = named.get(cls + '_soles')
+    if soles is not None: sole_tread(cls, soles, rig)
+    gloves = named.get(cls + '_gloves')
+    if gloves is not None: glove_seams(cls, gloves, rig, M, CLASSES[cls]['kit']['gloves'])
     print('HIGH', cls, len(HIGH), 'detail objects')
 
 def hide_covered_body(body, region):

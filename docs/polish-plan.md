@@ -640,7 +640,11 @@ move. Kessar's own versions after Vael's are approved on the reel.
   a tourniquet) and her belt (an aid pouch with its cross, shears, canteen, butt pack: `BELT_KIT`); the engineer's
   vest (`utility_vest`: pockets laid on it, its front edges zipped, a pen, a radio pouch with the radio's lead up to
   his ear defenders) and his belt. Kessar's medic and engineer keep their kit (`detail: 0` in `KESSAR`), and its
-  rifleman his chest rig, until Vael's is approved. Not yet: helmet scrim, sole tread, the gloves' seams.
+  rifleman his chest rig, until Vael's is approved. *Then:* the rifleman's helmet gets scrim (six hessian strips
+  tucked under the cover's band at the back, down over the shell and hanging off the rim: drawn, they break up its
+  outline) and an elastic net over the cover (`helmet_net`, baked); every sole its lugs, chevrons in rows, and a rib
+  round its side (`sole_tread`, baked: seen running away and prone); the gloves seams down every finger's sides and the
+  work glove's gauntlet its stitching and strap (`glove_seams`, baked). The rifleman ~41.7k texels of baked detail.
 
 ### 2c. Materials and weathering - M
 - **A material mask** in the texture set (cloth / webbing / hard shell / rubber / metal / skin) driving roughness,
