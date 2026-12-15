@@ -288,8 +288,12 @@ html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .
 #killfeed .fade { opacity: 0; }
 
 /* a magnified scope aimed through (the DMR: main.js G.scoped): the world in a round window, dark round it, a fine crosshair
-   thickening toward the edge, a small red centre */
-#scope { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 50%, transparent 0, transparent 38vmin, rgba(0, 0, 0, .7) 39vmin, #000 40.5vmin); }
+   thickening toward the edge, a small red centre. The scope's shadow: the eye off the scope's axis (turning, sway,
+   recoil, walking: --sx / --sy, scopeShift in main.js) moves the window's dark ring off centre, a crescent closing in
+   on the far side; the tube's inside darkens toward its edge */
+#scope { --sx: 0vmin; --sy: 0vmin; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, transparent 0, transparent 30vmin, rgba(0, 0, 0, .22) 37vmin, rgba(0, 0, 0, .5) 39vmin, #000 40.5vmin),
+    radial-gradient(circle at calc(50% + var(--sx)) calc(50% + var(--sy)), transparent 0, transparent 36vmin, rgba(0, 0, 0, .85) 39.5vmin, #000 41vmin); }
 #scope i { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(0, 0, 0, .9); }
 #scope .h { width: 78vmin; height: 1px; background: linear-gradient(90deg, #000 0 30%, rgba(0, 0, 0, .9) 30% 70%, #000 70%); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .4); }
 #scope .v { width: 1px; height: 78vmin; background: linear-gradient(180deg, #000 0 30%, rgba(0, 0, 0, .9) 30% 70%, #000 70%); }

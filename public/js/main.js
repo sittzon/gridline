@@ -1484,7 +1484,9 @@ function screenFx(eye, fov, dt) {
   }
   for (let i = G.heat.length - 1; i >= 0; i--) { const h = G.heat[i]; h.t += dt; if (h.t > h.life) { G.heat.splice(i, 1); continue; } src.push([h.x, h.y, h.z, h.r, 1 - h.t / h.life]); }
   let n = 0;
-  src.map((q) => [q, Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2])]).filter(([, d]) => d < 140).sort((a, b) => a[1] - b[1]).slice(0, 6).forEach(([q, d]) => {
+  const vh = G.vmHeatPt, vp = vh && toScreen(vh[0], vh[1], vh[2]);
+  if (vp) heatU.set([vp[0], vp[1], 0.16, vh[3]], n++ * 4);   // (the first-person barrel's: a band rising off it)
+  src.map((q) => [q, Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2])]).filter(([, d]) => d < 140).sort((a, b) => a[1] - b[1]).slice(0, 6 - n).forEach(([q, d]) => {
     const p = toScreen(q[0], q[1], q[2]); if (!p) return;
     // stronger the closer you are: full at 25 m, still building as you walk up to it (~3.5x within a few metres)
     heatU.set([p[0], p[1], q[3] / (d * tf), q[4] * Math.min(3.5, Math.pow(25 / Math.max(d, 1), 0.85))], n++ * 4);
@@ -6549,6 +6551,60 @@ function traceLocal(o, d, range, ignoreVeh = -1) {
   return { x, y, z, kind, surface, n, color, t: best };
 }
 
+
+// our own spent case, out of the first-person gun's ejection port (gun space: x right, y up, -z ahead; `EJECT`) to the
+// right, up and a little back, spinning end over end. The view model is drawn with a field of view of its own, so the
+// case starts where the port is on screen: its offset across the view scaled from the gun's lens to the camera's
+const EJECT = { rifle: [0.029, 0.03, -0.035], shotgun: [0.025, 0.022, -0.055], pistol: [0.016, 0.02, -0.012] };
+function ejectOwnCase(s, weapon, eye) {
+  const g = G.vmGun; if (!g) return;
+  const P = PRIMARIES[s.prim || 0] || PRIMARIES[0], pistol = weapon === 3, shot = !pistol && P.id === 'shotgun';
+  const q = pistol ? EJECT.pistol : shot ? EJECT.shotgun : EJECT.rifle;
+  const px = g[12] + g[0] * q[0] + g[4] * q[1] + g[8] * q[2], py = g[13] + g[1] * q[0] + g[5] * q[1] + g[9] * q[2], pz = g[14] + g[2] * q[0] + g[6] * q[1] + g[10] * q[2];
+  const a = (pistol ? 1.6 : shot ? 1.4 : 2.2) * (0.85 + Math.random() * 0.3), u = 0.9 + Math.random() * 0.6, b = 0.2 + Math.random() * 0.5;   // (gun space: out, up, back)
+  const vx = g[0] * a + g[4] * u + g[8] * b + s.vx, vy = g[1] * a + g[5] * u + g[9] * b, vz = g[2] * a + g[6] * u + g[10] * b + s.vz;
+  const w = vmOnScreen(px, py, pz, eye, s.yaw, s.pitch, EJECT_AT);
+  fx.ejectCase(w[0], w[1], w[2], vx, vy, vz, pistol);
+}
+const EJECT_AT = [0, 0, 0];
+// a magnified scope's shadow (hud #scope --sx / --sy, vmin): the eye drifting off the scope's axis - turning (the sway,
+// from how fast the view turns), the kick of a shot, walking, the breath - so the window's dark ring slides off centre
+// and a crescent closes in on the other side; eased (a spring), so a flick swings it and it settles back
+const SCOPE_SHADOW = { turn: 6, kick: 55, walk: 0.9, breath: 0.5, max: 7, rate: 9 }, SCOPE_AT = [0, 0];
+function scopeShift(s, dt) {
+  const S = SCOPE_SHADOW, sp = Math.hypot(s.vx || 0, s.vz || 0), t = G.time;
+  const tx = G.swayX / 0.04 * S.turn + Math.sin(t * 7.5) * sp * S.walk + Math.sin(t * 0.9) * S.breath;
+  const ty = G.swayY / 0.04 * S.turn - G.recoil * S.kick + Math.abs(Math.cos(t * 7.5)) * sp * S.walk * 0.6 + Math.sin(t * 1.3) * S.breath;
+  const k = Math.min(1, dt * S.rate);
+  SCOPE_AT[0] += (clamp(tx, -S.max, S.max) - SCOPE_AT[0]) * k; SCOPE_AT[1] += (clamp(ty, -S.max, S.max) - SCOPE_AT[1]) * k;
+  return SCOPE_AT;
+}
+// the barrel's heat (G.barrelHeat 0..1: each round of a long gun adds to it, the LMG's most - ~70 rounds in a burst
+// heat it through - and it cools over ~15 s): past a third of it the air over the first-person barrel shimmers
+// (screenFx, uHeat), rising off its middle, less aimed (the picture down the sights kept steady)
+const BARREL_HEAT = { lmg: 0.014, rifle: 0.006, cool: 0.065, from: 0.3 }, HEAT_AT = [0, 0, 0, 0];
+function vmHeat(s, eye, yaw, pitch, dt) {
+  G.barrelHeat = Math.max(0, (G.barrelHeat || 0) - dt * BARREL_HEAT.cool);
+  const h = G.barrelHeat, g = G.vmGun;
+  if (h <= BARREL_HEAT.from || !g || s.weapon !== 0 || s.reload > 0) return;
+  const P = PRIMARIES[s.prim || 0] || PRIMARIES[0], z = (P.muzzle ?? -0.5) * 0.6;
+  const px = g[12] + g[4] * 0.02 + g[8] * z, py = g[13] + g[5] * 0.02 + g[9] * z, pz = g[14] + g[6] * 0.02 + g[10] * z;
+  vmOnScreen(px, py, pz, eye, yaw, pitch, HEAT_AT);
+  HEAT_AT[3] = (h - BARREL_HEAT.from) / (1 - BARREL_HEAT.from) * 1.3 * (1 - (G.adsT || 0) * 0.75);
+  G.vmHeatPt = HEAT_AT;
+}
+// a point of the view model (drawn through its own lens, cam.vmFov) to the world point the camera's lens shows at the
+// same place on screen: its offset across the view scaled by the ratio of the two lenses
+function vmOnScreen(px, py, pz, eye, yaw, pitch, out) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const rx = cy, rz = -sy, fx0 = -sy * cp, fy = sp, fz = -cy * cp;
+  const ux = -rz * fy, uy = rz * fx0 - rx * fz, uz = rx * fy;   // (right x forward: up)
+  const dx = px - eye[0], dy = py - eye[1], dz = pz - eye[2], k = Math.tan((G.camFov || 1.2) / 2) / Math.tan((G.camVmFov || 1.12) / 2);
+  const ar = dx * rx + dz * rz, au = dx * ux + dy * uy + dz * uz, af = dx * fx0 + dy * fy + dz * fz;
+  out[0] = eye[0] + fx0 * af + (rx * ar + ux * au) * k; out[1] = eye[1] + fy * af + uy * au * k; out[2] = eye[2] + fz * af + (rz * ar + uz * au) * k;
+  return out;
+}
+
 function onLocalEvents(ev, inp) {
   const s = G.pred;
   if (ev.resupplied) { hintUsed('resupply'); hud.notice('AMMO RESUPPLIED', '#cfe3a0', 1.6, 1); audio.click(1500, 0.35); setTimeout(() => audio.click(2400, 0.3), 120); }
@@ -6595,8 +6651,8 @@ function onLocalEvents(ev, inp) {
       if (hit?.kind === HIT.BOX) addHitDecal(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2]);
       if (hit?.kind === HIT.PLAYER) bloodSpray(hit.x, hit.y, hit.z, dir[0], dir[1], dir[2]);
       if (hit?.kind && hit.t < 40) audio.impact([hit.x, hit.y, hit.z], hit.kind, hit.surface);
-      const rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw);
-      fx.shell(mz[0] - dir[0] * 0.35 + rx * 0.05, mz[1] - 0.02, mz[2] - dir[2] * 0.35 + rz * 0.05, rx, rz, s.vx, s.vz);
+      if (ev.fired !== 1) ejectOwnCase(s, ev.fired, eye);
+      if (ev.fired === 0) G.barrelHeat = Math.min(1, (G.barrelHeat || 0) + (W.id === 'lmg' ? BARREL_HEAT.lmg : BARREL_HEAT.rifle));   // (the barrel warming: vmHeat)
     }
   }
   if (ev.threw) { audio.throwSound(null); G.throwT = G.time; G.throwWhat = 2; }   // (the left hand's lob: the viewmodel)
@@ -7416,7 +7472,7 @@ function frameBody(now) {
 
   pm('world');
   // ---- viewmodel ----
-  vm.reset(); vmGlass.reset(); vmPartCount = 0;
+  vm.reset(); vmGlass.reset(); vmPartCount = 0; G.vmHeatPt = null;
   // aimed through a magnified scope (a primary's zoom under 0.5: the DMR): the HUD's scope view in place of the gun
   G.scoped = G.alive && G.inGame && !inVeh && s.weapon === 0 && (weaponIn(s, 0).zoom ?? 1) < 0.5 && G.adsT > 0.85 && s.reload <= 0 && !window.BF?.camOverride;
   // dev (the model lab's first person): BF.debugViewModel = { weapon, prim, att, ads 0..1, reload (-1, or 0..1 along
@@ -7486,6 +7542,7 @@ function frameBody(now) {
     if (nadeT < 0.55 && s.weapon !== 2 && s.weapon !== 1) { vmIn.throwU = nadeT / 0.55; vmIn.throwWhat = G.throwWhat ?? 2; vmIn.switchT = Math.max(vmIn.switchT, Math.sin(nadeT / 0.55 * Math.PI) * 0.25); }
     else if (nadeT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, Math.sin(nadeT / 0.5 * Math.PI) * 0.8);
     G.vmGun = writeViewModel(vm, vmIn); pm('v.weapon');
+    vmHeat(s, eye, yaw, pitch, dt);
     if (vmIn.hands) { if (s.mv === MOVE.VAULT || s.mv === MOVE.MANTLE) vaultHand(vmIn.hands, s); else G.plant = null; firstPersonArms(vmIn.hands, eye, yaw, pitch); }
     pm('v.arms');
     if (G.vmFlashT > 0) {
@@ -7520,6 +7577,7 @@ function frameBody(now) {
 
   // ---- lights: player's beam, flashes, then lamps and other vehicle lights ----
   const cam = { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 };
+  G.camFov = fov; G.camVmFov = cam.vmFov;   // (ejectOwnCase: where the view model's ejection port is on screen)
   // flashlight: automatic at dusk/dawn; F toggles it any time (the manual choice lasts until the next dusk or dawn)
   const autoLight = night > 0.45;
   if (autoLight !== G.flashAuto) { G.flashAuto = autoLight; G.flashUser = null; }
@@ -7637,7 +7695,7 @@ function frameBody(now) {
   if (input.isTouch) { const kb = input.touchRoot?.querySelector('.b-kit'), cool = G.kit.readyAt > G.time || G.kit.out >= gadget.max; if (kb && kb._cool !== cool) { kb._cool = cool; kb.classList.toggle('cooling', cool); } if (kb && kb._name !== gadget.name) { kb._name = gadget.name; kb.textContent = gadget.name; } }
   const repair = ownRepair(s, inVeh, dt);
   const outLeft = G.outUntil > 0 && G.alive ? Math.max(0, G.outUntil - performance.now() / 1000) : -1;   // (E.BOUNDS)
-  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped }));
+  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped, scopeShift: G.scoped ? scopeShift(s, dt) : null }));
   const grenades = hudGrenades, vehList = hudVehicles;   // (kept lists, filled again each frame: the HUD only reads them)
   grenades.length = 0; vehList.length = 0;
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
@@ -10520,7 +10578,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { hdtex, get governor() { return gov; }, get vmGun() { return G.vmGun; }, fpBody: FP_BODY, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
+window.BF = { hdtex, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and

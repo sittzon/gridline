@@ -558,7 +558,24 @@ Seen on the lab's rifleman; dark webbing on dark camouflage, it reads up close a
   `att_scope3`, `gun_dmr_scope`, `gun_pistol`: the middle level is what every soldier holds from 9 to 30 m); the full
   AR-7 5.2k triangles and its stock 2.5k, the holo 1.2k (1k before), the 3x scope 2.3k (1.4k), the P-9's slide 1.2k (0.6k). The shotgun
   and launcher, and the markings, are still to do.
-- *Optic glass, done (2026-12-15):* `MAT.LENS` panes in the holo and reflex windows and on the scopes' eyepieces and objectives, drawn blended after the first-person weapon: clear, the coating's tint, the sky toward a grazing look; the scopes' lenses darker coated glass set in their bells. Still open in 2a: the scope ring's shadow, brass and heat, the shotgun and launcher detail pass, markings, an arms mesh of its own.
+- *Optic glass, done (2026-12-15):* `MAT.LENS` panes in the holo and reflex windows and on the scopes' eyepieces and objectives, drawn blended after the first-person weapon: clear, the coating's tint, the sky toward a grazing look; the scopes' lenses darker coated glass set in their bells.
+- *The rest of 2a, done (2026-12-15) but the arms' own mesh:* **brass** - our own cases leave the first-person gun's
+  ejection port (they had appeared behind the muzzle, under the gun) where it shows on screen, the view model's lens
+  against the camera's, spinning end over end, in a brass material that mirrors the sky and sun in its colour, so a
+  tumbling case flashes; **heat** - each round warms the barrel (the LMG's most: ~70 rounds in a burst heat it
+  through), cooling over ~15 s, and the air over the first-person barrel shimmers past a third of it, less aimed;
+  **the scope's shadow** - aimed through the DMR's scope, the eye off its axis (turning, recoil, walking, breathing)
+  slides the window's dark ring off centre, a crescent closing in, the tube darker toward its rim; **the shotgun and
+  launcher detail pass** - the shotgun's milled receiver panel, action release, saddle screws and lip, ventilated rib on
+  posts, knurled magazine cap, finger stops, a ridged rubber cheek pad on the comb (the biggest thing in its view),
+  bolt covers, QD cup, recoil pad ribs; the launcher chamfered as the other weapons, a ribbed rubber bumper at the
+  venturi, bolt blocks on its bands, the handle's ridges and hinge pins, the sight's ribbed eyecup, knurled focus ring
+  and turrets, bracket screws, a flip cap open over the objective, a folding rear aperture, guard ears round the front
+  post, the safety lever; **markings** - roll stamps (maker, model and calibre, serial) cut to bare steel on the
+  receivers' left, the selector's paint-filled SAFE / SEMI / AUTO, the top rail's numbers on its teeth, the launcher's
+  yellow stencils and the round's band; Blender text, drawn at full detail only. From the shooter's eye the receiver's
+  left is mostly out of sight (it shows in a reload, up close and on others' guns); the rail's numbers and the
+  launcher's stencils are what first person sees. Left: **a first-person arms mesh of its own**.
 - *The arms on the gun, done (2026-12-15), the user's note that the first-person arms and hands didn't sit on the
   weapons:* the support arm was too short for its target. Its shoulder (the body square to the view) stood ~70 cm
   from the AR-7's handguard against a 62.5 cm arm, so the IK stopped the hand 7 cm short, a fist hanging under and

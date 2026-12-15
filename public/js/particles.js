@@ -4,6 +4,7 @@ import { SURFACE } from '/shared/constants.js';
 import { PART_STRIDE, BOX_STRIDE, MAT } from './renderer.js';
 import { mat4 } from '/fieldkit/core/math.js';
 
+const BRASS_CASE = [0.78, 0.56, 0.22];   // (a spent case's brass, MAT.BRASS)
 const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3, FLAKE: 4, LEAF: 5, BEAM: 6 };   // FLAKE: a tumbling scrap (paper, grit) carried by the wind; LEAF: the same, leaf-shaped; BEAM: a searchlight's shaft (a cone along its velocity, PART_VS / PART_FS)
 export const LEAF = P_TYPE.LEAF;
 // fallen-leaf colours: dead brown, ochre, rust, faded green
@@ -329,7 +330,13 @@ export class Effects {
   }
 
   shell(x, y, z, rx, rz, vx, vz) {
-    this.chunk(x, y, z, rx * rnd(1.5, 2.5) + vx, rnd(1.5, 2.5), rz * rnd(1.5, 2.5) + vz, 0.012, 0.012, 0.035, [0.75, 0.55, 0.2], MAT.METAL, 1.4);
+    this.chunk(x, y, z, rx * rnd(1.5, 2.5) + vx, rnd(1.5, 2.5), rz * rnd(1.5, 2.5) + vz, 0.012, 0.012, 0.035, BRASS_CASE, MAT.BRASS, 1.4);
+  }
+  // our own case, thrown from the gun's ejection port at (vx, vy, vz): spinning fast end over end, as one leaves a rifle
+  ejectCase(x, y, z, vx, vy, vz, small) {
+    const k = small ? 0.7 : 1;
+    this.chunk(x, y, z, vx, vy, vz, 0.0095 * k, 0.0095 * k, 0.045 * k, BRASS_CASE, MAT.BRASS, 1.6);
+    const d = this.debris[this.debris.length - 1]; d.wp = rnd(18, 30) * (Math.random() < 0.5 ? -1 : 1); d.wy = rnd(-6, 6);
   }
 
   chunk(x, y, z, vx, vy, vz, sx, sy, sz, color, mat, life) {

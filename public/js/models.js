@@ -32,6 +32,7 @@ const SKIN = [0.55, 0.4, 0.31], GLOVE = [0.1, 0.095, 0.085], BOOT = [0.13, 0.11,
 const GUN = [0.04, 0.04, 0.042], GUN2 = [0.13, 0.13, 0.12], FDE = [0.33, 0.28, 0.2], OPTIC = [0.05, 0.05, 0.05];
 const TUBE = [0.2, 0.22, 0.16], BARE = [0.2, 0.2, 0.19], BRASS = [0.55, 0.42, 0.16], ROCKETC = [0.25, 0.28, 0.2];
 // a shotgun shell's red hull; what a primary's magazine is drawn in (the M-12's is a pair of shells: tan elsewhere)
+const MARK_W = [0.62, 0.6, 0.55], MARK_Y = [0.6, 0.44, 0.06], STAMP = [0.3, 0.3, 0.29];   // (a gun's paint-filled marks, a launcher's stencils: <name>_marks; its roll stamps, cut through the finish to the metal: <name>_stamps)
 const SHELL = [0.42, 0.05, 0.04], magCol = (name) => (name === 'gun_shotgun_mag' ? SHELL : FDE);
 
 const A = mat4.create(), T = mat4.create();
@@ -786,6 +787,7 @@ function pistolMesh(w, G0, magDrop = 0, pose = null) {
     w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, FAR ? MESH.gun_pistol_l2 ?? MESH.gun_pistol : lm('gun_pistol'));
     w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.POLY, FAR ? MESH.gun_pistol_poly_l2 ?? MESH.gun_pistol_poly : lm('gun_pistol_poly'));
     if (LODK === 0 && !FAR) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.GUNSTEEL, MESH.gun_pistol_steel);
+    if (LODK === 0 && !FAR && MESH.gun_pistol_stamps !== undefined) w.box(G, 0, 0, 0, 1, 1, 1, STAMP, MAT.GUNSTEEL, MESH.gun_pistol_stamps);
   } else {
     w.box(G, 0, 0.009, -0.035, 0.03, 0.028, 0.19, GUN, MAT.ANOD);                 // slide
     w.box(G, 0, -0.012, -0.03, 0.028, 0.018, 0.16, GUN2, MAT.POLY);               // frame
@@ -813,6 +815,7 @@ function pistolMesh(w, G0, magDrop = 0, pose = null) {
 function launcherMesh(w, G, s, loaded) {
   w.box(G, 0, 0, 0, s, s, s, TUBE, MAT.POLY, lm('launcher'));
   if (!FAR) w.box(G, 0, 0, 0, s, s, s, GUN, MAT.ANOD, lm('launcher_gear'));
+  if (LODK === 0 && !FAR && MESH.launcher_marks !== undefined) w.box(G, 0, 0, 0, s, s, s, MARK_Y, MAT.PAINT, MESH.launcher_marks, 0, 0, 0.35);   // (stencils and the round's band, worn)
   if (loaded) rocketMesh(w, G, -0.3 * s, s);
 }
 export function rocketMesh(w, M, z, s) {
@@ -837,6 +840,9 @@ export function weaponLook(name) {
   if (n === 'grenade_fuze') return m(FUZE);
   if (n === 'launcher') return m(TUBE, MAT.POLY);
   if (n === 'launcher_gear') return m(GUN);
+  if (n === 'launcher_marks') return { col: MARK_Y, mat: MAT.PAINT, wear: 0.35 };
+  if (/_marks$/.test(n)) return { col: MARK_W, mat: MAT.PAINT, wear: 0.15 };
+  if (/_stamps$/.test(n)) return m(STAMP, MAT.GUNSTEEL);
   if (n === 'rocket') return m(ROCKETC);
   if (n === 'rocket_tip') return m(GUN2);
   if (n === 'mag') return m(FDE, MAT.POLY);
@@ -994,7 +1000,7 @@ function opticGlass(gw, G, prim, att, noScope) {
 // each lens 5 mm off its scope's closed end (nearer, the end cap showed through it in wedges: the depth buffer can't
 // part them at arm's length) and ~80% of its bell across, the bell's dark rim round it, so it reads as set in the tube
 function lensDisc(gw, G, z, d) { gw.box(G, 0, 0.083, z, d, d, 0.0008, LENS_SCOPE, MAT.LENS, CYL, 0, 0, 1); }   // (box()'s cylinder runs along Z, down the bore; info 1: a scope's lens, MAT.LENS's darker, more reflective glass)
-const LENS_HOLO = [0.42, 0.3, 0.34], LENS_REFLEX = [0.22, 0.4, 0.36], LENS_SCOPE = [0.28, 0.4, 0.3];   // (the coatings' tints: a holo's bronze-pink, a reflex's and a scope's green)
+const LENS_HOLO = [0.42, 0.3, 0.34], LENS_REFLEX = [0.22, 0.4, 0.36], LENS_SCOPE = [0.3, 0.33, 0.38];   // (the coatings' tints: a holo's bronze-pink, a reflex's green, a scope's faint cool blue)
 function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false, att = 0) {
   const P = PRIMARIES[prim] || PRIMARIES[0], gun = prim ? 'gun_' + P.id : null;
   if (gun && MESH[gun] !== undefined) { drawAttachments(w, G, prim, att, noScope); return primaryMesh(w, G, magDrop, pose, gun, noScope); }
@@ -1010,6 +1016,7 @@ function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false, att = 
   }
   w.box(G, 0, 0, 0, 1, 1, L, GUN, MAT.ANOD, lm('rifle'));
   if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, L, BARE, MAT.GUNSTEEL, MESH.rifle_steel);
+  if (LODK === 0 && MESH.rifle_marks !== undefined) { w.box(G, 0, 0, 0, 1, 1, L, MARK_W, MAT.PAINT, MESH.rifle_marks, 0, 0, 0.15); w.box(G, 0, 0, 0, 1, 1, L, STAMP, MAT.GUNSTEEL, MESH.rifle_stamps); }   // (the markings: full detail only)
   w.box(G, 0, 0, 0, 1, 1, L, GUN2, MAT.POLY, lm('rifle_poly'));
   if (look?.bipod) for (const sx of SIDES) w.box(G, sx * 0.016, -0.012, -0.47 * L, 0.009, 0.009, 0.2, GUN, MAT.ANOD, CYL);   // legs folded along the barrel
   if (look?.scope && !noScope) {
@@ -1039,6 +1046,8 @@ function primaryMesh(w, G, magDrop, pose, gun, noScope) {
   } else {
     w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, lm(gun));
     if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.GUNSTEEL, MESH[kn(gun, '_steel')]);
+    if (LODK === 0 && MESH[kn(gun, '_marks')] !== undefined) w.box(G, 0, 0, 0, 1, 1, 1, MARK_W, MAT.PAINT, MESH[kn(gun, '_marks')], 0, 0, 0.15);
+    if (LODK === 0 && MESH[kn(gun, '_stamps')] !== undefined) w.box(G, 0, 0, 0, 1, 1, 1, STAMP, MAT.GUNSTEEL, MESH[kn(gun, '_stamps')]);
     w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.POLY, lm(kn(gun, '_poly')));
     if (MESH[kn(gun, '_scope')] !== undefined && !noScope) w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, lm(kn(gun, '_scope')));
     if (MESH[kn(gun, '_shells')] !== undefined) {   // (the M-12's side-saddle)
