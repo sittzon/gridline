@@ -325,7 +325,10 @@ LOD_OVERRIDE = {'hub': {'drop': (0.12, 0.12)},   # (the jeep rim's middle and fa
                 'tankb_hull': {'tol': (0.02, 0.03)},
                 # (the sights' first-person detail - knurling, ring screws, bezels, the clamp's lever - is 9-16 mm: past
                 # 9 m it's a pixel, and at the shared drop it had kept their middle and far levels at 4x the triangles)
-                'att_holo': {'drop': (0.1, 0.14)}, 'gun_pistol': {'drop': (0.065, 0.1)}, 'att_scope3': {'drop': (0.07, 0.1)}, 'gun_dmr_scope': {'drop': (0.06, 0.1)}}
+                'att_holo': {'drop': (0.1, 0.14)}, 'gun_pistol': {'drop': (0.065, 0.1)}, 'att_scope3': {'drop': (0.07, 0.1)}, 'gun_dmr_scope': {'drop': (0.06, 0.1)},
+                # (the shotgun's and launcher's first-person detail - ridges, ribs, knurling, screws, 2-40 mm: the
+                # launcher's dark fittings' middle level had gone 293 -> 981 triangles with it)
+                'gun_shotgun': {'drop': (0.05, 0.08)}, 'gun_shotgun_poly': {'drop': (0.04, 0.08)}, 'launcher_gear': {'drop': (0.035, 0.07)}}
 def lod_param(name, what, k):
     if what in LOD_OVERRIDE.get(name, {}): return LOD_OVERRIDE[name][what][k]
     return WEAPON_LOD[what][k] if name in WEAPON_LODS or name.startswith(('gun_', 'att_')) else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
@@ -339,7 +342,7 @@ LEGACY_LODS = {'head', 'scarf', 'helmet', 'torso', 'vest', 'boot', 'hand_grip', 
 
 def lod_ratio(name, k, tris):
     """the decimation ratio of a mesh's level k (0: _l1, 1: _l2), or None when it has no levels"""
-    if not ((name.startswith(LOD_PREFIX) or name in LOD_PROPS or name in LEGACY_LODS) and name not in ('tank_link', 'heli_blade') and tris > 150): return None
+    if not ((name.startswith(LOD_PREFIX) or name in LOD_PROPS or name in LEGACY_LODS) and name not in ('tank_link', 'heli_blade') and not name.endswith(('_marks', '_stamps')) and tris > 150): return None   # (a gun's markings: drawn at full detail only, models.js)
     return max(lod_param(name, 'ratio', k), 16.0 / max(1, tris))
 
 # A level is made piece by piece: the mesh welded, split into its loose pieces, and each decimated on its own, never
@@ -745,6 +748,42 @@ def bent(path, r, N=8, round_=0.06):
 def at(ob, M):
     ob.data.transform(M); return ob
 
+# a face's frame for stamp(): its columns the text's reading way, its up and the face's outward normal
+LEFT = Matrix(((0, 0, -1), (0, 1, 0), (1, 0, 0)))          # a left side (-X out), read with the muzzle (-Z) to the left
+TOP = Matrix(((1, 0, 0), (0, 0, 1), (0, -1, 0)))           # a top face (+Y out), upright to the shooter behind it (its top toward the muzzle)
+def tube_face(a, read=(0, 0, -1)):
+    """the frame on a tube along Z at angle a (radians from +X): the text read along `read`, its normal out"""
+    n = Vector((math.cos(a), math.sin(a), 0)); x = Vector(read); y = n.cross(x)
+    return Matrix(((x[0], y[0], n[0]), (x[1], y[1], n[1]), (x[2], y[2], n[2])))
+
+def stamp(text, size, c, frame, depth=0.00024, res=1):
+    """a line of text raised `depth` out of a face (most of it proud, a little sunk so no gap shows): the maker's
+    stamps, serials and selector marks (polish plan 2a). c: the line's middle on the face; frame: LEFT or tube_face's.
+    The build's own font, its curves at `res` steps a segment (glyphs 2-6 mm across: a handful of steps is enough)"""
+    cu = bpy.data.curves.new('stamp', 'FONT'); cu.body = text; cu.size = size; cu.align_x = 'CENTER'; cu.align_y = 'CENTER'
+    cu.resolution_u = res; cu.extrude = depth / 2
+    tmp = bpy.data.objects.new('stamp', cu); COL.objects.link(tmp)
+    me = bpy.data.meshes.new_from_object(tmp.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    bpy.data.objects.remove(tmp); bpy.data.curves.remove(cu)
+    me.transform(Matrix.Translation(Vector(c)) @ frame.to_4x4() @ Matrix.Translation((0, 0, depth * 0.3)))
+    ob = bpy.data.objects.new('stamp', me); COL.objects.link(ob)
+    return smooth(ob, 35)
+
+def ar_marks(name, model, cal, serial, auto=True, gaps=(), skip=lambda z: False):
+    """an AR-receiver gun's markings on its lower's left side (x = -0.023): the maker's roll stamp and model ahead of the
+    selector and the serial under them (<name>_stamps: a stamp cuts through the black finish, so models.js draws them
+    as bare steel - raised in the receiver's own black they didn't show at all), the selector's SAFE / SEMI / AUTO
+    paint-filled round its pivot (<name>_marks, drawn light); both only at full detail, sized to read in first person"""
+    part(name + '_stamps', stamp('HALDEN ARMS', 0.0032, (-0.023, -0.009, -0.052), LEFT), stamp(f'{model}  CAL {cal}', 0.0026, (-0.023, -0.019, -0.052), LEFT),
+         stamp(f'SN {serial}', 0.0024, (-0.023, -0.028, -0.052), LEFT))
+    part(name + '_marks', stamp('SAFE', 0.0026, (-0.023, -0.0015, 0.075), LEFT), stamp('SEMI' if auto else 'FIRE', 0.0026, (-0.023, -0.0115, 0.074), LEFT))
+    if auto: part(name + '_marks', stamp('AUTO', 0.0026, (-0.023, -0.0195, 0.05), LEFT))
+    # the top rail's numbers, paint-filled on its teeth's tops down their left half, every other tooth numbered from the
+    # rear (gaps: the teeth's z, rear first; skip: where something sits on the rail) - in plain view in first person,
+    # where the receiver's sides aren't (in the slots between, the teeth hid them from the eye behind)
+    for n, z in enumerate(gaps, 1):
+        if n % 2 == 0 and not skip(z): part(name + '_marks', stamp(str(n), 0.0024, (-0.0056, 0.0605, z), TOP))
+
 @chamfered
 def build_rifle():
     """AR-7 carbine (gun space: bore along -Z at y = 0.012, muzzle at z = -0.64). The game needs: the sight line at
@@ -801,6 +840,7 @@ def build_rifle():
     m.append(cyl((0.041, 0.022, -0.3), (0.041, 0.022, -0.4), 0.0115, None, 12, 40, 0.002)); m.append(cyl((0.041, 0.022, -0.4), (0.041, 0.022, -0.425), 0.0145, None, 12, 40, 0.002))
     st.append(cyl((0.041, 0.022, -0.425), (0.041, 0.022, -0.427), 0.012, None, 12)); m.append(box((0.034, 0.022, -0.34), (0.012, 0.016, 0.03), 0.003))
     m.append(tube([(0.045, 0.03, -0.3), (0.04, 0.045, -0.26), (0.012, 0.06, -0.24), (0.0, 0.061, -0.2)], 0.0022, 4)); m.append(box((0, 0.063, -0.18), (0.016, 0.005, 0.05), 0.002))
+    ar_marks('rifle', 'AR-7', '5.56', '041729', gaps=[0.115 - i * 0.012 for i in range(48)], skip=lambda z: z > 0.062 or -0.072 < z < 0.014 or z < -0.375)
     part('rifle', *m); AO['rifle'] = (0.03, 0.65)
     part('rifle_steel', *st); AO['rifle_steel'] = (0.02, 0.5)
     # furniture: skeleton stock with a ribbed butt pad and cheek rest, raked grip, hand stop under the guard
@@ -985,6 +1025,7 @@ def build_primaries():
     p.append(box((0, -0.012, 0.302), (0.044, 0.09, 0.014), 0.004))
     p.append(box((0, -0.03, -0.27), (0.032, 0.05, 0.03), 0.006))                                                     # angled foregrip stub
     pistol_grip(p)
+    ar_marks('gun_carbine', 'C-5', '5.56', '118204', gaps=[0.109 - k * 0.012 for k in range(48)], skip=lambda z: z < -0.322 or -0.072 < z < 0.014)
     part('gun_carbine', *m); AO['gun_carbine'] = (0.03, 0.65); part('gun_carbine_steel', *st); part('gun_carbine_poly', *p); AO['gun_carbine_poly'] = (0.03, 0.6)
     # ---- PX-9 SMG: short shrouded barrel, straight pistol-calibre magazine, vertical foregrip, folding wire stock
     m, st, p = [], [], []
@@ -1001,6 +1042,7 @@ def build_primaries():
     p.append(box((0, -0.067, -0.2), (0.028, 0.088, 0.032), 0.008))                                                    # vertical foregrip
     for i in range(4): p.append(box((0, -0.035 - i * 0.018, -0.2), (0.031, 0.004, 0.034), 0.001))
     pistol_grip(p)
+    ar_marks('gun_smg', 'PX-9', '9MM', '207391', gaps=[0.109 - k * 0.012 for k in range(48)], skip=lambda z: z < -0.192 or -0.072 < z < 0.014)
     part('gun_smg', *m); AO['gun_smg'] = (0.03, 0.65); part('gun_smg_steel', *st); part('gun_smg_poly', *p); AO['gun_smg_poly'] = (0.03, 0.6)
     straight_mag('gun_smg_mag', 0.135, 0.022, 0.03, ribs=2)
     # ---- KM-9 LMG: heavy fluted barrel, long ventilated handguard, carrying handle ahead of the sight (below y =
@@ -1024,6 +1066,7 @@ def build_primaries():
     p.append(plate([(0.14, 0.034), (0.14, -0.02), (0.22, -0.07), (0.37, -0.08), (0.37, 0.036), (0.22, 0.036)], 'x', -0.023, 0.023, 0.006))   # fixed stock
     p.append(box((0, -0.022, 0.375), (0.05, 0.122, 0.014), 0.004))
     pistol_grip(p)
+    ar_marks('gun_lmg', 'KM-9', '5.56', '300652', gaps=[0.109 - k * 0.012 for k in range(48)], skip=lambda z: z < -0.192 or -0.072 < z < 0.014)
     part('gun_lmg', *m); AO['gun_lmg'] = (0.03, 0.65); part('gun_lmg_steel', *st); part('gun_lmg_poly', *p); AO['gun_lmg_poly'] = (0.03, 0.6)
     lm = [box((0, -0.05, 0.0), (0.07, 0.1, 0.12), 0.006), box((0, -0.004, 0.0), (0.03, 0.012, 0.05), 0.002),          # the box, its feed
           box((0.0362, -0.05, 0.0), (0.002, 0.07, 0.09), 0.0), box((0, -0.101, 0.0), (0.074, 0.006, 0.124), 0.002)]
@@ -1056,6 +1099,7 @@ def build_primaries():
     p.append(box((0, -0.022, 0.365), (0.048, 0.112, 0.014), 0.004))
     p.append(box((0, -0.072, 0.3), (0.016, 0.03, 0.03), 0.004))                                                       # monopod stub
     pistol_grip(p)
+    ar_marks('gun_dmr', 'SR-3', '7.62', '410917', auto=False, gaps=[0.109 - k * 0.012 for k in range(48)], skip=lambda z: z < -0.412 or -0.072 < z < 0.014 or z > -0.31)
     part('gun_dmr', *m); AO['gun_dmr'] = (0.03, 0.65); part('gun_dmr_steel', *st); part('gun_dmr_poly', *p); AO['gun_dmr_poly'] = (0.03, 0.6)
     straight_mag('gun_dmr_mag', 0.09, 0.03, 0.07, ribs=1)
     # ---- M-12 combat shotgun: semi-automatic, tube-fed (12 gauge), built to read as a shotgun at a glance, not on the
@@ -1098,6 +1142,27 @@ def build_primaries():
         sh.append(cyl((-0.036, -0.016, z), (-0.036, 0.03, z), 0.0102, None, 12)); br.append(cyl((-0.036, -0.032, z), (-0.036, -0.016, z), 0.0104, None, 12, 40, 0.001))   # shells, brass down
     p.append(plate([(0.095, 0.036), (0.095, -0.03), (0.22, -0.068), (0.35, -0.085), (0.35, 0.04), (0.22, 0.04)], 'x', -0.024, 0.024, 0.007))   # fixed stock, from the receiver's back
     p.append(box((0, -0.022, 0.362), (0.054, 0.13, 0.026), 0.008))                                                    # thick recoil pad
+    # first person's detail (polish plan 2a, the receiver's left and the stock's comb nearest the eye): a milled panel on
+    # the receiver behind the side-saddle and the action release under its front; the saddle's screws and a lip over its
+    # shells; a ventilated rib on posts down the barrel; the magazine cap knurled; finger stops at the fore-end's ends; a
+    # rubber cheek pad ridged across the comb, the stock's bolt covers, a QD sling cup, ribs down the recoil pad's sides
+    for y in (-0.014, 0.038): m.append(box((-0.0238, y, 0.05), (0.0016, 0.0018, 0.09), 0.0004, 1))                     # milled panel: its long edges
+    for z in (0.005, 0.095): m.append(box((-0.0238, 0.012, z), (0.0016, 0.054, 0.0018), 0.0004, 1))                   # and its ends
+    m.append(box((-0.0245, -0.032, -0.118), (0.004, 0.007, 0.022), 0.001))                                             # action release
+    for z in (-0.123, -0.027): st.append(cyl((-0.0262, 0.024, z), (-0.0286, 0.024, z), 0.0028, None, 8))              # side-saddle screws
+    p.append(box((-0.031, 0.0322, -0.075), (0.013, 0.0026, 0.098), 0.0006))                                             # its lip over the shells
+    m.append(box((0, 0.0285, -0.3825), (0.007, 0.0022, 0.405), 0.0004))                                                # ventilated rib
+    for k in range(12): m.append(box((0, 0.026, -0.2 + k * -0.034), (0.004, 0.003, 0.004), 0.0))                       # its posts
+    knurl(m, (0, -0.0135, -0.5475), 'z', 0.0133, 0.02, 16)                                                              # magazine cap, knurled
+    for z in (-0.405, -0.165): p.append(box((0, -0.006, z), (0.054, 0.06, 0.008), 0.003))                             # fore-end's finger stops
+    p.append(box((0, 0.0425, 0.285), (0.034, 0.005, 0.12), 0.0015))                                                    # cheek pad on the comb
+    for i in range(9): p.append(box((0, 0.0455, 0.235 + i * 0.0125), (0.03, 0.0014, 0.0035), 0.0004, 1))              # its ridges
+    for z, y in ((0.15, 0.0), (0.27, -0.035)): p.append(cyl((-0.0238, y, z), (-0.0258, y, z), 0.005, None, 12, 40, 0.0006))   # stock bolt covers
+    p.append(cyl((-0.0238, -0.055, 0.315), (-0.0262, -0.055, 0.315), 0.0065, None, 14, 40, 0.0006))                    # QD sling cup (moulded in: in the steel mesh, the only steel back there, its levels' box had shrunk 27%)
+    for sx in (-1, 1):
+        for y in (-0.065, -0.045, -0.025, -0.005, 0.015): p.append(box((sx * 0.0275, y, 0.362), (0.0016, 0.0028, 0.02), 0.0004, 1))   # recoil pad ribs
+    part('gun_shotgun_stamps', stamp('HALDEN M-12', 0.0034, (-0.0238, 0.0195, 0.05), LEFT), stamp('12 GA  76 MM', 0.0026, (-0.0238, 0.006, 0.05), LEFT),   # in the milled panel
+         stamp('SN 120388', 0.0024, (-0.023, -0.032, 0.03), LEFT))
     pistol_grip(p)
     part('gun_shotgun', *m); AO['gun_shotgun'] = (0.03, 0.65); part('gun_shotgun_steel', *st); part('gun_shotgun_poly', *p); AO['gun_shotgun_poly'] = (0.03, 0.6)
     part('gun_shotgun_shells', *sh); part('gun_shotgun_brass', *br)
@@ -1190,9 +1255,11 @@ def build_pistol():
     p.append(plate([(0.056, -0.008), (0.066, -0.008), (0.073, -0.011), (0.075, -0.016), (0.07, -0.02), (0.058, -0.022)], 'x', -0.011, 0.011, 0.002))   # beavertail, sloping down from under the slide's rear
     for sx in (-1, 1): p.append(at(box((sx * 0.015, -0.034, 0.0), (0.0012, 0.05, 0.026), 0.0005), rake))     # stippled panels, a hair proud
     p.append(at(box((-0.0152, 0.012, -0.022), (0.004, 0.009, 0.01), 0.0015), rake))                           # magazine release behind the guard
+    part('gun_pistol_stamps', stamp('HALDEN P-9', 0.0026, (-0.0145, 0.0105, -0.025), LEFT), stamp('9MM', 0.0022, (-0.0145, 0.0035, 0.012), LEFT))   # the slide's left, between its serrations
     part('gun_pistol', *m); AO['gun_pistol'] = (0.02, 0.6); part('gun_pistol_steel', *st); part('gun_pistol_poly', *p); AO['gun_pistol_poly'] = (0.02, 0.6)
     straight_mag('gun_pistol_mag', 0.086, 0.022, 0.03, ribs=0)
 
+@chamfered
 def build_launcher():
     """Shoulder-fired launcher (tube along Z, muzzle at -0.52, grip at (0, -0.095, -0.06), fore grip at (0, -0.035, -0.27)).
     launcher: the painted tube and fittings; launcher_gear: black grips, sight and firing mechanism."""
@@ -1222,6 +1289,33 @@ def build_launcher():
     g.append(cyl((-0.082, 0.066, -0.12), (-0.082, 0.084, -0.12), 0.008, None, 8)); g.append(cyl((-0.096, 0.052, -0.12), (-0.11, 0.052, -0.12), 0.008, None, 8))   # its turrets, seated on the tube (they had floated 1-3 mm off it)
     g.append(box((0.0, 0.066, -0.42), (0.01, 0.02, 0.012), 0.002)); g.append(box((0.0, 0.062, 0.3), (0.012, 0.012, 0.03), 0.002))   # front and rear iron sights, in line on the tube's top
     for z in (-0.38, 0.36): g.append(at(torus((0, 0, 0), 0.012, 0.003, 10, 4), Matrix.Translation((0.064, 0.0, z)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))        # sling loops
+    # first person's detail (polish plan 2a: the tube's top, the sight and the rear half nearest the eye): a rubber bumper
+    # ring where the venturi meets the tube, ribbed; a bolt block low on each band's right; the handle's grip ridges and
+    # hinge pins; the sight's eyecup ribbed, its focus ring and turret caps knurled, its bracket's screws, a flip cap
+    # standing open over the objective; the rear sight a folding aperture, the front post between guard ears; the safety
+    # lever on the mechanism's left
+    g.append(cyl((0, 0, 0.385), (0, 0, 0.425), 0.0635, None, 24, 40, 0.0015)); knurl(g, (0, 0, 0.405), 'z', 0.064, 0.032, 28, 0.003)   # bumper
+    for z in (-0.36, -0.15, 0.1, 0.34):
+        g.append(box((0.046, -0.046, z), (0.01, 0.016, 0.028), 0.0015, rot=rot_z(math.pi / 4)))                            # band's bolt block
+        g.append(cyl((0.05, -0.05, z), (0.054, -0.054, z), 0.0035, None, 8))                                               # and its bolt
+    for i in range(10): t.append(box((0, 0.0858, -0.115 + i * 0.022), (0.0125, 0.0022, 0.004), 0.0004, 1))            # handle's grip ridges
+    for z in (-0.14, 0.1): g.append(cyl((-0.0085, 0.064, z), (0.0085, 0.064, z), 0.0032, None, 8))                     # its hinge pins
+    knurl(g, (-0.082, 0.052, -0.02), 'z', 0.0222, 0.03, 20, 0.002)                                                      # eyecup ribs
+    g.append(cyl((-0.082, 0.052, -0.06), (-0.082, 0.052, -0.048), 0.0186, None, 16, 40, 0.0006)); knurl(g, (-0.082, 0.052, -0.054), 'z', 0.0188, 0.009, 22, 0.0012)   # focus ring
+    knurl(g, (-0.082, 0.079, -0.12), 'y', 0.0082, 0.007, 14, 0.0012); knurl(g, (-0.105, 0.052, -0.12), 'x', 0.0082, 0.007, 14, 0.0012)   # turret caps
+    for z in (-0.14, -0.1): g.append(cyl((-0.074, 0.022, z), (-0.0758, 0.022, z), 0.0028, None, 8))                    # bracket screws
+    g.append(cyl((-0.089, 0.075, -0.223), (-0.075, 0.075, -0.223), 0.0025, None, 8))                                   # flip cap's hinge
+    g.append(cyl((-0.082, 0.098, -0.225), (-0.082, 0.098, -0.221), 0.022, None, 16, 40, 0.0008))                       # the cap, open
+    for sx in (-1, 1): g.append(box((sx * 0.006, 0.078, 0.3), (0.004, 0.02, 0.003), 0.0006))                          # rear aperture's posts
+    g.append(at(torus((0, 0, 0), 0.0045, 0.0013, 12, 4), Matrix.Translation((0, 0.084, 0.3))))                          # and its ring
+    for sx in (-1, 1): g.append(box((sx * 0.0085, 0.068, -0.42), (0.003, 0.024, 0.012), 0.0006))                      # front post's guard ears
+    g.append(cyl((-0.017, -0.052, -0.03), (-0.021, -0.052, -0.03), 0.005, None, 10)); g.append(box((-0.0215, -0.045, -0.04), (0.003, 0.004, 0.022), 0.0006, rot=rot_x(0.4)))   # safety lever
+    # its markings (polish plan 2a): stencilled along the tube's top left, read from the shooter outward, and a band round
+    # the front for the round's type (launcher_marks, drawn yellow, only at full detail)
+    tf = tube_face(math.radians(108))
+    part('launcher_marks', stamp('RKT LCHR 84MM  M3', 0.011, tf @ Vector((0, 0, 0.0582)) + Vector((0, 0, -0.255)), tf, 0.0006, 1),   # (raised enough that the flat line's edges clear the tube's curve)
+         stamp('BACKBLAST AREA', 0.009, tf @ Vector((0, 0, 0.0582)) + Vector((0, 0, 0.025)), tf, 0.0006, 1),
+         cyl((0, 0, -0.425), (0, 0, -0.405), 0.0583, None, 24))
     part('launcher', *t); AO['launcher'] = (0.05, 0.6)
     part('launcher_gear', *g); AO['launcher_gear'] = (0.04, 0.6)
     # rocket (flies along -Z, centred): shaped-charge nose with a stand-off probe, body, motor, four fins

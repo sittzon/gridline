@@ -4,7 +4,7 @@ import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
-import { loadCharacters, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
+import { loadCharacters, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
@@ -209,7 +209,7 @@ const G = {
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
   passes: [null, null], passOut: [null, null], airdrop: null, dropFrac: Math.min(1, Math.max(0, Number(localStorage.getItem('gl.dropAt') ?? PASS.jumpAt) || 0)),   // (dropFrac: where along the drop zone we jump, 0 its start - 1 its end: jumpTime)   // the transport planes' passes ({ tick0 }; drawPlanes; a side's last one still climbing out as the next musters) and our side's jump (airdropState)
 };
-const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
+const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8), vmGlass = new ShapeWriter([16, 16, 16, 16, 16], 1);   // (vmGlass: the first-person optics' glass, blended after the weapon)
 // objects outside the view frustum are written here instead: drawn into the shadow map only (their shadows can still
 // fall into view), never in the main pass. Beyond the shadow range they are skipped altogether.
 const dynShadow = new ShapeWriter([2000, 1000, 1000, 1000, 1000], 256);
@@ -1492,7 +1492,9 @@ function screenFx(eye, fov, dt) {
   }
   for (let i = G.heat.length - 1; i >= 0; i--) { const h = G.heat[i]; h.t += dt; if (h.t > h.life) { G.heat.splice(i, 1); continue; } src.push([h.x, h.y, h.z, h.r, 1 - h.t / h.life]); }
   let n = 0;
-  src.map((q) => [q, Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2])]).filter(([, d]) => d < 140).sort((a, b) => a[1] - b[1]).slice(0, 6).forEach(([q, d]) => {
+  const vh = G.vmHeatPt, vp = vh && toScreen(vh[0], vh[1], vh[2]);
+  if (vp) heatU.set([vp[0], vp[1], 0.16, vh[3]], n++ * 4);   // (the first-person barrel's: a band rising off it)
+  src.map((q) => [q, Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2])]).filter(([, d]) => d < 140).sort((a, b) => a[1] - b[1]).slice(0, 6 - n).forEach(([q, d]) => {
     const p = toScreen(q[0], q[1], q[2]); if (!p) return;
     // stronger the closer you are: full at 25 m, still building as you walk up to it (~3.5x within a few metres)
     heatU.set([p[0], p[1], q[3] / (d * tf), q[4] * Math.min(3.5, Math.pow(25 / Math.max(d, 1), 0.85))], n++ * 4);
@@ -6964,6 +6966,60 @@ function traceLocal(o, d, range, ignoreVeh = -1) {
   return { x, y, z, kind, surface, n, color, t: best };
 }
 
+
+// our own spent case, out of the first-person gun's ejection port (gun space: x right, y up, -z ahead; `EJECT`) to the
+// right, up and a little back, spinning end over end. The view model is drawn with a field of view of its own, so the
+// case starts where the port is on screen: its offset across the view scaled from the gun's lens to the camera's
+const EJECT = { rifle: [0.029, 0.03, -0.035], shotgun: [0.025, 0.022, -0.055], pistol: [0.016, 0.02, -0.012] };
+function ejectOwnCase(s, weapon, eye) {
+  const g = G.vmGun; if (!g) return;
+  const P = PRIMARIES[s.prim || 0] || PRIMARIES[0], pistol = weapon === 3, shot = !pistol && P.id === 'shotgun';
+  const q = pistol ? EJECT.pistol : shot ? EJECT.shotgun : EJECT.rifle;
+  const px = g[12] + g[0] * q[0] + g[4] * q[1] + g[8] * q[2], py = g[13] + g[1] * q[0] + g[5] * q[1] + g[9] * q[2], pz = g[14] + g[2] * q[0] + g[6] * q[1] + g[10] * q[2];
+  const a = (pistol ? 1.6 : shot ? 1.4 : 2.2) * (0.85 + Math.random() * 0.3), u = 0.9 + Math.random() * 0.6, b = 0.2 + Math.random() * 0.5;   // (gun space: out, up, back)
+  const vx = g[0] * a + g[4] * u + g[8] * b + s.vx, vy = g[1] * a + g[5] * u + g[9] * b, vz = g[2] * a + g[6] * u + g[10] * b + s.vz;
+  const w = vmOnScreen(px, py, pz, eye, s.yaw, s.pitch, EJECT_AT);
+  fx.ejectCase(w[0], w[1], w[2], vx, vy, vz, pistol);
+}
+const EJECT_AT = [0, 0, 0];
+// a magnified scope's shadow (hud #scope --sx / --sy, vmin): the eye drifting off the scope's axis - turning (the sway,
+// from how fast the view turns), the kick of a shot, walking, the breath - so the window's dark ring slides off centre
+// and a crescent closes in on the other side; eased (a spring), so a flick swings it and it settles back
+const SCOPE_SHADOW = { turn: 6, kick: 55, walk: 0.9, breath: 0.5, max: 7, rate: 9 }, SCOPE_AT = [0, 0];
+function scopeShift(s, dt) {
+  const S = SCOPE_SHADOW, sp = Math.hypot(s.vx || 0, s.vz || 0), t = G.time;
+  const tx = G.swayX / 0.04 * S.turn + Math.sin(t * 7.5) * sp * S.walk + Math.sin(t * 0.9) * S.breath;
+  const ty = G.swayY / 0.04 * S.turn - G.recoil * S.kick + Math.abs(Math.cos(t * 7.5)) * sp * S.walk * 0.6 + Math.sin(t * 1.3) * S.breath;
+  const k = Math.min(1, dt * S.rate);
+  SCOPE_AT[0] += (clamp(tx, -S.max, S.max) - SCOPE_AT[0]) * k; SCOPE_AT[1] += (clamp(ty, -S.max, S.max) - SCOPE_AT[1]) * k;
+  return SCOPE_AT;
+}
+// the barrel's heat (G.barrelHeat 0..1: each round of a long gun adds to it, the LMG's most - ~70 rounds in a burst
+// heat it through - and it cools over ~15 s): past a third of it the air over the first-person barrel shimmers
+// (screenFx, uHeat), rising off its middle, less aimed (the picture down the sights kept steady)
+const BARREL_HEAT = { lmg: 0.014, rifle: 0.006, cool: 0.065, from: 0.3 }, HEAT_AT = [0, 0, 0, 0];
+function vmHeat(s, eye, yaw, pitch, dt) {
+  G.barrelHeat = Math.max(0, (G.barrelHeat || 0) - dt * BARREL_HEAT.cool);
+  const h = G.barrelHeat, g = G.vmGun;
+  if (h <= BARREL_HEAT.from || !g || s.weapon !== 0 || s.reload > 0) return;
+  const P = PRIMARIES[s.prim || 0] || PRIMARIES[0], z = (P.muzzle ?? -0.5) * 0.6;
+  const px = g[12] + g[4] * 0.02 + g[8] * z, py = g[13] + g[5] * 0.02 + g[9] * z, pz = g[14] + g[6] * 0.02 + g[10] * z;
+  vmOnScreen(px, py, pz, eye, yaw, pitch, HEAT_AT);
+  HEAT_AT[3] = (h - BARREL_HEAT.from) / (1 - BARREL_HEAT.from) * 1.3 * (1 - (G.adsT || 0) * 0.75);
+  G.vmHeatPt = HEAT_AT;
+}
+// a point of the view model (drawn through its own lens, cam.vmFov) to the world point the camera's lens shows at the
+// same place on screen: its offset across the view scaled by the ratio of the two lenses
+function vmOnScreen(px, py, pz, eye, yaw, pitch, out) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const rx = cy, rz = -sy, fx0 = -sy * cp, fy = sp, fz = -cy * cp;
+  const ux = -rz * fy, uy = rz * fx0 - rx * fz, uz = rx * fy;   // (right x forward: up)
+  const dx = px - eye[0], dy = py - eye[1], dz = pz - eye[2], k = Math.tan((G.camFov || 1.2) / 2) / Math.tan((G.camVmFov || 1.12) / 2);
+  const ar = dx * rx + dz * rz, au = dx * ux + dy * uy + dz * uz, af = dx * fx0 + dy * fy + dz * fz;
+  out[0] = eye[0] + fx0 * af + (rx * ar + ux * au) * k; out[1] = eye[1] + fy * af + uy * au * k; out[2] = eye[2] + fz * af + (rz * ar + uz * au) * k;
+  return out;
+}
+
 function onLocalEvents(ev, inp) {
   const s = G.pred;
   if (ev.resupplied) { hintUsed('resupply'); hud.notice('AMMO RESUPPLIED', '#cfe3a0', 1.6, 1); audio.click(1500, 0.35); setTimeout(() => audio.click(2400, 0.3), 120); }
@@ -7010,8 +7066,8 @@ function onLocalEvents(ev, inp) {
       if (hit?.kind === HIT.BOX) addHitDecal(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2]);
       if (hit?.kind === HIT.PLAYER) bloodSpray(hit.x, hit.y, hit.z, dir[0], dir[1], dir[2]);
       if (hit?.kind && hit.t < 40) audio.impact([hit.x, hit.y, hit.z], hit.kind, hit.surface);
-      const rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw);
-      fx.shell(mz[0] - dir[0] * 0.35 + rx * 0.05, mz[1] - 0.02, mz[2] - dir[2] * 0.35 + rz * 0.05, rx, rz, s.vx, s.vz);
+      if (ev.fired !== 1) ejectOwnCase(s, ev.fired, eye);
+      if (ev.fired === 0) G.barrelHeat = Math.min(1, (G.barrelHeat || 0) + (W.id === 'lmg' ? BARREL_HEAT.lmg : BARREL_HEAT.rifle));   // (the barrel warming: vmHeat)
     }
   }
   if (ev.threw) { audio.throwSound(null); G.throwT = G.time; G.throwWhat = 2; }   // (the left hand's lob: the viewmodel)
@@ -7851,15 +7907,18 @@ function frameBody(now) {
 
   pm('world');
   // ---- viewmodel ----
-  vm.reset(); vmPartCount = 0;
+  vm.reset(); vmGlass.reset(); vmPartCount = 0; G.vmHeatPt = null;
   // aimed through a magnified scope (a primary's zoom under 0.5: the DMR): the HUD's scope view in place of the gun
   G.scoped = G.alive && G.inGame && !inVeh && s.weapon === 0 && (weaponIn(s, 0).zoom ?? 1) < 0.5 && G.adsT > 0.85 && s.reload <= 0 && !window.BF?.camOverride;
   // dev (the model lab's first person): BF.debugViewModel = { weapon, prim, att, ads 0..1, reload (-1, or 0..1 along
   // it), sprint 0..1, cls, team } draws the first-person weapon and arms at the debug camera (BF.camOverride) as a player
   // holding it would see them - no bob, sway or switch
+  // (dv.at: { eye: [x, y, z], yaw, pitch } - held as at that eye while the camera looks on from elsewhere: the hands on
+  // the gun seen from the side or below)
   const dv = window.BF?.camOverride && window.BF?.debugViewModel;
   if (dv) {
-    const vmIn = { tactical: !!dv.tactical, land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: eye, yaw, pitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
+    const vEye = dv.at?.eye || eye, vYaw = dv.at?.yaw ?? yaw, vPitch = dv.at?.pitch ?? pitch;
+    const vmIn = { glass: vmGlass, tactical: !!dv.tactical, land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: vEye, yaw: vYaw, pitch: vPitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
       reload: dv.reload ?? -1, switchT: 0, stowK: 0, stowW: dv.weapon ?? 0, drawing: false, sprint: dv.sprint ?? 0, team: dv.team ?? 0, hasRocket: true,
       skinArms: !!CHARS && !window.BF?.primitiveSoldiers, tool: -1, toolDip: 0, throwU: -1, throwWhat: 2 };
     G.vmGun = writeViewModel(vm, vmIn);
@@ -7869,7 +7928,7 @@ function frameBody(now) {
       if (!V.s) { V.s = { mv: MOVE.VAULT, mvT: 0, mvDur: 1, mvX0: eye[0], mvZ0: eye[2], mvX1: eye[0] + fx * 2, mvZ1: eye[2] + fz * 2, mvTop: eye[1] - (V.top ?? 0.7) + MOVE.clear }; G.plant = null; }
       V.s.mvT = V.u; vaultHand(vmIn.hands, V.s);
     }
-    if (vmIn.hands) firstPersonArms(vmIn.hands, eye, yaw, pitch, { cls: dv.cls ?? 0, team: dv.team ?? 0 });
+    if (vmIn.hands) firstPersonArms(vmIn.hands, vEye, vYaw, vPitch, { cls: dv.cls ?? 0, team: dv.team ?? 0 });
     if (window.BF?.labTally) window.BF.labTally.fp = { shapes: vm.buckets.map((b, k) => [k, b.n]).filter((x) => x[1] > 0), arms: vmIn.hands ? (CLASS_NAMES[dv.cls ?? 0] || 'RIFLEMAN').toLowerCase() : null };   // (the model lab's count)
   } else if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9 && !G.scoped) {
     const W = weaponIn(s, s.weapon);
@@ -7882,6 +7941,7 @@ function frameBody(now) {
     const showW = holster ? G.vmPrevWeapon : s.weapon;
     const stowK = swU >= 1 ? 0 : holster ? Math.sin(swU / 0.45 * Math.PI / 2) : 1 - Math.sin((swU - 0.45) / 0.55 * Math.PI / 2);
     const vmIn = {
+      glass: vmGlass,
       camPos: eye, yaw, pitch, weapon: showW, prim: s.prim || 0, att: s.att || 0, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
       stab: G.stabT || 0, recoil: G.recoil, reload: holster ? -1 : reloadP, switchT: 0, stowK, stowW: showW, drawing: !holster && stowK > 0, sprint: G.sprintT, team: G.team,
       hasRocket: s.mag[1] > 0, skinArms: !!CHARS && !window.BF?.primitiveSoldiers,
@@ -7917,6 +7977,7 @@ function frameBody(now) {
     if (nadeT < 0.55 && s.weapon !== 2 && s.weapon !== 1) { vmIn.throwU = nadeT / 0.55; vmIn.throwWhat = G.throwWhat ?? 2; vmIn.switchT = Math.max(vmIn.switchT, Math.sin(nadeT / 0.55 * Math.PI) * 0.25); }
     else if (nadeT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, Math.sin(nadeT / 0.5 * Math.PI) * 0.8);
     G.vmGun = writeViewModel(vm, vmIn); pm('v.weapon');
+    vmHeat(s, eye, yaw, pitch, dt);
     if (vmIn.hands) { if (s.mv === MOVE.VAULT || s.mv === MOVE.MANTLE) vaultHand(vmIn.hands, s); else G.plant = null; firstPersonArms(vmIn.hands, eye, yaw, pitch); }
     pm('v.arms');
     if (G.vmFlashT > 0) {
@@ -7951,6 +8012,7 @@ function frameBody(now) {
 
   // ---- lights: player's beam, flashes, then lamps and other vehicle lights ----
   const cam = { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 };
+  G.camFov = fov; G.camVmFov = cam.vmFov;   // (ejectOwnCase: where the view model's ejection port is on screen)
   // flashlight: automatic at dusk/dawn; F toggles it any time (the manual choice lasts until the next dusk or dawn)
   const autoLight = night > 0.45;
   if (autoLight !== G.flashAuto) { G.flashAuto = autoLight; G.flashUser = null; }
@@ -7997,7 +8059,7 @@ function frameBody(now) {
     time: G.time, dt, env: visEnv(), lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame && !G.benching,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam,
-    dyn, dynShadow, dynView, still: stillFrame, vm, chars: charFrame,
+    dyn, dynShadow, dynView, still: stillFrame, vm, vmGlass, chars: charFrame,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
@@ -8068,7 +8130,7 @@ function frameBody(now) {
   if (input.isTouch) { const kb = input.touchRoot?.querySelector('.b-kit'), cool = G.kit.readyAt > G.time || G.kit.out >= gadget.max; if (kb && kb._cool !== cool) { kb._cool = cool; kb.classList.toggle('cooling', cool); } if (kb && kb._name !== gadget.name) { kb._name = gadget.name; kb.textContent = gadget.name; } }
   const repair = ownRepair(s, inVeh, dt);
   const outLeft = G.outUntil > 0 && G.alive ? Math.max(0, G.outUntil - performance.now() / 1000) : -1;   // (E.BOUNDS)
-  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped }));
+  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped, scopeShift: G.scoped ? scopeShift(s, dt) : null }));
   const grenades = hudGrenades, vehList = hudVehicles;   // (kept lists, filled again each frame: the HUD only reads them)
   grenades.length = 0; vehList.length = 0;
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
@@ -8401,6 +8463,14 @@ function updateSuspension(rv, fwdSpeed, dt) {
 // the eye, turning and pitching with the view), arms reaching the view-model grips by the same IK as third person.
 // Only the arm triangles are drawn (renderer view-model pass), from bone-palette row 63.
 const fpRoot = mat4.create(), fpOff = mat4.create(), fpState = {};
+// the body behind a long gun stands bladed - turned right about its shoulders' middle, the left shoulder forward toward
+// the handguard: square, the support arm was ~7 cm short of the AR-7's (4-11 cm on the LMG's and the DMR's), and the
+// hand stopped under and behind it, a fist in the air. Each frame it's turned the least (from `min`, in `step`s to
+// `max`) that brings the support hand's wrist within `slack` of the arm's full length, so the elbow keeps a bend, and
+// eased there (`rate`). The pistol's stance is square (h.reach). Dev: BF.fpBody
+const FP_BODY = { min: 0.25, max: 0.9, step: 0.05, slack: 0.93, rate: 6, adsBack: 0.3, adsDown: 0.05 };   // (adsBack / adsDown: m, the shoulders aimed)
+const fpMid = mat4.create(), fpTry = mat4.create(), fpSh = [0, 0, 0];
+let fpBlade = FP_BODY.min;
 let fpReach = 0;
 const fpArgs = { root: null, noFace: true, arms: true, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0, openL: 0 }, fpWl = [0, 0, 0], fpGrip = new Float32Array(16), fpFore = new Float32Array(16), fpFrames = { r: null, l: null, exact: true }, fpVm = { cls: '', row: 63, team: 0 };
 function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls, team } - the model lab's first-person view)
@@ -8414,19 +8484,34 @@ function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls
   // arm's length, they go back behind the eye so the arms reach out nearly straight - with them ahead, the arm's slack
   // swung the elbow out to the side and the forearm came in across to the grip, the wrist bent hard
   fpReach += ((h.reach || 0) - fpReach) * Math.min(1, (G.frameDt || 0.016) * 8);
-  mat4.compose(fpOff, -sh[0] * K, -0.32 - sh[1] * K + fpReach * 0.04, -0.1 - sh[2] * K + fpReach * 0.26, 0, 0, 0, K, K, K);
+  const ak = h.long ? h.ads || 0 : 0;   // (aimed, a long gun comes ~21 cm nearer the eye: the shoulders go back behind its stock, or the arms, drawn 1.2x, folded the elbows back past the shoulders and wrung the forearms round)
+  let want = FP_BODY.min;
+  if (h.wristL && !h.reach) {   // (the least turn that lets the support arm reach its wrist with a bend left)
+    const R0 = rig.restW[rig.index.upperarm_l], lx = (R0[12] - sh[0]) * K, ly = (R0[13] - sh[1]) * K, lz = (R0[14] - sh[2]) * K;
+    const arm = (rig.armLen.l[0] + rig.armLen.l[1]) * K * FP_BODY.slack, w = h.wristL;
+    for (want = FP_BODY.min; want < FP_BODY.max; want += FP_BODY.step) {
+      mat4.compose(fpTry, 0, -0.32 - ak * FP_BODY.adsDown, -0.1 + ak * FP_BODY.adsBack, -want, 0, 0, 1, 1, 1); mat4.multiply(fpMid, fpRoot, fpTry);
+      mat4.transformPoint(fpMid, lx, ly, lz, fpSh);
+      if (Math.hypot(w[0] - fpSh[0], w[1] - fpSh[1], w[2] - fpSh[2]) <= arm) break;
+    }
+  }
+  fpBlade += (want - fpBlade) * Math.min(1, (G.frameDt || 0.016) * FP_BODY.rate);
+  mat4.compose(fpOff, 0, -0.32 + fpReach * 0.04 - ak * FP_BODY.adsDown, -0.1 + fpReach * 0.26 + ak * FP_BODY.adsBack, -fpBlade * (1 - fpReach), 0, 0, 1, 1, 1);   // (the shoulders' middle, turned)
+  mat4.multiply(fpRoot, fpRoot, fpOff);
+  mat4.compose(fpOff, -sh[0] * K, -sh[1] * K, -sh[2] * K, 0, 0, 0, K, K, K);
   mat4.multiply(fpRoot, fpRoot, fpOff);
   const tu = h.throwU ?? -1;   // (the left hand lobbing: cupped round it, spread as it goes, closing on the gun again)
   // (its arguments, the IK's inputs and the frame's note in objects of their own, filled in place: they had been
   // eight new objects and arrays a frame)
   const A = fpArgs; A.root = fpRoot; A.x = eye[0]; A.y = eye[1]; A.z = eye[2]; A.yaw = yaw; A.openL = tu >= 0 && tu < 1 ? handOpen(tu, 0.2, 0.55) : 0;
+  A.openR = h.long ? FP_GRIP_LONG.open || 0 : 0;   // (the firing hand eased open round a long gun's grip: the grip clip's fist, drawn 1.2x, closed through it)
   animate(rig, A, fpState, G.frameDt || 0.016);
   // knife: no left-hand grip, so the left arm hangs down out of view
   let wl = h.wristL;
   if (!wl) { wl = fpWl; wl[0] = fpRoot[12] - fpRoot[0] * 0.25 - fpRoot[4] * 0.6; wl[1] = fpRoot[13] - fpRoot[1] * 0.25 - fpRoot[5] * 0.6; wl[2] = fpRoot[14] - fpRoot[2] * 0.25 - fpRoot[6] * 0.6; }
   fpGrip.set(h.grip); fpFore.set(h.fore || fpRoot);
-  let fr = FP_GRIP;
-  if (h.frames) { fr = fpFrames; fr.r = h.frames.r; fr.l = h.frames.l; }
+  let fr = h.long ? FP_GRIP_LONG : FP_GRIP;   // (a long gun's: the firing hand fitted to its grip, the support hand on its front handle)
+  if (h.frames) { fr = fpFrames; fr.r = h.frames.r; fr.l = h.frames.l; fr.lean = h.long ? FP_GRIP_LONG.lean : undefined; fr.roll = h.long ? FP_GRIP_LONG.roll : undefined; fr.restTwist = !!h.long; }
   armIK(rig, fpGrip, fpFore, h.wristR, wl, fr);   // (the view model's hands as tuned, FP_GRIP; the pistol's fitted frames, its own)
   writePalette(rig, charFrame.palette, 63 * CHARS.nb * 12);
   const vm = fpVm; vm.cls = def.name; vm.row = 63; vm.team = who?.team ?? G.team; charFrame.vm = vm;
@@ -10131,14 +10216,14 @@ function vaultHand(h, s) {
   plantW[0] = P.x - P.fx * 0.07; plantW[1] = P.y + 0.04; plantW[2] = P.z - P.fz * 0.07;   // (the wrist: behind the fingers, just over the top)
   const W = h.wristL; W[0] += (plantW[0] - W[0]) * w; W[1] += (plantW[1] - W[1]) * w; W[2] += (plantW[2] - W[2]) * w;
   // the planted hand's turn in the fore matrix's frame (its rotation's transpose), blended from the grip's
-  const F = h.fore, G0 = (h.frames?.l) || FP_GRIP.l, L = vaultFr.l;
+  const F = h.fore, G0 = (h.frames?.l) || (h.long ? FP_GRIP_LONG : FP_GRIP).l, L = vaultFr.l;
   const toLocal = (vx, vy, vz, out) => {
     const a = F[0] * vx + F[1] * vy + F[2] * vz, b = F[4] * vx + F[5] * vy + F[6] * vz, c = F[8] * vx + F[9] * vy + F[10] * vz;
     out[0] = a; out[1] = b; out[2] = c; return out;
   };
   toLocal(P.fx + P.rx * 0.25, 0, P.fz + P.rz * 0.25, L.y); toLocal(0, -1, 0, L.z);
   for (const k of ['y', 'z']) { const o = L[k], g = G0[k]; for (let j = 0; j < 3; j++) o[j] = g[j] + (o[j] - g[j]) * w; const n = Math.hypot(o[0], o[1], o[2]) || 1; o[0] /= n; o[1] /= n; o[2] /= n; }
-  vaultFr.r = (h.frames?.r) || FP_GRIP.r; h.frames = vaultFr;
+  vaultFr.r = (h.frames?.r) || (h.long ? FP_GRIP_LONG : FP_GRIP).r; h.frames = vaultFr;
 }
 const VM_WALL = 0.85, LAND_KICK = 1.4, vmDir = [0, 0, 0];   // (m: a wall nearer draws the first-person gun back; the landing spring's kick, m/s at a 10 m/s fall)
 // the long gun's sling (1h, drawn within SLING.reach m): two lengths of webbing hanging in loops - from the front swivel
@@ -11009,7 +11094,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
+window.BF = { hdtex, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and

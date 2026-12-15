@@ -393,6 +393,18 @@ const GRIP_R = { y: norm([-0.08, 0.05, -1]), z: norm([-1, 0.1, 0]) };
 const GRIP_L = { y: norm([0.45, 0.15, -0.88]), z: norm([0.25, 1, 0.05]) };
 // the first-person arms keep the frame they were tuned with up close (viewModel's hands sit on it), the wrist unlimited
 export const FP_GRIP = { r: { y: norm([-0.15, -0.55, -0.82]), z: norm([-1, 0.1, 0]) }, l: GRIP_L, exact: true };
+// a long gun's hands in first person (the user: the right hand "awfully twisted", "clips the gun", "should relax around
+// the grip"; the left arm "looked better before" a fit that swung its elbow out to the side). Twist is counted against
+// the rest pose (`restTwist`: armSide's roll less the hand's own ~30 degree turn about the forearm in the bind pose,
+// which had twisted every first-person wrist that much), and `roll` gives the forearm 0.83 of the hand's turn, so the
+// wrists hardly twist and the forearms stay inside their range. The firing hand is fitted to the AR-7's grip (models.js
+// FP_SUPPORT.fire its wrist): eased `open` 15% from the grip clip's fist - drawn 1.2x round a gun at its own size it had
+// closed through the grip - its wrist and frame searched against the grip, lower receiver and magazine well as shapes,
+// every finger joint, fingertip and the palm (no more than 1 mm into the gun, the fingers resting on the grip), the wrist
+// ~45 degrees bent and ~3 twisted, the forearm ~54 (it had been ~96 bent and 59 twisted). The support hand is the
+// foregrip's (GRIP_L) on the gun's front handle (models.js FP_SUPPORT). `lean` (each elbow toward the forearm's line into
+// its hand) is the search's 0.15
+export const FP_GRIP_LONG = { r: { y: norm([-0.3654, 0.3907, -0.8449]), z: norm([-0.8402, 0.3764, 0.3904]) }, l: GRIP_L, exact: true, restTwist: true, lean: 0.15, roll: 0.829, open: 0.15 };
 
 // hands on a steering wheel, in the wheel's frame (+X right, +Y up the rim, +Z toward the driver)
 export const WHEEL_GRIP = { r: { y: norm([0, 0.3, -0.95]), z: norm([-1, 0, 0]) }, l: { y: norm([0, 0.3, -0.95]), z: norm([1, 0, 0]) } };
@@ -981,10 +993,12 @@ function orientXY(rig, i, y, xh) {
 // skin twists along the forearm instead of pinching at the wrist; unreachable targets are clamped (no stretching).
 export function armIK(rig, gripR, gripL, wristR, wristL, frames = null) {
   armExact = !!frames?.exact;   // (the hand on the grip's frame exactly, the elbow as it was: FP_GRIP)
+  armLean = frames?.lean ?? (armExact ? 0.25 : ELBOW_TO_HAND); armWrist = frames?.wrist ?? (armExact ? Infinity : WRIST_MAX); armRoll = frames?.roll ?? 0.5;   // (frames.lean / .wrist / .roll: a set's own, FP_GRIP_LONG's)
+  armRest = !!frames?.restTwist;   // (restTwist: the forearm's roll counted from the hand's own turn against it at rest)
   if (gripR) armSide(rig, 'r', gripR, wristR, frames?.r || GRIP_R);   // (a weapon's own frames may give one hand only)
   if (gripL) armSide(rig, 'l', gripL, wristL, frames?.l || GRIP_L);
 }
-let armExact = false;
+let armExact = false, armLean = 0.3, armWrist = Math.PI, armRoll = 0.5, armRest = false;
 // one arm (every soldier, every frame: its bone indices are worked out once per rig, its vectors are scratch)
 const _S = V(), _l = V(), _up = V(), _fw = V(), _P = V(), _d = V(), _wr = V(), _E = V(), _u = V(), _f = V(), _n = V(), _t = V(), _xh = V();
 const ELBOW_TO_HAND = 0.3;
@@ -1000,6 +1014,15 @@ function rotAbout(v, k, ang) {
 // past it the hand is turned back toward the forearm and sits a little off the grip, rather than the wrist folding
 // to match the grip exactly (it had bent 90-130 degrees round a pistol grip)
 const WRIST_MAX = 30 * Math.PI / 180;
+// the hand's turn about the forearm's long axis at rest (bind pose), from the forearm's X axis, signed about its Y; per rig and side
+function restTwist(rig, side, A) {
+  const R = (rig.restTwist ||= {});
+  if (R[side] !== undefined) return R[side];
+  const F = rig.restW[A.la], H = rig.restW[A.ha], col = (M, k) => { const v = [M[k * 4], M[k * 4 + 1], M[k * 4 + 2]]; const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const fx = col(F, 0), fy = col(F, 1), hx = col(H, 0), d = hx[0] * fy[0] + hx[1] * fy[1] + hx[2] * fy[2];
+  const p = [hx[0] - fy[0] * d, hx[1] - fy[1] * d, hx[2] - fy[2] * d], c = [fx[1] * p[2] - fx[2] * p[1], fx[2] * p[0] - fx[0] * p[2], fx[0] * p[1] - fx[1] * p[0]];
+  return (R[side] = Math.atan2(c[0] * fy[0] + c[1] * fy[1] + c[2] * fy[2], fx[0] * p[0] + fx[1] * p[1] + fx[2] * p[2]));
+}
 const _gy = V(), _gz = V(), _ny = V(), _nz = V(), _hx = V(), _x0 = V(), _hxp = V(), _k = V(), _xr = V();
 function armSide(rig, side, grip, wrist0, G) {
   const I = rig.index, A = (rig.arm ||= {})[side] || (rig.arm[side] = {
@@ -1025,7 +1048,7 @@ function armSide(rig, side, grip, wrist0, G) {
   { const ex = wrist[0] - gy[0] * b - S[0], ey = wrist[1] - gy[1] * b - S[1], ez = wrist[2] - gy[2] * b - S[2];
     const pd = ex * d[0] + ey * d[1] + ez * d[2], px = ex - d[0] * pd, py = ey - d[1] * pd, pz = ez - d[2] * pd, pl = Math.hypot(px, py, pz);
     const ql = Math.hypot(P[0], P[1], P[2]) || 1;
-    const k = armExact ? 0.25 : ELBOW_TO_HAND;
+    const k = armLean;
     if (pl > 1e-4) { P[0] = P[0] / ql * (1 - k) + px / pl * k; P[1] = P[1] / ql * (1 - k) + py / pl * k; P[2] = P[2] / ql * (1 - k) + pz / pl * k; } }
   const E = solveElbow(S, wrist, a, b, P, _E);
   const u = normTo(_u, subTo(_u, E, S)), f = normTo(_f, subTo(_f, wrist, E));
@@ -1043,15 +1066,20 @@ function armSide(rig, side, grip, wrist0, G) {
   // WRIST_MAX (the palm turned with it), about the axis square to both
   { normTo(gy, gy); normTo(gz, gz);
     const cb = Math.max(-1, Math.min(1, dot(gy, f))), bend = Math.acos(cb);
-    if (bend > WRIST_MAX && !armExact) {
+    if (bend > armWrist) {
       const ax = crossTo(_wa, gy, f), al = len(ax);
-      if (al > 1e-5) { ax[0] /= al; ax[1] /= al; ax[2] /= al; rotAbout(gy, ax, bend - WRIST_MAX); rotAbout(gz, ax, bend - WRIST_MAX); }
+      if (al > 1e-5) { ax[0] /= al; ax[1] /= al; ax[2] /= al; rotAbout(gy, ax, bend - armWrist); rotAbout(gz, ax, bend - armWrist); }
     } }
   const hx = normTo(_hx, crossTo(_hx, normTo(_ny, gy), normTo(_nz, gz)));
   // forearm: hinge axis, rolled halfway toward the hand's roll about the forearm
   const x0 = scaleTo(_x0, n, A.sl);
   const hxp = normTo(_hxp, subTo(_hxp, hx, scaleTo(_hxp, f, dot(hx, f))));
-  const roll = Math.atan2(dot(crossTo(_t, x0, hxp), f), dot(x0, hxp)) * 0.5;
+  // (restTwist: less the hand's own turn about the forearm at rest, so a share of 1 leaves the wrist as untwisted as the
+  // bind pose - counted from the forearm's axes, the rig's ~30 degrees of it had twisted every wrist that much)
+  const rest = armRest ? restTwist(rig, side, A) : 0;
+  let rr = Math.atan2(dot(crossTo(_t, x0, hxp), f), dot(x0, hxp)) - rest;
+  rr = Math.atan2(Math.sin(rr), Math.cos(rr));
+  const roll = rr * armRoll;
   const c = Math.cos(roll), sn = Math.sin(roll), k = crossTo(_k, f, x0);
   const xr = _xr; xr[0] = x0[0] * c + k[0] * sn; xr[1] = x0[1] * c + k[1] * sn; xr[2] = x0[2] * c + k[2] * sn;
   orientXY(rig, la, f, xr);

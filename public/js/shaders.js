@@ -1172,6 +1172,8 @@ void main(){
     alb *= 0.82 + 0.22 * vnoise(q.xy * 11.0 + q.z * 5.0) + 0.08 * vnoise(q.zy * 40.0);
     alb = mix(alb, vec3(0.16, 0.13, 0.09), smoothstep(0.55, 0.85, vnoise(q.xz * 3.0 + 7.0)) * 0.45);
     spec = 0.02; gloss = 8.0;
+  } else if (mat == 33) { // brass (spent cases): bright metal, its colour in what it reflects (below)
+    spec = 1.2; gloss = 160.0; wetK = 0.0;
   } else if (mat == 5) { // gun metal / steel: matte, worn bright edges, pitting
     vec3 q = partCoord();
     spec = 0.3; gloss = 42.0;
@@ -1210,6 +1212,25 @@ void main(){
     if (n.y > 0.6) alb = mix(alb, vec3(0.42, 0.38, 0.31), (0.25 + 0.3 * vnoise(cu * 3.0)) * (1.0 - uWet)); // dust on top
     spec = 0.1 + chip * 0.25; gloss = 26.0;
     alb += edge * 0.03;
+  } else if (mat == 32) { // an optic's coated glass (first person, blended: renderer vmGlassShapes): nearly clear face on, the
+    // coating's tint (the instance's colour) and the sky's reflection growing toward a grazing look, the sun's glint
+    vec3 v = normalize(uCamPos - wp);
+    float nv = abs(dot(n, v)), fr = pow(1.0 - nv, 4.0);
+    vec3 nn = dot(n, v) < 0.0 ? -n : n;
+    // one sky lookup (BOX_FS inlines every call): a window's reflection; a scope lens's view through it (below)
+    vec3 rd = reflect(-v, nn), sk = skyColor(vInfo > 0.5 ? -v : rd);
+    vec3 c = mix(alb * 0.6, sk, 0.35 + 0.65 * fr) + uSunColor * pow(max(dot(nn, normalize(v + uSunDir)), 0.0), 300.0) * 1.5;
+    float a = clamp(0.1 + 0.55 * fr, 0.0, 0.75);
+    if (vInfo > 0.5) {   // a scope's lens (info 1): its tube is closed behind the glass, so the lens shows what lies beyond it -
+      // the sky the way the eye looks through it, brightest in the middle (the exit pupil) and darkening to the rim, a
+      // faint cool coating, the sky's two colours reflected toward a grazing look and the sun's glint
+      vec2 q = (vLocal.xy - 0.5) * 2.0;   // (the unit disc across the bore, vLocal 0..1: 1 at its rim)
+      float rim = smoothstep(0.35, 0.95, length(q));
+      vec3 refl = mix(uSkyHor, uSkyZen, clamp(rd.y, 0.0, 1.0));
+      c = sk * mix(vec3(1.0), alb * 2.6, 0.25) * (0.8 - 0.65 * rim) + refl * (0.06 + 0.45 * fr) + uSunColor * pow(max(dot(nn, normalize(v + uSunDir)), 0.0), 120.0) * 2.0;
+      a = 0.92;
+    }
+    outC = c; outA = a;
   } else if (mat == 10) { // glass / canopy
     vec3 v = normalize(uCamPos - wp);
     float fr = 0.1 + 0.9 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
@@ -1634,6 +1655,10 @@ void main(){
   // baked occlusion: full on ambient, partial cavity darkening on everything
   if (mat != 11) { ao *= vAO; alb *= 0.6 + 0.4 * vAO; spec *= vAO; }
   vec3 col = shadeSh(alb, n, wp, spec, gloss, ao, sun) + emit;
+  if (mat == 33) {   // brass mirrors the sky and the sun in its own colour: a tumbling case flashes as a face turns to them
+    vec3 v = normalize(uCamPos - wp), r = reflect(-v, n);
+    col = col * 0.45 + alb * (mix(uSkyHor, uSkyZen, clamp(r.y, 0.0, 1.0)) * (0.3 + 0.5 * sun) + uSunColor * pow(max(dot(r, uSunDir), 0.0), 40.0) * 6.0 * sun);
+  }
   if (mat == 28) {   // the polished floor mirrors the sky (its two colours, no skyColor call: BOX_FS inlines every one), dimmed in shadow
     vec3 v = normalize(uCamPos - wp), r = reflect(-v, n);
     float fr = 0.06 + 0.94 * pow(1.0 - max(dot(n, v), 0.0), 5.0);

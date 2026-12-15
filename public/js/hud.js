@@ -375,6 +375,11 @@ export class Hud {
     }
     this.sty(e.cross, 'opacity', g.ads > 0.5 ? (s.weapon === 0 || s.weapon === 3 ? '0' : '0.5') : '1');   // (aimed down sights: the rifle's or the pistol's)
     this.hide(e.scope, !g.scoped);   // (the DMR's scope view: main.js)
+    if (g.scoped && g.scopeShift) {   // (its shadow: the eye off the axis, in vmin)
+      const sx = g.scopeShift[0].toFixed(1) + 'vmin', sy = g.scopeShift[1].toFixed(1) + 'vmin', c = (e.scope._sv ||= {});
+      if (c.x !== sx) { c.x = sx; e.scope.style.setProperty('--sx', sx); }
+      if (c.y !== sy) { c.y = sy; e.scope.style.setProperty('--sy', sy); }
+    }
     // hitmarker
     if (this.hitT > 0) {
       this.hitT -= g.dt;

@@ -33,6 +33,7 @@ const SKIN = [0.55, 0.4, 0.31], GLOVE = [0.1, 0.095, 0.085], BOOT = [0.13, 0.11,
 const GUN = [0.04, 0.04, 0.042], GUN2 = [0.13, 0.13, 0.12], FDE = [0.33, 0.28, 0.2], OPTIC = [0.05, 0.05, 0.05];
 const TUBE = [0.2, 0.22, 0.16], BARE = [0.2, 0.2, 0.19], BRASS = [0.55, 0.42, 0.16], ROCKETC = [0.25, 0.28, 0.2];
 // a shotgun shell's red hull; what a primary's magazine is drawn in (the M-12's is a pair of shells: tan elsewhere)
+const MARK_W = [0.62, 0.6, 0.55], MARK_Y = [0.6, 0.44, 0.06], STAMP = [0.3, 0.3, 0.29];   // (a gun's paint-filled marks, a launcher's stencils: <name>_marks; its roll stamps, cut through the finish to the metal: <name>_stamps)
 const SHELL = [0.42, 0.05, 0.04], magCol = (name) => (name === 'gun_shotgun_mag' ? SHELL : FDE);
 
 const A = mat4.create(), T = mat4.create();
@@ -792,6 +793,7 @@ function pistolMesh(w, G0, magDrop = 0, pose = null) {
     w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, FAR ? MESH.gun_pistol_l2 ?? MESH.gun_pistol : lm('gun_pistol'));
     w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.POLY, FAR ? MESH.gun_pistol_poly_l2 ?? MESH.gun_pistol_poly : lm('gun_pistol_poly'));
     if (LODK === 0 && !FAR) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.GUNSTEEL, MESH.gun_pistol_steel);
+    if (LODK === 0 && !FAR && MESH.gun_pistol_stamps !== undefined) w.box(G, 0, 0, 0, 1, 1, 1, STAMP, MAT.GUNSTEEL, MESH.gun_pistol_stamps);
   } else {
     w.box(G, 0, 0.009, -0.035, 0.03, 0.028, 0.19, GUN, MAT.ANOD);                 // slide
     w.box(G, 0, -0.012, -0.03, 0.028, 0.018, 0.16, GUN2, MAT.POLY);               // frame
@@ -819,6 +821,7 @@ function pistolMesh(w, G0, magDrop = 0, pose = null) {
 function launcherMesh(w, G, s, loaded) {
   w.box(G, 0, 0, 0, s, s, s, TUBE, MAT.POLY, lm('launcher'));
   if (!FAR) w.box(G, 0, 0, 0, s, s, s, GUN, MAT.ANOD, lm('launcher_gear'));
+  if (LODK === 0 && !FAR && MESH.launcher_marks !== undefined) w.box(G, 0, 0, 0, s, s, s, MARK_Y, MAT.PAINT, MESH.launcher_marks, 0, 0, 0.35);   // (stencils and the round's band, worn)
   if (loaded) rocketMesh(w, G, -0.3 * s, s);
 }
 export function rocketMesh(w, M, z, s) {
@@ -843,6 +846,9 @@ export function weaponLook(name) {
   if (n === 'grenade_fuze') return m(FUZE);
   if (n === 'launcher') return m(TUBE, MAT.POLY);
   if (n === 'launcher_gear') return m(GUN);
+  if (n === 'launcher_marks') return { col: MARK_Y, mat: MAT.PAINT, wear: 0.35 };
+  if (/_marks$/.test(n)) return { col: MARK_W, mat: MAT.PAINT, wear: 0.15 };
+  if (/_stamps$/.test(n)) return m(STAMP, MAT.GUNSTEEL);
   if (n === 'rocket') return m(ROCKETC);
   if (n === 'rocket_tip') return m(GUN2);
   if (n === 'mag') return m(FDE, MAT.POLY);
@@ -987,6 +993,20 @@ function drawAttachments(w, G, prim, att, noScope) {
   joint(attM, G, 0, P.under, P.fore + 0.065, 0, 0, 0);
   w.box(attM, 0, 0, 0, 1, 1, 1, GUN2, MAT.POLY, lm(W.grip.mesh));
 }
+// the first-person optics' glass (renderer vmGlassShapes, MAT.LENS: blended over the weapon) - the holographic and
+// reflex windows' panes in front of their reticles, a scope's eyepiece and objective lenses - each tinted as its
+// coating reflects; a magnified scope's left out when aimed (the HUD's scope view stands in), as its body is
+function opticGlass(gw, G, prim, att, noScope) {
+  const P = PRIMARIES[prim] || PRIMARIES[0], W = primaryWith(prim, att), id = W.optic?.id;
+  if (id === 'holo') gw.box(G, 0, 0.08725, -0.0635, 0.033, 0.0265, 0.0008, LENS_HOLO, MAT.LENS);
+  else if (id === 'reflex') gw.box(G, 0, 0.084, -0.044, 0.026, 0.027, 0.0008, LENS_REFLEX, MAT.LENS);
+  else if (id === 'scope3' && !noScope) { lensDisc(gw, G, 0.077, 0.028); lensDisc(gw, G, -0.185, 0.032); }
+  else if (P.fixedOptic && P.id === 'dmr' && !noScope) { lensDisc(gw, G, 0.115, 0.031); lensDisc(gw, G, -0.305, 0.042); }
+}
+// each lens 5 mm off its scope's closed end (nearer, the end cap showed through it in wedges: the depth buffer can't
+// part them at arm's length) and ~80% of its bell across, the bell's dark rim round it, so it reads as set in the tube
+function lensDisc(gw, G, z, d) { gw.box(G, 0, 0.083, z, d, d, 0.0008, LENS_SCOPE, MAT.LENS, CYL, 0, 0, 1); }   // (box()'s cylinder runs along Z, down the bore; info 1: a scope's lens, MAT.LENS's darker, more reflective glass)
+const LENS_HOLO = [0.42, 0.3, 0.34], LENS_REFLEX = [0.22, 0.4, 0.36], LENS_SCOPE = [0.3, 0.33, 0.38];   // (the coatings' tints: a holo's bronze-pink, a reflex's green, a scope's faint cool blue)
 function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false, att = 0) {
   const P = PRIMARIES[prim] || PRIMARIES[0], gun = prim ? 'gun_' + P.id : null;
   if (gun && MESH[gun] !== undefined) { drawAttachments(w, G, prim, att, noScope); return primaryMesh(w, G, magDrop, pose, gun, noScope); }
@@ -1002,6 +1022,7 @@ function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false, att = 
   }
   w.box(G, 0, 0, 0, 1, 1, L, GUN, MAT.ANOD, lm('rifle'));
   if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, L, BARE, MAT.GUNSTEEL, MESH.rifle_steel);
+  if (LODK === 0 && MESH.rifle_marks !== undefined) { w.box(G, 0, 0, 0, 1, 1, L, MARK_W, MAT.PAINT, MESH.rifle_marks, 0, 0, 0.15); w.box(G, 0, 0, 0, 1, 1, L, STAMP, MAT.GUNSTEEL, MESH.rifle_stamps); }   // (the markings: full detail only)
   w.box(G, 0, 0, 0, 1, 1, L, GUN2, MAT.POLY, lm('rifle_poly'));
   if (look?.bipod) for (const sx of SIDES) w.box(G, sx * 0.016, -0.012, -0.47 * L, 0.009, 0.009, 0.2, GUN, MAT.ANOD, CYL);   // legs folded along the barrel
   if (look?.scope && !noScope) {
@@ -1031,6 +1052,8 @@ function primaryMesh(w, G, magDrop, pose, gun, noScope) {
   } else {
     w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, lm(gun));
     if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.GUNSTEEL, MESH[kn(gun, '_steel')]);
+    if (LODK === 0 && MESH[kn(gun, '_marks')] !== undefined) w.box(G, 0, 0, 0, 1, 1, 1, MARK_W, MAT.PAINT, MESH[kn(gun, '_marks')], 0, 0, 0.15);
+    if (LODK === 0 && MESH[kn(gun, '_stamps')] !== undefined) w.box(G, 0, 0, 0, 1, 1, 1, STAMP, MAT.GUNSTEEL, MESH[kn(gun, '_stamps')]);
     w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.POLY, lm(kn(gun, '_poly')));
     if (MESH[kn(gun, '_scope')] !== undefined && !noScope) w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, lm(kn(gun, '_scope')));
     if (MESH[kn(gun, '_shells')] !== undefined) {   // (the M-12's side-saddle)
@@ -1233,6 +1256,14 @@ function vmThrow(w, v) {
   }
 }
 export const VM_BODY = { landY: 0.5, landP: 1.4, lean: 0.36, wallZ: 0.1, wallX: 0.06, wallY: 0.0, wallP: 0.38, wallYaw: 0.4, wallRoll: 0.3 };
+// first person on a long gun: the support hand on its front handle as the launcher's is on its foregrip (FP_GRIP's
+// support frame, the wrist at `support` on `handle`'s frame - per primary [y, z] on the gun's axis, else its fore: the
+// AR-7's hand stop; the PX-9's vertical grip and the angled ones are at their fore), the arm reaching up to it relaxed;
+// the firing hand's wrist at `fire` on the grip (gripM; its frame characters.js FP_GRIP_LONG). (The support hand had
+// been fitted round the handguard's side with frames and openings of its own: from the eye it reached across the gun
+// or swung the elbow out, and the user found the foregrip hold looked right)
+const FP_WRIST_R = [0.03, 0.05, 0.06];   // (the firing hand's wrist on the grip, the launcher's and the knife's: gripM)
+export const FP_SUPPORT = { handle: { ar7: [0.01, -0.36] }, support: [-0.03, -0.06, 0.065], fire: [0.077, -0.0301, 0.0847] };
 function writeViewModelMesh(w, v) {
   const t = TEAM[v.team] || TEAM[0];
   mat4.compose(vmRoot, v.camPos[0], v.camPos[1], v.camPos[2], v.yaw, v.pitch, 0, 1, 1, 1);
@@ -1247,7 +1278,8 @@ function writeViewModelMesh(w, v) {
   }
   let magDrop = 0, pose = null;
   if (v.reload >= 0 && (v.weapon === 0 || v.weapon === 3)) {   // a primary or the pistol: the full reload (reloadPose, its weapon's keys)
-    pose = reloadPose(v.reload, reloadKeys(v.weapon, v.prim || 0, !!v.tactical), v.weapon === 0 ? (PRIMARIES[v.prim || 0] || PRIMARIES[0]).fore : null);
+    const P0 = PRIMARIES[v.prim || 0] || PRIMARIES[0], hz = v.skinArms ? FP_SUPPORT.handle[P0.id]?.[1] : undefined;   // (the reload starts and ends with the support hand where it rests: on the handle in first person)
+    pose = reloadPose(v.reload, reloadKeys(v.weapon, v.prim || 0, !!v.tactical), v.weapon === 0 ? hz ?? P0.fore : null);
     const g = pose.gun;
     ox += g[0]; oy += g[1]; oz += g[2]; yaw += g[3]; pitch += g[4]; roll += g[5];
   } else if (v.reload >= 0) {
@@ -1325,6 +1357,7 @@ function writeViewModelMesh(w, v) {
   } else {
     const P = PRIMARIES[v.prim || 0] || PRIMARIES[0], W = primaryWith(v.prim || 0, v.att || 0);
     rifleMesh(w, G, magDrop, pose, v.prim || 0, ads > 0.35, v.att || 0);
+    if (v.glass) opticGlass(v.glass, G, v.prim || 0, v.att || 0, ads > 0.35);
     if ((W.zoom ?? 0.62) > 0.5) w.box(G, 0, 0.083, W.optic?.id === 'reflex' ? -0.044 : -0.03, 0.0045, 0.0045, 0.002, [5, 0.25, 0.1], MAT.EMISSIVE, SPH); // the reticle dot in a holo's or reflex's window (a scope has its own: main.js)
     if (pose) { const h = pose.hand; joint(foreM, G, h[0], h[1], h[2], h[3], h[4], h[5]); }
     else joint(foreM, G, 0, 0.01, P.fore, 0, 0, 0);
@@ -1339,7 +1372,10 @@ function writeViewModelMesh(w, v) {
     return vmGun;
   }
   if (v.skinArms) {   // the character's own arms reach these grips (main.js poses them by IK)
-    v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: pt(foreM, -0.03, -0.06, 0.065, [0, 0, 0]), reach: v.weapon === 3 ? 1 : 0, throwU: v.throwU };   // (reach: the pistol, held at arm's length; throwU: the left hand's lob)
+    const long = v.weapon === 0, handle = long && !pose && FP_SUPPORT.handle[(PRIMARIES[v.prim || 0] || PRIMARIES[0]).id];   // (long: the firing hand's hold, through a reload too - it stays on the grip)
+    if (handle) joint(foreM, G, 0, handle[0], handle[1], 0, 0, 0);   // (the support hand on the front handle)
+    const wl = FP_SUPPORT.support, wf = long ? FP_SUPPORT.fire : FP_WRIST_R;
+    v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, wf[0], wf[1], wf[2], [0, 0, 0]), wristL: pt(foreM, wl[0], wl[1], wl[2], [0, 0, 0]), reach: v.weapon === 3 ? 1 : 0, throwU: v.throwU, long, ads: v.ads || 0 };   // (reach: the pistol, held at arm's length; throwU: the left hand's lob)
     return vmGun;
   }
   w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_grip);
