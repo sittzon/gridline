@@ -30,7 +30,7 @@ export const FIRE = {
   igniteBush: 0.25,
   // blasts: [reach (m) from the blast to a crown or trunk, chance that the nearest within it catches], dry; the
   // rain takes the chance down like the spread (wetK). Bigger charges reach further and catch more often.
-  blast: { [BOOM.GRENADE]: [2.5, 0.03], [BOOM.ROCKET]: [3.5, 0.07], [BOOM.HROCKET]: [3, 0.04], [BOOM.SHELL]: [4.5, 0.1] },
+  blast: { [BOOM.GRENADE]: [2.5, 0.03], [BOOM.ROCKET]: [3.5, 0.07], [BOOM.HROCKET]: [3, 0.04], [BOOM.SHELL]: [4.5, 0.1], [BOOM.BOMB]: [6, 0.15] },
 };
 
 // heat 0..1 over a burn's life: catching over the first 15%, full until 60%, dying down to the end

@@ -28,7 +28,7 @@ export const VW = [
   // 7: a strike round's bombs (the bomber's pilot or bombardier: one load between them, `shared` - seat 0's), let go
   // one after another while the trigger's held (a stick: interval apart), falling from the bay with the plane's own
   // way on them; the bay's empty for `reload` s (the run home and back, in the air: arcade)
-  { name: 'BOMBS', kind: 'bomb', interval: 0.22, mag: 8, reload: 60, speed: 0, gravity: -9.8, life: 30, ...STRIKE.bomb, kw: KW.BOMB, proj: PROJ.BOMB, boom: BOOM.SHELL, shake: 0.4, shared: true },
+  { name: 'BOMBS', kind: 'bomb', interval: 0.22, mag: 8, reload: 60, speed: 0, gravity: -9.8, life: 30, ...STRIKE.bomb, kw: KW.BOMB, proj: PROJ.BOMB, boom: BOOM.BOMB, shake: 0.4, shared: true },
   // 8: a hill bunker's heavy flak (88 mm): a big round now and then, its fuse bursting it by an aircraft it passes (or at
   // the end of its flight) - further and harder than the twin flak, slow to lay and to load
   { name: '88MM', kind: 'shell', interval: 2.2, speed: 560, gravity: -6, radius: 9, dmg: 45, vehDmg: 340, blockDmg: 60, blockRadius: 1.8, crater: null, life: 4.2, fuse: 13, kw: KW.HFLAK, proj: PROJ.SHELL, boom: BOOM.SHELL, shake: 0.45 },

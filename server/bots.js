@@ -13,6 +13,11 @@ import { VT, VW, VDEF, seatWorld, entryOf, toWorld, distToVehicle, isHeli, isAir
 // its lead (lead: the share of the target's travel it leads by, plus up to leadSkill more with skill, so poorer
 // gunners trail), a defender at a bunker crewing its gun (gun: the chance on spawning there), engineers to the base
 // from mend m
+// crew: with a player at the bombsight - `crewOut` m more run-in, straight and level, so the stick's line settles on the
+// target well before the release; the target nearest that player's line of sight (within `cone` rad of it: by angle,
+// since a ray to the ground from far off stops short on whatever stands in front) is flown at, rechecked every `every`
+// ticks while the release is more than `hold` m off
+export const BOT_CREW = { crewOut: 140, cone: 0.14, every: 20, hold: 260 };
 export const BOT_STRIKE = { bunker: 1.2, air: 0.4, on: 10, out: 380, alt: 150, look: 260, flak: 900, lead: 0.8, leadSkill: 0.2, gun: 0.75, mend: 160 };
 
 // Bots hopping into a helicopter a human flies (heliLift): within reach of it on foot, it no more than alt metres over
@@ -1050,14 +1055,29 @@ export class BotBrain {
       aims.forEach((t, i) => { const w = t.value * (t.bunker != null ? Math.ceil(standing(t)) : standing(t)) * soft(t) * (S.spots?.[i] > g.tick ? STRIKE.spot.pick : 1) * (0.7 + Math.random() * 0.6); if (w > bv) { bv = w; bt = i; } });   // (one spotted for the bombers: first)
       run = this.run = { veh: v.id, t: bt, mode: 'run', stick: 0 };
     }
-    const T = aims[run.t], f = bombFall(v, g.map), dist = Math.hypot(T.x - v.x, T.z - v.z), throwD = Math.hypot(f[0] - v.x, f[2] - v.z);
+    const f = bombFall(v, g.map), throwD = Math.hypot(f[0] - v.x, f[2] - v.z);
     const W = v.w[0], loaded = W.mag > 0 && W.reload <= 0;
-    const humanBomb = v.occ[1] >= 0 && !g.players.get(v.occ[1])?.bot;   // (a player at the bombsight drops them: the bot just flies the run)
+    const aimer = v.occ[1] >= 0 ? g.players.get(v.occ[1]) : null, humanBomb = !!aimer && !aimer.bot;   // (a player at the bombsight drops them: the bot just flies the run)
+    // with a player at the bombsight: fly at the target they look at (BOT_CREW), so they pick it and the run lines up on it
+    if (humanBomb && g.tick % BOT_CREW.every === 0) {
+      const a = aimer.s, cp = Math.cos(a.pitch), dx = -Math.sin(a.yaw) * cp, dy = Math.sin(a.pitch), dz = -Math.cos(a.yaw) * cp;
+      const cur = aims[run.t], toRel = cur ? Math.hypot(cur.x - (f[0] - v.x) - v.x, cur.z - (f[2] - v.z) - v.z) : Infinity;
+      if (dy < -0.05 && toRel > BOT_CREW.hold) {
+        let bi = -1, bd = BOT_CREW.cone;
+        aims.forEach((t, i) => {
+          const tx = t.x - v.x, tz = t.z - v.z, ty = (t.y ?? g.map.heightAt(t.x, t.z)) - v.y, l = Math.hypot(tx, ty, tz) || 1;
+          const ang = Math.acos(Math.min(1, (tx * dx + ty * dy + tz * dz) / l));
+          if (ang < bd && standing(t) > (t.bunker != null ? 1e-3 : 0.05)) { bd = ang; bi = i; }
+        });
+        if (bi >= 0 && bi !== run.t) { run.t = bi; run.mode = 'run'; run.dropped = false; }
+      }
+    }
+    const T = aims[run.t], dist = Math.hypot(T.x - v.x, T.z - v.z);
     // round again: out over the middle of the map (the attackers' side of the target, away from the edge behind the
     // base), to a point the bombs' throw plus BOT_STRIKE.out from it, then in
     const ox = -T.x, oz = -T.z, ol = Math.hypot(ox, oz) || 1, side = run.side ?? (run.side = Math.random() < 0.5 ? -0.5 : 0.5);
     const ux = (ox * Math.cos(side) - oz * Math.sin(side)) / ol, uz = (ox * Math.sin(side) + oz * Math.cos(side)) / ol;
-    const Ex = T.x + ux * (throwD + BOT_STRIKE.out), Ez = T.z + uz * (throwD + BOT_STRIKE.out);
+    const out = BOT_STRIKE.out + (humanBomb ? BOT_CREW.crewOut : 0), Ex = T.x + ux * (throwD + out), Ez = T.z + uz * (throwD + out);
     if (run.mode === 'extend' && Math.hypot(Ex - v.x, Ez - v.z) < 70 && loaded) run.mode = 'run';
     if (run.mode === 'run' && dist < throwD - 40) { run.mode = 'extend'; run.side = -side; run.dropped = false; }   // (overshot: out and round again, the other side)
     // on the run: for the release point - the target less the bombs' throw - so the sight comes onto the target

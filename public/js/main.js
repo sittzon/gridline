@@ -6364,12 +6364,16 @@ function processEvents(renderTick) {
       if (e.cr > 0) { renderer.splat(e.x, e.z, e.cr * 1.3, e.cr * 1.3, Math.random() * 6, 0, 0.9, 0); renderer.splat(e.x, e.z, e.cr * 0.9, e.cr * 0.9, 0, 0, 0, 1); }
       else if (!water && e.y - map.heightAt(e.x, e.z) < 2) renderer.splat(e.x, e.z, 1.6, 1.6, 0, 0, 0.6, 0);
       G.lastBlast = [e.x, e.z];
-      if (!water) scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE ? 4.5 : 3.6);
+      if (e.t === BOOM.BOMB) bombHit(e);
+      if (!water) scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE || e.t === BOOM.BOMB ? 4.5 : 3.6);
     } else if (e.type === E.EXPLODE) {
+      const bomb = e.t === BOOM.BOMB;
+      if (bomb) bombHit(e);
       faceBlast(e.x, e.y, e.z);
       const water = map.solidAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;   // (on ice its crater broke it first: a splash through the hole)
       for (const t of map.towers) if (t.dir < 0 && t.team === G.team && Math.hypot(e.x - t.x, e.z - t.z) < TOWER.half + 9) mastAlert({ tower: map.towers.indexOf(t), foot: 0 }, false);
-      if (water) fx.splashExplosion(e.x, e.z);
+      if (water) { fx.splashExplosion(e.x, e.z); if (bomb) fx.shellSplash(e.x, WATER_LEVEL, e.z); }
+      else if (bomb) { fx.bombBurst(e.x, e.y, e.z); fx.explosion(e.x, e.y, e.z, true); fx.blastRing(e.x, map.heightAt(e.x, e.z), e.z, 1.8); }
       else {
         fx.explosion(e.x, e.y, e.z, e.t !== BOOM.GRENADE);
         if (e.y - map.heightAt(e.x, e.z) < 2.5) fx.blastRing(e.x, map.heightAt(e.x, e.z), e.z, e.t === BOOM.GRENADE ? 0.7 : 1);
@@ -6378,17 +6382,17 @@ function processEvents(renderTick) {
       if (e.rect) renderer.updateTerrain(e.rect);
       if (e.cr > 0) { renderer.splat(e.x, e.z, e.cr * 1.3, e.cr * 1.3, Math.random() * 6, 0, 0.9, 0); renderer.splat(e.x, e.z, e.cr * 0.9, e.cr * 0.9, 0, 0, 0, 1); }
       else if (!water && e.y - map.heightAt(e.x, e.z) < 2) renderer.splat(e.x, e.z, 1.6, 1.6, 0, 0, 0.6, 0);
-      if (e.t === BOOM.VEHICLE) audio.vehicleExplosion([e.x, e.y, e.z]); else audio.explosion([e.x, e.y, e.z], e.t !== BOOM.GRENADE);
+      if (bomb) audio.bombBlast([e.x, e.y, e.z]); else if (e.t === BOOM.VEHICLE) audio.vehicleExplosion([e.x, e.y, e.z]); else audio.explosion([e.x, e.y, e.z], e.t !== BOOM.GRENADE);
       const eye = camEye();
       const d = Math.hypot(e.x - eye[0], e.y - eye[1], e.z - eye[2]);
-      G.shake = Math.min(1.6, G.shake + Math.max(0, 1.4 - d / 30));
+      G.shake = Math.min(1.6, G.shake + Math.max(0, 1.4 - d / (bomb ? 70 : 30)));
       G.aberr = Math.min(1, G.aberr + Math.max(0, 1 - d / 25));
       if (d < 12) G.flash = Math.max(G.flash, (1 - d / 12) * 0.6);
       G.lastBlast = [e.x, e.z];
       scareBirds(e.x, e.z, 150);
       wireKicks.push({ x: e.x, z: e.z, t: 0, k: e.t === BOOM.GRENADE ? 0.6 : 1 });
       if (!water) {
-        scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE ? 4.5 : 3.6);
+        scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE || bomb ? 4.5 : 3.6);
         if (G.alive && d < 30) G.suppress = Math.min(1, G.suppress + (1 - d / 30) * 0.7);
         if (d < 160) G.shocks.push({ x: e.x, y: e.y + 1, z: e.z, t: 0, k: e.t === BOOM.GRENADE ? 0.6 : 1 });
         G.heat.push({ x: e.x, y: e.y + 1.5, z: e.z, r: 4, t: 0, life: 2.2 });
@@ -8135,7 +8139,7 @@ function frameBody(now) {
   grenades.length = 0; vehList.length = 0;
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   for (const v of G.vehicles.values()) vehList.push(v);
-  hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }), renderer);
+  hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null, bombSight: inVeh ? bombSight(inVeh) : null }), renderer);
   if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
   // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
   if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList }));
@@ -9007,6 +9011,63 @@ function bombWhistle(p) {
   lastWhistle = G.time;
   audio.bombWhistle([p.x, p.y, p.z], t);
 }
+// a strike round's bomb as it leaves the bay (first seen): the shackle's clack and the air (audio.bombRelease); from
+// our own bomber, BOMBS AWAY on the bombsight (G.bombsAway) and the stick's fall kept to mark where it lands
+const releasedBombs = new Set();
+function bombFirstSeen(p) {
+  if (releasedBombs.has(p.id)) return;
+  if (releasedBombs.size > 200) releasedBombs.clear();
+  releasedBombs.add(p.id);
+  audio.bombRelease([p.x, p.y, p.z]);
+  const v = G.predVeh;
+  if (v && VDEF[v.type].plane && G.pred.seat < 2 && Math.hypot(p.x - v.x, p.y - v.y, p.z - v.z) < 40) G.bombsAway = G.time;
+}
+// a strike round's bomb going off (BOOM.BOMB): kept BOMB_MARK s, marked on the HUD where it fell (hud.js drawOverlay) -
+// in the smoke and from 150 m up a stick's bursts run together, and the bomb aimer should see where theirs went
+const BOMB_MARK = 9;
+function bombHit(e) {
+  const hits = (G.bombHits ||= []);
+  while (hits.length && G.time - hits[0].t > BOMB_MARK) hits.shift();
+  const own = G.time - (G.bombsAway ?? -1e9) < 14;
+  hits.push({ x: e.x, y: map.heightAt(e.x, e.z), z: e.z, t: G.time, own });
+}
+// the bombsight (a bomber's pilot or bomb aimer): where the stick let go now lands - the first bomb (bombFall) and the
+// rest laid out ahead of it along the plane's way, a bomb every VW[7].interval s - and the base target or standing AA
+// bunker it would straddle (within the bomb's reach of the line), for hud.js
+function bombSight(rv) {
+  if (!VDEF[rv.type]?.plane || G.pred.seat > 1) return null;
+  const src = G.pred.seat === 0 && G.predVeh ? { ...G.predVeh, x: rv.x, y: rv.y, z: rv.z } : rv;
+  const st = (G.predVeh || G.serverVeh)?.w?.[0], W = VW[7];
+  const left = st ? (st.reload > 0 ? 0 : st.mag) : W.mag, n = Math.max(1, left || W.mag);
+  const f = bombFall(src, map), sp = Math.hypot(src.vx, src.vz) || 1, ux = src.vx / sp, uz = src.vz / sp, len = sp * W.interval * (n - 1);
+  const bx = f[0] + ux * len, bz = f[2] + uz * len;
+  const a = [f[0], f[1], f[2]], b = [bx, Math.max(map.heightAt(bx, bz), WATER_LEVEL), bz];
+  // what it'd hit: the nearest to the line within reach, of the base's targets with something standing and the bunkers
+  let on = null, best = Infinity;
+  const near = (x, z, half) => {
+    const t = clamp(((x - a[0]) * ux + (z - a[2]) * uz) / Math.max(len, 1e-3), 0, 1), px = a[0] + ux * len * t, pz = a[2] + uz * len * t;
+    const d = Math.hypot(x - px, z - pz) - half;
+    return d < STRIKE.bomb.radius * 0.7 ? d : Infinity;
+  };
+  const S = G.strike, base = map.base;
+  if (S && base && S.attacker === G.team) {
+    for (const t of base.targets || []) {
+      if (!t.boxes.some((id) => map.alive[id])) continue;
+      const d = near(t.x, t.z, Math.min(t.w, t.d) / 2);
+      if (d < best) { best = d; on = { name: t.kind.toUpperCase(), x: t.x, y: t.y ?? map.heightAt(t.x, t.z), z: t.z }; }
+    }
+    (base.bunkers || []).forEach((bk, k) => {
+      if (S.bunkers?.[k] === 0) return;
+      const d = near(bk.cx, bk.cz, 5);
+      if (d < best) { best = d; on = { name: `AA BUNKER ${map.flags[bk.flag]?.name ?? ''}`.trim(), x: bk.cx, y: bk.y0 ?? map.heightAt(bk.cx, bk.cz), z: bk.cz }; }
+    });
+  }
+  // which way to look for it, should it be off the screen: by the view's own angles against the way to the release point
+  const e = camEye(), dx = a[0] - e[0], dy = a[1] - e[1], dz = a[2] - e[2];
+  const dyaw = wrapAngle(Math.atan2(-dx, -dz) - input.yaw), dpitch = Math.atan2(dy, Math.hypot(dx, dz)) - input.pitch;
+  const look = Math.abs(dyaw) > 0.7 ? (dyaw > 0 ? '◀ LOOK LEFT' : 'LOOK RIGHT ▶') : dpitch > 0 ? '▲ LOOK UP' : '▼ LOOK DOWN';
+  return { a, b, n, left, reload: st?.reload > 0 ? st.reload : 0, on, ux, uz, step: sp * W.interval, away: G.bombsAway, look };
+}
 // a strike round's air-raid siren: the defenders' radar (a bunker they hold, STRIKE.radar) picking up an enemy bomber
 // sounds it, at most once a minute
 let sirenAt = -1e9;
@@ -9044,6 +9105,7 @@ function writeProjectiles(dt) {
     } else if (p.type === PROJ.BOMB) {   // a strike round's bomb: a dark capsule nosing over as it falls (the scenery raids' look)
       mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
       dyn.box(tmpM, 0, 0, 0, 0.38, 0.38, 1.8, BOMB_COL, MAT.METAL, SHAPE.CAP);
+      bombFirstSeen(p);
       bombWhistle(p);
     } else if (p.type === PROJ.SHELL) {
       mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
@@ -9354,7 +9416,7 @@ function aboardTrain(s, line) {
 
 function vehicleHudInfo(rv) {
   const D = VDEF[rv.type], seat = G.pred.seat, S = D.seats[seat];
-  const st = G.predVeh ? G.predVeh.w[seat] : null;
+  const st = G.predVeh ? G.predVeh.w[S.w >= 0 && VW[S.w].shared ? 0 : seat] : null;   // (the bombs: one load for pilot and bomb aimer, seat 0's)
   let weapon = 'PASSENGER', ammo = '', bar = 0, barCol = '#e8eef2';
   if (S.w >= 0 && st) {
     const W = VW[S.w];

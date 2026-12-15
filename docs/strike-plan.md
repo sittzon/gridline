@@ -397,3 +397,6 @@ A hill bunker is bigger than it looks now:
   - Bots walk in to the post along the spawn's `via` waypoints (through the pit and in at the pit door) and man it with the flak logic.
 - **The roof:** a hill bunker's roof carries no camouflage net now. Its searchlight and the mast's guys are moved clear of the turret.
 Tests: `test/strike.test.js` (the tunnel is clear and its ground lies under its floor; the heavy flak).
+
+### Playtest: the bombs read from the air (2026-12-15)
+The user: hard to make out whether bombs were dropping at all, let alone where. A bomb now bursts as its own `BOOM.BOMB` (a far bigger burst and boom, protocol 138) and its release is heard; the bombsight shows the whole stick's footprint, ON TARGET with the target's name when it straddles one, BOMBS AWAY, the bay reloading, and which way to look when it's off the screen; each bomb's burst is marked with a cross for 9 s. A bot pilot with a player at the bombsight flies at the target that player looks at, on a longer straight run in (`BOT_CREW`), and leaves the release to them. Three bombers in the air at once (`STRIKE.inAir` 3) was already the rule.

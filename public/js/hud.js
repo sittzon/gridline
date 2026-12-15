@@ -469,6 +469,67 @@ export class Hud {
     if (heal) this.healedT = 0.9;
   }
   // bonus points (main.js onAid): '+50  KILL ASSIST  name' under the kill banner, newest on top, up to four at once
+  drawBombHits(ctx, g, renderer, pt) {
+    for (const h of g.bombHits || []) {
+      const age = g.time - h.t;
+      if (age > 9 || !renderer.project(h.x, h.y + 1, h.z, pt)) continue;
+      const k = Math.min(1, age / 0.4), s = 8 + 10 * k;
+      ctx.globalAlpha = Math.max(0, 1 - age / 9) * (h.own ? 1 : 0.55);
+      ctx.strokeStyle = h.own ? '#ff6b3d' : '#ffb48a'; ctx.lineWidth = h.own ? 3 : 2;
+      ctx.beginPath(); ctx.moveTo(pt.x - s, pt.y - s); ctx.lineTo(pt.x + s, pt.y + s); ctx.moveTo(pt.x + s, pt.y - s); ctx.lineTo(pt.x - s, pt.y + s); ctx.stroke();
+      if (age < 0.6) { ctx.beginPath(); ctx.arc(pt.x, pt.y, s * 2.2 * k, 0, 7); ctx.stroke(); }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawBombSight(ctx, g, renderer, pt, B) {
+    const col = B.reload ? '#9aa4ab' : B.on ? '#5ee07a' : '#f2c14e';
+    ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.fillStyle = col;
+    // the first bomb's reach on the ground, as a ring (projected point by point: it's seen at a slant)
+    const R = STRIKE.bomb.radius, ring = [];
+    for (let i = 0; i <= 24; i++) {
+      const a = (i / 24) * Math.PI * 2, x = B.a[0] + Math.cos(a) * R, z = B.a[2] + Math.sin(a) * R;
+      if (renderer.project(x, B.a[1] + 0.5, z, pt)) ring.push([pt.x, pt.y]);
+    }
+    if (ring.length > 12) { ctx.beginPath(); ring.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.globalAlpha = 0.85; ctx.stroke(); }
+    // the stick: a line and a dot where each bomb lands
+    const pts = [];
+    for (let i = 0; i < B.n; i++) {
+      const x = B.a[0] + B.ux * B.step * i, z = B.a[2] + B.uz * B.step * i, y = i === 0 ? B.a[1] : i === B.n - 1 ? B.b[1] : B.a[1] + (B.b[1] - B.a[1]) * i / (B.n - 1);
+      if (renderer.project(x, y + 0.5, z, pt)) pts.push([pt.x, pt.y]);
+    }
+    ctx.globalAlpha = 1;
+    if (pts.length > 1) { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); }
+    for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); }
+    // the release point's reticle: big, so it's found at a glance; off the screen (looking ahead at the target), the
+    // sight's state under the crosshair with which way to look
+    const seen = renderer.project(B.a[0], B.a[1] + 0.5, B.a[2], pt) && pt.x > 0 && pt.x < innerWidth && pt.y > 0 && pt.y < innerHeight;
+    if (!seen) {
+      const t = g.time - (B.away ?? -1e9) < 2.2 ? 'BOMBS AWAY' : B.reload ? `BAY RELOADING · ${Math.ceil(B.reload)} s` : B.on ? `ON TARGET · ${B.on.name}` : `BOMBSIGHT · ${B.look}`;
+      setFont(ctx, '800 13px system-ui, sans-serif'); ctx.textAlign = 'center';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(t, innerWidth / 2, innerHeight / 2 + 48);
+      ctx.fillStyle = t === 'BOMBS AWAY' ? '#ff8a3d' : col; ctx.fillText(t, innerWidth / 2, innerHeight / 2 + 48);
+    } else {
+      const x = pt.x, y = pt.y;
+      ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, 14, 0, 7);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(x + dx * 14, y + dy * 14); ctx.lineTo(x + dx * 26, y + dy * 26); }
+      ctx.stroke();
+      const lines = [];
+      if (g.time - (B.away ?? -1e9) < 2.2) lines.push(['BOMBS AWAY', '#ff8a3d']);
+      if (B.reload) lines.push([`BAY RELOADING · ${Math.ceil(B.reload)} s`, col]);
+      else if (B.on) lines.push([`ON TARGET · ${B.on.name}`, col]);
+      else lines.push([`${B.left} BOMB${B.left === 1 ? '' : 'S'} · NO TARGET UNDER THE STICK`, col]);
+      setFont(ctx, '800 13px system-ui, sans-serif'); ctx.textAlign = 'center';
+      lines.forEach(([t, c], i) => { const ly = y + 44 + i * 17; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(t, x, ly); ctx.fillStyle = c; ctx.fillText(t, x, ly); });
+    }
+    // the target it straddles: a bracket over it
+    if (B.on && !B.reload && renderer.project(B.on.x, B.on.y + 4, B.on.z, pt)) {
+      const s = 18; ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath();
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(pt.x + sx * s, pt.y + sy * s * 0.5); ctx.lineTo(pt.x + sx * s, pt.y + sy * s); ctx.lineTo(pt.x + sx * s * 0.5, pt.y + sy * s); }
+      ctx.stroke();
+    }
+  }
+
   bonus(pts, what, who = '') {
     const feed = this.el.bonusFeed;
     if (!feed) return;
@@ -681,7 +742,13 @@ export class Hud {
       }
       ctx.globalAlpha = 1;
     }
-    if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {
+    // a strike round's bombsight (main.js bombSight): the stick's footprint on the ground - each bomb's point, the first
+    // one's reach as a ring - green with the target's name when it straddles one; where the last bombs went off
+    // (G.bombHits) marked as they fall, ours brighter; BOMBS AWAY as a stick leaves
+    const BS = g.bombSight;
+    if (BS || (g.predVeh?.type === 12 && g.bombHits?.length)) this.drawBombHits(ctx, g, renderer, pt);
+    if (BS) this.drawBombSight(ctx, g, renderer, pt, BS);
+    else if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {
       const cannon = g.predVeh?.type === 0 && g.pred.seat === 0;
       const loading = cannon && g.predVeh.w[0].cd > 0.05;
       ctx.strokeStyle = loading ? '#f2c14e' : cannon ? SQUAD_COLOR : '#f2c14e'; ctx.lineWidth = 2;

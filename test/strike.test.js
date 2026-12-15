@@ -333,6 +333,31 @@ test('a bot pilot flies bomb runs at the base: its sticks come down on it, again
   assert.ok(S.integ < 0.95, `the base hit (${S.integ.toFixed(2)})`);
 });
 
+test('with a player at the bombsight, the bot pilot flies at the target they look at, and lines the stick up on it', () => {
+  const { g, ps: [pilot, aimer], sec } = botGame(2, 2), S = g.strike;
+  for (const p of [pilot, aimer]) if (p.alive) g.kill(p, null, KW.WORLD, false);
+  assert.ok(g.boardBomber(pilot) && pilot.s.seat === 0);
+  const v = g.vehicles[pilot.s.veh];
+  aimer.bot = null; g.deployAt(aimer, v.x, v.y, v.z, 0); v.occ[1] = aimer.id; aimer.s.veh = v.id; aimer.s.seat = 1; g.syncOccupant(aimer, v);
+  const order = S.targets.slice().sort((a, b) => a.value - b.value);
+  const look = (T) => () => { const dx = T.x - v.x, dz = T.z - v.z; aimer.s.yaw = Math.atan2(-dx, -dz); aimer.s.pitch = Math.atan2((T.y ?? 0) - v.y, Math.hypot(dx, dz)); };
+  // the stick's line (VW[7]: a bomb every interval along the way) within the bomb's reach of a target's edge
+  const onIt = (T) => {
+    const f = bombFall(v, g.map), sp = Math.hypot(v.vx, v.vz) || 1, ux = v.vx / sp, uz = v.vz / sp, len = sp * VW[7].interval * (VW[7].mag - 1);
+    const t = Math.max(0, Math.min(1, ((T.x - f[0]) * ux + (T.z - f[2]) * uz) / len));
+    return Math.hypot(T.x - f[0] - ux * len * t, T.z - f[2] - uz * len * t) - Math.min(T.w, T.d) / 2 < STRIKE.bomb.radius * 0.7;
+  };
+  for (const T of [order[0], order[3]]) {   // (the lowest-valued first - not the bot's own pick - then another, mid-sortie)
+    const i = S.targets.indexOf(T), t0 = g.tick;
+    let on = -1;
+    sec(40, () => { look(T)(); if (on < 0 && onIt(T)) on = g.tick; });
+    assert.equal(pilot.bot.run.t, i, `flying at the ${T.kind}`);
+    assert.ok(on > 0, `the stick on the ${T.kind} within 40 s`);
+    assert.ok(v.alive && S.air.dropped === 0, 'the bot leaves the dropping to the player');
+    void t0;
+  }
+});
+
 test('a bot at a bunker\'s gun leads a bomber passing over and hits it', () => {
   const { g, ps: [pilot, gunner], sec } = botGame(2, 1), S = g.strike;
   for (const p of [pilot, gunner]) if (p.alive) g.kill(p, null, KW.WORLD, false);

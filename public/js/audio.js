@@ -1480,6 +1480,31 @@ export class Audio extends AudioCore {
     o.connect(g).connect(c.out); o.start(w); o.stop(end + 0.05); v.start(w); v.stop(end + 0.05);
     this._noise(c.out, w, end - w, { type: 'bandpass', freq: 3200, sweepTo: 900, q: 1.4, gain: 0.12, attack: end - w - 0.1, decay: end - w });
   }
+  // A strike round's bomb let go from the bay (main.js bombFirstSeen): the shackle's release - a dry steel clack, the
+  // bay's skin ringing a little - and the rush of air as it drops away; heard from in the bomber and near it
+  bombRelease(pos) {
+    const c = this._chain(pos, 0.9, 160);
+    if (!c) return;
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.03, { type: 'bandpass', freq: 2300, q: 1.6, gain: 1.4, attack: 0.001, decay: 0.03 });   // the clack
+    this._metal(o, t + 0.004, [610, 1380, 2470], 0.18, 0.32);   // the bay ringing
+    this._tone(o, t, 0.12, 140, 70, 0.5, 'triangle');   // its weight leaving the airframe
+    this._noise(o, t + 0.05, 0.9, { type: 'bandpass', freq: 900, sweepTo: 300, q: 0.9, gain: 0.35, attack: 0.08, decay: 0.85 });   // the air
+  }
+  // A strike round's bomb going off (BOOM.BOMB): far heavier than a shell - a sharp crack over the range a laptop's
+  // speakers play, a long rolling crump, the ground's thud and earth raining back - and heard across the map
+  bombBlast(pos) {
+    const c = this._chain(pos, 3.6, 1800, 0.8);
+    if (!c) return;
+    this._loud(3);
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.18, { type: 'bandpass', freq: 1400, q: 0.6, gain: 1.2, attack: 0.002, decay: 0.18 });   // the crack
+    this._noise(o, t, 3.2, { type: 'lowpass', freq: 2600, sweepTo: 90, gain: 1.1, attack: 0.004, decay: 3.2 });
+    this._noise(o, t + 0.02, 2.6, { type: 'bandpass', freq: 380, q: 0.7, gain: 0.9, attack: 0.01, decay: 2.6 });   // the crump
+    this._noise(o, t, 2.4, { type: 'lowpass', freq: 300, gain: 1.2, attack: 0.012, decay: 2.4, buffer: this.brown });
+    this._tone(o, t, 1.3, 55, 22, 1.2);   // the ground's thud
+    this._noise(o, t + 0.5, 2.0, { type: 'bandpass', freq: 3800, q: 0.5, gain: 0.07, attack: 0.3, decay: 1.7 });   // earth raining back
+  }
   // A strike round's air-raid siren (main.js: the defenders' radar picking up enemy bombers): a hand-cranked wail
   // rising, holding and falling twice over ~16 s - two detuned saws a fifth apart through a soft low-pass, off in the
   // distance (flat, with a good share of reverb), level its loudness

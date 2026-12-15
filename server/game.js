@@ -2759,7 +2759,7 @@ export class Game {
     const B = STRIKE.bomb, owner = this.players.has(by) && this.players.get(by).team === S.attacker ? by : -1;
     for (const [bx, bz] of stickPoints(at.x, at.z, heading)) {
       const y = bombPoint(this.map, bx, bz);
-      this.explode(bx, y, bz, BOOM.SHELL, B.radius, B.dmg, B.blockDmg, B.blockRadius, owner, KW.BOMB, B.crater, B.vehDmg);
+      this.explode(bx, y, bz, BOOM.BOMB, B.radius, B.dmg, B.blockDmg, B.blockRadius, owner, KW.BOMB, B.crater, B.vehDmg);
     }
     if (down) S.reserve--;
     S.raw = integrityOf(this.map, S.targets); S.integ = Math.max(0, S.raw - S.worn);
