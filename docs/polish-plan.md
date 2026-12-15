@@ -558,6 +558,7 @@ Seen on the lab's rifleman; dark webbing on dark camouflage, it reads up close a
   `att_scope3`, `gun_dmr_scope`, `gun_pistol`: the middle level is what every soldier holds from 9 to 30 m); the full
   AR-7 5.2k triangles and its stock 2.5k, the holo 1.2k (1k before), the 3x scope 2.3k (1.4k), the P-9's slide 1.2k (0.6k). The shotgun
   and launcher, and the markings, are still to do.
+- *Optic glass, done (2026-12-15):* `MAT.LENS` panes in the holo and reflex windows and on the scopes' eyepieces and objectives, drawn blended after the first-person weapon: clear, the coating's tint, the sky toward a grazing look; the scopes' lenses darker coated glass set in their bells. Still open in 2a: the scope ring's shadow, brass and heat, the shotgun and launcher detail pass, markings, an arms mesh of its own.
 - *The arms on the gun, done (2026-12-15), the user's note that the first-person arms and hands didn't sit on the
   weapons:* the support arm was too short for its target. Its shoulder (the body square to the view) stood ~70 cm
   from the AR-7's handguard against a 62.5 cm arm, so the IK stopped the hand 7 cm short, a fist hanging under and

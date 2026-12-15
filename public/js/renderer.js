@@ -50,7 +50,7 @@ export const PART_STRIDE = 16;
 // below it the half path's fixed cost (a depth copy, its downsample, the composite) isn't paid back
 export const HALF_COVER = 3;   // (M1 Pro, 1080p: it pays from ~3 screens - 14 m from a smoke cloud - and costs ~0.1 ms below 1.5)
 const CLOTH_SIZE = [2.6, 1.6], PASSES3 = [0, 1, 2], PASSES2 = [0, 1];
-export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27, POLISH: 28, GUNSTEEL: 29, POLY: 30, ANOD: 31 };   // PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info). POLISH: a glossy floor mirroring the sky (dev: the model lab's studio plate)
+export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27, POLISH: 28, GUNSTEEL: 29, POLY: 30, ANOD: 31, LENS: 32 };   // PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info). POLISH: a glossy floor mirroring the sky (dev: the model lab's studio plate)
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
 export const SHAPE = { BOX: 0, CYL: 1, SPH: 2, CAP: 3, DOME: 4 };
@@ -1046,6 +1046,7 @@ export class Renderer {
     this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
     this.dynShadowShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 2000 : 1000, k));
     this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : 160, k));
+    this.vmGlassShapes = shapeBufs.map((_, k) => mkBoxVAO(16, k));   // (the first-person optics' glass, f.vmGlass: blended after the weapon)
     this.portraitShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : 160, k));   // (the deploy screen's soldier's weapon: drawPortrait)
     // still groups (main.js cachedDraw's still): the instances the view frustum holds, drawn in the main pass only, and
     // all of them, cast into the cached shadow map with the static boxes (uploaded when f.still's version moves)
@@ -3492,6 +3493,7 @@ export class Renderer {
       this.shadowStaticDirty = true; this.shadowMoved = true;
     } else if (!f.still && this.stillVersion !== -1) { this.stillVersion = -1; for (const t of this.stillShapes) t.count = 0; this.shadowStaticDirty = true; }
     this.vmShapes.forEach((t, k) => { const b = f.vm.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
+    this.vmGlassShapes.forEach((t, k) => { const b = f.vmGlass?.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
     const pq = this.portraitReq; if (pq) this.portraitShapes.forEach((t, k) => { const b = pq.shapes.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
     this.flushSplats();
     if (f.benders) this.benders.set(f.benders);
@@ -3831,6 +3833,16 @@ export class Renderer {
         gl.bindVertexArray(C.arms.vao); gl.drawElements(gl.TRIANGLES, C.arms.count, C.arms.type, 0);
         this.stats.draws++; this.stats.tris += C.arms.count / 3;
         gl.enable(gl.CULL_FACE);
+      }
+      if (this.vmGlassShapes.some((t) => t.count)) {   // the optics' glass (MAT.LENS): over the weapon, blended - mostly clear, the
+        // coating's tint and the sky's reflection toward a grazing look; alpha kept as the scene's (the open-sky mask)
+        gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);   // (BOX_FS writes premultiplied colour)
+        gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4);   // (pulled toward the eye: a pane lies just off its optic's body)
+        const cull = gl.isEnabled(gl.CULL_FACE); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);   // (one face of each pane: both blended, a thin disc's back and front overlapped in wedges)
+        P.box.use(); this.drawShapes(P.box, this.vmGlassShapes);
+        if (!cull) gl.disable(gl.CULL_FACE);
+        gl.disable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0, 0);
+        gl.disable(gl.BLEND); gl.depthMask(true);
       }
       if (f.vmParts && f.vmParts.count) {
         gl.disable(gl.CULL_FACE);

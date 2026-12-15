@@ -39,12 +39,13 @@ for (const b of batches) {
   if (levelFilter && !String(b.level?.key ?? '').toLowerCase().includes(levelFilter)) continue;
   const name = deviceName(b.device || {});
   if (devFilter && !name.toLowerCase().includes(devFilter)) continue;
-  const g = groups.get(name) || { name, sessions: new Set(), samples: [], events: [], benches: [], hitches: [] };
+  const g = groups.get(name) || { name, sessions: new Set(), samples: [], events: [], benches: [], hitches: [], errors: new Map() };
   groups.set(name, g);
   g.sessions.add(b.session);
   if (b.kind === 'bench') { g.benches.push({ at: b.at, level: b.level?.key, power: b.device?.power, ...b.bench }); continue; }
   for (const e of b.events || []) g.events.push(e);
   for (const h of b.hitches || []) g.hitches.push({ at: b.at, ...h });
+  for (const e of b.errors || []) { const k = `${e.msg} @ ${e.where}`, o = g.errors.get(k) || { k, n: 0, sessions: new Set() }; o.n += e.n || 0; o.sessions.add(b.session); g.errors.set(k, o); }
   for (const s of b.samples || []) {
     g.samples.push(s);
     if (inPlay(s) && s.frames) slow.push({ name, level: s.net?.level ?? b.level?.key, s });
@@ -98,6 +99,9 @@ const summary = [...groups.values()].map((g) => {
       .map(([k, l]) => ({ k, n: l.length, ms: median(l.map((x) => x.ms)), cpu: median(l.map((x) => x.cpu)) })),
     benches: g.benches,
     events: Object.entries(g.events.reduce((a, e) => ({ ...a, [e.kind]: (a[e.kind] || 0) + 1 }), {})),
+    // errors the page threw (telemetry.js: each distinct one once as an 'error' event with its stack, counts with every batch) and stalls (frames over a second apart, in view)
+    errors: [...g.errors.values()].sort((a, b) => b.n - a.n).slice(0, 8),
+    stalls: g.hitches.filter((h) => h.stall).map((h) => h.stall).sort((a, b) => b - a),
     // the startup timeline (main.js 'boot' events): the median ms since page start of each step, cold and warm loads apart
     startup: ['cold', 'warm'].map((w) => {
       const l = g.events.filter((e) => e.kind === 'boot' && e.steps && !!e.warm === (w === 'warm'));
@@ -147,6 +151,8 @@ console.log(`${batches.length} batches since ${since} from ${dir}\n`);
 for (const d of summary) {
   console.log(`■ ${d.device}`);
   console.log(`  ${d.sessions} sessions · ${d.samples} samples (${d.playing} in game)`);
+  if (d.stalls.length) console.log(`  stalls       ${d.stalls.length} frames over a second in view (the picture standing still): ${d.stalls.slice(0, 8).map((ms) => `${(ms / 1000).toFixed(1)} s`).join(', ')}`);
+  for (const e of d.errors) console.log(`  error        ×${e.n} in ${e.sessions.size} session${e.sessions.size > 1 ? 's' : ''}: ${e.k}`);
   if (!d.counted) { for (const b of d.benches) printBench(b); console.log(''); continue; }
   if (!d.playing) console.log('  (title screen only: the battle in the background)');
   console.log(`  fps ${r1(d.fps)} · frame p50 ${d.frameP50} ms, p95 ${d.frameP95}, p99 ${d.frameP99} · ${r1(d.hitchesPerMin)} hitches/min · CPU ${r1(d.cpuMs)} ms/frame${d.heapMB ? ` · heap ${d.heapMB} MB` : ''}${d.longTasksPerMin != null && d.longTasksPerMin > 0 ? ` · ${r1(d.longTasksPerMin)} long tasks/min` : ''}`);

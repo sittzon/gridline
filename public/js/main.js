@@ -206,7 +206,7 @@ const G = {
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
   passes: [null, null], passOut: [null, null], airdrop: null, dropFrac: Math.min(1, Math.max(0, Number(localStorage.getItem('gl.dropAt') ?? PASS.jumpAt) || 0)),   // (dropFrac: where along the drop zone we jump, 0 its start - 1 its end: jumpTime)   // the transport planes' passes ({ tick0 }; drawPlanes; a side's last one still climbing out as the next musters) and our side's jump (airdropState)
 };
-const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
+const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8), vmGlass = new ShapeWriter([16, 16, 16, 16, 16], 1);   // (vmGlass: the first-person optics' glass, blended after the weapon)
 // objects outside the view frustum are written here instead: drawn into the shadow map only (their shadows can still
 // fall into view), never in the main pass. Beyond the shadow range they are skipped altogether.
 const dynShadow = new ShapeWriter([2000, 1000, 1000, 1000, 1000], 256);
@@ -7416,7 +7416,7 @@ function frameBody(now) {
 
   pm('world');
   // ---- viewmodel ----
-  vm.reset(); vmPartCount = 0;
+  vm.reset(); vmGlass.reset(); vmPartCount = 0;
   // aimed through a magnified scope (a primary's zoom under 0.5: the DMR): the HUD's scope view in place of the gun
   G.scoped = G.alive && G.inGame && !inVeh && s.weapon === 0 && (weaponIn(s, 0).zoom ?? 1) < 0.5 && G.adsT > 0.85 && s.reload <= 0 && !window.BF?.camOverride;
   // dev (the model lab's first person): BF.debugViewModel = { weapon, prim, att, ads 0..1, reload (-1, or 0..1 along
@@ -7427,7 +7427,7 @@ function frameBody(now) {
   const dv = window.BF?.camOverride && window.BF?.debugViewModel;
   if (dv) {
     const vEye = dv.at?.eye || eye, vYaw = dv.at?.yaw ?? yaw, vPitch = dv.at?.pitch ?? pitch;
-    const vmIn = { tactical: !!dv.tactical, land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: vEye, yaw: vYaw, pitch: vPitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
+    const vmIn = { glass: vmGlass, tactical: !!dv.tactical, land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: vEye, yaw: vYaw, pitch: vPitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
       reload: dv.reload ?? -1, switchT: 0, stowK: 0, stowW: dv.weapon ?? 0, drawing: false, sprint: dv.sprint ?? 0, team: dv.team ?? 0, hasRocket: true,
       skinArms: !!CHARS && !window.BF?.primitiveSoldiers, tool: -1, toolDip: 0, throwU: -1, throwWhat: 2 };
     G.vmGun = writeViewModel(vm, vmIn);
@@ -7450,6 +7450,7 @@ function frameBody(now) {
     const showW = holster ? G.vmPrevWeapon : s.weapon;
     const stowK = swU >= 1 ? 0 : holster ? Math.sin(swU / 0.45 * Math.PI / 2) : 1 - Math.sin((swU - 0.45) / 0.55 * Math.PI / 2);
     const vmIn = {
+      glass: vmGlass,
       camPos: eye, yaw, pitch, weapon: showW, prim: s.prim || 0, att: s.att || 0, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
       stab: G.stabT || 0, recoil: G.recoil, reload: holster ? -1 : reloadP, switchT: 0, stowK, stowW: showW, drawing: !holster && stowK > 0, sprint: G.sprintT, team: G.team,
       hasRocket: s.mag[1] > 0, skinArms: !!CHARS && !window.BF?.primitiveSoldiers,
@@ -7565,7 +7566,7 @@ function frameBody(now) {
     time: G.time, dt, env: visEnv(), lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame && !G.benching,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam,
-    dyn, dynShadow, dynView, still: stillFrame, vm, chars: charFrame,
+    dyn, dynShadow, dynView, still: stillFrame, vm, vmGlass, chars: charFrame,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,

@@ -20,7 +20,8 @@ export function checkBatch(b) {
   if (!Array.isArray(b.samples) || b.samples.length > MAX_SAMPLES) return 'bad samples';
   if (b.events !== undefined && (!Array.isArray(b.events) || b.events.length > MAX_SAMPLES)) return 'bad events';
   if (b.hitches !== undefined && (!Array.isArray(b.hitches) || b.hitches.length > MAX_SAMPLES)) return 'bad hitches';   // (the hitch log: frames over 100 ms with what they did)
-  if (!b.samples.length && !b.events?.length && !b.hitches?.length) return 'empty';
+  if (b.errors !== undefined && (!Array.isArray(b.errors) || b.errors.length > MAX_SAMPLES)) return 'bad errors';   // (errors the page threw since the last batch: { msg, where, n })
+  if (!b.samples.length && !b.events?.length && !b.hitches?.length && !b.errors?.length) return 'empty';
   return null;
 }
 

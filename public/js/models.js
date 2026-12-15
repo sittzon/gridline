@@ -981,6 +981,20 @@ function drawAttachments(w, G, prim, att, noScope) {
   joint(attM, G, 0, P.under, P.fore + 0.065, 0, 0, 0);
   w.box(attM, 0, 0, 0, 1, 1, 1, GUN2, MAT.POLY, lm(W.grip.mesh));
 }
+// the first-person optics' glass (renderer vmGlassShapes, MAT.LENS: blended over the weapon) - the holographic and
+// reflex windows' panes in front of their reticles, a scope's eyepiece and objective lenses - each tinted as its
+// coating reflects; a magnified scope's left out when aimed (the HUD's scope view stands in), as its body is
+function opticGlass(gw, G, prim, att, noScope) {
+  const P = PRIMARIES[prim] || PRIMARIES[0], W = primaryWith(prim, att), id = W.optic?.id;
+  if (id === 'holo') gw.box(G, 0, 0.08725, -0.0635, 0.033, 0.0265, 0.0008, LENS_HOLO, MAT.LENS);
+  else if (id === 'reflex') gw.box(G, 0, 0.084, -0.044, 0.026, 0.027, 0.0008, LENS_REFLEX, MAT.LENS);
+  else if (id === 'scope3' && !noScope) { lensDisc(gw, G, 0.077, 0.028); lensDisc(gw, G, -0.185, 0.032); }
+  else if (P.fixedOptic && P.id === 'dmr' && !noScope) { lensDisc(gw, G, 0.115, 0.031); lensDisc(gw, G, -0.305, 0.042); }
+}
+// each lens 5 mm off its scope's closed end (nearer, the end cap showed through it in wedges: the depth buffer can't
+// part them at arm's length) and ~80% of its bell across, the bell's dark rim round it, so it reads as set in the tube
+function lensDisc(gw, G, z, d) { gw.box(G, 0, 0.083, z, d, d, 0.0008, LENS_SCOPE, MAT.LENS, CYL, 0, 0, 1); }   // (box()'s cylinder runs along Z, down the bore; info 1: a scope's lens, MAT.LENS's darker, more reflective glass)
+const LENS_HOLO = [0.42, 0.3, 0.34], LENS_REFLEX = [0.22, 0.4, 0.36], LENS_SCOPE = [0.28, 0.4, 0.3];   // (the coatings' tints: a holo's bronze-pink, a reflex's and a scope's green)
 function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false, att = 0) {
   const P = PRIMARIES[prim] || PRIMARIES[0], gun = prim ? 'gun_' + P.id : null;
   if (gun && MESH[gun] !== undefined) { drawAttachments(w, G, prim, att, noScope); return primaryMesh(w, G, magDrop, pose, gun, noScope); }
@@ -1328,6 +1342,7 @@ function writeViewModelMesh(w, v) {
   } else {
     const P = PRIMARIES[v.prim || 0] || PRIMARIES[0], W = primaryWith(v.prim || 0, v.att || 0);
     rifleMesh(w, G, magDrop, pose, v.prim || 0, ads > 0.35, v.att || 0);
+    if (v.glass) opticGlass(v.glass, G, v.prim || 0, v.att || 0, ads > 0.35);
     if ((W.zoom ?? 0.62) > 0.5) w.box(G, 0, 0.083, W.optic?.id === 'reflex' ? -0.044 : -0.03, 0.0045, 0.0045, 0.002, [5, 0.25, 0.1], MAT.EMISSIVE, SPH); // the reticle dot in a holo's or reflex's window (a scope has its own: main.js)
     if (pose) { const h = pose.hand; joint(foreM, G, h[0], h[1], h[2], h[3], h[4], h[5]); }
     else joint(foreM, G, 0, 0.01, P.fore, 0, 0, 0);

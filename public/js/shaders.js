@@ -1210,6 +1210,21 @@ void main(){
     if (n.y > 0.6) alb = mix(alb, vec3(0.42, 0.38, 0.31), (0.25 + 0.3 * vnoise(cu * 3.0)) * (1.0 - uWet)); // dust on top
     spec = 0.1 + chip * 0.25; gloss = 26.0;
     alb += edge * 0.03;
+  } else if (mat == 32) { // an optic's coated glass (first person, blended: renderer vmGlassShapes): nearly clear face on, the
+    // coating's tint (the instance's colour) and the sky's reflection growing toward a grazing look, the sun's glint
+    vec3 v = normalize(uCamPos - wp);
+    float nv = abs(dot(n, v)), fr = pow(1.0 - nv, 4.0);
+    vec3 nn = dot(n, v) < 0.0 ? -n : n;
+    vec3 refl = skyColor(reflect(-v, nn));
+    vec3 c = mix(alb * 0.6, refl, 0.35 + 0.65 * fr) + uSunColor * pow(max(dot(nn, normalize(v + uSunDir)), 0.0), 300.0) * 1.5;
+    float a = clamp(0.1 + 0.55 * fr, 0.0, 0.75);
+    if (vInfo > 0.5) {   // a scope's lens (info 1): dark glass deep in its tube, the coating's colour across it and the sky in it
+      vec2 q = (vLocal.xy - 0.5) * 2.0;   // (the unit disc across the bore, vLocal 0..1: 1 at its rim)
+      float rim = smoothstep(0.55, 0.95, length(q));
+      c = mix(vec3(0.006, 0.008, 0.01), alb * 0.5, 0.2 + 0.5 * rim) + refl * (0.06 + 0.4 * fr) + uSunColor * pow(max(dot(nn, normalize(v + uSunDir)), 0.0), 120.0) * 2.0;
+      a = 0.75 + 0.2 * fr;
+    }
+    outC = c; outA = a;
   } else if (mat == 10) { // glass / canopy
     vec3 v = normalize(uCamPos - wp);
     float fr = 0.1 + 0.9 * pow(1.0 - max(dot(n, v), 0.0), 3.0);

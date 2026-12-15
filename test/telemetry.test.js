@@ -60,3 +60,10 @@ test('telemetry: off answers 404 and writes nothing', async () => {
     assert.deepEqual(readdirSync(dir), []);
   });
 });
+
+test('a batch of errors the page threw is accepted on its own, and a malformed one is not', () => {
+  // (public/js/telemetry.js: each distinct error is counted and sent with the next batch - a frame loop throwing every
+  // frame stops the picture while the game runs on, and nothing had said so)
+  assert.equal(checkBatch({ session: 'abcd1234abcd1234', kind: 'samples', device: {}, samples: [], errors: [{ msg: 'x is not defined', where: 'models.js:1345:9', n: 238 }] }), null);
+  assert.equal(checkBatch({ session: 'abcd1234abcd1234', kind: 'samples', device: {}, samples: [], errors: 'oops' }), 'bad errors');
+});

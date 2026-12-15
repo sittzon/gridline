@@ -56,6 +56,28 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   const HITCH_MAX = 20;
   let frames = 0, sumMs = 0, maxMs = 0, hitches = 0, pending = [], events = [], busy = false, stopped = false, sent = 0, lastSend = 0, failures = 0;
   let longTasks = 0, longMs = 0;
+  // Errors the page throws (window 'error', unhandled rejections): each distinct one (message and where) is sent at once
+  // as an event, with its stack and what the player was doing, and how often each happened goes with every batch
+  // (errors: [{ msg, where, n }]). One thrown in the frame loop every frame stops the picture while the game runs on -
+  // two such bugs (a ragdoll's null buffer, a constant deleted with a comment) froze it for seconds at a time, and nothing
+  // here said so. Stalls: drawn frames over a second apart while the page stayed in view (they had been dropped with the
+  // first frame after a hidden page); each goes in the hitch log as { stall: ms } and is counted in the sample's frames.
+  const ERR_MAX = 12, errs = new Map();
+  let errSent = 0, stalls = 0, stallMax = 0, hiddenSince = false;
+  const onError = (msg, where, stack) => {
+    const key = msg + ' @ ' + where;
+    let e = errs.get(key);
+    if (!e) {
+      if (errs.size >= 40) return;
+      errs.set(key, e = { msg: String(msg).slice(0, 300), where, n: 0, sent: 0 });
+      if (errSent < ERR_MAX && !stopped) { errSent++; event('error', { msg: e.msg, where, stack: String(stack || '').slice(0, 1200), mode: safe(ctx.mode) }); }
+    }
+    e.n++;
+  };
+  const safe = (f) => { try { return f(); } catch { return null; } };
+  addEventListener('error', (ev) => onError(ev.message || String(ev.error), `${(ev.filename || '').split('/').pop()}:${ev.lineno}:${ev.colno}`, ev.error?.stack));
+  addEventListener('unhandledrejection', (ev) => { const r = ev.reason; onError('unhandled rejection: ' + (r?.message || String(r)), (r?.stack || '').split('\n')[1]?.trim().slice(0, 120) || '?', r?.stack); });
+  addEventListener('visibilitychange', () => { if (document.hidden) hiddenSince = true; });
   try {
     new PerformanceObserver((l) => { for (const e of l.getEntries()) { longTasks++; longMs += e.duration; } }).observe({ type: 'longtask', buffered: false });
   } catch { /* Safari, Firefox: no long tasks */ }
@@ -83,7 +105,8 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
     refreshMs: Math.round((ctx.gov()?.pacer?.vsync || 0) * 100) / 100, protocol: ctx.protocol, power: power(),
   });
   const takeFrames = () => {
-    const out = frames ? { n: frames, fps: Math.round(frames * 10000 / sumMs) / 10, p50: pct(bins, frames, 0.5), p95: pct(bins, frames, 0.95), p99: pct(bins, frames, 0.99), max: Math.round(maxMs), hitches } : null;
+    const out = frames ? { n: frames, fps: Math.round(frames * 10000 / sumMs) / 10, p50: pct(bins, frames, 0.5), p95: pct(bins, frames, 0.95), p99: pct(bins, frames, 0.99), max: Math.round(maxMs), hitches, ...(stalls ? { stalls, stallMax: Math.round(stallMax) } : {}) } : null;
+    stalls = 0; stallMax = 0;
     // work: ms of the page's own per drawn frame (mean, p50 / p95 / max, how many over 50 ms: hitches that are ours);
     // late: how long after the frame's timestamp the callback got to run (the main thread busy with something else)
     if (out && wn) out.work = { mean: Math.round(wsum / wn * 10) / 10, p50: pct(wbins, wn, 0.5), p95: pct(wbins, wn, 0.95), max: Math.round(wmax), over50: wlong, late: Math.round(lsum / wn * 10) / 10, lateP95: pct(lbins, wn, 0.95) };
@@ -93,8 +116,10 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   };
 
   const send = (beacon = false) => {
-    if (stopped || (!pending.length && !events.length && !hitchLog.length)) return;
-    const batch = { session, kind: 'samples', t: Math.round((performance.now() - t0) / 1000), device: device(), samples: pending.splice(0, 40), events: events.splice(0, 40), hitches: hitchLog.splice(0) };
+    if (stopped || (!pending.length && !events.length && !hitchLog.length && ![...errs.values()].some((e) => e.n > e.sent))) return;
+    const errors = [...errs.values()].filter((e) => e.n > e.sent).map((e) => { const o = { msg: e.msg, where: e.where, n: e.n - e.sent }; e.sent = e.n; return o; });
+    const batch = { session, kind: 'samples', t: Math.round((performance.now() - t0) / 1000), device: device(), samples: pending.splice(0, 40), events: events.splice(0, 40), hitches: hitchLog.splice(0), errors };
+    if (!batch.errors.length) delete batch.errors;
     if (!batch.events.length) delete batch.events;
     if (!batch.hitches.length) delete batch.hitches;
     const body = JSON.stringify(batch);
@@ -110,6 +135,12 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
       if (batch.events) events.unshift(...batch.events);
     });
   };
+
+  function event(kind, info = {}) {
+    if (stopped) return;
+    events.push({ t: Math.round((performance.now() - t0) / 1000), kind, ...info });
+    send(true);
+  }
 
   const sample = async () => {
     if (probing) return;   // (a probe's frames aren't play: the next sample)
@@ -148,7 +179,15 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   return {
     // every drawn frame's interval (ms since the last drawn frame)
     frame(ms) {
-      if (probing || ms <= 0 || ms > 1000) return;   // (a probe's four-fold frames aren't play; over a second: the first frame after a hidden page)
+      if (probing || ms <= 0) return;   // (a probe's four-fold frames aren't play)
+      if (ms > 1000) {   // over a second: the first frame after a hidden page, else a stall (the page in view, no frame drawn)
+        if (!hiddenSince && !document.hidden && !stopped) {
+          stalls++; if (ms > stallMax) stallMax = ms;
+          if (hitchLog.length < HITCH_MAX) hitchLog.push({ t: Math.round((performance.now() - t0) / 100) / 10, stall: Math.round(ms), mode: safe(ctx.mode), ...(safe(() => ctx.notes?.()) || {}) });
+        }
+        hiddenSince = false; return;
+      }
+      hiddenSince = false;
       bins[Math.min(BIN_MAX, ms | 0)]++; frames++; sumMs += ms;
       if (ms > maxMs) maxMs = ms;
       if (ms > 50) hitches++;
@@ -165,11 +204,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
       const l = Math.max(0, late); lbins[Math.min(BIN_MAX, l | 0)]++; lsum += l;
     },
     // something worth knowing at once (graphics lost, a kick): sent straight away, a page may not survive it
-    event(kind, info = {}) {
-      if (stopped) return;
-      events.push({ t: Math.round((performance.now() - t0) / 1000), kind, ...info });
-      send(true);
-    },
+    event(kind, info = {}) { event(kind, info); },
     // a benchmark's results (the title's Benchmark button, BF.bench / benchSteps / report): a batch of its own, kind
     // 'bench', never mixed with the samples of play (which pause while a benchmark runs)
     bench(result) {
