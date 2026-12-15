@@ -558,6 +558,36 @@ Seen on the lab's rifleman; dark webbing on dark camouflage, it reads up close a
   `att_scope3`, `gun_dmr_scope`, `gun_pistol`: the middle level is what every soldier holds from 9 to 30 m); the full
   AR-7 5.2k triangles and its stock 2.5k, the holo 1.2k (1k before), the 3x scope 2.3k (1.4k), the P-9's slide 1.2k (0.6k). The shotgun
   and launcher, and the markings, are still to do.
+- *The arms on the gun, done (2026-12-15), the user's note that the first-person arms and hands didn't sit on the
+  weapons:* the support arm was too short for its target. Its shoulder (the body square to the view) stood ~70 cm
+  from the AR-7's handguard against a 62.5 cm arm, so the IK stopped the hand 7 cm short, a fist hanging under and
+  behind the guard (4-11 cm on the LMG and DMR). The first-person body now stands bladed as a shooter does
+  (`FP_BODY` in `main.js`): turned right about its shoulders' middle each frame by the least (0.25-0.9 rad) that
+  brings the support wrist within 93% of the arm's length, eased, so the elbow keeps a bend (every primary reaches,
+  hip and aimed, the elbow at 68-135 degrees); the pistol's stance stays square; aimed, a long gun comes ~21 cm nearer
+  the eye, so the shoulders go back 30 cm and down 5 (`adsBack`, `adsDown`) - left, the 1.2x arms folded the right
+  elbow back past the shoulder and the forearm turned ~100 degrees. Then the hands (the user: the right hand "awfully
+  twisted", "clips the gun", "should relax around the grip"; a fit of the left that swung its elbow out "looked very
+  weird, looked better before"). Measured properly - each joint's turn about the limb against the rest pose - the
+  first-person wrists had twisted 50-60 degrees and bent up to ~100 (the old measure, raw bone axes, had hidden it):
+  armSide rolled the forearm to line its axes up with the hand's, but the rig's hand sits ~30 degrees turned against
+  its forearm at rest, so even a forearm taking all the roll left the wrist twisted. A frame set may now count the
+  roll from the rest pose (`restTwist`) and set its own elbow lean, wrist limit and roll share (armIK's frames: `lean`
+  / `leanL`, `wrist`, `roll` / `rollL`). The long gun's (`FP_GRIP_LONG` in `characters.js`, wrists in `FP_SUPPORT`
+  in `models.js`): the firing hand eased open 15% from the grip clip's fist - drawn 1.2x round a gun at its own size it
+  had closed through the grip - and fitted in the page (armIK run directly, every finger joint, fingertip and the palm
+  against the grip, lower receiver and magazine well as shapes; the wrist and forearm held in their ranges): no more
+  than 1 mm into the gun, ~45 degrees of wrist bend and ~3 of twist, the forearm ~54; aimed 37 / 4 / 44. The support
+  hand, after several fits round the handguard's side that the user rightly rejected (one reached across the gun, its
+  fingertips out past the far side; others swung the elbow out or tucked it under the gun): every long gun's support
+  hand takes the launcher's foregrip hold (GRIP_L) on the gun's front handle (`FP_SUPPORT.handle`, per primary [y, z]
+  on the gun's axis: the AR-7's hand stop at -0.36, else its fore), the arm reaching up to it relaxed from the lower
+  left - "it should look good from a first-person perspective", which this does on all six primaries, hip and aimed.
+  The animations carry on from it: through a reload the firing hand keeps its hold on the grip, and the reload's keys
+  start and end with the support hand on the handle (reloadPose's `fore`), so neither hand jumps as a reload begins or
+  ends (measured at 0-4 mm on the AR-7, LMG and shotgun); a vault's hand on the wall leaves and comes back smoothly. Seen from outside with `BF.debugViewModel.at` (hold the view model at a fixed
+  eye while the camera moves) and measured in the gun's frame
+  (`BF.vmGun`).
 - **Glass:** optic lenses with a coating reflection and the sky in them; the scope's ring shadow.
 - **Brass and heat:** ejected cases catching light as they pass the view; barrel shimmer after a long burst on the
   LMG.

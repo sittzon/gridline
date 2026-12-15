@@ -4,7 +4,7 @@ import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
-import { loadCharacters, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
+import { loadCharacters, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
@@ -7422,9 +7422,12 @@ function frameBody(now) {
   // dev (the model lab's first person): BF.debugViewModel = { weapon, prim, att, ads 0..1, reload (-1, or 0..1 along
   // it), sprint 0..1, cls, team } draws the first-person weapon and arms at the debug camera (BF.camOverride) as a player
   // holding it would see them - no bob, sway or switch
+  // (dv.at: { eye: [x, y, z], yaw, pitch } - held as at that eye while the camera looks on from elsewhere: the hands on
+  // the gun seen from the side or below)
   const dv = window.BF?.camOverride && window.BF?.debugViewModel;
   if (dv) {
-    const vmIn = { tactical: !!dv.tactical, land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: eye, yaw, pitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
+    const vEye = dv.at?.eye || eye, vYaw = dv.at?.yaw ?? yaw, vPitch = dv.at?.pitch ?? pitch;
+    const vmIn = { tactical: !!dv.tactical, land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: vEye, yaw: vYaw, pitch: vPitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
       reload: dv.reload ?? -1, switchT: 0, stowK: 0, stowW: dv.weapon ?? 0, drawing: false, sprint: dv.sprint ?? 0, team: dv.team ?? 0, hasRocket: true,
       skinArms: !!CHARS && !window.BF?.primitiveSoldiers, tool: -1, toolDip: 0, throwU: -1, throwWhat: 2 };
     G.vmGun = writeViewModel(vm, vmIn);
@@ -7434,7 +7437,7 @@ function frameBody(now) {
       if (!V.s) { V.s = { mv: MOVE.VAULT, mvT: 0, mvDur: 1, mvX0: eye[0], mvZ0: eye[2], mvX1: eye[0] + fx * 2, mvZ1: eye[2] + fz * 2, mvTop: eye[1] - (V.top ?? 0.7) + MOVE.clear }; G.plant = null; }
       V.s.mvT = V.u; vaultHand(vmIn.hands, V.s);
     }
-    if (vmIn.hands) firstPersonArms(vmIn.hands, eye, yaw, pitch, { cls: dv.cls ?? 0, team: dv.team ?? 0 });
+    if (vmIn.hands) firstPersonArms(vmIn.hands, vEye, vYaw, vPitch, { cls: dv.cls ?? 0, team: dv.team ?? 0 });
     if (window.BF?.labTally) window.BF.labTally.fp = { shapes: vm.buckets.map((b, k) => [k, b.n]).filter((x) => x[1] > 0), arms: vmIn.hands ? (CLASS_NAMES[dv.cls ?? 0] || 'RIFLEMAN').toLowerCase() : null };   // (the model lab's count)
   } else if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9 && !G.scoped) {
     const W = weaponIn(s, s.weapon);
@@ -7966,6 +7969,14 @@ function updateSuspension(rv, fwdSpeed, dt) {
 // the eye, turning and pitching with the view), arms reaching the view-model grips by the same IK as third person.
 // Only the arm triangles are drawn (renderer view-model pass), from bone-palette row 63.
 const fpRoot = mat4.create(), fpOff = mat4.create(), fpState = {};
+// the body behind a long gun stands bladed - turned right about its shoulders' middle, the left shoulder forward toward
+// the handguard: square, the support arm was ~7 cm short of the AR-7's (4-11 cm on the LMG's and the DMR's), and the
+// hand stopped under and behind it, a fist in the air. Each frame it's turned the least (from `min`, in `step`s to
+// `max`) that brings the support hand's wrist within `slack` of the arm's full length, so the elbow keeps a bend, and
+// eased there (`rate`). The pistol's stance is square (h.reach). Dev: BF.fpBody
+const FP_BODY = { min: 0.25, max: 0.9, step: 0.05, slack: 0.93, rate: 6, adsBack: 0.3, adsDown: 0.05 };   // (adsBack / adsDown: m, the shoulders aimed)
+const fpMid = mat4.create(), fpTry = mat4.create(), fpSh = [0, 0, 0];
+let fpBlade = FP_BODY.min;
 let fpReach = 0;
 const fpArgs = { root: null, noFace: true, arms: true, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed: 0, openL: 0 }, fpWl = [0, 0, 0], fpGrip = new Float32Array(16), fpFore = new Float32Array(16), fpFrames = { r: null, l: null, exact: true }, fpVm = { cls: '', row: 63, team: 0 };
 function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls, team } - the model lab's first-person view)
@@ -7979,19 +7990,34 @@ function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls
   // arm's length, they go back behind the eye so the arms reach out nearly straight - with them ahead, the arm's slack
   // swung the elbow out to the side and the forearm came in across to the grip, the wrist bent hard
   fpReach += ((h.reach || 0) - fpReach) * Math.min(1, (G.frameDt || 0.016) * 8);
-  mat4.compose(fpOff, -sh[0] * K, -0.32 - sh[1] * K + fpReach * 0.04, -0.1 - sh[2] * K + fpReach * 0.26, 0, 0, 0, K, K, K);
+  const ak = h.long ? h.ads || 0 : 0;   // (aimed, a long gun comes ~21 cm nearer the eye: the shoulders go back behind its stock, or the arms, drawn 1.2x, folded the elbows back past the shoulders and wrung the forearms round)
+  let want = FP_BODY.min;
+  if (h.wristL && !h.reach) {   // (the least turn that lets the support arm reach its wrist with a bend left)
+    const R0 = rig.restW[rig.index.upperarm_l], lx = (R0[12] - sh[0]) * K, ly = (R0[13] - sh[1]) * K, lz = (R0[14] - sh[2]) * K;
+    const arm = (rig.armLen.l[0] + rig.armLen.l[1]) * K * FP_BODY.slack, w = h.wristL;
+    for (want = FP_BODY.min; want < FP_BODY.max; want += FP_BODY.step) {
+      mat4.compose(fpTry, 0, -0.32 - ak * FP_BODY.adsDown, -0.1 + ak * FP_BODY.adsBack, -want, 0, 0, 1, 1, 1); mat4.multiply(fpMid, fpRoot, fpTry);
+      mat4.transformPoint(fpMid, lx, ly, lz, fpSh);
+      if (Math.hypot(w[0] - fpSh[0], w[1] - fpSh[1], w[2] - fpSh[2]) <= arm) break;
+    }
+  }
+  fpBlade += (want - fpBlade) * Math.min(1, (G.frameDt || 0.016) * FP_BODY.rate);
+  mat4.compose(fpOff, 0, -0.32 + fpReach * 0.04 - ak * FP_BODY.adsDown, -0.1 + fpReach * 0.26 + ak * FP_BODY.adsBack, -fpBlade * (1 - fpReach), 0, 0, 1, 1, 1);   // (the shoulders' middle, turned)
+  mat4.multiply(fpRoot, fpRoot, fpOff);
+  mat4.compose(fpOff, -sh[0] * K, -sh[1] * K, -sh[2] * K, 0, 0, 0, K, K, K);
   mat4.multiply(fpRoot, fpRoot, fpOff);
   const tu = h.throwU ?? -1;   // (the left hand lobbing: cupped round it, spread as it goes, closing on the gun again)
   // (its arguments, the IK's inputs and the frame's note in objects of their own, filled in place: they had been
   // eight new objects and arrays a frame)
   const A = fpArgs; A.root = fpRoot; A.x = eye[0]; A.y = eye[1]; A.z = eye[2]; A.yaw = yaw; A.openL = tu >= 0 && tu < 1 ? handOpen(tu, 0.2, 0.55) : 0;
+  A.openR = h.long ? FP_GRIP_LONG.open || 0 : 0;   // (the firing hand eased open round a long gun's grip: the grip clip's fist, drawn 1.2x, closed through it)
   animate(rig, A, fpState, G.frameDt || 0.016);
   // knife: no left-hand grip, so the left arm hangs down out of view
   let wl = h.wristL;
   if (!wl) { wl = fpWl; wl[0] = fpRoot[12] - fpRoot[0] * 0.25 - fpRoot[4] * 0.6; wl[1] = fpRoot[13] - fpRoot[1] * 0.25 - fpRoot[5] * 0.6; wl[2] = fpRoot[14] - fpRoot[2] * 0.25 - fpRoot[6] * 0.6; }
   fpGrip.set(h.grip); fpFore.set(h.fore || fpRoot);
-  let fr = FP_GRIP;
-  if (h.frames) { fr = fpFrames; fr.r = h.frames.r; fr.l = h.frames.l; }
+  let fr = h.long ? FP_GRIP_LONG : FP_GRIP;   // (a long gun's: the firing hand fitted to its grip, the support hand on its front handle)
+  if (h.frames) { fr = fpFrames; fr.r = h.frames.r; fr.l = h.frames.l; fr.lean = h.long ? FP_GRIP_LONG.lean : undefined; fr.roll = h.long ? FP_GRIP_LONG.roll : undefined; fr.restTwist = !!h.long; }
   armIK(rig, fpGrip, fpFore, h.wristR, wl, fr);   // (the view model's hands as tuned, FP_GRIP; the pistol's fitted frames, its own)
   writePalette(rig, charFrame.palette, 63 * CHARS.nb * 12);
   const vm = fpVm; vm.cls = def.name; vm.row = 63; vm.team = who?.team ?? G.team; charFrame.vm = vm;
@@ -9616,14 +9642,14 @@ function vaultHand(h, s) {
   plantW[0] = P.x - P.fx * 0.07; plantW[1] = P.y + 0.04; plantW[2] = P.z - P.fz * 0.07;   // (the wrist: behind the fingers, just over the top)
   const W = h.wristL; W[0] += (plantW[0] - W[0]) * w; W[1] += (plantW[1] - W[1]) * w; W[2] += (plantW[2] - W[2]) * w;
   // the planted hand's turn in the fore matrix's frame (its rotation's transpose), blended from the grip's
-  const F = h.fore, G0 = (h.frames?.l) || FP_GRIP.l, L = vaultFr.l;
+  const F = h.fore, G0 = (h.frames?.l) || (h.long ? FP_GRIP_LONG : FP_GRIP).l, L = vaultFr.l;
   const toLocal = (vx, vy, vz, out) => {
     const a = F[0] * vx + F[1] * vy + F[2] * vz, b = F[4] * vx + F[5] * vy + F[6] * vz, c = F[8] * vx + F[9] * vy + F[10] * vz;
     out[0] = a; out[1] = b; out[2] = c; return out;
   };
   toLocal(P.fx + P.rx * 0.25, 0, P.fz + P.rz * 0.25, L.y); toLocal(0, -1, 0, L.z);
   for (const k of ['y', 'z']) { const o = L[k], g = G0[k]; for (let j = 0; j < 3; j++) o[j] = g[j] + (o[j] - g[j]) * w; const n = Math.hypot(o[0], o[1], o[2]) || 1; o[0] /= n; o[1] /= n; o[2] /= n; }
-  vaultFr.r = (h.frames?.r) || FP_GRIP.r; h.frames = vaultFr;
+  vaultFr.r = (h.frames?.r) || (h.long ? FP_GRIP_LONG : FP_GRIP).r; h.frames = vaultFr;
 }
 const VM_WALL = 0.85, LAND_KICK = 1.4, vmDir = [0, 0, 0];   // (m: a wall nearer draws the first-person gun back; the landing spring's kick, m/s at a 10 m/s fall)
 // the long gun's sling (1h, drawn within SLING.reach m): two lengths of webbing hanging in loops - from the front swivel
@@ -10493,7 +10519,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { hdtex, get governor() { return gov; }, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
+window.BF = { hdtex, get governor() { return gov; }, get vmGun() { return G.vmGun; }, fpBody: FP_BODY, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and

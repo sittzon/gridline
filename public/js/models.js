@@ -1227,6 +1227,14 @@ function vmThrow(w, v) {
   }
 }
 export const VM_BODY = { landY: 0.5, landP: 1.4, lean: 0.36, wallZ: 0.1, wallX: 0.06, wallY: 0.0, wallP: 0.38, wallYaw: 0.4, wallRoll: 0.3 };
+// first person on a long gun: the support hand on its front handle as the launcher's is on its foregrip (FP_GRIP's
+// support frame, the wrist at `support` on `handle`'s frame - per primary [y, z] on the gun's axis, else its fore: the
+// AR-7's hand stop; the PX-9's vertical grip and the angled ones are at their fore), the arm reaching up to it relaxed;
+// the firing hand's wrist at `fire` on the grip (gripM; its frame characters.js FP_GRIP_LONG). (The support hand had
+// been fitted round the handguard's side with frames and openings of its own: from the eye it reached across the gun
+// or swung the elbow out, and the user found the foregrip hold looked right)
+const FP_WRIST_R = [0.03, 0.05, 0.06];   // (the firing hand's wrist on the grip, the launcher's and the knife's: gripM)
+export const FP_SUPPORT = { handle: { ar7: [0.01, -0.36] }, support: [-0.03, -0.06, 0.065], fire: [0.077, -0.0301, 0.0847] };
 function writeViewModelMesh(w, v) {
   const t = TEAM[v.team] || TEAM[0];
   mat4.compose(vmRoot, v.camPos[0], v.camPos[1], v.camPos[2], v.yaw, v.pitch, 0, 1, 1, 1);
@@ -1241,7 +1249,8 @@ function writeViewModelMesh(w, v) {
   }
   let magDrop = 0, pose = null;
   if (v.reload >= 0 && (v.weapon === 0 || v.weapon === 3)) {   // a primary or the pistol: the full reload (reloadPose, its weapon's keys)
-    pose = reloadPose(v.reload, reloadKeys(v.weapon, v.prim || 0, !!v.tactical), v.weapon === 0 ? (PRIMARIES[v.prim || 0] || PRIMARIES[0]).fore : null);
+    const P0 = PRIMARIES[v.prim || 0] || PRIMARIES[0], hz = v.skinArms ? FP_SUPPORT.handle[P0.id]?.[1] : undefined;   // (the reload starts and ends with the support hand where it rests: on the handle in first person)
+    pose = reloadPose(v.reload, reloadKeys(v.weapon, v.prim || 0, !!v.tactical), v.weapon === 0 ? hz ?? P0.fore : null);
     const g = pose.gun;
     ox += g[0]; oy += g[1]; oz += g[2]; yaw += g[3]; pitch += g[4]; roll += g[5];
   } else if (v.reload >= 0) {
@@ -1333,7 +1342,10 @@ function writeViewModelMesh(w, v) {
     return vmGun;
   }
   if (v.skinArms) {   // the character's own arms reach these grips (main.js poses them by IK)
-    v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: pt(foreM, -0.03, -0.06, 0.065, [0, 0, 0]), reach: v.weapon === 3 ? 1 : 0, throwU: v.throwU };   // (reach: the pistol, held at arm's length; throwU: the left hand's lob)
+    const long = v.weapon === 0, handle = long && !pose && FP_SUPPORT.handle[(PRIMARIES[v.prim || 0] || PRIMARIES[0]).id];   // (long: the firing hand's hold, through a reload too - it stays on the grip)
+    if (handle) joint(foreM, G, 0, handle[0], handle[1], 0, 0, 0);   // (the support hand on the front handle)
+    const wl = FP_SUPPORT.support, wf = long ? FP_SUPPORT.fire : FP_WRIST_R;
+    v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, wf[0], wf[1], wf[2], [0, 0, 0]), wristL: pt(foreM, wl[0], wl[1], wl[2], [0, 0, 0]), reach: v.weapon === 3 ? 1 : 0, throwU: v.throwU, long, ads: v.ads || 0 };   // (reach: the pistol, held at arm's length; throwU: the left hand's lob)
     return vmGun;
   }
   w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_grip);
