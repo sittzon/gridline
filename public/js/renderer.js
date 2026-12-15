@@ -759,6 +759,35 @@ export class Renderer {
     worker.terminate();
     this.charTexStats = { fmt, ms: Math.round(performance.now() - t0), beforeMB: +(before / 1048576).toFixed(1), afterMB: +(after / 1048576).toFixed(1) };
   }
+  // a class's first-person arms, ready to draw (their mesh and maps), or null: the first time a class is asked for its
+  // maps are fetched and decoded off the thread, then uploaded (sRGB albedo, linear normal, mipmapped, anisotropic) -
+  // only the classes a player plays as ever pay for them; meanwhile, or if they fail, the body's arms draw (C.arms)
+  fpArms(C) {
+    const F = C && C.fp;
+    if (!F) return null;
+    if (F.state === 2) return F;
+    if (F.state === 0) {
+      F.state = 1;
+      const gl = this.gl, load = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.blob(); })
+        .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
+      const S = F.src, mesh = fetch(S.file).then((r) => { if (!r.ok) throw new Error(S.file + ' ' + r.status); return r.arrayBuffer(); });
+      Promise.all([mesh, load(S.albedo), load(S.normal)]).then(([buf, a, n]) => {
+        if (this.gl !== gl) return;
+        const L = F.mkLod({ verts: new Uint8Array(buf, 0, S.vc * 32), idx: S.u32 ? new Uint32Array(buf, S.io, S.count) : new Uint16Array(buf, S.io, S.count), count: S.count, u32: S.u32 });
+        F.vao = L.vao; F.mkLod = null;
+        const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+        const up = (img, srgb) => {
+          const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+          gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+          img.close?.(); return t;
+        };
+        F.albedo = up(a, true); F.normal = up(n, false); F.state = 2;
+      }).catch((e) => { F.state = 3; console.warn('first-person arms:', e.message); });
+    }
+    return null;
+  }
   // async: each class's buffers and textures go up in a frame of their own (a texture upload with its mipmaps is
   // tens of ms on a phone; all at once froze the title for a moment); the soldiers draw once every class is in
   async initCharacters(data) {
@@ -797,10 +826,11 @@ export class Renderer {
       };
       const lods = c.lods.map((l) => mkLod(l));
       const arms = c.arms && c.arms.count ? mkLod(c.arms, lods[0].vb) : null;   // first-person arms share LOD0's vertices
+      const fp = c.fp ? { src: c.fp, mkLod, vao: null, count: c.fp.count, type: c.fp.u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, albedo: null, normal: null, state: 0 } : null;   // (their own mesh, fetched with its maps: fpArms)
       await breath();
       const albedo = tex(c.albedo, true);
       await breath();
-      classes[name] = { lods, arms, albedo, normal: tex(c.normal, false), eyes: c.eyes };   // (eyes: the rest centres, faces in SKIN_FS)
+      classes[name] = { lods, arms, fp, albedo, normal: tex(c.normal, false), eyes: c.eyes };   // (eyes: the rest centres, faces in SKIN_FS)
       await breath();
     }
     this.setAniso();
@@ -3819,19 +3849,20 @@ export class Renderer {
       P.box.use(); this.setCommon(P.box, this.vmViewProj);
       this.drawShapes(P.box, this.vmShapes);
       const fv = f.chars && f.chars.vm, C = fv && this.chars && this.chars.classes[fv.cls];
-      if (C && C.arms) {   // the player's own sleeves and hands, skinned and posed onto the weapon
+      const FA = C && !this.fpOld && this.fpArms(C), AM = FA || (C && C.arms);   // (their own mesh once its maps are in; BF.renderer.fpOld = true: the body's, to compare)
+      if (AM) {   // the player's own sleeves and hands, skinned and posed onto the weapon
         const PS = this.programs.skin; PS.use(); this.setCommon(PS, this.vmViewProj);
         gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); PS.i('uBones', 6);
-        gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, C.albedo); PS.i('uAlbedo', 7);
-        gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, C.normal); PS.i('uNormalMap', 8);
+        gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, FA ? FA.albedo : C.albedo); PS.i('uAlbedo', 7);
+        gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, FA ? FA.normal : C.normal); PS.i('uNormalMap', 8);
         const T = TEAM_KIT[fv.team] || TEAM_KIT[0];
         PS.i('uRow', fv.row).v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band).i('uFaction', fv.team === 1 ? 1 : 0);
         if (this.lodLive) PS.v4('uLodTint', this.highlight?.arms ? hlPulse() : this.highlight ? HL_DIM : NO_TINT);   // (not a soldier's tint left on the program)
         PS.f('uMud', 0); gl.uniform4fv(PS.u('uMarks[0]'), NO_MARKS);   // (the player's own arms: clean)
         PS.f('uFaceOn', faceCfg.off ? 0 : 1).v4('uFaceTone', PLAIN_FACE.tone).v4('uFacePaint', PLAIN_FACE.paint).v3('uEyeL', NO_EYE).v3('uEyeR', NO_EYE);   // (the player's own hands)
         gl.disable(gl.CULL_FACE);
-        gl.bindVertexArray(C.arms.vao); gl.drawElements(gl.TRIANGLES, C.arms.count, C.arms.type, 0);
-        this.stats.draws++; this.stats.tris += C.arms.count / 3;
+        gl.bindVertexArray(AM.vao); gl.drawElements(gl.TRIANGLES, AM.count, AM.type, 0);
+        this.stats.draws++; this.stats.tris += AM.count / 3;
         gl.enable(gl.CULL_FACE);
       }
       if (this.vmGlassShapes.some((t) => t.count)) {   // the optics' glass (MAT.LENS): over the weapon, blended - mostly clear, the

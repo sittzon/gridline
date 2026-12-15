@@ -42,11 +42,18 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       if (armBone[dominant(a)] && armBone[dominant(b)] && armBone[dominant(d)]) keep.push(a, b, d);
     }
     classes[name].arms = { idx: L0.u32 ? new Uint32Array(keep) : new Uint16Array(keep), count: keep.length, u32: L0.u32 };
+    // the first-person arms' own mesh (build_characters.py 4d: smoothed hands and gloves, a knuckle panel, seams, the
+    // watch, on maps of their own, fetched only when that class is first drawn in first person: renderer.fpArms); the
+    // cut above draws meanwhile, and for a manifest from before them
+    const FP = c.fp && c.fp.file && { file: base + c.fp.file, vc: c.fp.vc, io: c.fp.io, count: c.fp.ic, u32: c.fp.u32, bones: c.fp.bones || [],
+      albedo: base + ((small && c.fp.albedoSmall) || c.fp.albedo), normal: base + ((small && c.fp.normalSmall) || c.fp.normal) };   // (its mesh a file of its own, fetched with the maps)
+    if (FP) classes[name].fp = FP;
     // the bones those triangles' vertices are weighted to at all, and every bone above them (forward kinematics runs
     // down from the root): the first-person arms are animated on these alone (animate's p.arms), ~half the skeleton -
     // legs, neck, head and face had been posed every frame for a mesh that never reads them
     const used = new Uint8Array(c.bones.length);
     for (const v of keep) for (let k = 0; k < 4; k++) if (V[v * 32 + 28 + k] > 0) used[V[v * 32 + 24 + k]] = 1;
+    if (FP) for (const j of FP.bones) used[j] = 1;   // (and the first-person mesh's, from the manifest)
     for (let i = c.bones.length - 1; i >= 0; i--) if (used[i]) for (let j = c.bones[i].parent; j >= 0 && !used[j]; j = c.bones[j].parent) used[j] = 1;
     classes[name].armBones = Int16Array.from(c.bones.flatMap((b, i) => (used[i] ? [i] : [])));
     // the eyeballs' centres in the rest pose (a sphere fitted to each eye's vertices, material 5: their mean sits

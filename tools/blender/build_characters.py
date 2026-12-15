@@ -307,7 +307,7 @@ def skin_material(name, cdef, mhmat_path):
     hairk = math_node(nt, 'MAXIMUM', math_node(nt, 'MAXIMUM', stub, beard), crop)
     col = mix_rgb(nt, mul(hairk, 0.85), col, hair_c)
     # --- the field: dust in the creases, dirt smudges, soot, sweat streaks, small cuts, a fading bruise
-    dirt = cdef.get('dirt', 1.0)
+    dirt = cdef.get('dirt', 1.0) * WEAR_K
     dirt_face = math_node(nt, 'SUBTRACT', 1.0, mul(face_m, 0.65))   # (the face mostly clean: the game adds grime per soldier)
     smudge = mul(mul(smoothmask(nt, noise(nt, co, 9.0, 6.0, 0.7, 0.8), 0.52, 0.74), 0.5 * dirt), dirt_face)
     col = mix_rgb(nt, smudge, col, (0.3, 0.24, 0.18), 'MULTIPLY')
@@ -319,7 +319,7 @@ def skin_material(name, cdef, mhmat_path):
     cut = mul(math_node(nt, 'LESS_THAN', math_node(nt, 'ABSOLUTE', math_node(nt, 'SUBTRACT', cutn, 0.5)), 0.004),
               math_node(nt, 'GREATER_THAN', noise(nt, co, 5.0, 2.0, 0.5), 0.68))
     col = mix_rgb(nt, cut, col, (0.32, 0.05, 0.04))
-    bruise = mul(smoothmask(nt, noise(nt, co, 7.0, 3.0, 0.5, 0.3), 0.62, 0.78), 0.35 * cdef.get('bruise', 0.0))
+    bruise = mul(smoothmask(nt, noise(nt, co, 7.0, 3.0, 0.5, 0.3), 0.62, 0.78), 0.35 * cdef.get('bruise', 0.0) * WEAR_K)
     col = mix_rgb(nt, bruise, col, (0.42, 0.3, 0.36), 'MULTIPLY')
     if DEBUG_MASKS: col = masks.outputs['Color']
     L(nt, col, bsdf.inputs['Base Color'])
@@ -378,8 +378,11 @@ def mouth_material(name, mhmat_path, rough):
     bsdf.inputs['Roughness'].default_value = rough
     return m
 
+WEAR_K = 1.0    # how weathered the materials are (skin dirt and bruises, the kit's dust, grime, mud, tears): the first-person
+                # arms' build turns it down (FP_WEAR) - at a hand's length and twice the texels the soldier's grime read as spots
 def proc_material(name, mid, color, rough, kind, wear=1.0):
     """procedural surface for uniform & kit; tinted kinds bake as neutral grey detail the game multiplies by team camo"""
+    wear *= WEAR_K
     m, nt, bsdf = new_mat(name, mid)
     co = obj_coord(nt)
     base = (0.5, 0.5, 0.5) if mid in ('fabric', 'webbing') else color
@@ -1996,14 +1999,21 @@ def pack_atlas(ob):
     if us: print('ATLAS face spans %d x %d px of %d' % ((max(u for u, _ in us) - min(u for u, _ in us)) * TEX, (max(v for _, v in us) - min(v for _, v in us)) * TEX, TEX))
 
 # ---------------------------------------------------------------- 4b. bake
-def bake_images(cls, ob, outdir):
+def bake_images(cls, ob, outdir, size=None, stem=None, high=None):
+    """(size, stem: the first-person arms' own maps, <cls>_fp_albedo.webp at FP_TEX; high: a detailed version to bake
+    from onto ob - its colour, occlusion, normals, roughness and coverage - selected to active)"""
+    TEX = size or globals()['TEX']; stem = stem or cls
     setup_render(1)
     sc = SCENE
     sc.cycles.samples = 4 if QUICK else 16
     sc.render.bake.margin = 6
     if not sc.world: sc.world = bpy.data.worlds.new('w')
     sc.world.light_settings.distance = 0.045          # contact shadows, not a strap darkening half a cheek
-    sc.render.bake.use_selected_to_active = False
+    sc.render.bake.use_selected_to_active = high is not None
+    if high is not None: sc.render.bake.cage_extrusion = 0.004; sc.render.bake.max_ray_distance = 0.012   # (rays from 4 mm out, as far in: the smoothed hands sit a few mm off the low ones)
+    def sel():   # the low one active, the high selected too
+        if high is not None: select_only(ob, high)
+        else: select_only(ob)
     def new_img(name, alpha=True, noncolor=False):
         im = bpy.data.images.new(name, TEX, TEX, alpha=alpha, float_buffer=False)
         if noncolor: im.colorspace_settings.name = 'Non-Color'
@@ -2019,17 +2029,24 @@ def bake_images(cls, ob, outdir):
             n.name = 'bake_target'; n.image = img
             for x in nt.nodes: x.select = False
             n.select = True; nt.nodes.active = n
-    select_only(ob)
+    sel()
     # albedo
-    alb = new_img(cls + '_albedo'); target(alb)
+    alb = new_img(stem + '_albedo'); target(alb)
     bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}, uv_layer='atlas')
-    # ambient occlusion (self-shadowing under straps, in folds, armpits)
-    ao = new_img(cls + '_ao', alpha=False); target(ao)
+    # ambient occlusion (self-shadowing under straps, in folds, armpits). Baking the first-person arms (high given), from
+    # them alone: their occlusion rays had struck the soldier's own body and kit they were cut from, lying on them in
+    # the scene, and the high version a millimetre over or under them - black blotches all over the hands
+    hidden = []
+    if high is not None:
+        hidden = [o for o in sc.objects if o is not ob and o.type == 'MESH' and not o.hide_render]
+        for o in hidden: o.hide_render = True
+        sc.render.bake.use_selected_to_active = False; select_only(ob)
+    ao = new_img(stem + '_ao', alpha=False); target(ao)
     sc.cycles.samples = 16 if QUICK else 64
     bpy.ops.object.bake(type='AO', uv_layer='atlas')
     # the skin's occlusion from the skin alone (a copy with only its faces): on the face the kit's share is cut back
     # below to a quarter, so a chin strap or headset darkens little more than what it touches, not a band of cheek
-    ao_self = new_img(cls + '_aoself', alpha=False)
+    ao_self = new_img(stem + '_aoself', alpha=False)
     ao_self.pixels = [1.0, 0.0, 0.0, 1.0] * (TEX * TEX)          # (red: not skin - an AO bake writes grey)
     target(ao_self)
     skin_only = ob.copy(); skin_only.data = ob.data.copy(); sc.collection.objects.link(skin_only)
@@ -2039,19 +2056,22 @@ def bake_images(cls, ob, outdir):
     bm_.to_mesh(skin_only.data); bm_.free()
     margin_, clear_ = sc.render.bake.margin, sc.render.bake.use_clear
     sc.render.bake.margin = 0; sc.render.bake.use_clear = False   # (no bleed onto the kit's texels next door; keep the red)
-    select_only(skin_only)
-    bpy.ops.object.bake(type='AO', uv_layer='atlas')
-    sc.render.bake.margin = margin_; sc.render.bake.use_clear = clear_
-    bpy.data.objects.remove(skin_only); select_only(ob)
+    select_only(skin_only); sc.render.bake.use_selected_to_active = False
+    if high is not None: ob.hide_render = True                      # (the skin alone: not the arms lying on it)
+    if skin_only.data.polygons: bpy.ops.object.bake(type='AO', uv_layer='atlas')   # (none: a gloved, sleeved pair of arms)
+    if high is not None: ob.hide_render = False
+    for o in hidden: o.hide_render = False
+    sc.render.bake.margin = margin_; sc.render.bake.use_clear = clear_; sc.render.bake.use_selected_to_active = high is not None
+    bpy.data.objects.remove(skin_only); sel()
     # tangent-space normals (pores, weave, folds, mud, tears)
-    nrm = new_img(cls + '_normal', alpha=False, noncolor=True); target(nrm)
+    nrm = new_img(stem + '_normal', alpha=False, noncolor=True); target(nrm)
     sc.cycles.samples = 4 if QUICK else 16
     bpy.ops.object.bake(type='NORMAL', normal_space='TANGENT', uv_layer='atlas')
     # roughness -> the normal map's blue channel (the shader rebuilds normal z)
-    rgh = new_img(cls + '_rough', alpha=False, noncolor=True); target(rgh)
+    rgh = new_img(stem + '_rough', alpha=False, noncolor=True); target(rgh)
     bpy.ops.object.bake(type='ROUGHNESS', uv_layer='atlas')
     # coverage alpha (hair & lash cards, eye cornea): emission of each material's alpha
-    cov = new_img(cls + '_cov', alpha=False); target(cov)
+    cov = new_img(stem + '_cov', alpha=False); target(cov)
     saved = []
     for m in mats:
         nt = m.node_tree; out = nt.nodes['Material Output']
@@ -2087,7 +2107,7 @@ def bake_images(cls, ob, outdir):
     C = np.array(cov.pixels[:], dtype=np.float32).reshape(-1, 4)
     occ = O[:, :1] + (1.0 - O[:, :1]) * np.clip(C[:, 1:2], 0.0, 1.0)
     A[:, :3] *= (0.45 + 0.55 * occ)
-    A[:, 3] = C[:, 0]
+    A[:, 3] = C[:, 0] if high is None else 1.0   # (baked from a high version: where a ray found none of it the coverage is 0, and the arms have no cards to cut out)
     alb.pixels = A.ravel().tolist()
     Nm = np.array(nrm.pixels[:], dtype=np.float32).reshape(-1, 4)
     R = np.array(rgh.pixels[:], dtype=np.float32).reshape(-1, 4)
@@ -2095,7 +2115,7 @@ def bake_images(cls, ob, outdir):
     nrm.pixels = Nm.ravel().tolist()
     sc.view_settings.view_transform = 'Standard'; sc.view_settings.look = 'None'
     os.makedirs(outdir, exist_ok=True)
-    for im, name, q in ((alb, f'{cls}_albedo.webp', 90), (nrm, f'{cls}_normal.webp', 93)):
+    for im, name, q in ((alb, f'{stem}_albedo.webp', 90), (nrm, f'{stem}_normal.webp', 93)):
         im.filepath_raw = os.path.join(outdir, name)
         im.file_format = 'WEBP'
         sc.render.image_settings.file_format = 'WEBP'
@@ -2106,7 +2126,7 @@ def bake_images(cls, ob, outdir):
 
 SMALL_TEX = 1024   # the phones' and tablets' copy of each class's maps (loadCharacters' small)
 
-def write_small(cls, outdir):
+def write_small(cls, outdir, stem=None, size=None):
     """<cls>_albedo_1k.webp / _normal_1k.webp: the baked maps at half size, for phones and tablets. At their render
     sizes (a phone draws ~680x310) a soldier is never more than ~300 px tall, so the 2048 maps were only ever read
     through their smaller mips; at 1024 they take a quarter of the memory (~32 MB for the six with mips, against
@@ -2114,10 +2134,10 @@ def write_small(cls, outdir):
     webp`) with -exact: the albedo's alpha is data, not coverage, and 27% of it is 0 over colour that is still read -
     an encoder without -exact (ffmpeg's, Blender's) drops that colour (20 dB against the original; 41 with it)."""
     import subprocess
-    out = {}
+    out = {}; stem = stem or cls; size = size or SMALL_TEX
     for kind, q in (('albedo', 90), ('normal', 93)):
-        src = os.path.join(outdir, f'{cls}_{kind}.webp'); name = f'{cls}_{kind}_1k.webp'
-        subprocess.run(['cwebp', '-quiet', '-exact', '-resize', str(SMALL_TEX), str(SMALL_TEX), '-q', str(q), '-alpha_q', '100', src, '-o', os.path.join(outdir, name)], check=True)
+        src = os.path.join(outdir, f'{stem}_{kind}.webp'); name = f'{stem}_{kind}_1k.webp'
+        subprocess.run(['cwebp', '-quiet', '-exact', '-resize', str(size), str(size), '-q', str(q), '-alpha_q', '100', src, '-o', os.path.join(outdir, name)], check=True)
         out[kind + 'Small'] = name
     return out
 
@@ -2357,6 +2377,332 @@ def bake_body(lod):
     for i in sorted(target, reverse=True): lod.vertex_groups.remove(lod.vertex_groups[names[i]])
     lod['body'] = True
     return lod
+
+# ---------------------------------------------------------------- 4d. the first-person arms
+# The arms the player sees of himself, all the time and from a hand's length: a mesh of their own per class
+# (manifest classes[c].fp; loadCharacters draws it in place of the body's arms cut out of its full level, and falls
+# back to that cut until its maps are in). Built from the same body and kit as the soldier - so the sleeves, gloves and
+# camouflage are his - cut to what hangs off the arm bones, the hands, gloves and sleeves smoothed a subdivision level,
+# with detail that only a first-person view sees: a moulded knuckle guard and finger pads on tactical gloves, a
+# velcro tab on the glove's wrist strap, seams down the fingers, a cuff and tab on a full sleeve, stitching and a
+# strap round a work glove's gauntlet, a field watch on the left wrist; its own UVs and maps (FP_TEX: the hands get
+# the most of them). `--stage fparms` builds them (and only them: every other byte of characters.bin is kept).
+FP_TEX = 1024 if QUICK else 2048
+FP_WEAR = 0.15                  # WEAR_K while the arms are built (at 0.35 the skin's smudges still read as spots)
+FP_HAND_BOOST = 2.2             # the hands' share of the maps against the sleeves' (they fill the view)
+FP_WATCH_AT = {}                # cls -> the watch's middle (fp_watch), for pack_fp
+FP_WATCH_BOOST = 4.0            # the watch's share of the maps against the hands'
+FP_WATCH_TURN = 60              # degrees the watch sits round from the back of the wrist toward the thumb (edge-on to the eye on a front grip: the user liked it so, 2026-12-15)
+ARMISH = ('upperarm', 'lowerarm', 'hand', 'index', 'middle', 'ring', 'pinky', 'thumb')
+HANDISH = ('hand', 'index', 'middle', 'ring', 'pinky', 'thumb')
+
+def arm_cut(ob, rig, name):
+    """a copy of ob with only the faces whose every vertex hangs off an arm bone (as the game's old cut), or None"""
+    d = bone_dominance(ob, rig)
+    keep = [bool(bn) and bn.startswith(ARMISH) for bn, _ in d]
+    c = mesh_copy(ob, name)
+    for g in ob.vertex_groups:
+        if g.name not in c.vertex_groups: c.vertex_groups.new(name=g.name)
+    bm = bmesh.new(); bm.from_mesh(c.data); bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if not all(keep[v.index] for v in f.verts)], context='FACES')
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    n = len(bm.faces); bm.to_mesh(c.data); bm.free()
+    if not n: bpy.data.objects.remove(c); return None
+    c.data.materials.clear()
+    for m in ob.data.materials: c.data.materials.append(m)
+    if ob.get('keep_uv'): c['keep_uv'] = ob['keep_uv']
+    return c
+
+def subdivide(ob, levels=1):
+    """one Catmull-Clark level, its weights and UVs interpolated (the hands and sleeves' silhouettes, a hand away)"""
+    m = ob.modifiers.new('fp_sub', 'SUBSURF'); m.levels = levels; m.render_levels = levels; m.uv_smooth = 'PRESERVE_BOUNDARIES'
+    # (applied under the armature: apply_mods takes the armature off, evaluates, puts it back)
+    return apply_mods(ob, keep_armature=True)
+
+def hand_frame(rig, sd):
+    """(wrist, fingers' way, across the knuckles index -> pinky, back of the hand) in the rest pose"""
+    B = rig.data.bones
+    h = B['hand_' + sd].head_local
+    f = (B['middle_01_' + sd].head_local - h).normalized()
+    across = B['pinky_01_' + sd].head_local - B['index_01_' + sd].head_local
+    across = (across - f * across.dot(f)).normalized()
+    n = f.cross(across).normalized()
+    t = B['thumb_02_' + sd].head_local - h
+    palm = n if n.dot(t) > 0 else -n            # (the thumb stands out on the palm's side)
+    return h, f, across, -palm
+
+def outer_hit(bvh, centre, d, reach=0.12):
+    """the outermost surface of an arm along the ray from `centre` out along d: (point, normal) or None"""
+    hit = bvh.ray_cast(centre + d * reach, -d, reach)
+    return (hit[0], hit[1]) if hit and hit[0] is not None else None
+
+def inner_hit(bvh, centre, d, reach=0.02):
+    """a limb's own surface out from a point inside it along d (a finger's side, not the next finger's): (point, out)"""
+    hit = bvh.ray_cast(centre, d, reach)
+    return (hit[0], (hit[0] - centre).normalized()) if hit and hit[0] is not None else None
+
+def weights_at(src, rig, co):
+    """a rigid piece's bone blend: the weights of the source surface's vertex nearest co"""
+    v = min(src.data.vertices, key=lambda v: (v.co - co).length_squared)
+    names = {g.index: g.name for g in src.vertex_groups}
+    w = {names[g.group]: g.weight for g in v.groups if names.get(g.group) in rig.data.bones and g.weight > 0.01}
+    tot = sum(w.values()) or 1.0
+    return {k: x / tot for k, x in w.items()} or {'lowerarm_l': 1.0}
+
+def frame_at(pos, out, up):
+    """a part modelled at the origin with its face toward -Y and its top toward +Z, set at pos facing out, top to up"""
+    y = -Vector(out).normalized(); z = (Vector(up) - Vector(out).normalized() * Vector(up).dot(Vector(out).normalized())).normalized(); x = y.cross(z)
+    return Matrix.Translation(Vector(pos)) @ Matrix((x, y, z)).transposed().to_4x4()
+
+def fp_watch(cls, rig, src, bvh, M, low=False):
+    """a field watch on the left wrist, over whatever is outermost there (sleeve, gauntlet or skin): a ribbon strap
+    round the wrist and a steel case with a notched bezel round a dark dial with its markers and hands (no crystal:
+    the skin shader draws no glass, and an opaque one hid the dial), its crown and lugs - set on the back of the
+    wrist, 12 o'clock toward the hand. low: what's drawn - strap, case, dial disc, bezel ring, crown, lugs, plain and
+    few-sided; the markers, hands, notches and bevels are the high version's, baked into its maps"""
+    B = rig.data.bones; b = B['lowerarm_l']; a, dvec = b.head_local, b.tail_local - b.head_local
+    t = 0.74; c = a + dvec * t; ax = dvec.normalized()
+    _, _, _, dorsal = hand_frame(rig, 'l')
+    out = (dorsal - ax * dorsal.dot(ax)).normalized()
+    # turned from the back of the wrist toward the thumb's side by FP_WATCH_TURN: holding a front grip, the back of
+    # the wrist faces out and away from the eye, and only the strap had shown in first person
+    th = B['thumb_01_l'].head_local - c; rad = th - ax * th.dot(ax); rad = (rad - out * rad.dot(out)).normalized()
+    out = (out * math.cos(math.radians(FP_WATCH_TURN)) + rad * math.sin(math.radians(FP_WATCH_TURN))).normalized()
+    side = ax.cross(out).normalized()
+    parts = []
+    # the strap: a ring round the wrist, 2 mm off whatever is outermost there
+    pts, nrms = [], []
+    nk = 20 if low else 36
+    for k in range(nk):
+        ang = k / nk * math.tau; d = out * math.cos(ang) + side * math.sin(ang)
+        h = outer_hit(bvh, c, d)
+        if not h: continue
+        pts.append(h[0] + h[1] * 0.0012); nrms.append(h[1])
+    strap = ribbon(cls + '_fp_strap', pts, nrms, 0.02, 0.0022, M['strap'], cyclic=True)
+    transfer_weights(strap, src, rig); parts.append(strap)
+    top = outer_hit(bvh, c, out)
+    base = top[0] + top[1] * 0.0035 if top else c + out * 0.04
+    n = top[1] if top else out
+    W = weights_at(src, rig, top[0] if top else c)
+    FP_WATCH_AT[cls] = base.copy()   # (pack_fp gives the watch's faces a bigger share of the maps: its dial's markers are a millimetre wide)
+    def piece(ob, mat):
+        ob.data.transform(frame_at(base, n, ax)); set_material(ob, mat); rigid2(ob, rig, W); parts.append(ob); return ob
+    # (modelled at the origin, the face toward -Y)
+    if low:
+        piece(prim('cyl', cls + '_fp_case', (0.0195, 0.0185, 0.0095), (0, 0.0005, 0), rot=(math.pi / 2, 0, 0), verts=20), M['metal'])
+        # (the dial just above the high one's markers and hands: baked from the nearest surface, a low dial lying
+        # on the high one had taken its plain black and none of the markers)
+        piece(prim('cyl', cls + '_fp_dial', (0.0162, 0.0162, 0.0004), (0, -0.006, 0), rot=(math.pi / 2, 0, 0), verts=20), M['black'])
+        ring_ = [Vector((math.sin(k / 20 * math.tau) * 0.0181, -0.0062, math.cos(k / 20 * math.tau) * 0.0181)) for k in range(20)]
+        piece(tube(cls + '_fp_bezel', ring_, 0.0024, M['black'], cyclic=True, res=0), M['black'])
+        piece(prim('cyl', cls + '_fp_crown', (0.0028, 0.0028, 0.0042), (0.0215, 0.0, 0.0), rot=(0, math.pi / 2, 0), verts=8), M['metal'])
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                piece(prim('box', f'{cls}_fp_lug', (0.0038, 0.0055, 0.0055), (sx * 0.0085, 0.0005, sz * 0.0192)), M['metal'])
+        return parts
+    piece(prim('cyl', cls + '_fp_case', (0.0195, 0.0185, 0.0095), (0, 0.0005, 0), rot=(math.pi / 2, 0, 0), bevel=0.0014, segs=2, verts=40), M['metal'])   # (its face at y -0.00425)
+    piece(prim('cyl', cls + '_fp_dial', (0.0162, 0.0162, 0.0004), (0, -0.0045, 0), rot=(math.pi / 2, 0, 0), verts=40), M['black'])
+    for k in range(12):   # hour markers, the 12 a double bar
+        ang = k / 12 * math.tau; r = 0.0128; L_ = 0.0034 if k % 3 == 0 else 0.0022
+        for o in ((-0.0007, 0.0007) if k == 0 else (0.0,)):
+            mk = prim('box', f'{cls}_fp_mark{k}{o}', (0.0009, 0.0004, L_), (math.sin(ang) * r + o * math.cos(ang), -0.0049, math.cos(ang) * r - o * math.sin(ang)), rot=(0, ang, 0))
+            piece(mk, M['white'])
+    piece(prim('box', cls + '_fp_hour', (0.0013, 0.0004, 0.0082), (-0.0028, -0.0053, 0.0028), rot=(0, math.radians(-45), 0)), M['white'])     # ~10 past 10
+    piece(prim('box', cls + '_fp_minute', (0.001, 0.0004, 0.0118), (0.0041, -0.0056, 0.0040), rot=(0, math.radians(45), 0)), M['white'])
+    piece(prim('cyl', cls + '_fp_pin', (0.0012, 0.0012, 0.0008), (0, -0.0058, 0), rot=(math.pi / 2, 0, 0), verts=12), M['metal'])
+    ring_ = [Vector((math.sin(k / 64 * math.tau) * 0.0181, -0.0062, math.cos(k / 64 * math.tau) * 0.0181)) for k in range(64)]
+    piece(tube(cls + '_fp_bezel', ring_, 0.0022, M['black'], cyclic=True, res=2), M['black'])   # the bezel: a ring round the crystal
+    for k in range(24):   # its grip notches
+        ang = k / 24 * math.tau
+        piece(prim('box', f'{cls}_fp_notch{k}', (0.0016, 0.0036, 0.0012), (math.sin(ang) * 0.0201, -0.0062, math.cos(ang) * 0.0201), rot=(0, ang, 0)), M['black'])
+    piece(prim('cyl', cls + '_fp_crown', (0.0028, 0.0028, 0.0042), (0.0215, 0.0, 0.0), rot=(0, math.pi / 2, 0), bevel=0.0005, verts=16), M['metal'])
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            piece(prim('box', f'{cls}_fp_lug', (0.0038, 0.0055, 0.0055), (sx * 0.0085, 0.0005, sz * 0.0192), bevel=0.0011), M['metal'])
+    return parts
+
+def fp_glove_detail(cls, rig, gl, M, low=False):
+    """a tactical glove's first-person detail: a moulded rubber panel across the knuckles (the glove's own surface
+    there, raised and solid, so it follows the hand's shape), seams down the fingers' sides"""
+    parts = []
+    bvh = bvh_of(gl)
+    B = rig.data.bones
+    for sd in ('l', 'r'):
+        h, f, across, dorsal = hand_frame(rig, sd)
+        # the knuckle panel: one moulded piece across the four knuckles - the glove's own surface there, raised and
+        # solid and smoothed well, so it follows the hand's shape (pads a knuckle each had read as lumps)
+        K = [B[fn + '_01_' + sd].head_local for fn in ('index', 'middle', 'ring', 'pinky')]
+        k0, k1 = K[0], K[-1]; kl = (k1 - k0).length; ka = (k1 - k0) / kl
+        def kpred(p, k0=k0, ka=ka, kl=kl, f=f, dorsal=dorsal):
+            s_ = (p - k0).dot(ka); q = k0 + ka * max(0.0, min(kl, s_)); d_ = p - q
+            return -0.008 < s_ < kl + 0.008 and -0.016 < d_.dot(f) < 0.007 and d_.dot(dorsal) > 0.0
+        g = band(gl, kpred, f'{cls}_fp_knuckles{sd}', 0.0012, 0.0028, M['black'], 4)
+        if g: parts.append(decimate(g, 0.4) if low else g)
+        for fn in (() if low else ('index', 'middle', 'ring', 'pinky')):   # (the seams: baked from the high version)
+            # seams down both sides of the finger, its three joints
+            chain = [B[f'{fn}_0{i}_{sd}'] for i in (1, 2, 3) if f'{fn}_0{i}_{sd}' in B]
+            line = [chain[0].head_local] + [b_.tail_local for b_ in chain]
+            for s_ in (-1, 1):
+                pts = []
+                for q in resample(line, 4):
+                    hit = inner_hit(bvh, q, across * s_, 0.02)
+                    if hit: pts.append(hit[0] + hit[1] * 0.0004)
+                if len(pts) > 3:
+                    sm_ = tube(f'{cls}_fp_seam{fn}{sd}{s_}', pts, 0.00055, M['strap'])
+                    transfer_weights(sm_, gl, rig); parts.append(sm_)
+    return parts
+
+def fp_gauntlet_detail(cls, rig, gl, M, low=False):
+    """a work glove's: stitching round the gauntlet's top, a strap and buckle round it"""
+    parts = []; bvh = bvh_of(gl); B = rig.data.bones
+    for sd in ('l', 'r'):
+        h, f, across, dorsal = hand_frame(rig, sd)
+        lb = B['lowerarm_' + sd]; a, dvec = lb.head_local, lb.tail_local - lb.head_local; ax = dvec.normalized()
+        out = (dorsal - ax * dorsal.dot(ax)).normalized(); side = ax.cross(out).normalized()
+        for t, name, off in ((0.665, 'gstrap', 0.0015),) if low else ((0.62, 'stitch', 0.0005), (0.665, 'gstrap', 0.0015)):   # (the stitching: baked; the strap clear of the watch's at 0.74)
+            pts, nrms = [], []
+            nk = 20 if low else 40
+            for k in range(nk):
+                ang = k / nk * math.tau; d = out * math.cos(ang) + side * math.sin(ang)
+                hit = outer_hit(bvh, a + dvec * t, d)
+                if hit: pts.append(hit[0] + hit[1] * off); nrms.append(hit[1])
+            if len(pts) < 8: continue
+            if name == 'stitch': ob = tube(f'{cls}_fp_{name}{sd}', pts + pts[:1], 0.0007, M['tan'])
+            else: ob = ribbon(f'{cls}_fp_{name}{sd}', pts, nrms, 0.016, 0.002, M['leatherdk'], cyclic=True)
+            transfer_weights(ob, gl, rig); parts.append(ob)
+        hit = outer_hit(bvh, a + dvec * 0.665, -side)
+        if hit:
+            bk = prim('box', f'{cls}_fp_buckle{sd}', (0.022, 0.003, 0.02), (0, 0, 0), bevel=0.0 if low else 0.001)
+            bk.data.transform(frame_at(hit[0] + hit[1] * 0.0035, hit[1], ax)); set_material(bk, M['brass'])
+            rigid2(bk, rig, weights_at(gl, rig, hit[0])); parts.append(bk)
+    return parts
+
+def fp_arms(cls, body, rig, kit_objs):
+    """the class's first-person arms, joined, on their own UVs (see 4d)"""
+    c = CLASSES[cls]; kit = c['kit']
+    M = {m.name[len(cls) + 1:]: m for m in bpy.data.materials if m.name.startswith(cls + '_')}
+    M.setdefault('strap', M.get('webbing')); M.setdefault('velcro', M.get('black'))
+    M['metal'] = proc_material(cls + '_fpsteel', 'metal', (0.16, 0.16, 0.17), 0.35, 'plain', 0.0)   # (the watch's: the kit's metal rusts in spots, wear or not)
+    for k in ('metal', 'black', 'white', 'lens', 'tan', 'leatherdk', 'brass', 'fabric', 'strap'): assert M.get(k), k
+    named = {o.name: o for o in kit_objs if o and o.type == 'MESH'}
+    pieces = []
+    for o in [body] + list(named.values()):
+        if o.name.startswith(cls + '_teamtape'): continue          # (at the shoulder: never in a first-person view)
+        cut = arm_cut(o, rig, o.name + '_fpcut')
+        if cut: pieces.append(cut)
+    # no skin where a glove or a full sleeve covers it (smoothed, a glove shrinks a little, and the ring of skin kept
+    # under every hem for the soldier's bending showed through between sleeve and glove)
+    sk = next((o for o in pieces if o.name.startswith(cls + '_body')), None)
+    if sk:
+        g0 = {'tactical': 0.8, 'gauntlet': 0.58}.get(kit['gloves'])
+        def covered(bn, t):
+            if not bn: return False
+            if bn.startswith(HANDISH): return g0 is not None
+            if bn.startswith('lowerarm'): return (g0 is not None and t > g0 + (0.1 if kit['gloves'] == 'gauntlet' else 0.0)) or (kit['sleeves'] == 'full' and t < 0.86) or (kit['sleeves'] != 'full' and t < 0.36)   # (skin kept under a gauntlet's open top: without it, its turned-in hem showed through as a flap)
+            return bn.startswith('upperarm')
+        cov = [covered(bn, t) for bn, t in bone_dominance(sk, rig)]
+        bm = bmesh.new(); bm.from_mesh(sk.data); bm.verts.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if all(cov[v.index] for v in f.verts)], context='FACES')
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+        bm.to_mesh(sk.data); bm.free()
+        if not sk.data.polygons: pieces.remove(sk); bpy.data.objects.remove(sk); sk = None
+    # two versions: the high one (skin and gloves smoothed a level, the seams, stitching, the watch's dial and bezel) is
+    # only baked from; the low one (the cuts as they are, the kit thinned, the knuckle panel and the watch plain) is
+    # what's drawn - the first had been drawn as it was, 47k triangles where the low one is ~12k
+    high = []
+    for o in pieces:
+        h_ = o.copy(); h_.data = o.data.copy(); h_.name = o.name + '_hi'; link(h_); high.append(h_)
+        mn = o.data.materials[0].name if o.data.materials and o.data.materials[0] else ''
+        if mn.endswith(('_skin', '_glove')): subdivide(h_)
+        elif not mn.endswith('_fabric'): decimate(o, 0.35)         # (elbow pads, cuff straps: their bevels live in the maps)
+    def find(lst, pre): return next((o for o in lst if o.name.startswith(cls + pre)), None)
+    lo_top, lo_gl, hi_gl = find(pieces, '_shirt'), find(pieces, '_gloves'), find(high, '_gloves')
+    if kit['gloves'] == 'tactical' and hi_gl: high += fp_glove_detail(cls, rig, hi_gl, M); pieces += fp_glove_detail(cls, rig, lo_gl, M, low=True)
+    if kit['gloves'] == 'gauntlet' and hi_gl: high += fp_gauntlet_detail(cls, rig, hi_gl, M); pieces += fp_gauntlet_detail(cls, rig, lo_gl, M, low=True)
+    # the watch over whatever is outermost on the left wrist (found on the high version, so both lie the same)
+    allsurf = bpy.data.objects.new(cls + '_fp_all', bpy.data.meshes.new(cls + '_fp_all'))
+    bm = bmesh.new()
+    for o in high: bm.from_mesh(o.data)
+    bm.to_mesh(allsurf.data); bm.free(); link(allsurf)
+    wsrc = lo_gl if kit['gloves'] == 'gauntlet' else lo_top if kit['sleeves'] == 'full' and lo_top else (sk or body)
+    wb = bvh_of(allsurf)
+    high += fp_watch(cls, rig, wsrc, wb, M); pieces += fp_watch(cls, rig, wsrc, wb, M, low=True)
+    bpy.data.objects.remove(allsurf)
+    hi = join_character(cls, high, rig); hi.name = cls + '_FPhi'
+    ob = join_character(cls, pieces, rig); ob.name = cls + '_FP'
+    bm = bmesh.new(); bm.from_mesh(ob.data)
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])   # (the caps' n-gons: tangents want triangles or quads)
+    bm.to_mesh(ob.data); bm.free()
+    pack_fp(ob, rig)
+    print('FP', cls, 'drawn', sum(len(p.vertices) - 2 for p in ob.data.polygons), 'tris; baked from', sum(len(p.vertices) - 2 for p in hi.data.polygons), flush=True)
+    return ob, hi
+
+def decimate(o, ratio):
+    """thinned (collapse) to `ratio` of its triangles, its weights kept"""
+    m = o.modifiers.new('fp_dec', 'DECIMATE'); m.ratio = ratio
+    return apply_mods(o, keep_armature=True)
+
+def pack_fp(ob, rig):
+    """the arms' own atlas: islands at an even density, the hands' (and the watch's) FP_HAND_BOOST times that"""
+    me = ob.data
+    fix_degenerate_uvs(ob)
+    select_only(ob); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
+    me.uv_layers.active = me.uv_layers['atlas']
+    bpy.ops.uv.select_all(action='SELECT'); bpy.ops.uv.average_islands_scale()
+    bpy.ops.object.mode_set(mode='OBJECT')
+    dom = bone_dominance(ob, rig)
+    hand = [bool(bn) and (bn.startswith(HANDISH) or (bn.startswith('lowerarm') and t > 0.66)) for bn, t in dom]
+    wat = next((v for k, v in FP_WATCH_AT.items() if ob.name.startswith(k + '_')), None)
+    bm = bmesh.new(); bm.from_mesh(me); uvl = bm.loops.layers.uv['atlas']
+    for f in bm.faces:
+        k = FP_HAND_BOOST * FP_WATCH_BOOST if wat is not None and (f.calc_center_median() - wat).length < 0.026 else FP_HAND_BOOST if sum(hand[v.index] for v in f.verts) * 2 >= len(f.verts) else 1.0
+        if k != 1.0:
+            for l in f.loops: l[uvl].uv *= k
+    bm.to_mesh(me); bm.free()
+    select_only(ob); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.uv.select_all(action='SELECT'); bpy.ops.uv.pack_islands(rotate=True, margin=0.003)
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+def write_fp_only():
+    """--stage fparms: each class's first-person arms (4d) built, baked and appended; every other byte of
+    characters.bin (levels, clips) copied as it is. A class left out by --only keeps the arms it has."""
+    path = os.path.join(OUT, 'characters')
+    old = open(path + '.bin', 'rb').read(); man = json.load(open(path + '.json'))
+    blob = bytearray(); nb = len(man['boneNames'])
+    def keep(e, ref):   # one mesh's bytes onto the new blob
+        vb, ib = old[e['vo']:e['vo'] + e['vc'] * 32], old[e['io']:e['io'] + e['ic'] * (4 if e['u32'] else 2)]
+        while len(blob) % 4: blob.append(0)
+        e['vo'] = len(blob); blob.extend(vb)
+        while len(blob) % 4: blob.append(0)
+        e['io'] = len(blob); blob.extend(ib)
+    man['clips'] = {n: copy_clip(old, c, nb, blob) for n, c in man['clips'].items()}
+    for cls, entry in man['classes'].items():
+        for lod in entry['lods']: keep(lod, old)
+        if 'clips' in entry: entry['clips'] = {n: copy_clip(old, c, len(c['bones']), blob) for n, c in entry['clips'].items()}
+        if (ONLY and cls not in ONLY) or cls not in CLASSES:
+            if 'fp' in entry and 'file' not in entry['fp']: keep(entry['fp'], old)   # (from before its own file)
+            continue
+        t0 = time.time()
+        global WEAR_K; WEAR_K = FP_WEAR
+        body, rig, cards, kit = build_class(cls)
+        ob, hi = fp_arms(cls, body, rig, kit)
+        bake_images(cls, ob, OUT, FP_TEX, cls + '_fp', high=hi)
+        verts, index, nv = mesh_arrays(ob, [b['name'] for b in entry['bones']], entry['scale'])
+        wide = nv > 65535
+        # a file of its own, fetched with the maps the first time the class is drawn in first person (in
+        # characters.bin, every player had downloaded every class's: ~2 MB); the bones it's weighted to in the
+        # manifest, so the arms' animation is set up without it
+        fb = bytearray(verts)
+        while len(fb) % 4: fb.append(0)
+        io = len(fb); fb += struct.pack(f'<{len(index)}{"I" if wide else "H"}', *index)
+        with open(os.path.join(OUT, f'{cls}_fp.bin'), 'wb') as f_: f_.write(fb)
+        used = sorted({verts[o + 24 + k] for o in range(0, len(verts), 32) for k in range(4) if verts[o + 28 + k] > 0})
+        entry['fp'] = {'file': f'{cls}_fp.bin', 'vc': nv, 'io': io, 'ic': len(index), 'u32': wide, 'bones': used,
+                       'albedo': f'{cls}_fp_albedo.webp', 'normal': f'{cls}_fp_normal.webp', **write_small(cls, OUT, cls + '_fp', FP_TEX // 2)}
+        print('FPARMS', cls, 'verts', nv, 'tris', len(index) // 3, f'({time.time() - t0:.0f} s)', flush=True)
+    with open(path + '.bin', 'wb') as f_: f_.write(blob)
+    with open(path + '.json', 'w') as f_: json.dump(man, f_, separators=(',', ':'))
+    print('WROTE fparms', len(blob) // 1024, 'KB', flush=True)
 
 # ---------------------------------------------------------------- 5. animation clips
 # Poses are written as rotations about ARMATURE axes (Blender: +X character's left, +Y back, +Z up), in degrees,
@@ -3883,6 +4229,7 @@ def main():
         print('WROTE small maps', list(man['classes'])); return
     if STAGES == ['clips'] or STAGES == ['mocap']: return write_clips_only()
     if STAGES == ['lods']: return write_lods_only()
+    if STAGES == ['fparms']: return write_fp_only()
     blob, manifest = bytearray(), {'version': 2, 'format': 'normal map: rg = tangent normal xy, b = roughness; pos f32x3 | normal i8x4 (w=mat) | tangent i8x4 (w=sign) | uv u16x2 | joints u8x4 | weights u8x4; clips f32 loc3 quat4 (wxyz) per bone per frame', 'classes': {}}
     clips_done = False
     for cls in CLASSES:

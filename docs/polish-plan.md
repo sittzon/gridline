@@ -575,7 +575,17 @@ Seen on the lab's rifleman; dark webbing on dark camouflage, it reads up close a
   receivers' left, the selector's paint-filled SAFE / SEMI / AUTO, the top rail's numbers on its teeth, the launcher's
   yellow stencils and the round's band; Blender text, drawn at full detail only. From the shooter's eye the receiver's
   left is mostly out of sight (it shows in a reload, up close and on others' guns); the rail's numbers and the
-  launcher's stencils are what first person sees. Left: **a first-person arms mesh of its own**.
+  launcher's stencils are what first person sees.
+- *The first-person arms, a mesh of their own, done (2026-12-15):* per class, built from its own body and kit
+  (`--stage fparms`): the arms cut out at full detail, hands and gloves smoothed a subdivision level, a tactical glove's
+  moulded knuckle panel and finger seams, a work glove's gauntlet stitching, strap and buckle, a field watch on the left
+  wrist turned partway toward the thumb so it shows edge-on on a front grip (facing the eye, it looked worse) - all of
+  it in a high version that's only baked from (~33-48k triangles: drawn as it was at first, the user's note, too many
+  for a pair of arms) onto the low one that's drawn (~9.5-15k: the cut surfaces unsmoothed, the kit thinned, the knuckle
+  panel and watch plain; the smoothing, seams, stitching, dial, markers, hands and bezel notches in its maps), no skin under gloves and sleeves; its own 2048 maps (the hands at 2.2x
+  the sleeves' density), fetched only for the classes a player plays. Tried and dropped: a pad on every knuckle and
+  finger joint (lumps), a velcro tab on the glove strap and sleeve cuff (stood off them), a crystal over the dial (the
+  skin shader draws no glass: it hid the dial), stitching down the back of the work glove (read as sticks).
 - *The arms on the gun, done (2026-12-15), the user's note that the first-person arms and hands didn't sit on the
   weapons:* the support arm was too short for its target. Its shoulder (the body square to the view) stood ~70 cm
   from the AR-7's handguard against a 62.5 cm arm, so the IK stopped the hand 7 cm short, a fist hanging under and

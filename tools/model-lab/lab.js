@@ -907,7 +907,7 @@ function onScreen() {
     add(shapeName(k), n, (R.shapeBufs[k]?.count || 0) / 3, { shape: k });
   }
   for (const [cls, lod] of T.world?.rows || []) { const C = R.chars?.classes?.[cls]; if (C) { const L = C.lods[Math.min(lod, C.lods.length - 1)]; add(`${cls} (L${C.lods.indexOf(L)})`, 1, L.count / 3, { cls }); } }
-  if (T.fp?.arms) { const C = R.chars?.classes?.[T.fp.arms]; if (C?.arms) add(`${T.fp.arms} first-person arms`, 1, C.arms.count / 3, { arms: T.fp.arms }); }
+  if (T.fp?.arms) { const C = R.chars?.classes?.[T.fp.arms]; const A = (C?.fp?.state === 2 && C.fp) || C?.arms; if (A) add(`${T.fp.arms} first-person arms`, 1, A.count / 3, { arms: T.fp.arms }); }
   BF.labTally = {};
   tally.parts = [...parts.values()].sort((a, b) => b.tris - a.tris); tally.tris = tally.parts.reduce((a, p) => a + p.tris, 0);
   const now = performance.now(); if (now - tally.at < 250) return; tally.at = now;
