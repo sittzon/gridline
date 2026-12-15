@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, RIFLE_VS_VEH, VMASS } from '../server/game.js';
+import { MapFiles } from '../server/maps.js';
 import { parseRules } from '../server/rules.js';
 import { runCommand } from '../server/commands.js';
 import { attackerFor, integrityOf } from '../server/strike.js';
@@ -18,7 +19,10 @@ import { Reader } from '../shared/protocol.js';
 import { encodeMap, decodeMap } from '../shared/mapfile.js';
 
 const quiet = () => {};
-const strikeGame = (o = {}) => new Game({ level: 20, mode: 'strike', bots: 0, log: quiet, ...o });   // (Bitter Saddle: 600 m)
+// one map store for the file's games (server/maps.js, as the lobby shares one): a level is generated once and each game
+// gets a fresh copy decoded from its file - the 600 m map and its strike bases had been built again for every test
+const maps = new MapFiles();
+const strikeGame = (o = {}) => new Game({ level: 20, mode: 'strike', bots: 0, log: quiet, maps, ...o });   // (Bitter Saddle: 600 m)
 const view = (rotation = [1337, 20, 42]) => ({ allowed: () => true, info: (k) => levelDefinition(k), seedMax: 100, saved: [], rotation });
 
 test('rules: strike is played on 600 m maps only', () => {
@@ -48,7 +52,7 @@ test('roles swap every round, the first from the seed', () => {
 });
 
 test('conquest has no strike state', () => {
-  const g = new Game({ level: 20, bots: 0, log: quiet });
+  const g = new Game({ level: 20, bots: 0, log: quiet, maps });
   assert.equal(g.strike, null);
   assert.equal(g.strikeBomb({}).ok, false);
 });
@@ -154,7 +158,7 @@ test('a strike match plays on the map with the defenders\' base, and it moves si
   g.restartRound();
   assert.equal(g.map.base.team, 1 - g.strike.attacker, 'the other side\'s base');
   assert.notEqual(g.mapFile.hash, hash, 'a map of its own');
-  const c = new Game({ level: 20, bots: 0, log: quiet });
+  const c = new Game({ level: 20, bots: 0, log: quiet, maps });
   assert.equal(c.map.base, null, 'conquest on the same level has none');
 });
 
@@ -541,7 +545,7 @@ test('a hill bunker\'s heavy flak: on its roof, taken only from its gunner\'s po
 });
 
 test("START waits while the match lobby's new settings are made ready (a new mode's map, built in a worker)", () => {
-  const g = new Game({ level: 20, bots: 0, log: quiet, waitForStart: true });
+  const g = new Game({ level: 20, bots: 0, log: quiet, waitForStart: true, maps });
   assert.equal(g.phase, 2, 'in the match lobby');
   g.rulesBusy = true;   // (Lobby.setRules, awaiting the new map)
   const r = runCommand(g, { cmd: 'start' }, { admin: true });

@@ -10,6 +10,7 @@
     "start": "node --max-semi-space-size=16 server/index.js",
     "dev": "node --watch server/index.js",
     "test": "node --test test/*.test.js fieldkit/test/*.test.js",
+    "test:quick": "node tools/test-quick.js",
     "commander": "node tools/commander.js",
     "tools": "node tools/hub.js",
     "editor": "node tools/editor/server.js",
