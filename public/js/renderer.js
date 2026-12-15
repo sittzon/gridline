@@ -3763,7 +3763,8 @@ export class Renderer {
       const gc = f.grassCenter || cam.pos; P.grass.v2('uGrassCenter', gc[0], gc[gc.length === 2 ? 1 : 2]);
       gl.uniform4fv(P.grass.u('uFlags[0]'), f.flags);
       gl.uniform4fv(P.grass.u('uPlots[0]'), this.plotData());
-      gl.uniform3fv(P.grass.u('uBlade[0]'), this.biomePal().blade); P.grass.f('uGrassDens', this.biomePal().grass).f('uGrassH', this.biomePal().grassH);
+      gl.uniform3fv(P.grass.u('uBlade[0]'), this.biomePal().blade);
+      gl.uniform3fv(P.grass.u('uPal[0]'), this.biomePal().ground); P.grass.f('uRoot', this.grassRoot ?? 1); P.grass.f('uGrassDens', this.biomePal().grass).f('uGrassH', this.biomePal().grassH);
       gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
       P.grass.v2('uGrassWind', this.grassPhase, this.windEase);
       this.drawGrassLayer(P.grass, this.grass, n, 0.5, gc, this.grassLo, 30);

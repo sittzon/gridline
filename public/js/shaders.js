@@ -1883,6 +1883,8 @@ uniform vec2 uGrassWind;  // wave phase (integrated on the CPU, so a change of w
 uniform vec3 uSunDir;
 uniform float uNight, uCloud;
 uniform vec4 uDrift;
+uniform vec3 uPal[8];     // the biome's ground palette (TERRAIN_FS's): the ground under a clump, vRoot
+uniform float uSand, uSnow;
 uniform vec4 uPlots[12];   // farm fields: (x, z, ux, uz along the long side), (half length, half width, crop, seed); half length 0 ends the list
 // the field at p: (along, across, crop + seed * 0.5, metres inside its edge: < 0 outside) and its long axis
 vec4 plotAt(vec2 p, out vec2 dir) {
@@ -1900,10 +1902,11 @@ ${SMOOTH_GROUND}
 // centroid: with MSAA, sub-pixel blades would otherwise extrapolate these far outside the triangle
 centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry; centroid out float vCov; out vec2 vRegion;
 flat out int vKind; out float vHue;   // the clump's kind of grass (0 meadow, 1 tall seed grass, 2 low broad tufts, 3 red-tipped) and its own green
-#define CLUMP_NONE vCloud = 1.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0); vKind = 0; vHue = 0.5; return;
+#define CLUMP_NONE vCloud = 1.0; vRoot = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0); vKind = 0; vHue = 0.5; return;
 // the drifting clouds' shadow at the blade's vertex: a pattern ~200 m across, so a vertex's is as good as a pixel's,
 // and its three noise lookups a pixel had been ~0.3 of the grass's ~1.6 ms at 1920x1080 (M1 Pro, the field view)
 out float vCloud;
+flat out vec3 vRoot;   // the ground's colour under the clump, as the terrain draws it: its blades grow out of it
 ${NOISE}
 float cloudShadow(vec3 wp){
 ${CLOUD_SHADOW}
@@ -2004,7 +2007,29 @@ void main(){
   vH = t; vShade = r2;
   vDry = hash12(cell + aPos.xz * 97.0);
   // regional colour: dry patches and uplands go straw-yellow, the damp low ground lush and dark
-  vRegion = vec2(smoothstep(0.5, 0.78, texture(uFields, fuv).g) * 0.7 + smoothstep(18.0, 30.0, h) * 0.4, 1.0 - smoothstep(1.5, 6.0, h));
+  vec4 fld = texture(uFields, fuv);
+  vRegion = vec2(smoothstep(0.5, 0.78, fld.g) * 0.7 + smoothstep(18.0, 30.0, h) * 0.4, 1.0 - smoothstep(1.5, 6.0, h));
+  // the ground under the clump as TERRAIN_FS colours a meadow (its palette, the dry and damp patches, the sward) from
+  // what this shader has read already: the blades' roots take it, so a tuft stands in the ground it grows from rather
+  // than as a dark spike on it. Not its noise, heath, moss, upland or forest floor: every vertex works this out, and
+  // with them it cost ~0.34 ms at 1920x1080 (M1 Pro)
+  { float green = 1.0 - uSand, canopy = smoothstep(0.15, 0.7, max(veg.r, veg.g));
+    vec3 g = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, fld.r));
+    g = mix(g, uPal[2], smoothstep(0.5, 0.78, fld.g) * 0.6);
+    g = mix(g, vec3(0.07, 0.12, 0.045), vRegion.y * 0.45 * green);
+    float sw = meadow * smoothstep(0.6, 1.2, h) * (1.0 - max(max(gfx.r, gfx.g), gfx.b)) * (1.0 - canopy * 0.85);
+    g = mix(g, mix(uPal[6], uPal[7], vRegion.x), smoothstep(0.2, 0.7, sw) * 0.6);
+    // what lies over it: the desert's drifted sand (thinning to the hardpan in broad patches) and winter's snow (deep in
+    // the drifts, thin where it's scoured) - TERRAIN_FS's amounts on level ground, without their fine noise
+    if (uSand > 0.0) {
+      float pan = smoothstep(0.55, 0.78, vnoise(pos * 0.017 + 21.0) + 0.06);
+      g = mix(g, uPal[5], uSand * clamp(1.0 - pan * 0.7 - canopy * 0.3, 0.0, 1.0));
+    }
+    if (uSnow > 0.0) {
+      float cov = 0.72 + 0.55 * vnoise(pos * 0.035 + 11.0) - canopy * 0.3;
+      g = mix(g, vec3(0.57, 0.59, 0.62), uSnow * smoothstep(0.42, 0.56, cov));
+    }
+    vRoot = g; }
   // flower tips on some near blades, in the same meadow drifts as the ground's wildflowers (never in the far layer:
   // there they'd alias into bright specks)
   vFlower = -1.0;
@@ -2016,8 +2041,9 @@ void main(){
 export const GRASS_FS = /* glsl */ `
 ${COMMON}
 centroid in vec3 vWorld; centroid in float vH; in float vShade; in float vFlower; centroid in vec3 vN; in vec3 vSide; centroid in float vU; in float vDry; centroid in float vCov; in vec2 vRegion;
-flat in int vKind; in float vHue; in float vCloud;
+flat in int vKind; in float vHue; in float vCloud; flat in vec3 vRoot;
 uniform vec3 uBlade[2];
+uniform float uRoot;   // 1: the roots take the ground's colour (BF.renderer.grassRoot = 0 to compare)
 out vec4 outColor;
 // the sun's shadow on a blade: four taps of the shadow map, each filtered by the hardware, in place of shadowTap's 16
 // (the soft preset's): a blade is a pixel or two across and sways, so the wider kernel showed nowhere on it (~0.1 ms
@@ -2061,6 +2087,11 @@ void main(){
   float ndl = max(dot(n, uSunDir), 0.0);
   vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * (0.35 + 0.65 * vHc);
   vec3 col = base * (amb + uSunColor * (0.25 + 0.6 * ndl) * (0.45 + 0.55 * vHc) * sh);
+  // the root: the ground's own colour lit as the ground is (facing up, the sky's light, the sun's at its height), a
+  // shade darker down in the clump; the blade's green and its own light come in up its lower third. Lit as a blade,
+  // the bottom of a tuft had been near black whatever stood round it: dark spikes on a lawn. (Not wheat: it stands
+  // in its field's soil, which vRoot isn't.)
+  if (vKind != 4) col = mix(col, vRoot * 0.8 * (uAmbSky + uFlashAmb + uSunColor * max(uSunDir.y, 0.0) * sh), (1.0 - smoothstep(0.0, 0.32, vHc)) * uRoot);
   col += pointLights(base, n, vWorld);
   vec3 v = normalize(uCamPos - vWorld);
   col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 8.0) * 0.04 * sh * vHc * near;  // soft waxy sheen

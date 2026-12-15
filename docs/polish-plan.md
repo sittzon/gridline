@@ -765,7 +765,11 @@ before), its near layer ~1.0 (1.25-1.5); town view 0.45 (0.52). Tried and droppe
 once into float textures by a pre-pass (slower: three RGBA32F reads a vertex), packing the varyings, and leaving
 the far layer out under the near one - none measurable. To compare reliably here, draw the grass several times a
 frame (wrap `drawGrassLayer`) and compare frame times: a single pass's cost by switching it off swings 0.3 ms.
-Still open: roots in the terrain's colour, trampling, tyre marks.
+*Roots (2026-12-15):* each clump works out the ground's colour under it as the terrain does (`vRoot`: its palette,
+dry and damp patches, the sward; drifted sand, snow) and a blade's lower third takes it, lit as the ground is (facing
+up), so a tuft grows out of the ground rather than standing on it as a dark spike; winter's straw comes up through
+the snow. ~0.08 ms at 1920x1080 (with the terrain's noise, heath, moss and forest floor too it was 0.34: every vertex
+works it out). `BF.renderer.grassRoot = 0` to compare. Still open: trampling, tyre marks.
 
 **3e.** The moiré fix from Stage 0; foam where waves meet a shore and round hulls and bridge piers; rain rings;
 a wet band on sand and rock above the waterline; shallow-water caustics on the islands.
