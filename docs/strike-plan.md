@@ -42,7 +42,7 @@ Attackers deploy **Bomber** (`BOMBER_SPAWN` 96, `boardBomber` / `launchBomber` i
 air (the pilot's first), else the next off the reserve as its pilot - one every `STRIKE.sortie` s, at most `inAir` up,
 in from the zone's edge on their side at height, heading for the base; the reserve is spent at take-off, `aloft` the
 bombers alive. Bailing out is leaving it (the parachute arms over 8 m). Bombs (`PROJ.BOMB` 9) fall with the plane's
-way on them; the bombsight (`bombFall`: where a bomb let go now lands) marks it for the pilot and bombardier. The rearm turnaround is the load's reload (60 s).
+way on them; the bombsight (`bombFall`: where a bomb let go now lands) marks it for the pilot and bombardier. The rearm turnaround is the load's reload (20 s since the playtest of 2026-12-15; it was 60).
 
 **Phase 4 built:** the AA bunkers (`shared/gen/base.js`, after the targets): `STRIKE.bunkers` (3) on a ring
 `bunkerR` (70-220 m) out from the defenders' HQ - the first toward the enemy, the others `bunkerSpread` either side,

@@ -1227,7 +1227,7 @@ export class Game {
       const out = [];
       for (const id of ev.crush) {
         const b = this.map.boxes[id];
-        if (!this.map.alive[id]) continue;
+        if (!this.map.alive[id] || b.bombOnly) continue;   // (never crushable: an older client's word for it is not taken)
         if (b.destructible && !b.rocketOnly) damageBox(this.map, id, 99999, out); else destroyBox(this.map, id, out);   // (a pipe: explosives only, but a tank drives through it)
       }
       if (out.length) { settleStructures(this.map, out); this.onDestroyed(out); }

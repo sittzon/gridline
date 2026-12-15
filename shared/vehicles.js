@@ -28,7 +28,7 @@ export const VW = [
   // 7: a strike round's bombs (the bomber's pilot or bombardier: one load between them, `shared` - seat 0's), let go
   // one after another while the trigger's held (a stick: interval apart), falling from the bay with the plane's own
   // way on them; the bay's empty for `reload` s (the run home and back, in the air: arcade)
-  { name: 'BOMBS', kind: 'bomb', interval: 0.22, mag: 8, reload: 60, speed: 0, gravity: -9.8, life: 30, ...STRIKE.bomb, kw: KW.BOMB, proj: PROJ.BOMB, boom: BOOM.BOMB, shake: 0.4, shared: true },
+  { name: 'BOMBS', kind: 'bomb', interval: 0.22, mag: 8, reload: 20, speed: 0, gravity: -9.8, life: 30, ...STRIKE.bomb, kw: KW.BOMB, proj: PROJ.BOMB, boom: BOOM.BOMB, shake: 0.4, shared: true },
   // 8: a hill bunker's heavy flak (88 mm): a big round now and then, its fuse bursting it by an aircraft it passes (or at
   // the end of its flight) - further and harder than the twin flak, slow to lay and to load
   { name: '88MM', kind: 'shell', interval: 2.2, speed: 560, gravity: -6, radius: 9, dmg: 45, vehDmg: 340, blockDmg: 60, blockRadius: 1.8, crater: null, life: 4.2, fuse: 13, kw: KW.HFLAK, proj: PROJ.SHELL, boom: BOOM.SHELL, shake: 0.45 },
@@ -521,7 +521,7 @@ const NEUTRAL = { buttons: 0, mx: 0, mz: 0, yaw: 0, pitch: 0 };
 
 function crushable(D, b) {
   if (b.surface === 'pipe' && b.rocketOnly) return D.crush >= 2;   // the oil field's pipework: a tank drives through it (a jeep stops against it)
-  if (b.kind === KIND.BRIDGE || b.rocketOnly) return false;   // mast fundaments: explosives only. Decks are driven on, piers and railings hold: only explosives take a bridge down
+  if (b.kind === KIND.BRIDGE || b.rocketOnly || b.bombOnly) return false;   // (bombOnly: an AA bunker's concrete - a bomber's bombs alone break it, a tank stops against it)   // mast fundaments: explosives only. Decks are driven on, piers and railings hold: only explosives take a bridge down
   if (b.barrel || b.hay) return true;   // oil barrels and hay bales: anything on wheels or tracks knocks them loose
   if (b.prop === 'tpole') return D.crush >= 2;   // a tank snaps a telephone pole like a tree (a jeep stops against it)
   if (D.crush >= 2) return b.destructible || b.kind === KIND.TRUNK;

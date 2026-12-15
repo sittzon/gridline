@@ -628,6 +628,17 @@ test('an AA bunker breaks as a building does, to bombs alone: a ruin for the rou
   assert.ok(guns.length >= 1, 'it has a gun');
   const standing = () => b.boxes.filter((id) => g.map.alive[id]).length;
   const all = standing();
+  // a tank driven into its wall: stopped against it, nothing crushed (crushable: bombOnly)
+  const tank = g.vehicles.find((v) => v.type === VT.TANK), save = copyVehicle({}, tank);
+  const wall = b.boxes.map((id) => g.map.boxes[id]).filter((q) => q.min[1] < b.y0 + 1).sort((p, q) => Math.hypot(q.max[0] - q.min[0], q.max[2] - q.min[2]) - Math.hypot(p.max[0] - p.min[0], p.max[2] - p.min[2]))[0];
+  const wx = (wall.min[0] + wall.max[0]) / 2, wz = (wall.min[2] + wall.max[2]) / 2, ox = wx - b.cx, oz = wz - b.cz, ol = Math.hypot(ox, oz) || 1;
+  Object.assign(tank, { x: wx + ox / ol * 12, z: wz + oz / ol * 12, vx: 0, vz: 0, yaw: Math.atan2(ox / ol, oz / ol) });   // (facing in: forward is -sin, -cos)
+  tank.y = g.map.heightAt(tank.x, tank.z);
+  const crushed = [];
+  for (let i = 0; i < 6 * TICK_RATE; i++) { const ev = stepVehicle(tank, { buttons: BTN.SPRINT, mx: 0, mz: 1, yaw: tank.yaw, pitch: 0 }, g.map, DT, g.envPhys); crushed.push(...ev.crush); }
+  assert.ok(!crushed.some((id) => g.map.boxes[id].bombOnly), 'a tank crushes none of its concrete');
+  assert.ok(Math.hypot(tank.x - wx, tank.z - wz) > 1.5, `stopped against its wall (${Math.hypot(tank.x - wx, tank.z - wz).toFixed(1)} m off it)`);
+  copyVehicle(tank, save);
   // ground explosives at its walls: nothing breaks
   for (const w of [KW.LAUNCHER, KW.CANNON, KW.GRENADE]) g.explode(b.cx, b.y0 + 1.5, b.cz, 0, 6, 200, 2000, 6, pilot.id, w);
   assert.equal(standing(), all, 'untouched by ground explosives');
