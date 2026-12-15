@@ -626,6 +626,21 @@ showing in open tops, a medical pouch, a radio with its cable to the headset, a 
 buckles; knee pads with straps; boots with soles and laces; gloves; helmet rails, cover and scrim. Model the detail
 once at high density and **bake it into the normal map** over today's low mesh, so triangle counts and LODs barely
 move. Kessar's own versions after Vael's are approved on the reel.
+- *Vael's, first pass (2026-12-15):* **detail baked, never drawn** (`HIGH` in `build_characters.py`: `cord`,
+  `seam_on`, `box_detail`, `patch_outline`, `boot_seams`, `helmet_seams`, all in `kit_detail`) - the uniform's felled
+  seams (outseams, inseams, sleeves, shoulders), the pockets' topstitching, every pouch's edge binding and its flap's
+  seam, pull tabs and zips, the belt's stitching, the boots' welts, toe caps and heel counters, the helmet cover's and
+  cap's panel seams - modelled in the rest pose and baked in a masked pass (`bake_detail`: rays from 3 mm over the
+  surface to 3 mm under it, so a seam marks the part it lies on alone) into the colour, normal and roughness of the
+  ~32-36k texels they cover; no triangle added. A box remembers its frame (`prim` / `place`, `frame_of`), so its
+  detail is laid out in it and snapped onto its bevelled surface. **The atlas packs tighter**: the gap between islands
+  a fixed 3 px (it had scaled with each island, 41% of the atlas used, now 52%: the kit 2.12 -> 1.87 mm a texel).
+  **The medic and engineer at the rifleman's detail** (`detail: 2`, their budget 36k / 8k / 2.6k triangles): the
+  medic's chest rig on an H-harness (`chest_rig`: two open-topped magazine pouches, a medical pouch with a red cross,
+  a tourniquet) and her belt (an aid pouch with its cross, shears, canteen, butt pack: `BELT_KIT`); the engineer's
+  vest (`utility_vest`: pockets laid on it, its front edges zipped, a pen, a radio pouch with the radio's lead up to
+  his ear defenders) and his belt. Kessar's medic and engineer keep their kit (`detail: 0` in `KESSAR`), and its
+  rifleman his chest rig, until Vael's is approved. Not yet: helmet scrim, sole tread, the gloves' seams.
 
 ### 2c. Materials and weathering - M
 - **A material mask** in the texture set (cloth / webbing / hard shell / rubber / metal / skin) driving roughness,

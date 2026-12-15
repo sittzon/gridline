@@ -80,7 +80,7 @@ CLASSES = {
         'macro': {'gender': 0.0, 'age': 0.55, 'muscle': 0.6, 'weight': 0.45, 'proportions': 0.7, 'height': 0.45, 'cupsize': 0.4, 'firmness': 0.6,
                   'race': {'caucasian': 0.22, 'asian': 0.72, 'african': 0.06}},
         'skin': 'young_asian_female', 'eyes': 'brown', 'brows': 'eyebrow010', 'lashes': 'eyelashes03', 'hair': 'ponytail01',
-        'hair_tint': (0.07, 0.055, 0.045), 'stubble': 0.0, 'beard': 0.0, 'dirt': 0.8, 'bruise': 0.4,
+        'hair_tint': (0.07, 0.055, 0.045), 'stubble': 0.0, 'beard': 0.0, 'dirt': 0.8, 'bruise': 0.4, 'detail': 2,
         'face': {'head-oval': 0.5, 'chin-triangle': 0.25, 'nose-scale-horiz-decr': 0.15, 'nose-point-up': 0.2, 'mouth-upperlip-volume-incr': 0.2,
                  'mouth-lowerlip-volume-incr': 0.25, 'l-cheek-bones-incr': 0.4, 'r-cheek-bones-incr': 0.4, 'l-eye-scale-incr': 0.15,
                  'r-eye-scale-incr': 0.15, 'eyebrows-angle-up': 0.2, 'forehead-scale-vert-incr': 0.15},
@@ -90,7 +90,7 @@ CLASSES = {
         'macro': {'gender': 1.0, 'age': 0.69, 'muscle': 0.6, 'weight': 0.7, 'proportions': 0.6, 'height': 0.42, 'cupsize': 0.5, 'firmness': 0.5,
                   'race': {'caucasian': 0.18, 'asian': 0.02, 'african': 0.8}},
         'skin': 'middleage_african_male', 'eyes': 'brownlight', 'brows': 'eyebrow002', 'lashes': 'eyelashes01', 'hair': 'short04',
-        'hair_tint': (0.035, 0.03, 0.028), 'stubble': 0.3, 'beard': 0.85, 'dirt': 1.3, 'bruise': 0.0,
+        'hair_tint': (0.035, 0.03, 0.028), 'stubble': 0.3, 'beard': 0.85, 'dirt': 1.3, 'bruise': 0.0, 'detail': 2,
         'face': {'head-round': 0.4, 'nose-flaring-incr': 0.4, 'nose-volume-incr': 0.3, 'nose-scale-horiz-incr': 0.2, 'chin-width-incr': 0.3,
                  'chin-height-decr': 0.2, 'neck-double-incr': 0.25, 'l-eye-bag-incr': 0.5, 'r-eye-bag-incr': 0.5, 'mouth-lowerlip-volume-incr': 0.3,
                  'mouth-laugh-lines-in': 0.4, 'forehead-nubian-incr': 0.3, 'eyebrows-trans-down': 0.2, 'head-fat-incr': 0.25},
@@ -105,8 +105,8 @@ CLASSES = {
 # (Its camouflage is the game's: the skin shader's tiger stripe for team 1.)
 KESSAR = {
     'rifleman': {'kit': {'head': 'steel_helmet', 'torso': 'chest_rig', 'pouches': 4, 'gloves': 'none'}, 'beard': 0.45, 'stubble': 0.9, 'hair_tint': (0.06, 0.045, 0.035)},
-    'medic': {'kit': {'head': 'boonie'}, 'hair_tint': (0.04, 0.03, 0.025)},
-    'engineer': {'kit': {'head': 'steel_helmet', 'torso': 'webbing', 'hipbag': False, 'pouches': 4}},
+    'medic': {'kit': {'head': 'boonie'}, 'hair_tint': (0.04, 0.03, 0.025), 'detail': 0},   # (detail 0: their own kit, 2b, after Vael's is approved)
+    'engineer': {'kit': {'head': 'steel_helmet', 'torso': 'webbing', 'hipbag': False, 'pouches': 4}, 'detail': 0},
 }
 for _b, _o in KESSAR.items():
     _c = copy.deepcopy(CLASSES[_b])
@@ -795,6 +795,15 @@ def apply_mods(ob, keep_armature=True):
     return ob
 
 # ---------------------------------------------------------------- modelled kit pieces
+# Detail baked, never drawn (2b): seams, binding, stitching, buckles, laces, tread... modelled at full density in the
+# rest pose beside the kit, never joined into the character, and baked into its maps where they lie within a few
+# millimetres of its surface (bake_images' detail pass: their colour, normal and roughness, nothing else), so the
+# triangle counts and levels don't move. build_class empties it; every generator below appends to it.
+HIGH = []
+def high(ob):
+    if ob is not None: HIGH.append(ob)
+    return ob
+
 def prim(kind, name, size, loc, rot=(0, 0, 0), bevel=0.0, segs=2, verts=24):
     bm = bmesh.new()
     if kind == 'box':
@@ -811,6 +820,7 @@ def prim(kind, name, size, loc, rot=(0, 0, 0), bevel=0.0, segs=2, verts=24):
     bmesh.ops.transform(bm, matrix=Matrix.Translation(Vector(loc)) @ R, verts=bm.verts)
     me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
     ob = bpy.data.objects.new(name, me); link(ob)
+    ob['frame'] = [x for row in (Matrix.Translation(Vector(loc)) @ R) for x in row]; ob['size'] = list(size)   # (its own frame: box_detail)
     if bevel > 0:
         b = ob.modifiers.new('bevel', 'BEVEL'); b.width = bevel; b.segments = segs; b.limit_method = 'ANGLE'
         apply_mods(ob, keep_armature=False)
@@ -945,7 +955,11 @@ def place(ob, pos, nrm, spin=0.0):
     nrm = Vector(nrm).normalized()
     R = nrm.to_track_quat('-Y', 'Z').to_matrix().to_4x4() @ Matrix.Rotation(spin, 4, 'Y')
     ob.data.transform(Matrix.Translation(Vector(pos)) @ R)
+    if 'frame' in ob: ob['frame'] = [x for row in (Matrix.Translation(Vector(pos)) @ R @ frame_of(ob)) for x in row]
     return ob
+
+def frame_of(ob):
+    f = list(ob['frame']); return Matrix([f[0:4], f[4:8], f[8:12], f[12:16]])
 
 def box(name, size, mat, bevel=0.004, loc=(0, 0, 0), rot=(0, 0, 0)):
     return set_material(prim('box', name, size, loc, rot, bevel=bevel), mat)
@@ -1127,6 +1141,50 @@ def plate_carrier(cls, body, top, rig, LM, lm, M):
         if o: rigid2(o, rig, stiff)
     return [o for o in soft + hard if o]
 
+def chest_rig(cls, top, rig, LM, M):
+    """a medic's chest rig: a panel across the stomach on an H-harness, two open-topped magazine pouches, a medical
+    pouch with a red cross on a white square, a tourniquet"""
+    tz0, tz1, TZ = LM['tz0'], LM['tz1'], LM['torso']
+    bvh = bvh_of(top); trunk = torso_only(top, rig)
+    z0, z1 = TZ(0.2), TZ(0.5)
+    panel, F = torso_plate(cls + '_rig', bvh, -1, z0, z1, 0.15, 0.014, M['molle'], cut=0.0)
+    hard = [panel]; soft = []
+    soft.append(band(top, lambda p: p.z > z1 - 0.03 and 0.06 < abs(p.x) < 0.11 and trunk(p), cls + '_harness', 0.008, 0.006, M['webbing'], 1))
+    soft.append(band(top, lambda p: z0 + 0.012 < p.z < z0 + 0.045 and p.y > -0.03 and trunk(p), cls + '_rigstrap', 0.006, 0.005, M['webbing'], 1))
+    def on(x, z, part):
+        pos, n = F(x, z); return place(part, pos, n)
+    mz = z0 + 0.07
+    for i, x in enumerate((-0.098, -0.034)):
+        hard.append(on(x, mz, box(f'{cls}_magp{i}', (0.058, 0.03, 0.11), M['webbing'], 0.006, (0, -0.015, 0))))
+        hard.append(on(x, mz + 0.072, box(f'{cls}_mag{i}', (0.048, 0.02, 0.055), M['black'], 0.003, (0, -0.015, 0))))
+        hard.append(on(x, mz + 0.05, box(f'{cls}_magtab{i}', (0.013, 0.004, 0.065), M['black'], 0.0015, (0, -0.033, 0))))
+    hard.append(on(0.06, mz + 0.005, box(cls + '_medpouch', (0.1, 0.04, 0.12), M['webbing'], 0.009, (0, -0.02, 0))))
+    for nm, sz_, m_, y_ in (('medw', (0.05, 0.003, 0.05), 'white', -0.0415), ('medc1', (0.034, 0.003, 0.01), 'red', -0.0435), ('medc2', (0.01, 0.003, 0.034), 'red', -0.0435)):
+        hard.append(on(0.06, mz + 0.015, box(f'{cls}_{nm}', sz_, M[m_], 0.0006, (0, y_, 0))))
+    hard.append(on(0.13, mz + 0.035, box(cls + '_tq', (0.03, 0.022, 0.1), M['black'], 0.008, (0, -0.011, 0))))
+    for o in hard: rigid2(o, rig, {'spine_02': 0.7, 'spine_03': 0.3})
+    return [o for o in soft + hard if o]
+
+def utility_vest(cls, top, rig, LM, M):
+    """an engineer's utility vest: open down the front, zipped pockets low and on the chest, a pen, a radio pouch on
+    the left breast (its cable runs up to the headset: the cap's)"""
+    tz0, tz1, TZ = LM['tz0'], LM['tz1'], LM['torso']
+    vest = band(top, lambda p: tz0 < p.z < tz1 - 0.02 and not (abs(p.x) < 0.05 and p.y < 0), cls + '_vest', 0.013, 0.008, M['webbing'], 3)
+    out = [vest]
+    vb = bvh_of(vest)
+    def on(x, z, part, dy=0.0):
+        hit = vb.ray_cast(Vector((x, -0.6, z)), Vector((0, 1, 0)))
+        if hit[0] is None: bpy.data.objects.remove(part); return None
+        return place(part, hit[0], hit[1])
+    for i, (x, z, sz) in enumerate(((-0.1, TZ(0.2), (0.085, 0.03, 0.09)), (0.1, TZ(0.2), (0.085, 0.03, 0.09)), (-0.1, TZ(0.56), (0.075, 0.026, 0.085)))):
+        out.append(on(x, z, box(f'{cls}_vpocket{i}', sz, M['webbing'], 0.007, (0, -sz[1] / 2, 0))))
+    out.append(on(0.11, TZ(0.6), box(cls + '_radiopouch', (0.06, 0.04, 0.11), M['webbing'], 0.008, (0, -0.02, 0))))
+    out.append(on(0.11, TZ(0.6) + 0.07, box(cls + '_radio', (0.045, 0.03, 0.04), M['black'], 0.005, (0, -0.02, 0))))
+    out.append(on(-0.1, TZ(0.78), set_material(prim('cyl', cls + '_pen', (0.005, 0.005, 0.12), (0, -0.006, 0)), M['metal'])))
+    for o in out[1:]:
+        if o: rigid2(o, rig, {'spine_03': 0.6, 'spine_02': 0.4})
+    return [o for o in out if o]
+
 def on_dome(dome_, az, el, out=0.0):
     """point and outward normal on the helmet ellipsoid: az 0 = front, positive toward the character's left"""
     cx, cy, eq, rx, ry, rz = dome_
@@ -1272,6 +1330,137 @@ def boot_details(cls, boots, rig, M):
             out.append(tube(f'{cls}_pull{side}', chaikin([c + Vector((-0.01, 0, -0.01)), c + Vector((-0.008, 0.012, 0.012)), c + Vector((0.008, 0.012, 0.012)), c + Vector((0.01, 0, -0.01))], 2), 0.003, M['strap']))
         for o in out[first:]: rigid2(o, rig, {'calf_' + side: 1.0}) if o.data.vertices[0].co.z > ank.z + 0.05 else rigid2(o, rig, {'foot_' + side: 0.6, 'calf_' + side: 0.4})
     return out
+
+# ---------------------------------------------------------------- baked detail (2b): never drawn, baked into the maps
+def cord(name, pts, r, sink, nrms, mat):
+    """a rounded ridge along a path on a surface: a cord of radius r, its axis sunk `sink` under it (so it stands
+    r - sink proud, 2 sqrt(r^2 - sink^2) wide), into HIGH"""
+    if len(pts) < 2: return None
+    return high(tube(name, [p - n * sink for p, n in zip(pts, nrms)], r, mat, res=2))
+
+def surface_path(bvh, centres, dirs, reach=0.3, inset=0.0, keep=None):
+    """points on a surface met by rays coming in from outside, toward each centre along -dir: (points, normals);
+    a ray that misses (or whose hit keep(point) refuses) drops its point"""
+    P, Nn = [], []
+    for c, d in zip(centres, dirs):
+        d = Vector(d).normalized()
+        hit = bvh.ray_cast(c + d * reach, -d)
+        if hit[0] is not None and (keep is None or keep(hit[0])): P.append(hit[0] - d * inset); Nn.append(hit[1].copy())
+    return P, Nn
+
+def limb_seam(bvh, rig, bones, t0, t1, world_dir, n=18):
+    """a seam down one side of a limb (bones in order, t along the chain): where rays from world_dir, square to
+    each bone, meet the garment"""
+    cs, ds = [], []
+    for k in range(n + 1):
+        t = t0 + (t1 - t0) * k / n
+        bi = min(int(t), len(bones) - 1); f = t - bi
+        b = rig.data.bones[bones[bi]]; a, ax = b.head_local, (b.tail_local - b.head_local)
+        u = ax.normalized(); d = Vector(world_dir); d = (d - u * d.dot(u)).normalized()
+        cs.append(a + ax * f); ds.append(d)
+    P, Nn = [], []
+    for c, d in zip(cs, ds):   # (rays from 20 cm, hits within 12 cm of the limb's axis: an inseam's rays pass the other leg)
+        hit = bvh.ray_cast(c + d * 0.2, -d)
+        if hit[0] is not None and (hit[0] - c).length < 0.12: P.append(hit[0]); Nn.append(hit[1].copy())
+    return P, Nn
+
+def seam_on(name, bvh, rig, bones, t0, t1, world_dir, mat, double=True):
+    """a felled seam: two rounded ridges ~4 mm apart (or one), down a limb"""
+    P, Nn = limb_seam(bvh, rig, bones, t0, t1, world_dir)
+    if len(P) < 3: return
+    P = chaikin(P, 1); Nn = [n.normalized() for n in chaikin(Nn, 1)]
+    if not double: cord(name, P, 0.0026, 0.0014, Nn, mat); return
+    for k, s_ in enumerate((-1, 1)):
+        side = []
+        for i in range(len(P)):
+            t = (P[min(i + 1, len(P) - 1)] - P[max(i - 1, 0)]).normalized()
+            side.append(P[i] + t.cross(Nn[i]).normalized() * 0.002 * s_)
+        cord(f'{name}{k}', side, 0.0022, 0.0012, Nn, mat)
+
+def ring_path(bvh, centre, z, n=48, reach=0.4, ang0=0.0, ang1=2 * math.pi, keep=None):
+    """a loop (or arc) round a body part at height z: rays in toward the centre's vertical line"""
+    cs, ds = [], []
+    for k in range(n + (0 if ang1 - ang0 >= 2 * math.pi - 1e-6 else 1)):
+        a = ang0 + (ang1 - ang0) * k / n
+        d = Vector((math.sin(a), -math.cos(a), 0)); cs.append(Vector((centre.x, centre.y, z))); ds.append(d)
+    return surface_path(bvh, cs, ds, reach, keep=keep)
+
+def box_detail(ob, mat, edge_mat=None, flap=None, tab=None, top_bind=True, zip_=None):
+    """a pouch's construction from its box (size and frame from prim/place, -Y its outside): the front face's edge
+    bound with tape, its top edge too, a flap's seam across the front and down the sides, a pull tab under it, a zip
+    round the front panel"""
+    if ob is None or 'frame' not in ob: return
+    F = frame_of(ob); sx, sy, sz = (v / 2 for v in ob['size']); em = edge_mat or mat
+    bvh = bvh_of(ob)
+    def line(name, pts, r, sink, m):   # (on the pouch as it is: its bevel rounds off the corners a box has)
+        P, Nn = snap(bvh, [F @ Vector(p) for p in pts], 0.0, 0.04)
+        cord(name, P, r, sink, Nn, m)
+    ins = 0.003
+    rect = [(-sx + ins, -sy, -sz + ins), (sx - ins, -sy, -sz + ins), (sx - ins, -sy, sz - ins), (-sx + ins, -sy, sz - ins)]
+    line(ob.name + '_bind', resample(rect + [rect[0]], 6), 0.0028, 0.0012, em)
+    if top_bind:
+        rt = [(-sx + ins, -sy + ins, sz), (sx - ins, -sy + ins, sz), (sx - ins, sy - ins, sz), (-sx + ins, sy - ins, sz)]
+        line(ob.name + '_tbind', resample(rt + [rt[0]], 5), 0.0024, 0.0012, em)
+    if flap:   # the lid's edge: across the front at flap (a share of the height down from the top) and up the sides
+        zf = sz - 2 * sz * flap
+        line(ob.name + '_flap', resample([(-sx - 0.0005, -sy, zf), (sx + 0.0005, -sy, zf)], 10), 0.0034, 0.0016, mat)
+        for s_ in (-1, 1):
+            line(f'{ob.name}_flaps{s_}', resample([(s_ * sx, -sy, zf), (s_ * sx, -sy + 2 * sy * 0.6, sz - 0.002)], 5), 0.0026, 0.0014, mat)
+    if tab:   # a pull tab under the flap's edge, its tip proud of the face
+        zf = sz - 2 * sz * (flap or 0.25)
+        t_ = prim('box', ob.name + '_tab', (0.018, 0.004, 0.028), (0, -sy - 0.0008, zf - 0.012), bevel=0.0015)
+        t_.data.transform(F); set_material(t_, tab); high(t_)
+    if zip_:   # a zip round the front panel: a band of teeth and a puller
+        zr = [(-sx + 0.012, -sy, -sz + 0.012), (sx - 0.012, -sy, -sz + 0.012), (sx - 0.012, -sy, sz - 0.012), (-sx + 0.012, -sy, sz - 0.012)]
+        line(ob.name + '_zip', resample(zr + [zr[0]], 12), 0.0022, 0.0012, zip_)
+        pl = prim('box', ob.name + '_puller', (0.008, 0.004, 0.022), (sx - 0.012, -sy - 0.001, sz - 0.03), bevel=0.0012)
+        pl.data.transform(F); set_material(pl, zip_); high(pl)
+
+def patch_outline(name, src, rig, bone, t0, t1, side, half, mat, inset_t=0.03, inset_a=0.08):
+    """topstitching round a pocket or pad cut by limb_patch: its outline, a few millimetres in from its edge, on its
+    own outer face"""
+    if src is None: return
+    bvh = bvh_of(src)
+    b = rig.data.bones[bone]; a, dv = b.head_local, b.tail_local - b.head_local; u = dv.normalized()
+    side = Vector(side); side = (side - u * side.dot(u)).normalized(); w = u.cross(side)
+    ta, tb = t0 + inset_t, t1 - inset_t; ha = half - inset_a
+    pts = []
+    for k in range(9): pts.append((ta + (tb - ta) * k / 8, -ha))
+    for k in range(1, 9): pts.append((tb, -ha + 2 * ha * k / 8))
+    for k in range(1, 9): pts.append((tb - (tb - ta) * k / 8, ha))
+    for k in range(1, 9): pts.append((ta, ha - 2 * ha * k / 8))
+    cs = [a + dv * t for t, _ in pts]; ds = [side * math.cos(th) + w * math.sin(th) for _, th in pts]
+    P, Nn = surface_path(bvh, cs, ds)
+    if len(P) > 4: cord(name, P, 0.0022, 0.0012, Nn, mat)
+
+def boot_seams(cls, boots, rig, M):
+    """a boot's construction: the welt stitched round its foot over the sole, the toe cap's seam, the heel counter's"""
+    bvh = bvh_of(boots)
+    for side in ('l', 'r'):
+        fb = rig.data.bones['foot_' + side]; ank = fb.head_local; toe = fb.tail_local
+        zs = [v.co.z for v in boots.data.vertices if abs(v.co.x - ank.x) < 0.07]
+        zb = min(zs)
+        c = Vector((ank.x, (ank.y + toe.y) / 2, 0))
+        own = lambda p, x=ank.x: abs(p.x - x) < 0.075   # (not the other boot, beside it)
+        P, Nn = ring_path(bvh, c, zb + 0.022, 72, reach=0.2, keep=own)
+        if len(P) > 8: cord(f'{cls}_welt{side}', P + P[:1], 0.0026, 0.0013, Nn + Nn[:1], M['boot'])
+        P, Nn = ring_path(bvh, c, zb + 0.03, 72, reach=0.2, keep=own)
+        if len(P) > 8: cord(f'{cls}_weltst{side}', P + P[:1], 0.0016, 0.0009, Nn + Nn[:1], M['lace'] if 'lace' in M else M['boot'])
+        # the toe cap: an arc over the toe; the heel counter: an arc round the back
+        tc = Vector((ank.x, toe.y + 0.035, zb))
+        P, Nn = surface_path(bvh, [tc] * 13, [Vector((math.sin(a), -math.cos(a) * 0.6, 0.8)) for a in [(-1.2 + 2.4 * k / 12) for k in range(13)]], 0.2, keep=own)
+        if len(P) > 4: cord(f'{cls}_toecap{side}', P, 0.0026, 0.0013, Nn, M['boot'])
+        hc = Vector((ank.x, ank.y - 0.02, zb))
+        P, Nn = surface_path(bvh, [hc] * 13, [Vector((math.sin(a), -math.cos(a) * -0.7, 0.75)) for a in [(-1.3 + 2.6 * k / 12) for k in range(13)]], 0.2, keep=own)
+        if len(P) > 4: cord(f'{cls}_heelc{side}', P, 0.0026, 0.0013, Nn, M['boot'])
+
+def helmet_seams(cls, helm, M):
+    """the cover's (or cap's) panels sewn together along the crown's meridians, laid on its own surface"""
+    if helm is None or 'dome' not in helm: return
+    D = helm['dome']; bvh = bvh_of(helm); mat = helm.data.materials[0]
+    for k, az in enumerate((0.0, math.pi, 0.95, -0.95, 2.25, -2.25)):
+        P, Nn = snap(bvh, [on_dome(D, az, el, 0.004)[0] for el in [0.25 + (1.45 - 0.25) * i / 14 for i in range(15)]], 0.0, 0.03)
+        cord(f'{cls}_hcseam{k}', P, 0.0024, 0.0013, Nn, mat)
 
 def make_boots(cls, body, dom, LM, M):
     """combat boots: the foot's own convex shape (toes smoothed away) welded to a lofted shaft round the ankle and
@@ -1445,6 +1634,17 @@ def strap_across(src, name, a, b, width, offset, thick, mat):
     def pred(p): return abs(Vector((p.x - a.x, p.z - a.z)).dot(nrm)) < width / 2 and min(a.z, b.z) - 0.05 < p.z < max(a.z, b.z) + 0.04
     return band(src, pred, name, offset, thick, mat, 1)
 
+# the detailed classes' belts: (heading round the belt from the front, size, material, name, drop, bevel). The medic's
+# and engineer's hip bags hang at -1.75, the engineer's tool pouches at the sides
+BELT_KIT = {
+    'rifleman': [(0.75, (0.075, 0.04, 0.1), 'webbing', 'utilL', 0.03, 0.012), (-0.75, (0.06, 0.035, 0.09), 'webbing', 'utilR', 0.03, 0.012),
+                 (2.0, (0.13, 0.05, 0.15), 'webbing', 'dump', 0.05, 0.02), (3.14159, (0.2, 0.075, 0.11), 'webbing', 'buttpack', 0.02, 0.02),
+                 (-2.2, (0.085, 0.07, 0.15), 'tan', 'canteen', 0.05, 0.03)],
+    'medic': [(0.75, (0.12, 0.055, 0.11), 'webbing', 'ifak', 0.03, 0.014), (-0.7, (0.045, 0.03, 0.1), 'black', 'shears', 0.04, 0.008),
+              (2.1, (0.085, 0.07, 0.15), 'tan', 'canteen', 0.05, 0.03), (3.14159, (0.2, 0.075, 0.11), 'webbing', 'buttpack', 0.02, 0.02)],
+    'engineer': [(0.7, (0.075, 0.04, 0.1), 'webbing', 'utilL', 0.03, 0.012), (3.14159, (0.2, 0.075, 0.11), 'webbing', 'buttpack', 0.02, 0.02)],
+}
+
 def build_kit(cls, body, rig, region, dom):
     c = CLASSES[cls]; kit = c['kit']
     lm = head_landmarks(body, rig)
@@ -1532,6 +1732,10 @@ def build_kit(cls, body, rig, region, dom):
             parts.append(set_material(prim('box', f'{cls}_mag{i}', (0.07, 0.035, 0.11), (x, fy - 0.012, TZ(0.3)), bevel=0.008), M['webbing']))
         parts.append(set_material(prim('box', cls + '_radio', (0.06, 0.05, 0.13), (0.15, 0.06, TZ(0.55)), bevel=0.01), M['webbing']))
         parts.append(set_material(prim('cyl', cls + '_antenna', (0.004, 0.002, 0.3), (0.16, 0.07, TZ(0.55) + 0.2)), M['black']))
+    elif kit['torso'] == 'chest_rig' and detail and base(cls) == 'medic':   # (Kessar's rifleman wears his own, later)
+        parts += chest_rig(cls, top, rig, LM, M)
+    elif kit['torso'] == 'utility_vest' and detail:
+        parts += utility_vest(cls, top, rig, LM, M)
     elif kit['torso'] == 'chest_rig':
         rigb = band(top, lambda p: TZ(0.2) < p.z < TZ(0.58) and p.y < 0.0 and abs(p.x) < 0.17, cls + '_chestrig', 0.016, 0.02, M['webbing'], 3)
         straps = band(top, lambda p: p.z > TZ(0.5) and 0.07 < abs(p.x) < 0.13, cls + '_hstraps', 0.012, 0.006, M['webbing'], 1)
@@ -1620,6 +1824,12 @@ def build_kit(cls, body, rig, region, dom):
         extra = [gstrap] if gstrap else []
         parts += [cap, visor, gog] + cups + extra
         rigid_parts = [cap, visor, gog] + cups + extra
+        radio = next((o for o in parts if o and o.name == cls + '_radio'), None)
+        if detail and radio is not None:   # the radio's lead up over the shoulder to the left cup
+            r_ = max((radio.matrix_world @ v.co for v in radio.data.vertices), key=lambda q: q.z)
+            cup = Vector((cx + ex, cy + 0.005, ear_z - 0.03))
+            lead = chaikin([r_ + Vector((0, 0, 0.01)), Vector((0.12, 0.03, LM['tz1'] + 0.02)), Vector((0.1, 0.03, lz - 0.05)), cup], 2)
+            parts.append(tube(cls + '_lead', lead, 0.0028, M['black']))
     for o in rigid_parts: rigid(o, rig, 'head')
     lz = lm['lips'].z
     # back / sides
@@ -1666,19 +1876,20 @@ def build_kit(cls, body, rig, region, dom):
         def hip(ang, size, mat, name, drop=0.03, bevel=0.012):
             pp, nn = place_on_ring(c, pts, ang, 0.006)
             ob = box(f'{cls}_{name}', size, mat, bevel)
-            ob.data.transform(Matrix.Translation(pp + nn * (size[1] * 0.5) + Vector((0, 0, -drop))) @ Matrix.Rotation(math.atan2(nn.x, -nn.y), 4, 'Z'))
+            T_ = Matrix.Translation(pp + nn * (size[1] * 0.5) + Vector((0, 0, -drop))) @ Matrix.Rotation(math.atan2(nn.x, -nn.y), 4, 'Z')
+            ob.data.transform(T_); ob['frame'] = [x for row in (T_ @ frame_of(ob)) for x in row]
             parts.append(ob); return pp, nn
         parts.append(set_material(prim('box', cls + '_buckle', (0.05, 0.012, 0.042), tuple(place_on_ring(c, pts, 0.0, 0.008)[0]), bevel=0.004), M['black']))
-        hip(0.75, (0.075, 0.04, 0.1), M['webbing'], 'utilL')
-        hip(-0.75, (0.06, 0.035, 0.09), M['webbing'], 'utilR')
-        hip(2.0, (0.13, 0.05, 0.15), M['webbing'], 'dump', 0.05, 0.02)
-        hip(3.14159, (0.2, 0.075, 0.11), M['webbing'], 'buttpack', 0.02, 0.02)
-        hip(-2.2, (0.085, 0.07, 0.15), M['tan'], 'canteen', 0.05, 0.03)
-        # drop-leg holster on the right thigh
+        for ang, size, mat, name, drop, bev in BELT_KIT[base(cls)]: hip(ang, size, M[mat], name, drop, bev)
+        if base(cls) == 'medic':   # the aid pouch's red cross on a white square
+            ob = next(o for o in parts if o and o.name == cls + '_ifak'); F_ = frame_of(ob); sy_ = ob['size'][1] / 2
+            for nm, sz_, m_, y_ in (('ifakw', (0.045, 0.003, 0.045), 'white', -sy_ - 0.0015), ('ifakc1', (0.03, 0.003, 0.009), 'red', -sy_ - 0.0035), ('ifakc2', (0.009, 0.003, 0.03), 'red', -sy_ - 0.0035)):
+                o_ = box(f'{cls}_{nm}', sz_, M[m_], 0.0006, (0, y_, 0.012)); o_.data.transform(F_); parts.append(o_)
+        # drop-leg holster on the right thigh (not the engineer's: his tool pouch hangs there)
         tb = rig.data.bones['thigh_r']; ta, td = tb.head_local, tb.tail_local - tb.head_local
         hpos = ta + td * 0.36
         hit = belt_bvh.ray_cast(Vector((hpos.x - 0.4, hpos.y - 0.01, hpos.z)), Vector((1, 0, 0)))
-        if hit[0] is not None:
+        if hit[0] is not None and base(cls) != 'engineer':
             hp_, hn = hit[0], Vector((-1, 0, 0))
             hol = []
             hol.append(place(box(cls + '_holplate', (0.11, 0.008, 0.15), M['black'], 0.006), hp_ + hn * 0.006, hn))
@@ -1697,16 +1908,65 @@ def build_kit(cls, body, rig, region, dom):
     if kit.get('hipbag'):
         pp, nn = place_on_ring(c, pts, -1.75, 0.02)
         bag = set_material(prim('box', cls + '_hipbag', (0.2, 0.09, 0.17), (0, 0, 0), bevel=0.02), M['webbing'] if base(cls) == 'medic' else M['tan'])
-        bag.data.transform(Matrix.Translation(pp + nn * 0.045 + Vector((0, 0, -0.1))) @ Matrix.Rotation(math.atan2(nn.x, -nn.y), 4, 'Z'))
+        T_ = Matrix.Translation(pp + nn * 0.045 + Vector((0, 0, -0.1))) @ Matrix.Rotation(math.atan2(nn.x, -nn.y), 4, 'Z')
+        bag.data.transform(T_); bag['frame'] = [x for row in (T_ @ frame_of(bag)) for x in row]
         parts.append(bag)
         shoulder = Vector((0.12, 0, LM['tz1'] - 0.01)); hip = Vector((pp.x * 0.9, 0, z_belt - 0.04))
         st = strap_across(top, cls + '_crossstrap', shoulder, hip, 0.04, 0.05 if kit['torso'] != 'utility_vest' else 0.03, 0.006, M['leather'] if base(cls) == 'engineer' else M['webbing'])
         if st: parts.append(st)
+    crown = next((o for o in parts if o and 'dome' in o and o.name.endswith(('_helmet', '_cap', '_boonie'))), None)
+    if detail: kit_detail(cls, rig, LM, M, top, pants, boots, crown, parts, z_belt)
     for o in parts:
         if o is None or o.get('weighted'): continue
         if o.parent == rig and any(m.type == 'ARMATURE' for m in o.modifiers) and len(o.vertex_groups) == 1: continue
         transfer_weights(o, body, rig)
     return [p for p in parts if p is not None]
+
+def kit_detail(cls, rig, LM, M, top, pants, boots, helm, parts, z_belt):
+    """the detailed classes' baked detail (HIGH): the uniform's seams, the pockets' topstitching, the pouches' binding,
+    flaps, tabs and zips, the belt's edges, the boots' welts and caps, the helmet cover's seams"""
+    named = {o.name: o for o in parts if o is not None}
+    pb, tb = bvh_of(pants), bvh_of(top)
+    for sd, sx in (('l', 1), ('r', -1)):
+        seam_on(f'{cls}_outseam{sd}', pb, rig, ['thigh_' + sd, 'calf_' + sd], 0.05, 1.75, (sx, 0, 0), M['fabric'])
+        seam_on(f'{cls}_inseam{sd}', pb, rig, ['thigh_' + sd, 'calf_' + sd], 0.3, 1.75, (-sx, 0, 0), M['fabric'])
+        seam_on(f'{cls}_sleeve{sd}', tb, rig, ['upperarm_' + sd, 'lowerarm_' + sd], 0.12, 1.82, (0, 0.3, -1), M['fabric'])
+        P, Nn = surface_path(tb, [Vector((sx * (0.075 + 0.13 * k / 10), 0.0, LM['tz1'] - 0.25)) for k in range(11)], [(0, 0, 1)] * 11, 0.6)
+        if len(P) > 4: cord(f'{cls}_shoulder{sd}', P, 0.0024, 0.0013, Nn, M['fabric'])
+        patch_outline(f'{cls}_cargost{sd}', named.get(f'{cls}_cargo{sd}'), rig, 'thigh_' + sd, 0.4, 0.78, (sx, -0.25, 0), 0.75, M['fabric'])
+        patch_outline(f'{cls}_flapst{sd}', named.get(f'{cls}_cargoflap{sd}'), rig, 'thigh_' + sd, 0.38, 0.5, (sx, -0.25, 0), 0.8, M['fabric'], 0.015, 0.06)
+        patch_outline(f'{cls}_armpst{sd}', named.get(f'{cls}_armpocket{sd}'), rig, 'upperarm_' + sd, 0.34, 0.66, (0, -0.3, 1), 0.7, M['fabric'])
+    # the pouches and panels: mag pouches open at the top, the admin pouch and hydration carrier zipped, the rest lidded
+    W, K = M['webbing'], M['black']
+    for name, o in named.items():
+        tail = name[len(cls) + 1:]
+        if tail.startswith('magp'): box_detail(o, W)
+        elif tail == 'admin': box_detail(o, W, zip_=K, top_bind=False)
+        elif tail == 'hydro': box_detail(o, W, zip_=K)
+        elif tail in ('sidepouch', 'utilL', 'utilR', 'dump', 'buttpack'): box_detail(o, W, flap=0.3, tab=K)
+        elif tail == 'canteen': box_detail(o, M['tan'], flap=0.25, tab=K)
+        elif tail.startswith(('pouch', 'vpocket')): box_detail(o, W, flap=0.3, tab=K)
+        elif tail in ('radiopouch', 'hipbag'): box_detail(o, o.data.materials[0], flap=0.28, tab=K)
+        elif tail in ('medpouch', 'ifak'): box_detail(o, W, flap=0.22)    # (no tab: it would bake through onto the cross's patch over it)
+        elif tail == 'pack': box_detail(o, W, zip_=K)
+        elif tail == 'shears': box_detail(o, K)
+        elif tail.startswith('toolpouch'): box_detail(o, M['tan'])
+    vest = named.get(cls + '_vest')
+    if vest is not None:   # the vest's front edges zipped (open, so a zip each side)
+        vb = bvh_of(vest)
+        for s_ in (-1, 1):
+            P, Nn = surface_path(vb, [Vector((s_ * 0.065, 0.0, LM['tz0'] + 0.03 + (LM['tz1'] - 0.08 - LM['tz0']) * k / 16)) for k in range(17)], [(0, -1, 0)] * 17, 0.5)
+            if len(P) > 4: cord(f'{cls}_vzip{s_}', P, 0.0024, 0.0012, Nn, K)
+    # the belt: its edges stitched down
+    belt = named.get(cls + '_belt')
+    if belt is not None:
+        bb = bvh_of(belt); c, _ = ring_at(pants, z_belt)
+        for k, dz in enumerate((-0.017, 0.017)):
+            P, Nn = ring_path(bb, c, z_belt + dz, 72)
+            if len(P) > 8: cord(f'{cls}_beltst{k}', P, 0.0016, 0.0009, Nn, W)
+    boot_seams(cls, boots, rig, M)
+    helmet_seams(cls, helm, M)
+    print('HIGH', cls, len(HIGH), 'detail objects')
 
 def hide_covered_body(body, region):
     """delete skin faces fully under the uniform (keeps one ring under every hem so no gaps open up when bending)"""
@@ -1760,7 +2020,8 @@ def preview(cls, objs, path, suffix='', shots=None):
     fz = top - 0.125
     custom = shots is not None
     shots = shots or [('face', (0.0, -0.62, fz + 0.01), (0, -0.05, fz), 70), ('face34', (-0.4, -0.5, fz + 0.02), (0, -0.05, fz), 70), ('profile', (-0.66, -0.06, fz), (0, -0.06, fz), 70),
-             ('bust', (0.35, -1.25, 1.5), (0, 0, 1.38), 50), ('body', (0.9, -2.6, 1.1), (0, 0, 0.9), 40), ('back', (-1.1, 2.5, 1.2), (0, 0, 0.92), 40), ('side', (-2.7, -0.4, 1.1), (0, 0, 0.9), 40)]
+             ('bust', (0.35, -1.25, 1.5), (0, 0, 1.38), 50), ('body', (0.9, -2.6, 1.1), (0, 0, 0.9), 40), ('back', (-1.1, 2.5, 1.2), (0, 0, 0.92), 40), ('side', (-2.7, -0.4, 1.1), (0, 0, 0.9), 40),
+             ('chest', (0.3, -0.95, 1.3), (0, 0, 1.22), 55), ('legs', (0.45, -1.3, 0.62), (0, 0, 0.55), 50), ('boots', (0.35, -0.85, 0.25), (0, 0, 0.1), 50)]   # (kit close-ups: --shots chest,legs,boots)
     only = argv[argv.index('--shots') + 1].split(',') if '--shots' in argv and not custom else None
     for name, pos, tgt, lens in shots:
         if only and name not in only: continue
@@ -1798,7 +2059,7 @@ LOD_TRIS = (26000, 6800, 2400)
 LOD_TRIS_DETAIL = (36000, 8000, 2600)      # classes built with 'detail': denser kit, face kept nearly intact up close
 
 def build_class(cls):
-    clear_scene()
+    clear_scene(); HIGH.clear()
     body, rig, cards = build_human(cls)
     dom = bone_dominance(body, rig)
     LM = landmarks(rig); LMZ.update({k: v for k, v in LM.items() if not callable(v)})
@@ -1992,17 +2253,22 @@ def pack_atlas(ob):
     bm.to_mesh(me); bm.free()
     select_only(ob); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.select_all(action='SELECT')
-    bpy.ops.uv.pack_islands(rotate=True, margin=0.0015)
+    # a gap of a fixed share of the atlas (3 px at 2048): the margin scaled by each island's size had left wide gaps
+    # round the big ones - 41% of the atlas used, 52% now, every texel ~12% finer (the rifleman's kit 2.12 -> 1.87 mm)
+    bpy.ops.uv.pack_islands(rotate=True, margin=0.0015, margin_method='FRACTION', shape_method='CONCAVE')
     bpy.ops.object.mode_set(mode='OBJECT')
     fra = me.attributes.get('facereg')
     us = [(l.uv.x, l.uv.y) for p_ in me.polygons if fra and fra.data[p_.index].value for l in (me.uv_layers['atlas'].data[i] for i in p_.loop_indices)]
     if us: print('ATLAS face spans %d x %d px of %d' % ((max(u for u, _ in us) - min(u for u, _ in us)) * TEX, (max(v for _, v in us) - min(v for _, v in us)) * TEX, TEX))
 
 # ---------------------------------------------------------------- 4b. bake
-def bake_images(cls, ob, outdir, size=None, stem=None, high=None):
+def bake_images(cls, ob, outdir, size=None, stem=None, high=None, detail=()):
     """(size, stem: the first-person arms' own maps, <cls>_fp_albedo.webp at FP_TEX; high: a detailed version to bake
-    from onto ob - its colour, occlusion, normals, roughness and coverage - selected to active)"""
+    from onto ob - its colour, occlusion, normals, roughness and coverage - selected to active; detail: HIGH's objects,
+    baked over the texels they lie on and nowhere else)"""
     TEX = size or globals()['TEX']; stem = stem or cls
+    detail = [o for o in detail if o and o.type == 'MESH' and o.data.polygons]
+    for o in detail: o.hide_render = True   # (out of the character's own passes: its occlusion rays would strike them)
     setup_render(1)
     sc = SCENE
     sc.cycles.samples = 4 if QUICK else 16
@@ -2096,8 +2362,11 @@ def bake_images(cls, ob, outdir, size=None, stem=None, high=None):
         nt = m.node_tree
         if old: nt.links.new(old, nt.nodes['Material Output'].inputs['Surface'])
         nt.nodes.remove(em); nt.nodes.remove(nt.nodes['cov_cc'])
-    # combine: albedo * AO, alpha = coverage
     A = np.array(alb.pixels[:], dtype=np.float32).reshape(-1, 4)
+    Nm = np.array(nrm.pixels[:], dtype=np.float32).reshape(-1, 4)
+    R = np.array(rgh.pixels[:], dtype=np.float32).reshape(-1, 4)
+    if detail: bake_detail(ob, detail, new_img, target, A, Nm, R)
+    # combine: albedo * AO, alpha = coverage
     O = np.array(ao.pixels[:], dtype=np.float32).reshape(-1, 4)
     Sx = np.array(ao_self.pixels[:], dtype=np.float32).reshape(-1, 4)
     skin_px = np.abs(Sx[:, 0] - Sx[:, 1]) < 0.02                     # (baked grey: a skin texel)
@@ -2109,8 +2378,6 @@ def bake_images(cls, ob, outdir, size=None, stem=None, high=None):
     A[:, :3] *= (0.45 + 0.55 * occ)
     A[:, 3] = C[:, 0] if high is None else 1.0   # (baked from a high version: where a ray found none of it the coverage is 0, and the arms have no cards to cut out)
     alb.pixels = A.ravel().tolist()
-    Nm = np.array(nrm.pixels[:], dtype=np.float32).reshape(-1, 4)
-    R = np.array(rgh.pixels[:], dtype=np.float32).reshape(-1, 4)
     Nm[:, 2] = R[:, 0]
     nrm.pixels = Nm.ravel().tolist()
     sc.view_settings.view_transform = 'Standard'; sc.view_settings.look = 'None'
@@ -2123,6 +2390,52 @@ def bake_images(cls, ob, outdir, size=None, stem=None, high=None):
         sc.render.image_settings.color_mode = 'RGBA' if im is alb else 'RGB'
         im.save_render(os.path.join(outdir, name), scene=sc)
     return alb, nrm
+
+DETAIL_CAGE = 0.003   # the detail pass's rays: from 3 mm out over the surface to 3 mm under it
+
+def bake_detail(ob, detail, new_img, target, A, Nm, R):
+    """HIGH's objects baked selected-to-active onto ob, only where a ray from it meets one of them: first a mask (each
+    detail object emitting white over a black map), then their colour, tangent normals and roughness, blended into
+    A / Nm / R (the character's own bake) by the mask. Rays reach DETAIL_CAGE either side of ob's surface, so a seam
+    or buckle lying on a part marks that part alone, not one a few centimetres under it."""
+    sc = SCENE; TEX = int(round(math.sqrt(A.shape[0])))
+    for o in detail: o.hide_render = False
+    bk = sc.render.bake
+    old = (bk.use_selected_to_active, bk.cage_extrusion, bk.max_ray_distance, bk.use_clear, bk.margin)
+    bk.use_selected_to_active = True; bk.cage_extrusion = DETAIL_CAGE; bk.max_ray_distance = DETAIL_CAGE * 2
+    select_only(ob, *detail)
+    # the mask: white emission on every detail object, over a map cleared to black (rays meeting nothing leave it)
+    em = bpy.data.materials.new('detail_mask'); em.use_nodes = True; nt = em.node_tree
+    for n in list(nt.nodes):
+        if n.type != 'OUTPUT_MATERIAL': nt.nodes.remove(n)
+    e = nt.nodes.new('ShaderNodeEmission'); e.inputs[0].default_value = (1, 1, 1, 1)
+    nt.links.new(e.outputs[0], nt.nodes['Material Output'].inputs['Surface'])
+    saved = [(o, [m for m in o.data.materials]) for o in detail]
+    for o in detail:
+        o.data.materials.clear(); o.data.materials.append(em)
+    mask = new_img('detail_mask', alpha=False); target(mask)
+    mask.pixels = [0.0, 0.0, 0.0, 1.0] * (TEX * TEX)
+    bk.use_clear = False; bk.margin = 0
+    bpy.ops.object.bake(type='EMIT', uv_layer='atlas')
+    for o, ms in saved:
+        o.data.materials.clear()
+        for m in ms: o.data.materials.append(m)
+    bk.use_clear = True; bk.margin = 2
+    da = new_img('detail_albedo'); target(da); bpy.ops.object.bake(type='DIFFUSE', pass_filter={'COLOR'}, uv_layer='atlas')
+    dn = new_img('detail_normal', alpha=False, noncolor=True); target(dn); bpy.ops.object.bake(type='NORMAL', normal_space='TANGENT', uv_layer='atlas')
+    dr = new_img('detail_rough', alpha=False, noncolor=True); target(dr); bpy.ops.object.bake(type='ROUGHNESS', uv_layer='atlas')
+    M = np.clip(np.array(mask.pixels[:], dtype=np.float32).reshape(-1, 4)[:, :1], 0.0, 1.0)
+    DA = np.array(da.pixels[:], dtype=np.float32).reshape(-1, 4)
+    DN = np.array(dn.pixels[:], dtype=np.float32).reshape(-1, 4)
+    DR = np.array(dr.pixels[:], dtype=np.float32).reshape(-1, 4)
+    A[:, :3] = A[:, :3] * (1 - M) + DA[:, :3] * M
+    Nm[:, :2] = Nm[:, :2] * (1 - M) + DN[:, :2] * M
+    R[:, :1] = R[:, :1] * (1 - M) + DR[:, :1] * M
+    print('DETAIL', len(detail), 'objects over', int((M[:, 0] > 0.5).sum()), 'texels')
+    bk.use_selected_to_active, bk.cage_extrusion, bk.max_ray_distance, bk.use_clear, bk.margin = old
+    for o in detail: o.hide_render = True
+    select_only(ob)
+    bpy.data.materials.remove(em)
 
 SMALL_TEX = 1024   # the phones' and tablets' copy of each class's maps (loadCharacters' small)
 
@@ -4272,7 +4585,7 @@ def main():
         lod0 = join_character(cls, objs, rig)
         if '--no-cull' not in argv: cull_hidden(lod0, rig)
         pack_atlas(lod0)
-        bake_images(cls, lod0, OUT)
+        bake_images(cls, lod0, OUT, detail=HIGH)
         if '--save-lod0' in argv or '--no-cache' not in argv:   # the joined, culled, atlased character before its levels: <dir>/<cls>.blend (--stage lods starts from it)
             d_ = argv[argv.index('--save-lod0') + 1] if '--save-lod0' in argv else CACHE; os.makedirs(d_, exist_ok=True)
             lod0['lod0_of'] = cls
