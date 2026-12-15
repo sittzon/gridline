@@ -769,7 +769,12 @@ frame (wrap `drawGrassLayer`) and compare frame times: a single pass's cost by s
 dry and damp patches, the sward; drifted sand, snow) and a blade's lower third takes it, lit as the ground is (facing
 up), so a tuft grows out of the ground rather than standing on it as a dark spike; winter's straw comes up through
 the snow. ~0.08 ms at 1920x1080 (with the terrain's noise, heath, moss and forest floor too it was 0.34: every vertex
-works it out). `BF.renderer.grassRoot = 0` to compare. Still open: trampling, tyre marks.
+works it out). `BF.renderer.grassRoot = 0` to compare.
+*Edge-on blades (2026-12-15):* a blade seen edge on turns part of its width across the view (Ghost of Tsushima's
+grass), so a clump needs fewer for the same fullness: near clumps 11 strands (were 14), the middle band 8 (10), far
+tufts 6 (8). ~0.3 ms cheaper at 1920x1080 and at least as full. Drawing the tiles nearest first gained nothing on an
+M1 (its GPU hides covered pixels whatever the order; it might on Intel / NVIDIA, unmeasured). Still open: trampling,
+tyre marks.
 
 **3e.** The moiré fix from Stage 0; foam where waves meet a shore and round hulls and bridge piers; rain rings;
 a wet band on sand and rock above the waterline; shallow-water caustics on the islands.

@@ -78,7 +78,7 @@ export const fxBase = () => (deviceClass() === 'desktop' ? 2048 : 1024);   // (m
 const SHADOW_FADE = 0.3;       // shortest fade of a re-cast shadow map in over the previous one (s): low sun, re-casting often
 const SHADOW_FADE_MAX = 1.6;   // longest: each fade lasts as long as the sun takes to move on a step, so they run into each other
 const GRASS_TILE = 16;
-const GRASS_NEAR_FULL = 2.5;   // m: near-field tiles starting closer than this get the full 14-strand clumps
+const GRASS_NEAR_FULL = 2.5;   // m: near-field tiles starting closer than this get the full 11-strand clumps
 const LAMP_PASSES = [[false], [false, true], [true]];   // (renderer.terrainLamps: the terrain's variants to draw with)
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 // the smooth patch of ground round the camera (SMOOTH_GROUND in shaders.js; visual only): its half size in grid
@@ -1129,9 +1129,9 @@ export class Renderer {
     this.falling = new Set();
     this.setFoliage();
 
-    // far field: tufts of 8 thin blades every 0.5 m (4 broad ones had read as dark spikes on a lawn from 10 to 40 m out:
-    // the fuller ones cost ~0.3 ms at 1920x1080, paid for by the blades' cheaper shadows); near field: dense clumps of
-    // thin strands every 0.17 m
+    // far field: tufts of 6 thin blades every 0.5 m (4 broad ones had read as dark spikes on a lawn from 10 to 40 m out);
+    // near field: dense clumps of 11 thin strands every 0.17 m. A blade seen edge on turns part of its width across the
+    // view (GRASS_VS), so fewer blades fill as much: 8 and 14 without it, ~0.3 ms dearer at 1920x1080 (M1 Pro)
     // indexed: the triangle list's shared corners become one vertex each (a quad shades 4 vertices, not 6)
     const mkGrass = (geo) => {
       const seen = new Map(), verts = [], idx = [];
@@ -1147,13 +1147,13 @@ export class Renderer {
       gl.bindVertexArray(null); return o;
     };
     this.makeGrass = (opts) => mkGrass(grassGeometry(opts));   // (dev: a layer's clump remade from the console, BF.renderer.grassNearMid = BF.renderer.makeGrass({...}))
-    this.grass = mkGrass(grassGeometry({ blades: 8, spread: 0.17, wMin: 0.016, wMax: 0.028, segs: 2, hMin: 0.6, hMax: 1.0, lean: [0.05, 0.22], seed: 5 }));
-    this.grassNear = mkGrass(grassGeometry({ blades: 14, spread: 0.11, wMin: 0.007, wMax: 0.016, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
+    this.grass = mkGrass(grassGeometry({ blades: 6, spread: 0.17, wMin: 0.016, wMax: 0.028, segs: 2, hMin: 0.6, hMax: 1.0, lean: [0.05, 0.22], seed: 5 }));
+    this.grassNear = mkGrass(grassGeometry({ blades: 11, spread: 0.11, wMin: 0.007, wMax: 0.016, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
     // sparser stand-ins for the outer tiles of each layer: fewer, wider blades with fewer segments (same coverage)
     this.grassLo = mkGrass(grassGeometry({ blades: 2, spread: 0.1, wMin: 0.06, wMax: 0.085, segs: 1 }));
     this.grassNearLo = mkGrass(grassGeometry({ blades: 6, spread: 0.11, wMin: 0.014, wMax: 0.03, segs: 2, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
-    // the near field's middle band (beyond GRASS_NEAR_FULL): 10 slightly wider strands per clump instead of 14
-    this.grassNearMid = mkGrass(grassGeometry({ blades: 10, spread: 0.11, wMin: 0.008, wMax: 0.018, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
+    // the near field's middle band (beyond GRASS_NEAR_FULL): 8 slightly wider strands per clump instead of 11
+    this.grassNearMid = mkGrass(grassGeometry({ blades: 8, spread: 0.11, wMin: 0.008, wMax: 0.018, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
 
     // the water: one plane at the waterline in WATER_TILE squares, row by row; only the tiles where water can show (the
     // ground in them dips below the waterline, or they lie off the map: waterTiles) and in the view are drawn

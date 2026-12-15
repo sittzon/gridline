@@ -1981,6 +1981,12 @@ void main(){
   float widen = uAAWiden > 0.5 && hwW > 0.0 ? clamp(0.55 * px / hwW, 1.0, 6.0) : 1.0;
   vec2 sideR = mat2(c, -s, s, c) * aBlade.zw;
   p.xz += sideR * aBlade.x * hwW * (widen - 1.0);
+  // a blade seen edge on covers almost nothing: part of its width is turned across the view (Ghost of Tsushima's
+  // grass), so every blade a clump draws fills some of the picture and a clump needs fewer (renderer: 11 and 6, were
+  // 14 and 8). It follows where the camera stands, not where it looks, so turning the view doesn't swim it
+  { vec2 vd = uCamPos.xz - pos; vd /= max(length(vd), 1e-3);
+    float e = abs(dot(sideR, vd));
+    p.xz += vec2(-vd.y, vd.x) * aBlade.x * hwW * widen * 0.8 * smoothstep(0.5, 1.0, e); }
   vCov = 1.0 / widen;
   // wind bends blades downwind with rolling gust waves
   float t = aBlade.y;
