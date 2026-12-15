@@ -1129,7 +1129,9 @@ export class Renderer {
     this.falling = new Set();
     this.setFoliage();
 
-    // far field: sparse 4-blade tufts every 0.5 m; near field: dense clumps of thin strands every 0.17 m
+    // far field: tufts of 8 thin blades every 0.5 m (4 broad ones had read as dark spikes on a lawn from 10 to 40 m out:
+    // the fuller ones cost ~0.3 ms at 1920x1080, paid for by the blades' cheaper shadows); near field: dense clumps of
+    // thin strands every 0.17 m
     // indexed: the triangle list's shared corners become one vertex each (a quad shades 4 vertices, not 6)
     const mkGrass = (geo) => {
       const seen = new Map(), verts = [], idx = [];
@@ -1144,7 +1146,8 @@ export class Renderer {
       buf(new Uint16Array(idx), gl.ELEMENT_ARRAY_BUFFER);
       gl.bindVertexArray(null); return o;
     };
-    this.grass = mkGrass(grassGeometry({ blades: 4, spread: 0.1, wMin: 0.035, wMax: 0.05, segs: 2 }));
+    this.makeGrass = (opts) => mkGrass(grassGeometry(opts));   // (dev: a layer's clump remade from the console, BF.renderer.grassNearMid = BF.renderer.makeGrass({...}))
+    this.grass = mkGrass(grassGeometry({ blades: 8, spread: 0.17, wMin: 0.016, wMax: 0.028, segs: 2, hMin: 0.6, hMax: 1.0, lean: [0.05, 0.22], seed: 5 }));
     this.grassNear = mkGrass(grassGeometry({ blades: 14, spread: 0.11, wMin: 0.007, wMax: 0.016, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
     // sparser stand-ins for the outer tiles of each layer: fewer, wider blades with fewer segments (same coverage)
     this.grassLo = mkGrass(grassGeometry({ blades: 2, spread: 0.1, wMin: 0.06, wMax: 0.085, segs: 1 }));

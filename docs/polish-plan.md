@@ -755,6 +755,18 @@ priority once the world is up and eased in when complete; 2K stays a choice, pho
 Settings can turn it off and remove the files. Check the title-to-play time and the first minutes' frame times
 don't move while it downloads and decodes.
 
+*3d, first pass (2026-12-15): more grass for less.* The far layer's tufts are 8 thin blades spread over 17 cm
+(were 4 broad ones over 10): from 10 to 40 m out the grass reads as meadow, not dark spikes on a lawn. Paid for in
+the blades' shading, which measuring showed was the grass's dearest part: the clouds' shadow is worked out per
+vertex (`vCloud`; three noise lookups a pixel had been ~0.33 ms of ~1.6 at 1920x1080) and the sun's shadow takes
+four filtered taps (`grassTap`, not the soft preset's 16: ~0.1 ms). A clump left out by the layer's edge fade or
+the biome's density now leaves before any texture is read. M1 Pro, field view, 1920x1080: grass 1.6 ms (1.7-2.1
+before), its near layer ~1.0 (1.25-1.5); town view 0.45 (0.52). Tried and dropped: each clump's setup worked out
+once into float textures by a pre-pass (slower: three RGBA32F reads a vertex), packing the varyings, and leaving
+the far layer out under the near one - none measurable. To compare reliably here, draw the grass several times a
+frame (wrap `drawGrassLayer`) and compare frame times: a single pass's cost by switching it off swings 0.3 ms.
+Still open: roots in the terrain's colour, trampling, tyre marks.
+
 **3e.** The moiré fix from Stage 0; foam where waves meet a shore and round hulls and bridge piers; rain rings;
 a wet band on sand and rock above the waterline; shallow-water caustics on the islands.
 
