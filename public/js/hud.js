@@ -271,7 +271,10 @@ export class Hud {
     this.flagEls = map.flags.map((f, i) => {
       delete this.cache['f' + i];
       const d = document.createElement('div'); d.className = 'flag'; d.textContent = f.name; d.title = f.title || f.name;
-      if (f.bunker) { d._hp = document.createElement('i'); d._hp.className = 'hp'; d.appendChild(d._hp); }   // (an AA bunker's health against bombs: S.bunkers)
+      if (f.bunker) {   // (an AA bunker's health: S.bunkers, by its index in map.base.bunkers - found here, since update()'s view has no map)
+        d._hp = document.createElement('i'); d._hp.className = 'hp'; d.appendChild(d._hp);
+        d._bk = map.base?.bunkers?.findIndex((b) => b.flag === i) ?? -1; d._title = d.title;
+      }
       this.el.flagrow.appendChild(d); return d;
     });
     for (let i = 0; i < (map.railways || []).length; i++) {   // the armoured train (shared/train.js): held as a flag is
@@ -334,8 +337,8 @@ export class Hud {
       this.flagPrev[i] = f.cap;
       if (hot !== el._hot) { el._hot = hot; el.classList.toggle('hot', hot); }
       if (el._hp) {   // an AA bunker's health bar over its token; a ruin crossed out
-        const k = g.map.base?.bunkers?.findIndex((b) => b.flag === i) ?? -1, h = k >= 0 ? g.strike?.bunkers?.[k] ?? 1 : 1;
-        if (el._h !== h) { el._h = h; el._hp.style.transform = `scaleX(${h.toFixed(3)})`; el._hp.style.background = h > 0.5 ? '#e9ece4' : h > 0.25 ? '#f2c14e' : '#ff6b5b'; el.classList.toggle('ruin', h === 0); el.title = h === 0 ? `${g.map.flags[i].title} · destroyed` : g.map.flags[i].title; }
+        const k = el._bk, h = k >= 0 ? g.strike?.bunkers?.[k] ?? 1 : 1;
+        if (el._h !== h) { el._h = h; el._hp.style.transform = `scaleX(${h.toFixed(3)})`; el._hp.style.background = h > 0.5 ? '#e9ece4' : h > 0.25 ? '#f2c14e' : '#ff6b5b'; el.classList.toggle('ruin', h === 0); el.title = h === 0 ? `${el._title} · destroyed` : el._title; }
       }
       const here = !!g.capture && g.capture.id === el.textContent;
       if (here !== el._here) { el._here = here; el.classList.toggle('here', here); }
