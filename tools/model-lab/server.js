@@ -26,6 +26,8 @@ import { DEFAULT_ROTATION } from '../../server/rotation.js';
 import { parseLevelKey, isSavedMap } from '../../shared/levels.js';
 import { biome } from '../../shared/biomes.js';
 import { TICK_RATE } from '../../shared/constants.js';
+import { generateMap } from '../../shared/map.js';
+import { strikeLayout } from '../../shared/gen/base.js';
 import { runChecks } from './checks.js';
 import { readModels } from '../blender/model-packs.js';
 import { measureAsset } from './measure.js';
@@ -46,6 +48,13 @@ const body = (req, max) => new Promise((ok, fail) => {
   req.on('end', () => ok(Buffer.concat(parts))); req.on('error', fail);
 });
 const fileId = (id) => id.replace(':', '-');
+// the strike bunkers' three kinds (shared/gen/base.js), in the Showpieces tab: drawn from primitives by the client
+// (main.js writeBunker, BF.debugBunkers) round the server's own colliders, so they're laid out on a real strike map -
+// Bitter Saddle's (seed 20, team 0's base: a box, a round and a hill bunker with its tunnel) - and each one's visible
+// boxes (not the ghosts its dressing draws), guns and record kept relative to its middle and floor (bunkers())
+const BUNKER_LEVEL = 20, BUNKER_TEAM = 0;
+const BUNKER_ASSETS = [['box', 'AA bunker (box)'], ['round', 'AA bunker (round)'], ['hill', 'AA bunker (hill, tunnel)']]
+  .map(([k, name]) => ({ id: `show:bunker-${k}`, kind: 'show', name, bunker: k, meshes: [], parts: [], tris: null, findings: [] }));
 
 export async function createLab({ port = 8094, level = 'map:opus-crossing', log = console.log } = {}) {
   // the maps it stages on: the one it was started on and the default rotation's (the bar's Map; /lab/api/map)
@@ -70,7 +79,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
   let checks = null, checkedAt = 0;
   const catalogue = () => {   // worked out again when the model files change
     const stamp = ['models.json', 'characters.bin'].map((f) => { try { return readFileSync(join(ROOT, 'public/models', f)).length; } catch { return 0; } }).join(':');   // (models.json: it lists the packs and their sizes)
-    if (!checks || checkedAt !== stamp) { checks = runChecks(ROOT); checkedAt = stamp; }
+    if (!checks || checkedAt !== stamp) { checks = [...runChecks(ROOT), ...BUNKER_ASSETS]; checkedAt = stamp; }
     return checks;
   };
 
@@ -99,11 +108,37 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
   }
   modelVersion();
   const measured = new Map();   // (measure.js's results by asset and its meshes' hashes)
+  let bunkerSet = null;
+  function bunkers() {   // (worked out once, on first asking: ~1 s to generate the map and lay the base out)
+    if (bunkerSet) return bunkerSet;
+    const data = generateMap(game.levelInfo(BUNKER_LEVEL));
+    strikeLayout(data, BUNKER_TEAM);
+    const out = {}, list = data.base.bunkers;
+    const nearest = (x, z) => list.reduce((bi, b, i) => (Math.hypot(b.cx - x, b.cz - z) < Math.hypot(list[bi].cx - x, list[bi].cz - z) ? i : bi), 0);
+    list.forEach((b) => { if (!out[b.kind]) out[b.kind] = { b: { ...b, team: BUNKER_TEAM }, boxes: [], guns: [] }; });
+    for (const x of data.boxes) {
+      if (x.surface !== 'bunker' || x.ghost) continue;
+      const b = list[nearest((x.min[0] + x.max[0]) / 2, (x.min[2] + x.max[2]) / 2)], o = out[b.kind];
+      if (o.b.cx !== b.cx) continue;   // (another bunker of a kind already taken)
+      if (Math.max(Math.abs(x.min[0] - b.cx), Math.abs(x.max[0] - b.cx), Math.abs(x.min[2] - b.cz), Math.abs(x.max[2] - b.cz)) > 30) continue;   // (the base's own, nearer this bunker than the others)
+      if (x.max[1] - b.y0 < -0.4) continue;   // (what the ground hides in the game: footings down to the lowest under it, cut at the plate)
+      o.boxes.push([x.min[0] - b.cx, Math.max(x.min[1] - b.y0, -0.4), x.min[2] - b.cz, x.max[0] - b.cx, x.max[1] - b.y0, x.max[2] - b.cz]);
+    }
+    for (const sp of data.vehicleSpawns) {
+      if (sp.type !== 13 && sp.type !== 14) continue;
+      const b = list[nearest(sp.x, sp.z)], o = out[b.kind];
+      if (o.b.cx !== b.cx) continue;
+      o.guns.push({ type: sp.type, x: sp.x - b.cx, y: sp.y != null ? sp.y - b.y0 : 0, z: sp.z - b.cz, yaw: sp.yaw });
+    }
+    for (const o of Object.values(out)) { o.b.cx = 0; o.b.cz = 0; o.b.y0 = 0; o.b.g -= list.find((b) => b.kind === o.b.kind).y0; }
+    return (bunkerSet = out);
+  }
 
   async function api(req, res, name, url) {
     if (req.method === 'POST' && req.headers.origin !== origins[0] && req.headers.origin !== origins[1]) { res.writeHead(403, HEADERS); return res.end(); }
     if (name === 'catalogue' && req.method === 'GET') return sendJson(res, 200, { ok: true, assets: catalogue(), notes: await readJson(join(OUT, 'notes.json'), {}), resolved: readResolved() }, HEADERS);
     if (name === 'maps' && req.method === 'GET') return sendJson(res, 200, mapList(), HEADERS);
+    if (name === 'bunkers' && req.method === 'GET') return sendJson(res, 200, { ok: true, bunkers: bunkers() }, HEADERS);
     // the motion capture's takes in 3D (tools/mocap/out/takes/*.3d.json), to play on the rig: the list, and one
     if (name === 'mocap' && req.method === 'GET') {
       const take = url.searchParams.get('take');

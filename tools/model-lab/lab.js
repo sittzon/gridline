@@ -26,6 +26,25 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const KINDS = [['char', 'Characters'], ['clip', 'Animations'], ['veh', 'Vehicles'], ['weapon', 'Weapons'], ['prop', 'Props'], ['struct', 'Structures'], ['show', 'Showpieces'], ['legacy', 'Legacy']];
 const VEH = { tank: [0, 0], tankb: [0, 1], jeep: [1, 0], jeepb: [1, 1], heli: [2, 0], helib: [2, 1], boat: [4, 0],
   apc: [5, 0], apcb: [5, 1], aa: [6, 0], aab: [6, 1], theli: [7, 0], thelib: [7, 1], hmg: [8, 0], tow: [9, 0] };   // [type (VT), make]
+// the Showpieces drawn as the game draws them rather than as loose meshes: the strike round's flyable bomber
+// (VT.BOMBER, writeBomber's bb_* in its side's colours, props turning, held up its belly's depth over the plate)
+const SHOW_VEH = { bomber: [12, 0] };
+const vehOf = (a) => (a.kind === 'veh' ? VEH[a.id.slice(4)] : a.kind === 'show' ? SHOW_VEH[a.id.slice(5)] : null);
+// and the strike bunkers (the server's /lab/api/bunkers: one of each kind off a real strike map, its visible
+// colliders, guns and record relative to its middle and floor), dressed by the game's writeBunker (BF.debugBunkers)
+let bunkerSet = null, bunkerAsk = null;
+const bunkerOf = (a) => {
+  if (!a?.bunker) return null;
+  if (!bunkerSet && !bunkerAsk) bunkerAsk = fetch('/lab/api/bunkers').then((r) => r.json()).then((j) => { bunkerSet = j.bunkers; fit(); });
+  return bunkerSet?.[a.bunker] || null;
+};
+function bunkerExtent(B) {   // (its colliders, its dressing's footprint - a hill bunker's mound behind it - and the guns)
+  const lo = [Infinity, 0, Infinity], hi = [-Infinity, 4, -Infinity];
+  for (const x of B.boxes) for (let k = 0; k < 3; k++) { lo[k] = min(lo[k], k === 1 ? max(x[1], -1) : x[k]); hi[k] = max(hi[k], x[k + 3]); }
+  const r = B.b.kind === 'hill' ? 13 : B.b.kind === 'round' ? 12 : 9;
+  for (const k of [0, 2]) { lo[k] = min(lo[k], -r); hi[k] = max(hi[k], r); }
+  return { lo, hi };
+}
 const TAGS = ['looks right', 'proportions', 'silhouette', 'shading / normals', 'texture', 'colour', 'LOD pop', 'LOD holes', 'too heavy', 'clipping', 'animation pop', 'foot sliding', 'loop seam', 'pose', 'scale'];
 const LIGHTS = { noon: null, morning: { time: 8, cloud: 0.2 }, evening: { time: 18.6, cloud: 0.25 }, overcast: { time: 13, cloud: 0.95 }, night: { time: 23.5, cloud: 0.1 } };
 const LOD_COL = ['#5fe676', '#ffd127', '#ff4d38'];
@@ -339,6 +358,9 @@ function layout(a) {
 // how big an asset is (metres), for the camera and the row of levels
 function extent(a) {
   if (soldierish(a)) return { lo: [-0.4, 0, -0.4], hi: [0.4, 1.85, 0.4] };
+  if (a.id === 'show:bomber') return { lo: [-15.8, 0, -11.2], hi: [15.8, 8.1, 12.8] };   // (bb_body's box, lifted 2.1 m: frame)
+  const BK = a.bunker && bunkerOf(a);
+  if (a.bunker) return BK ? bunkerExtent(BK) : { lo: [-9, 0, -9], hi: [9, 4, 9] };
   if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
     const t = VEH[a.id.slice(4)][0];
     if (t >= 5) {   // the newer vehicles: from their hull box (plus the gun ahead, and the transport's rotors)
@@ -351,7 +373,7 @@ function extent(a) {
   return { lo: L.lo, hi: L.hi };
 }
 let lastT = performance.now(), driveWheel = 0, rotor = 0, gait = 0;
-const vehs = [], soldiers = [], meshes = [];
+const vehs = [], soldiers = [], meshes = [], bunkers = [];
 const vehPool = [];   // (kept from frame to frame: the game writes the level it drew each at into it, v.lod, and paces its frames)
 function frame(now) {
   requestAnimationFrame(frame);
@@ -369,7 +391,7 @@ function frame(now) {
   rotor += (S.drive ? 28 : 0) * dt; gait += dt * (clip ? 0 : S.walk) * 1.9;
   const E = extent(a), across = rowStep(E);
   const levels = lodsOf(a), yaw = S.turn + PI;   // (facing the camera's starting side, +z)
-  soldiers.length = 0; vehs.length = 0; meshes.length = 0;
+  soldiers.length = 0; vehs.length = 0; meshes.length = 0; bunkers.length = 0;
   levels.forEach((lod, i) => {
     const ox = stage.x + (i - (levels.length - 1) / 2) * across, oz = stage.z, oy = stage.y;
     if (soldierish(a)) {
@@ -378,9 +400,25 @@ function frame(now) {
       soldiers.push({ x: ox, y: oy, z: oz, yaw, pitch: 0, team, cls, alive: 1, dead: 0, reload: 0, weapon: S.weapon, prim: S.weapon === 0 ? S.prim : 0,
         crouch: !clip && S.stance === 'crouch', prone: !clip && S.stance === 'prone', ads: !clip && S.ads, speed: v, vx: fx * v, vz: fz * v, vy: 0, walk: gait,   // (walk: the gait phase, as main.js keeps for every remote soldier; the primitive soldier, BF.primitiveSoldiers, needs it)
         clip, clipU: S.u, bare: clip ? S.bare : false, lod: lod ?? undefined, ...BF.labSoldier });   // (S.bare starts on, a clip's own arms; then the user's. BF.labSoldier: anything more for every soldier, e.g. { mud: 1, markN: 1, marks } - main.js pushSoldierRow)
-    } else if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
-      const [type, make] = VEH[a.id.slice(4)];
-      vehs.push(Object.assign(vehPool[i] ||= {}, { id: 'lab' + i, type, team: make, make, x: ox, y: oy + (type === 4 ? 0.55 : 0), z: oz, yaw, pitch: S.vPitch * PI / 180, roll: S.vRoll * PI / 180, alive: true,
+    } else if (a.bunker) {
+      const B = bunkerOf(a);
+      if (!B) return;
+      const c = camPose(), d = hypot(ox - c.pos[0], oy - c.pos[1], oz - c.pos[2]), q = R.qualityName === 'low' ? 0.5 : R.qualityName === 'medium' ? 0.8 : 1;
+      const lv = lod ?? (d < 70 * q ? 0 : d < 240 * q ? 1 : 2), turn = yaw - PI;   // (drawBunkers' distances; turned with the turntable from its own way)
+      bunkers.push({ b: { ...B.b, cx: ox, cz: oz, y0: oy, o: B.b.o - turn * 2 / PI }, lod: lv });
+      mat4.compose(tmpM, ox, oy, oz, turn, 0, 0, 1, 1, 1);
+      for (const [x0, y0, z0, x1, y1, z1] of B.boxes) {   // (the colliders the static pass draws in the game, in BASE_LOOK.bunker's concrete)
+        const m = mat4.create(); mat4.compose(m, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, 0, 0, 0, x1 - x0, y1 - y0, z1 - z0); mat4.multiply(m, tmpM, m);
+        meshes.push({ shape: SHAPE.BOX, m, col: [0.46, 0.45, 0.42], mat: MAT.CONCRETE, wear: 0, name: 'colliders', lod: lv });
+      }
+      B.guns.forEach((g, k) => {   // (its pit's flak, a hill bunker's heavy flak on its roof: the game's vehicles)
+        const cs = Math.cos(turn), sn = Math.sin(turn);
+        vehs.push(Object.assign(vehPool[i * 4 + k] ||= {}, { id: 'lab' + (i * 4 + k), type: g.type, team: 0, make: 0, x: ox + g.x * cs + g.z * sn, y: oy + g.y, z: oz - g.x * sn + g.z * cs, yaw: g.yaw + turn, pitch: 0, roll: 0, alive: true,
+          turret: g.yaw + turn, gun: 0.4, recoil: 0, lights: S.lamps, wheel: 0, steer: 0, rotor: 0, throttle: 0, fuel: 1, forceLod: lod ?? undefined }));
+      });
+    } else if (vehOf(a)) {
+      const [type, make] = vehOf(a);
+      vehs.push(Object.assign(vehPool[i] ||= {}, { id: type === 12 ? i : 'lab' + i, type, team: make, make, x: ox, y: oy + (type === 4 ? 0.55 : type === 12 ? 2.1 : 0), z: oz, yaw, pitch: S.vPitch * PI / 180, roll: S.vRoll * PI / 180, alive: true,
         turret: yaw, gun: 0, recoil: 0, lights: S.lamps, wheel: driveWheel, steer: 0, rotor, throttle: S.drive ? 1 : 0, fuel: 1, forceLod: lod ?? undefined }));   // (recoil: the barrel's offset - left out, the tank's barrel was NaN and not drawn)
     } else {
       const L = layout(a), base = a.id.slice(a.id.indexOf(':') + 1);
@@ -408,9 +446,9 @@ function frame(now) {
   });
   hitShapes(a, clip);
   const fp = S.view === 'fp' && heldOf(a);
-  if (fp) { hits.length = 0; soldiers.length = 0; vehs.length = 0; meshes.length = 0; }   // (first person: the weapon is in the player's hands, nothing on the stage)
+  if (fp) { hits.length = 0; soldiers.length = 0; vehs.length = 0; meshes.length = 0; bunkers.length = 0; }   // (first person: the weapon is in the player's hands, nothing on the stage)
   BF.debugViewModel = fp ? { ...fp, ads: S.fpAds ? 1 : 0, reload: S.fpReload } : null;
-  BF.debugSoldiers = soldiers; BF.debugVehicles = vehs; BF.debugMeshes = S.stage === 'studio' && S.plate ? meshes.concat(platform(E, levels.length)) : meshes;
+  BF.debugSoldiers = soldiers; BF.debugVehicles = vehs; BF.debugBunkers = bunkers; BF.debugMeshes = S.stage === 'studio' && S.plate ? meshes.concat(platform(E, levels.length)) : meshes;
   R.shadowOrigin = S.stage === 'studio' ? stageAt : null; stageAt[0] = stage.x; stageAt[1] = stage.y; stageAt[2] = stage.z;
   if (R.skip.clouds && R.cloudDome && R.cloudDome !== clearedDome && R.clearCloudDome()) clearedDome = R.cloudDome;
   holdCam();
@@ -702,6 +740,7 @@ function drawCard() {
   if (a.kind === 'char') nums = table([['', 'lod0', 'lod1', 'lod2'], ['triangles', ...a.tris.map(fmt)], ['vertices', ...a.lods.map((l) => fmt(l.verts))], ['vs lod0', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]) + `<p class="dim">${a.bones} bones · ${a.height} m</p>`;
   else if (a.kind === 'clip') nums = `<p>${a.frames} frames at ${a.fps} fps · ${a.secs} s${a.loop ? ' · loops' : ''}${a.speed ? ` · ${a.speed} m/s` : ''} · largest step ${a.peakStepDeg}°</p>` +
     (a.mocap ? `<p class="dim">Motion capture: ${esc(a.mocap)}, ${a.cams} cameras${a.legScale ? ` · legs scaled ×${a.legScale.toFixed(2)} to the rig's` : ' · putting it on the rig…'}</p><p><label><input type="checkbox" id="mlcut_inplace"${S.mocapInPlace ? ' checked' : ''}> in place (the hips kept over the spot)</label></p>` + cutPanel(a) : '');
+  else if (a.bunker) { const E = extent(a); nums = `<p class="dim">Drawn from primitives by the game (<code>writeBunker</code> in main.js) round the server's own colliders, as laid out on Bitter Saddle's strike base (seed 20) · ${E.hi.map((v, k) => round((v - E.lo[k]) * 10) / 10).join(' × ')} m</p>`; }
   else {
     nums = table([['', 'full', '_l1', '_l2'], ['triangles', ...a.tris.map(fmt)], ['vs full', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]);
     if (a.parts.length > 1) nums += `<details><summary>${a.parts.length} meshes</summary>${table([['mesh', 'full', '_l1', '_l2'], ...a.parts.map((p) => [p.name, ...p.tris.map((t) => (t == null ? '–' : fmt(t)))])])}</details>`;

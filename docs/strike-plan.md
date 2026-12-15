@@ -262,7 +262,8 @@ Every step below bumps `PROTOCOL_VERSION`:
 5. **Bots.** AA gunners, the bunker fight, repair, scripted bomb runs. Then trial rounds at even and odd bot counts
    (team 0 then has a bot more) with both sides attacking, as `CLAUDE.md`'s level balance asks.
 6. **Finish.** Sound (the bombs' whistle, the flak barrage's density, the air-raid siren at the base when the radar
-   sees bombers), music cues, the model lab (`show:` bomber flyable, bunker), telemetry (a raid's particle and
+   sees bombers), music cues, the model lab (done: `show:bomber`, and `show:bunker-box` / `-round` / `-hill` - the lab server lays
+   out Bitter Saddle's strike base, `/lab/api/bunkers`, and the game dresses each one, `BF.debugBunkers`), telemetry (a raid's particle and
    destruction cost on a phone: a stick of 6 on a town-sized base is the new worst case for `patchStatic` and the
    support graph), the scoreboard's air stats (sorties, bombs on target, bombers downed).
 

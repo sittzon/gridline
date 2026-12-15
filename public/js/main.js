@@ -2168,7 +2168,7 @@ function writeBunker(w, b, lod, night) {
     const L = Math.hypot(u1 - u0, v1 - v0), n = Math.max(1, Math.round(L / 0.6)), yaw = Math.atan2(-(v1 - v0), u1 - u0);
     for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; RB(u0 + (u1 - u0) * t, v0 + (v1 - v0) * t, y + 0.12, yaw + (rnd() - 0.5) * 0.12, 0, (rnd() - 0.5) * 0.06, L / n * 0.97, 0.24, 0.36, rnd() < 0.3 ? BK.bagDry : col, MAT.SANDBAG, SHAPE.BOX); }
   };
-  if (kind === 'round') return writeRoundBunker(w, lod, night, BX, RB, bags, rnd);
+  if (kind === 'round') return writeRoundBunker(w, lod, night, BX, RB, bags, rnd, b.team ?? map.base.team);
   const [paintA, paintB] = bunkerPaint(), H = 2.6, top = 3.3;
   if (hill) writeMound(lod, RB, rnd);
   if (hill && b.tunnel) writeTunnel(w, b.tunnel, lod, night, BX, RB, hw, hd);
@@ -2214,7 +2214,7 @@ function writeBunker(w, b, lod, night) {
   if (lod < 2) {   // (a hill bunker's on the face toward its pit: its only door)
     const fu = hill ? 8 : 0, o = hill ? 1 : -1, F = (d) => fu + o * d;
     BX(Math.min(F(0), F(0.04)), 0.9, 0.95, Math.max(F(0), F(0.04)), 2.0, 1.4, BK.white, MAT.PAINT, SHAPE.BOX, 0.4);
-    BX(Math.min(F(0.04), F(0.05)), 0.95, 1.27, Math.max(F(0.04), F(0.05)), 1.95, 1.35, MAST_TEAM[map.base.team], MAT.PAINT);
+    BX(Math.min(F(0.04), F(0.05)), 0.95, 1.27, Math.max(F(0.04), F(0.05)), 1.95, 1.35, MAST_TEAM[b.team ?? map.base.team], MAT.PAINT);
     for (let k = 0; k < 3; k++) BX(Math.min(F(0.04), F(0.05)), 1.05, 1.0 + k * 0.08, Math.max(F(0.04), F(0.05)), 1.4 + (k % 2) * 0.35, 1.04 + k * 0.08, [0.1, 0.1, 0.1], MAT.PAINT);
     RB(F(0.25), 4.0, 2.3, 0, 0, 0, 0.32, 0.05, 0.08, BK.steel, MAT.METAL);
     RB(F(0.38), 4.0, 2.2, 0, 0, 0, 0.18, 0.22, 0.18, night ? BK.lamp : [0.55, 0.5, 0.35], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
@@ -2335,7 +2335,7 @@ function writeMound(lod, RB, rnd) {
 }
 // a round bunker (BUNKER.round): its pillbox a 24-sided ring of concrete under a slab and a shallow dome, a cupola on
 // top, a door at either end; its round pit open toward it. The colliders are the server's rows (shared/gen/base.js)
-function writeRoundBunker(w, lod, night, BX, RB, bags, rnd) {
+function writeRoundBunker(w, lod, night, BX, RB, bags, rnd, team) {
   const S = BUNKER.round, [cu, cv] = S.c, R = S.R, T = S.T, H = S.H, [paintA, paintB] = bunkerPaint();
   const n = 24, step = 2 * Math.PI / n, seg = 2 * R * Math.sin(step / 2) * 1.03, roof = H + 0.7;
   const at = (a, r, u = cu, v = cv) => [u + Math.cos(a) * r, v + Math.sin(a) * r];
@@ -2421,7 +2421,7 @@ function writeRoundBunker(w, lod, night, BX, RB, bags, rnd) {
   }
   if (lod < 2) {
     RA(Math.PI - 0.24, R + 0.03, 1.17, 1.1, 0.45, 0.04, BK.white, MAT.PAINT, SHAPE.BOX, 0.4);
-    RA(Math.PI - 0.24, R + 0.055, 1.31, 1.0, 0.08, 0.01, MAST_TEAM[map.base.team], MAT.PAINT);
+    RA(Math.PI - 0.24, R + 0.055, 1.31, 1.0, 0.08, 0.01, MAST_TEAM[team], MAT.PAINT);
     for (let k = 0; k < 3; k++) RA(Math.PI - 0.24, R + 0.055, 1.02 + k * 0.08, 0.5 + (k % 2) * 0.3, 0.04, 0.01, [0.1, 0.1, 0.1], MAT.PAINT);
     RB(cu - R - 0.25, cv, 2.3, 0, 0, 0, 0.32, 0.05, 0.08, BK.steel, MAT.METAL);
     RB(cu - R - 0.38, cv, 2.2, 0, 0, 0, 0.18, 0.22, 0.18, night ? BK.lamp : [0.55, 0.5, 0.35], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
@@ -7723,6 +7723,9 @@ function frameBody(now) {
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, d.key || 'dbg' + i));
   portraitSoldier();   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = d.forceLod ?? vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
+  // dev (the model lab): a strike bunker dressed as drawBunkers does, { b: a map.base.bunkers entry with its cx, y0, cz
+  // where it's to stand (o may be fractional: turned) and its side in team, lod }, written every frame
+  if (window.BF?.debugBunkers) for (const d of window.BF.debugBunkers) writeBunker(dyn, d.b, d.lod ?? 0, renderer.E.night > 0.5 ? 1 : 0);
   // dev (the model lab): any mesh alone, { m: 4x4 world matrix, shape: MESH[name], col, mat, wear }
   if (window.BF?.debugMeshes) for (const d of window.BF.debugMeshes) if (d.shape !== undefined) dyn.box(d.m, 0, 0, 0, 1, 1, 1, d.col, d.mat, d.shape, 0, 0, d.wear || 0);
   // the model lab's triangle count (BF.labTally): the instances its posed models wrote, by shape - a vehicle's wheels,
