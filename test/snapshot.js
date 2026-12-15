@@ -8,7 +8,7 @@ export function snapshotVehicles(r) {
   const phase = r.u8(); r.i8(); r.u16();
   assert.equal(phase, 0);
   r.u8(); r.u8(); r.u8();   // the series
-  if (r.u8()) { r.u8(); r.u8(); r.u8(); r.u8(); r.u16(); r.u8(); }   // (a strike round's part)
+  if (r.u8()) { r.u8(); r.u8(); r.u8(); r.u8(); r.u16(); r.u8(); r.u8(); r.u8(); r.u16(); r.u16(); r.u8(); for (let n = r.u8(); n > 0; n--) r.u8(); }   // (a strike round's part: ... the next take-off, how many up, the air war, the bunkers' health)
   readEnv(r, {});
   const flags = r.u8();
   for (let i = 0; i < flags * 2; i++) r.u8();

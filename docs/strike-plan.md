@@ -88,6 +88,14 @@ in the distance) when their radar - a bunker they hold - picks up an enemy bombe
 (`strikeSiren`). The kill feed names a bomb `BOMB`. The stats carry `mode` and the round's `strike` (attacker,
 integrity, reserve, aloft: `info()`, the lobby's summary), which both commanders show beside the biome; a strike
 round's history record carries `mode: 'strike'` (a conquest round's stays as it was).
+**The air war counted (2026-12-15):** each round tallies the bombers sent up, the bombs dropped and those that burst on
+a standing target (within its footprint and the blocks' blast reach, `bombLanded`) and the bombers lost (`S.air`, sent
+at the end of the snapshot's strike part), shown on the round-end card as `AIR WAR · 5 SORTIES · 31/48 BOMBS ON TARGET ·
+3 BOMBERS DOWN`; each soldier's own - sorties flown as pilot, bombs on target, bombers downed (`st.sorties` /
+`bombsOn` / `downed`) - in their round summary (`E.SUMMARY`'s last three bytes). Music: the cues need nothing of their
+own - the losing and last-stand beds follow the tickets, which in a strike round are the base's integrity and the
+bombers left. Telemetry: a strike round's samples carry `raid` (the blasts and blocks felled in the window), and
+`npm run telemetry` sets the frame p95 and hitches of the windows with 20+ blocks down beside the quieter ones.
 
 ## The round
 
@@ -289,6 +297,31 @@ map; the strike part of the snapshot ends with `inAir`, so the deploy screen's B
   right, not an extra.
 - **Desync of aircraft far out.** Precision drops at ±2048 m, but nothing collides out there. Keep the prediction
   test at the air zone's edge.
+
+## Decided (2026-12-15)
+
+- **No defending fighters.** The defenders meet the bombers with flak alone, as decision 4 below has it.
+- **Bunkers: bombers can destroy them, ground explosives can't.** This replaces decision 3's "captured, not
+  destroyed" and the `airproof` rule in Problems 2: a bunker stands against grenades, rockets and shells, and only the
+  bombers' bombs bring it down.
+- **Built (2026-12-15): it breaks as a building does, and a ruin is gone for the round.** (A first take - a health bar
+  worn down by bombs and a ruin drawn over the whole bunker - was dropped for this.) A bunker's concrete is blocks
+  (`shared/gen/base.js`: the square and hill pillbox's walls in 2 m pieces, its roof slab in 2.15 m panels, the pit's
+  walls in 2 m pieces; the round one's invisible rows; each `STRIKE.bunkerHp.block` hp, 450 - over a bomb's `blockDmg`, so
+  two bombs close together break a block) marked `bombOnly`: only a bomber's bombs damage them (`damageBoxesInRadius`'s
+  `bomb`; `damageBox` never), and what they held up falls as a house's does (the support graph). Its floors, racks, a
+  hill bunker's mound, tunnel and buried back (`BUNKER.hill.buried`) stand. Its health is the share of its concrete (by
+  volume) standing (`map.base.bunkers[].boxes`, `checkBunkers` in `game.js` after every destruction); under
+  `ruin` (0.55) it's a ruin for the round: its guns (the pit's FLAKPIT, a hill bunker's heavy flak) wrecked and never
+  back (`v.gone`), its radar dark, nobody rebuilds it, still a flag to take and deploy at; the pilot whose bomb did it
+  gets `score` (400). A hill bunker's heavy flak goes as soon as its turret's block falls with the roof. The snapshot's
+  strike part ends with each bunker's health (u8, 0 a ruin); the flag row draws a bar over each bunker's token and
+  strikes a ruin through, *AA BUNKER B DESTROYED*. The client's dressing hangs off its blocks (`bunkerBlocks` /
+  `bunkerPieceGone` in `main.js`, as a target's: a piece goes with a block it's part of, or with the one it rests on),
+  cached on which stand; a bombed round bunker is drawn in finer pieces (its ring in 72 segments, its slab and dome in
+  rings of sectors laid along the dome's curve), whole as it was built. In the model lab and an untouched bunker
+  nothing changed. Bot pilots weigh the bunkers as targets beside the base's (`BOT_STRIKE.bunker`). Bombed in a test
+  each fell to 3-4 sticks aimed at it.
 
 ## Decisions (2026-12-10)
 

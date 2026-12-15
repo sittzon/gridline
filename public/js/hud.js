@@ -86,7 +86,9 @@ const SQUAD_COLOR = '#5dff7a';   // (a vivid green: found at a glance on the map
 const SQUAD_TAG = 250;   // m a squadmate's tag shows over the battle (the rest of the team's: 70)
 // the vehicles a view has: the list handed in, else the game's own (the deploy screen's callers pass the state as it is)
 // a strike round's radar warning (docs/strike-plan.md): an enemy bomber within STRIKE.radar of a bunker our side holds
-const onRadar = (g, v) => !!g.strike && v.type === 12 && v.team !== g.team && g.map.flags.some((f, i) => f.bunker && g.flags?.[i]?.owner === g.team && Math.hypot(v.x - f.x, v.z - f.z) < STRIKE.radar);
+// (a bunker bombed to a ruin sees nothing: S.bunkers, main.js bunkerSees)
+const bunkerRuin = (g, i) => { const k = g.map.base?.bunkers?.findIndex((b) => b.flag === i) ?? -1; return k >= 0 && g.strike?.bunkers?.[k] === 0; };
+const onRadar = (g, v) => !!g.strike && v.type === 12 && v.team !== g.team && g.map.flags.some((f, i) => f.bunker && g.flags?.[i]?.owner === g.team && !bunkerRuin(g, i) && Math.hypot(v.x - f.x, v.z - f.z) < STRIKE.radar);
 // a plane's mark on a map: a cross of wings and fuselage, nose along yaw
 function planeMark(ctx, x, y, yaw, sz, col) {
   ctx.save(); ctx.translate(x, y); ctx.rotate(-yaw);
@@ -269,6 +271,7 @@ export class Hud {
     this.flagEls = map.flags.map((f, i) => {
       delete this.cache['f' + i];
       const d = document.createElement('div'); d.className = 'flag'; d.textContent = f.name; d.title = f.title || f.name;
+      if (f.bunker) { d._hp = document.createElement('i'); d._hp.className = 'hp'; d.appendChild(d._hp); }   // (an AA bunker's health against bombs: S.bunkers)
       this.el.flagrow.appendChild(d); return d;
     });
     for (let i = 0; i < (map.railways || []).length; i++) {   // the armoured train (shared/train.js): held as a flag is
@@ -330,6 +333,10 @@ export class Hud {
       const hot = Math.abs(f.cap) < 1 && now - (el._moved || -1e9) < 500;
       this.flagPrev[i] = f.cap;
       if (hot !== el._hot) { el._hot = hot; el.classList.toggle('hot', hot); }
+      if (el._hp) {   // an AA bunker's health bar over its token; a ruin crossed out
+        const k = g.map.base?.bunkers?.findIndex((b) => b.flag === i) ?? -1, h = k >= 0 ? g.strike?.bunkers?.[k] ?? 1 : 1;
+        if (el._h !== h) { el._h = h; el._hp.style.transform = `scaleX(${h.toFixed(3)})`; el._hp.style.background = h > 0.5 ? '#e9ece4' : h > 0.25 ? '#f2c14e' : '#ff6b5b'; el.classList.toggle('ruin', h === 0); el.title = h === 0 ? `${g.map.flags[i].title} · destroyed` : g.map.flags[i].title; }
+      }
       const here = !!g.capture && g.capture.id === el.textContent;
       if (here !== el._here) { el._here = here; el.classList.toggle('here', here); }
     }
@@ -1263,7 +1270,9 @@ export class Hud {
     const struck = strike && !draw ? strikeWhy(strike, winner) : '';   // (a strike round: how it was decided)
     const sub = over ? `${TEAM_NAMES[winner]} WINS THE MATCH` : struck ? struck : draw ? `NO SIDE HOLDS ${esc(mapName || 'THE FIELD')}` : `${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}`;
     const tally = series ? `<div class="series"><span class="n">${TEAM_NAMES[0]}</span><b class="n">${series.wins[0]}</b>–<b class="s">${series.wins[1]}</b><span class="s">${TEAM_NAMES[1]}</span>${over ? '' : ` · FIRST TO ${series.to}`}</div>` : '';
-    const html = `<div class="res">${res}</div><div class="sub">${sub}</div>${tally}`
+    // a strike round's air war: what went up, how many bombs found a target, what was shot down
+    const A = strike?.air, air = A ? `<div class="series">AIR WAR · ${A.sorties} SORTIE${A.sorties === 1 ? '' : 'S'} · ${A.hits}/${A.dropped} BOMBS ON TARGET · ${A.downed} BOMBER${A.downed === 1 ? '' : 'S'} DOWN</div>` : '';
+    const html = `<div class="res">${res}</div><div class="sub">${sub}</div>${tally}${air}`
       + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? `${kd.kills}/${kd.deaths}` : '')}</div>`
       + (summary ? summaryHtml(summary) : '')
       + (over ? `<div class="next">BACK TO THE LOBBY IN ${Math.ceil(timer)} S</div>`
@@ -1295,7 +1304,7 @@ function summaryHtml(s) {
   const kd = s.deaths ? (s.kills / s.deaths).toFixed(2) : String(s.kills);
   const place = s.place === 1 ? '1st' : s.place === 2 ? '2nd' : s.place === 3 ? '3rd' : `${s.place}th`;
   const nums = [['SCORE', s.score], ['PLACE ON THE TEAM', place], ['KILLS', s.kills], ['DEATHS', s.deaths], ['K/D', kd], ['HEADSHOTS', s.heads], ['BEST LIFE', s.bestLife ? `${s.bestLife} kills` : 0],
-    ['LONGEST KILL', s.longest ? `${s.longest} m` : 0], ['REVIVES', s.revives], ['HEALTH GIVEN', s.healed], ['REPAIRED', s.repaired ? `${s.repaired}%` : 0], ['FLAGS', s.captures], ['VEHICLES', s.vehicles], ['AMMO GIVEN', s.resupplies]]
+    ['LONGEST KILL', s.longest ? `${s.longest} m` : 0], ['REVIVES', s.revives], ['HEALTH GIVEN', s.healed], ['REPAIRED', s.repaired ? `${s.repaired}%` : 0], ['FLAGS', s.captures], ['VEHICLES', s.vehicles], ['SORTIES', s.sorties], ['BOMBS ON TARGET', s.bombsOn], ['BOMBERS DOWNED', s.downed], ['AMMO GIVEN', s.resupplies]]
     .filter(([k, v], i) => i < 5 || (v && v !== '0'));
   const medals = [];
   for (let i = MEDALS.length - 1; i >= 0; i--) if (s.medals & (1 << i)) medals.push(`<div class="m" title="${MEDALS[i].desc}">${medalSvg(MEDALS[i].id, 38)}<b>${MEDALS[i].name}</b></div>`);

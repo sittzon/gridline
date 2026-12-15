@@ -13,7 +13,7 @@ import { VT, VW, VDEF, seatWorld, entryOf, toWorld, distToVehicle, isHeli, isAir
 // its lead (lead: the share of the target's travel it leads by, plus up to leadSkill more with skill, so poorer
 // gunners trail), a defender at a bunker crewing its gun (gun: the chance on spawning there), engineers to the base
 // from mend m
-export const BOT_STRIKE = { air: 0.4, on: 10, out: 380, alt: 150, look: 260, flak: 900, lead: 0.8, leadSkill: 0.2, gun: 0.75, mend: 160 };
+export const BOT_STRIKE = { bunker: 1.2, air: 0.4, on: 10, out: 380, alt: 150, look: 260, flak: 900, lead: 0.8, leadSkill: 0.2, gun: 0.75, mend: 160 };
 
 // Bots hopping into a helicopter a human flies (heliLift): within reach of it on foot, it no more than alt metres over
 // the ground and slower than speed m/s; each bot rolls chance once per helicopter, again after reroll seconds.
@@ -1037,17 +1037,20 @@ export class BotBrain {
       return this.push(0, 0, 0);
     }
     // the target: the standing part of the base worth most, kept until it's mostly down
-    const standing = (t) => t.boxes.reduce((n, id) => n + (g.map.alive[id] ? 1 : 0), 0) / t.boxes.length;
+    // what it may bomb: the base's targets, then the AA bunkers still standing (STRIKE.bunkerHp: a ruin's flak is silenced
+    // for the round), each by what it's worth as it stands
+    const aims = S ? [...S.targets, ...(g.map.base?.bunkers || []).map((b, k) => ({ x: b.cx, z: b.cz, bunker: k, value: BOT_STRIKE.bunker }))] : [];
+    const standing = (t) => (t.bunker != null ? S.bunkers[t.bunker] : t.boxes.reduce((n, id) => n + (g.map.alive[id] ? 1 : 0), 0) / t.boxes.length);
     let run = this.run;
-    if (!run || run.veh !== v.id || !S || standing(S.targets[run.t]) < 0.3) {
+    if (!run || run.veh !== v.id || !S || !aims[run.t] || standing(aims[run.t]) < (aims[run.t].bunker != null ? 1e-3 : 0.3)) {
       if (!S) return this.push(0, 0, 0.5);
       let bt = 0, bv = -1;
-      // (its value as it stands, by how much a stick breaks: a heavy block soaks bombs up)
-      const soft = (t) => { let hp = 0, n = 0; for (const id of t.boxes) if (g.map.alive[id]) { hp += g.map.boxes[id].maxHp || 160; n++; } return n ? 160 / (hp / n) : 0; };
-      S.targets.forEach((t, i) => { const w = t.value * standing(t) * soft(t) * (S.spots?.[i] > g.tick ? STRIKE.spot.pick : 1) * (0.7 + Math.random() * 0.6); if (w > bv) { bv = w; bt = i; } });   // (one spotted for the bombers: first)
+      // (its value as it stands, by how much a stick breaks: a heavy block soaks bombs up; a bunker standing counts whole)
+      const soft = (t) => { if (t.bunker != null) return 1; let hp = 0, n = 0; for (const id of t.boxes) if (g.map.alive[id]) { hp += g.map.boxes[id].maxHp || 160; n++; } return n ? 160 / (hp / n) : 0; };
+      aims.forEach((t, i) => { const w = t.value * (t.bunker != null ? Math.ceil(standing(t)) : standing(t)) * soft(t) * (S.spots?.[i] > g.tick ? STRIKE.spot.pick : 1) * (0.7 + Math.random() * 0.6); if (w > bv) { bv = w; bt = i; } });   // (one spotted for the bombers: first)
       run = this.run = { veh: v.id, t: bt, mode: 'run', stick: 0 };
     }
-    const T = S.targets[run.t], f = bombFall(v, g.map), dist = Math.hypot(T.x - v.x, T.z - v.z), throwD = Math.hypot(f[0] - v.x, f[2] - v.z);
+    const T = aims[run.t], f = bombFall(v, g.map), dist = Math.hypot(T.x - v.x, T.z - v.z), throwD = Math.hypot(f[0] - v.x, f[2] - v.z);
     const W = v.w[0], loaded = W.mag > 0 && W.reload <= 0;
     const humanBomb = v.occ[1] >= 0 && !g.players.get(v.occ[1])?.bot;   // (a player at the bombsight drops them: the bot just flies the run)
     // round again: out over the middle of the map (the attackers' side of the target, away from the edge behind the

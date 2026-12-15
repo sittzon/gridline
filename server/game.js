@@ -4,6 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
   BONUS, STRIKE,
+  BUNKER,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import { passPath, rampAt, jumpTime } from '../shared/flyover.js';
@@ -739,6 +740,51 @@ export class Game {
     for (const q of this.players.values()) if (q.team === p.team && q.conn) this.evTo(q).u8(E.SPOT).u8(veh ? 1 : 0).u8(target).u8(SPOT.secs * 10);
     return true;
   }
+  // a strike round's bomb bursting (the air war's tally): on a target if within its footprint and the blocks' blast
+  // radius of it, standing (S.air, and its bomber's pilot's st.bombsOn)
+  bombLanded(x, z, ownerId, reach) {
+    const S = this.strike;
+    S.air.dropped++;
+    S.bomber = ownerId;   // (whose bomb brought down whatever falls now: checkBunkers)
+    const on = S.targets.some((t) => {
+      const q = (t.o ?? 0) & 1, hw = (q ? t.d : t.w) / 2 + reach, hd = (q ? t.w : t.d) / 2 + reach;
+      return Math.abs(x - t.x) <= hw && Math.abs(z - t.z) <= hd && integrityOf(this.map, [t]) > 0;
+    });
+    if (!on) return;
+    S.air.hits++;
+    const p = this.players.get(ownerId);
+    if (p && p.team === S.attacker) this.stat(p, 'bombsOn');
+  }
+  // after blocks fall in a strike round: each AA bunker's health is the share (by volume) of its concrete standing
+  // (map.base.bunkers[].boxes: only bombs break it, shared/gen/base.js); under STRIKE.bunkerHp.ruin it's a ruin for the
+  // round - the pilot whose bomb did it (S.bomber, the last bomb's) paid `score`, its gun and heavy flak wrecked and never
+  // back (v.gone), its radar dark (the client: S.bunkers in the snapshot), still a flag. A hill bunker's heavy flak goes
+  // as soon as the roof under its turret does.
+  checkBunkers() {
+    const S = this.strike, list = this.map.base?.bunkers, H = STRIKE.bunkerHp, alive = this.map.alive, boxes = this.map.boxes;
+    if (!list || !S?.bunkers || this.phase) return;
+    const vol = (id) => { const b = boxes[id]; return (b.max[0] - b.min[0]) * (b.max[1] - b.min[1]) * (b.max[2] - b.min[2]); };
+    const p = this.players.get(S.bomber), pilot = p && p.team === S.attacker ? p : null;
+    const wreck = (b, test) => {
+      for (const v of this.vehicles) {
+        if (v.spawn.flag !== b.flag || !VDEF[v.type].bunker || !test(v)) continue;
+        if (v.alive) this.destroyVehicle(v, pilot);
+        v.gone = true; v.wreckUntil = Infinity;   // (its wreck stays in the ruin; it never comes back this round)
+      }
+    };
+    list.forEach((b, i) => {
+      if (!(S.bunkers[i] > 0) || !b.boxes?.length) return;
+      if (b.turret != null && !alive[b.turret]) wreck(b, (v) => v.type === VT.HFLAK);
+      let all = 0, up = 0;
+      for (const id of b.boxes) { const v = vol(id); all += v; if (alive[id]) up += v; }
+      S.bunkers[i] = all ? up / all : 1;
+      if (S.bunkers[i] >= H.ruin) return;
+      S.bunkers[i] = 0;
+      if (pilot) { pilot.score += H.score; this.rosterDirty = true; }
+      wreck(b, () => true);
+      this.log(`[strike] AA bunker ${this.map.flags[b.flag]?.name ?? i} destroyed`);
+    });
+  }
   // a strike round's base target (S.targets[i]) spotted by an attacker for the bombers: standing, within STRIKE.spot.range,
   // in sight (the ray reaches its own blocks) and near the aim; marked for the attackers STRIKE.spot.secs (S.spots,
   // E.SPOT kind 2) - on their HUDs and in the bombsights, and a bot pilot goes for it first (bots.js thinkBomber)
@@ -1222,7 +1268,7 @@ export class Game {
       if (!v.alive) {
         if (!v.hidden) this.stepWreck(v);
         if (!v.hidden && this.tick >= v.wreckUntil) v.hidden = 1;
-        if (!v.spawn.strike && this.tick >= v.wreckTick + this.respawnDelay(v) * TICK_RATE) this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn);   // (a strike round's bomber: its slot waits for the next one off the reserve, launchBomber)
+        if (!v.spawn.strike && !v.gone && this.tick >= v.wreckTick + this.respawnDelay(v) * TICK_RATE) this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn);   // (a strike round's bomber: its slot waits for the next one off the reserve, launchBomber)
         continue;
       }
       const driver = v.occ[0] >= 0 ? this.players.get(v.occ[0]) : null;
@@ -1385,6 +1431,7 @@ export class Game {
     // the burnt-out wreck (its fire burns in it) stays until the vehicle respawns, but no longer than the type's own time
     v.wreckUntil = this.tick + VDEF[v.type].respawn * TICK_RATE;
     this.evAll().u8(E.VDESTROY).u8(v.id).u8(attacker ? attacker.id : 255);
+    if (isPlane(v.type) && this.strike && this.phase === 0) { this.strike.air.downed++; if (attacker && attacker.team !== v.team) this.stat(attacker, 'downed'); }   // (the air war's tally)
     for (let i = 0; i < SEATS_MAX; i++) {
       const p = v.occ[i] >= 0 && this.players.get(v.occ[i]);
       v.occ[i] = -1;
@@ -1669,7 +1716,7 @@ export class Game {
       if (!p.conn || p.bot) continue;
       const st = p.st || newStats(), place = 1 + all.filter((q) => q.team === p.team && q.score > p.score).length;
       this.evTo(p).u8(E.SUMMARY).u16(u16(Math.max(0, p.score))).u16(u16(p.kills)).u16(u16(p.deaths)).u8(u8(st.heads)).u8(u8(st.bestLife)).u16(u16(st.longest))
-        .u8(u8(st.revives)).u16(u16(st.healed)).u16(u16(st.repaired)).u8(u8(st.captures)).u8(u8(st.vehicles)).u8(u8(st.resupplies)).u8(u8(place)).u16(p.medals);
+        .u8(u8(st.revives)).u16(u16(st.healed)).u16(u16(st.repaired)).u8(u8(st.captures)).u8(u8(st.vehicles)).u8(u8(st.resupplies)).u8(u8(place)).u16(p.medals).u8(u8(st.sorties)).u8(u8(st.bombsOn)).u8(u8(st.downed));
     }
     this.rosterDirty = true;
   }
@@ -1853,6 +1900,7 @@ export class Game {
   }
   // spareTrack: a blast of the train's own (trainShot) - the track it runs on isn't cut by it
   explode(x, y, z, boom, radius, dmg, blockDmg, blockRadius, ownerId, weapon, crater = null, vehDmg = dmg, excludeVeh = -1, spareTrack = false) {
+    if (weapon === KW.BOMB && this.strike && this.phase === 0) this.bombLanded(x, z, ownerId, blockRadius);
     for (let i = this.projectiles.length - 1; i >= 0; i--) {   // (spawn beacons in reach: wrecked)
       const pr = this.projectiles[i];
       if (pr.type === PROJ.BEACON && Math.hypot(pr.x - x, pr.y - y, pr.z - z) < Math.max(BEACON.blast, radius * 0.5)) this.hurtBeacon(pr, BEACON.hp);
@@ -1884,7 +1932,7 @@ export class Game {
       if (d < radius * 0.8) this.damageVehicle(v, vehDmg * (1 - d / (radius * 0.8)), owner, weapon);
     }
     this.blastOwner = owner;   // credited if this brings a mast down on someone
-    const out = damageBoxesInRadius(this.map, x, y, z, blockRadius, blockDmg, [], spareTrack ? this.trackIds() : null);
+    const out = damageBoxesInRadius(this.map, x, y, z, blockRadius, blockDmg, [], spareTrack ? this.trackIds() : null, weapon === KW.BOMB);
     if (boom !== BOOM.GRENADE) {
       // big blasts topple nearby trees and lamp posts
       const tr = Math.min(3.2, blockRadius);
@@ -1936,6 +1984,7 @@ export class Game {
     const w = this.evAll().u8(E.DESTROY).u16(ids.length);
     for (const id of ids) w.u16(id | (ids.fell && ids.fell.has(id) ? 0x8000 : 0));
     this.checkTowers(ids);
+    if (this.strike) this.checkBunkers();
   }
 
   // A mast with two fundaments gone starts to fall now and lands TOWER.fall seconds later (updateTowers), when its
@@ -2604,7 +2653,9 @@ export class Game {
     const targets = base ? base.targets.map((t) => ({ ...t, vol: t.boxes.reduce((v, id) => v + boxVolume(this.map.boxes[id]), 0) })) : placeholderTargets(this.map, 1 - attacker);
     if (base) this.flags.forEach((fs, i) => { if (this.map.flags[i].bunker) { fs.owner = 1 - attacker; fs.cap = fs.owner ? 1 : -1; } });   // (the defenders start holding their bunkers)
     for (const v of this.vehicles || []) if (VDEF[v.type].bunker) v.team = this.flags[v.spawn.flag]?.owner >= 0 ? this.flags[v.spawn.flag].owner : v.team;
-    this.strike = { attacker, targets, reserve: this.strikeRule('reserve'), aloft: 0, integ: 1, raw: 1, worn: 0, secs: this.strikeRule('secs'), why: null };
+    // air: the round's air war for the round-end card - bombers sent up, bombs dropped and on a target, bombers lost
+    // bunkers: each AA bunker's health, the share of its concrete standing (map.base.bunkers' order; checkBunkers), 0 a ruin
+    this.strike = { attacker, bunkers: (base?.bunkers || []).map(() => 1), bomber: -1, targets, reserve: this.strikeRule('reserve'), aloft: 0, integ: 1, raw: 1, worn: 0, secs: this.strikeRule('secs'), why: null, air: { sorties: 0, dropped: 0, hits: 0, downed: 0 } };
     this.strikeTickets();
   }
   // an attacker deploying into a bomber: a free seat in one already flying (the pilot's first), else the next one off
@@ -2616,8 +2667,10 @@ export class Game {
       const n = VDEF[v.type].seats.length, i = v.occ.findIndex((o, k) => o < 0 && k < n);
       if (i >= 0 && i < seat) { best = v; seat = i; }
     }
-    if (p.bot && seat > 0) { const nv = this.launchBomber(p.team); if (nv) { best = nv; seat = 0; } }   // (a bot: a bomber of its own sooner than a gunner's seat)
-    if (!best) { best = this.launchBomber(p.team); seat = 0; }
+    let fresh = false;
+    if (p.bot && seat > 0) { const nv = this.launchBomber(p.team); if (nv) { best = nv; seat = 0; fresh = true; } }   // (a bot: a bomber of its own sooner than a gunner's seat)
+    if (!best) { best = this.launchBomber(p.team); seat = 0; fresh = !!best; }
+    if (fresh) this.stat(p, 'sorties');   // (its pilot flies the sortie)
     if (!best) return false;
     this.deployAt(p, best.x, best.y, best.z, best.yaw);
     const s = p.s;
@@ -2648,7 +2701,7 @@ export class Game {
     const sp = (PLANE.min + PLANE.max) / 2;
     Object.assign(v, { y, onGround: 0, throttle: 0.5, vx: -Math.sin(yaw) * sp, vz: -Math.cos(yaw) * sp, vy: 0, emptySince: this.tick });
     this.vehicles[id] = v;
-    S.reserve--; S.aloft++; S.nextSortie = this.tick + this.strikeRule('sortie') * TICK_RATE;
+    S.reserve--; S.aloft++; S.air.sorties++; S.nextSortie = this.tick + this.strikeRule('sortie') * TICK_RATE;
     this.strikeTickets();
     return v;
   }
@@ -2846,7 +2899,9 @@ export class Game {
     }
     c.u8(this.roundsToWin).u8(this.series[0]).u8(this.series[1]);   // the series (0 rounds to win: none)
     const S = this.strike;   // a strike round (docs/strike-plan.md): attacker, integrity in halves of a percent, reserve, aloft, seconds left
-    if (S) c.u8(1).u8(S.attacker).u8(Math.round(S.integ * 200)).u8(S.reserve).u8(S.aloft).u16(Math.ceil(S.secs)).u8(Math.min(255, Math.ceil(Math.max(0, (S.nextSortie || 0) - this.tick) / TICK_RATE))).u8(this.strikeRule('inAir'));   // (then the seconds until the next bomber may take off and how many may be up: the deploy screen's Bomber row)
+    if (S) c.u8(1).u8(S.attacker).u8(Math.round(S.integ * 200)).u8(S.reserve).u8(S.aloft).u16(Math.ceil(S.secs)).u8(Math.min(255, Math.ceil(Math.max(0, (S.nextSortie || 0) - this.tick) / TICK_RATE))).u8(this.strikeRule('inAir'))
+      .u8(Math.min(255, S.air.sorties)).u16(Math.min(65535, S.air.dropped)).u16(Math.min(65535, S.air.hits)).u8(Math.min(255, S.air.downed));
+      if (S) { c.u8(S.bunkers.length); for (const h of S.bunkers) c.u8(h > 0 ? Math.max(1, Math.ceil(h * 255)) : 0); }   // (each AA bunker's health, 0 a ruin)   // (then the seconds until the next bomber may take off and how many may be up: the deploy screen's Bomber row; the air war's tally: the round-end card)
     else c.u8(0);
     writeEnv(c, { ...this.env.state, wet: this.envPhys.wet });
     c.u8(this.flags.length);

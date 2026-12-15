@@ -119,7 +119,7 @@ export const MEDALS = [
 export const MEDAL_MVP = MEDALS.length - 1;
 // the round's stats a soldier's medals and round summary are worked out from (life: kills since the last death;
 // burst: kill times within the last few seconds)
-export const newStats = () => ({ heads: 0, life: 0, bestLife: 0, burst: [], bestBurst: 0, longest: 0, knife: 0, vehicles: 0, revives: 0, healed: 0, repaired: 0, resupplies: 0, captures: 0, spots: 0, orders: 0, masts: 0 });
+export const newStats = () => ({ heads: 0, life: 0, bestLife: 0, burst: [], bestBurst: 0, longest: 0, knife: 0, vehicles: 0, revives: 0, healed: 0, repaired: 0, resupplies: 0, captures: 0, spots: 0, orders: 0, masts: 0, sorties: 0, bombsOn: 0, downed: 0 });   // (sorties, bombsOn, downed: a strike round's air war)
 export const AID = { HEAL: 0, KIT: 1, AMMO: 2, REPAIR: 3, GAVE: 4, SPOT: 5, ORDER: 6, ASSIST: 7, VASSIST: 8, DRIVER: 9, HEALED: 10, REVIVED: 11, REPAIRED: 12 };
 // bonus points beyond the kill (server/game.js; each told to whoever earned it, E.AID, and shown in the HUD's bonus
 // feed): a kill assist - assistMin damage or more on a soldier in the assistWindow s before someone else killed them;
@@ -350,6 +350,11 @@ export const STRIKE = {
   bomb: { radius: 11, dmg: 160, blockDmg: 320, blockRadius: 5, crater: [4.2, 0.9], vehDmg: 300 },
   stick: { n: 6, gap: 9 },
   air: 490,   // (the bombers' zone: x and z within this of the middle - inside the wire's 512 m positions; shared/vehicles.js stepPlane)
+  // an AA bunker's concrete breaks as a building's does, but only to bombs (shared/gen/base.js: each block `block` hp,
+  // bombOnly - ground explosives and bullets can't hurt it); with under `ruin` of it (by volume) standing it's a ruin for
+  // the round - its gun and heavy flak wrecked and never back, its radar dark, still a flag to take (game.js
+  // checkBunkers); `score` to the pilot whose bomb did it
+  bunkerHp: { block: 450, ruin: 0.55, score: 400 },
   bunkers: 3, bunkerSpread: 1.25, bunkerR: [70, 220], bunkerSky: 22, bunkerThin: 40, radar: 280,   // (the AA bunkers round the base, each a flag of the strike map: shared/gen/base.js; radar: the holders see bombers within it of one, hud.js)
   flakK: 1.7, flakReach: 3,   // (a flak round bursting within its radius + flakReach m of a bomber's airframe: vehDmg x flakK, less the further off - game.js flakNear)
   // an attacker spotting a base target for the bombers (B at it: game.js spotBase): within range m and in sight, marked
@@ -368,7 +373,7 @@ export const STRIKE = {
 export const BUNKER = {
   box: { W: 15, D: 9, terrace: 3.6, berm: { h: 1.3, r: 4.5, ph: 0.9, pr: 3.2 } },   // (terrace: the most its ground may rise and fall over its footprint - levelSite cuts it into the slope)
   round: { W: 22, D: 13, terrace: 3.8, c: [6.5, 6.5], R: 6, T: 1, H: 2.8, pit: [17.5, 6.5], pitR: 3.9, pitT: 0.6, row: 0.35, door: 0.7, flag: [13, 1.8], berm: { h: 1.3, r: 5, ph: 0.9, pr: 3.5 } },
-  hill: { W: 15, D: 9, terrace: 3.6, rise: 2.0, back: 6, mound: { u: -1.5, v: 4.5, ru: 10, rv: 9.5, h: 7.5, sink: 2.6 }, cell: 1,
+  hill: { W: 15, D: 9, terrace: 3.6, rise: 2.0, back: 6, buried: 5.2, mound: { u: -1.5, v: 4.5, ru: 10, rv: 9.5, h: 7.5, sink: 2.6 }, cell: 1,
     // its tunnel (shared/gen/base.js digTunnel): from a door in the pillbox's back (u 0) back into the slope between walls
     // at v w[0]..w[1] (`wall` thick), flat for `flat` m, then stairs of `tread` x `rise` up to where its floor meets the
     // ground - at most `most` of them (else no tunnel) - and a landing `land` m long out onto the hillside; `head` m of

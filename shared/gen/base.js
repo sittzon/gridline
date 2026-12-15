@@ -430,12 +430,17 @@ export function strikeLayout(data, team) {
     placed.push([site.room[0] - 3, site.room[1] - 3, site.room[2] + 3, site.room[3] + 3]);
     const y0 = levelSite(site, site.floor), g = Math.min(site.lo, kind === 'hill' ? Infinity : shapeBank(site, y0)) - 0.35;   // (its walls down past the lowest ground under them)
     const tunnel = kind === 'hill' ? digTunnel(site, y0) : null;
-    const B = (u0, v0, u1, v1, ya, yb, kind, ghost) => {
-      const [xa, za] = P(u0, v0), [xb, zb] = P(u1, v1), id = add(xa, ya, za, xb, yb, zb, kind, 0, 'bunker');
+    // its concrete (hp: STRIKE.bunkerHp.block) breaks as a building's does, but only to bombs (bombOnly: ground explosives
+    // and bullets never touch it, shared/map.js damageBoxesInRadius); its floors, racks, a hill bunker's mound, tunnel and
+    // buried back stay. own: those blocks, the bunker's health (game.js checkBunkers) and what the client's dressing hangs off
+    const own = [], HP = STRIKE.bunkerHp.block;
+    const B = (u0, v0, u1, v1, ya, yb, kind, ghost, hp = 0) => {
+      const [xa, za] = P(u0, v0), [xb, zb] = P(u1, v1), id = add(xa, ya, za, xb, yb, zb, kind, hp, 'bunker');
       if (ghost) data.boxes[id].ghost = true;   // (drawn by the client: main.js writeBunker)
+      if (hp > 0) { data.boxes[id].bombOnly = true; own.push(id); }
       return id;
     };
-    let gu, gv, fu, fv, inner = 8, outer = 14;
+    let gu, gv, fu, fv, inner = 8, outer = 14, turret = -1;
     if (kind === 'round') {
       // a round pillbox and pit, their walls as rows of boxes across v (BUNKER.round.row m each, laid from the middle out:
       // each row's box inside the wall's curve - its outer end at the row's middle, its inner where the row is nearest the
@@ -443,7 +448,7 @@ export function strikeLayout(data, team) {
       const S = BUNKER.round, [cu, cv] = S.c, rows = Math.ceil((S.R + 0.5) / S.row);
       // ring(cu, cv, Ro, Ri, courses, door): courses [[ya, yb], ...]; door(j, side) -> the courses at a door's row on that
       // side (-1 toward u 0, +1 the other), or null for the ring's own
-      const ring = (u, v, Ro, Ri, courses, door, ghost = true) => {
+      const ring = (u, v, Ro, Ri, courses, door, ghost = true, hp = 0) => {
         for (let j = -rows; j < rows; j++) {
           const v0 = j * S.row, v1 = v0 + S.row, mid = Math.abs(v0 + S.row / 2), near = Math.min(Math.abs(v0), Math.abs(v1));
           if (mid >= Ro) continue;
@@ -451,18 +456,18 @@ export function strikeLayout(data, team) {
           const spans = near < Ri ? [[-xo, -Math.sqrt(Ri * Ri - near * near), -1], [Math.sqrt(Ri * Ri - near * near), xo, 1]] : [[-xo, xo, 0]];
           for (const [a, b, side] of spans) {
             if (b - a < 0.05) continue;
-            for (const [ya, yb] of (side && door(j, side)) || courses) B(u + a, v + v0, u + b, v + v1, ya, yb, ghost ? KIND.WALL : KIND.FLOOR, ghost);
+            for (const [ya, yb] of (side && door(j, side)) || courses) B(u + a, v + v0, u + b, v + v1, ya, yb, ghost ? KIND.WALL : KIND.FLOOR, ghost, hp);
           }
         }
       };
       const isDoor = (j) => (j + 0.5) * S.row > -S.door && (j + 0.5) * S.row < S.door;
-      ring(cu, cv, S.R, S.R - S.T, [[g, y0 + 1.6], [y0 + 1.95, y0 + S.H]], (j) => isDoor(j) ? [[y0 + 2.15, y0 + S.H]] : null);   // (a slit all round under the roof; a door at either end)
-      ring(cu, cv, S.R + 0.3, -1, [[y0 + S.H, y0 + S.H + 0.7]], () => null);   // the roof slab
-      ring(cu, cv, S.R - 0.6, -1, [[y0 + S.H + 0.7, y0 + S.H + 1.3]], () => null);   // (its dome, the lower part)
-      ring(cu, cv, S.R - 2.2, -1, [[y0 + S.H + 1.3, y0 + S.H + 1.8]], () => null);   // (and its crown)
-      B(cu - 0.3, cv - 0.3, cu + 0.3, cv + 0.3, g, y0 + S.H, KIND.WALL, true);   // (the column under the dome)
+      ring(cu, cv, S.R, S.R - S.T, [[g, y0 + 1.6], [y0 + 1.95, y0 + S.H]], (j) => isDoor(j) ? [[y0 + 2.15, y0 + S.H]] : null, true, HP);   // (a slit all round under the roof; a door at either end)
+      ring(cu, cv, S.R + 0.3, -1, [[y0 + S.H, y0 + S.H + 0.7]], () => null, true, HP);   // the roof slab
+      ring(cu, cv, S.R - 0.6, -1, [[y0 + S.H + 0.7, y0 + S.H + 1.3]], () => null, true, HP);   // (its dome, the lower part)
+      ring(cu, cv, S.R - 2.2, -1, [[y0 + S.H + 1.3, y0 + S.H + 1.8]], () => null, true, HP);   // (and its crown)
+      B(cu - 0.3, cv - 0.3, cu + 0.3, cv + 0.3, g, y0 + S.H, KIND.WALL, true, HP);   // (the column under the dome)
       const [pu, pv] = S.pit;
-      ring(pu, pv, S.pitR, S.pitR - S.pitT, [[g, y0 + 1.1]], (j, side) => side < 0 && isDoor(j) ? [] : null);   // the pit, open toward the pillbox
+      ring(pu, pv, S.pitR, S.pitR - S.pitT, [[g, y0 + 1.1]], (j, side) => side < 0 && isDoor(j) ? [] : null, true, HP);   // the pit, open toward the pillbox
       // floors over the ground lowered under it (shapeBank): the pillbox's and the pit's as discs of rows, their stepped
       // edges inside the walls, and the way between
       const disc = (u, v, Rr) => {
@@ -478,22 +483,25 @@ export function strikeLayout(data, team) {
     } else {
       // pillbox: u 0..8, v 0..8 (its front at u 0; a hill bunker's back, into the slope), walls of 2 m pieces, a slit along
       // the top course
-      const H = 2.6, T = 1, hill = kind === 'hill';
+      const H = 2.6, T = 1, hill = kind === 'hill', hp = (u) => hill && u < BUNKER.hill.buried ? 0 : HP;   // (a hill bunker's back, under its mound, stands)
       const run = (u0, v0, u1, v1, gap) => {   // a wall along u or v, T thick, a door gap [from, to] along it; the slit: a 0.35 m gap under the roof except at the corners
         const alongU = Math.abs(u1 - u0) > 0.1, L = alongU ? u1 - u0 : v1 - v0;
         for (let s0 = 0; s0 < L - 0.01; s0 += 2) {
           const s1 = Math.min(L, s0 + 2), mid = (s0 + s1) / 2;
-          if (gap && mid > gap[0] && mid < gap[1]) { const [ua, va] = alongU ? [u0 + s0, v0] : [u0, v0 + s0], [ub, vb] = alongU ? [u0 + s1, v0 + T] : [u0 + T, v0 + s1]; B(ua, va, ub, vb, y0 + 2.1, y0 + H, KIND.WALL); continue; }   // (the lintel over the door)
+          if (gap && mid > gap[0] && mid < gap[1]) { const [ua, va] = alongU ? [u0 + s0, v0] : [u0, v0 + s0], [ub, vb] = alongU ? [u0 + s1, v0 + T] : [u0 + T, v0 + s1]; B(ua, va, ub, vb, y0 + 2.1, y0 + H, KIND.WALL, false, hp((ua + ub) / 2)); continue; }   // (the lintel over the door)
           const corner = s0 < 0.5 || s1 > L - 0.5;
           const [ua, va] = alongU ? [u0 + s0, v0] : [u0, v0 + s0], [ub, vb] = alongU ? [u0 + s1, v0 + T] : [u0 + T, v0 + s1];
-          B(ua, va, ub, vb, g, y0 + (corner ? H : 1.55), KIND.WALL);
-          if (!corner) B(ua, va, ub, vb, y0 + 1.9, y0 + H, KIND.WALL);
+          B(ua, va, ub, vb, g, y0 + (corner ? H : 1.55), KIND.WALL, false, hp((ua + ub) / 2));
+          if (!corner) B(ua, va, ub, vb, y0 + 1.9, y0 + H, KIND.WALL, false, hp((ua + ub) / 2));
         }
       };
       run(0, 0, 8, 0); run(0, 8 - T, 8, 8 - T);
       run(0, T, 0, 8 - T, hill && !tunnel ? null : [2.2, 3.8]);   // the front door (toward the base; a hill bunker's at its back, into its tunnel - none without one)
       run(8 - T, T, 8 - T, 8 - T, [2.2, 3.8]);   // the door to the pit
-      B(-0.3, -0.3, 8.3, 8.3, y0 + H, y0 + H + 0.7, KIND.ROOF);   // the roof slab, a hand's width over the walls
+      for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) {   // the roof slab, a hand's width over the walls: in 2.15 m panels, as a house's roof is
+        const u0 = -0.3 + i * 2.15, v0 = -0.3 + k * 2.15;
+        B(u0, v0, u0 + 2.15, v0 + 2.15, y0 + H, y0 + H + 0.7, KIND.ROOF, false, hp(u0 + 1.075));
+      }
       B(0.5, 0.5, 7.5, 7.5, g, y0 + 0.05, KIND.FLOOR);
       for (const [u0, v0, u1, v1] of [[1, 1, 7, 1 + STEP.d], [1, 7 - STEP.d, 7, 7], [1, 1 + STEP.d, 1 + STEP.d, 3], [1, 5, 1 + STEP.d, 7 - STEP.d], [7 - STEP.d, 1 + STEP.d, 7, 3], [7 - STEP.d, 5, 7, 7 - STEP.d]]) {   // (the doors: v 3..5)
         if (hill && !tunnel && u0 === 1 && u1 === 1 + STEP.d) { B(u0, v0 === 5 ? 3 : v0, u1, v1, g, y0 + STEP.h, KIND.FLOOR); continue; }   // (a hill bunker with no tunnel has no door at its back)
@@ -506,7 +514,11 @@ export function strikeLayout(data, team) {
       B(7.5, 1.8, 14.7, 7.2, g, y0 + 0.05, KIND.FLOOR);   // (the pit's floor and the way to it: the ground under them lowered, shapeBank)
       // the gun pit: u 9..15, v 1.5..7.5, 1.1 m walls, open toward the pillbox (a hill bunker's at its far end too: its way in)
       const far = hill ? [[14.4, 2.1, 15, 3.6], [14.4, 5.4, 15, 6.9]] : [[14.4, 2.1, 15, 6.9]];
-      for (const [u0, v0, u1, v1] of [[9, 1.5, 15, 2.1], [9, 6.9, 15, 7.5], ...far, [9, 2.1, 9.6, 3.6], [9, 5.4, 9.6, 6.9]]) B(u0, v0, u1, v1, g, y0 + 1.1, KIND.WALL);
+      for (const [u0, v0, u1, v1] of [[9, 1.5, 15, 2.1], [9, 6.9, 15, 7.5], ...far, [9, 2.1, 9.6, 3.6], [9, 5.4, 9.6, 6.9]]) {   // (in 2 m pieces)
+        const n = Math.max(1, Math.round(Math.max(u1 - u0, v1 - v0) / 2)), along = u1 - u0 > v1 - v0;
+        for (let k = 0; k < n; k++) along ? B(u0 + (u1 - u0) * k / n, v0, u0 + (u1 - u0) * (k + 1) / n, v1, g, y0 + 1.1, KIND.WALL, false, HP)
+          : B(u0, v0 + (v1 - v0) * k / n, u1, v0 + (v1 - v0) * (k + 1) / n, g, y0 + 1.1, KIND.WALL, false, HP);
+      }
       if (hill) {
         // the earth heaped over its back and sides (BUNKER.hill.mound, drawn by the client): columns of cell m, each up to
         // the mound's lowest over it - over the pillbox from its roof up, nowhere inside it
@@ -548,7 +560,7 @@ export function strikeLayout(data, team) {
           }
         }
       }
-      if (hill) B(HFLAK_AT[0] - 1.3, HFLAK_AT[1] - 1.3, HFLAK_AT[0] + 1.3, HFLAK_AT[1] + 1.3, y0 + H + 0.7, y0 + H + 2.3, KIND.WALL, true);   // (its heavy flak's turret, solid: main.js draws it)
+      if (hill) turret = B(HFLAK_AT[0] - 1.3, HFLAK_AT[1] - 1.3, HFLAK_AT[0] + 1.3, HFLAK_AT[1] + 1.3, y0 + H + 0.7, y0 + H + 2.3, KIND.WALL, true, hp(HFLAK_AT[0]) ? HP : 0);   // (its heavy flak's turret, solid: main.js draws it; it falls with the roof under it)
       gu = 12; gv = 4.5; fu = 8.5; fv = 0.6;
     }
     const [gx, gz] = P(gu, gv), [px, pz] = P(fu, fv), [ox, oz] = P(W, gv);
@@ -566,7 +578,7 @@ export function strikeLayout(data, team) {
       data.vehicleSpawns.push({ team, type: 14, x: hx, z: hz, y: y0 + 3.3, yaw: Math.atan2(-(fx2 - hx), -(fz2 - hz)), flag: flags.length - 1,
         via: [[16.5, 4.5], [12, 4.5], [8.5, 4], [6.4, 4]].map(([u, v]) => P(u, v)) });
     }
-    bunkers.push({ kind, cx: site.cx, cz: site.cz, o: site.o, y0, g, flag: flags.length - 1, ...(tunnel ? { tunnel: { exit: tunnel.exit, top: tunnel.top, steps: tunnel.steps, cover: tunnel.cover } } : {}) });   // (the client dresses it: main.js drawBunkers)
+    bunkers.push({ kind, cx: site.cx, cz: site.cz, o: site.o, y0, g, flag: flags.length - 1, boxes: own, ...(turret >= 0 ? { turret } : {}), ...(tunnel ? { tunnel: { exit: tunnel.exit, top: tunnel.top, steps: tunnel.steps, cover: tunnel.cover } } : {}) });   // (the client dresses it: main.js drawBunkers)
     // trees, bushes and loose props off it (and a hill bunker's mound), as a target's - and every tree whose crown could
     // hang over its gun pit, so the gun has the sky (STRIKE.bunkerSky m round the gun, past its crown's reach)
     const [rx0, rz0, rx1, rz1] = site.room;

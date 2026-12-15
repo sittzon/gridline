@@ -192,6 +192,7 @@ const G = {
   kit: { readyAt: 0, out: 0, max: KIT.max }, kitThrowT: -9, toolT: 0, toolK: 0,   // (a medic's kits: E.KIT; an engineer's tools: the stance bit)
   myId: -1, team: 0, squad: -1, marks: new Map(), seed: 0, round: null,
   rebuilds: {},   // static rebuilds since telemetry last looked: { patched: n, <why a full one ran>: n }
+  raid: null,   // a strike round's destruction since telemetry last looked: { blasts, blocks } (a raid's cost on a phone)
   titleHoldGaveUp: hasDevFlag('slowWarm'),   // (?slowWarm: the title's warm-up as after a hold that gave up, one program a frame)
   pred: createPlayerState(), prev: createPlayerState(), server: createPlayerState(),
   serverVeh: { w: [] }, predVeh: null, prevVeh: null, vehVisOff: [0, 0, 0],
@@ -2134,10 +2135,10 @@ function drawBunkers(eye) {
     if (d > 900) return;
     const lod = d < 70 ? 0 : d < 240 ? 1 : 2;
     if (!writerFor(b.cx, b.y0 + 2, b.cz, b.kind === 'hill' ? 20 : b.kind === 'round' ? 16 : 14)) return;
-    cachedDraw('bunker' + i, `${map.hash}|${lod}|${night}`, dyn, (w) => writeBunker(w, b, lod, night), true);
+    const sig = b.boxes ? targetSig(b, map) : '';   // (which of its blocks stand: bombs break it as a building, shared/gen/base.js)
+    cachedDraw('bunker' + i, `${map.hash}|${lod}|${night}|${sig}`, dyn, (w) => writeBunker(w, b, lod, night), true);
   });
 }
-// the base's targets dressed (public/js/targets.js): each cached still while the same blocks stand; the radar's head live
 function drawTargets(eye) {
   const list = map.base?.targets;
   if (!list) return;
@@ -2151,15 +2152,44 @@ function drawTargets(eye) {
     if (t.kind === 'radar' && d < 700) writeRadarHead(w, t, map, t0);
   });
 }
+// the pieces drawn over a bunker that's been bombed hang off its blocks (b.boxes; as a target's do, public/js/targets.js):
+// a piece goes with any of them it's part of, and one resting on nothing standing (a roof's net, mast and periscope, a
+// hood over a slit) with one under it. bunkerBlocks: the bunker's blocks gone and standing as world boxes, null if whole
+function bunkerBlocks(b) {
+  if (!b.boxes) return null;
+  const dead = [], live = [];
+  for (const id of b.boxes) { const q = map.boxes[id]; if (!q) continue; (map.alive[id] ? live : dead).push(q.min[0], q.min[1], q.min[2], q.max[0], q.max[1], q.max[2]); }
+  return dead.length ? { dead, live } : null;
+}
+const bkC = new Float32Array(3);
+function bunkerPieceGone(K, M, cx, cy, cz, sx, sy, sz) {
+  const x = M[0] * cx + M[4] * cy + M[8] * cz + M[12], y = M[1] * cx + M[5] * cy + M[9] * cz + M[13], z = M[2] * cx + M[6] * cy + M[10] * cz + M[14];
+  const ex = (Math.abs(M[0]) * sx + Math.abs(M[4]) * sy + Math.abs(M[8]) * sz) / 2, ey = (Math.abs(M[1]) * sx + Math.abs(M[5]) * sy + Math.abs(M[9]) * sz) / 2, ez = (Math.abs(M[2]) * sx + Math.abs(M[6]) * sy + Math.abs(M[10]) * sz) / 2;
+  const x0 = x - ex, x1 = x + ex, y0 = y - ey, y1 = y + ey, z0 = z - ez, z1 = z + ez, e = 0.02;
+  const inside = (L) => { for (let k = 0; k < L.length; k += 6) if (Math.min(x1, L[k + 3]) - Math.max(x0, L[k]) > e && Math.min(y1, L[k + 4]) - Math.max(y0, L[k + 1]) > e && Math.min(z1, L[k + 5]) - Math.max(z0, L[k + 2]) > e) return true; return false; };
+  if (inside(K.dead)) return true;
+  if (inside(K.live)) return false;
+  const D = K.dead;
+  for (let k = 0; k < D.length; k += 6) if (Math.min(x1, D[k + 3]) - Math.max(x0, D[k]) > e && Math.min(z1, D[k + 5]) - Math.max(z0, D[k + 2]) > e && D[k + 4] <= y0 + 0.05 && D[k + 4] >= y0 - 8) return true;
+  return false;
+}
 function writeBunker(w, b, lod, night) {
   const kind = b.kind || 'box', hw = BUNKER[kind].W / 2, hd = BUNKER[kind].D / 2, hill = kind === 'hill';
   mat4.compose(bkR, b.cx, b.y0, b.cz, -b.o * Math.PI / 2, 0, 0, 1, 1, 1);
   let seed = (Math.round(b.cx * 13 + b.cz * 7) >>> 0) || 1;
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   // an axis-aligned box in the bunker's frame, by its corners (u, v along the frame, y over the floor)
-  const BX = (u0, v0, y0, u1, v1, y1, col, mat, shape = SHAPE.BOX, info = 0) => w.box(bkR, (u0 + u1) / 2 - hw, (y0 + y1) / 2, (v0 + v1) / 2 - hd, u1 - u0, y1 - y0, v1 - v0, col, mat, shape, 0, 0, info);
+  const K = bunkerBlocks(b);   // (bombed: what's drawn follows its blocks)
+  const box = K ? (M, cx, cy, cz, sx, sy, sz, ...r) => { if (!bunkerPieceGone(K, M, cx, cy, cz, sx, sy, sz)) w.box(M, cx, cy, cz, sx, sy, sz, ...r); } : (...a) => w.box(...a);
+  const BX = (u0, v0, y0, u1, v1, y1, col, mat, shape = SHAPE.BOX, info = 0) => box(bkR, (u0 + u1) / 2 - hw, (y0 + y1) / 2, (v0 + v1) / 2 - hd, u1 - u0, y1 - y0, v1 - v0, col, mat, shape, 0, 0, info);
   // a turned one, by its middle and size
   const RB = (u, v, y, yaw, pitch, roll, sx, sy, sz, col, mat, shape = SHAPE.BOX, info = 0) => {
+    mat4.compose(bkL, u - hw, y, v - hd, yaw, pitch, roll, 1, 1, 1); mat4.multiply(bkT, bkR, bkL);
+    box(bkT, 0, 0, 0, sx, sy, sz, col, mat, shape, 0, 0, info);
+  };
+  // (the mound and tunnel are earth: drawn whole)
+  const BX0 = (u0, v0, y0, u1, v1, y1, col, mat, shape = SHAPE.BOX, info = 0) => w.box(bkR, (u0 + u1) / 2 - hw, (y0 + y1) / 2, (v0 + v1) / 2 - hd, u1 - u0, y1 - y0, v1 - v0, col, mat, shape, 0, 0, info);
+  const RB0 = (u, v, y, yaw, pitch, roll, sx, sy, sz, col, mat, shape = SHAPE.BOX, info = 0) => {
     mat4.compose(bkL, u - hw, y, v - hd, yaw, pitch, roll, 1, 1, 1); mat4.multiply(bkT, bkR, bkL);
     w.box(bkT, 0, 0, 0, sx, sy, sz, col, mat, shape, 0, 0, info);
   };
@@ -2168,10 +2198,10 @@ function writeBunker(w, b, lod, night) {
     const L = Math.hypot(u1 - u0, v1 - v0), n = Math.max(1, Math.round(L / 0.6)), yaw = Math.atan2(-(v1 - v0), u1 - u0);
     for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; RB(u0 + (u1 - u0) * t, v0 + (v1 - v0) * t, y + 0.12, yaw + (rnd() - 0.5) * 0.12, 0, (rnd() - 0.5) * 0.06, L / n * 0.97, 0.24, 0.36, rnd() < 0.3 ? BK.bagDry : col, MAT.SANDBAG, SHAPE.BOX); }
   };
-  if (kind === 'round') return writeRoundBunker(w, lod, night, BX, RB, bags, rnd, b.team ?? map.base.team);
+  if (kind === 'round') return writeRoundBunker(w, lod, night, BX, RB, bags, rnd, b.team ?? map.base.team, !!K);
   const [paintA, paintB] = bunkerPaint(), H = 2.6, top = 3.3;
-  if (hill) writeMound(lod, RB, rnd);
-  if (hill && b.tunnel) writeTunnel(w, b.tunnel, lod, night, BX, RB, hw, hd);
+  if (hill) writeMound(lod, RB0, rnd);
+  if (hill && b.tunnel) writeTunnel(w, b.tunnel, lod, night, BX0, RB0, hw, hd);
   // ---- the pillbox's concrete: a footing round it (open at the doors), the hoods over its firing slits, the drip edge
   BX(-0.14, -0.14, -0.4, 0, 3.2, 0.32, BK.concrete, MAT.CONCRETE); BX(-0.14, 4.8, -0.4, 0, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
   BX(8, -0.14, -0.4, 8.14, 3.2, 0.32, BK.concrete, MAT.CONCRETE); BX(8, 4.8, -0.4, 8.14, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
@@ -2249,7 +2279,7 @@ function writeBunker(w, b, lod, night) {
     const du = u - 6.9, dv = v - 1.1, L = Math.hypot(du, dv, 5);
     const dir = [du / L, -5 / L, dv / L], pitch = Math.asin(dir[1]), yaw = Math.atan2(-dir[0], -dir[2]);   // (down from the mast to the corner: along the box's z, as writeProjectiles lays a bomb)
     mat4.compose(bkL, 6.9 + du / 2 - 7.5, top + 2.5, 1.1 + dv / 2 - 4.5, yaw, pitch, 0, 1, 1, 1); mat4.multiply(bkT, bkR, bkL);
-    w.box(bkT, 0, 0, 0, 0.025, 0.025, L, BK.steel, MAT.METAL);
+    box(bkT, 0, 0, 0, 0.025, 0.025, L, BK.steel, MAT.METAL);
   }
   const [lu, lv] = hill ? [4.9, 7.0] : [6.9, 4.0];   // (the searchlight: a hill bunker's clear of its turret)
   RB(lu, lv, top + 0.45, 0, 0, 0, 0.16, 0.9, 0.16, BK.steel, MAT.METAL, SHAPE.CYL);
@@ -2335,9 +2365,11 @@ function writeMound(lod, RB, rnd) {
 }
 // a round bunker (BUNKER.round): its pillbox a 24-sided ring of concrete under a slab and a shallow dome, a cupola on
 // top, a door at either end; its round pit open toward it. The colliders are the server's rows (shared/gen/base.js)
-function writeRoundBunker(w, lod, night, BX, RB, bags, rnd, team) {
+function writeRoundBunker(w, lod, night, BX, RB, bags, rnd, team, broken = false) {
   const S = BUNKER.round, [cu, cv] = S.c, R = S.R, T = S.T, H = S.H, [paintA, paintB] = bunkerPaint();
-  const n = 24, step = 2 * Math.PI / n, seg = 2 * R * Math.sin(step / 2) * 1.03, roof = H + 0.7;
+  // (bombed - broken: some of its blocks gone - the ring is drawn in 72 narrower segments and the roof in pieces, so what
+  // stands follows its blocks; whole, as it was built)
+  const n = broken ? 72 : 24, step = 2 * Math.PI / n, seg = 2 * R * Math.sin(step / 2) * 1.03, roof = H + 0.7;
   const at = (a, r, u = cu, v = cv) => [u + Math.cos(a) * r, v + Math.sin(a) * r];
   const ty = (a) => Math.atan2(-Math.cos(a), -Math.sin(a));   // (a box's local x along the ring's tangent at a, its z inward: a pitch of -t tips its outer edge down t)
   const RA = (a, r, y, sx, sy, sz, col, mat, shape = SHAPE.BOX, info = 0, u = cu, v = cv) => { const [pu, pv] = at(a, r, u, v); RB(pu, pv, y, ty(a), 0, 0, sx, sy, sz, col, mat, shape, info); };
@@ -2345,7 +2377,7 @@ function writeRoundBunker(w, lod, night, BX, RB, bags, rnd, team) {
   // ---- the ring: two courses with the slit between, a lintel over each door; its footing, the hoods over the slit, the
   // slit's steel sill, formwork joints, camouflage paint
   for (let k = 0; k < n; k++) {
-    const a = k * step, door = k === 0 || k === n / 2, rm = R - T / 2;
+    const a = k * step, rm = R - T / 2, door = Math.abs(Math.sin(a)) * rm < 0.8;   // (the doors at either end, along u)
     if (door) RA(a, rm, (2.15 + H) / 2, seg, H - 2.15, T, conc, MAT.CONCRETE);
     else {
       RA(a, rm, 0.6, seg, 2.0, T, conc, MAT.CONCRETE);
@@ -2364,10 +2396,25 @@ function writeRoundBunker(w, lod, night, BX, RB, bags, rnd, team) {
     }
   }
   // ---- the roof: its slab (a drip edge under it), the shallow dome, camouflage netting draped over it, a cupola on top
-  RB(cu, cv, H + 0.35, 0, UP, 0, 2 * (R + 0.3) * 1.04, 2 * (R + 0.3) * 1.04, 0.7, conc, MAT.CONCRETE, SHAPE.CYL);
-  RB(cu, cv, H - 0.03, 0, UP, 0, 2 * (R + 0.34) * 1.04, 2 * (R + 0.34) * 1.04, 0.06, [0.27, 0.27, 0.26], MAT.CONCRETE, SHAPE.CYL);
-  RB(cu, cv, roof + 0.92, 0, UP, 0, 12.4, 12.4, 1.9, conc, MAT.CONCRETE, SHAPE.DOME);   // (its rim 3 cm into the slab, not lying on its top)
   const dome = (r) => roof + 1.9 * Math.sqrt(Math.max(0, 1 - (r / 6.2) ** 2));
+  if (!broken) {
+    RB(cu, cv, H + 0.35, 0, UP, 0, 2 * (R + 0.3) * 1.04, 2 * (R + 0.3) * 1.04, 0.7, conc, MAT.CONCRETE, SHAPE.CYL);
+    RB(cu, cv, H - 0.03, 0, UP, 0, 2 * (R + 0.34) * 1.04, 2 * (R + 0.34) * 1.04, 0.06, [0.27, 0.27, 0.26], MAT.CONCRETE, SHAPE.CYL);
+    RB(cu, cv, roof + 0.92, 0, UP, 0, 12.4, 12.4, 1.9, conc, MAT.CONCRETE, SHAPE.DOME);   // (its rim 3 cm into the slab, not lying on its top)
+  } else {   // the slab and dome in pieces: rings of sectors, each a piece of the slab and of the dome over it, its top laid
+    // along the dome's curve (pitched to its slope, reaching down into the slab), so it reads as the dome until pieces go
+    const bands = [[0, 0.9, 6], [0.9, 1.8, 10], [1.8, 2.7, 14], [2.7, 3.6, 18], [3.6, 4.4, 22], [4.4, 5.1, 26], [5.1, 5.7, 28], [5.7, R + 0.3, 30]];
+    for (const [r0, r1, m] of bands) {
+      const rc = (r0 + r1) / 2, tw = 2 * r1 * Math.sin(Math.PI / m) * 1.06, d = r1 - r0;
+      const h0 = dome(Math.min(r0, 6.2)), h1 = dome(Math.min(r1, 6.2)), hc = (h0 + h1) / 2, slope = Math.atan2(h0 - h1, d), len = Math.hypot(d, h0 - h1) * 1.04;
+      const th = Math.max(0.3, hc - roof + 0.25);
+      for (let k = 0; k < m; k++) {
+        const a = (k + 0.5) * 2 * Math.PI / m, [u, v] = at(a, rc), yaw = ty(a);
+        RB(u, v, H + 0.35, yaw, 0, 0, tw, 0.7, d * 1.02, conc, MAT.CONCRETE);
+        if (hc > roof + 0.05) RB(u, v, hc - th / 2 * Math.cos(slope), yaw, -slope, 0, tw, th, len, conc, MAT.CONCRETE);   // (-: its outer edge down, ty)
+      }
+    }
+  }
   for (const [r, m, sz, tilt] of [[2.7, 6, 2.6, 0.14], [5.0, 11, 2.0, 0.42]]) for (let k = 0; k < m; k++) {   // (the netting, in panels lying on the dome)
     const a = (k + rnd() * 0.4) * 2 * Math.PI / m, [u, v] = at(a, r);
     RB(u, v, dome(r) + 0.06, ty(a), -tilt, 0, sz * 1.1, 0.04, sz, rnd() < 0.5 ? BK.net : BK.netB, MAT.CLOTH);
@@ -3614,6 +3661,11 @@ function onSnapshot(r) {
   if (r.u8()) {   // a strike round (docs/strike-plan.md): attacker, integrity, the bombers in reserve and aloft, the clock
     const S = G.strike ||= {};
     S.attacker = r.u8(); S.integ = r.u8() / 200; S.reserve = r.u8(); S.aloft = r.u8(); S.secs = r.u16(); S.sortie = r.u8(); S.inAir = r.u8();
+    S.air = { sorties: r.u8(), dropped: r.u16(), hits: r.u16(), downed: r.u8() };   // (the round's air war: the round-end card)
+    const nb = r.u8(), was = S.bunkers;
+    S.bunkers = [];
+    for (let i = 0; i < nb; i++) S.bunkers.push(r.u8() / 255);   // (each AA bunker's health, 0 a ruin: drawBunkers, the flag row, the radar)
+    if (was?.length === nb) S.bunkers.forEach((h, i) => { if (h <= 0 && was[i] > 0) bunkerFell(i); });
   } else G.strike = null;
   G.matchWon = G.roundsToWin && G.phase === 1 && G.winner >= 0 && G.winner < 2 && G.series[G.winner] >= G.roundsToWin ? 1 : 0;
   if (G.phase === 1 && !G.matchWon) prefetchNextMap(); else G.nextPrefetched = false;
@@ -5960,6 +6012,7 @@ function onEvents(r) {
       case E.EXPLODE: {
         const e = { tick, type, t: r.u8(), x: r.pos(), y: r.pos(), z: r.pos(), cr: r.u8() / 20, cd: r.u8() / 100 };
         recentBlasts[blastNext] = { x: e.x, z: e.z, at: G.time }; blastNext = (blastNext + 1) % recentBlasts.length;
+        if (G.strike) (G.raid ||= { blasts: 0, blocks: 0 }).blasts++;
         // terrain deformation is physics: apply immediately, in server order
         if (e.cr > 0 && map) { e.rect = deformCrater(map, e.x, e.z, e.cr, e.cd); noteCrater(e.x, e.z, e.cr); }
         G.events.push(e);
@@ -5968,6 +6021,7 @@ function onEvents(r) {
       case E.DESTROY: {
         const cnt = r.u16(), ids = [], fell = new Set();
         for (let j = 0; j < cnt; j++) { const raw = r.u16(), id = raw & 0x7fff; ids.push(id); if (raw & 0x8000) fell.add(id); if (map) map.alive[id] = 0; }
+        if (G.strike) (G.raid ||= { blasts: 0, blocks: 0 }).blocks += cnt;
         G.events.push({ tick, type, ids, fell });
         break;
       }
@@ -6008,7 +6062,7 @@ function onEvents(r) {
       }
       case E.MEDAL: { const i = r.u8(); if (G.inGame && !net.spectate) hud.medal(i); break; }   // a medal earned (the toast plays its two notes: hud.onMedalShown)
       case E.SUMMARY: {   // our round in numbers, as it ends (the round-end card)
-        G.summary = { score: r.u16(), kills: r.u16(), deaths: r.u16(), heads: r.u8(), bestLife: r.u8(), longest: r.u16(), revives: r.u8(), healed: r.u16(), repaired: r.u16(), captures: r.u8(), vehicles: r.u8(), resupplies: r.u8(), place: r.u8(), medals: r.u16() };
+        G.summary = { score: r.u16(), kills: r.u16(), deaths: r.u16(), heads: r.u8(), bestLife: r.u8(), longest: r.u16(), revives: r.u8(), healed: r.u16(), repaired: r.u16(), captures: r.u8(), vehicles: r.u8(), resupplies: r.u8(), place: r.u8(), medals: r.u16(), sorties: r.u8(), bombsOn: r.u8(), downed: r.u8() };
         break;
       }
       case E.SPOT: {   // an enemy spotted by our team (SPOT): marked over its head and on the map
@@ -8871,11 +8925,23 @@ function bombWhistle(p) {
 // a strike round's air-raid siren: the defenders' radar (a bunker they hold, STRIKE.radar) picking up an enemy bomber
 // sounds it, at most once a minute
 let sirenAt = -1e9;
+// an AA bunker bombed to a ruin (S.bunkers): said to everyone, the side that lost it in the danger colour
+function bunkerFell(i) {
+  const b = map.base?.bunkers?.[i], f = b && map.flags[b.flag];
+  if (!f || !G.strike) return;
+  hud.notice(`AA BUNKER ${f.name} DESTROYED`, G.team === 1 - G.strike.attacker ? '#ff6b5b' : '#f2c14e', 3, 2);
+}
+// an AA bunker's radar sees: its flag held by that side, and the bunker standing (S.bunkers: a ruin's radar is dark)
+function bunkerSees(i, team) {
+  if (!map.flags[i]?.bunker || G.flags?.[i]?.owner !== team) return false;
+  const k = map.base?.bunkers?.findIndex((b) => b.flag === i) ?? -1;
+  return !(k >= 0 && G.strike?.bunkers?.[k] === 0);
+}
 function strikeSiren() {
   if (!G.strike || G.strike.attacker === G.team || G.phase !== 0 || G.time - sirenAt < 60) return;
   for (const v of G.vehicles.values()) {
     if (!VDEF[v.type].plane || v.team === G.team || !v.alive) continue;
-    if (map.flags.some((f, i) => f.bunker && G.flags?.[i]?.owner === G.team && Math.hypot(v.x - f.x, v.z - f.z) < STRIKE.radar)) { sirenAt = G.time; audio.airRaidSiren(); return; }
+    if (map.flags.some((f, i) => bunkerSees(i, G.team) && Math.hypot(v.x - f.x, v.z - f.z) < STRIKE.radar)) { sirenAt = G.time; audio.airRaidSiren(); return; }
   }
 }
 
@@ -10777,6 +10843,7 @@ var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),
   mode: () => (G.benching || G.benchHook ? 'bench' : G.inGame ? (G.alive ? 'play' : 'deploy') : 'title'),
   rebuilds: () => { const r = G.rebuilds; G.rebuilds = {}; return r; },
+  raid: () => { const r = G.strike ? G.raid || { blasts: 0, blocks: 0 } : null; G.raid = null; return r; },
   notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev), stages: slowStages() }),
   gpuProbe,
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),

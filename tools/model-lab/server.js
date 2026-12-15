@@ -115,7 +115,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
     strikeLayout(data, BUNKER_TEAM);
     const out = {}, list = data.base.bunkers;
     const nearest = (x, z) => list.reduce((bi, b, i) => (Math.hypot(b.cx - x, b.cz - z) < Math.hypot(list[bi].cx - x, list[bi].cz - z) ? i : bi), 0);
-    list.forEach((b) => { if (!out[b.kind]) out[b.kind] = { b: { ...b, team: BUNKER_TEAM }, boxes: [], guns: [] }; });
+    list.forEach(({ boxes, turret, ...b }) => { if (!out[b.kind]) out[b.kind] = { b: { ...b, team: BUNKER_TEAM }, boxes: [], guns: [] }; });   // (its block ids are the generated map's, not the lab page's: drawn whole)
     for (const x of data.boxes) {
       if (x.surface !== 'bunker' || x.ghost) continue;
       const b = list[nearest((x.min[0] + x.max[0]) / 2, (x.min[2] + x.max[2]) / 2)], o = out[b.kind];

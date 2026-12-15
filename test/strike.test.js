@@ -109,6 +109,14 @@ test('the snapshot carries the strike part; the commander’s bomb command', () 
   assert.equal(rd.u8(), S.reserve); assert.equal(rd.u8(), 0);
   assert.equal(rd.u16(), Math.ceil(S.secs));
   assert.equal(rd.u8(), 0, 'no bomber waited for');
+  assert.equal(rd.u8(), STRIKE.inAir, 'how many may be up');
+  assert.equal(rd.u8(), 0, 'no sorties');
+  assert.equal(rd.u16(), STRIKE.stick.n, 'a stick dropped');
+  const hits = rd.u16();
+  assert.ok(hits >= 1 && hits <= STRIKE.stick.n, `bombs on target (${hits})`);
+  assert.equal(rd.u8(), 0, 'no bombers down');
+  assert.equal(rd.u8(), S.bunkers.length, 'the bunkers');
+  for (const h of S.bunkers) assert.equal(rd.u8(), h > 0 ? Math.max(1, Math.ceil(h * 255)) : 0);
   assert.equal(runCommand(g, { cmd: 'map', level: 1337 }, { admin: true }).ok, false, 'a strike match keeps to the big maps');
 });
 
@@ -269,7 +277,7 @@ test('the strike map\'s flags are the AA bunkers: the defenders hold them, their
     assert.equal(guns.length, m.flags.length, 'a gun in each');
     for (const f of m.flags) {
       const own = m.boxes.filter((b) => b.surface === 'bunker' && Math.hypot((b.min[0] + b.max[0]) / 2 - f.x, (b.min[2] + b.max[2]) / 2 - f.z) < 14);
-      assert.ok(own.length > 20 && own.every((b) => !b.destructible), 'its pillbox and pit, indestructible');
+      assert.ok(own.length > 20 && own.every((b) => !b.destructible || b.bombOnly), 'its pillbox and pit: to bombs alone');
     }
   }
   const g = strikeGame({ bots: 2 }), S = g.strike, [a, d] = [...g.players.values()];
@@ -572,4 +580,48 @@ test('a saved map carries its own strike settings (saved.strike): the reserve, h
   assert.equal(g.launchBomber(S.attacker), null, 'no second while one is up');
   assert.equal(S.reserve, 2);
   assert.equal(g.strikeRule('sortie'), STRIKE.sortie, 'a setting it doesn\'t name is the game\'s own');
+});
+
+test('the air war is counted: a sortie for its pilot, a bomber down for whoever downed it, the round\'s tally', () => {
+  const { g, ps: [pilot, gunner] } = botGame(2, 1), S = g.strike;
+  for (const p of [pilot, gunner]) p.bot = null;
+  if (pilot.alive) g.kill(pilot, null, KW.WORLD, false);
+  assert.ok(g.boardBomber(pilot) && pilot.s.seat === 0);
+  assert.equal(pilot.st.sorties, 1, 'its pilot flew a sortie');
+  assert.equal(S.air.sorties, 1);
+  g.destroyVehicle(g.vehicles[pilot.s.veh], gunner);
+  assert.equal(gunner.st.downed, 1, 'the defender downed it');
+  assert.equal(S.air.downed, 1);
+});
+
+test('an AA bunker breaks as a building does, to bombs alone: a ruin for the round under its share, its guns wrecked and never back, still a flag', () => {
+  const g = strikeGame({ bots: 1 }), S = g.strike, B = g.map.base.bunkers, b = B[0];
+  const [pilot] = [...g.players.values()];
+  pilot.bot = null; pilot.team = S.attacker;
+  assert.ok(B.every((q) => q.boxes.length > 10 && q.boxes.every((id) => g.map.boxes[id].bombOnly && g.map.boxes[id].destructible)), 'each bunker\'s concrete: breakable, bombs only');
+  const guns = g.vehicles.filter((v) => v.spawn.flag === b.flag && VDEF[v.type].bunker);
+  assert.ok(guns.length >= 1, 'it has a gun');
+  const standing = () => b.boxes.filter((id) => g.map.alive[id]).length;
+  const all = standing();
+  // ground explosives at its walls: nothing breaks
+  for (const w of [KW.LAUNCHER, KW.CANNON, KW.GRENADE]) g.explode(b.cx, b.y0 + 1.5, b.cz, 0, 6, 200, 2000, 6, pilot.id, w);
+  assert.equal(standing(), all, 'untouched by ground explosives');
+  assert.equal(S.bunkers[0], 1);
+  // bombs: blocks fall (and what they held up with them), its health with them, till it's a ruin
+  const B0 = STRIKE.bomb, drop = (dx, dz) => g.explode(b.cx + dx, b.y0 + 3, b.cz + dz, 0, B0.radius, B0.dmg, B0.blockDmg, B0.blockRadius, pilot.id, KW.BOMB, null, B0.vehDmg);
+  const q = g.map.boxes[b.boxes[0]], at = [(q.min[0] + q.max[0]) / 2 - b.cx, (q.min[2] + q.max[2]) / 2 - b.cz];
+  drop(...at);
+  assert.equal(standing(), all, 'one bomb only cracks its concrete (STRIKE.bunkerHp.block over the bomb\'s blockDmg)');
+  drop(...at);
+  assert.ok(standing() < all, 'a second beside it breaks it');
+  const score = pilot.score;
+  for (let k = 0; k < 80 && S.bunkers[0] > 0; k++) drop((k % 5 - 2) * 2.5, (Math.floor(k / 5) % 5 - 2) * 2);
+  assert.equal(S.bunkers[0], 0, 'a ruin');
+  assert.ok(standing() / all < 0.9, 'its blocks gone');
+  assert.ok(pilot.score >= score + STRIKE.bunkerHp.score, 'its bomber\'s pilot paid');
+  for (const v of guns) assert.ok(!g.vehicles[v.id].alive && g.vehicles[v.id].gone, 'its guns wrecked for the round');
+  for (let k = 0; k < 120 * TICK_RATE; k++) g.update();
+  for (const v of guns) assert.ok(!g.vehicles[v.id].alive, 'and never back');
+  assert.ok(B.slice(1).every((_, k) => S.bunkers[k + 1] > 0), 'the others stand');
+  assert.ok(g.map.flags[b.flag].bunker, 'still a flag to take');
 });
