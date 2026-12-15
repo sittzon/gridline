@@ -77,7 +77,7 @@ test('atlas: the server builds its levels, serves them, keeps them, and answers 
 });
 
 test('atlas: only the code that builds maps counts as the generator', async () => {
-  const files = (await generatorFiles()).map((f) => f.split('/gridline/').pop());
+  const root = new URL('..', import.meta.url).pathname, files = (await generatorFiles()).map((f) => f.slice(root.length));   // (relative to the checkout, whatever its folder's called)
   for (const f of ['tools/atlas/render.js', 'shared/map.js', 'shared/skirt.js', 'shared/levels.js', 'server/library.js', 'server/mapcheck.js']) assert.ok(files.includes(f), f);
   for (const f of ['shared/sim.js', 'shared/protocol.js', 'shared/grass.js']) assert.ok(!files.includes(f), `not ${f}`);
 });

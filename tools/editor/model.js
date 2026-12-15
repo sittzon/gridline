@@ -15,7 +15,7 @@ import { decodeMap } from '../../shared/mapfile.js';
 import { FLAG } from '../../shared/constants.js';
 import { VT, VDEF } from '../../shared/vehicles.js';
 import { LIMITS, TITLE } from '../../server/mapcheck.js';
-import { LEVEL_RULES } from '../../shared/levels.js';
+import { LEVEL_RULES, STRIKE_RULES } from '../../shared/levels.js';
 import { extraVehicleSpawns, NEWER } from '../../server/vehicle-spots.js';
 import { objectsOf, takeAway } from './objects.js';
 import { placeHouses, catalogueHouse, shapeOf, CATALOGUE } from './houses.js';
@@ -123,6 +123,20 @@ function readRespawn(r) {
   return out;
 }
 // a map's starting tickets or bots (LEVEL_RULES, as server/mapcheck.js takes them): null for the server's own
+// a map's strike settings (STRIKE_RULES, as server/mapcheck.js takes them): any of them, null or none set for STRIKE's own
+const readStrike = (v) => {
+  if (v === null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) refuse('strike: its settings, or none');
+  const out = {};
+  for (const [k, x] of Object.entries(v)) {
+    const r = STRIKE_RULES[k];
+    if (!r) refuse(`strike: no setting ${k}`);
+    if (x === null) continue;
+    if (!Number.isInteger(x) || x < r[0] || x > r[1]) refuse(`strike ${k}: a whole number from ${r[0]} to ${r[1]}, or none`);
+    out[k] = x;
+  }
+  return Object.keys(out).length ? out : null;
+};
 const readRule = (v, what) => (v === null ? null : Number.isInteger(v) && v >= LEVEL_RULES[what][0] && v <= LEVEL_RULES[what][1] ? v : refuse(`${what}: a whole number from ${LEVEL_RULES[what][0]} to ${LEVEL_RULES[what][1]}, or none`));
 const number = (v, what, lo = -1000, hi = 1000) => (typeof v === 'number' && v >= lo && v <= hi ? v : refuse(`${what}: not a number from ${lo} to ${hi}`));
 function home(origin, x, z) {
@@ -160,6 +174,7 @@ export function applyOp(base, edits, op) {
     if (op.respawn !== undefined) return { ...edits, respawn: readRespawn(op.respawn) };
     if (op.tickets !== undefined) return { ...edits, tickets: readRule(op.tickets, 'tickets') };
     if (op.bots !== undefined) return { ...edits, bots: readRule(op.bots, 'bots') };
+    if (op.strike !== undefined) return { ...edits, strike: readStrike(op.strike) };
     refuse('no such operation');
   }
   if (op?.kind === 'ground' && op.do === 'stroke') {   // a brush stroke
@@ -1132,6 +1147,7 @@ export function readEdits(base, v) {
   if (v?.respawn !== undefined) edits.respawn = readRespawn(v.respawn);   // (set in the editor; else the base's)
   if (v?.tickets !== undefined) edits.tickets = readRule(v.tickets, 'tickets');
   if (v?.bots !== undefined) edits.bots = readRule(v.bots, 'bots');
+  if (v?.strike !== undefined) edits.strike = readStrike(v.strike);
   // the cabins are their lines': exactly the base's
   const cabins = (all) => JSON.stringify(all.filter((s) => s.type === VT.GONDOLA));
   if (cabins(edits.spawns) !== cabins(base.at.spawn)) refuse('spawns: the cable cars’ cabins aren’t the base’s');

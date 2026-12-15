@@ -3613,7 +3613,7 @@ function onSnapshot(r) {
   G.roundsToWin = r.u8(); G.series[0] = r.u8(); G.series[1] = r.u8();   // a match's series (0 rounds to win: none)
   if (r.u8()) {   // a strike round (docs/strike-plan.md): attacker, integrity, the bombers in reserve and aloft, the clock
     const S = G.strike ||= {};
-    S.attacker = r.u8(); S.integ = r.u8() / 200; S.reserve = r.u8(); S.aloft = r.u8(); S.secs = r.u16(); S.sortie = r.u8();
+    S.attacker = r.u8(); S.integ = r.u8() / 200; S.reserve = r.u8(); S.aloft = r.u8(); S.secs = r.u16(); S.sortie = r.u8(); S.inAir = r.u8();
   } else G.strike = null;
   G.matchWon = G.roundsToWin && G.phase === 1 && G.winner >= 0 && G.winner < 2 && G.series[G.winner] >= G.roundsToWin ? 1 : 0;
   if (G.phase === 1 && !G.matchWon) prefetchNextMap(); else G.nextPrefetched = false;
@@ -6013,6 +6013,12 @@ function onEvents(r) {
       }
       case E.SPOT: {   // an enemy spotted by our team (SPOT): marked over its head and on the map
         const k = r.u8(), id = r.u8(), t = r.u8() / 10;
+        if (k === 2) {   // a strike base's target, spotted for our bombers (game.js spotBase): marked on the HUD and in the bombsight
+          const B = baseSpots(), fresh = !(B.until[id] > G.time);
+          B.until[id] = G.time + t;
+          if (fresh) hud.notice(`${(map.base?.targets?.[id]?.kind || 'target').toUpperCase()} marked for the bombers`, '#ff8a3d', 2, 1);
+          break;
+        }
         const o = k ? G.vehicles.get(id) : G.remote.get(id);
         if (o) {
           const fresh = !(o.spotted > G.time);
@@ -9674,11 +9680,34 @@ function aimPoint() {
   const eye = camEye(), dir = dirFromAngles(input.yaw, input.pitch), hit = map.raycast(...eye, ...dir, 165);
   return [clamp(eye[0] + dir[0] * hit.t, -PLAY_BOUND, PLAY_BOUND), clamp(eye[2] + dir[2] * hit.t, -PLAY_BOUND, PLAY_BOUND)];
 }
-// B tapped: an enemy under the crosshair is spotted; else the flag there is the squad's objective; else danger there
+// a strike round's base targets spotted for our bombers (E.SPOT kind 2): until[i] the time each is marked to, for this map
+function baseSpots() {
+  if (G.baseSpots?.hash !== map.hash) G.baseSpots = { hash: map.hash, until: [] };
+  return G.baseSpots;
+}
+// the strike base's standing target nearest the crosshair, within STRIKE.spot.range (attackers only) -> its index or -1
+function baseSpotAim() {
+  const T = map.base?.targets;
+  if (!T || !G.strike || G.strike.attacker !== G.team) return -1;
+  const eye = camEye(), point = {}, Rp = Math.min(innerWidth, innerHeight) * 0.12;
+  let best = -1, bd = Rp;
+  T.forEach((t, i) => {
+    const y = floorOf(t, map) + 3;
+    if (Math.hypot(t.x - eye[0], y - eye[1], t.z - eye[2]) > STRIKE.spot.range || !renderer.project(t.x, y, t.z, point)) return;
+    if (!t.boxes.some((id) => map.alive[id])) return;   // (flattened already)
+    const c = Math.hypot(point.x - innerWidth / 2, point.y - innerHeight / 2);
+    if (c < bd) { bd = c; best = i; }
+  });
+  return best;
+}
+// B tapped: an enemy under the crosshair is spotted; else a strike base's target there (marked for the bombers); else the
+// flag there is the squad's objective; else danger there
 function pingAtAim() {
   if (!G.alive) { requestAid(); return; }
   const spot = spotTarget();
   if (spot) { net.sendCallout(CALLOUT.SPOT, spot.id, spot.veh ? 1 : 0, 0); hud.notice('Spotted', '#ff6b5b', 1, 1); return; }
+  const bt = baseSpotAim();
+  if (bt >= 0) { net.sendCallout(CALLOUT.SPOT, bt, 2, 0); return; }
   let target = -1, closest = Math.min(innerWidth, innerHeight) * 0.055;
   const point = {};
   for (const [i, f] of map.flags.entries()) {

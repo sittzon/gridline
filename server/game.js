@@ -223,7 +223,10 @@ export class Game {
     this.respawnRule = info.respawn;
     this.startTickets = info.tickets ?? START_TICKETS;
     this.mapBots = info.bots ?? null;
+    this.strikeRules = info.strike ?? null;
   }
+  // a strike setting as this level has it: a saved map's own (saved.strike, levels.js STRIKE_RULES), else STRIKE's
+  strikeRule(k) { return this.strikeRules?.[k] ?? STRIKE[k]; }
   // the level a round is built from: in a strike match, the level with that round's defenders' base laid out on it
   // (shared/gen/base.js: a map of its own, '<key>!strike<team>'; MapFiles.build); else the level itself
   levelFor(key, round = this.round, mode = this.mode) {
@@ -651,6 +654,7 @@ export class Game {
     p.ready = true; p.heardAt = Date.now();
     this.sendWelcome(p);
     if (this.tick < p.kitReady || this.gadgetsOut(p)) this.sendKits(p);   // (a page loaded afresh: its gadget's cooldown and what's out)
+    if (this.strike?.spots && p.team === this.strike.attacker) this.strike.spots.forEach((until, i) => { if (until > this.tick) this.evTo(p).u8(E.SPOT).u8(2).u8(i).u8(Math.min(255, Math.ceil((until - this.tick) / TICK_RATE * 10))); });   // (the base's targets marked for the bombers now)
     // a tool looking on at a battle nobody else is connected to (paused, or about to be: server/lobby.js idleMs) gets
     // one snapshot of it as it stands - the soldiers, tickets and flags - since no tick will send one
     if (p.passive && !this.watched()) this.broadcast();
@@ -733,6 +737,24 @@ export class Game {
     o.spotUntil = this.tick + SPOT.secs * TICK_RATE; o.spotTeam = p.team; o.spotBy = p.id;
     p.nextSpotTick = this.tick + Math.round(SPOT.every * TICK_RATE);
     for (const q of this.players.values()) if (q.team === p.team && q.conn) this.evTo(q).u8(E.SPOT).u8(veh ? 1 : 0).u8(target).u8(SPOT.secs * 10);
+    return true;
+  }
+  // a strike round's base target (S.targets[i]) spotted by an attacker for the bombers: standing, within STRIKE.spot.range,
+  // in sight (the ray reaches its own blocks) and near the aim; marked for the attackers STRIKE.spot.secs (S.spots,
+  // E.SPOT kind 2) - on their HUDs and in the bombsights, and a bot pilot goes for it first (bots.js thinkBomber)
+  spotBase(p, i, bot = false) {
+    const S = this.strike, P = STRIKE.spot;
+    if (!S || this.phase || !p.alive || p.team !== S.attacker || this.tick < (p.nextSpotTick ?? 0)) return false;
+    const t = S.targets[i | 0];
+    if (!t || integrityOf(this.map, [t]) <= 0) return false;
+    const s = p.s, ex = s.x, ey = s.y + eyeHeight(s), ez = s.z, ty = (t.y ?? this.map.heightAt(t.x, t.z)) + 3;
+    const dx = t.x - ex, dy = ty - ey, dz = t.z - ez, d = Math.hypot(dx, dy, dz), r = Math.max(t.w || 8, t.d || 8) / 2 + 2;
+    if (d > P.range || d < 1) return false;
+    if (this.map.raycast(ex, ey, ez, dx / d, dy / d, dz / d, d, true).t < d - r || this.smokeBlocks(ex, ey, ez, t.x, ty, t.z)) return false;
+    if (!bot) { const a = dirFromAngles(s.yaw, s.pitch); if (Math.acos(clamp((a[0] * dx + a[1] * dy + a[2] * dz) / d, -1, 1)) > P.cone + Math.atan(r / d)) return false; }
+    (S.spots ||= [])[i | 0] = this.tick + P.secs * TICK_RATE;
+    p.nextSpotTick = this.tick + Math.round(P.every * TICK_RATE);
+    for (const q of this.players.values()) if (q.team === S.attacker && q.conn) this.evTo(q).u8(E.SPOT).u8(2).u8(i | 0).u8(P.secs * 10);
     return true;
   }
   // points for an order followed (AID.ORDER to whoever followed it)
@@ -820,7 +842,7 @@ export class Game {
 
   markSquad(p, kind, target, x, z) {
     if (this.phase) return;
-    if (kind === CALLOUT.SPOT) { this.spot(p, target, x >= 0.5, !!p.bot); return; }   // (x: 1 a vehicle; its own cooldown)
+    if (kind === CALLOUT.SPOT) { if (x >= 1.5) this.spotBase(p, target, !!p.bot); else this.spot(p, target, x >= 0.5, !!p.bot); return; }   // (x: 1 a vehicle, 2 a strike base's target; its own cooldown)
     if (this.tick < (p.nextMarkTick ?? 0)) return;
     if (kind === CALLOUT.BEACON) { this.placeBeacon(p); return; }
     let y, life = 10;
@@ -2582,7 +2604,7 @@ export class Game {
     const targets = base ? base.targets.map((t) => ({ ...t, vol: t.boxes.reduce((v, id) => v + boxVolume(this.map.boxes[id]), 0) })) : placeholderTargets(this.map, 1 - attacker);
     if (base) this.flags.forEach((fs, i) => { if (this.map.flags[i].bunker) { fs.owner = 1 - attacker; fs.cap = fs.owner ? 1 : -1; } });   // (the defenders start holding their bunkers)
     for (const v of this.vehicles || []) if (VDEF[v.type].bunker) v.team = this.flags[v.spawn.flag]?.owner >= 0 ? this.flags[v.spawn.flag].owner : v.team;
-    this.strike = { attacker, targets, reserve: STRIKE.reserve, aloft: 0, integ: 1, raw: 1, worn: 0, secs: STRIKE.secs, why: null };
+    this.strike = { attacker, targets, reserve: this.strikeRule('reserve'), aloft: 0, integ: 1, raw: 1, worn: 0, secs: this.strikeRule('secs'), why: null };
     this.strikeTickets();
   }
   // an attacker deploying into a bomber: a free seat in one already flying (the pilot's first), else the next one off
@@ -2611,7 +2633,7 @@ export class Game {
   launchBomber(team) {
     const S = this.strike;
     if (!S || team !== S.attacker || S.reserve <= 0 || this.phase !== 0 || this.tick < (S.nextSortie || 0)) return null;
-    if (this.vehicles.filter((v) => v.alive && isPlane(v.type)).length >= STRIKE.inAir) return null;
+    if (this.vehicles.filter((v) => v.alive && isPlane(v.type)).length >= this.strikeRule('inAir')) return null;
     const hq = this.map.hqs[team], base = this.map.base?.team === 1 - team ? this.map.base : this.map.hqs[1 - team], A = STRIKE.air - 30;
     const ang = Math.atan2(hq.z - base.z, hq.x - base.x) + (Math.random() - 0.5) * 0.9, c = Math.cos(ang), sn = Math.sin(ang);
     const t = Math.min(c ? (Math.sign(c) * A - base.x) / c : Infinity, sn ? (Math.sign(sn) * A - base.z) / sn : Infinity);
@@ -2626,7 +2648,7 @@ export class Game {
     const sp = (PLANE.min + PLANE.max) / 2;
     Object.assign(v, { y, onGround: 0, throttle: 0.5, vx: -Math.sin(yaw) * sp, vz: -Math.cos(yaw) * sp, vy: 0, emptySince: this.tick });
     this.vehicles[id] = v;
-    S.reserve--; S.aloft++; S.nextSortie = this.tick + STRIKE.sortie * TICK_RATE;
+    S.reserve--; S.aloft++; S.nextSortie = this.tick + this.strikeRule('sortie') * TICK_RATE;
     this.strikeTickets();
     return v;
   }
@@ -2635,7 +2657,7 @@ export class Game {
   strikeTickets() {
     const S = this.strike, att = S.attacker, T = this.startTickets;
     this.tickets[1 - att] = Math.max(0, Math.round(S.integ * T));
-    this.tickets[att] = Math.max(0, Math.round((S.reserve + S.aloft) / STRIKE.reserve * T));
+    this.tickets[att] = Math.max(0, Math.round((S.reserve + S.aloft) / this.strikeRule('reserve') * T));
   }
   // every tick of a strike round: the clock, and every 2.5 s the integrity, the ground bleed and the end.
   // owned: the flags (phase 4: the bunkers) each side holds
@@ -2824,7 +2846,7 @@ export class Game {
     }
     c.u8(this.roundsToWin).u8(this.series[0]).u8(this.series[1]);   // the series (0 rounds to win: none)
     const S = this.strike;   // a strike round (docs/strike-plan.md): attacker, integrity in halves of a percent, reserve, aloft, seconds left
-    if (S) c.u8(1).u8(S.attacker).u8(Math.round(S.integ * 200)).u8(S.reserve).u8(S.aloft).u16(Math.ceil(S.secs)).u8(Math.min(255, Math.ceil(Math.max(0, (S.nextSortie || 0) - this.tick) / TICK_RATE)));   // (then the seconds until the next bomber may take off: the deploy screen's Bomber row)
+    if (S) c.u8(1).u8(S.attacker).u8(Math.round(S.integ * 200)).u8(S.reserve).u8(S.aloft).u16(Math.ceil(S.secs)).u8(Math.min(255, Math.ceil(Math.max(0, (S.nextSortie || 0) - this.tick) / TICK_RATE))).u8(this.strikeRule('inAir'));   // (then the seconds until the next bomber may take off and how many may be up: the deploy screen's Bomber row)
     else c.u8(0);
     writeEnv(c, { ...this.env.state, wet: this.envPhys.wet });
     c.u8(this.flags.length);

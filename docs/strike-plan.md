@@ -216,7 +216,9 @@ round's history record carries `mode: 'strike'` (a conquest round's stays as it 
   contested while an enemy is inside. When the attackers hold it, its gun is theirs (it is no use against bombers,
   but it shreds infantry crossing open ground), it is their forward spawn, and its radar stops helping the defence.
   An attacker standing near can **spot the base's targets** for the bombers, which adds a marker to the bombardiers'
-  sights.
+  sights. (Built: B at a target within `STRIKE.spot.range` in sight marks it for every attacker for `spot.secs` -
+  `spotBase` in `game.js`, `E.SPOT` kind 2, a bracket with its name and distance on the HUD, larger aboard a bomber;
+  attacking bots on foot spot what's in reach, and a bot pilot goes for a marked target first, `spot.pick`.)
 - **The defenders' other flak.** The base also has 1-2 FLAK-2s (`VT.AA`) parked in its yard. They are mobile and
   vulnerable (bombs kill them), so the bunkers matter more than the yard.
 
@@ -253,7 +255,8 @@ Every step below bumps `PROTOCOL_VERSION`:
    winning by each route, integrity from destroyed boxes).
 2. **The base.** `shared/gen/base.js`, targets, the integrity calculation, repair, the generated map's `base`
    (mapcheck, map file, fingerprint unchanged for conquest). The atlas draws the base so sites can be checked across
-   seeds and biomes.
+   seeds and biomes (done: both sides' bases on every 600 m level, targets and bunkers, and a Strike bases line on the
+   card).
 3. **The bomber.** The flight model in `shared/vehicles.js` (`stepBomber`), the air zone, wider positions, seats,
    bombsight, sticks of bombs, damage and engines, bail out, crash, prediction tests in the style of the helicopter's.
    The model's bay doors and turrets. Playable by hand against a base with no AA.
@@ -271,7 +274,9 @@ Every step below bumps `PROTOCOL_VERSION`:
 
 Reserve, sortie interval, aloft limit, turnaround, bombs per load and blast size, target values and their mend rate,
 the flatten threshold, the clock, flak damage and fuse, bunker capture rate, number of bunkers and their ring radius.
-Like conquest's `respawn`, saved maps can carry their own (`saved.strike`).
+Like conquest's `respawn`, saved maps can carry their own (`saved.strike`; done: `reserve`, `inAir`, `sortie`, `secs`,
+each optional, `STRIKE_RULES` in `levels.js` the ranges, `Game.strikeRule`; set in the level editor's Balance on a 600 m
+map; the strike part of the snapshot ends with `inAir`, so the deploy screen's Bomber row names it).
 
 ## Risks
 

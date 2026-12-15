@@ -317,7 +317,7 @@ export class BotBrain {
     const S = this.g.strike, g = this.g;
     if (S && this.p.team === S.attacker) {   // a strike round's attacker: a bomber some of the time - only one it can board now (else it'd wait dead)
       const planes = g.vehicles.filter((v) => v.alive && !v.hidden && VDEF[v.type].plane && v.team === this.p.team);
-      const now = planes.some((v) => v.occ.some((o, i) => o < 0 && i < VDEF[v.type].seats.length)) || (S.reserve > 0 && planes.length < STRIKE.inAir && g.tick >= (S.nextSortie || 0));
+      const now = planes.some((v) => v.occ.some((o, i) => o < 0 && i < VDEF[v.type].seats.length)) || (S.reserve > 0 && planes.length < g.strikeRule('inAir') && g.tick >= (S.nextSortie || 0));
       if (this.p.spawnChoice === BOMBER_SPAWN && now) return;
       if (now && Math.random() < BOT_STRIKE.air) { this.p.spawnChoice = BOMBER_SPAWN; return; }
       if (this.p.spawnChoice === BOMBER_SPAWN) this.p.spawnChoice = -1;
@@ -407,6 +407,14 @@ export class BotBrain {
     if ((best || bestVeh) && g.tick > (this.nextSpot || 0)) {
       this.nextSpot = g.tick + Math.round(TICK_RATE * (3 + Math.random() * 4));
       if (Math.random() < 0.25 + sk * 0.5) g.spot(p, bestVeh ? bestVeh.id : best.id, !!bestVeh, true);
+    }
+    // an attacker on foot in a strike round marks the base's nearest standing target it can see for the bombers, now and then
+    const S = g.strike, s = p.s;
+    if (S && p.team === S.attacker && s.veh < 0 && g.tick > (this.nextBaseSpot || 0)) {
+      this.nextBaseSpot = g.tick + Math.round(TICK_RATE * (10 + Math.random() * 15));   // (seldom: what a player marks should stand out)
+      let bi = -1, bd = STRIKE.spot.range;
+      S.targets.forEach((t, i) => { const d = Math.hypot(t.x - s.x, t.z - s.z); if (d < bd && !(S.spots?.[i] > g.tick + TICK_RATE * 10)) { bd = d; bi = i; } });
+      if (bi >= 0 && Math.random() < 0.15 + sk * 0.25) g.spotBase(p, bi, true);
     }
   }
 
@@ -1036,7 +1044,7 @@ export class BotBrain {
       let bt = 0, bv = -1;
       // (its value as it stands, by how much a stick breaks: a heavy block soaks bombs up)
       const soft = (t) => { let hp = 0, n = 0; for (const id of t.boxes) if (g.map.alive[id]) { hp += g.map.boxes[id].maxHp || 160; n++; } return n ? 160 / (hp / n) : 0; };
-      S.targets.forEach((t, i) => { const w = t.value * standing(t) * soft(t) * (0.7 + Math.random() * 0.6); if (w > bv) { bv = w; bt = i; } });
+      S.targets.forEach((t, i) => { const w = t.value * standing(t) * soft(t) * (S.spots?.[i] > g.tick ? STRIKE.spot.pick : 1) * (0.7 + Math.random() * 0.6); if (w > bv) { bv = w; bt = i; } });   // (one spotted for the bombers: first)
       run = this.run = { veh: v.id, t: bt, mode: 'run', stick: 0 };
     }
     const T = S.targets[run.t], f = bombFall(v, g.map), dist = Math.hypot(T.x - v.x, T.z - v.z), throwD = Math.hypot(f[0] - v.x, f[2] - v.z);

@@ -325,10 +325,25 @@ const ticketsIn = el('input', { id: 'ed-tickets', type: 'number', min: 50, max: 
 const botsIn = el('input', { id: 'ed-bots', type: 'number', min: 0, max: 64, step: 1, placeholder: 'server', onchange() { setRule('bots', this.value, 0, 64); } });
 el('label', { className: 'num' }, rulesBox, [el('span', { textContent: 'Tickets per team' }), ticketsIn, el('span')]);
 el('label', { className: 'num' }, rulesBox, [el('span', { textContent: 'Bots' }), botsIn, el('span')]);
+// its strike settings (saved.strike, levels.js STRIKE_RULES; empty: the game's own), a 600 m map's alone
+const STRIKE_IN = [['reserve', 'Strike: bombers in reserve', 7], ['inAir', 'Strike: bombers up at once', 3], ['sortie', 'Strike: s between take-offs', 20], ['secs', 'Strike: round length s', 900]];
+const strikeBox = el('div', { className: 'respawn' }, placeBox), strikeIns = new Map();
+for (const [k, name, usual] of STRIKE_IN) {
+  const input = el('input', { id: `ed-strike-${k}`, type: 'number', step: 1, placeholder: usual, onchange() { readStrikeIn(); } });
+  strikeIns.set(k, input);
+  el('label', { className: 'num' }, strikeBox, [el('span', { textContent: name }), input, el('span')]);
+}
+function readStrikeIn() {
+  const v = {};
+  for (const [k, input] of strikeIns) if (input.value.trim() !== '') v[k] = Math.round(Number(input.value) || 0);
+  edit({ do: 'set', kind: 'level', strike: Object.keys(v).length ? v : null });
+}
 function setRule(what, text, lo, hi) { edit({ do: 'set', kind: 'level', [what]: text.trim() === '' ? null : Math.max(lo, Math.min(hi, Math.round(Number(text) || lo))) }); }
 function showRules() {
   if (document.activeElement === ticketsIn || document.activeElement === botsIn) return;   // (not under the cursor)
   ticketsIn.value = S.tickets ?? ''; botsIn.value = S.bots ?? '';
+  strikeBox.hidden = !(S.size >= 600);
+  if (![...strikeIns.values()].includes(document.activeElement)) for (const [k, input] of strikeIns) input.value = S.strike?.[k] ?? '';
 }
 const RESPAWN_TYPES = [['tank', 'Tank', 45], ['jeep', 'Jeep', 20], ['heli', 'Helicopter', 50], ['boat', 'Boat', 30]];   // (VDEF's usual times)
 const followIn = el('input', { id: 'ed-respawn', type: 'checkbox', onchange() { this.blur(); setRespawn(this.checked ? { lead: 100 } : null); } });

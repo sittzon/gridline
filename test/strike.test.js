@@ -517,3 +517,59 @@ test("START waits while the match lobby's new settings are made ready (a new mod
   g.rulesBusy = false;
   assert.equal(runCommand(g, { cmd: 'start' }, { admin: true }).ok, true, 'started once they are');
 });
+
+test('an attacker spots a base target for the bombers: marked for the attackers, a bot pilot going for it first', () => {
+  const { g, ps: [a, d], sec } = botGame(2, 1), S = g.strike;
+  const t = S.targets.find((q) => q.kind === 'radar') || S.targets[S.targets.length - 1], i = S.targets.indexOf(t);
+  const ty = (t.y ?? g.map.heightAt(t.x, t.z)) + 3;
+  // stand where the target's in sight, 80 m off, looking at it
+  let at = null;
+  for (let k = 0; k < 32 && !at; k++) {
+    const ang = k * Math.PI / 16, x = t.x + Math.cos(ang) * 80, z = t.z + Math.sin(ang) * 80, y = g.map.heightAt(x, z) + 0.05;
+    const ey = y + 1.62, dx = t.x - x, dy = ty - ey, dz = t.z - z, l = Math.hypot(dx, dy, dz);
+    if (Math.abs(x) < 280 && Math.abs(z) < 280 && g.map.raycast(x, ey, z, dx / l, dy / l, dz / l, l, true).t > l - 8) at = { x, y, z, yaw: Math.atan2(-dx, -dz), pitch: Math.asin(dy / l) };
+  }
+  assert.ok(at, 'somewhere it can be seen from');
+  for (const p of [a, d]) { p.bot = null; if (!p.alive) g.deployAt(p, at.x, at.y, at.z, 0); }
+  const stand = (p, look = true) => Object.assign(p.s, { x: at.x, y: at.y, z: at.z, yaw: look ? at.yaw : at.yaw + Math.PI, pitch: look ? at.pitch : 0, crouch: 0, prone: 0 });
+  stand(d); g.tick += 1000;
+  assert.equal(g.spotBase(d, i), false, 'not by a defender');
+  stand(a, false);
+  assert.equal(g.spotBase(a, i), false, 'not looking at it');
+  stand(a);
+  assert.ok(a.alive, 'alive'); assert.ok(g.spotBase(a, i), 'spotted');
+  assert.ok(S.spots[i] > g.tick + (STRIKE.spot.secs - 1) * TICK_RATE, 'marked for its time');
+  assert.equal(g.spotBase(a, (i + 1) % S.targets.length, true), false, 'one spot every few seconds');
+  Object.assign(a.s, { x: t.x + STRIKE.spot.range + 40, z: t.z }); g.tick += STRIKE.spot.every * TICK_RATE + 1;
+  assert.equal(g.spotBase(a, i, true), false, 'out of range');
+  // a bot pilot's run goes for the marked target, whatever it's worth
+  const { g: g2, ps: [pilot], sec: sec2 } = botGame(1, 1), S2 = g2.strike;
+  const low = S2.targets.reduce((m, q, k) => (q.value < S2.targets[m].value ? k : m), 0);
+  (S2.spots ||= [])[low] = g2.tick + 600 * TICK_RATE;
+  const orig = STRIKE.spot.pick; STRIKE.spot.pick = 100;
+  try {
+    if (pilot.alive) g2.kill(pilot, null, KW.WORLD, false);
+    assert.ok(g2.boardBomber(pilot));
+    sec2(1);
+    assert.equal(pilot.bot.run?.t, low, 'its run on the spotted target');
+  } finally { STRIKE.spot.pick = orig; }
+});
+
+test('a saved map carries its own strike settings (saved.strike): the reserve, how many up, the clock', async () => {
+  const { checkMap } = await import('../server/mapcheck.js');
+  const D = generateMap(levelDefinition(20)), key = 'map:saddle';
+  Object.assign(D, { level: key, name: 'Saddle', saved: { version: 1, respawn: null, strike: { reserve: 3, inAir: 1, secs: 600 } } });
+  const bytes = encodeMap(D);
+  assert.equal(checkMap(() => decodeMap(bytes), key), null, 'checks');
+  const bad = encodeMap({ ...D, saved: { ...D.saved, strike: { inAir: 9 } } }), odd = encodeMap({ ...D, saved: { ...D.saved, strike: { fuel: 3 } } });
+  assert.match(checkMap(() => decodeMap(bad), key), /inAir/, 'out of range refused');
+  assert.match(checkMap(() => decodeMap(odd), key), /fuel/, 'an unknown setting refused');
+  const g = new Game({ level: key, savedMaps: new Map([[key, { key, name: 'Saddle', seed: D.seed, biome: D.biome, size: 600, strike: D.saved.strike, bytes }]]), mode: 'strike', bots: 0, log: quiet });
+  const S = g.strike;
+  assert.equal(S.reserve, 3); assert.equal(S.secs, 600);
+  assert.ok(g.launchBomber(S.attacker), 'the first up');
+  S.nextSortie = 0;   // (past the gap between take-offs: only how many are up holds it back)
+  assert.equal(g.launchBomber(S.attacker), null, 'no second while one is up');
+  assert.equal(S.reserve, 2);
+  assert.equal(g.strikeRule('sortie'), STRIKE.sortie, 'a setting it doesn\'t name is the game\'s own');
+});

@@ -639,6 +639,33 @@ export class Hud {
       if (friendly && dist < 80) { ctx.fillStyle = TEAM_CSS[g.team]; setFont(ctx, '600 10px system-ui'); ctx.fillText(['TANK', 'JEEP', 'HELI', 'CABLE CAR', 'BOAT', 'APC', 'AA', 'TRANSPORT', 'HMG', 'TOW', 'TRAIN', 'TRAIN', 'BOMBER', 'FLAK PIT'][v.type], pt.x, pt.y - 12); }
     }
     ctx.globalAlpha = 1;
+    // a strike round's base targets our side spotted for the bombers (main.js baseSpots): a bracket over each, its name
+    // and distance, at any range - larger for a bomber's crew, who drop on them
+    const bs = g.baseSpots, BT = g.map.base?.targets;
+    if (bs?.hash === g.map.hash && BT && g.strike?.attacker === g.team) {
+      const aboard = g.predVeh?.type === 12, labels = [], off = new Map();
+      for (let i = 0; i < bs.until.length; i++) if (bs.until[i] > g.time && BT[i] && renderer.project(BT[i].x, (BT[i].y ?? 0) + 4, BT[i].z, pt)) off.set(i, Math.hypot(pt.x - innerWidth / 2, pt.y - innerHeight / 2));
+      for (const i of [...off.keys()].sort((a, b) => off.get(a) - off.get(b))) {   // (nearest the crosshair first)
+        const until = bs.until[i];
+        const t = BT[i], left = until - g.time;
+        if (!t || !(left > 0) || !t.boxes.some((id) => g.map.alive[id])) continue;
+        const y = (t.y ?? g.map.heightAt(t.x, t.z)) + 4;
+        if (!renderer.project(t.x, y, t.z, pt)) continue;
+        const s = aboard ? 16 : 11, d = Math.hypot(t.x - g.pos[0], y - g.pos[1], t.z - g.pos[2]);
+        ctx.globalAlpha = Math.min(1, left / 3) * (0.75 + 0.25 * Math.sin(g.time * 6));
+        ctx.strokeStyle = '#ff8a3d'; ctx.lineWidth = aboard ? 2.5 : 2;
+        ctx.beginPath();
+        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(pt.x + sx * s, pt.y + sy * s * 0.5); ctx.lineTo(pt.x + sx * s, pt.y + sy * s); ctx.lineTo(pt.x + sx * s * 0.5, pt.y + sy * s); }
+        ctx.stroke();
+        setFont(ctx, '700 11px system-ui, sans-serif'); ctx.fillStyle = '#ff8a3d'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)';
+        // named only where it clears the names already drawn (nearest the crosshair first): a base's targets far off overlap
+        const label = `${t.kind.toUpperCase()} · ${Math.round(d)} m`, ly = pt.y - s - 6, lw = ctx.measureText(label).width;
+        if (labels.some((q) => Math.abs(q.x - pt.x) < (q.w + lw) / 2 + 4 && Math.abs(q.y - ly) < 14)) continue;
+        labels.push({ x: pt.x, y: ly, w: lw });
+        ctx.strokeText(label, pt.x, ly); ctx.fillText(label, pt.x, ly);
+      }
+      ctx.globalAlpha = 1;
+    }
     if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {
       const cannon = g.predVeh?.type === 0 && g.pred.seat === 0;
       const loading = cannon && g.predVeh.w[0].cd > 0.05;
@@ -1092,7 +1119,7 @@ export class Hud {
       // (then the deploy waits for one, as the server does)
       const hq = g.map.hqs[g.team];
       const seat = vehiclesOf(g).some((v) => v.alive && VDEF[v.type]?.plane && v.team === g.team && VDEF[v.type].seats.some((_, i) => !(v.occ & (1 << i))));
-      const blocked = seat ? '' : S.reserve <= 0 ? 'NO SEAT' : S.aloft >= STRIKE.inAir ? `${STRIKE.inAir} IN THE AIR` : S.sortie > 0 ? `NEXT IN ${S.sortie} S` : '';
+      const blocked = seat ? '' : S.reserve <= 0 ? 'NO SEAT' : S.aloft >= (S.inAir || STRIKE.inAir) ? `${S.inAir || STRIKE.inAir} IN THE AIR` : S.sortie > 0 ? `NEXT IN ${S.sortie} S` : '';
       pts.push({ id: BOMBER_SPAWN, x: hq.x, y: g.map.heightAt(hq.x, hq.z) + 150, z: hq.z, mate: 'Bomber', bomber: true, blocked });
     }
     (g.holds || []).forEach((h, li) => {   // the armoured train our side holds: aboard it (game.js spawn)
