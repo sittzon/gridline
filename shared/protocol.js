@@ -32,12 +32,14 @@ export function writeMatchRules(w, r) {
   const bots = r.bots === 'fill' ? 0 : r.bots === 'none' ? 1 : 2, list = Array.isArray(r.maps) ? r.maps : [];
   w.u8(r.roundsToWin).u8(bots).u8(bots === 2 ? r.bots : 0).u8(r.botDifficulty).u8(r.maxPlayers).u8(Array.isArray(r.maps) ? 1 : 0).u8(list.length);
   for (const k of list) w.str(String(k));
+  w.u8(r.mode === 'strike' ? 1 : 0);   // the mode (docs/strike-plan.md)
   return w;
 }
 function readMatchRules(r) {
   const roundsToWin = r.u8(), b = r.u8(), n = r.u8(), botDifficulty = r.u8(), maxPlayers = r.u8(), listed = r.u8() === 1, count = r.u8();
   const keys = []; for (let i = 0; i < count; i++) { const k = r.str(); keys.push(/^\d+$/.test(k) ? Number(k) : k); }
-  return { roundsToWin, bots: b === 0 ? 'fill' : b === 1 ? 'none' : n, botDifficulty, maxPlayers, maps: listed ? keys : 'random' };
+  const mode = r.u8() === 1 ? 'strike' : 'conquest';
+  return { roundsToWin, bots: b === 0 ? 'fill' : b === 1 ? 'none' : n, botDifficulty, maxPlayers, maps: listed ? keys : 'random', mode };
 }
 // a string longer than str's 255 bytes (C.CMD: a match's rules can list a dozen maps): u16 length, then UTF-8
 const enc = new TextEncoder(), dec = new TextDecoder();

@@ -4,9 +4,11 @@
 import { deflateSync } from 'node:zlib';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createMap, liveMap, WATER_LEVEL, landmarks, SIGNATURE } from '../../shared/map.js';
+import { generateMap, liveMap, WATER_LEVEL, landmarks, SIGNATURE } from '../../shared/map.js';
 import { levelDefinition, levelLabel, isSavedMap, savedMapName } from '../../shared/levels.js';
-import { decodeMap } from '../../shared/mapfile.js';
+import { decodeMap, encodeMap } from '../../shared/mapfile.js';
+import { strikeLayout } from '../../shared/gen/base.js';
+import { STRIKE } from '../../shared/constants.js';
 import { readSavedMap } from '../../server/library.js';
 import { biome } from '../../shared/biomes.js';
 
@@ -27,7 +29,11 @@ export function renderLevel(key, stamp = '', { dir } = {}) {
   key = String(key);
   const t0 = Date.now(), saved = isSavedMap(key);
   const layout = saved ? null : levelDefinition(key);
-  const map = saved ? liveMap(decodeMap(readSavedMap(key, { log: () => {}, ...(dir ? { dir } : {}) }).bytes)) : createMap(layout);
+  const bytes = saved ? readSavedMap(key, { log: () => {}, ...(dir ? { dir } : {}) }).bytes : encodeMap(generateMap(layout));
+  const map = liveMap(decodeMap(bytes));
+  // a strike match's base (shared/gen/base.js), on a level it can be played on: each side's, as a round with that side
+  // defending lays it out on a fresh copy of the map - its targets and its AA bunkers
+  const bases = map.size >= STRIKE.size ? [0, 1].map((team) => { const d = decodeMap(bytes); strikeLayout(d, team); return d.base; }) : [];
   const B = biome(map.biome), P = PAL[B.key] || PAL.countryside;
   // 360 px across the combat area's square, the skirt round it at the same scale
   const S = map.size, half = S / 2, E = half + (map.skirt?.width ?? 0), N = Math.round(360 * E / half), k = 2 * E / N, px = new Uint8Array(N * N * 3), ice = map.iceY != null;
@@ -85,6 +91,14 @@ export function renderLevel(key, stamp = '', { dir } = {}) {
   const dot = (x, z, r, c) => { for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) if (di * di + dj * dj <= r * r) set(I(x) + di, I(z) + dj, c); };
   const ring = (x, z, r, c) => { for (let a = 0; a < 64; a++) set(Math.round(I(x) + Math.cos(a / 10.2) * r), Math.round(I(z) + Math.sin(a / 10.2) * r), c); };
   const diamond = (x, z, r, c) => { for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) if (Math.abs(di) + Math.abs(dj) <= r) set(I(x) + di, I(z) + dj, Math.abs(di) + Math.abs(dj) === r ? [250, 250, 250] : c); };
+  // the strike bases: each target's footprint dark in its side's colour, each AA bunker a white-edged square
+  const TEAM_RGB = [[40, 100, 200], [214, 120, 40]];
+  const rect = (x, z, w, d, c) => { for (let a = -w / 2; a <= w / 2; a += k * 0.5) for (let b = -d / 2; b <= d / 2; b += k * 0.5) set(I(x + a), I(z + b), c); };
+  for (const b of bases) {
+    const c = TEAM_RGB[b.team], dark = c.map((v) => v * 0.55);
+    for (const t of b.targets) { const q = (t.o ?? 0) & 1; rect(t.x, t.z, q ? t.d : t.w, q ? t.w : t.d, dark); }
+    for (const u of b.bunkers) { for (let dj = -4; dj <= 4; dj++) for (let di = -4; di <= 4; di++) set(I(u.cx) + di, I(u.cz) + dj, Math.max(Math.abs(di), Math.abs(dj)) === 4 ? [250, 250, 250] : c); }
+  }
   map.hqs.forEach((h, t) => dot(h.x, h.z, 5, t ? [214, 120, 40] : [40, 100, 200]));
   for (const f of map.flags) { dot(f.x, f.z, 4, [255, 255, 255]); dot(f.x, f.z, 3, f.town ? [200, 40, 40] : [240, 200, 40]); }
   for (const m of [...landmarks(map.oil), ...landmarks(map.fort), ...landmarks(map.radar)]) ring(m.x, m.z, 9, [20, 20, 20]);
@@ -102,6 +116,7 @@ export function renderLevel(key, stamp = '', { dir } = {}) {
     roadKm: +(roadLen / 1000).toFixed(1), relief: Math.round(hmax - Math.max(hmin, WATER_LEVEL)), water: Math.round(wet / Math.max(1, sq) * 100), hqDist: Math.round(hqd),
     settlements: map.flags.filter((f) => f.town).map((f) => ({ title: f.title, inner: f.inner, houses: map.buildings.filter((b) => Math.hypot((b.x0 + b.x1) / 2 - f.x, (b.z0 + b.z1) / 2 - f.z) < f.inner + 2).length })),
     sig: sig.reduce((a, p) => (a[p.t] = (a[p.t] || 0) + 1, a), {}), ms: 0,
+    strike: bases.map((b) => ({ team: b.team, targets: b.targets.length, bunkers: b.bunkers.map((u) => u.kind + (u.tunnel ? '+tunnel' : '')) })),
   };
   stats.ms = Date.now() - t0;
   return { png: encodePng(N, N, px), stats };

@@ -14,7 +14,7 @@ import { toWorldX, toWorldZ } from '/shared/frames.js';
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
 const GADGET_ICON = { SMOKE: '☁', KIT: '✚', MINE: '◉' };
 import { ribbonBar, medalSvg } from './medals.js';
-import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, TRAIN_SPAWN, MEDALS } from '/shared/constants.js';
+import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, MEDALS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 // what a squadmate's vehicle is called in the deploy list ("In Anna's tank"), by type (shared/vehicles.js VT)
 const MATE_RIDES = ['tank', 'jeep', 'helicopter', 'cable car', 'patrol boat', 'IFV', 'AA gun', 'transport helicopter', 'HMG nest', 'TOW launcher'];
@@ -85,6 +85,17 @@ function mastIcon(ctx, x, y, h, col) {
 const SQUAD_COLOR = '#5dff7a';   // (a vivid green: found at a glance on the maps and over the battle - it had been a pale sage)
 const SQUAD_TAG = 250;   // m a squadmate's tag shows over the battle (the rest of the team's: 70)
 // the vehicles a view has: the list handed in, else the game's own (the deploy screen's callers pass the state as it is)
+// a strike round's radar warning (docs/strike-plan.md): an enemy bomber within STRIKE.radar of a bunker our side holds
+// (a bunker bombed to a ruin sees nothing: S.bunkers, main.js bunkerSees)
+const bunkerRuin = (g, i) => { const k = g.map.base?.bunkers?.findIndex((b) => b.flag === i) ?? -1; return k >= 0 && g.strike?.bunkers?.[k] === 0; };
+const onRadar = (g, v) => !!g.strike && v.type === 12 && v.team !== g.team && g.map.flags.some((f, i) => f.bunker && g.flags?.[i]?.owner === g.team && !bunkerRuin(g, i) && Math.hypot(v.x - f.x, v.z - f.z) < STRIKE.radar);
+// a plane's mark on a map: a cross of wings and fuselage, nose along yaw
+function planeMark(ctx, x, y, yaw, sz, col) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-yaw);
+  ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = sz * 0.12;
+  ctx.beginPath(); ctx.rect(-sz * 0.12, -sz * 0.6, sz * 0.24, sz * 1.2); ctx.rect(-sz * 0.6, -sz * 0.15, sz * 1.2, sz * 0.22); ctx.rect(-sz * 0.28, sz * 0.4, sz * 0.56, sz * 0.14);
+  ctx.fill(); ctx.stroke(); ctx.restore();
+}
 const vehiclesOf = (g) => g.vehiclesList || (g.vehicles?.values ? [...g.vehicles.values()] : []);
 // the squad on the maps: each squadmate alive, where they are - their vehicle's place if they're riding one
 function squadmates(g) {
@@ -143,6 +154,15 @@ function pop(el, from, ms, easing) {
   el.getAnimations?.().forEach((a) => { if (a.id === 'pop') a.cancel(); });
   const a = el.animate?.([{ opacity: 0, transform: from }, { opacity: 1, transform: 'translate(-50%, 0)' }], { duration: ms, easing });
   if (a) a.id = 'pop';
+}
+
+// how a strike round was decided (docs/strike-plan.md), from its last state: the base flattened, the bombers spent, or
+// the base held to the end of the clock
+function strikeWhy(S, winner) {
+  const att = TEAM_NAMES[S.attacker], def = TEAM_NAMES[1 - S.attacker];
+  if (winner === S.attacker) return `${att} FLATTENED ${def}’S BASE`;
+  if (S.reserve <= 0 && S.aloft <= 0) return `${def} DOWNED EVERY BOMBER`;
+  return `${def} HELD THE BASE · ${Math.round(S.integ * 100)}% STANDING`;
 }
 
 export class Hud {
@@ -251,6 +271,10 @@ export class Hud {
     this.flagEls = map.flags.map((f, i) => {
       delete this.cache['f' + i];
       const d = document.createElement('div'); d.className = 'flag'; d.textContent = f.name; d.title = f.title || f.name;
+      if (f.bunker) {   // (an AA bunker's health: S.bunkers, by its index in map.base.bunkers - found here, since update()'s view has no map)
+        d._hp = document.createElement('i'); d._hp.className = 'hp'; d.appendChild(d._hp);
+        d._bk = map.base?.bunkers?.findIndex((b) => b.flag === i) ?? -1; d._title = d.title;
+      }
       this.el.flagrow.appendChild(d); return d;
     });
     for (let i = 0; i < (map.railways || []).length; i++) {   // the armoured train (shared/train.js): held as a flag is
@@ -280,8 +304,12 @@ export class Hud {
   update(g) {
     const e = this.el;
     // tickets
-    this.set('t0', e.t0, String(g.tickets[0])); this.set('t1', e.t1, String(g.tickets[1]));
+    if (g.strike) {   // a strike round (docs/strike-plan.md): the defenders' base and the attackers' bombers in place of tickets
+      const S = g.strike, num = (t) => (t === S.attacker ? `${S.reserve}${S.aloft ? '+' + S.aloft : ''}` : `${Math.round(S.integ * 100)}%`);
+      this.set('t0', e.t0, num(0)); this.set('t1', e.t1, num(1));
+    } else { this.set('t0', e.t0, String(g.tickets[0])); this.set('t1', e.t1, String(g.tickets[1])); }
     this.seriesBar(g.roundsToWin, g.series);
+    this.strikeBar(g.strike, g.team);
     if (this.myTeam !== g.team) {   // which side is yours: marked on the scores, and named by your health
       this.myTeam = g.team;
       e.tt0.classList.toggle('mine', g.team === 0); e.tt1.classList.toggle('mine', g.team === 1);
@@ -308,6 +336,10 @@ export class Hud {
       const hot = Math.abs(f.cap) < 1 && now - (el._moved || -1e9) < 500;
       this.flagPrev[i] = f.cap;
       if (hot !== el._hot) { el._hot = hot; el.classList.toggle('hot', hot); }
+      if (el._hp) {   // an AA bunker's health bar over its token; a ruin crossed out
+        const k = el._bk, h = k >= 0 ? g.strike?.bunkers?.[k] ?? 1 : 1;
+        if (el._h !== h) { el._h = h; el._hp.style.transform = `scaleX(${h.toFixed(3)})`; el._hp.style.background = h > 0.5 ? '#e9ece4' : h > 0.25 ? '#f2c14e' : '#ff6b5b'; el.classList.toggle('ruin', h === 0); el.title = h === 0 ? `${el._title} · destroyed` : el._title; }
+      }
       const here = !!g.capture && g.capture.id === el.textContent;
       if (here !== el._here) { el._here = here; el.classList.toggle('here', here); }
     }
@@ -437,6 +469,67 @@ export class Hud {
     if (heal) this.healedT = 0.9;
   }
   // bonus points (main.js onAid): '+50  KILL ASSIST  name' under the kill banner, newest on top, up to four at once
+  drawBombHits(ctx, g, renderer, pt) {
+    for (const h of g.bombHits || []) {
+      const age = g.time - h.t;
+      if (age > 9 || !renderer.project(h.x, h.y + 1, h.z, pt)) continue;
+      const k = Math.min(1, age / 0.4), s = 8 + 10 * k;
+      ctx.globalAlpha = Math.max(0, 1 - age / 9) * (h.own ? 1 : 0.55);
+      ctx.strokeStyle = h.own ? '#ff6b3d' : '#ffb48a'; ctx.lineWidth = h.own ? 3 : 2;
+      ctx.beginPath(); ctx.moveTo(pt.x - s, pt.y - s); ctx.lineTo(pt.x + s, pt.y + s); ctx.moveTo(pt.x + s, pt.y - s); ctx.lineTo(pt.x - s, pt.y + s); ctx.stroke();
+      if (age < 0.6) { ctx.beginPath(); ctx.arc(pt.x, pt.y, s * 2.2 * k, 0, 7); ctx.stroke(); }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawBombSight(ctx, g, renderer, pt, B) {
+    const col = B.reload ? '#9aa4ab' : B.on ? '#5ee07a' : '#f2c14e';
+    ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.fillStyle = col;
+    // the first bomb's reach on the ground, as a ring (projected point by point: it's seen at a slant)
+    const R = STRIKE.bomb.radius, ring = [];
+    for (let i = 0; i <= 24; i++) {
+      const a = (i / 24) * Math.PI * 2, x = B.a[0] + Math.cos(a) * R, z = B.a[2] + Math.sin(a) * R;
+      if (renderer.project(x, B.a[1] + 0.5, z, pt)) ring.push([pt.x, pt.y]);
+    }
+    if (ring.length > 12) { ctx.beginPath(); ring.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.globalAlpha = 0.85; ctx.stroke(); }
+    // the stick: a line and a dot where each bomb lands
+    const pts = [];
+    for (let i = 0; i < B.n; i++) {
+      const x = B.a[0] + B.ux * B.step * i, z = B.a[2] + B.uz * B.step * i, y = i === 0 ? B.a[1] : i === B.n - 1 ? B.b[1] : B.a[1] + (B.b[1] - B.a[1]) * i / (B.n - 1);
+      if (renderer.project(x, y + 0.5, z, pt)) pts.push([pt.x, pt.y]);
+    }
+    ctx.globalAlpha = 1;
+    if (pts.length > 1) { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); }
+    for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); }
+    // the release point's reticle: big, so it's found at a glance; off the screen (looking ahead at the target), the
+    // sight's state under the crosshair with which way to look
+    const seen = renderer.project(B.a[0], B.a[1] + 0.5, B.a[2], pt) && pt.x > 0 && pt.x < innerWidth && pt.y > 0 && pt.y < innerHeight;
+    if (!seen) {
+      const t = g.time - (B.away ?? -1e9) < 2.2 ? 'BOMBS AWAY' : B.reload ? `BAY RELOADING · ${Math.ceil(B.reload)} s` : B.on ? `ON TARGET · ${B.on.name}` : `BOMBSIGHT · ${B.look}`;
+      setFont(ctx, '800 13px system-ui, sans-serif'); ctx.textAlign = 'center';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(t, innerWidth / 2, innerHeight / 2 + 48);
+      ctx.fillStyle = t === 'BOMBS AWAY' ? '#ff8a3d' : col; ctx.fillText(t, innerWidth / 2, innerHeight / 2 + 48);
+    } else {
+      const x = pt.x, y = pt.y;
+      ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, 14, 0, 7);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(x + dx * 14, y + dy * 14); ctx.lineTo(x + dx * 26, y + dy * 26); }
+      ctx.stroke();
+      const lines = [];
+      if (g.time - (B.away ?? -1e9) < 2.2) lines.push(['BOMBS AWAY', '#ff8a3d']);
+      if (B.reload) lines.push([`BAY RELOADING · ${Math.ceil(B.reload)} s`, col]);
+      else if (B.on) lines.push([`ON TARGET · ${B.on.name}`, col]);
+      else lines.push([`${B.left} BOMB${B.left === 1 ? '' : 'S'} · NO TARGET UNDER THE STICK`, col]);
+      setFont(ctx, '800 13px system-ui, sans-serif'); ctx.textAlign = 'center';
+      lines.forEach(([t, c], i) => { const ly = y + 44 + i * 17; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(t, x, ly); ctx.fillStyle = c; ctx.fillText(t, x, ly); });
+    }
+    // the target it straddles: a bracket over it
+    if (B.on && !B.reload && renderer.project(B.on.x, B.on.y + 4, B.on.z, pt)) {
+      const s = 18; ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath();
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(pt.x + sx * s, pt.y + sy * s * 0.5); ctx.lineTo(pt.x + sx * s, pt.y + sy * s); ctx.lineTo(pt.x + sx * s * 0.5, pt.y + sy * s); }
+      ctx.stroke();
+    }
+  }
+
   bonus(pts, what, who = '') {
     const feed = this.el.bonusFeed;
     if (!feed) return;
@@ -614,15 +707,48 @@ export class Hud {
       const dist = Math.hypot(v.x - g.pos[0], v.z - g.pos[2]);
       if (dist < 6 || dist > 220) continue;
       const friendly = v.team === g.team;
-      if (!friendly && !(v.spotted > 0)) continue;
+      if (!friendly && !(v.spotted > 0) && !onRadar(g, v)) continue;
       if (!renderer.project(v.x, v.y + VDEF[v.type].half[1] * 2 + 1.6, v.z, pt)) continue;
-      ctx.globalAlpha = friendly ? Math.max(0.3, 1 - dist / 220) : Math.min(1, v.spotted);
+      ctx.globalAlpha = friendly ? Math.max(0.3, 1 - dist / 220) : onRadar(g, v) ? 1 : Math.min(1, v.spotted);
       ctx.strokeStyle = friendly ? TEAM_CSS[g.team] : '#ff3b30'; ctx.lineWidth = 2;
       ctx.strokeRect(pt.x - 7, pt.y - 5, 14, 10);
-      if (friendly && dist < 80) { ctx.fillStyle = TEAM_CSS[g.team]; setFont(ctx, '600 10px system-ui'); ctx.fillText(['TANK', 'JEEP', 'HELI', 'CABLE CAR', 'BOAT', 'APC', 'AA', 'TRANSPORT', 'HMG', 'TOW', 'TRAIN', 'TRAIN'][v.type], pt.x, pt.y - 12); }
+      if (friendly && dist < 80) { ctx.fillStyle = TEAM_CSS[g.team]; setFont(ctx, '600 10px system-ui'); ctx.fillText(['TANK', 'JEEP', 'HELI', 'CABLE CAR', 'BOAT', 'APC', 'AA', 'TRANSPORT', 'HMG', 'TOW', 'TRAIN', 'TRAIN', 'BOMBER', 'FLAK PIT'][v.type], pt.x, pt.y - 12); }
     }
     ctx.globalAlpha = 1;
-    if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {
+    // a strike round's base targets our side spotted for the bombers (main.js baseSpots): a bracket over each, its name
+    // and distance, at any range - larger for a bomber's crew, who drop on them
+    const bs = g.baseSpots, BT = g.map.base?.targets;
+    if (bs?.hash === g.map.hash && BT && g.strike?.attacker === g.team) {
+      const aboard = g.predVeh?.type === 12, labels = [], off = new Map();
+      for (let i = 0; i < bs.until.length; i++) if (bs.until[i] > g.time && BT[i] && renderer.project(BT[i].x, (BT[i].y ?? 0) + 4, BT[i].z, pt)) off.set(i, Math.hypot(pt.x - innerWidth / 2, pt.y - innerHeight / 2));
+      for (const i of [...off.keys()].sort((a, b) => off.get(a) - off.get(b))) {   // (nearest the crosshair first)
+        const until = bs.until[i];
+        const t = BT[i], left = until - g.time;
+        if (!t || !(left > 0) || !t.boxes.some((id) => g.map.alive[id])) continue;
+        const y = (t.y ?? g.map.heightAt(t.x, t.z)) + 4;
+        if (!renderer.project(t.x, y, t.z, pt)) continue;
+        const s = aboard ? 16 : 11, d = Math.hypot(t.x - g.pos[0], y - g.pos[1], t.z - g.pos[2]);
+        ctx.globalAlpha = Math.min(1, left / 3) * (0.75 + 0.25 * Math.sin(g.time * 6));
+        ctx.strokeStyle = '#ff8a3d'; ctx.lineWidth = aboard ? 2.5 : 2;
+        ctx.beginPath();
+        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(pt.x + sx * s, pt.y + sy * s * 0.5); ctx.lineTo(pt.x + sx * s, pt.y + sy * s); ctx.lineTo(pt.x + sx * s * 0.5, pt.y + sy * s); }
+        ctx.stroke();
+        setFont(ctx, '700 11px system-ui, sans-serif'); ctx.fillStyle = '#ff8a3d'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)';
+        // named only where it clears the names already drawn (nearest the crosshair first): a base's targets far off overlap
+        const label = `${t.kind.toUpperCase()} · ${Math.round(d)} m`, ly = pt.y - s - 6, lw = ctx.measureText(label).width;
+        if (labels.some((q) => Math.abs(q.x - pt.x) < (q.w + lw) / 2 + 4 && Math.abs(q.y - ly) < 14)) continue;
+        labels.push({ x: pt.x, y: ly, w: lw });
+        ctx.strokeText(label, pt.x, ly); ctx.fillText(label, pt.x, ly);
+      }
+      ctx.globalAlpha = 1;
+    }
+    // a strike round's bombsight (main.js bombSight): the stick's footprint on the ground - each bomb's point, the first
+    // one's reach as a ring - green with the target's name when it straddles one; where the last bombs went off
+    // (G.bombHits) marked as they fall, ours brighter; BOMBS AWAY as a stick leaves
+    const BS = g.bombSight;
+    if (BS || (g.predVeh?.type === 12 && g.bombHits?.length)) this.drawBombHits(ctx, g, renderer, pt);
+    if (BS) this.drawBombSight(ctx, g, renderer, pt, BS);
+    else if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {
       const cannon = g.predVeh?.type === 0 && g.pred.seat === 0;
       const loading = cannon && g.predVeh.w[0].cd > 0.05;
       ctx.strokeStyle = loading ? '#f2c14e' : cannon ? SQUAD_COLOR : '#f2c14e'; ctx.lineWidth = 2;
@@ -744,9 +870,11 @@ export class Hud {
     });
     for (const t of g.map.towers || []) { const [x, y] = P(t.x, t.z); mastIcon(ctx, x, y, 13 * u, t.dir >= 0 ? '#888' : TEAM_CSS[t.team]); }
     // vehicles and soldiers we know about
+    for (const v of g.vehiclesList || []) if (v.alive && v.type === 12 && (v.team === g.team || v.spotted > 0 || onRadar(g, v))) { const [x, y] = P(v.x, v.z); planeMark(ctx, x, y, v.yaw, 16 * u, v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30'); }   // bombers: ours, and the enemy's our radar sees
     for (const v of g.vehiclesList || []) {
-      if (!v.alive || v.type === 3 || v.type >= 10 || (v.team !== g.team && !(v.spotted > 0))) continue;
+      if (!v.alive || v.type === 3 || (v.type >= 10 && v.type !== 13) || (v.team !== g.team && !(v.spotted > 0))) continue;
       const [x, y] = P(v.x, v.z), sz = (v.type === 0 ? 6 : 5) * u;
+      if (v.type === 13) { ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30'; ctx.beginPath(); ctx.arc(x, y, 3.5 * u, 0, 7); ctx.fill(); continue; }
       ctx.save(); ctx.translate(x, y); ctx.rotate(-v.yaw);
       ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.2 * u;
       ctx.fillRect(-sz / 2, -sz * 0.7, sz, sz * 1.4); ctx.strokeRect(-sz / 2, -sz * 0.7, sz, sz * 1.4);
@@ -816,6 +944,7 @@ export class Hud {
     });
     (g.map.cableLines || []).forEach((L, li) => cableLine(ctx, [L.lo.x, L.lo.z], [L.hi.x, L.hi.z], TEAM_CSS[L.team], 2.2 / scale, cabinsOf(g, li).map((v) => [v.x, v.z])));
     trainOnMap(ctx, g, (x, z) => [x, z], 1.6 / scale);
+    for (const v of g.vehiclesList || []) if (v.alive && v.type === 12 && (v.team === g.team || v.spotted > 0 || onRadar(g, v))) planeMark(ctx, v.x, v.z, v.yaw, 14 / scale * 2, v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30');
     for (const v of g.vehiclesList || []) {
       if (!v.alive || v.type === 3 || v.type >= 10 || (v.team !== g.team && !(v.spotted > 0))) continue;
       ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30';
@@ -1002,7 +1131,7 @@ export class Hud {
     for (const p of pts) {
       const y = p.y !== undefined ? p.y : p.id === 255 ? g.map.hqs[g.team].y : g.map.flags[p.id].y;
       const c = P(p.x, y, p.z); if (!c) continue;
-      this.deployPts.push({ id: p.id, x: c.x, y: c.y });
+      if (!(p.bomber && p.blocked && p.id !== this.selectedSpawn)) this.deployPts.push({ id: p.id, x: c.x, y: c.y });   // (a bomber with none to board can't be clicked onto)
       const sel = p.id === this.selectedSpawn, rad = p.mate ? 11 : Math.max(24, FLAG.radius * pxPerM * 1.35);
       if (p.blocked) {   // the squadmate picked, no spawn just now: why, over them
         ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
@@ -1020,7 +1149,7 @@ export class Hud {
     ctx.setLineDash([]);
     const t = Math.max(0, g.respawn);
     const held = pts.find((p) => p.blocked && p.id === this.selectedSpawn), why = held && { 'DOWN': 'is down', 'NO SEAT': 'has no free seat', 'IN THE AIR': 'is in the air', 'IN A FIREFIGHT': 'is in a firefight' }[held.blocked];
-    this.set('dinfo', this.el.deployInfo, held && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for ${held.name} · ${held.blocked.toLowerCase()}` : `${held.name} ${why} · you'll deploy when they're clear`) : g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
+    this.set('dinfo', this.el.deployInfo, held?.bomber && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for a bomber · ${held.blocked.toLowerCase()}` : `No bomber to board · ${held.blocked.toLowerCase()} · you'll deploy when one is`) : held && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for ${held.name} · ${held.blocked.toLowerCase()}` : `${held.name} ${why} · you'll deploy when they're clear`) : g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
     this.set('dteam', this.el.teamTag, `${TEAM_NAMES[g.team]}`);
     this.el.teamTag.style.color = TEAM_CSS[g.team];
   }
@@ -1041,28 +1170,40 @@ export class Hud {
     el.innerHTML = pts.map((p) => {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
-      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
+      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.bomber ? 'Bomber' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
+      if (p.bomber) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}${p.blocked && p.id !== this.selectedSpawn ? ' held' : ''}" style="color:${TEAM_CSS[g.team]}"${p.blocked && p.id !== this.selectedSpawn ? ' aria-disabled="true"' : ''}><span class="sym mate"></span><span style="color:var(--fg)">${label}</span>${p.blocked ? `<span class="ref" style="color:var(--danger)">${p.blocked}</span>` : `<span class="ref">${g.strike.reserve} LEFT${g.strike.aloft ? ` · ${g.strike.aloft} UP` : ''}</span>`}</button>`;
       if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}${fresh ? ' fresh' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
       if (p.blocked) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">${p.blocked}</span></button>`;
       if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
       return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
     }).join('');
-    for (const b of el.querySelectorAll('button')) b.onclick = () => { this.selectedSpawn = Number(b.dataset.id); this.cache.spawnList = ''; };
+    for (const b of el.querySelectorAll('button')) b.onclick = () => { if (b.getAttribute('aria-disabled')) return; this.selectedSpawn = Number(b.dataset.id); this.cache.spawnList = ''; };   // (a bomber with none to board: not picked - spawnOptions)
   }
   // spawn point (HQ or a held flag) closest to pos; HQ when there is no position
   nearestSpawn(g, pos) {
-    let best = 255, bd = Infinity;
-    if (pos) for (const p of this.spawnOptions(g)) { if (p.mate) continue; const d = Math.hypot(p.x - pos[0], p.z - pos[1]); if (d < bd) { bd = d; best = p.id; } }
+    const pts = this.spawnOptions(g);
+    let best = pts.some((p) => p.id === 255) ? 255 : (pts.find((p) => p.bomber && !p.blocked) || pts.find((p) => p.id === AIRDROP_SPAWN) || pts[0])?.id ?? 255, bd = Infinity;   // (no HQ - a strike round's attackers: a bomber, else the airdrop)
+    if (pos) for (const p of pts) { if (p.mate) continue; const d = Math.hypot(p.x - pos[0], p.z - pos[1]); if (d < bd) { bd = d; best = p.id; } }
     return best;
   }
   spawnOptions(g) {
-    const pts = [{ id: 255, x: g.map.hqs[g.team].x, z: g.map.hqs[g.team].z }];
+    const S = g.strike, attacking = !!S && S.attacker === g.team;
+    const pts = attacking ? [] : [{ id: 255, x: g.map.hqs[g.team].x, z: g.map.hqs[g.team].z }];   // (a strike round's attackers have no HQ: game.js spawnPoints)
     // held flags, always open; one with an enemy on it is marked contested (a warning, not a lock)
     g.map.flags.forEach((f, i) => { if (g.flags[i].owner === g.team) pts.push({ id: i, x: f.x, z: f.z, contested: !!g.flags[i].contested }); });
     const beacon = g.marks?.get('beacon');   // (the squad's spawn beacon, while it stands)
     if (beacon) pts.push({ id: BEACON_SPAWN, x: beacon.x, y: beacon.y, z: beacon.z, mate: 'beacon' });
     const drop = g.airdrop;   // (our side's transport plane, on its way to its drop zone or over it: main.js airdropState)
     if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait, call: drop.call });
+    if (attacking && (S.reserve > 0 || S.aloft > 0)) {   // a strike round's attackers: into a bomber (game.js boardBomber)
+      // a seat in one in the air, or the next off the reserve - none while STRIKE.inAir are up or until the last one's
+      // STRIKE.sortie s have passed (blocked: why). Like a squadmate in a firefight: listed, picked only if it already was
+      // (then the deploy waits for one, as the server does)
+      const hq = g.map.hqs[g.team];
+      const seat = vehiclesOf(g).some((v) => v.alive && VDEF[v.type]?.plane && v.team === g.team && VDEF[v.type].seats.some((_, i) => !(v.occ & (1 << i))));
+      const blocked = seat ? '' : S.reserve <= 0 ? 'NO SEAT' : S.aloft >= (S.inAir || STRIKE.inAir) ? `${S.inAir || STRIKE.inAir} IN THE AIR` : S.sortie > 0 ? `NEXT IN ${S.sortie} S` : '';
+      pts.push({ id: BOMBER_SPAWN, x: hq.x, y: g.map.heightAt(hq.x, hq.z) + 150, z: hq.z, mate: 'Bomber', bomber: true, blocked });
+    }
     (g.holds || []).forEach((h, li) => {   // the armoured train our side holds: aboard it (game.js spawn)
       if (h.owner !== g.team) return;
       const v = vehiclesOf(g).find((q) => q.alive && q.type === 10 && (q.line ?? 0) === li);
@@ -1143,6 +1284,18 @@ export class Hud {
     });
     return el;
   }
+  // a strike round's line under the scores (docs/strike-plan.md): who attacks, what each side is counting, the clock
+  strikeBar(S, team) {
+    const el = this.el.strike ||= $('#strikeBar');
+    const key = S ? `${S.attacker}:${team}:${Math.ceil(S.secs)}` : '';
+    if (this.cache.strike === key) return;
+    this.cache.strike = key;
+    el.hidden = !S;
+    if (!S) return;
+    const t = Math.max(0, Math.ceil(S.secs)), clock = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    const side = (k) => `<span class="p${k}">${k === S.attacker ? 'BOMBERS' : 'BASE'}</span>`;
+    el.innerHTML = `${side(0)}<span>${team === S.attacker ? 'ATTACK' : team === 1 - S.attacker ? 'DEFEND' : 'STRIKE'} · ${clock}</span>${side(1)}`;
+  }
   // a match's series under the ticket bar: a pip per round to win, filled for the rounds each side has won
   seriesBar(to, wins) {
     const el = this.el.series ||= $('#series');
@@ -1175,7 +1328,7 @@ export class Hud {
       this.sty(c, 'transform', t ? `translate(${Math.round(t.x)}px, ${Math.round(t.y)}px) translate(-50%, 4px)` : 'translate(-9999px, 0)');
     }
   }
-  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null, vote = null, summary = null) {
+  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null, vote = null, summary = null, strike = null) {
     if (winner < 0) {
       this.hide(this.el.round, true); this.cache.round = '';
       if (this.el.vote?.parentNode) { this.el.vote.remove(); this.cache.voteHead = this.cache.voteNames = undefined; }   // (the next card's vote arrives anew)
@@ -1189,9 +1342,12 @@ export class Hud {
     const card = (t, p, v) => `<div><small>${t}</small><b style="color:${p ? TEAM_CSS[p.team] : '#fff'}">${esc(p ? p.name : '—')}</b><span>${v}</span></div>`;
     const over = !!series?.over;
     const res = over ? (win ? 'MATCH WON' : 'MATCH LOST') : draw ? 'DRAW' : win ? 'VICTORY' : 'DEFEAT';
-    const sub = over ? `${TEAM_NAMES[winner]} WINS THE MATCH` : draw ? `NO SIDE HOLDS ${esc(mapName || 'THE FIELD')}` : `${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}`;
+    const struck = strike && !draw ? strikeWhy(strike, winner) : '';   // (a strike round: how it was decided)
+    const sub = over ? `${TEAM_NAMES[winner]} WINS THE MATCH` : struck ? struck : draw ? `NO SIDE HOLDS ${esc(mapName || 'THE FIELD')}` : `${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}`;
     const tally = series ? `<div class="series"><span class="n">${TEAM_NAMES[0]}</span><b class="n">${series.wins[0]}</b>–<b class="s">${series.wins[1]}</b><span class="s">${TEAM_NAMES[1]}</span>${over ? '' : ` · FIRST TO ${series.to}`}</div>` : '';
-    const html = `<div class="res">${res}</div><div class="sub">${sub}</div>${tally}`
+    // a strike round's air war: what went up, how many bombs found a target, what was shot down
+    const A = strike?.air, air = A ? `<div class="series">AIR WAR · ${A.sorties} SORTIE${A.sorties === 1 ? '' : 'S'} · ${A.hits}/${A.dropped} BOMBS ON TARGET · ${A.downed} BOMBER${A.downed === 1 ? '' : 'S'} DOWN</div>` : '';
+    const html = `<div class="res">${res}</div><div class="sub">${sub}</div>${tally}${air}`
       + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? `${kd.kills}/${kd.deaths}` : '')}</div>`
       + (summary ? summaryHtml(summary) : '')
       + (over ? `<div class="next">BACK TO THE LOBBY IN ${Math.ceil(timer)} S</div>`
@@ -1223,7 +1379,7 @@ function summaryHtml(s) {
   const kd = s.deaths ? (s.kills / s.deaths).toFixed(2) : String(s.kills);
   const place = s.place === 1 ? '1st' : s.place === 2 ? '2nd' : s.place === 3 ? '3rd' : `${s.place}th`;
   const nums = [['SCORE', s.score], ['PLACE ON THE TEAM', place], ['KILLS', s.kills], ['DEATHS', s.deaths], ['K/D', kd], ['HEADSHOTS', s.heads], ['BEST LIFE', s.bestLife ? `${s.bestLife} kills` : 0],
-    ['LONGEST KILL', s.longest ? `${s.longest} m` : 0], ['REVIVES', s.revives], ['HEALTH GIVEN', s.healed], ['REPAIRED', s.repaired ? `${s.repaired}%` : 0], ['FLAGS', s.captures], ['VEHICLES', s.vehicles], ['AMMO GIVEN', s.resupplies]]
+    ['LONGEST KILL', s.longest ? `${s.longest} m` : 0], ['REVIVES', s.revives], ['HEALTH GIVEN', s.healed], ['REPAIRED', s.repaired ? `${s.repaired}%` : 0], ['FLAGS', s.captures], ['VEHICLES', s.vehicles], ['SORTIES', s.sorties], ['BOMBS ON TARGET', s.bombsOn], ['BOMBERS DOWNED', s.downed], ['AMMO GIVEN', s.resupplies]]
     .filter(([k, v], i) => i < 5 || (v && v !== '0'));
   const medals = [];
   for (let i = MEDALS.length - 1; i >= 0; i--) if (s.medals & (1 << i)) medals.push(`<div class="m" title="${MEDALS[i].desc}">${medalSvg(MEDALS[i].id, 38)}<b>${MEDALS[i].name}</b></div>`);

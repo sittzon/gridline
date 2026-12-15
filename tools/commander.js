@@ -192,7 +192,8 @@ function sidebar(w, maxRows) {
   const L = [], add = (s = '') => L.push(s + '\x1b[0m'), hdr = (s) => add(fg(YELLOW) + '\x1b[1m' + s + '\x1b[22m');
   const ss = st.stats, e = st.env;
   hdr(`GRIDLINE COMMANDER`);
-  add(fg(DIM) + `${levelLabel(st.map.level)} · ${biome(st.map.biome).name.toLowerCase()} · ${st.conn}`);
+  add(fg(DIM) + `${levelLabel(st.map.level)} · ${biome(st.map.biome).name.toLowerCase()}${ss?.mode === 'strike' ? ' · strike' : ''} · ${st.conn}`);
+  if (ss?.strike) { const k = ss.strike; add(fg(TEXT) + `strike: ${['vael', 'kessar'][k.attacker]} bomb · base ${Math.round(k.integ * 100)}% · bombers ${k.reserve} left, ${k.aloft} up`); }
   const ms = ss?.matches ?? [];
   if (st.match) add(fg(TEXT) + `match #${st.match.id} ${st.match.name}` + fg(DIM) + (st.match.house ? ' · house' : st.match.public ? ' · public' : ` · private ` + fg(YELLOW) + st.match.code));
   const here = ms.find((m) => m.id === st.match?.id);

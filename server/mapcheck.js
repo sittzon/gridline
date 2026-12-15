@@ -8,7 +8,7 @@ import { liveMap, supportCosts, KIND, TOWER_BREAKS } from '../shared/map.js';
 import { BIOMES } from '../shared/biomes.js';
 import { FLAG } from '../shared/constants.js';
 import { VT } from '../shared/vehicles.js';
-import { SAVED_VERSION, LEVEL_RULES, savedMapName } from '../shared/levels.js';
+import { SAVED_VERSION, LEVEL_RULES, STRIKE_RULES, savedMapName } from '../shared/levels.js';
 import { routeToFlag } from './routes.js';
 import { worldBounds } from '../shared/frames.js';
 import { SKIRT } from '../shared/skirt.js';
@@ -94,7 +94,8 @@ function schemaFor(D) {
 
   return obj({
     saved: obj({ version: is(SAVED_VERSION), respawn: maybe(obj({ lead: num(1, 1000) }, { tank: seconds, jeep: seconds, heli: seconds, boat: seconds })) },
-      { tickets: int(...LEVEL_RULES.tickets), bots: int(...LEVEL_RULES.bots) }),   // (optional: files from before have neither)
+      { tickets: int(...LEVEL_RULES.tickets), bots: int(...LEVEL_RULES.bots),   // (optional: files from before have neither)
+        strike: obj({}, Object.fromEntries(Object.entries(STRIKE_RULES).map(([k, r]) => [k, int(...r)]))) }),
     level: text(/^map:/), name: text(TITLE), seed: int(0, 0xffffffff),
     biome: oneOf(Object.values(BIOMES).filter((b) => !b.planned).map((b) => b.key)),
     snowDepth: FRAC, size: is(D.size), res: is(D.size / 2.5), cell: is(2.5), half: is(D.size / 2), playBound: is(D.size / 2 - 12),

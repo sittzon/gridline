@@ -199,6 +199,9 @@ export const SAVED_VERSION = 1;   // of what a saved map's data holds; raise it 
 // A saved map's own rules besides its respawn times (saved.tickets, saved.bots; absent: the server's own): each team's
 // starting tickets, and how many bots it gets where the server fills with bots (BOT_FILL; BOTS=0 still means none)
 export const LEVEL_RULES = { tickets: [50, 1000], bots: [0, 64] };
+// and its own strike settings (saved.strike, each optional, whole numbers; absent: STRIKE's): the attackers' bombers in
+// reserve, how many may be up at once, the seconds between take-offs and the round's clock in seconds (Game.strikeRule)
+export const STRIKE_RULES = { reserve: [1, 40], inAir: [1, 6], sortie: [0, 120], secs: [180, 3600] };
 const SAVED_KEY = /^map:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 export const isSavedMap = (key) => typeof key === 'string' && SAVED_KEY.test(key);
 export const savedMapName = (key) => key.slice(4).split('-').filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');

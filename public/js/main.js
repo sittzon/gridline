@@ -39,11 +39,13 @@ if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
+import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt, bermAt } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
-  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
+  groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
+  entryOf,
 } from '/shared/vehicles.js';
+import { writeTarget, writeRadarHead, targetSig, floorOf } from './targets.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { devFlag, hasDevFlag } from './devflags.js';
@@ -190,13 +192,14 @@ const G = {
   kit: { readyAt: 0, out: 0, max: KIT.max }, kitThrowT: -9, toolT: 0, toolK: 0,   // (a medic's kits: E.KIT; an engineer's tools: the stance bit)
   myId: -1, team: 0, squad: -1, marks: new Map(), seed: 0, round: null,
   rebuilds: {},   // static rebuilds since telemetry last looked: { patched: n, <why a full one ran>: n }
+  raid: null,   // a strike round's destruction since telemetry last looked: { blasts, blocks } (a raid's cost on a phone)
   titleHoldGaveUp: hasDevFlag('slowWarm'),   // (?slowWarm: the title's warm-up as after a hold that gave up, one program a frame)
   pred: createPlayerState(), prev: createPlayerState(), server: createPlayerState(),
   serverVeh: { w: [] }, predVeh: null, prevVeh: null, vehVisOff: [0, 0, 0],
   health: 100, respawn: 0, alive: false, deployRequested: false,
   pending: new InputQueue(180), outbox: [], seq: 0, acc: 0,   // pending: inputs the server hasn't confirmed (replayed on each snapshot)
   visOff: [0, 0, 0],
-  flags: [], holds: [], tickets: [START_TICKETS, START_TICKETS], startTickets: START_TICKETS, phase: 0, roundSeq: 1, stingRound: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
+  flags: [], holds: [], tickets: [START_TICKETS, START_TICKETS], startTickets: START_TICKETS, phase: 0, roundSeq: 1, stingRound: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], strike: null, matchWon: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
   roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
   visAlive: null, staticDirty: true, movedBoxes: new Set(), lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps; movedBoxes: shoved containers, for the next static patch)
@@ -1319,6 +1322,11 @@ function depotPads() {
     const f = b.fr === undefined ? null : map.frames[b.fr], cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;   // (a turned house: its floor turned with it)
     renderer.splat(f ? toWorldX(f, cx, cz) : cx, f ? toWorldZ(f, cx, cz) : cz, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, f ? Math.atan2(f.s, f.c) : 0, 0.85, 0, 0);
   }
+  for (const b of map.base?.bunkers || []) {   // nor through a strike round's bunkers' floors and pits (squares, so turned or not)
+    const S = BUNKER[b.kind || 'box'], round = b.kind === 'round';
+    const at = (u, v) => { const a = u - S.W / 2, c = v - S.D / 2; return b.o === 0 ? [b.cx + a, b.cz + c] : b.o === 1 ? [b.cx - c, b.cz + a] : b.o === 2 ? [b.cx - a, b.cz - c] : [b.cx + c, b.cz - a]; };
+    for (const [u, v, r] of round ? [[S.c[0], S.c[1], S.R], [S.pit[0], S.pit[1], S.pitR]] : [[4, 4, 4.2], [12, 4.5, 3.2]]) { const [x, z] = at(u, v); renderer.splat(x, z, r, r, 0, 0.85, 0, 0); }
+  }
   for (const b of map.buildings) if (b.thresholdId !== undefined) {   // the doorway joining a house and its annex
     const t = map.boxes[b.thresholdId];
     renderer.splat((t.min[0] + t.max[0]) / 2, (t.min[2] + t.max[2]) / 2, 2.2, 2.2, 0, 0.85, 0, 0);
@@ -2108,6 +2116,391 @@ function drawSkirtFarm(f) {
 // ---- the ruined forts (desert; map.forts): its round towers, gatehouses with their doors standing open, and the rock
 // stairs up the walls, from the Blender models (the curtain walls are the destructible blocks, in adobe)
 const fortM = mat4.create(), FORT_MUD = [0.62, 0.48, 0.33], FORT_WOOD = [0.24, 0.16, 0.1], FORT_DOOR = [0.34, 0.24, 0.15], FORT_IRON = [0.11, 0.1, 0.1], FORT_ROCK = [0.5, 0.41, 0.31];
+// ---- a strike round's AA bunkers, dressed (shared/gen/base.js lays out their colliders: the pillbox, u 0..8 v 0..8, its
+// gun pit u 9..15 v 1.5..7.5, in a frame of their own - map.base.bunkers: cx, cz, o a quarter turn each, y0 the floor).
+// Drawn from primitives over them and cached still: the concrete's footing, formwork joints and the hoods over its firing
+// slits, steel doors standing open, camouflage paint by the biome, a sandbag parapet and a camouflage net on the roof with
+// a periscope, a radio mast, a searchlight and vents; the pit's sandbagged rim, duckboards, ready racks of shells, crates,
+// spare barrels and spent cases. None of it is solid (the colliders are the server's): small, or flush on what is.
+const bkR = mat4.create(), bkL = mat4.create(), bkT = mat4.create();
+const BK = { concrete: [0.36, 0.355, 0.34], steel: [0.2, 0.22, 0.19], door: [0.25, 0.28, 0.2], bag: [0.47, 0.42, 0.31], bagDry: [0.6, 0.54, 0.4], net: [0.24, 0.27, 0.17], netB: [0.3, 0.26, 0.17],
+  wood: [0.38, 0.3, 0.2], crate: [0.27, 0.3, 0.19], brass: [0.75, 0.58, 0.27], shell: [0.32, 0.34, 0.27], white: [0.78, 0.77, 0.72], red: [0.6, 0.08, 0.06], lamp: [1.6, 1.25, 0.7] };
+function bunkerPaint() {   // camouflage by the land: winter whitewash, desert sand and ochre, else olive and brown
+  const B = biome(map.biome);
+  return B.snow ? [[0.74, 0.75, 0.74], [0.56, 0.57, 0.56]] : B.terrain?.desert || B.sand ? [[0.6, 0.5, 0.34], [0.45, 0.36, 0.24]] : [[0.3, 0.32, 0.21], [0.34, 0.27, 0.19]];
+}
+function drawBunkers(eye) {
+  const list = map.base?.bunkers;
+  if (!list) return;
+  const night = renderer.E.night > 0.5 ? 1 : 0;
+  list.forEach((b, i) => {
+    const d = Math.hypot(b.cx - eye[0], b.cz - eye[2]);
+    if (d > 900) return;
+    const lod = d < 70 ? 0 : d < 240 ? 1 : 2;
+    if (!writerFor(b.cx, b.y0 + 2, b.cz, b.kind === 'hill' ? 20 : b.kind === 'round' ? 16 : 14)) return;
+    const sig = b.boxes ? targetSig(b, map) : '';   // (which of its blocks stand: bombs break it as a building, shared/gen/base.js)
+    cachedDraw('bunker' + i, `${map.hash}|${lod}|${night}|${sig}`, dyn, (w) => writeBunker(w, b, lod, night), true);
+  });
+}
+function drawTargets(eye) {
+  const list = map.base?.targets;
+  if (!list) return;
+  const night = renderer.E.night > 0.5 ? 1 : 0, team = MAST_TEAM[map.base.team], t0 = performance.now() / 1000;
+  list.forEach((t, i) => {
+    const d = Math.hypot(t.x - eye[0], t.z - eye[2]);
+    if (d > 1100) return;
+    const lod = d < 80 ? 0 : d < 260 ? 1 : 2, w = writerFor(t.x, floorOf(t, map) + 5, t.z, Math.max(t.w, t.d) * 0.75 + 5);
+    if (!w) return;
+    cachedDraw('target' + i, `${map.hash}|${lod}|${night}|${targetSig(t, map)}`, dyn, (wr) => writeTarget(wr, t, { map, lod, night, team }), true);
+    if (t.kind === 'radar' && d < 700) writeRadarHead(w, t, map, t0);
+  });
+}
+// the pieces drawn over a bunker that's been bombed hang off its blocks (b.boxes; as a target's do, public/js/targets.js):
+// a piece goes with any of them it's part of, and one resting on nothing standing (a roof's net, mast and periscope, a
+// hood over a slit) with one under it. bunkerBlocks: the bunker's blocks gone and standing as world boxes, null if whole
+function bunkerBlocks(b) {
+  if (!b.boxes) return null;
+  const dead = [], live = [];
+  for (const id of b.boxes) { const q = map.boxes[id]; if (!q) continue; (map.alive[id] ? live : dead).push(q.min[0], q.min[1], q.min[2], q.max[0], q.max[1], q.max[2]); }
+  return dead.length ? { dead, live } : null;
+}
+const bkC = new Float32Array(3);
+function bunkerPieceGone(K, M, cx, cy, cz, sx, sy, sz) {
+  const x = M[0] * cx + M[4] * cy + M[8] * cz + M[12], y = M[1] * cx + M[5] * cy + M[9] * cz + M[13], z = M[2] * cx + M[6] * cy + M[10] * cz + M[14];
+  const ex = (Math.abs(M[0]) * sx + Math.abs(M[4]) * sy + Math.abs(M[8]) * sz) / 2, ey = (Math.abs(M[1]) * sx + Math.abs(M[5]) * sy + Math.abs(M[9]) * sz) / 2, ez = (Math.abs(M[2]) * sx + Math.abs(M[6]) * sy + Math.abs(M[10]) * sz) / 2;
+  const x0 = x - ex, x1 = x + ex, y0 = y - ey, y1 = y + ey, z0 = z - ez, z1 = z + ez, e = 0.02;
+  const inside = (L) => { for (let k = 0; k < L.length; k += 6) if (Math.min(x1, L[k + 3]) - Math.max(x0, L[k]) > e && Math.min(y1, L[k + 4]) - Math.max(y0, L[k + 1]) > e && Math.min(z1, L[k + 5]) - Math.max(z0, L[k + 2]) > e) return true; return false; };
+  if (inside(K.dead)) return true;
+  if (inside(K.live)) return false;
+  const D = K.dead;
+  for (let k = 0; k < D.length; k += 6) if (Math.min(x1, D[k + 3]) - Math.max(x0, D[k]) > e && Math.min(z1, D[k + 5]) - Math.max(z0, D[k + 2]) > e && D[k + 4] <= y0 + 0.05 && D[k + 4] >= y0 - 8) return true;
+  return false;
+}
+function writeBunker(w, b, lod, night) {
+  const kind = b.kind || 'box', hw = BUNKER[kind].W / 2, hd = BUNKER[kind].D / 2, hill = kind === 'hill';
+  mat4.compose(bkR, b.cx, b.y0, b.cz, -b.o * Math.PI / 2, 0, 0, 1, 1, 1);
+  let seed = (Math.round(b.cx * 13 + b.cz * 7) >>> 0) || 1;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  // an axis-aligned box in the bunker's frame, by its corners (u, v along the frame, y over the floor)
+  const K = bunkerBlocks(b);   // (bombed: what's drawn follows its blocks)
+  const box = K ? (M, cx, cy, cz, sx, sy, sz, ...r) => { if (!bunkerPieceGone(K, M, cx, cy, cz, sx, sy, sz)) w.box(M, cx, cy, cz, sx, sy, sz, ...r); } : (...a) => w.box(...a);
+  const BX = (u0, v0, y0, u1, v1, y1, col, mat, shape = SHAPE.BOX, info = 0) => box(bkR, (u0 + u1) / 2 - hw, (y0 + y1) / 2, (v0 + v1) / 2 - hd, u1 - u0, y1 - y0, v1 - v0, col, mat, shape, 0, 0, info);
+  // a turned one, by its middle and size
+  const RB = (u, v, y, yaw, pitch, roll, sx, sy, sz, col, mat, shape = SHAPE.BOX, info = 0) => {
+    mat4.compose(bkL, u - hw, y, v - hd, yaw, pitch, roll, 1, 1, 1); mat4.multiply(bkT, bkR, bkL);
+    box(bkT, 0, 0, 0, sx, sy, sz, col, mat, shape, 0, 0, info);
+  };
+  // (the mound and tunnel are earth: drawn whole)
+  const BX0 = (u0, v0, y0, u1, v1, y1, col, mat, shape = SHAPE.BOX, info = 0) => w.box(bkR, (u0 + u1) / 2 - hw, (y0 + y1) / 2, (v0 + v1) / 2 - hd, u1 - u0, y1 - y0, v1 - v0, col, mat, shape, 0, 0, info);
+  const RB0 = (u, v, y, yaw, pitch, roll, sx, sy, sz, col, mat, shape = SHAPE.BOX, info = 0) => {
+    mat4.compose(bkL, u - hw, y, v - hd, yaw, pitch, roll, 1, 1, 1); mat4.multiply(bkT, bkR, bkL);
+    w.box(bkT, 0, 0, 0, sx, sy, sz, col, mat, shape, 0, 0, info);
+  };
+  // a course of sandbags along a line (u0, v0) -> (u1, v1) at y, each a little askew
+  const bags = (u0, v0, u1, v1, y, col = BK.bag) => {
+    const L = Math.hypot(u1 - u0, v1 - v0), n = Math.max(1, Math.round(L / 0.6)), yaw = Math.atan2(-(v1 - v0), u1 - u0);
+    for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; RB(u0 + (u1 - u0) * t, v0 + (v1 - v0) * t, y + 0.12, yaw + (rnd() - 0.5) * 0.12, 0, (rnd() - 0.5) * 0.06, L / n * 0.97, 0.24, 0.36, rnd() < 0.3 ? BK.bagDry : col, MAT.SANDBAG, SHAPE.BOX); }
+  };
+  if (kind === 'round') return writeRoundBunker(w, lod, night, BX, RB, bags, rnd, b.team ?? map.base.team, !!K);
+  const [paintA, paintB] = bunkerPaint(), H = 2.6, top = 3.3;
+  if (hill) writeMound(lod, RB0, rnd);
+  if (hill && b.tunnel) writeTunnel(w, b.tunnel, lod, night, BX0, RB0, hw, hd);
+  // ---- the pillbox's concrete: a footing round it (open at the doors), the hoods over its firing slits, the drip edge
+  BX(-0.14, -0.14, -0.4, 0, 3.2, 0.32, BK.concrete, MAT.CONCRETE); BX(-0.14, 4.8, -0.4, 0, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
+  BX(8, -0.14, -0.4, 8.14, 3.2, 0.32, BK.concrete, MAT.CONCRETE); BX(8, 4.8, -0.4, 8.14, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
+  BX(0, -0.14, -0.4, 8, 0, 0.32, BK.concrete, MAT.CONCRETE); BX(0, 8, -0.4, 8, 8.14, 0.32, BK.concrete, MAT.CONCRETE);
+  BX(0.5, -0.42, 1.9, 7.5, 0, 2.02, BK.concrete, MAT.CONCRETE); BX(0.5, 8, 1.9, 7.5, 8.42, 2.02, BK.concrete, MAT.CONCRETE);   // (the hoods)
+  for (const [v0, v1] of [[1.5, 3.2], [4.8, 6.5]]) { BX(-0.42, v0, 1.9, 0, v1, 2.02, BK.concrete, MAT.CONCRETE); BX(8, v0, 1.9, 8.42, v1, 2.02, BK.concrete, MAT.CONCRETE); }
+  BX(0.5, -0.05, 1.48, 7.5, 0, 1.55, BK.steel, MAT.METAL); BX(0.5, 8, 1.48, 7.5, 8.05, 1.55, BK.steel, MAT.METAL);   // (the slits' steel sills)
+  for (const [v0, v1] of [[1.5, 3.2], [4.8, 6.5]]) { BX(-0.05, v0, 1.48, 0, v1, 1.55, BK.steel, MAT.METAL); BX(8, v0, 1.48, 8.05, v1, 1.55, BK.steel, MAT.METAL); }
+  BX(-0.32, -0.32, H - 0.06, 8.32, 8.32, H, [0.27, 0.27, 0.26], MAT.CONCRETE);   // (the slab's drip edge, darker)
+  if (lod < 2) {
+    // formwork joints: a line every 2 m up the walls and one along them under the slits
+    for (let s = 2; s < 8; s += 2) {   // (each on its wall's face, centred on its line)
+      BX(s - 0.025, -0.015, 0.32, s + 0.025, 0, 1.48, BK.concrete, MAT.CONCRETE); BX(s - 0.025, 8, 0.32, s + 0.025, 8.015, 1.48, BK.concrete, MAT.CONCRETE);
+      if (Math.abs(s - 4) < 1) continue;   // (the doors)
+      BX(-0.015, s - 0.025, 0.32, 0, s + 0.025, 1.48, BK.concrete, MAT.CONCRETE); BX(8, s - 0.025, 0.32, 8.015, s + 0.025, 1.48, BK.concrete, MAT.CONCRETE);
+    }
+    for (const [u0, v0, u1, v1] of [[0, -0.015, 8, 0], [0, 8, 8, 8.015], [-0.015, 0, 0, 3.2], [-0.015, 4.8, 0, 8], [8, 0, 8.015, 3.2], [8, 4.8, 8.015, 8]]) BX(u0, v0, 0.86, u1, v1, 0.9, BK.concrete, MAT.CONCRETE);
+    // camouflage paint: worn blotches in the land's two colours over the walls, clear of the slits and doors
+    const walls = [[0, -0.03, 1, 0], [0, 8.0, 1, 0], [-0.03, 0, 0, 1], [8.0, 0, 0, 1]];
+    for (const [u, v, du, dv] of walls) for (let k = 0; k < 5; k++) {
+      const s0 = 0.3 + rnd() * 6.4, len = 0.8 + rnd() * 1.6, y0 = 0.35 + rnd() * 0.7, h = 0.25 + rnd() * 0.5, upper = rnd() < 0.35;
+      const s1 = Math.min(7.8, s0 + len), ya = upper ? 2.16 + k * 0.004 : y0, yb = upper ? 2.16 + Math.min(0.36, h) - k * 0.004 : Math.min(1.45 - k * 0.004, y0 + h);   // (k: no two at one height either)
+      if (dv && ((s0 < 4.9 && s1 > 3.1) || (s0 < 2.1 && s1 > 0.8 && !upper))) continue;   // (the doors - their steel lintels too - and the plaque beside the door)
+      const col = rnd() < 0.5 ? paintA : paintB, o = (v + u < 4 ? -1 : 1) * k * 0.006;   // (each blotch a layer of its own, 6 mm apart: two that overlap never share a plane)
+      if (du) BX(s0, v + o, ya, s1, v + o + 0.03, yb, col, MAT.PAINT, SHAPE.BOX, 0.6); else BX(u + o, s0, ya, u + o + 0.03, s1, yb, col, MAT.PAINT, SHAPE.BOX, 0.6);
+    }
+  }
+  // ---- its doors: steel frames, each leaf standing open against the wall beside its doorway, hinges
+  for (const [u, out] of hill && !b.tunnel ? [[8, 1]] : [[0, -1], [8, 1]]) {   // (a hill bunker's back is in the slope: its tunnel's door there, if any)
+    const f = u + (out > 0 ? 0 : -0.04), g = u + (out > 0 ? 0.04 : 0);
+    BX(f, 3.12, 0, g, 3.22, 2.12, BK.steel, MAT.METAL); BX(f, 4.78, 0, g, 4.88, 2.12, BK.steel, MAT.METAL); BX(f, 3.12, 2.05, g, 4.88, 2.14, BK.steel, MAT.METAL);
+    const lu = u + out * 0.07;
+    if (hill && u === 0) continue;   // (the tunnel's: a doorway in its frame, the corridor's walls either side)
+    RB(lu, 2.42, 1.03, 0, 0, 0, 0.06, 2.0, 1.5, BK.door, MAT.PAINT, SHAPE.BOX, 0.55);
+    if (lod < 2) { for (const y of [0.35, 1.0, 1.65]) RB(lu + out * 0.035, 2.42, y, 0, 0, 0, 0.03, 0.06, 1.3, BK.steel, MAT.METAL); for (const y of [0.4, 1.7]) RB(u + out * 0.06, 3.15, y, 0, 0, 0, 0.1, 0.18, 0.1, BK.steel, MAT.METAL); }
+  }
+  // the front's sandbags beside its door, a plaque with the side's colour, a lamp over the door; a field telephone's box
+  // and its cable by the pit door
+  if (!hill) for (let c = 0; c < 3; c++) bags(-0.35, 5.0 + c * 0.1, -0.35, 7.6 - c * 0.1, c * 0.25);
+  if (lod < 2) {   // (a hill bunker's on the face toward its pit: its only door)
+    const fu = hill ? 8 : 0, o = hill ? 1 : -1, F = (d) => fu + o * d;
+    BX(Math.min(F(0), F(0.04)), 0.9, 0.95, Math.max(F(0), F(0.04)), 2.0, 1.4, BK.white, MAT.PAINT, SHAPE.BOX, 0.4);
+    BX(Math.min(F(0.04), F(0.05)), 0.95, 1.27, Math.max(F(0.04), F(0.05)), 1.95, 1.35, MAST_TEAM[b.team ?? map.base.team], MAT.PAINT);
+    for (let k = 0; k < 3; k++) BX(Math.min(F(0.04), F(0.05)), 1.05, 1.0 + k * 0.08, Math.max(F(0.04), F(0.05)), 1.4 + (k % 2) * 0.35, 1.04 + k * 0.08, [0.1, 0.1, 0.1], MAT.PAINT);
+    RB(F(0.25), 4.0, 2.3, 0, 0, 0, 0.32, 0.05, 0.08, BK.steel, MAT.METAL);
+    RB(F(0.38), 4.0, 2.2, 0, 0, 0, 0.18, 0.22, 0.18, night ? BK.lamp : [0.55, 0.5, 0.35], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
+    BX(8, 5.6, 0.9, 8.16, 6.0, 1.4, [0.33, 0.36, 0.28], MAT.PAINT, SHAPE.BOX, 0.5);
+    BX(8.16, 5.75, 0.05, 8.2, 5.85, 0.9, BK.steel, MAT.RUBBER); BX(8.16, 5.75, 0.02, 9.0, 5.85, 0.06, BK.steel, MAT.RUBBER);
+    RB(8.45, 6.4, 0.3, 0, 0, 0, 0.18, 0.6, 0.18, BK.red, MAT.PAINT, SHAPE.CYL, 0.3);   // (an extinguisher)
+  }
+  // ---- the roof: two courses of sandbags round its edge, a camouflage net on a pole over the middle, its garnish
+  // (a hill bunker's back half is under its mound: sandbags along its front and the front of its sides, the net over the
+  // front half, the periscope and vents where the roof shows)
+  for (let c = 0; c < 2; c++) {
+    const e = c * 0.08, s0 = hill ? 5.2 : -0.1 + e;
+    bags(s0, -0.05 + e, 8.1 - e, -0.05 + e, top + c * 0.24); bags(8.1 - e, 8.05 - e, s0, 8.05 - e, top + c * 0.24); bags(8.05 - e, 7.5, 8.05 - e, 0.5, top + c * 0.24);
+    if (!hill) bags(-0.05 + e, 0.5, -0.05 + e, 7.5, top + c * 0.24);
+  }
+  // (a hill bunker's roof carries its heavy flak's turret instead: VT.HFLAK, drawn by models.js)
+  if (!hill) {
+    const nu = hill ? 6.2 : 4;
+    RB(nu, 4, top + 0.55, 0, 0, 0, 0.1, 1.1, 0.1, BK.wood, MAT.WOOD, SHAPE.CYL);
+    BX(nu - 1.8, 2.2, top + 1.06, nu + 1.8, 5.8, top + 1.1, BK.net, MAT.CLOTH);
+    for (const [du, dv] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) RB(nu + du * 2.55, 4 + dv * 2.55, top + 0.8 + (hill && du < 0 ? 0.25 : 0), Math.atan2(-dv, du), 0, hill && du < 0 ? -0.1 : -0.32, 1.9, 0.04, 3.6, BK.net, MAT.CLOTH);
+    if (lod < 2) for (let k = 0; k < 26; k++) { const a = rnd() * 6.28, r = rnd() * 3.2; RB(nu + Math.cos(a) * r, 4 + Math.sin(a) * r, top + 1.14 - Math.max(0, r - 1.8) * 0.33, rnd() * 6.28, (rnd() - 0.5) * 0.6, (rnd() - 0.5) * 0.6, 0.5 + rnd() * 0.5, 0.05, 0.25 + rnd() * 0.3, rnd() < 0.5 ? BK.net : BK.netB, MAT.CLOTH); }
+  }
+  // a periscope, two vent cowls, a radio mast with its aerial and guys, a searchlight facing out over the pit
+  const [pu, pv] = hill ? [7.3, 6.9] : [1.6, 6.4];
+  RB(pu, pv, top + 0.55, 0, 0, 0, 0.18, 1.1, 0.18, BK.steel, MAT.METAL, SHAPE.CYL);
+  RB(pu, pv, top + 1.15, 0, 0, 0, 0.32, 0.24, 0.22, BK.steel, MAT.METAL);
+  for (const [u, v] of hill ? [[5.8, 1.3], [5.8, 7.2]] : [[2.2, 1.6], [6.0, 6.6]]) { RB(u, v, top + 0.3, 0, 0, 0, 0.26, 0.6, 0.26, BK.concrete, MAT.CONCRETE, SHAPE.CYL); RB(u, v, top + 0.62, 0, 0, 0, 0.5, 0.25, 0.5, BK.steel, MAT.METAL, SHAPE.DOME); }
+  RB(6.9, 1.1, top + 3.0, 0, 0, 0, 0.1, 6, 0.1, BK.steel, MAT.METAL, SHAPE.CYL);
+  RB(6.9, 1.1, top + 7.0, 0, 0, 0, 0.03, 2.2, 0.03, [0.1, 0.1, 0.1], MAT.METAL, SHAPE.CYL);
+  if (lod < 2) for (const [u, v] of [[hill ? 7.9 : 6.9, hill ? 7.6 : 6.3], [1.7, 1.1], [7.6, 0.3]]) {   // (the guys: from 5 m up the mast down to the roof's corners - a hill bunker's past its turret)
+    const du = u - 6.9, dv = v - 1.1, L = Math.hypot(du, dv, 5);
+    const dir = [du / L, -5 / L, dv / L], pitch = Math.asin(dir[1]), yaw = Math.atan2(-dir[0], -dir[2]);   // (down from the mast to the corner: along the box's z, as writeProjectiles lays a bomb)
+    mat4.compose(bkL, 6.9 + du / 2 - 7.5, top + 2.5, 1.1 + dv / 2 - 4.5, yaw, pitch, 0, 1, 1, 1); mat4.multiply(bkT, bkR, bkL);
+    box(bkT, 0, 0, 0, 0.025, 0.025, L, BK.steel, MAT.METAL);
+  }
+  const [lu, lv] = hill ? [4.9, 7.0] : [6.9, 4.0];   // (the searchlight: a hill bunker's clear of its turret)
+  RB(lu, lv, top + 0.45, 0, 0, 0, 0.16, 0.9, 0.16, BK.steel, MAT.METAL, SHAPE.CYL);
+  RB(lu, lv, top + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.7, 0.75, 0.7, [0.26, 0.29, 0.22], MAT.PAINT, SHAPE.CYL, 0.4);
+  RB(lu + 0.38, lv, top + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.6, 0.04, 0.6, night ? [2.4, 2.3, 1.9] : [0.7, 0.72, 0.7], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
+  // ---- the gun pit: sandbags along the top of its walls, duckboards, ready racks of shells, crates, spare barrels, cases
+  for (const [u0, v0, u1, v1] of [[9, 1.8, 15, 1.8], [9, 7.2, 15, 7.2], ...(hill ? [[14.7, 2.1, 14.7, 3.6], [14.7, 5.4, 14.7, 6.9]] : [[14.7, 2.1, 14.7, 6.9]]), [9.3, 2.1, 9.3, 3.6], [9.3, 5.4, 9.3, 6.9]]) bags(u0, v0, u1, v1, 1.1);
+  if (lod < 2) for (let k = 0; k < 9; k++) BX(9.7 + k * 0.52, 2.15, 0.0, 10.12 + k * 0.52, 5.95, 0.05, BK.wood, MAT.WOOD);   // (short of the crate and trestles along the wall: they stand on the ground)
+  for (const v of [2.5, 6.5]) {   // (the ready racks: wooden, against the far wall either side of the gun, a row of clips each)
+    BX(13.8, v - 0.6, 0, 14.4, v + 0.6, 0.75, BK.wood, MAT.WOOD);
+    if (lod < 2) for (let k = 0; k < 6; k++) for (let r = 0; r < 2; r++) RB(13.95 + r * 0.3, v - 0.5 + k * 0.2, 0.95, 0, 0, 0, 0.11, 0.42, 0.11, BK.brass, MAT.METAL, SHAPE.CAP);
+  }
+  BX(9.7, 6.0, 0, 10.6, 6.85, 0.5, BK.crate, MAT.WOOD); BX(9.75, 6.05, 0.5, 10.5, 6.8, 0.95, BK.crate, MAT.WOOD);
+  if (lod < 2) { BX(9.68, 6.3, 0.15, 9.7, 6.55, 0.35, [0.75, 0.7, 0.2], MAT.PAINT); BX(9.73, 6.3, 0.6, 9.75, 6.55, 0.8, [0.75, 0.7, 0.2], MAT.PAINT); }
+  BX(13.3, 6.4, 0, 13.7, 6.85, 0.12, BK.wood, MAT.WOOD); BX(10.6, 6.4, 0, 11.0, 6.85, 0.12, BK.wood, MAT.WOOD);   // (trestles)
+  for (const dz of [0, 0.18]) RB(12.15, 6.55 + dz, 0.22, Math.PI / 2, Math.PI / 2, 0, 0.12, 3.0, 0.12, BK.shell, MAT.METAL, SHAPE.CYL);   // (spare barrels)
+  if (lod === 0) for (let k = 0; k < 28; k++) {   // spent cases round the gun, lying where they fell
+    const a = rnd() * 6.28, r = 1.75 + rnd() * 0.7;
+    RB(12 + Math.cos(a) * r, 4.5 + Math.sin(a) * r, 0.07, rnd() * 6.28, Math.PI / 2, 0, 0.07, 0.3, 0.07, BK.brass, MAT.METAL, SHAPE.CYL);
+  }
+}
+// the earth heaped over a hill bunker's back and sides (BUNKER.hill.mound, moundAt: an ellipsoid's cap, which the server's
+// colliders follow), lumpy with smaller heaps where it doesn't reach into the pillbox, boulders, the land's own colour
+const UP = -Math.PI / 2;   // (a dome or cylinder's axis, local Z, turned up)
+function earthCol() {
+  const B = biome(map.biome);
+  return B.snow ? [0.66, 0.67, 0.68] : B.terrain?.desert || B.sand ? [0.5, 0.41, 0.28] : [0.22, 0.22, 0.13];
+}
+// a hill bunker's tunnel (BUNKER.hill.tunnel; its walls, floor, stairs and roof are the server's boxes, drawn as the
+// pillbox's are): the earth over and beside it put back (b.tunnel.cover: each cell a box sheared to the ground's slope),
+// lamps along its ceiling, a handrail up the stairs, and the way out at the top - a steel frame, a lamp, sandbags
+const tnS = mat4.create(), tnM = mat4.create();
+function writeTunnel(w, t, lod, night, BX, RB, hw, hd) {
+  const TN = BUNKER.hill.tunnel, [va, vb] = TN.w, earth = earthCol(), mid = (va + vb) / 2;
+  for (const [u0, v0, u1, v1, a, b, c, d, foot] of t.cover) {
+    const su = u1 - u0, sv = v1 - v0, gu = (b + d - a - c) / 2 / su, gv = (c + d - a - b) / 2 / sv, tc = (a + b + c + d) / 4, f = foot - 0.4;
+    const xc = (u0 + u1) / 2 - hw, zc = (v0 + v1) / 2 - hd;
+    mat4.identity(tnS); tnS[1] = gu; tnS[9] = gv;
+    mat4.multiply(tnM, bkR, tnS);
+    w.box(tnM, xc, (tc + f) / 2 - gu * xc - gv * zc, zc, su * 1.01, tc - f, sv * 1.01, earth, MAT.ROCK, SHAPE.BOX);
+  }
+  const floor = (q) => q >= -TN.flat ? 0.05 : q <= t.exit ? t.top : (t.steps.find(([a, b]) => q >= a - 1e-6 && q <= b + 1e-6)?.[2] ?? t.top);
+  // lamps under the roof, every few metres (lit: there's no daylight down there), cables between them
+  const lamp = night ? BK.lamp : [0.95, 0.85, 0.6];
+  for (let q = -1.2; q > t.exit + 0.4; q -= 2.6) {
+    const y = floor(q) + TN.head;
+    RB(q, mid, y - 0.05, 0, 0, 0, 0.16, 0.1, 0.16, BK.steel, MAT.METAL, SHAPE.CYL);
+    RB(q, mid, y - 0.16, 0, 0, 0, 0.12, 0.12, 0.12, lamp, MAT.EMISSIVE, SHAPE.SPH);
+  }
+  if (lod < 2) {
+    // the handrail along the stairs, on posts
+    const r0 = -TN.flat, r1 = t.exit, y0r = 0.95, y1r = t.top + 0.95, v = vb - 0.08;
+    const L = Math.hypot(r1 - r0, y1r - y0r), p = Math.atan2(y1r - y0r, r0 - r1);
+    RB((r0 + r1) / 2, v, (y0r + y1r) / 2, Math.PI / 2, p, 0, 0.05, 0.05, L, BK.steel, MAT.PAINT, SHAPE.CYL, 0.4);
+    for (let k = 0; k <= 4; k++) { const q = r0 + (r1 - r0) * k / 4; RB(q, v, floor(q) + 0.47, 0, 0, 0, 0.04, 0.95, 0.04, BK.steel, MAT.PAINT, SHAPE.CYL, 0.4); }
+  }
+  // the way out: a steel frame where the roof ends, a lamp over it, the landing's sandbags on its walls
+  const e = t.exit, ty = t.top;
+  BX(e - 0.04, va + 0.02, ty, e, va + 0.12, ty + 2.12, BK.steel, MAT.METAL); BX(e - 0.04, vb - 0.12, ty, e, vb - 0.02, ty + 2.12, BK.steel, MAT.METAL);
+  BX(e - 0.04, va, ty + 2.05, e, vb, ty + TN.head, BK.steel, MAT.METAL);
+  RB(e - 0.3, mid, ty + TN.head + 0.1, 0, 0, 0, 0.18, 0.2, 0.18, night ? BK.lamp : [0.55, 0.5, 0.35], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
+  if (lod < 2) for (const v of [va - TN.wall / 2, vb + TN.wall / 2]) for (let k = 0; k < 2; k++) RB(e - TN.land / 2, v, ty + 0.9 + 0.12 + k * 0.24, Math.PI / 2 + (k ? 0.05 : -0.04), 0, 0, TN.land * 0.95, 0.24, 0.36, BK.bag, MAT.SANDBAG);
+}
+function writeMound(lod, RB, rnd) {
+  const M = BUNKER.hill.mound, earth = earthCol();
+  RB(M.u, M.v, M.h / 2 - M.sink, 0, UP, 0, 2 * M.ru, 2 * M.rv, M.h, earth, MAT.ROCK, SHAPE.DOME);
+  for (let k = 0, tries = 0; k < (lod < 2 ? 11 : 5) && tries < 80; tries++) {
+    const a = rnd() * Math.PI * 2, f = 0.25 + rnd() * 0.65, u = M.u + Math.cos(a) * M.ru * f, v = M.v + Math.sin(a) * M.rv * f, r = 1.6 + rnd() * 2.2;
+    const mh = moundAt(u, v);
+    if (mh < 0.4) continue;
+    const roof = u > -0.6 && u < 8.6 && v > -0.6 && v < 8.6;
+    if (roof ? mh < 3.6 : u + r > -0.5 && v + r > -0.5 && v - r < 8.5) continue;   // (over the roof, or clear of the pillbox's walls)
+    const h = 0.7 + rnd() * 0.6;
+    RB(u, v, mh - 0.55 * h + h / 2, rnd() * 6.28, UP, 0, 2 * r, 2 * r * (0.7 + rnd() * 0.3), h, earth, MAT.ROCK, SHAPE.DOME);
+    k++;
+  }
+  if (lod < 2) for (let k = 0; k < 7; k++) {   // boulders half sunk in it
+    const a = Math.PI * (0.5 + rnd()), f = 0.55 + rnd() * 0.35, u = M.u + Math.cos(a) * M.ru * f, v = M.v + Math.sin(a) * M.rv * f, s = 0.5 + rnd() * 0.9;
+    const mh = moundAt(u, v);
+    if (mh < 0.2 || (u > -1.2 && v > -1.2 && v < 9.2)) continue;
+    RB(u, v, mh, rnd() * 6.28, rnd(), rnd(), s * 1.3, s * 0.8, s, [0.42, 0.41, 0.38], MAT.ROCK, SHAPE.SPH);
+  }
+}
+// a round bunker (BUNKER.round): its pillbox a 24-sided ring of concrete under a slab and a shallow dome, a cupola on
+// top, a door at either end; its round pit open toward it. The colliders are the server's rows (shared/gen/base.js)
+function writeRoundBunker(w, lod, night, BX, RB, bags, rnd, team, broken = false) {
+  const S = BUNKER.round, [cu, cv] = S.c, R = S.R, T = S.T, H = S.H, [paintA, paintB] = bunkerPaint();
+  // (bombed - broken: some of its blocks gone - the ring is drawn in 72 narrower segments and the roof in pieces, so what
+  // stands follows its blocks; whole, as it was built)
+  const n = broken ? 72 : 24, step = 2 * Math.PI / n, seg = 2 * R * Math.sin(step / 2) * 1.03, roof = H + 0.7;
+  const at = (a, r, u = cu, v = cv) => [u + Math.cos(a) * r, v + Math.sin(a) * r];
+  const ty = (a) => Math.atan2(-Math.cos(a), -Math.sin(a));   // (a box's local x along the ring's tangent at a, its z inward: a pitch of -t tips its outer edge down t)
+  const RA = (a, r, y, sx, sy, sz, col, mat, shape = SHAPE.BOX, info = 0, u = cu, v = cv) => { const [pu, pv] = at(a, r, u, v); RB(pu, pv, y, ty(a), 0, 0, sx, sy, sz, col, mat, shape, info); };
+  const conc = BK.concrete;
+  // ---- the ring: two courses with the slit between, a lintel over each door; its footing, the hoods over the slit, the
+  // slit's steel sill, formwork joints, camouflage paint
+  for (let k = 0; k < n; k++) {
+    const a = k * step, rm = R - T / 2, door = Math.abs(Math.sin(a)) * rm < 0.8;   // (the doors at either end, along u)
+    if (door) RA(a, rm, (2.15 + H) / 2, seg, H - 2.15, T, conc, MAT.CONCRETE);
+    else {
+      RA(a, rm, 0.6, seg, 2.0, T, conc, MAT.CONCRETE);
+      RA(a, rm, (1.95 + H) / 2, seg, H - 1.95, T, conc, MAT.CONCRETE);
+      RA(a, R + 0.07, -0.04, seg * 1.02, 0.72, 0.16, conc, MAT.CONCRETE);
+      RA(a, R + 0.02, 1.56, seg, 0.07, 0.05, BK.steel, MAT.METAL);
+    }
+    RA(a, R + 0.2, 2.01, seg * 1.07, 0.12, 0.42, conc, MAT.CONCRETE);
+    if (lod < 2) {
+      if (!door) RA(a + step / 2, R + 0.01, 0.9, 0.05, 1.16, 0.03, conc, MAT.CONCRETE);
+      if (!door) RA(a, R + 0.012, 0.88, seg, 0.04, 0.03, conc, MAT.CONCRETE);
+      if (rnd() < 0.8 && !door && k !== n / 2 - 1) {   // (none under the plaque beside the front door)
+        const upper = rnd() < 0.35, h = upper ? 0.3 + rnd() * 0.25 : 0.3 + rnd() * 0.6, y = upper ? 2.08 + h / 2 : 0.35 + rnd() * 0.5 + h / 2;
+        RA(a + (rnd() - 0.5) * step * 0.5, R + 0.025, y, seg * (0.4 + rnd() * 0.6), h, 0.03, rnd() < 0.5 ? paintA : paintB, MAT.PAINT, SHAPE.BOX, 0.6);
+      }
+    }
+  }
+  // ---- the roof: its slab (a drip edge under it), the shallow dome, camouflage netting draped over it, a cupola on top
+  const dome = (r) => roof + 1.9 * Math.sqrt(Math.max(0, 1 - (r / 6.2) ** 2));
+  if (!broken) {
+    RB(cu, cv, H + 0.35, 0, UP, 0, 2 * (R + 0.3) * 1.04, 2 * (R + 0.3) * 1.04, 0.7, conc, MAT.CONCRETE, SHAPE.CYL);
+    RB(cu, cv, H - 0.03, 0, UP, 0, 2 * (R + 0.34) * 1.04, 2 * (R + 0.34) * 1.04, 0.06, [0.27, 0.27, 0.26], MAT.CONCRETE, SHAPE.CYL);
+    RB(cu, cv, roof + 0.92, 0, UP, 0, 12.4, 12.4, 1.9, conc, MAT.CONCRETE, SHAPE.DOME);   // (its rim 3 cm into the slab, not lying on its top)
+  } else {   // the slab and dome in pieces: rings of sectors, each a piece of the slab and of the dome over it, its top laid
+    // along the dome's curve (pitched to its slope, reaching down into the slab), so it reads as the dome until pieces go
+    const bands = [[0, 0.9, 6], [0.9, 1.8, 10], [1.8, 2.7, 14], [2.7, 3.6, 18], [3.6, 4.4, 22], [4.4, 5.1, 26], [5.1, 5.7, 28], [5.7, R + 0.3, 30]];
+    for (const [r0, r1, m] of bands) {
+      const rc = (r0 + r1) / 2, tw = 2 * r1 * Math.sin(Math.PI / m) * 1.06, d = r1 - r0;
+      const h0 = dome(Math.min(r0, 6.2)), h1 = dome(Math.min(r1, 6.2)), hc = (h0 + h1) / 2, slope = Math.atan2(h0 - h1, d), len = Math.hypot(d, h0 - h1) * 1.04;
+      const th = Math.max(0.3, hc - roof + 0.25);
+      for (let k = 0; k < m; k++) {
+        const a = (k + 0.5) * 2 * Math.PI / m, [u, v] = at(a, rc), yaw = ty(a);
+        RB(u, v, H + 0.35, yaw, 0, 0, tw, 0.7, d * 1.02, conc, MAT.CONCRETE);
+        if (hc > roof + 0.05) RB(u, v, hc - th / 2 * Math.cos(slope), yaw, -slope, 0, tw, th, len, conc, MAT.CONCRETE);   // (-: its outer edge down, ty)
+      }
+    }
+  }
+  for (const [r, m, sz, tilt] of [[2.7, 6, 2.6, 0.14], [5.0, 11, 2.0, 0.42]]) for (let k = 0; k < m; k++) {   // (the netting, in panels lying on the dome)
+    const a = (k + rnd() * 0.4) * 2 * Math.PI / m, [u, v] = at(a, r);
+    RB(u, v, dome(r) + 0.06, ty(a), -tilt, 0, sz * 1.1, 0.04, sz, rnd() < 0.5 ? BK.net : BK.netB, MAT.CLOTH);
+  }
+  if (lod < 2) for (let k = 0; k < 30; k++) { const a = rnd() * 6.28, r = 1 + rnd() * 4.6, [u, v] = at(a, r); RB(u, v, dome(r) + 0.1, rnd() * 6.28, (rnd() - 0.5) * 0.5, (rnd() - 0.5) * 0.5, 0.5 + rnd() * 0.5, 0.05, 0.3 + rnd() * 0.3, rnd() < 0.5 ? BK.net : BK.netB, MAT.CLOTH); }
+  const ct = roof + 1.85;
+  RB(cu, cv, ct + 0.35, 0, UP, 0, 1.3, 1.3, 0.7, BK.steel, MAT.PAINT, SHAPE.CYL, 0.5);   // the cupola, its vision slits, its hatch
+  for (let k = 0; k < 6; k++) RA(k * Math.PI / 3, 0.63, ct + 0.48, 0.3, 0.07, 0.04, [0.05, 0.05, 0.05], MAT.METAL);
+  RB(cu, cv, ct + 0.75, 0, UP, 0, 1.0, 1.0, 0.1, BK.steel, MAT.PAINT, SHAPE.CYL, 0.6);
+  if (lod < 2) RB(cu + 0.42, cv, ct + 0.86, 0, 0, 0, 0.12, 0.12, 0.3, BK.steel, MAT.METAL);
+  // a periscope and vent cowls on the dome, the radio mast at the slab's edge with its guys, the searchlight over the pit
+  RB(cu - 2.6, cv + 1.6, dome(3.05) + 0.5, 0, 0, 0, 0.18, 1.0, 0.18, BK.steel, MAT.METAL, SHAPE.CYL);
+  RB(cu - 2.6, cv + 1.6, dome(3.05) + 1.05, 0, 0, 0, 0.32, 0.24, 0.22, BK.steel, MAT.METAL);
+  for (const a of [2.2, 4.1]) { const [u, v] = at(a, 4.2); RB(u, v, dome(4.2) + 0.25, 0, 0, 0, 0.26, 0.6, 0.26, conc, MAT.CONCRETE, SHAPE.CYL); RB(u, v, dome(4.2) + 0.58, 0, UP, 0, 0.5, 0.5, 0.25, BK.steel, MAT.METAL, SHAPE.DOME); }
+  const [mu, mv] = at(-1.15, R - 0.1), mb = dome(R - 0.1);
+  RB(mu, mv, mb + 3, 0, 0, 0, 0.1, 6, 0.1, BK.steel, MAT.METAL, SHAPE.CYL);
+  RB(mu, mv, mb + 7, 0, 0, 0, 0.03, 2.2, 0.03, [0.1, 0.1, 0.1], MAT.METAL, SHAPE.CYL);
+  if (lod < 2) for (const a of [-0.1, -2.2, 1.0]) {   // (the guys: from 5 m up the mast down to the dome)
+    const [gu, gv] = at(a, 4.6), du = gu - mu, dv = gv - mv, dy = dome(4.6) - (mb + 5), L = Math.hypot(du, dv, dy);
+    const pitch = Math.asin(dy / L), yaw = Math.atan2(-du / L, -dv / L);
+    RB(mu + du / 2, mv + dv / 2, mb + 5 + dy / 2, yaw, pitch, 0, 0.025, 0.025, L, BK.steel, MAT.METAL);
+  }
+  const [lu, lv] = at(0.5, 3.6);
+  RB(lu, lv, dome(3.6) + 0.45, 0, 0, 0, 0.16, 0.9, 0.16, BK.steel, MAT.METAL, SHAPE.CYL);
+  RB(lu, lv, dome(3.6) + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.7, 0.75, 0.7, [0.26, 0.29, 0.22], MAT.PAINT, SHAPE.CYL, 0.4);
+  RB(lu + 0.38, lv, dome(3.6) + 1.05, Math.PI / 2, Math.PI / 2, 0, 0.6, 0.04, 0.6, night ? [2.4, 2.3, 1.9] : [0.7, 0.72, 0.7], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
+  // ---- inside: the floor, the column under the dome, a map board and a radio on a shelf, a lamp
+  RB(cu, cv, 0.025, 0, UP, 0, 2 * (R - T) + 0.3, 2 * (R - T) + 0.3, 0.05, [0.3, 0.3, 0.29], MAT.CONCRETE, SHAPE.CYL);
+  RB(cu, cv, H / 2, 0, UP, 0, 0.8, 0.8, H, conc, MAT.CONCRETE, SHAPE.CYL);
+  if (lod === 0) {
+    RA(Math.PI / 2, R - T - 0.03, 1.5, 1.6, 1.0, 0.04, [0.62, 0.6, 0.5], MAT.PAINT, SHAPE.BOX, 0.2);
+    RA(Math.PI / 2, R - T - 0.05, 1.5, 1.3, 0.75, 0.02, [0.45, 0.52, 0.38], MAT.PAINT);
+    RA(-Math.PI / 2, R - T - 0.18, 1.0, 1.4, 0.05, 0.35, BK.wood, MAT.WOOD);
+    RA(-Math.PI / 2 + 0.06, R - T - 0.2, 1.2, 0.5, 0.35, 0.3, [0.24, 0.27, 0.2], MAT.PAINT, SHAPE.BOX, 0.4);
+    RA(-Math.PI / 2 - 0.1, R - T - 0.2, 1.1, 0.25, 0.15, 0.2, BK.crate, MAT.WOOD);
+    RB(cu + 1.8, cv, H - 0.1, 0, 0, 0, 0.3, 0.12, 0.3, night ? BK.lamp : [0.55, 0.5, 0.35], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
+  }
+  // ---- its doors: frames, each steel leaf standing open against the ring beside its doorway, hinges
+  for (const [a, out] of [[Math.PI, -1], [0, 1]]) {
+    const du = cu + Math.cos(a) * R;
+    for (const dv of [-0.76, 0.76]) BX(Math.min(du, du + out * 0.04), cv + dv - 0.05, 0, Math.max(du, du + out * 0.04), cv + dv + 0.05, 2.15, BK.steel, MAT.METAL);
+    BX(Math.min(du, du + out * 0.04), cv - 0.8, 2.08, Math.max(du, du + out * 0.04), cv + 0.8, 2.16, BK.steel, MAT.METAL);
+    const la = a + 0.3;
+    RA(la, R + 0.07, 1.03, 1.3, 2.0, 0.06, BK.door, MAT.PAINT, SHAPE.BOX, 0.55);
+    if (lod < 2) for (const y of [0.35, 1.0, 1.65]) RA(la, R + 0.11, y, 1.15, 0.06, 0.03, BK.steel, MAT.METAL);
+  }
+  // the front's sandbags either side of its door, its plaque and lamp; a field telephone and an extinguisher by the other
+  for (const s of [-1, 1]) for (let c = 0; c < 3; c++) {
+    const [u0, v0] = at(Math.PI + s * 0.42, R + 0.45), [u1, v1] = at(Math.PI + s * (1.05 - c * 0.12), R + 0.45);
+    bags(u0, v0, u1, v1, c * 0.25);
+  }
+  if (lod < 2) {
+    RA(Math.PI - 0.24, R + 0.03, 1.17, 1.1, 0.45, 0.04, BK.white, MAT.PAINT, SHAPE.BOX, 0.4);
+    RA(Math.PI - 0.24, R + 0.055, 1.31, 1.0, 0.08, 0.01, MAST_TEAM[team], MAT.PAINT);
+    for (let k = 0; k < 3; k++) RA(Math.PI - 0.24, R + 0.055, 1.02 + k * 0.08, 0.5 + (k % 2) * 0.3, 0.04, 0.01, [0.1, 0.1, 0.1], MAT.PAINT);
+    RB(cu - R - 0.25, cv, 2.3, 0, 0, 0, 0.32, 0.05, 0.08, BK.steel, MAT.METAL);
+    RB(cu - R - 0.38, cv, 2.2, 0, 0, 0, 0.18, 0.22, 0.18, night ? BK.lamp : [0.55, 0.5, 0.35], night ? MAT.EMISSIVE : MAT.GLASS, SHAPE.CYL);
+    RA(-0.32, R + 0.08, 1.15, 0.4, 0.5, 0.16, [0.33, 0.36, 0.28], MAT.PAINT, SHAPE.BOX, 0.5);
+    const [eu, ev] = at(-0.55, R + 0.45);
+    RB(eu, ev, 0.3, 0, 0, 0, 0.18, 0.6, 0.18, BK.red, MAT.PAINT, SHAPE.CYL, 0.3);
+  }
+  // ---- the pit: a 16-sided ring of concrete (open toward the pillbox) under two courses of sandbags, duckboards, ready
+  // racks, crates, spare barrels on trestles, spent cases round the gun
+  const [pu, pv] = S.pit, pm = S.pitR - S.pitT / 2, pn = 16, ps = 2 * Math.PI / pn, pl = 2 * S.pitR * Math.sin(ps / 2) * 1.04;
+  for (let k = 0; k < pn; k++) {
+    if (k === pn / 2) continue;
+    const a = k * ps;
+    RA(a, pm, 0.35, pl, 1.5, S.pitT, conc, MAT.CONCRETE, SHAPE.BOX, 0, pu, pv);
+    for (let c = 0; c < 2; c++) { const [u0, v0] = at(a - ps / 2, pm - c * 0.05, pu, pv), [u1, v1] = at(a + ps / 2, pm - c * 0.05, pu, pv); bags(u0, v0, u1, v1, 1.1 + c * 0.24); }
+  }
+  if (lod < 2) for (let k = -3; k <= 3; k++) { const u = pu + k * 0.5, L = 2 * Math.sqrt(3.2 ** 2 - (k * 0.5) ** 2); BX(u - 0.21, pv - L / 2, 0, u + 0.21, pv + L / 2, 0.05, BK.wood, MAT.WOOD); }
+  for (const a of [-0.85, 0.85]) {
+    RA(a, 2.85, 0.37, 1.2, 0.75, 0.6, BK.wood, MAT.WOOD, SHAPE.BOX, 0, pu, pv);
+    if (lod < 2) for (let k = 0; k < 6; k++) for (let r = 0; r < 2; r++) { const [u, v] = at(a + (k - 2.5) * 0.065, 2.72 + r * 0.28, pu, pv); RB(u, v, 0.95, 0, 0, 0, 0.11, 0.42, 0.11, BK.brass, MAT.METAL, SHAPE.CAP); }
+  }
+  for (const a of [Math.PI - 0.75, Math.PI + 0.8]) { RA(a, 2.7, 0.25, 0.85, 0.5, 0.85, BK.crate, MAT.WOOD, SHAPE.BOX, 0, pu, pv); RA(a, 2.7, 0.72, 0.7, 0.45, 0.7, BK.crate, MAT.WOOD, SHAPE.BOX, 0, pu, pv); }
+  for (const dz of [-0.09, 0.09]) RA(-Math.PI / 2, 2.75 + dz, 0.22, 3.0, 0.12, 0.12, BK.shell, MAT.METAL, SHAPE.BOX, 0, pu, pv);
+  for (const s of [-1.2, 1.2]) { const [u, v] = at(-Math.PI / 2, 2.75, pu, pv); BX(u + s - 0.2, v - 0.25, 0, u + s + 0.2, v + 0.25, 0.12, BK.wood, MAT.WOOD); }
+  if (lod === 0) for (let k = 0; k < 28; k++) {
+    const a = rnd() * 6.28, r = 1.75 + rnd() * 0.7;
+    RB(pu + Math.cos(a) * r, pv + Math.sin(a) * r, 0.07, rnd() * 6.28, Math.PI / 2, 0, 0.07, 0.3, 0.07, BK.brass, MAT.METAL, SHAPE.CYL);
+  }
+}
 function drawFort(eye) {
   if (MESH.fort_tower === undefined) return;
   const k = structK();
@@ -3268,6 +3661,15 @@ function onSnapshot(r) {
     } else G.vote = null;
   } else { G.nextLevel = null; G.vote = null; }
   G.roundsToWin = r.u8(); G.series[0] = r.u8(); G.series[1] = r.u8();   // a match's series (0 rounds to win: none)
+  if (r.u8()) {   // a strike round (docs/strike-plan.md): attacker, integrity, the bombers in reserve and aloft, the clock
+    const S = G.strike ||= {};
+    S.attacker = r.u8(); S.integ = r.u8() / 200; S.reserve = r.u8(); S.aloft = r.u8(); S.secs = r.u16(); S.sortie = r.u8(); S.inAir = r.u8();
+    S.air = { sorties: r.u8(), dropped: r.u16(), hits: r.u16(), downed: r.u8() };   // (the round's air war: the round-end card)
+    const nb = r.u8(), was = S.bunkers;
+    S.bunkers = [];
+    for (let i = 0; i < nb; i++) S.bunkers.push(r.u8() / 255);   // (each AA bunker's health, 0 a ruin: drawBunkers, the flag row, the radar)
+    if (was?.length === nb) S.bunkers.forEach((h, i) => { if (h <= 0 && was[i] > 0) bunkerFell(i); });
+  } else G.strike = null;
   G.matchWon = G.roundsToWin && G.phase === 1 && G.winner >= 0 && G.winner < 2 && G.series[G.winner] >= G.roundsToWin ? 1 : 0;
   if (G.phase === 1 && !G.matchWon) prefetchNextMap(); else G.nextPrefetched = false;
   readEnv(r, G.env);
@@ -3610,7 +4012,7 @@ function passAt(team, tick, early = false, q = G.passes[team]) {
 // our side's jump: where the plane is (or will be when the ramp opens) and how long until it does. The Airdrop is always
 // there to pick: with no plane on its way it's on call (call: picking it musters one, PASS.muster s, then it sets out)
 function airdropState() {
-  if (!(G.inGame && G.team >= 0 && G.team < 2 && map?.hqs)) return (G.airdrop = null);
+  if (!(G.inGame && G.team >= 0 && G.team < 2 && map?.hqs) || (G.strike && G.strike.attacker !== G.team)) return (G.airdrop = null);   // (a strike round: the attackers' alone - game.js startPasses)
   const n = passAt(G.team, net.serverTick(), true);
   let P = n?.P, t = n?.t, call = false;
   if (!P || P.drop[1] <= P.drop[0] || t > P.drop[1]) {
@@ -5613,6 +6015,7 @@ function onEvents(r) {
       case E.EXPLODE: {
         const e = { tick, type, t: r.u8(), x: r.pos(), y: r.pos(), z: r.pos(), cr: r.u8() / 20, cd: r.u8() / 100 };
         recentBlasts[blastNext] = { x: e.x, z: e.z, at: G.time }; blastNext = (blastNext + 1) % recentBlasts.length;
+        if (G.strike) (G.raid ||= { blasts: 0, blocks: 0 }).blasts++;
         // terrain deformation is physics: apply immediately, in server order
         if (e.cr > 0 && map) { e.rect = deformCrater(map, e.x, e.z, e.cr, e.cd); noteCrater(e.x, e.z, e.cr); }
         G.events.push(e);
@@ -5621,6 +6024,7 @@ function onEvents(r) {
       case E.DESTROY: {
         const cnt = r.u16(), ids = [], fell = new Set();
         for (let j = 0; j < cnt; j++) { const raw = r.u16(), id = raw & 0x7fff; ids.push(id); if (raw & 0x8000) fell.add(id); if (map) map.alive[id] = 0; }
+        if (G.strike) (G.raid ||= { blasts: 0, blocks: 0 }).blocks += cnt;
         G.events.push({ tick, type, ids, fell });
         break;
       }
@@ -5661,11 +6065,17 @@ function onEvents(r) {
       }
       case E.MEDAL: { const i = r.u8(); if (G.inGame && !net.spectate) hud.medal(i); break; }   // a medal earned (the toast plays its two notes: hud.onMedalShown)
       case E.SUMMARY: {   // our round in numbers, as it ends (the round-end card)
-        G.summary = { score: r.u16(), kills: r.u16(), deaths: r.u16(), heads: r.u8(), bestLife: r.u8(), longest: r.u16(), revives: r.u8(), healed: r.u16(), repaired: r.u16(), captures: r.u8(), vehicles: r.u8(), resupplies: r.u8(), place: r.u8(), medals: r.u16() };
+        G.summary = { score: r.u16(), kills: r.u16(), deaths: r.u16(), heads: r.u8(), bestLife: r.u8(), longest: r.u16(), revives: r.u8(), healed: r.u16(), repaired: r.u16(), captures: r.u8(), vehicles: r.u8(), resupplies: r.u8(), place: r.u8(), medals: r.u16(), sorties: r.u8(), bombsOn: r.u8(), downed: r.u8() };
         break;
       }
       case E.SPOT: {   // an enemy spotted by our team (SPOT): marked over its head and on the map
         const k = r.u8(), id = r.u8(), t = r.u8() / 10;
+        if (k === 2) {   // a strike base's target, spotted for our bombers (game.js spotBase): marked on the HUD and in the bombsight
+          const B = baseSpots(), fresh = !(B.until[id] > G.time);
+          B.until[id] = G.time + t;
+          if (fresh) hud.notice(`${(map.base?.targets?.[id]?.kind || 'target').toUpperCase()} marked for the bombers`, '#ff8a3d', 2, 1);
+          break;
+        }
         const o = k ? G.vehicles.get(id) : G.remote.get(id);
         if (o) {
           const fresh = !(o.spotted > G.time);
@@ -5933,7 +6343,9 @@ function processEvents(renderTick) {
         if (miss < 5 && rv.team !== G.team && G.alive) G.suppress = Math.min(1, G.suppress + 0.18 * (1 - miss / 5) + 0.05);
       } else {
         const d = seatAim(rv, e.seat, 0, 0, [0, 0, 0]);
-        if (W.proj === PROJ.SHELL && e.w !== 0) { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 0, false, VSHOT[e.w]); rv.recoil = 0.4; }   // (the autocannon, the flak: a heavy gun, not the tank's cannon)
+        if (W.kind === 'bomb') { /* (let go from the bay: nothing to see or hear but the bomb itself) */ }
+        else if (e.w === 8) { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.cannon([e.x, e.y, e.z], false); rv.recoil = 1; }   // (the heavy flak: a cannon's boom, a flash - firing up every 2 s, the tank's blast of smoke had buried its bunker)
+        else if (W.proj === PROJ.SHELL && e.w !== 0) { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 0, false, VSHOT[e.w]); rv.recoil = 0.4; }   // (the autocannon, the flak: a heavy gun, not the tank's cannon)
         else if (W.proj === PROJ.SHELL) { fx.cannonBlast(e.x, e.y, e.z, d[0], d[1], d[2]); audio.cannon([e.x, e.y, e.z], false); rv.recoil = 1; }
         else { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 1, false); }
       }
@@ -5953,12 +6365,16 @@ function processEvents(renderTick) {
       if (e.cr > 0) { renderer.splat(e.x, e.z, e.cr * 1.3, e.cr * 1.3, Math.random() * 6, 0, 0.9, 0); renderer.splat(e.x, e.z, e.cr * 0.9, e.cr * 0.9, 0, 0, 0, 1); }
       else if (!water && e.y - map.heightAt(e.x, e.z) < 2) renderer.splat(e.x, e.z, 1.6, 1.6, 0, 0, 0.6, 0);
       G.lastBlast = [e.x, e.z];
-      if (!water) scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE ? 4.5 : 3.6);
+      if (e.t === BOOM.BOMB) bombHit(e);
+      if (!water) scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE || e.t === BOOM.BOMB ? 4.5 : 3.6);
     } else if (e.type === E.EXPLODE) {
+      const bomb = e.t === BOOM.BOMB;
+      if (bomb) bombHit(e);
       faceBlast(e.x, e.y, e.z);
       const water = map.solidAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;   // (on ice its crater broke it first: a splash through the hole)
       for (const t of map.towers) if (t.dir < 0 && t.team === G.team && Math.hypot(e.x - t.x, e.z - t.z) < TOWER.half + 9) mastAlert({ tower: map.towers.indexOf(t), foot: 0 }, false);
-      if (water) fx.splashExplosion(e.x, e.z);
+      if (water) { fx.splashExplosion(e.x, e.z); if (bomb) fx.shellSplash(e.x, WATER_LEVEL, e.z); }
+      else if (bomb) { fx.bombBurst(e.x, e.y, e.z); fx.explosion(e.x, e.y, e.z, true); fx.blastRing(e.x, map.heightAt(e.x, e.z), e.z, 1.8); }
       else {
         fx.explosion(e.x, e.y, e.z, e.t !== BOOM.GRENADE);
         if (e.y - map.heightAt(e.x, e.z) < 2.5) fx.blastRing(e.x, map.heightAt(e.x, e.z), e.z, e.t === BOOM.GRENADE ? 0.7 : 1);
@@ -5967,17 +6383,17 @@ function processEvents(renderTick) {
       if (e.rect) renderer.updateTerrain(e.rect);
       if (e.cr > 0) { renderer.splat(e.x, e.z, e.cr * 1.3, e.cr * 1.3, Math.random() * 6, 0, 0.9, 0); renderer.splat(e.x, e.z, e.cr * 0.9, e.cr * 0.9, 0, 0, 0, 1); }
       else if (!water && e.y - map.heightAt(e.x, e.z) < 2) renderer.splat(e.x, e.z, 1.6, 1.6, 0, 0, 0.6, 0);
-      if (e.t === BOOM.VEHICLE) audio.vehicleExplosion([e.x, e.y, e.z]); else audio.explosion([e.x, e.y, e.z], e.t !== BOOM.GRENADE);
+      if (bomb) audio.bombBlast([e.x, e.y, e.z]); else if (e.t === BOOM.VEHICLE) audio.vehicleExplosion([e.x, e.y, e.z]); else audio.explosion([e.x, e.y, e.z], e.t !== BOOM.GRENADE);
       const eye = camEye();
       const d = Math.hypot(e.x - eye[0], e.y - eye[1], e.z - eye[2]);
-      G.shake = Math.min(1.6, G.shake + Math.max(0, 1.4 - d / 30));
+      G.shake = Math.min(1.6, G.shake + Math.max(0, 1.4 - d / (bomb ? 70 : 30)));
       G.aberr = Math.min(1, G.aberr + Math.max(0, 1 - d / 25));
       if (d < 12) G.flash = Math.max(G.flash, (1 - d / 12) * 0.6);
       G.lastBlast = [e.x, e.z];
       scareBirds(e.x, e.z, 150);
       wireKicks.push({ x: e.x, z: e.z, t: 0, k: e.t === BOOM.GRENADE ? 0.6 : 1 });
       if (!water) {
-        scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE ? 4.5 : 3.6);
+        scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE || bomb ? 4.5 : 3.6);
         if (G.alive && d < 30) G.suppress = Math.min(1, G.suppress + (1 - d / 30) * 0.7);
         if (d < 160) G.shocks.push({ x: e.x, y: e.y + 1, z: e.z, t: 0, k: e.t === BOOM.GRENADE ? 0.6 : 1 });
         G.heat.push({ x: e.x, y: e.y + 1.5, z: e.z, r: 4, t: 0, life: 2.2 });
@@ -5996,7 +6412,8 @@ function processEvents(renderTick) {
       }
     } else if (e.type === E.RESTORE) {   // the mended track shown whole (drawTrack keys on visAlive), a last knock on it
       G.visAlive[e.id] = 1;
-      const at = railPieceAt(map, e.id);
+      const b = map.boxes[e.id], at = railPieceAt(map, e.id) || (b && [(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]);
+      G.staticDirty = true;   // (a block of a strike round's base rebuilt: patched back into the static instances; a track piece: nothing to patch)
       if (at && !quiet) workStroke(at[0], at[1], at[2], 0, [at[0], at[1] + 0.3, at[2]]);
     } else if (e.type === E.DESTROY) {
       for (const id of e.ids) mastAlert(map.boxes[id], true);
@@ -6153,7 +6570,9 @@ function onLocalVehicleFire(ev, inp) {
   const d = seatAim(src, ev.seat, inp.yaw, inp.pitch, [0, 0, 0]);
   G.shake = Math.min(1.2, G.shake + W.shake);
   if (W.kind !== 'hitscan') {
-    if (W.proj === PROJ.SHELL && ev.fired !== 0) { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 0, true, VSHOT[ev.fired]); rv.recoil = 0.4; G.recoilV += 0.25; }
+    if (W.kind === 'bomb') { G.shake = Math.max(0, G.shake - W.shake + 0.06); audio.doorThud?.(null); }   // (a bomb away: a small jolt)
+    else if (ev.fired === 8) { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.cannon(null, true); rv.recoil = 1; G.recoilV += 0.8; }
+    else if (W.proj === PROJ.SHELL && ev.fired !== 0) { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 0, true, VSHOT[ev.fired]); rv.recoil = 0.4; G.recoilV += 0.25; }
     else if (W.proj === PROJ.SHELL) { fx.cannonBlast(m[0], m[1], m[2], d[0], d[1], d[2]); audio.cannon(null, true); rv.recoil = 1; G.recoilV += 1.5; G.cannonCycle = rv.id; }
     else { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 1, true); }
     return;
@@ -6697,7 +7116,8 @@ function arcView() {
   const T = VDEF[v.type].turret, S = VDEF[v.type].seats[G.pred.seat];
   let mid, arc, lo, hi;
   if (T?.arc && G.pred.seat === T.seat) { mid = v.yaw; arc = T.arc; lo = T.minPitch; hi = T.maxPitch; }
-  else if (S?.door) { mid = doorFacing(v, S); arc = DOOR_GUN.arc; lo = DOOR_GUN.minPitch; hi = DOOR_GUN.maxPitch; }   // the transport's door guns: out of their own side (turning with the helicopter)
+  else if (S?.door) { mid = doorFacing(v, S); arc = DOOR_GUN.arc; lo = DOOR_GUN.minPitch; hi = DOOR_GUN.maxPitch; }
+  else if (S?.face !== undefined) { mid = wrapAngle(v.yaw + S.face); arc = S.arc; lo = -1.2; hi = 1.2; }   // (a bomber's turrets: shared/vehicles.js seatAim)   // the transport's door guns: out of their own side (turning with the helicopter)
   else if (VDEF[v.type].rail && G.pred.seat === 1) { mid = v.yaw; arc = Math.PI - WAGON_MG.clear; lo = WAGON_MG.minPitch; hi = WAGON_MG.maxPitch; }   // an armoured wagon's machine gun: not back over the locomotive
   else return;
   const d = wrapAngle(input.yaw - mid);
@@ -6707,7 +7127,9 @@ function arcView() {
 function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh) : null; }
 
 const camSeatA = [0, 0, 0], camSeatB = [0, 0, 0];
-const HELI_CAM = { back: 13, up: 3.2 };   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
+const HELI_CAM = { back: 13, up: 3.2 };
+const PLANE_CAM = { back: 42, up: 9 };
+const FLAK_CAM = { back: 5.5, close: 2.5, up: 1.9, rise: 2.4 }, PIT_CAM = { back: 2.6, close: 1.2, up: 2.1, rise: 1.2 }, HFLAK_CAM = { back: 8, close: 3.5, up: 2.2, rise: 2.6 };   // (HFLAK_CAM: a hill bunker's heavy flak, over its turret on the roof)   // (PIT_CAM: a bunker's gun - over the gunner's shoulder, inside its pit: further back the pillbox's roof stood behind it, its sandbags and net filling the view)   // (an AA gun's view: m behind it, and less looking straight up; m over its pivot, and more)   // (a strike round's bomber: its pilot's chase view)   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
 function vehicleCamera(rv, yaw, pitch) {
   const S = VDEF[rv.type].seats[G.pred.seat];
   const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
@@ -6716,6 +7138,16 @@ function vehicleCamera(rv, yaw, pitch) {
     const T = VDEF[rv.type].turret, P = T?.pivot ?? [0, 2.0, 0.2], back = rv.type === VT.APC ? 7 : 8.5;
     const pv = toWorld(rv.x, rv.y, rv.z, rv.turret, P[0], P[1], P[2], [0, 0, 0]);
     eye = [pv[0] - d[0] * back, pv[1] + 1.7 - d[1] * back, pv[2] - d[2] * back];
+  } else if (S.cam === 'flak') {   // an anti-aircraft gun (the FLAK-2, a bunker's pit gun): behind it on the level, rising and closing in as it
+    // elevates, so the sky fills the view with the gun low in it - along the aim, as the turret's, it went under the gun,
+    // into the pit and the pillbox behind it - and pulled in short of anything built between it and the gun
+    const T = VDEF[rv.type].turret, pv = toWorld(rv.x, rv.y, rv.z, rv.turret, T.pivot[0], T.pivot[1], T.pivot[2], [0, 0, 0]);
+    const C = rv.type === VT.HFLAK ? HFLAK_CAM : VDEF[rv.type].bunker ? PIT_CAM : FLAK_CAM, up = Math.max(0, Math.sin(pitch)), back = C.back - C.close * up, lift = C.up + C.rise * up;
+    const hx = -Math.sin(yaw), hz = -Math.cos(yaw), o = [pv[0], pv[1] + 1.2, pv[2]];
+    eye = [pv[0] - hx * back, pv[1] + lift, pv[2] - hz * back];
+    const ex = eye[0] - o[0], ey = eye[1] - o[1], ez = eye[2] - o[2], L = Math.hypot(ex, ey, ez);
+    const hit = map.raycast(o[0], o[1], o[2], ex / L, ey / L, ez / L, L, true);
+    if (hit.t < L) { const k = Math.max(0.15, (hit.t - 0.35) / L); eye = [o[0] + ex * k, o[1] + ey * k, o[2] + ez * k]; }
   } else if (S.cam === 'gun') {
     if (rv.type === VT.JEEP) {
       // jeep gunner: over the standing gunner's helmet, looking along the gun (which turns under the view)
@@ -6741,6 +7173,10 @@ function vehicleCamera(rv, yaw, pitch) {
     eye = [m[0] - d[0] * 0.9, m[1] - d[1] * 0.9 + 0.1, m[2] - d[2] * 0.9];
   } else if (S.cam === 'heli') {
     eye = [rv.x - d[0] * HELI_CAM.back, rv.y + HELI_CAM.up - d[1] * HELI_CAM.back, rv.z - d[2] * HELI_CAM.back];
+  } else if (S.cam === 'plane') {   // a bomber's pilot: a chase view well back and over it (31 m of wing)
+    eye = [rv.x - d[0] * PLANE_CAM.back, rv.y + PLANE_CAM.up - d[1] * PLANE_CAM.back, rv.z - d[2] * PLANE_CAM.back];
+  } else if (S.cam === 'bombsight') {   // the bombardier: from the glazed nose, looking where they look (down, mostly)
+    eye = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, -0.6, 10.6, [0, 0, 0]);
   } else {
     eye = [rv.x - d[0] * 7.5, rv.y + 2.6 - d[1] * 7.5, rv.z - d[2] * 7.5];
   }
@@ -7408,6 +7844,9 @@ function frameBody(now) {
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, d.key || 'dbg' + i));
   portraitSoldier();   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = d.forceLod ?? vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
+  // dev (the model lab): a strike bunker dressed as drawBunkers does, { b: a map.base.bunkers entry with its cx, y0, cz
+  // where it's to stand (o may be fractional: turned) and its side in team, lod }, written every frame
+  if (window.BF?.debugBunkers) for (const d of window.BF.debugBunkers) writeBunker(dyn, d.b, d.lod ?? 0, renderer.E.night > 0.5 ? 1 : 0);
   // dev (the model lab): any mesh alone, { m: 4x4 world matrix, shape: MESH[name], col, mat, wear }
   if (window.BF?.debugMeshes) for (const d of window.BF.debugMeshes) if (d.shape !== undefined) dyn.box(d.m, 0, 0, 0, 1, 1, 1, d.col, d.mat, d.shape, 0, 0, d.wear || 0);
   // the model lab's triangle count (BF.labTally): the instances its posed models wrote, by shape - a vehicle's wheels,
@@ -7456,7 +7895,7 @@ function frameBody(now) {
   if (rocket.light) lights.push(rocket.light);   // (the rocket's flame: drawRocket)
   writeVehicles(dt, night, lights, inVeh);
   pm('vehicles');
-  writeProjectiles(dt); pm('w.projectiles');
+  writeProjectiles(dt); strikeSiren(); pm('w.projectiles');
   writeFlags();
   writeDoors(dt, eye);
   writeTowers(eye); pm('w.flags+doors+towers');
@@ -7464,7 +7903,7 @@ function frameBody(now) {
   pm('w.birds');
   knockSigns(dt); drawFallenLamps(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); pm('w.wires'); drawPrints(eye); pm('w.prints'); drawOil(eye); pm('w.oil'); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawSkirtFarms(eye); drawTrack(eye); pm('w.structures');
+  drawWires(dt, eye); pm('w.wires'); drawPrints(eye); pm('w.prints'); drawOil(eye); pm('w.oil'); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawBunkers(eye); drawTargets(eye); drawSkirtFarms(eye); drawTrack(eye); pm('w.structures');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   if (cpu.c.dressing) driftLeaves(dt, eye);
@@ -7701,7 +8140,7 @@ function frameBody(now) {
   grenades.length = 0; vehList.length = 0;
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   for (const v of G.vehicles.values()) vehList.push(v);
-  hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }), renderer);
+  hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null, bombSight: inVeh ? bombSight(inVeh) : null }), renderer);
   if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
   // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
   if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList }));
@@ -7715,7 +8154,7 @@ function frameBody(now) {
   watchBar();
   if (G.phase === 1) {
     if (G.vote?.open && !G.chatting) for (let i = 0; i < G.vote.options.length; i++) if (input.consume(`Digit${i + 1}`)) castVote(i);   // 1 / 2 / 3 vote on the card
-    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null, G.summary);
+    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null, G.summary, G.strike);
   } else hud.roundEnd(-1);   // (the labels only while the card is up)
   if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
@@ -7949,7 +8388,7 @@ function updateVehiclesRender(renderTick, dt) {
       rv.onGround = Q.onGround; rv.throttle = Q.throttle;
     }
     rv.steer += (clamp(wrapAngle(rv.yaw - prevYaw) / Math.max(dt, 1e-3) * 0.5, -0.5, 0.5) - rv.steer) * Math.min(1, dt * 8);
-    if (isHeli(rv.type) || rv.type === VT.GONDOLA || VDEF[rv.type].rail) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
+    if (isHeli(rv.type) || VDEF[rv.type].plane || rv.type === VT.GONDOLA || VDEF[rv.type].rail) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
     else if (rv.type === VT.BOAT) {   // afloat: its own trim from the sim, plus a little swell (visual only, calmer under way)
       const sw = rv.onGround ? 0 : (0.35 + G.env.windSpeed * 0.06) * (1 - 0.6 * Math.min(1, Math.hypot(rv.vx, rv.vz) / 10)), t = G.time + id * 1.7;
       rv.pitch = rv.pitchS + Math.sin(t * 1.1) * 0.025 * sw; rv.roll = rv.rollS + Math.sin(t * 0.83 + 1) * 0.04 * sw;
@@ -7965,7 +8404,7 @@ function updateVehiclesRender(renderTick, dt) {
     }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
     rv.speed = Math.hypot(rv.vx, rv.vz);
-    if (!isHeli(rv.type) && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed && !VDEF[rv.type].rail) updateSuspension(rv, fwdSpeed, dt);
+    if (!isHeli(rv.type) && !VDEF[rv.type].plane && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed && !VDEF[rv.type].rail) updateSuspension(rv, fwdSpeed, dt);
     const spin = fwdSpeed * dt / (VDEF[rv.type].tracked ? 0.3 : 0.42) * -1;
     rv.wheel += spin;
     // jeep handbrake locks the rear wheels dead (our own Space as driver; other jeeps when they slide hard)
@@ -7977,7 +8416,7 @@ function updateVehiclesRender(renderTick, dt) {
     rv.rotorSpeed += (spinTarget - rv.rotorSpeed) * Math.min(1, dt * 0.6);
     rv.rotor += rv.rotorSpeed * dt;
     rv.recoil = Math.max(0, rv.recoil - dt * 2.5);
-    if (rv.type === VT.AA) rv.radar = ((rv.radar || 0) + dt * (rv.alive && rv.occ ? 4 : 0.6)) % (Math.PI * 2);   // (the search radar turns, quicker crewed)
+    if (rv.type === VT.AA || rv.type === VT.FLAKPIT) rv.radar = ((rv.radar || 0) + dt * (rv.alive && rv.occ ? 4 : 0.6)) % (Math.PI * 2);   // (the search radar turns, quicker crewed)
     if (rv.spotted > 0) rv.spotted -= dt;
     rv.occupied = rv.occ !== 0;
   }
@@ -8308,6 +8747,11 @@ function writeRider(p, yaw, pitch) {
     mat4.compose(wheelM, railGunP[0], railGunP[1], railGunP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
     const g = RAIL_GUNNER.grip;
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, g[0], g[1], g[2], wheelR), l: mat4.transformPoint(wheelM, -g[0], g[1], g[2], wheelL) };
+  } else if (rv.type === VT.HFLAK) {   // the heavy flak's gunner at the post under it: both hands on the periscope's handles, turning with the turret
+    const sp = VDEF[rv.type].seats[0].pos;
+    mat4.compose(wheelM1, sp[0], sp[1] + 1.32, sp[2], rv.turret - rv.yaw, 0, 0, 1, 1, 1);
+    mat4.multiply(wheelM, B, wheelM1);
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.2, -0.02, -0.28, wheelR), l: mat4.transformPoint(wheelM, -0.2, -0.02, -0.28, wheelL) };
   } else if (VDEF[rv.type].fixed) {   // at an emplacement: both hands on the gun as it traverses (the HMG's spade grips, the TOW's handles)
     mat4.compose(wheelM1, 0, rv.type === VT.HMG ? 1.0 : 1.05, 0, rv.turret - rv.yaw, rv.gun || 0, 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
@@ -8406,7 +8850,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
     { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; }
-    const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 9.5 : 8) : 4.5);
+    const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, VDEF[rv.type].plane ? 18 : isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 9.5 : 8) : 4.5);
     // an empty vehicle standing still, past full detail (the aerials' pennants are only gathered there), is the same
     // instances frame after frame: kept and copied while nothing that draws it changes (vehicleKey). On an iPhone the
     // vehicles were ~9% of the page's JavaScript, nearly all the dozens parked at the depots.
@@ -8429,7 +8873,10 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     if (rv.burning && dist < 180) fx.fire(rv.x, rv.y + (isHeli(rv.type) ? 2.6 : 1.5), rv.z, 0.45, dt, dist < 60);   // badly damaged, still running
     // engine audio
     pm('vehicles.fx');
-    if (dist < 160 && (rv.occ || rv.rotorSpeed > 2) && !VDEF[rv.type].fixed) audio.engine(rv.id, VDEF[rv.type].tracked ? VT.TANK : isHeli(rv.type) ? VT.HELI : rv.type,   // (voiced by family: tracked, rotor)
+    if (VDEF[rv.type].plane) {   // a strike round's bomber: four engines' drone with its Doppler (the scenery raids' voice)
+      const d3 = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]), toward = d3 > 1 ? -((rv.x - eye[0]) * rv.vx + (rv.y - eye[1]) * rv.vy + (rv.z - eye[2]) * rv.vz) / d3 : 0;
+      if (d3 < 2500) audio.plane?.('bomber' + rv.id, [rv.x, rv.y, rv.z], 343 / (343 - clamp(toward, -200, 200)), d3, G.frame, 1.4);
+    } else if (dist < 160 && (rv.occ || rv.rotorSpeed > 2) && !VDEF[rv.type].fixed) audio.engine(rv.id, VDEF[rv.type].tracked ? VT.TANK : isHeli(rv.type) ? VT.HELI : rv.type,   // (voiced by family: tracked, rotor)
       [rv.x, rv.y + 1, rv.z], isHeli(rv.type) ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed, rv.turret);
     pm('vehicles.audio');
     // sideways slide (from the rendered motion) drives the tyre-skid voice
@@ -8440,7 +8887,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
       if (rv.onGround !== 0 && rv.slip * 100 / (10 + dist) > skidBest.k) { skidBest.k = rv.slip * 100 / (10 + dist); skidBest.pos = [rv.x, rv.y + 0.4, rv.z]; skidBest.level = rv.slip; }
     }
     // headlights / searchlight
-    if (rv.lights) {
+    if (rv.lights && !VDEF[rv.type].plane) {   // (a bomber's lamps: its navigation lights, writeBomber)
       const fx_ = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw), rx = Math.cos(rv.yaw), rz = -Math.sin(rv.yaw);
       if (isHeli(rv.type)) {
         const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 0.8, 3.6, [0, 0, 0]);
@@ -8548,6 +8995,103 @@ function smokeScreens(dt) {
     c.puffs -= Math.floor(c.puffs);
   }
 }
+// a strike round's bomb whistling down (audio.bombWhistle): once a bomb, as it's first seen, if it lands within 260 m of
+// the listener; at most one every 0.35 s, so a stick is a few overlapping shrieks rather than a chord
+const heardBombs = new Set();
+let lastWhistle = 0;
+function bombWhistle(p) {
+  if (heardBombs.has(p.id)) return;
+  if (heardBombs.size > 200) heardBombs.clear();
+  heardBombs.add(p.id);
+  if (G.time - lastWhistle < 0.35 || !audio.listener) return;
+  const W = VW[7], h = 1 / 15;   // (its fall stepped down to the ground, as bombFall's)
+  let x = p.x, y = p.y, z = p.z, vy = p.vy, t = 0;
+  while (t < W.life && y > Math.max(map.heightAt(x, z), WATER_LEVEL)) { vy += W.gravity * h; x += p.vx * h; y += vy * h; z += p.vz * h; t += h; }
+  const L = audio.listener;
+  if (t < 0.8 || Math.hypot(x - L.x, z - L.z) > 260) return;
+  lastWhistle = G.time;
+  audio.bombWhistle([p.x, p.y, p.z], t);
+}
+// a strike round's bomb as it leaves the bay (first seen): the shackle's clack and the air (audio.bombRelease); from
+// our own bomber, BOMBS AWAY on the bombsight (G.bombsAway) and the stick's fall kept to mark where it lands
+const releasedBombs = new Set();
+function bombFirstSeen(p) {
+  if (releasedBombs.has(p.id)) return;
+  if (releasedBombs.size > 200) releasedBombs.clear();
+  releasedBombs.add(p.id);
+  audio.bombRelease([p.x, p.y, p.z]);
+  const v = G.predVeh;
+  if (v && VDEF[v.type].plane && G.pred.seat < 2 && Math.hypot(p.x - v.x, p.y - v.y, p.z - v.z) < 40) G.bombsAway = G.time;
+}
+// a strike round's bomb going off (BOOM.BOMB): kept BOMB_MARK s, marked on the HUD where it fell (hud.js drawOverlay) -
+// in the smoke and from 150 m up a stick's bursts run together, and the bomb aimer should see where theirs went
+const BOMB_MARK = 9;
+function bombHit(e) {
+  const hits = (G.bombHits ||= []);
+  while (hits.length && G.time - hits[0].t > BOMB_MARK) hits.shift();
+  const own = G.time - (G.bombsAway ?? -1e9) < 14;
+  hits.push({ x: e.x, y: map.heightAt(e.x, e.z), z: e.z, t: G.time, own });
+}
+// the bombsight (a bomber's pilot or bomb aimer): where the stick let go now lands - the first bomb (bombFall) and the
+// rest laid out ahead of it along the plane's way, a bomb every VW[7].interval s - and the base target or standing AA
+// bunker it would straddle (within the bomb's reach of the line), for hud.js
+function bombSight(rv) {
+  if (!VDEF[rv.type]?.plane || G.pred.seat > 1) return null;
+  const src = G.pred.seat === 0 && G.predVeh ? { ...G.predVeh, x: rv.x, y: rv.y, z: rv.z } : rv;
+  const st = (G.predVeh || G.serverVeh)?.w?.[0], W = VW[7];
+  const left = st ? (st.reload > 0 ? 0 : st.mag) : W.mag, n = Math.max(1, left || W.mag);
+  const f = bombFall(src, map), sp = Math.hypot(src.vx, src.vz) || 1, ux = src.vx / sp, uz = src.vz / sp, len = sp * W.interval * (n - 1);
+  const bx = f[0] + ux * len, bz = f[2] + uz * len;
+  const a = [f[0], f[1], f[2]], b = [bx, Math.max(map.heightAt(bx, bz), WATER_LEVEL), bz];
+  // what it'd hit: the nearest to the line within reach, of the base's targets with something standing and the bunkers
+  let on = null, best = Infinity;
+  const near = (x, z, half) => {
+    const t = clamp(((x - a[0]) * ux + (z - a[2]) * uz) / Math.max(len, 1e-3), 0, 1), px = a[0] + ux * len * t, pz = a[2] + uz * len * t;
+    const d = Math.hypot(x - px, z - pz) - half;
+    return d < STRIKE.bomb.radius * 0.7 ? d : Infinity;
+  };
+  const S = G.strike, base = map.base;
+  if (S && base && S.attacker === G.team) {
+    for (const t of base.targets || []) {
+      if (!t.boxes.some((id) => map.alive[id])) continue;
+      const d = near(t.x, t.z, Math.min(t.w, t.d) / 2);
+      if (d < best) { best = d; on = { name: t.kind.toUpperCase(), x: t.x, y: t.y ?? map.heightAt(t.x, t.z), z: t.z }; }
+    }
+    (base.bunkers || []).forEach((bk, k) => {
+      if (S.bunkers?.[k] === 0) return;
+      const d = near(bk.cx, bk.cz, 5);
+      if (d < best) { best = d; on = { name: `AA BUNKER ${map.flags[bk.flag]?.name ?? ''}`.trim(), x: bk.cx, y: bk.y0 ?? map.heightAt(bk.cx, bk.cz), z: bk.cz }; }
+    });
+  }
+  // which way to look for it, should it be off the screen: by the view's own angles against the way to the release point
+  const e = camEye(), dx = a[0] - e[0], dy = a[1] - e[1], dz = a[2] - e[2];
+  const dyaw = wrapAngle(Math.atan2(-dx, -dz) - input.yaw), dpitch = Math.atan2(dy, Math.hypot(dx, dz)) - input.pitch;
+  const look = Math.abs(dyaw) > 0.7 ? (dyaw > 0 ? '◀ LOOK LEFT' : 'LOOK RIGHT ▶') : dpitch > 0 ? '▲ LOOK UP' : '▼ LOOK DOWN';
+  return { a, b, n, left, reload: st?.reload > 0 ? st.reload : 0, on, ux, uz, step: sp * W.interval, away: G.bombsAway, look };
+}
+// a strike round's air-raid siren: the defenders' radar (a bunker they hold, STRIKE.radar) picking up an enemy bomber
+// sounds it, at most once a minute
+let sirenAt = -1e9;
+// an AA bunker bombed to a ruin (S.bunkers): said to everyone, the side that lost it in the danger colour
+function bunkerFell(i) {
+  const b = map.base?.bunkers?.[i], f = b && map.flags[b.flag];
+  if (!f || !G.strike) return;
+  hud.notice(`AA BUNKER ${f.name} DESTROYED`, G.team === 1 - G.strike.attacker ? '#ff6b5b' : '#f2c14e', 3, 2);
+}
+// an AA bunker's radar sees: its flag held by that side, and the bunker standing (S.bunkers: a ruin's radar is dark)
+function bunkerSees(i, team) {
+  if (!map.flags[i]?.bunker || G.flags?.[i]?.owner !== team) return false;
+  const k = map.base?.bunkers?.findIndex((b) => b.flag === i) ?? -1;
+  return !(k >= 0 && G.strike?.bunkers?.[k] === 0);
+}
+function strikeSiren() {
+  if (!G.strike || G.strike.attacker === G.team || G.phase !== 0 || G.time - sirenAt < 60) return;
+  for (const v of G.vehicles.values()) {
+    if (!VDEF[v.type].plane || v.team === G.team || !v.alive) continue;
+    if (map.flags.some((f, i) => bunkerSees(i, G.team) && Math.hypot(v.x - f.x, v.z - f.z) < STRIKE.radar)) { sirenAt = G.time; audio.airRaidSiren(); return; }
+  }
+}
+
 function writeProjectiles(dt) {
   smokeScreens(dt);
   for (const p of G.projs) {
@@ -8559,6 +9103,11 @@ function writeProjectiles(dt) {
       rocketMesh(dyn, tmpM, 0, 1);
       if (Math.random() < dt * 90) fx.rocketTrail(p.x - p.vx * 0.006, p.y - p.vy * 0.006, p.z - p.vz * 0.006, p.vx, p.vy, p.vz);
       fx.light(p.x, p.y, p.z, 10, 1, 0.55, 0.25, 4, 0.03);
+    } else if (p.type === PROJ.BOMB) {   // a strike round's bomb: a dark capsule nosing over as it falls (the scenery raids' look)
+      mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
+      dyn.box(tmpM, 0, 0, 0, 0.38, 0.38, 1.8, BOMB_COL, MAT.METAL, SHAPE.CAP);
+      bombFirstSeen(p);
+      bombWhistle(p);
     } else if (p.type === PROJ.SHELL) {
       mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
       dyn.box(tmpM, 0, 0, 0, 0.12, 0.12, 0.5, [6, 4, 1.5], MAT.EMISSIVE);
@@ -8868,7 +9417,7 @@ function aboardTrain(s, line) {
 
 function vehicleHudInfo(rv) {
   const D = VDEF[rv.type], seat = G.pred.seat, S = D.seats[seat];
-  const st = G.predVeh ? G.predVeh.w[seat] : null;
+  const st = G.predVeh ? G.predVeh.w[S.w >= 0 && VW[S.w].shared ? 0 : seat] : null;   // (the bombs: one load for pilot and bomb aimer, seat 0's)
   let weapon = 'PASSENGER', ammo = '', bar = 0, barCol = '#e8eef2';
   if (S.w >= 0 && st) {
     const W = VW[S.w];
@@ -8889,6 +9438,7 @@ function seatLabels(D) {
   if (D.rail) return D.seats.map((q) => (q.w < 0 ? 'RIDE' : q.w === 1 ? 'MG' : '30MM'));
   if (D.cable) return D.seats.map((_, i) => 'SEAT ' + (i + 1));
   if (D.fixed) return D.seats.map(() => 'GUN');
+  if (D.plane) return ['PILOT', 'BOMBS', 'TURRET', 'TAIL'];
   return D.seats.map((q, i) => (i === 0 ? (D.heli ? 'PILOT' : 'DRIVE') : q.w >= 0 ? 'GUN' : 'SEAT ' + (i + 1)));
 }
 
@@ -8900,6 +9450,7 @@ function aimMarker(rv) {
     const h = map.raycast(m[0], m[1], m[2], d[0], d[1], d[2], 300);
     return [m[0] + d[0] * h.t, m[1] + d[1] * h.t, m[2] + d[2] * h.t];
   }
+  if (VDEF[rv.type].plane && seat < 2) { const f = bombFall(src, map); return [f[0], f[1], f[2]]; }   // the bombsight: where a bomb let go now lands
   if (rv.type === VT.HELI && seat === 0) {
     const m = seatMuzzle(src, 0, 0, 0, [0, 0, 0]), d = seatAim(src, 0, 0, 0, [0, 0, 0]);
     return [m[0] + d[0] * 150, m[1] + d[1] * 150, m[2] + d[2] * 150];
@@ -8924,6 +9475,7 @@ const hintCount = (id) => {
 function hintUsed(id) { const n = hintCount(id) + 1; hintCounts.set(id, n); try { localStorage.setItem('gl.hint.' + id, String(n)); } catch { /* no storage */ } }
 const act = (key, text, id) => ({ key, text, known: id ? hintCount(id) >= 3 : false });
 
+const enterP = [0, 0, 0];
 function promptText(s, inVeh) {
   if (!G.alive) return [];
   if (inVeh) {
@@ -8944,8 +9496,10 @@ function promptText(s, inVeh) {
   for (const rv of G.vehicles.values()) {
     if (!rv.alive) continue;
     const D = VDEF[rv.type];
-    if (Math.hypot(rv.x - s.x, rv.z - s.z) > D.enterR || Math.abs(rv.y - s.y) > 4) continue;
+    const en = entryOf(rv, enterP);   // (a remote gun's from its gunner's post: the hill bunker's heavy flak)
+    if (Math.hypot(en[0] - s.x, en[2] - s.z) > D.enterR || Math.abs(en[1] - s.y) > (D.enterDy ?? 4)) continue;
     if (rv.occ && rv.team !== G.team && !D.cable) continue;   // (anyone may ride a cable car)
+    if (G.strike && (D.bunker || rv.type === VT.AA) && (G.strike.attacker === G.team || (D.bunker && map.flags.some((f, i) => f.bunker && G.flags?.[i]?.owner === G.strike.attacker && Math.hypot(f.x - rv.x, f.z - rv.z) < 26)))) continue;   // (a strike round's flak: the defenders' alone - game.js takeable)
     // the first seat that is free or held by a bot on our side (the bot gives it up to a player)
     const botIn = (i) => [...G.remote.values()].some((q) => q.veh === rv.id && q.seat === i && q.team === G.team && G.roster.get(q.id)?.bot);
     let seat = -1;
@@ -8974,7 +9528,7 @@ function ownRepair(s, inVeh, dt) {
     if (k0 < 0.25 && G.toolK >= 0.25) workStroke(s.x, s.y, s.z, input.yaw, null);
   } else G.toolK = 0;
   if (!working) return null;
-  if (G.mend && G.time - G.mend.t < 0.5) return { name: 'RAILWAY', hp: G.mend.k };   // (a cut in the railway: E.MEND)
+  if (G.mend && G.time - G.mend.t < 0.5) return { name: map.base ? 'BASE' : 'RAILWAY', hp: G.mend.k };   // (a cut in the railway: E.MEND)
   let best = null, bd = ABILITY.repairReach + 0.6;
   for (const rv of G.vehicles.values()) {
     if (!rv.alive || rv.team !== G.team) continue;
@@ -9340,11 +9894,34 @@ function aimPoint() {
   const eye = camEye(), dir = dirFromAngles(input.yaw, input.pitch), hit = map.raycast(...eye, ...dir, 165);
   return [clamp(eye[0] + dir[0] * hit.t, -PLAY_BOUND, PLAY_BOUND), clamp(eye[2] + dir[2] * hit.t, -PLAY_BOUND, PLAY_BOUND)];
 }
-// B tapped: an enemy under the crosshair is spotted; else the flag there is the squad's objective; else danger there
+// a strike round's base targets spotted for our bombers (E.SPOT kind 2): until[i] the time each is marked to, for this map
+function baseSpots() {
+  if (G.baseSpots?.hash !== map.hash) G.baseSpots = { hash: map.hash, until: [] };
+  return G.baseSpots;
+}
+// the strike base's standing target nearest the crosshair, within STRIKE.spot.range (attackers only) -> its index or -1
+function baseSpotAim() {
+  const T = map.base?.targets;
+  if (!T || !G.strike || G.strike.attacker !== G.team) return -1;
+  const eye = camEye(), point = {}, Rp = Math.min(innerWidth, innerHeight) * 0.12;
+  let best = -1, bd = Rp;
+  T.forEach((t, i) => {
+    const y = floorOf(t, map) + 3;
+    if (Math.hypot(t.x - eye[0], y - eye[1], t.z - eye[2]) > STRIKE.spot.range || !renderer.project(t.x, y, t.z, point)) return;
+    if (!t.boxes.some((id) => map.alive[id])) return;   // (flattened already)
+    const c = Math.hypot(point.x - innerWidth / 2, point.y - innerHeight / 2);
+    if (c < bd) { bd = c; best = i; }
+  });
+  return best;
+}
+// B tapped: an enemy under the crosshair is spotted; else a strike base's target there (marked for the bombers); else the
+// flag there is the squad's objective; else danger there
 function pingAtAim() {
   if (!G.alive) { requestAid(); return; }
   const spot = spotTarget();
   if (spot) { net.sendCallout(CALLOUT.SPOT, spot.id, spot.veh ? 1 : 0, 0); hud.notice('Spotted', '#ff6b5b', 1, 1); return; }
+  const bt = baseSpotAim();
+  if (bt >= 0) { net.sendCallout(CALLOUT.SPOT, bt, 2, 0); return; }
   let target = -1, closest = Math.min(innerWidth, innerHeight) * 0.055;
   const point = {};
   for (const [i, f] of map.flags.entries()) {
@@ -9427,7 +10004,7 @@ function handleUiKeys() {
   if (!hud.el.deploy.hidden && !G.menuOpen) {
     const up = input.consume('PadUp'), down = input.consume('PadDown');
     if (up || down) {
-      const ids = hud.spawnOptions({ ...G, map }).map((p) => p.id), k = ids.indexOf(hud.selectedSpawn);
+      const ids = hud.spawnOptions({ ...G, map }).filter((p) => !(p.bomber && p.blocked && p.id !== hud.selectedSpawn)).map((p) => p.id), k = ids.indexOf(hud.selectedSpawn);
       if (ids.length) { hud.selectedSpawn = ids[((k < 0 ? 0 : k) + (down ? 1 : -1) + ids.length) % ids.length]; hud.cache.spawnList = ''; }
     }
     if (input.consume('PadLB')) pickClass((settings.cls + 2) % 3);
@@ -10156,7 +10733,7 @@ function seatTouch(type, seat) {
   const D = VDEF[type];
   if (!D) return { role: '', fire: false, aim: false, swap: false };
   const S = D.seats?.[seat];
-  const role = seat !== 0 ? '' : isHeli(type) ? 'fly' : D.ground && !D.tracked && !D.rail && !D.cable && !D.fixed ? 'drive' : '';
+  const role = seat !== 0 ? '' : isHeli(type) || D.plane ? 'fly' : D.ground && !D.tracked && !D.rail && !D.cable && !D.fixed ? 'drive' : '';
   return { role, fire: !!S && S.w >= 0, aim: D.turret?.seat === seat, swap: (D.seats?.length || 0) > 1 };
 }
 function voteView() {
@@ -10414,6 +10991,7 @@ var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),
   mode: () => (G.benching || G.benchHook ? 'bench' : G.inGame ? (G.alive ? 'play' : 'deploy') : 'title'),
   rebuilds: () => { const r = G.rebuilds; G.rebuilds = {}; return r; },
+  raid: () => { const r = G.strike ? G.raid || { blasts: 0, blocks: 0 } : null; G.raid = null; return r; },
   notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev), stages: slowStages() }),
   gpuProbe,
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
@@ -10674,6 +11252,9 @@ window.BF = { hdtex, get governor() { return gov; }, get input() { return input;
   bench(opts) { return benchViewsHere(opts).then((rows) => { telemetry?.bench({ source: 'console', kind: 'views', ...benchContext(), views: rows }); return rows; }); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing
   benchSteps(opts) { return benchStepsHere(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'steps', ...benchContext(), steps: r }); return r; }); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, get decals() { return decals; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+  // bomb: strike mode's stand-in bomb run (docs/strike-plan.md, phase 1; the match commander only): a stick on target
+  // `target` (its index), or { x, z, yaw } a point; down: the bomber is lost after it. BF.bomb() hits the nearest standing target
+  bomb(o = {}) { net.sendCmd({ cmd: 'bomb', ...(typeof o === 'number' ? { target: o } : o) }); },
   // previewHit: what a hit taken from `deg` degrees off the view (0 in front, 90 the right) looks like - the view kick
   // and the damage arc - and a hit marker as if we'd dealt it (visual only)
   previewHit(dmg = 25, blast = false, deg = 0) { const y = (G.camYawPrev ?? input.yaw) - deg * Math.PI / 180, tx = Math.sin(y), tz = Math.cos(y); viewKick(tx, tz, dmg, blast, !!G.predVeh); hud.damageFrom(Math.atan2(tx, tz), dmg, blast); hud.hitmarker(false, dmg >= 100, blast, dmg); G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50)); },

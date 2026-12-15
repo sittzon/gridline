@@ -5,6 +5,9 @@ import { Game } from '../server/game.js';
 import { createMap } from '../shared/map.js';
 import { seededLevel, levelDefinition } from '../shared/levels.js';
 import { mulberry32 } from '../fieldkit/core/math.js';
+import { MapFiles } from '../server/maps.js';
+// one map store for the file's games (as the lobby shares one): each level generated once, every game a fresh copy
+const maps = new MapFiles();
 
 test('map generation is deterministic', () => {
   const a = createMap(42), b = createMap(42);
@@ -20,7 +23,7 @@ test('bots play: kills, captures, destruction', () => {
   try { botsPlay(); } finally { Math.random = random; }
 });
 function botsPlay() {
-  const g = new Game({ bots: 16, log: () => {} });
+  const g = new Game({ maps, bots: 16, log: () => {} });
   const ticks = 60 * 240;
   let maxDestroyed = 0, maxInVeh = 0, vehDestroyed = 0;
   const vehKills = 0;
@@ -40,7 +43,7 @@ function botsPlay() {
 }
 
 test('bot difficulty scales bot skill and is broadcast', () => {
-  const g = new Game({ bots: 8, log: () => {}, botDifficulty: 0.9 });
+  const g = new Game({ maps, bots: 8, log: () => {}, botDifficulty: 0.9 });
   const bots = [...g.players.values()].filter((p) => p.bot);
   const avg = () => bots.reduce((a, p) => a + p.bot.skill, 0) / bots.length;
   const hi = avg();
@@ -54,7 +57,7 @@ test('bot difficulty is the commander\'s: a player\'s old difficulty message cha
   const { EventEmitter } = await import('node:events');
   const { C, Writer } = await import('../shared/protocol.js');
   const { PROTOCOL_VERSION } = await import('../shared/constants.js');
-  const g = new Game({ bots: 2, log: () => {}, botDifficulty: 0.3 });
+  const g = new Game({ maps, bots: 2, log: () => {}, botDifficulty: 0.3 });
   const ws = Object.assign(new EventEmitter(), { open: true, bufferedAmount: 0, send() {}, close() { this.open = false; }, terminate() { this.open = false; } });
   g.handleConnection(ws, 'test');
   ws.emit('message', Buffer.from(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('player').bytes()), true);
@@ -72,7 +75,7 @@ test('message flood guard: a delayed backlog passes, a sustained flood is kicked
   const { C, Writer } = await import('../shared/protocol.js');
   const { PROTOCOL_VERSION } = await import('../shared/constants.js');
   const logs = [];
-  const g = new Game({ bots: 0, log: (m) => logs.push(m) });
+  const g = new Game({ maps, bots: 0, log: (m) => logs.push(m) });
   const ws = Object.assign(new EventEmitter(), { open: true, bufferedAmount: 0, send() {}, close() { this.open = false; }, terminate() { this.open = false; } });
   g.handleConnection(ws, 'test');
   const send = (bytes) => ws.emit('message', Buffer.from(bytes), true);
@@ -139,7 +142,7 @@ test('knife: one stab per click, no ammo, lethal from behind; ammo crates resupp
   assert.equal(s.reserve[0], WEAPONS[0].reserve); assert.equal(s.reserve[1], WEAPONS[1].reserve); assert.equal(s.grenades, GRENADE.count);
   assert.ok(ev.resupplied);
   // server: a stab in the back kills
-  const g = new Game({ bots: 0, log: () => {} });
+  const g = new Game({ maps, bots: 0, log: () => {} });
   const a = g.addPlayer('a', null), b = g.addPlayer('b', null);
   assert.notEqual(a.team, b.team);
   const spot = m.flags[0];
@@ -171,7 +174,7 @@ test('prone: stance, speed and getting up', async () => {
 });
 
 test('bots under fire hold fire and head for cover', () => {
-  const g = new Game({ bots: 0, log: () => {} });
+  const g = new Game({ maps, bots: 0, log: () => {} });
   const bot = g.addPlayer('bot', null, true), enemy = g.addPlayer('enemy', null);
   assert.notEqual(bot.team, enemy.team);
   const f = g.map.flags[2];   // a town, so there is cover around
@@ -273,7 +276,7 @@ test('jeep: follows smooth slopes, leaves the ground over crests and bumps for a
 
 test('vehicles collide hull-to-hull: jeeps crossing at an angle are pushed apart', async () => {
   const { VT, VDEF } = await import('../shared/vehicles.js');
-  const game = new Game({ bots: 0, log: () => {} });
+  const game = new Game({ maps, bots: 0, log: () => {} });
   const [a, b] = game.vehicles.filter((v) => v.type === VT.JEEP);
   const f = game.map.flags[0], x = f.x + 45, z = f.z + 45, y = game.map.heightAt(x, z);
   Object.assign(a, { x, y, z, yaw: 0, vx: 0, vz: 0 });
@@ -290,7 +293,7 @@ test('vehicles collide hull-to-hull: jeeps crossing at an angle are pushed apart
 
 test('map rotation: a new round moves to the next seed with a fresh, fully supported map', async () => {
   const { supportCosts } = await import('../shared/map.js');
-  const game = new Game({ bots: 4, log: () => {}, seed: 1337, mapRotation: true });
+  const game = new Game({ maps, bots: 4, log: () => {}, seed: 1337, mapRotation: true });
   const first = game.seed;
   game.resetRound();
   assert.notEqual(game.seed, first, 'seed rotated');
@@ -306,7 +309,7 @@ test('map rotation: a new round moves to the next seed with a fresh, fully suppo
 
 test('admin map change: the round ends now (winner on tickets, or a draw), then the next round is on the picked seed', async () => {
   const { TICK_RATE } = await import('../shared/constants.js');
-  const game = new Game({ bots: 4, log: () => {}, seed: 1337, mapRotation: true });
+  const game = new Game({ maps, bots: 4, log: () => {}, seed: 1337, mapRotation: true });
   game.tickets = [180, 120];
   game.endRound(4242);
   assert.equal(game.phase, 1); assert.equal(game.winner, 0, 'more tickets wins');
@@ -324,7 +327,7 @@ test('admin map change: the round ends now (winner on tickets, or a draw), then 
 test('classes: medic heals and revives, engineer repairs, squad spawn lands next to a teammate', async () => {
   const { CLASS, BTN, SQUAD_SPAWN, PLAYER, TICK_RATE } = await import('../shared/constants.js');
   const { VDEF } = await import('../shared/vehicles.js');
-  const game = new Game({ bots: 0, log: () => {} });
+  const game = new Game({ maps, bots: 0, log: () => {} });
   const medic = game.addPlayer('medic', 't1'), mate = game.addPlayer('mate', 't2');
   mate.team = medic.team; medic.cls = CLASS.MEDIC;
   game.spawn(medic, 255); game.spawn(mate, 255);
@@ -575,7 +578,7 @@ test('ammo crates resupply only when reloading beside them', async () => {
 
 test('parked vehicles stay put, even on a slope', async () => {
   const { VT } = await import('../shared/vehicles.js');
-  const game = new Game({ bots: 0, log: () => {} });
+  const game = new Game({ maps, bots: 0, log: () => {} });
   const start = game.vehicles.map((v) => [v.x, v.z]);
   for (let i = 0; i < 60 * 20; i++) game.update();
   game.vehicles.forEach((v, i) => assert.ok(Math.hypot(v.x - start[i][0], v.z - start[i][1]) < 0.01, `vehicle ${i} crept`));
@@ -592,7 +595,7 @@ test('parked vehicles stay put, even on a slope', async () => {
 
 test('a helicopter destroyed in the air falls, crashes and stays on the ground', async () => {
   const { VT, VDEF } = await import('../shared/vehicles.js');
-  const game = new Game({ bots: 0, log: () => {} });
+  const game = new Game({ maps, bots: 0, log: () => {} });
   const h = game.vehicles.find((v) => v.type === VT.HELI);
   h.y += 40; h.vx = 12; h.onGround = 0;
   const x0 = h.x;
@@ -675,7 +678,7 @@ test('driving through a fence smashes it and slows the vehicle; bullets pass, so
 test('radio mast: two fundaments lost to explosives topple it; it lands as fixed cover and resets with the round', async () => {
   const { BOOM, KW, TICK_RATE } = await import('../shared/constants.js');
   const { TOWER, TOWER_TICKETS, damageBox } = await import('../shared/map.js');
-  const g = new Game({ level: 1337, bots: 0, log: () => {} });
+  const g = new Game({ maps, level: 1337, bots: 0, log: () => {} });
   const t = g.map.towers[0];
   assert.ok(t, 'seed 1337 has its masts');
   assert.ok(g.map.dormant.every((id) => !g.map.alive[id]), 'fallen colliders start switched off');
@@ -703,7 +706,7 @@ test('radio mast: two fundaments lost to explosives topple it; it lands as fixed
 
 test('bots give up their vehicle seats to real players', async () => {
   const { VT, VDEF } = await import('../shared/vehicles.js');
-  const g = new Game({ bots: 0, log: () => {} });
+  const g = new Game({ maps, bots: 0, log: () => {} });
   const jeep = g.vehicles.find((v) => v.type === VT.JEEP);
   const seats = VDEF[VT.JEEP].seats.length;
   const bots = Array.from({ length: seats }, (_, i) => g.addPlayer('bot' + i, null, true));
@@ -729,7 +732,7 @@ test('bots give up their vehicle seats to real players', async () => {
 
 test('delta snapshots rebuild exactly and cut snapshot bandwidth', async () => {
   const { C, S, Reader, SnapshotBaselines, ackMessage } = await import('../shared/protocol.js');
-  const g = new Game({ bots: 16, log: () => {} });
+  const g = new Game({ maps, bots: 16, log: () => {} });
   const baselines = new SnapshotBaselines(), pending = [];
   let full = 0, delta = 0, bytes = 0, fullBytes = 0, mismatches = 0, p = null;
   const ws = {
@@ -782,7 +785,7 @@ test('barbed wire: soldiers wade through slowly and get cut; vehicles roll over 
   assert.ok(vIn < vOut * WIRE.slow + 0.3, `slowed in the wire (${vIn.toFixed(2)} vs ${vOut.toFixed(2)} m/s)`);
   assert.ok((s.x - w.x) * nx + (s.z - w.z) * nz < -1, 'and out the other side');
   // the server cuts a soldier standing in it
-  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const g = new Game({ maps, seed: 1337, bots: 0, log: () => {} });
   const p = g.addPlayer('p', 'tok'); g.spawn(p, 255);
   const gw = g.map.wires.find((q) => q.x === w.x && q.z === w.z);
   p.s.x = gw.x; p.s.z = gw.z; p.s.y = g.map.heightAt(gw.x, gw.z); p.s.onGround = 1;
@@ -809,7 +812,7 @@ test('barbed wire: soldiers wade through slowly and get cut; vehicles roll over 
 test('doors: shut ones block, USE swings them, bots open them, ruins have none', async () => {
   const { BTN } = await import('../shared/constants.js');
   const { doorAt } = await import('../shared/map.js');
-  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const g = new Game({ maps, seed: 1337, bots: 0, log: () => {} });
   const m = g.map;
   assert.ok(m.doors.length > 4, `houses have doors (${m.doors.length})`);
   assert.ok(m.doors.every((d) => (m.buildings[d.building].cond ?? 1) !== 2), 'no doors on ruins');
@@ -848,7 +851,7 @@ test('doors: shut ones block, USE swings them, bots open them, ruins have none',
 });
 
 test('held flags are always spawn points (contested ones too); a lost one sends you to the nearest base we hold', () => {
-  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const g = new Game({ maps, seed: 1337, bots: 0, log: () => {} });
   const p = g.addPlayer('p', 'tok'), foe = g.addPlayer('foe', 'tok2');
   p.team = 0; foe.team = 1;
   g.flags.forEach((f) => { f.owner = 0; f.cap = -1; });
@@ -934,7 +937,7 @@ test('a house left on one corner drops what is above it; one lost wall it carrie
 
 test('a bot near the enemy mast with rockets goes for a fundament; under fire it lets the mast be', async () => {
   const { TICK_RATE } = await import('../shared/constants.js');
-  const g = new Game({ bots: 1, seed: 1337, log: () => {} });
+  const g = new Game({ maps, bots: 1, seed: 1337, log: () => {} });
   const bot = [...g.players.values()].find((p) => p.bot);
   for (let i = 0; i < TICK_RATE * 3 && !bot.alive; i++) g.update();
   assert.ok(bot.alive, 'the bot spawned');
@@ -977,7 +980,7 @@ test('a bot near the enemy mast with rockets goes for a fundament; under fire it
 test('a falling mast kills whoever it lands on, and the kill is the mast\'s', async () => {
   const { BOOM, KW, TICK_RATE } = await import('../shared/constants.js');
   const { TOWER, towerDirVec } = await import('../shared/map.js');
-  const g = new Game({ level: 1337, bots: 0, log: () => {} });
+  const g = new Game({ maps, level: 1337, bots: 0, log: () => {} });
   const t = g.map.towers[0];
   const p = g.addPlayer('p', 'tok'); g.spawn(p, 255);
   const kills = [];
@@ -998,7 +1001,7 @@ test('a falling mast kills whoever it lands on, and the kill is the mast\'s', as
 test('a flag is taken on the ground: a helicopter on it captures nothing', async () => {
   const { TICK_RATE } = await import('../shared/constants.js');
   const { VT } = await import('../shared/vehicles.js');
-  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const g = new Game({ maps, seed: 1337, bots: 0, log: () => {} });
   const p = g.addPlayer('p', 'tok'); g.spawn(p, 255);
   const i = g.flags.findIndex((fs) => fs.owner === -1), f = g.map.flags[i];
   assert.ok(i >= 0, 'a neutral flag');
@@ -1017,7 +1020,7 @@ test('a flag is taken on the ground: a helicopter on it captures nothing', async
 
 test('a bot shot at hides, then turns on whoever shot it before anyone else', async () => {
   const { TICK_RATE } = await import('../shared/constants.js');
-  const g = new Game({ seed: 1337, bots: 1, log: () => {} });
+  const g = new Game({ maps, seed: 1337, bots: 1, log: () => {} });
   const bot = [...g.players.values()].find((p) => p.bot);
   for (let i = 0; i < TICK_RATE * 3 && !bot.alive; i++) g.update();
   bot.bot.wantVeh = null;
@@ -1044,7 +1047,7 @@ test('a bot shot at hides, then turns on whoever shot it before anyone else', as
 
 test('a captured vehicle changes side but keeps its make (model and paint)', async () => {
   const { VT } = await import('../shared/vehicles.js');
-  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const g = new Game({ maps, seed: 1337, bots: 0, log: () => {} });
   const heli = g.vehicles.find((v) => v.type === VT.HELI && v.team === 0);
   assert.ok(heli && heli.make === 0, 'a team 0 helicopter, made by team 0');
   const p = g.addPlayer('thief', 'tok'); p.team = 1; g.spawn(p, 255);
@@ -1057,7 +1060,7 @@ test('a captured vehicle changes side but keeps its make (model and paint)', asy
 
 test('a blast shoves a container (it is never destroyed); clients move it to the same place; a reset puts it back', async () => {
   const { BOOM, KW, GRENADE } = await import('../shared/constants.js');
-  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const g = new Game({ maps, seed: 1337, bots: 0, log: () => {} });
   const b = g.map.boxes.find((q) => q.shove);
   assert.ok(b, 'a container on the map');
   const x0 = b.min[0], z0 = b.min[2], cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
@@ -1097,7 +1100,7 @@ test('a tank snaps a telephone pole; a jeep stops against it', async () => {
 
 test('lying in long grass hides you from bots; standing in it does not', async () => {
   const { grassCover } = await import('../shared/grass.js');
-  const g = new Game({ seed: 1337, bots: 1, log: () => {} });
+  const g = new Game({ maps, seed: 1337, bots: 1, log: () => {} });
   const m = g.map;
   // a spot in long grass, open ground around it
   let spot = null;
@@ -1307,7 +1310,7 @@ test('cable cars: one up to each mast, clear of the ground all the way, cabins t
     }
   }
   // boarding: a soldier on the platform gets in, rides up with it, and anyone (either team) may join
-  const g = new Game({ bots: 0, level: '133@alpineWinter', log: () => {} });
+  const g = new Game({ maps, bots: 0, level: '133@alpineWinter', log: () => {} });
   const p = g.addPlayer('rider', null), q = g.addPlayer('other', null);
   q.team = 1 - p.team;
   const v = g.vehicles.find((x) => x.type === VT.GONDOLA && x.gun < 5);   // waiting at the valley station
@@ -1675,19 +1678,19 @@ test('patrol boats: four a team at jetties round its half, plane at speed, heel 
 
 test('bot numbers per level: bigger levels fill to the player limit, standard ones half to full; BOTS=0 off', () => {
   const max = 32;
-  for (const lvl of [42, '133@alpineWinter']) assert.equal(new Game({ level: lvl, bots: 16, botFill: true, log: () => {} }).botTarget, max, `${lvl}: full`);
-  const counts = [1337, 7, 2024, 99, 12].map((lvl) => new Game({ level: lvl, bots: 16, botFill: true, log: () => {} }).botTarget);
+  for (const lvl of [42, '133@alpineWinter']) assert.equal(new Game({ maps, level: lvl, bots: 16, botFill: true, log: () => {} }).botTarget, max, `${lvl}: full`);
+  const counts = [1337, 7, 2024, 99, 12].map((lvl) => new Game({ maps, level: lvl, bots: 16, botFill: true, log: () => {} }).botTarget);
   for (const n of counts) assert.ok(n >= max / 2 && n <= max, `between half and full (${n})`);
   assert.ok(new Set(counts).size > 2, `they vary (${counts})`);
-  assert.equal(new Game({ level: 42, bots: 0, botFill: true, log: () => {} }).botTarget, 0, 'BOTS=0: none');
-  assert.equal(new Game({ level: 42, bots: 10, log: () => {} }).botTarget, 10, 'without botFill: BOTS everywhere');
+  assert.equal(new Game({ maps, level: 42, bots: 0, botFill: true, log: () => {} }).botTarget, 0, 'BOTS=0: none');
+  assert.equal(new Game({ maps, level: 42, bots: 10, log: () => {} }).botTarget, 10, 'without botFill: BOTS everywhere');
 });
 
 test('commander moderation: mute a player\'s chat, move a player to a team, even the teams out', async () => {
   const { EventEmitter } = await import('node:events');
   const { C, E, Writer } = await import('../shared/protocol.js');
   const { PROTOCOL_VERSION } = await import('../shared/constants.js');
-  const g = new Game({ bots: 0, log: () => {} });
+  const g = new Game({ maps, bots: 0, log: () => {} });
   const join = (name) => {
     const ws = Object.assign(new EventEmitter(), { open: true, bufferedAmount: 0, send() {}, close() { this.open = false; }, terminate() { this.open = false; } });
     g.handleConnection(ws, 'test-' + name);
@@ -1742,7 +1745,7 @@ test('alpine summer: the winter\'s valley in green - open water, a treeline unde
 
 test('map rotation: a different biome every round, and no level passed over for good', () => {
   const play = (seeds, rounds) => {
-    const g = new Game({ levels: seeds, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
+    const g = new Game({ maps, levels: seeds, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
     const seq = [[g.map.level, g.map.biome]];
     for (let r = 1; r < rounds; r++) { g.resetRound(); seq.push([g.map.level, g.map.biome]); }
     return seq;
@@ -1760,20 +1763,20 @@ test('map rotation: a different biome every round, and no level passed over for 
 });
 
 test('seed ceiling: with seedMax the rotation stays in 1..seedMax and higher seeds are refused; 0 lifts it', () => {
-  const g = new Game({ seed: 7, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
+  const g = new Game({ maps, seed: 7, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
   for (const key of g.levels) assert.ok(g.levelAllowed(key), `${key} in range`);
   assert.ok(g.levels.filter((k) => typeof k === 'number').every((n) => n >= 1 && n <= 100), `the made-up rotation is inside (${g.levels})`);
   assert.equal(g.levelAllowed(101), false);
   assert.equal(g.levelAllowed('133@alpineWinter'), false, 'a seed@biome key counts its seed');
   assert.equal(g.levelAllowed('99@alpineWinter'), true);
-  assert.throws(() => new Game({ seed: 1338, seedMax: 100, bots: 0, log: () => {} }), /SEED_MAX/);
-  const kept = new Game({ seed: 1337, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
+  assert.throws(() => new Game({ maps, seed: 1338, seedMax: 100, bots: 0, log: () => {} }), /SEED_MAX/);
+  const kept = new Game({ maps, seed: 1337, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
   assert.equal(kept.levels[0], 1337, 'a kept seed (KEPT_SEEDS) starts despite the ceiling');
   for (const key of kept.levels.slice(1)) assert.ok(typeof key !== 'number' || key <= 100, `the rest of its rotation folds into range (${key})`);
   assert.equal(kept.levelAllowed(1337), true); assert.equal(kept.levelAllowed('1337@desert'), true);
-  const big = new Game({ seed: 1337, seedMax: 5000, bots: 0, log: () => {} });
+  const big = new Game({ maps, seed: 1337, seedMax: 5000, bots: 0, log: () => {} });
   assert.equal(big.map.seed, 1337, 'a higher ceiling lets it in');
-  assert.ok(new Game({ seed: 1337, bots: 0, log: () => {} }).levelAllowed(4000000000), 'no ceiling: any seed');
+  assert.ok(new Game({ maps, seed: 1337, bots: 0, log: () => {} }).levelAllowed(4000000000), 'no ceiling: any seed');
 });
 
 test('level balance: wrecked vehicles come back sooner for the side behind on tickets, later for the leader, the same for both', async () => {
@@ -1786,7 +1789,7 @@ test('level balance: wrecked vehicles come back sooner for the side behind on ti
   fs.writeFileSync(path.join(dir, 'rule.glmap'), saveLevel('1337', 'rule', { respawn: { lead: 100, tank: [15, 90], jeep: [10, 30], heli: [30, 75] } }).bytes);
   const savedMaps = loadSavedMaps(['map:rule'], { dir, log: () => {} });
   fs.rmSync(dir, { recursive: true, force: true });
-  const g = new Game({ levels: ['map:rule', 18], savedMaps, mapRotation: true, bots: 0, log: () => {} });
+  const g = new Game({ maps, levels: ['map:rule', 18], savedMaps, mapRotation: true, bots: 0, log: () => {} });
   const tank = (team) => g.vehicles.find((v) => v.type === VT.TANK && v.spawn.team === team);
   const usual = VDEF[VT.TANK].respawn, wait = (tickets) => { g.tickets = tickets; return [0, 1].map((team) => g.respawnDelay(tank(team))); };
   assert.deepEqual(wait([200, 200]), [usual, usual], 'level on tickets: the usual time');

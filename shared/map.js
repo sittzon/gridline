@@ -4586,6 +4586,7 @@ export function liveMap(data) {
     frames: data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
     boxes, dam, plant, refinery, rocket, wreck, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
     roadPts: data.roadPts,
+    base: data.base || null,   // (a strike round's defenders' base: shared/gen/base.js, laid out on the server)
   };
 }
 
@@ -4602,12 +4603,13 @@ export function boxTop(b, x, z) {
 }
 
 const nearTmp = [0, 0];
-// spare: box ids the blast leaves alone (the railway's track under the armoured train's own shells: Game.explode)
-export function damageBoxesInRadius(map, x, y, z, radius, dmg, out = [], spare = null) {
+// spare: box ids the blast leaves alone (the railway's track under the armoured train's own shells: Game.explode); bomb:
+// a bomber's bomb, the only blast that breaks bombOnly blocks (a strike round's AA bunkers: shared/gen/base.js)
+export function damageBoxesInRadius(map, x, y, z, radius, dmg, out = [], spare = null, bomb = false) {
   const near = map.queryBoxes(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius, []);
   const touched = new Set();
   for (const b of near) {
-    if (!b.destructible || spare?.has(b.id)) continue;
+    if (!b.destructible || spare?.has(b.id) || (b.bombOnly && !bomb)) continue;
     const [cx, cz] = map.nearestXZ(b, x, z, nearTmp), cy = clamp(y, b.min[1], b.max[1]);
     const d = Math.hypot(cx - x, cy - y, cz - z);
     if (d > radius) continue;
@@ -4621,7 +4623,7 @@ export function damageBoxesInRadius(map, x, y, z, radius, dmg, out = [], spare =
 
 export function damageBox(map, id, dmg, out = []) {
   const b = map.boxes[id];
-  if (!b || !b.destructible || b.rocketOnly || !map.alive[id]) return out;   // mast fundaments: explosives only
+  if (!b || !b.destructible || b.rocketOnly || b.bombOnly || !map.alive[id]) return out;   // mast fundaments: explosives only; an AA bunker's concrete: bombs only
   b.hp -= dmg;
   if (b.hp <= 0) { destroyBox(map, id, out); if (b.building >= 0) checkCollapse(map, b.building, out); settleStructures(map, out); }
   return out;

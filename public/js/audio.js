@@ -1464,6 +1464,70 @@ export class Audio extends AudioCore {
     if (this._far < need) return false;
     this._far -= need; return true;
   }
+  // A strike round's bomb falling (main.js, once a bomb as it's first seen near): the shriek of its fins, falling in pitch
+  // as it comes down and swelling toward the end - dur s, its fall left - over a rush of air; heard within ~450 m
+  bombWhistle(pos, dur) {
+    const c = this._chain(pos, 0.8, 450, 0, false, 2);
+    if (!c) return;
+    const ctx = this.ctx, w = c.when, end = w + Math.max(0.6, dur);
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(1500, w); o.frequency.exponentialRampToValueAtTime(380, end);
+    const v = ctx.createOscillator(); v.frequency.value = 7;   // (a little warble: the fins aren't steady)
+    const vg = ctx.createGain(); vg.gain.value = 14; v.connect(vg).connect(o.frequency);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, w); g.gain.exponentialRampToValueAtTime(0.05, w + 0.3);
+    g.gain.exponentialRampToValueAtTime(0.32, end - 0.05); g.gain.exponentialRampToValueAtTime(0.0001, end);
+    o.connect(g).connect(c.out); o.start(w); o.stop(end + 0.05); v.start(w); v.stop(end + 0.05);
+    this._noise(c.out, w, end - w, { type: 'bandpass', freq: 3200, sweepTo: 900, q: 1.4, gain: 0.12, attack: end - w - 0.1, decay: end - w });
+  }
+  // A strike round's bomb let go from the bay (main.js bombFirstSeen): the shackle's release - a dry steel clack, the
+  // bay's skin ringing a little - and the rush of air as it drops away; heard from in the bomber and near it
+  bombRelease(pos) {
+    const c = this._chain(pos, 0.9, 160);
+    if (!c) return;
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.03, { type: 'bandpass', freq: 2300, q: 1.6, gain: 1.4, attack: 0.001, decay: 0.03 });   // the clack
+    this._metal(o, t + 0.004, [610, 1380, 2470], 0.18, 0.32);   // the bay ringing
+    this._tone(o, t, 0.12, 140, 70, 0.5, 'triangle');   // its weight leaving the airframe
+    this._noise(o, t + 0.05, 0.9, { type: 'bandpass', freq: 900, sweepTo: 300, q: 0.9, gain: 0.35, attack: 0.08, decay: 0.85 });   // the air
+  }
+  // A strike round's bomb going off (BOOM.BOMB): far heavier than a shell - a sharp crack over the range a laptop's
+  // speakers play, a long rolling crump, the ground's thud and earth raining back - and heard across the map
+  bombBlast(pos) {
+    const c = this._chain(pos, 3.6, 1800, 0.8);
+    if (!c) return;
+    this._loud(3);
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.18, { type: 'bandpass', freq: 1400, q: 0.6, gain: 1.2, attack: 0.002, decay: 0.18 });   // the crack
+    this._noise(o, t, 3.2, { type: 'lowpass', freq: 2600, sweepTo: 90, gain: 1.1, attack: 0.004, decay: 3.2 });
+    this._noise(o, t + 0.02, 2.6, { type: 'bandpass', freq: 380, q: 0.7, gain: 0.9, attack: 0.01, decay: 2.6 });   // the crump
+    this._noise(o, t, 2.4, { type: 'lowpass', freq: 300, gain: 1.2, attack: 0.012, decay: 2.4, buffer: this.brown });
+    this._tone(o, t, 1.3, 55, 22, 1.2);   // the ground's thud
+    this._noise(o, t + 0.5, 2.0, { type: 'bandpass', freq: 3800, q: 0.5, gain: 0.07, attack: 0.3, decay: 1.7 });   // earth raining back
+  }
+  // A strike round's air-raid siren (main.js: the defenders' radar picking up enemy bombers): a hand-cranked wail
+  // rising, holding and falling twice over ~16 s - two detuned saws a fifth apart through a soft low-pass, off in the
+  // distance (flat, with a good share of reverb), level its loudness
+  airRaidSiren(level = 1) {
+    const c = this._chain(null, 0.1 * level, 0, 0, true);
+    if (!c) return;
+    const ctx = this.ctx, w = c.when;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1600; lp.Q.value = 0.7;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, w);
+    lp.connect(g).connect(c.out);
+    for (const [k, det] of [[1, 0], [1.5, 6], [1, -5]]) {
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.detune.value = det;
+      const f = o.frequency; f.setValueAtTime(140 * k, w);
+      for (let n = 0, t = w; n < 2; n++, t += 8) {
+        f.exponentialRampToValueAtTime(560 * k, t + 3.2); f.setValueAtTime(560 * k, t + 5); f.exponentialRampToValueAtTime(150 * k, t + 8);
+      }
+      const og = ctx.createGain(); og.gain.value = k > 1 ? 0.5 : 0.7;
+      o.connect(og).connect(lp); o.start(w); o.stop(w + 16.2);
+    }
+    for (let n = 0, t = w; n < 2; n++, t += 8) {
+      g.gain.exponentialRampToValueAtTime(1, t + 2.5); g.gain.setValueAtTime(1, t + 5); g.gain.exponentialRampToValueAtTime(n ? 0.0001 : 0.25, t + 8);
+    }
+  }
   distantBoom(pos, dist, kind = 'gun') {
     if (!this._live() || !this.brown || !this._farOk(dist)) return;
     const ctx = this.ctx, t = ctx.currentTime;

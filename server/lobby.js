@@ -23,8 +23,9 @@ import { parseRules, gameOptions, rulesBots } from './rules.js';
 import { C, S, Writer, Reader, readHello, writeLongStr, JOIN, MATCH_FLAG, writeMatchRules } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, TEAM_NAMES } from '../shared/constants.js';
 import { levelDefinition, parseLevelKey, isSavedMap, levelLabel } from '../shared/levels.js';
+import { strikeLevel } from './strike.js';
 
-const RULE_KEYS = ['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers'];   // what the commander may change in the match lobby
+const RULE_KEYS = ['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers', 'mode'];   // what the commander may change in the match lobby
 // the match lobby's chat line for a change of rules ("[CMD] set ...")
 function ruleWords(raw, r, g) {
   const name = (k) => { try { return levelLabel(k); } catch { return String(k); } };
@@ -35,6 +36,7 @@ function ruleWords(raw, r, g) {
   if ('bots' in raw) out.push(r.bots === 'fill' ? 'bots in every open place' : r.bots === 'none' ? 'no bots' : `${r.bots} bots`);
   if ('botDifficulty' in raw) out.push(`bot skill ${r.botDifficulty}%`);
   if ('maxPlayers' in raw) out.push(`${r.maxPlayers} players`);
+  if ('mode' in raw) out.push(r.mode === 'strike' ? 'strike: bombers against a defended base' : 'conquest');
   return `set the match: ${out.join(' · ')}`;
 }
 
@@ -116,7 +118,7 @@ export class Lobby {
     if (!isSavedMap(parseLevelKey(first))) {   // (a saved map is a file already: nothing to build)
       let level = null;
       try { level = levelDefinition(first); } catch { /* the constructor says what's wrong with it */ }
-      if (level) await this.maps.prepare(level);
+      if (level) await this.maps.prepare(options.mode === 'strike' ? strikeLevel(level, 1) : level);
     }
     return this.add(new Game({ ...options, log: options.log ?? this.log, maps: this.maps }), meta);
   }
@@ -165,23 +167,23 @@ export class Lobby {
     const cur = match.rules, raw = {};
     for (const k of RULE_KEYS) if (c[k] !== undefined) raw[k] = c[k];
     if (!Object.keys(raw).length) return { ok: false, error: 'Nothing to change' };
-    const merged = { public: match.public, maps: cur.maps, roundsToWin: cur.roundsToWin, bots: cur.bots, botDifficulty: Math.round(g.botDifficulty * 100), maxPlayers: cur.maxPlayers, ...raw };
+    const merged = { public: match.public, maps: cur.maps, roundsToWin: cur.roundsToWin, bots: cur.bots, botDifficulty: Math.round(g.botDifficulty * 100), maxPlayers: cur.maxPlayers, mode: cur.mode ?? 'conquest', ...raw };
     if (cur.hour !== undefined) merged.hour = cur.hour;
     if (cur.weather !== undefined) merged.weather = cur.weather;
-    match.ruling = true;
+    match.ruling = true; g.rulesBusy = true;   // (START waits: commands.js - pressed while its new map was built, the countdown had begun and the old map played)
     try {
       const loaded = await this.loadSavedFor(merged);   // (saved maps chosen: read and checked off the loop first)
       if (!loaded.ok) return loaded;
       const parsed = parseRules(merged, this.levelView());
       if (!parsed.ok) return parsed;
-      const r = parsed.rules, newMaps = JSON.stringify(r.maps) !== JSON.stringify(cur.maps);
+      const r = parsed.rules, newMode = r.mode !== (cur.mode ?? 'conquest'), newMaps = newMode || JSON.stringify(r.maps) !== JSON.stringify(cur.maps);   // (another mode: strike keeps to the big maps, so the rotation is drawn again)
       if (!newMaps) r.levels = cur.levels;   // (random again: the same draw)
       if (r.maxPlayers < g.humans()) return { ok: false, error: `${g.humans()} players are in already` };
       if (this.botsWanted() - g.botTarget + rulesBots(r) > this.caps.bots) return { ok: false, error: 'Too many bots on the server: try fewer, or none' };
       const first = r.levels[0];
-      if (newMaps && first !== g.map.level && !isSavedMap(parseLevelKey(first))) {   // the new first map built off the loop
+      if (newMaps && (first !== g.map.level || newMode) && !isSavedMap(parseLevelKey(first))) {   // the new first map built off the loop (a strike map: the base laid out on it)
         let level = null;
-        try { level = levelDefinition(first); } catch { /* loadMap says what's wrong with it */ }
+        try { level = g.levelFor(first, 1, r.mode); } catch { /* loadMap says what's wrong with it */ }
         if (level) await this.maps.prepare(level);
         if (!waiting() || !this.matches.has(match.id)) return { ok: false, error: 'The match has started: its settings stay as they are' };
       }
@@ -192,16 +194,17 @@ export class Lobby {
       g.botsBase = rulesBots(r); g.botFill = false; g.botsFixed = typeof r.bots === 'number';
       g.botTarget = g.levelBots();
       if (r.botDifficulty / 100 !== g.botDifficulty) g.setBotDifficulty(r.botDifficulty / 100);
+      if (newMode) { g.mode = r.mode; g.startStrike(); }
       if (newMaps) {
         g.levels = r.levels; g.mapRotation = r.levels.length > 1;
-        if (first !== g.map.level) g.endRound(first);   // (the match lobby: the new map at once, still waiting)
+        if (first !== g.map.level || newMode) g.endRound(first);   // (another mode: its own map, the base laid out or not)   // (the match lobby: the new map at once, still waiting)
         else g.levelIndex = 0;
       }
       match.rules = r;
       this.announce(match);
       this.log(`[lobby] match #${match.id} settings: ${match.public ? 'public' : 'private'}, ${r.levels.length} map${r.levels.length > 1 ? 's' : ''}, ${r.roundsToWin} to win, bots ${r.bots} at ${r.botDifficulty}%, ${r.maxPlayers} players`);
       return { ok: true, msg: 'match settings changed', say: ruleWords(raw, r, g) };
-    } finally { match.ruling = false; }
+    } finally { match.ruling = false; g.rulesBusy = false; }
   }
 
   // the saved maps a new match's rules name, read and checked in a worker (library.js) unless read already and the file
@@ -468,7 +471,7 @@ export class Lobby {
     const g = m.game, info = g.info();
     return {
       id: m.id, name: m.name, public: m.public, house: m.house, ...(secret ? { code: m.code, ip: m.ip } : {}),
-      level: info.level, mapName: info.mapName, biome: info.biome, round: info.round, phase: g.phase, starting: g.phase === 2 && g.phaseTimer > 0, tickets: info.tickets,
+      level: info.level, mapName: info.mapName, biome: info.biome, mode: info.mode, round: info.round, phase: g.phase, starting: g.phase === 2 && g.phaseTimer > 0, tickets: info.tickets,
       roundsToWin: g.roundsToWin || null, series: g.series, commander: g.commander >= 0 ? g.players.get(g.commander)?.name ?? null : null, humans: info.humans, players: info.players, bots: info.players - info.humans, maxPlayers: g.maxPlayers,
       time: info.time, rain: info.rain, cloud: info.cloud, created: m.created, ...(m.paused ? { paused: true } : {}),
     };
@@ -480,8 +483,8 @@ export class Lobby {
     const g = this.house?.game;
     if (!g) return { levels: [], seedMax: 0 };
     const keys = [...new Set([...g.levels, ...g.savedMaps.keys()])];
-    const levels = keys.map((k) => { const i = g.levelInfo(k); return { key: i.key, name: i.name, biome: i.biome }; });
-    if (this.mapsDir) for (const m of savedMapsIn(this.mapsDir)) if (!keys.includes(m.key)) levels.push({ key: m.key, name: m.name, biome: null, saved: true });   // (read when a match is made on it)
+    const levels = keys.map((k) => { const i = g.levelInfo(k); return { key: i.key, name: i.name, biome: i.biome, size: i.size ?? 400 }; });   // (size: strike keeps to the big maps)
+    if (this.mapsDir) for (const m of savedMapsIn(this.mapsDir)) if (!keys.includes(m.key)) levels.push({ key: m.key, name: m.name, biome: null, saved: true, size: null });   // (read when a match is made on it: its size not known yet)
     return { levels, seedMax: g.seedMax };
   }
 

@@ -463,6 +463,32 @@ export class Effects {
     }
   }
   // a shell bursting on the far ground: the flash, a fireball, a dark column of earth thrown up and falling back, dust
+  // a strike round's bomb (BOOM.BOMB): a blinding flash, a fireball rolling up, a column of earth and smoke ~40 m tall
+  // that hangs for a while, and a ring of dust racing out - big and dark enough to read from a bomber 150 m up
+  bombBurst(x, y, z) {
+    this.light(x, y + 4, z, 120, 1, 0.6, 0.25, 90, 0.6);
+    this.spawn({ x, y: y + 2, z, type: P_TYPE.GLOW, add: 1, s0: 26, s1: 10, life: 0.22, c0: [20, 13, 5] });
+    for (let i = 0; i < 14; i++) {   // the fireball
+      const a = Math.random() * Math.PI * 2, r = rnd(0, 1);
+      this.spawn({ x: x + Math.cos(a) * r * 3, y: y + rnd(0.5, 3), z: z + Math.sin(a) * r * 3, vx: Math.cos(a) * r * 6, vy: rnd(4, 11), vz: Math.sin(a) * r * 6, type: P_TYPE.SMOKE, add: 1,
+        s0: rnd(5, 8), s1: rnd(11, 16), life: rnd(0.6, 1.1), c0: [10, 4.5, 1.1], c1: [1.4, 0.35, 0.06], a: 0.95, drag: 1.6 });
+    }
+    for (let i = 0; i < 22; i++) {   // the column of earth and smoke
+      const a = Math.random() * Math.PI * 2, r = rnd(0, 0.6);
+      this.spawn({ x: x + rnd(-3, 3), y: y + rnd(0, 3), z: z + rnd(-3, 3), vx: Math.cos(a) * r * 8, vy: rnd(14, 34), vz: Math.sin(a) * r * 8, type: P_TYPE.SMOKE,
+        s0: rnd(8, 12), s1: rnd(26, 38), life: rnd(9, 14), c0: [0.07, 0.06, 0.05], c1: [0.24, 0.22, 0.19], a: 0.95, drag: 0.9, grav: -2.2, fadeIn: 0.02 });
+    }
+    for (let i = 0; i < 50; i++) {   // clods and sparks flung out
+      const a = Math.random() * Math.PI * 2, e = rnd(0.4, 1.4), v = rnd(14, 34);
+      this.spawn({ x, y: y + 0.8, z, vx: Math.cos(a) * Math.cos(e) * v, vy: Math.sin(e) * v, vz: Math.sin(a) * Math.cos(e) * v, type: P_TYPE.STREAK, add: 1,
+        s0: 0.05, life: rnd(0.5, 1.6), stretch: 0.6, c0: [10, 5, 1.5], c1: [2, 0.5, 0.1], grav: -12, drag: 0.5 });
+    }
+    for (let i = 0; i < 24; i++) {   // the dust ring
+      const a = (i / 24) * Math.PI * 2 + rnd(-0.1, 0.1), v = rnd(16, 24);
+      this.spawn({ x: x + Math.cos(a) * 1.5, y: y + 0.4, z: z + Math.sin(a) * 1.5, vx: Math.cos(a) * v, vy: rnd(0.3, 1.5), vz: Math.sin(a) * v, type: P_TYPE.SMOKE,
+        s0: 2, s1: rnd(9, 14), life: rnd(3, 5.5), c0: [0.5, 0.44, 0.34], a: 0.6, drag: 2.2 });
+    }
+  }
   shellBurst(x, y, z) {
     this.light(x, y + 3, z, 80, 1, 0.6, 0.25, 40, 0.25);
     this.spawn({ x, y: y + 2, z, type: P_TYPE.GLOW, add: 1, s0: 14, s1: 6, life: 0.18, c0: [18, 11, 4] });

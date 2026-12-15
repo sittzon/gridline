@@ -70,7 +70,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
   doc.open(openingOf(level));
 
   // the battle with nobody in it
-  const info = (built = doc.built) => ({ key: doc.key, name: built.data.name, seed: built.data.seed, biome: built.data.biome, respawn: built.data.saved?.respawn ?? undefined, tickets: built.data.saved?.tickets, bots: built.data.saved?.bots, bytes: built.bytes });
+  const info = (built = doc.built) => ({ key: doc.key, name: built.data.name, seed: built.data.seed, biome: built.data.biome, respawn: built.data.saved?.respawn ?? undefined, tickets: built.data.saved?.tickets, bots: built.data.saved?.bots, strike: built.data.saved?.strike, bytes: built.bytes });
   const savedMaps = new Map([[doc.key, info()]]);
   const game = new Game({ levels: [doc.key], savedMaps, bots: 0, weather: 'clear', startHour: 11, dayMinutes: 0, log: () => {} });
   let shown = doc.built, unshown = 0;

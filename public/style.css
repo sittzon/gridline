@@ -211,6 +211,9 @@ html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .
 #series .pips { display: flex; gap: 3px; } #series .pips i { width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; }
 #series .pips i.on { background: currentColor; }
 #series .p0 { color: var(--north); } #series .p1 { color: var(--south); }
+#strikeBar { position: absolute; top: 66px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; font: 700 10px var(--font); letter-spacing: .2em; color: var(--dim); white-space: nowrap; }
+#strikeBar[hidden] { display: none; }
+#strikeBar .p0 { color: var(--north); } #strikeBar .p1 { color: var(--south); }
 /* medals (MEDALS in constants.js, drawn by medals.js): the toast drops its medal in with a light sweeping across it
    and a slow glow behind; ribbon bars on the scoreboard; medals hung on the round-end card */
 #medalToast { position: absolute; top: 72px; left: 50%; transform: translate(-50%, -10px); display: flex; align-items: center; gap: 14px; padding: 10px 20px 10px 14px; background: linear-gradient(90deg, rgba(20, 23, 26, .92), rgba(20, 23, 26, .78)); border: 1px solid rgba(242, 193, 78, .45); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 6px 24px rgba(0, 0, 0, .45); opacity: 0; transition: opacity .25s, transform .35s cubic-bezier(.2, 1.4, .4, 1); pointer-events: none; white-space: nowrap; overflow: hidden; }
@@ -267,6 +270,8 @@ html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .
    repainted the ticket row at the display's rate */
 #flagrow .flag::before { content: ""; position: absolute; inset: -2px; border-radius: 2px; box-shadow: 0 0 0 3px rgba(242, 193, 78, .35); opacity: 0; pointer-events: none; }
 #flagrow .flag.hot::before { animation: hot 1s ease-in-out infinite; }
+#flagrow .flag .hp { position: absolute; left: -2px; right: -2px; top: -7px; height: 3px; transform-origin: left; background: #e9ece4; }   /* an AA bunker's health against bombs (strike) */
+#flagrow .flag.ruin { opacity: .55; text-decoration: line-through; }
 #flagrow .flag.here::after { content: ""; position: absolute; left: 50%; bottom: -8px; width: 0; height: 0; transform: translateX(-50%); border: 4px solid transparent; border-top: 0; border-bottom-color: var(--accent); }
 @keyframes hot { 50% { opacity: 1; } }
 /* M: the minimap opens out into a bigger round map of the ground around you, north up (the game keeps running
@@ -451,6 +456,7 @@ body.chatting #gl { filter: brightness(.88); }
 #spawnList button .sym.mate { border-radius: 50%; border-width: 1px; }
 #spawnList button .ref { margin-left: auto; color: var(--faint); font: 11px var(--mono); }
 #spawnList button.on { border-color: var(--accent); background: rgba(242, 193, 78, .1); }
+#spawnList button.held { opacity: .55; cursor: default; }   /* (a strike round's bomber with none to board: not to be picked) */
 #spawnList button.drop.fresh { animation: dropPulse .8s ease-in-out infinite alternate; }   /* (the transport plane coming in: Airdrop, not picked) */
 @keyframes dropPulse { from { border-color: transparent; } to { border-color: var(--accent); background: rgba(242, 193, 78, .14); } }
 #deploy .info.drop { color: var(--accent); font-weight: 700; letter-spacing: .1em; }
