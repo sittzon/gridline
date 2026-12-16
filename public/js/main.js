@@ -1479,6 +1479,9 @@ function wildfire(eye, dt) {
 
 // ---- screen-space heat shimmer & shockwaves for the composite pass ----
 const heatU = new Float32Array(24), shockU = new Float32Array(12), projTmp = { x: 0, y: 0, d: 0 };
+// dev (the model lab's effects, BF.fxRate): the particles, blasts' shockwaves and heat haze run at this share of time -
+// slow motion, or 0 to hold a frame (the game's own clock and sounds run on)
+const fxRate = () => (window.BF?.fxRate >= 0 ? window.BF.fxRate : 1);
 function screenFx(eye, fov, dt) {
   heatU.fill(0); shockU.fill(0);
   const cs = cssSize(renderer.canvas), W = cs.w || 1, H = cs.h || 1, tf = 2 * Math.tan(fov / 2);
@@ -1491,7 +1494,7 @@ function screenFx(eye, fov, dt) {
     if (rv.burning && rv.alive) src.push([rv.x, rv.y + 2.6, rv.z, 2.5, 0.8]);
     else if (rv.alive && VDEF[rv.type].tracked && (rv.occ & 1)) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.2, -2.6, [0, 0, 0]); src.push([p[0], p[1], p[2], 1.8, 0.62]); }   // engine deck haze
   }
-  for (let i = G.heat.length - 1; i >= 0; i--) { const h = G.heat[i]; h.t += dt; if (h.t > h.life) { G.heat.splice(i, 1); continue; } src.push([h.x, h.y, h.z, h.r, 1 - h.t / h.life]); }
+  for (let i = G.heat.length - 1; i >= 0; i--) { const h = G.heat[i]; h.t += dt * fxRate(); if (h.t > h.life) { G.heat.splice(i, 1); continue; } src.push([h.x, h.y, h.z, h.r, 1 - h.t / h.life]); }
   let n = 0;
   const vh = G.vmHeatPt, vp = vh && toScreen(vh[0], vh[1], vh[2]);
   if (vp) heatU.set([vp[0], vp[1], 0.16, vh[3]], n++ * 4);   // (the first-person barrel's: a band rising off it)
@@ -1503,7 +1506,7 @@ function screenFx(eye, fov, dt) {
   // shockwaves expand at ~340 m/s for a third of a second
   let m = 0;
   for (let i = G.shocks.length - 1; i >= 0; i--) {
-    const sh = G.shocks[i]; sh.t += dt;
+    const sh = G.shocks[i]; sh.t += dt * fxRate();
     if (sh.t > 0.35) { G.shocks.splice(i, 1); continue; }
     if (m >= 3) continue;
     const p = toScreen(sh.x, sh.y, sh.z); if (!p) continue;
@@ -8005,7 +8008,7 @@ function frameBody(now) {
   fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(fx.max * cpu.c.budget);
   fx.keepMax = deviceClass() === 'desktop' ? 0 : Math.max(330, Math.round(450 * cpu.c.budget));   // (a phone's kept particles: room for ~6 smoke screens at once - smoke hides soldiers from a phone's player as from anyone's)
   fx.sceneMax = deviceClass() === 'desktop' ? 0 : Math.round(500 * cpu.c.budget);   // (the scenery's kept particles - rocket trails, powder - a ceiling of their own, apart from the smoke screens')
-  fx.update(dt, renderer.E.wind);
+  fx.update(dt * fxRate(), renderer.E.wind);
   pm('v.particles');
   // falling building blocks that hit the ground
   for (const l of fx.landed.splice(0)) {

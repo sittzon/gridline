@@ -20,6 +20,7 @@ import { attachWebSockets } from '../../fieldkit/server/sockets.js';
 import { startLoop } from '../../fieldkit/server/loop.js';
 import { requestPath, sendJson, fromLoopback } from '../../fieldkit/server/http.js';
 import { resolveNote, reopenNote, readResolved, OUT as NOTES_OUT } from './notes.js';
+import { fxAssets } from './fx.js';
 import { Game } from '../../server/game.js';
 import { loadSavedMaps, readSavedMap, MAPS_DIR } from '../../server/library.js';
 import { DEFAULT_ROTATION } from '../../server/rotation.js';
@@ -37,7 +38,7 @@ import { saveFrame, endScene, keepBaseline, serveReelFile, reelPage } from './re
 const MOCAP_FILES = new Set(['retarget.js', 'linalg.js']), MOCAP_TAKE = /^take-\d{8}-\d{6}\.3d\.json$/;
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url)), OUT = NOTES_OUT;   // (notes.js: out/, or MODEL_LAB_OUT)
 const MOCAP_TAKES = process.env.MOCAP_TAKES || join(ROOT, 'tools/mocap/out/takes'), MOCAP_CLIPS = process.env.MOCAP_CLIPS || join(ROOT, 'tools/blender/mocap');   // (the motion capture's takes, played on the rig)
-const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['parts.js', 'text/javascript; charset=utf-8'], ['reel.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
+const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['fx.js', 'text/javascript; charset=utf-8'], ['parts.js', 'text/javascript; charset=utf-8'], ['reel.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
 const ID = /^[a-z]+:[\w-]{1,80}$/, SHOT_MAX = 12 << 20, NOTE_MAX = 64 << 10;
 
@@ -79,7 +80,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
   let checks = null, checkedAt = 0;
   const catalogue = () => {   // worked out again when the model files change
     const stamp = ['models.json', 'characters.bin'].map((f) => { try { return readFileSync(join(ROOT, 'public/models', f)).length; } catch { return 0; } }).join(':');   // (models.json: it lists the packs and their sizes)
-    if (!checks || checkedAt !== stamp) { checks = [...runChecks(ROOT), ...BUNKER_ASSETS]; checkedAt = stamp; }
+    if (!checks || checkedAt !== stamp) { checks = [...runChecks(ROOT), ...BUNKER_ASSETS, ...fxAssets()]; checkedAt = stamp; }   // (fxAssets: the effects, fx.js - the Effects tab)
     return checks;
   };
 

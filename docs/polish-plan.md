@@ -816,6 +816,13 @@ material), grenade and shell blasts as stages (flash, fireball, dirt thrown up a
 the ground, smoke that hangs), a building's collapse (dust rolling out along the street), tracers, vehicle fires.
 Smoke screens keep their density floor.
 
+*3f, the lab (2026-12-16):* the model lab's Effects tab (`tools/model-lab/fx.js`): 60 effects in the pass's order -
+guns, impacts by surface, blasts, destruction, fire and smoke, vehicles, the war past the edge, water - each fired as
+the game fires it (blasts through the event timeline, so all of a match's parts and the sound come with them; laid
+effects at main.js's rates), slowed to a tenth or held (`BF.fxRate`), by day or night, with a rating, tags and a note.
+Seen while building it: the impacts' chips are plain cubes; `Effects.wreckFire` is defined twice in particles.js (the
+later one, a smaller fire, is the one that runs - the flame tongues above it never do).
+
 **3g.** A grade per biome and hour on top of the gritty default: cold and clear in the alps, bleached and warm in
 the desert, saturated on the islands, a readable blue night. Depth of field in three places only: the weapon's rear
 when aimed (1g), the killcam, and the deploy and round-end soldiers (4a).
