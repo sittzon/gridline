@@ -795,12 +795,10 @@ export class Renderer {
   }
   // async: each class's buffers and textures go up in a frame of their own (a texture upload with its mipmaps is
   // tens of ms on a phone; all at once froze the title for a moment); the soldiers draw once every class is in
-  async initCharacters(data) {
+  // the characters' classes uploaded (meshes, the first-person arms' stand-ins, maps), a breath between each
+  async uploadCharClasses(data) {
     const gl = this.gl;
     const breath = () => new Promise(requestAnimationFrame);
-    this.programs.skin ||= new Program(gl, SH.SKIN_VS, SH.SKIN_FS, '', SH.withHead);
-    this.programs.skinD ||= new Program(gl, SH.SKIN_VS, SH.SKIN_DEPTH_FS, '', SH.withHead);
-    this.programs.skin.name ||= 'skin'; this.programs.skinD.name ||= 'skinD';
     const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     const tex = (img, srgb) => {
       const t = gl.createTexture();
@@ -838,6 +836,29 @@ export class Renderer {
       classes[name] = { lods, arms, fp, albedo, normal: tex(c.normal, false), eyes: c.eyes };   // (eyes: the rest centres, faces in SKIN_FS)
       await breath();
     }
+    return classes;
+  }
+
+  // more classes after the first: alternate models (tools/blender/build_alt.py; Settings > Graphics > Alternate soldier
+  // models). One sharing its base class's first-person arms shares their loaded mesh and maps too (fpArms' state)
+  async addCharacters(data, baseOf = {}) {
+    const classes = await this.uploadCharClasses(data);
+    for (const [name, C] of Object.entries(classes)) {
+      const B = this.chars.classes[baseOf[name]];
+      if (B?.fp && C.fp && C.fp.src === B.fp.src) C.fp = B.fp;
+    }
+    this.setAniso();
+    this.compressCharacters(classes);
+    Object.assign(this.chars.classes, classes);
+  }
+
+  async initCharacters(data) {
+    const gl = this.gl;
+    const breath = () => new Promise(requestAnimationFrame);
+    this.programs.skin ||= new Program(gl, SH.SKIN_VS, SH.SKIN_FS, '', SH.withHead);
+    this.programs.skinD ||= new Program(gl, SH.SKIN_VS, SH.SKIN_DEPTH_FS, '', SH.withHead);
+    this.programs.skin.name ||= 'skin'; this.programs.skinD.name ||= 'skinD';
+    const classes = await this.uploadCharClasses(data);
     this.setAniso();
     this.compressCharacters(classes);   // (not waited for: the RGBA8 maps draw meanwhile)
     this.chars = { classes, nb: data.nb, rows: 64 };

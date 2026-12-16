@@ -395,6 +395,7 @@ async function streamDetail() {
     boot('characters installed');
     charFrame.palette = new Float32Array(64 * characters.nb * 12);
     CHARS = characters;
+    useAltModels();
   } catch (error) { console.warn('Optional battlefield models unavailable', error); }
   // the startup timeline, once a page load (npm run telemetry prints it as 'startup', per device; warm = from the
   // service worker's cache)
@@ -740,7 +741,25 @@ function classDef(cls, team) {
   const k = cls + (team === 1 ? 8 : 0);
   if (classDefs[k]) return classDefs[k];
   const name = (CLASS_NAMES[cls] || 'RIFLEMAN').toLowerCase();
-  return (classDefs[k] = (team === 1 && CHARS.classes[name + '_k']) || CHARS.classes[name] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0]);
+  const alt = settings.altModels && altChars && ((team === 1 && altChars['alt:' + name + '_k']) || altChars['alt:' + name]);   // (an alternate of the Vael class stands in for both sides' until there's one of the Kessar make)
+  return (classDefs[k] = alt || (team === 1 && CHARS.classes[name + '_k']) || CHARS.classes[name] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0]);
+}
+// Alternate soldier models (Settings > Graphics, gl.altModels, off by default; the client's alone - cosmetic): a pack
+// of other meshes for the classes (tools/blender/build_alt.py -> public/models/alt/), each on its base class's skeleton
+// and playing its clips, fetched the first time the switch is on, then swapped in and out by classDef. Classes named
+// 'alt:<class>' beside the built ones (their rigs, rows and renderer classes apart)
+let altChars = null, altLoading = null;
+function useAltModels() {
+  classDefs.length = 0;
+  if (!settings.altModels || altChars || altLoading || !CHARS || !renderer) return;
+  altLoading = loadCharacters('/models/alt/', null, { small: smallMaps(), over: CHARS }).then(async (a) => {
+    const add = {}, baseOf = {};
+    for (const [n, c] of Object.entries(a.classes)) { c.name = 'alt:' + n; add[c.name] = c; baseOf[c.name] = n; }
+    await renderer.addCharacters({ classes: add }, baseOf);
+    Object.assign(CHARS.classes, add);
+    altChars = add; classDefs.length = 0;
+    boot('alternate models installed');
+  }).catch((e) => console.warn('alternate soldier models unavailable:', e?.message || e)).finally(() => { altLoading = null; });
 }
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
 const off0 = (act) => (act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0);   // (a throw or setting down has the gun already: no low ready under it)
@@ -901,6 +920,7 @@ const settings = {
   music: Number(localStorage.getItem('gl.music') ?? 0.6),   // the score's level, times Volume
   grain: localStorage.getItem('gl.grain') !== '0',
   deploySoldier: localStorage.getItem('gl.deploySoldier') === '1',
+  altModels: localStorage.getItem('gl.altModels') === '1',
   lineup: localStorage.getItem('gl.lineup') === '1',   // the round end's line-up of the winners' top three (portraitSoldier: off unless switched on)   // the soldier beside the deploy panel (portraitSoldier: off unless switched on)   // film grain in the final image (on unless switched off)
   post: postFxStored(),   // the post effects on (Settings > Post effects, POST_FX)
   // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (offered
@@ -928,7 +948,7 @@ startSound();   // (the context at once: running where the browser allows sound 
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
-$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier; $('#lineup').checked = settings.lineup;
+$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier; $('#altModels').checked = settings.altModels; $('#lineup').checked = settings.lineup;
 $('#scenery').value = settings.scenery;
 // what the scenery choice draws, said under it (Auto names the level it picked)
 function sceneryNote() {
@@ -1022,12 +1042,12 @@ const SAVE = {
   vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
-  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), lineup: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
+  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), altModels: () => localStorage.setItem('gl.altModels', settings.altModels ? '1' : '0'), lineup: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
 };
 for (const [id, k, kind] of POST_FX) SAVE[id] = () => localStorage.setItem('gl.post.' + k, kind === 'select' ? settings.post[k] : settings.post[k] ? '1' : '0');
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; settings.lineup = $('#lineup').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; if (settings.altModels !== $('#altModels').checked) { settings.altModels = $('#altModels').checked; useAltModels(); } settings.lineup = $('#lineup').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
   for (const [id, k, kind] of POST_FX) settings.post[k] = kind === 'select' ? $('#' + id).value : $('#' + id).checked;
   renderer?.setPostFx(settings.post);
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
