@@ -1185,19 +1185,32 @@ export class Game {
     if (v.occ[s.seat] === p.id) v.occ[s.seat] = -1;
     s.veh = -1; s.seat = 0;
     if (!place) return;
-    const D = VDEF[v.type];
+    const D = VDEF[v.type], map = this.map, tmp = [];
     const offsets = [[-(D.half[0] + 1.1), 0], [D.half[0] + 1.1, 0], [0, -(D.half[2] + 1.2)], [0, D.half[2] + 1.2]];
     const pos = [v.x, v.y, v.z];
-    for (const [ox, oz] of offsets) {
+    const clear = (x, y, z) => !map.queryBoxes(x - 0.4, y + 0.05, z - 0.4, x + 0.4, y + 1.8, z + 0.4, tmp).length;
+    // something to stand on at height y: the land (or a bridge deck) there, or a box's top just under it
+    const floored = (x, y, z) => map.groundAt(x, z, y + 0.3) >= y - 0.6 || map.queryBoxes(x - 0.25, y - 0.6, z - 0.25, x + 0.25, y - 0.02, z + 0.25, tmp).length > 0;
+    let found = false, standing = false;
+    // a vehicle standing on something - a helicopter set down on a roof, a jeep on a bridge: out beside it at its own
+    // level, on whichever side has a floor there (else the terrain's height under it put them down in the street)
+    if ((D.ground || v.onGround) && v.y - map.heightAt(v.x, v.z) > 0.5) {   // (on the land itself: as before)
+      for (const [ox, oz] of offsets) {
+        toWorld(v.x, v.y, v.z, v.yaw, ox, 0, oz, pos);
+        const y = Math.max(v.y, map.groundAt(pos[0], pos[2], v.y + 0.3));
+        if (floored(pos[0], v.y, pos[2]) && clear(pos[0], y, pos[2])) { pos[1] = y; found = standing = true; break; }
+      }
+    }
+    if (!found) for (const [ox, oz] of offsets) {
       toWorld(v.x, v.y, v.z, v.yaw, ox, 0, oz, pos);
-      const g = this.map.heightAt(pos[0], pos[2]);
+      const g = map.heightAt(pos[0], pos[2]);
       const y = D.ground || v.onGround ? g : Math.max(g, v.y);
-      if (!this.map.queryBoxes(pos[0] - 0.4, y + 0.05, pos[2] - 0.4, pos[0] + 0.4, y + 1.8, pos[2] + 0.4, []).length) { pos[1] = y; break; }
       pos[1] = y;
+      if (clear(pos[0], y, pos[2])) break;
     }
     s.x = pos[0]; s.y = pos[1]; s.z = pos[2];
     s.vx = v.vx * 0.4; s.vy = 0; s.vz = v.vz * 0.4; s.onGround = 0;
-    const agl = pos[1] - this.map.heightAt(pos[0], pos[2]);
+    const agl = standing ? 0 : pos[1] - map.heightAt(pos[0], pos[2]);   // (on a roof: no fall, no parachute)
     if (!D.ground && agl > 3) p.safeFall = true;   // (a short drop off an aircraft never hurts)
     s.chute = !D.ground && !D.boat && !D.cable && !D.rail && agl > CHUTE.arm ? 1 : 0;   // the parachute (CHUTE): falling free, it opens on its own
   }

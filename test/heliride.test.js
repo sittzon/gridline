@@ -102,3 +102,27 @@ test('bailing out high: the parachute arms, opens on the way down (the stance by
     assert.equal(p2.s.chute, 0);
   } finally { restore(); }
 });
+
+test('getting out of a helicopter set down on a roof: beside it on the roof, not down in the street', () => {
+  const game = new Game({ level: '42@desert', bots: 1, log: () => {}, weather: 'clear' }), m = game.map;
+  const [x, z] = [83, 31];   // a flat-roofed house on this map, its roof ~3.5 m up (found by a sweep of the roofs)
+  const top = 200 - m.raycast(x, 200, z, 0, -1, 0, 300).t;
+  assert.ok(top - m.heightAt(x, z) > 3, 'a roof well over the street');
+  const heli = game.vehicles.find((v) => v.type === VT.HELI && v.alive);
+  Object.assign(heli, { x, z, y: top + 1.5, yaw: 0, vx: 0, vy: 0, vz: 0, onGround: 0 });
+  seconds(game, 2);   // (no pilot: it drops onto the roof)
+  assert.ok(heli.alive && heli.onGround && Math.abs(heli.y - top) < 0.1, `set down on the roof: y ${heli.y.toFixed(2)} against ${top.toFixed(2)}`);
+  const p = [...game.players.values()][0];
+  if (!p.alive) game.spawn(p, 255);
+  p.bot = null;
+  heli.occ[0] = p.id; p.s.veh = heli.id; p.s.seat = 0;
+  for (const seat of [0, 1]) {
+    p.s.veh = heli.id; p.s.seat = seat; heli.occ[seat] = p.id;
+    game.leaveVehicle(p, true);
+    assert.ok(Math.abs(p.s.y - top) < 0.3, `seat ${seat}: out at the roof's height (${p.s.y.toFixed(2)}, roof ${top.toFixed(2)})`);
+    assert.ok(Math.hypot(p.s.x - x, p.s.z - z) < 6, 'beside the helicopter');
+    assert.ok(!p.s.chute && !p.safeFall, 'no parachute, no fall');
+  }
+  seconds(game, 1.5);   // standing there: still on the roof
+  assert.ok(Math.abs(p.s.y - top) < 0.3 && p.s.onGround, `still on the roof: y ${p.s.y.toFixed(2)}`);
+});
