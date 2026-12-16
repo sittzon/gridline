@@ -23,7 +23,7 @@ import { Reader, SnapshotBaselines, ackMessage, mapReady, mapPath, S } from '../
 import { readAdminToken } from '../server/admin-token.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { newState, helloMessage, pingMessage, stepMatch, watchMatch, readMessage, phaseText, VEHICLE_LETTERS, mix, buildBackground, hhmm, cmdHint, complete, parseCommand, commandBody } from './commander-core.js';
+import { newState, helloMessage, pingMessage, stepMatch, watchMatch, readMessage, phaseText, VEHICLE_LETTERS, mix, buildBackground, hhmm, cmdHint, complete, parseCommand, commandBody, telemetryWord } from './commander-core.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const HOST = arg('--host', 'localhost:8080');
@@ -233,7 +233,7 @@ function sidebar(w, maxRows) {
     add(fg(TEXT) + `out ${ss.outKBs ?? '?'} KB/s · mem ${ss.rssMB} MB (heap ${ss.heapMB})`);
     add(fg(TEXT) + `humans ${ss.humans} · soldiers ${ss.players} · viewers ${ss.viewers} · sockets ${ss.sockets}`);
     if (ss.botDifficulty != null) add(fg(TEXT) + `bot difficulty ${botSkillName(ss.botDifficulty)} · ${ss.botDifficulty}%`);
-    add(fg(TEXT) + `vehicles ${ss.vehicles} · protocol ${ss.protocol}`);
+    add(fg(TEXT) + `vehicles ${ss.vehicles} · protocol ${ss.protocol} · telemetry ` + (ss.telemetry && !ss.telemetry.on ? fg(YELLOW) : '') + telemetryWord(ss.telemetry));
   } else add(fg(DIM) + '/api/stats unavailable (localhost + secret)');
   add(fg(DIM) + `this view: ${st.snapRate.toFixed(0)} snap/s · ${st.kbs.toFixed(1)} KB/s`);
   add();

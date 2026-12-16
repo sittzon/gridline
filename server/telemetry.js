@@ -4,7 +4,12 @@
 // in <dir>/<YYYY-MM-DD>.jsonl, with the server's time and the level being played added; `npm run telemetry` sums them up.
 // Anonymous: a random id per page load, no names, no IP addresses kept. Rate-limited per IP (a token bucket, a batch
 // a minute with a burst), 64 KB a batch, and a day's file stops growing at `maxDayBytes`.
+// The admin can pause it while the server runs (`set(false)`: the commanders' `telemetry off`): kept as the file
+// <dir>/.paused, so a restart keeps it; paused it answers a POST 404, and GET /api/telemetry says { on } - every device
+// asks every 30 s and pauses or resumes without a reload (public/js/telemetry.js). TELEMETRY=0 is off for good (a GET
+// answered 404 too: the device stops): it can't be turned on from here.
 import { appendFile, mkdir, stat } from 'node:fs/promises';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const TELEMETRY_MAX_BODY = 64 * 1024;
@@ -29,6 +34,8 @@ export function createTelemetry({ dir, log = () => {}, enabled = true, maxDayByt
   const buckets = new Map();   // ip -> { tokens, t }
   const RATE = 1 / 30, BURST = 6;   // a batch every 30 s on average, six at once (a page closing sends what it holds)
   let ready = null, dayBytes = new Map(), dropped = 0;
+  const PAUSED = join(dir, '.paused');
+  let paused = enabled && existsSync(PAUSED);
   const allow = (ip) => {
     const now = Date.now(), b = buckets.get(ip) || { tokens: BURST, t: now };
     b.tokens = Math.min(BURST, b.tokens + (now - b.t) / 1000 * RATE); b.t = now;
@@ -50,8 +57,26 @@ export function createTelemetry({ dir, log = () => {}, enabled = true, maxDayByt
   }
 
   return {
+    // { env: off by TELEMETRY=0?, on: taking batches now }
+    state: () => ({ env: enabled, on: enabled && !paused }),
+    // on / off while the server runs (kept across restarts); -> { ok, msg } | { ok: false, error }
+    set(on) {
+      if (!enabled) return { ok: false, error: 'telemetry is off on this server (TELEMETRY=0)' };
+      if (!!on === !paused) return { ok: true, msg: `telemetry already ${on ? 'on' : 'off'}` };
+      try {
+        if (on) rmSync(PAUSED, { force: true });
+        else { mkdirSync(dir, { recursive: true }); writeFileSync(PAUSED, `${new Date().toISOString()}\n`); }
+      } catch (e) { log(`[telemetry] could not keep the switch: ${e.message}`); }
+      paused = !on;
+      log(`[telemetry] ${on ? 'on' : 'paused'} by the admin`);
+      return { ok: true, msg: on ? 'telemetry on: devices start again within ~30 s and send within a minute' : 'telemetry off: devices pause within ~30 s (kept across restarts)' };
+    },
     route(req, res) {
-      if (!enabled || req.method !== 'POST') { res.writeHead(404); return res.end(); }
+      if (enabled && req.method === 'GET') {   // whether to send: devices ask every 30 s (public/js/telemetry.js), not rate-limited
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ on: !paused }));
+      }
+      if (!enabled || paused || req.method !== 'POST') { res.writeHead(404); return res.end(); }
       if (!allow(ipOf(req))) { res.writeHead(429); return res.end(); }
       let body = '', over = false;
       req.on('data', (d) => { if (over) return; body += d; if (body.length > TELEMETRY_MAX_BODY) { over = true; res.writeHead(413); res.end(); req.destroy(); } });

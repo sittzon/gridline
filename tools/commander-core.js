@@ -185,11 +185,13 @@ export function buildBackground(map, N, trees = true) {
 }
 
 // ---------------- commands ----------------
+// the server's telemetry switch as /api/stats gives it ({ env, on }), in a word
+export const telemetryWord = (t) => (!t ? '?' : t.on ? 'on' : t.env ? 'off' : 'off (TELEMETRY=0)');
 export const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-export const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset', 'matches', 'end', 'create', 'commander', 'start'];
+export const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset', 'matches', 'end', 'create', 'commander', 'start', 'telemetry'];
 export const WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
 export const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
-const ALL = 'time · weather · bots · kick · mute · team · teams · map · reset · matches · start · end · create';
+const ALL = 'time · weather · bots · kick · mute · team · teams · map · reset · matches · start · end · create · telemetry';
 // what a command takes, for the line being typed (`keys`: how this commander's keys read, e.g. the terminal's Enter / Esc)
 export function cmdHint(st, line, keys = { run: '(Enter run · Esc cancel)', tab: '(Tab completes)', confirm: '(asks y/n)' }) {
   const [c] = line.trim().split(/\s+/);
@@ -203,6 +205,7 @@ export function cmdHint(st, line, keys = { run: '(Enter run · Esc cancel)', tab
   if (c === 'map') return 'Base · ' + (st.stats?.baseMaps ?? BASE_MAPS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key.slice(4)).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · ${keys.tab}`;
   if (c === 'reset') return `start this round over on the same map, a saved one read from disk again   ${keys.confirm}`;
   if (c === 'matches') return 'list the server’s matches';
+  if (c === 'telemetry') return `on | off: the devices' performance telemetry, server-wide (now ${telemetryWord(st.stats?.telemetry)}; kept across restarts)   ${keys.tab}`;
   if (c === 'commander') return `name or #id: the match commander of the match watched (a player-made match; not a bot, not on a touch screen)   ${keys.tab}`;
   if (c === 'start') return 'start the match watched: its match lobby counts down 5 s, then the battle begins';
   if (c === 'end') return `end the match watched: everyone in it goes back to the title   ${keys.confirm}`;
@@ -217,6 +220,7 @@ export function completions(st, line) {
   if (parts[0] === 'time') return Object.keys(NAMED_HOURS).filter((x) => x.startsWith(last));
   if (parts[0] === 'bots') return BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).filter((x) => x.startsWith(last));
   if (parts[0] === 'kick' || parts[0] === 'mute' || parts[0] === 'commander' || (parts[0] === 'team' && parts.length === 2)) return [...st.roster.values()].filter((p) => parts[0] !== 'mute' || !p.bot).map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
+  if (parts[0] === 'telemetry') return ['on', 'off'].filter((x) => x.startsWith(last));
   if (parts[0] === 'team') return TEAM_WORDS.filter((x) => x.startsWith(last));
   if (parts[0] === 'map') {
     const levels = [...(st.stats?.baseMaps ?? BASE_MAPS), ...(st.stats?.savedMaps ?? [])];
@@ -291,6 +295,12 @@ export function parseCommand(st, line) {
     return say(ms.map((m) => `#${m.id} ${m.name} ${m.humans}+${m.bots}/${m.maxPlayers}${m.public ? '' : ` code ${m.code}`}`).join(' · ') || 'no stats yet', true);
   }
   if (c === 'start') return { body: { cmd: 'start' } };
+  if (c === 'telemetry') {
+    const a = arg.toLowerCase();
+    if (!a) return { body: { cmd: 'telemetry' } };
+    if (a !== 'on' && a !== 'off') return say('telemetry: on | off');
+    return { body: { cmd: 'telemetry', on: a === 'on' } };
+  }
   if (c === 'end') {
     const m = st.match;
     if (!m) return say('end: no match watched');

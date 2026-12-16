@@ -2,7 +2,7 @@
 // page. It signs in with the admin secret (a cookie from then on), watches the battle as a passive viewer over the
 // port's own socket, polls /api/stats and sends commands to /api/admin, parsed as the terminal's are
 // (tools/commander-core.js, served here as /wc/core.js).
-import { newState, helloMessage, pingMessage, stepMatch, watchMatch, readMessage, phaseText, hhmm, cmdHint, complete, completions, parseCommand, commandBody, VEHICLE_NAMES } from './core.js';
+import { newState, helloMessage, pingMessage, stepMatch, watchMatch, readMessage, phaseText, hhmm, cmdHint, complete, completions, parseCommand, commandBody, VEHICLE_NAMES, telemetryWord } from './core.js';
 import { Reader, SnapshotBaselines, ackMessage, mapReady, mapPath, S } from '../shared/protocol.js';
 import { CLASS_NAMES, botSkillName, TEAM_NAMES, FACTIONS } from '../shared/constants.js';
 import { levelLabel } from '../shared/levels.js';
@@ -287,6 +287,7 @@ function renderMatches(M, ms, key) {
   }
 }
 
+const telemetryButton = h('button', 'link');
 function renderSide() {
   const ss = st.stats, e = st.env, map = st.map;
   const k = ss?.strike, strike = k ? ` · strike: ${['Vael', 'Kessar'][k.attacker]} bomb, base ${Math.round(k.integ * 100)}%, bombers ${k.reserve} left, ${k.aloft} up` : '';
@@ -328,7 +329,12 @@ function renderSide() {
     Sv.append(line(`out ${ss.outKBs ?? '?'} KB/s · mem ${ss.rssMB} MB (heap ${ss.heapMB})`));
     Sv.append(line(`humans ${ss.humans} · soldiers ${ss.players} · viewers ${ss.viewers} · sockets ${ss.sockets}`));
     if (ss.botDifficulty != null) Sv.append(line(`bot difficulty ${botSkillName(ss.botDifficulty)} · ${ss.botDifficulty}%`));
+    const tl = ss.telemetry, tb = telemetryButton;   // (one button kept: the panel is built again every 500 ms, and a new one under the pointer loses its click)
+    tb.textContent = tl?.env === false ? telemetryWord(tl) : tl?.on ? 'on · turn off' : 'off · turn on';
+    tb.style.color = tl && !tl.on ? 'var(--yellow)' : '';
+    tb.disabled = tl?.env === false; tb.onclick = () => send({ cmd: 'telemetry', on: !tl?.on });
     Sv.append(line(`vehicles ${ss.vehicles} · protocol ${ss.protocol}`));
+    Sv.append(line('telemetry from devices ', tb));
   } else Sv.append(line(span('dim', ss?.error ?? '/api/stats unavailable')));
   Sv.append(line(span('dim', `this view: ${st.snapRate.toFixed(0)} snap/s · ${st.kbs.toFixed(1)} KB/s`)));
 }

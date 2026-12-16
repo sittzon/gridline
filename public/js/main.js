@@ -7195,6 +7195,9 @@ const prof = new FrameProfiler();
 // (cur: label -> { v: ms this frame, seq: the frame it's from }, kept: a Map cleared each frame makes a new table, and
 // a number set as a Map's value is boxed - ~50 of each a frame, for nothing most frames)
 const frameStages = { t: 0, seq: 0, cur: new Map() };
+// telemetry is gathering (public/js/telemetry.js onLive): while it isn't - off on this device, or paused by the admin -
+// frames neither time their stages nor note what they did, so switching it shows what it costs
+let telLive = false;
 // a showpiece's own CPU in BF.prof, as 'sp.<name>' (while profiling with BF.profShow = true - telemetry's samples set it, showMs; their sum is
 // then the 'showpieces' stage, which keeps only what's after the last of them)
 function spm(label) { if (prof.on && window.BF?.profShow) prof.mark('sp.' + label); }
@@ -7206,8 +7209,7 @@ function stageAdd(label, ms) {
   h.v += ms;
 }
 function pm(label) {
-  const t = performance.now(), fs = frameStages;
-  stageAdd(label, t - fs.t); fs.t = t;
+  if (telLive) { const t = performance.now(), fs = frameStages; stageAdd(label, t - fs.t); fs.t = t; }
   if (prof.on) prof.mark(label);
 }
 // a frame's stages of 3 ms or more, slowest first, for a hitch's entry (the time after the last mark: 'unmarked')
@@ -7224,7 +7226,7 @@ const profile = (seconds = 5) => prof.run(seconds, { start: (acc) => { renderer.
 // before's (a long gap is usually the previous frame's GPU work or a task between them): world events played,
 // static patch or full rebuild, first use of a shader program, render targets reallocated, a burst of particles.
 const frameNotes = { cur: new Map(), prev: new Map(), parts: 0, reallocs: 0, shadow: 0 };
-function note(k, n = 1) { frameNotes.cur.set(k, (frameNotes.cur.get(k) || 0) + n); }
+function note(k, n = 1) { if (telLive) frameNotes.cur.set(k, (frameNotes.cur.get(k) || 0) + n); }
 const EVENT_NAME = Object.fromEntries(Object.entries(E).map(([k, v]) => [v, k.toLowerCase()]));
 Program.onFirstUse = (p) => note('first use: ' + (p.name || 'program'));
 // The GPU's time for a whole frame, where the browser has no GPU timer (Safari, iPhones): a few frames each drawn four
@@ -7256,15 +7258,20 @@ function gpuProbe({ frames = 6, warm = 2, repeat = 4, timeout = 4000 } = {}) {
 // browser and the GPU
 function frame(now) {
   requestAnimationFrame(frame);
-  const t0 = performance.now();
-  { const n = frameNotes, c = n.prev; n.prev = n.cur; n.cur = c; if (c.size) c.clear(); }   // (an empty Map isn't cleared: clear() makes it a new table)
-  frameStages.seq++; frameStages.t = t0;
-  try { frameBody(now); } finally {
-    if (renderer && renderer.reallocs !== frameNotes.reallocs) { note('render targets reallocated'); frameNotes.reallocs = renderer.reallocs; }
-    if (fx) { const d = fx.count - frameNotes.parts; if (d > 150) note('particles +', d); frameNotes.parts = fx.count; }
-    if (renderer && (renderer.stats.shadowStatic || 0) !== frameNotes.shadow) { note('shadow re-cast'); frameNotes.shadow = renderer.stats.shadowStatic || 0; }   // (the static shadow cache drawn again: the camera's moved a step, the sun or the world changed)
-    telemetry?.work(performance.now() - t0, t0 - now);
+  const t0 = performance.now(), tl = telLive;
+  if (tl) {
+    { const n = frameNotes, c = n.prev; n.prev = n.cur; n.cur = c; if (c.size) c.clear(); }   // (an empty Map isn't cleared: clear() makes it a new table)
+    frameStages.seq++; frameStages.t = t0;
   }
+  try { frameBody(now); } finally {
+    if (tl) frameEnd(t0, now);
+  }
+}
+function frameEnd(t0, now) {   // (telemetry's notes for the frame just drawn, and its own work: only while telemetry gathers)
+  if (renderer && renderer.reallocs !== frameNotes.reallocs) { note('render targets reallocated'); frameNotes.reallocs = renderer.reallocs; }
+  if (fx) { const d = fx.count - frameNotes.parts; if (d > 150) note('particles +', d); frameNotes.parts = fx.count; }
+  if (renderer && (renderer.stats.shadowStatic || 0) !== frameNotes.shadow) { note('shadow re-cast'); frameNotes.shadow = renderer.stats.shadowStatic || 0; }   // (the static shadow cache drawn again: the camera's moved a step, the sun or the world changed)
+  telemetry?.work(performance.now() - t0, t0 - now);
 }
 // the score's level for what's on screen: full on the title, dimmer in the title's lobby, on the deploy screen, the
 // round-end card and the pause menu, none in live play (fading out over a few seconds, back when play stops); it skips
@@ -10995,7 +11002,11 @@ var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev), stages: slowStages() }),
   gpuProbe,
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
-}, devFlag('telemetry') === 'fast' ? { every: 6, sendEvery: 12 } : undefined) : null;   // (fast: to try it out)
+}, { ...(devFlag('telemetry') === 'fast' ? { every: 6, sendEvery: 12 } : {}), onLive: (on) => {   // (back on: what changed while paused isn't this frame's news)
+  if (on && !telLive) { frameNotes.reallocs = renderer?.reallocs ?? 0; frameNotes.parts = fx?.count ?? 0; frameNotes.shadow = renderer?.stats.shadowStatic || 0; }
+  telLive = on;
+} }) : null;   // (fast: to try it out)
+telLive = !!telemetry?.live;
 
 // ---------------- benchmarks ----------------
 // BF.bench / BF.benchSteps from the console, and the title screen's Benchmark button (Settings), which runs them on

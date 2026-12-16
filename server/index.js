@@ -114,6 +114,10 @@ const telemetry = createTelemetry({
 // admin commands (tools/commander.js): to a match (c.match: its id; the first house match without one), or about
 // the matches themselves
 function adminCommand(c) {
+  if (c.cmd === 'telemetry') {   // the devices' performance telemetry, server-wide: on / off (no state: say which)
+    if (c.on == null) { const t = telemetry.state(); return { ok: true, msg: `telemetry ${t.on ? 'on' : t.env ? 'off (paused)' : 'off (TELEMETRY=0)'}` }; }
+    return telemetry.set(!!c.on);
+  }
   if (c.cmd === 'matches') return { ok: true, matches: [...lobby.matches.values()].map((m) => lobby.summary(m, true)) };
   if (c.cmd === 'create') {   // a player-made match's rules (server/rules.js), outside the per-address limits; nobody owns it
     return lobby.createFromRules(c.rules ?? {}).then((r) => (r.ok ? { ok: true, msg: `match #${r.match.id} made${r.match.code ? ` · code ${r.match.code}` : ' · public'}`, id: r.match.id, code: r.match.code } : r));
@@ -137,7 +141,7 @@ function statsFor(id) {
   return [200, { ...game.info(), ...loop.live(), match: lobby.summary(match, true), matches: [...lobby.matches.values()].map((x) => lobby.summary(x, true)), lobbyHumans: lobby.humans(), sockets: sockets.count(), viewers: game.spectators.size,
     rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.levelInfo(game.nextLevel).seed,
     levels: game.levels, nextLevel: game.nextLevel, baseMaps: BASE_MAPS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
-    spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), tags: Object.fromEntries([...game.players.values()].filter((p) => p.pid).map((p) => [p.id, tagOf(p.pid)])), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) }];
+    spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), tags: Object.fromEntries([...game.players.values()].filter((p) => p.pid).map((p) => [p.id, tagOf(p.pid)])), protocol: game.info().version, env: game.env.admin(), telemetry: telemetry.state(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) }];
 }
 
 // the history summary: ?days= (1-400, default 30), ?tz= the viewer's minutes east of UTC

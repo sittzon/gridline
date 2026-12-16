@@ -39,7 +39,7 @@ test('telemetry: refuses junk, oversized bodies, GETs, and floods', async () => 
     assert.equal(await post({ session: 'x', device: {}, samples: [] }), 400);
     assert.equal(await post({ ...batch(), samples: Array(41).fill({}) }), 400);
     assert.equal(await post({ ...batch(), pad: 'x'.repeat(70000) }).catch(() => 413), 413);
-    assert.equal((await fetch(url)).status, 404);
+    assert.deepEqual(await (await fetch(url)).json(), { on: true }, 'a GET says whether to send');
     const statuses = [];
     for (let i = 0; i < 8; i++) statuses.push(await post(batch()));
     assert.ok(statuses.includes(429), 'the token bucket runs out');
@@ -54,11 +54,38 @@ test('telemetry: refuses junk, oversized bodies, GETs, and floods', async () => 
 });
 
 test('telemetry: off answers 404 and writes nothing', async () => {
-  await withServer({ enabled: false }, async ({ post, dir }) => {
+  await withServer({ enabled: false }, async ({ post, url, dir }) => {
     assert.equal(await post(batch()), 404);
+    assert.equal((await fetch(url)).status, 404, 'TELEMETRY=0: a GET 404 too, and the device stops for good');
     await settle();
     assert.deepEqual(readdirSync(dir), []);
   });
+});
+
+test('telemetry: the admin pauses it and turns it back on, and a restart keeps the pause; TELEMETRY=0 can’t be turned on', async () => {
+  await withServer({}, async ({ post, dir }) => {
+    const again = createTelemetry({ dir });   // (the switch is the server's: one per process)
+    assert.deepEqual(again.state(), { env: true, on: true });
+    assert.equal(again.set(false).ok, true);
+    assert.deepEqual(again.state(), { env: true, on: false });
+    assert.deepEqual(createTelemetry({ dir }).state(), { env: true, on: false }, 'a restart keeps the pause');
+    const t = createTelemetry({ dir }), srv = http.createServer((req, res) => t.route(req, res));
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${srv.address().port}/api/telemetry`, send = () => fetch(url, { method: 'POST', body: JSON.stringify(batch()) }).then((r) => r.status);
+    try {
+      assert.equal(await send(), 404, 'paused: 404, so devices stop sending');
+      assert.deepEqual(await (await fetch(url)).json(), { on: false }, 'and a GET says so: devices pause without a reload');
+      assert.match(t.set(true).msg, /on/);
+      assert.equal(await send(), 204);
+      await settle();
+      assert.equal(lines(dir).length, 1);
+    } finally { srv.close(); }
+    assert.equal(createTelemetry({ dir }).state().on, true, 'and on again after a restart');
+    void post;
+  });
+  const off = createTelemetry({ dir: join(tmpdir(), 'gl-tele-none'), enabled: false });
+  assert.equal(off.set(true).ok, false);
+  assert.deepEqual(off.state(), { env: false, on: false });
 });
 
 test('a batch of errors the page threw is accepted on its own, and a malformed one is not', () => {

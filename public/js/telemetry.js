@@ -7,9 +7,14 @@
 // page load, no player name. Off on this device with ?telemetry=0 (kept, gl.telemetry; ?telemetry=1 turns it back on)
 // or BF.telemetry.off(); benchmark results go as batches of their own (kind 'bench'), each sample says what the
 // player was doing (mode: play, deploy, title); off for everyone with TELEMETRY=0 on the server (it answers 404 and the client stops).
+// The admin may pause it from the commanders while the server runs (server/telemetry.js): the page asks GET
+// /api/telemetry ({ on }) at the start and every CHECK_EVERY while in view, and a POST answered 404 asks again at once.
+// Paused it does nothing of its own - no samples (watchSample, the profiler, the GPU timer, cpuProbe), no GPU frame
+// probes, no frame statistics, and main.js stops timing each frame's stages and noting what it did (`onLive`) - so
+// turning it off and on shows what telemetry costs a device; on again, it samples and sends within ~a minute.
 import { watchSample } from './bench.js';
 
-const URL_ = '/api/telemetry', KEY = 'gl.telemetry', MAX_PENDING = 30, BIN_MAX = 200;   // frame-time bins of 1 ms, 0..199, and over
+const URL_ = '/api/telemetry', KEY = 'gl.telemetry', MAX_PENDING = 30, BIN_MAX = 200, CHECK_EVERY = 30000;   // frame-time bins of 1 ms, 0..199, and over
 
 export function telemetryWanted(search = location.search, storage = localStorage) {
   const q = new URLSearchParams(search).get('telemetry');
@@ -33,7 +38,7 @@ export function deviceFacts({ gpuName, deviceClass }) {
   };
 }
 
-export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } = {}) {
+export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3, onLive = () => {} } = {}) {
   const session = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const t0 = performance.now();
   const bins = new Uint16Array(BIN_MAX + 1);
@@ -49,12 +54,12 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   // once a minute - and goes with the next sample.
   const PROBE_EVERY = 60000;
   const probeTimer = setInterval(async () => {
-    if (stopped || probing || busy || document.hidden || !ctx.ready() || !ctx.gpuProbe || ctx.renderer().gpu.ext || performance.now() - lastProbe < PROBE_EVERY) return;
+    if (stopped || paused || probing || busy || document.hidden || !ctx.ready() || !ctx.gpuProbe || ctx.renderer().gpu.ext || performance.now() - lastProbe < PROBE_EVERY) return;
     probing = true;
     try { const r = await ctx.gpuProbe(); if (r) { probed = r; lastProbe = performance.now(); } } finally { probing = false; }
   }, 3000);
   const HITCH_MAX = 20;
-  let frames = 0, sumMs = 0, maxMs = 0, hitches = 0, pending = [], events = [], busy = false, stopped = false, sent = 0, lastSend = 0, failures = 0;
+  let frames = 0, sumMs = 0, maxMs = 0, hitches = 0, pending = [], events = [], busy = false, stopped = false, paused = false, sent = 0, lastSend = 0, failures = 0;
   let longTasks = 0, longMs = 0;
   // Errors the page throws (window 'error', unhandled rejections): each distinct one (message and where) is sent at once
   // as an event, with its stack and what the player was doing, and how often each happened goes with every batch
@@ -70,7 +75,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
     if (!e) {
       if (errs.size >= 40) return;
       errs.set(key, e = { msg: String(msg).slice(0, 300), where, n: 0, sent: 0 });
-      if (errSent < ERR_MAX && !stopped) { errSent++; event('error', { msg: e.msg, where, stack: String(stack || '').slice(0, 1200), mode: safe(ctx.mode) }); }
+      if (errSent < ERR_MAX && !stopped && !paused) { errSent++; event('error', { msg: e.msg, where, stack: String(stack || '').slice(0, 1200), mode: safe(ctx.mode) }); }
     }
     e.n++;
   };
@@ -116,7 +121,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   };
 
   const send = (beacon = false) => {
-    if (stopped || (!pending.length && !events.length && !hitchLog.length && ![...errs.values()].some((e) => e.n > e.sent))) return;
+    if (stopped || paused || (!pending.length && !events.length && !hitchLog.length && ![...errs.values()].some((e) => e.n > e.sent))) return;
     const errors = [...errs.values()].filter((e) => e.n > e.sent).map((e) => { const o = { msg: e.msg, where: e.where, n: e.n - e.sent }; e.sent = e.n; return o; });
     const batch = { session, kind: 'samples', t: Math.round((performance.now() - t0) / 1000), device: device(), samples: pending.splice(0, 40), events: events.splice(0, 40), hitches: hitchLog.splice(0), errors };
     if (!batch.errors.length) delete batch.errors;
@@ -126,7 +131,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
     sent++; lastSend = performance.now();
     if (beacon && navigator.sendBeacon?.(URL_, new Blob([body], { type: 'application/json' }))) return;
     fetch(URL_, { method: 'POST', body, keepalive: body.length < 60000, headers: { 'Content-Type': 'application/json' } }).then((r) => {
-      if (r.status === 404) stop('the server has telemetry off');
+      if (r.status === 404) { setPaused(true); check(); }   // (paused by the admin - or TELEMETRY=0, which check() finds and stops for)
       else if (!r.ok && r.status !== 429 && r.status !== 400) throw new Error(r.status);
       else failures = 0;
     }).catch(() => {   // offline or the server restarting: keep them for the next batch (the newest, up to a limit)
@@ -137,7 +142,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   };
 
   function event(kind, info = {}) {
-    if (stopped) return;
+    if (stopped || paused) return;
     events.push({ t: Math.round((performance.now() - t0) / 1000), kind, ...info });
     send(true);
   }
@@ -145,7 +150,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   const sample = async () => {
     if (probing) return;   // (a probe's frames aren't play: the next sample)
     // not while hidden (no frames), and never over someone's own profiling or a benchmark (they share the profiler)
-    if (stopped || busy || document.hidden || !ctx.ready() || ctx.busy()) { takeFrames(); return; }
+    if (stopped || paused || busy || document.hidden || !ctx.ready() || ctx.busy()) { takeFrames(); return; }
     busy = true;
     const gpuFrame = probed; probed = null;   // (the last GPU frame probe, if one ran since the last sample)
     const r = ctx.renderer(), gpuWas = r.gpu.on;
@@ -167,19 +172,42 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
     if (performance.now() - lastSend > sendEvery * 1000) send();
   };
 
+  // the server's switch: paused, nothing gathered or kept; on again, the first sample goes at once (lastSend 0)
+  function setPaused(p) {
+    if (stopped || p === paused) return;
+    paused = p;
+    takeFrames(); pending = []; events = []; hitchLog = []; probed = null;
+    if (!p) lastSend = 0;
+    onLive(!p);
+  }
+  let checking = false;
+  async function check() {
+    if (stopped || checking) return;
+    checking = true;
+    try {
+      const r = await fetch(URL_, { cache: 'no-store' });
+      if (r.status === 404) stop('the server has telemetry off');   // (TELEMETRY=0, or a server from before the switch)
+      else if (r.ok) { const j = await r.json(); setPaused(!j.on); }
+    } catch { /* offline: ask again later */ } finally { checking = false; }
+  }
+  const checkTimer = setInterval(() => { if (!document.hidden) check(); }, CHECK_EVERY);
+  addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  check();
+
   const timer = setInterval(sample, every * 1000);
   const onHide = () => { if (document.visibilityState === 'hidden') send(true); };
   addEventListener('visibilitychange', onHide);
   addEventListener('pagehide', () => send(true));
   function stop(why) {
-    stopped = true; clearInterval(timer); clearInterval(probeTimer); removeEventListener('visibilitychange', onHide);
+    stopped = true; clearInterval(timer); clearInterval(probeTimer); clearInterval(checkTimer); removeEventListener('visibilitychange', onHide);
+    onLive(false);
     return `telemetry off${why ? `: ${why}` : ''}`;
   }
 
   return {
     // every drawn frame's interval (ms since the last drawn frame)
     frame(ms) {
-      if (probing || ms <= 0) return;   // (a probe's four-fold frames aren't play)
+      if (probing || paused || ms <= 0) return;   // (a probe's four-fold frames aren't play)
       if (ms > 1000) {   // over a second: the first frame after a hidden page, else a stall (the page in view, no frame drawn)
         if (!hiddenSince && !document.hidden && !stopped) {
           stalls++; if (ms > stallMax) stallMax = ms;
@@ -195,7 +223,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
     },
     // the frame callback's own time and how late it started (main.js frame()); only for callbacks that drew
     work(ms, late) {
-      if (!drawn || probing) return;
+      if (!drawn || probing || paused) return;
       drawn = false;
       wbins[Math.min(BIN_MAX, ms | 0)]++; wn++; wsum += ms; if (ms > wmax) wmax = ms; if (ms > 50) wlong++;
       if ((lastIv > 100 || ms > 50) && hitchLog.length < HITCH_MAX && !stopped && !ctx.busy()) {
@@ -208,13 +236,15 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
     // a benchmark's results (the title's Benchmark button, BF.bench / benchSteps / report): a batch of its own, kind
     // 'bench', never mixed with the samples of play (which pause while a benchmark runs)
     bench(result) {
-      if (stopped) return;
+      if (stopped || paused) return;
       const body = JSON.stringify({ session, kind: 'bench', t: Math.round((performance.now() - t0) / 1000), device: device(), bench: result });
       if (body.length > 60000) return;
       fetch(URL_, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
     },
-    status: () => ({ on: !stopped, session, pending: pending.length, sent, every, sendEvery }),
+    status: () => ({ on: !stopped && !paused, paused, session, pending: pending.length, sent, every, sendEvery }),
     flush: () => send(),
+    check,
+    get live() { return !stopped && !paused; },
     stop,
   };
 }
