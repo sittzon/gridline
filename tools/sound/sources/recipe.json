@@ -1944,6 +1944,20 @@
           "end": 7.5
         }
       ]
+    },
+    "vehicle-hits": {
+      "level": -18,
+      "rate": 0.06,
+      "spread": 0.1,
+      "from": "onset",
+      "takes": [
+        {
+          "src": "vehicle_hit_tank_v1",
+          "cut": "whole",
+          "start": 1.175,
+          "end": 2.015
+        }
+      ]
     }
   },
   "music": {

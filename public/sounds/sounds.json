@@ -754,6 +754,14 @@
         312000,
         312000
       ]
+    },
+    "vehicle-hits": {
+      "files": [
+        "vehicle-hits_1"
+      ],
+      "gain": 1,
+      "rate": 0.06,
+      "spread": 0.1
     }
   },
   "music": {

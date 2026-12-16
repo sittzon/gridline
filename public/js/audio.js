@@ -397,7 +397,8 @@ export class Audio extends AudioCore {
     const c = this._chain(null, 0.55);   // (a few dB over a soldier's hit tick: heard again and again under an MG)
     if (!c) return;
     const o = c.out, t = c.when, r = 0.94 + Math.random() * 0.12;
-    if (glance) {
+    if (armour && this._sample(o, t, 'vehicle-hits', { gain: 0.9 })) {}   // recorded: a bullet on a tank's armour (a rifle's always glances), the synth below without the file
+    else if (glance) {
       this._metal(o, t, [2450 * r, 3720 * r, 5150 * r], 0.09, 0.2);
       this._tone(o, t + 0.012, 0.2, 3300 * r, 1700 * r, 0.05);
       this._noise(o, t, 0.012, { freq: 4200, q: 1.5, gain: 0.5, decay: 0.012 });
