@@ -19,64 +19,130 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-// ---- a BVH over triangles (median split), ray -> any hit before tmax
+// ---- a BVH over triangles, ray -> any hit before tmax. Flat typed arrays (it had been an object per node), split by
+// binned surface area, the triangles' corners laid out in leaf order, and the nearer child visited first: a hidden
+// triangle's rays are all blocked, mostly by what lies millimetres over it, so the blocker that ends a ray is found at
+// once (a pose of the engineer's cull 67 s -> see the commit; the answers byte for byte the same - it's any hit)
+const LEAF = 10, BINS = 12;
 function buildBVH(P, I) {
-  const n = I.length / 3, cen = new Float32Array(n * 3), bmin = new Float32Array(n * 3), bmax = new Float32Array(n * 3);
+  const n = I.length / 3, cen = new Float32Array(n * 3), tb = new Float32Array(n * 6);
   for (let t = 0; t < n; t++) for (let k = 0; k < 3; k++) {
     const a = P[I[t * 3] * 3 + k], b = P[I[t * 3 + 1] * 3 + k], c = P[I[t * 3 + 2] * 3 + k];
-    bmin[t * 3 + k] = Math.min(a, b, c); bmax[t * 3 + k] = Math.max(a, b, c); cen[t * 3 + k] = (a + b + c) / 3;
+    tb[t * 6 + k] = Math.min(a, b, c); tb[t * 6 + 3 + k] = Math.max(a, b, c); cen[t * 3 + k] = (a + b + c) / 3;
   }
   const order = new Uint32Array(n); for (let i = 0; i < n; i++) order[i] = i;
-  const nodes = [];   // { lo:[3], hi:[3], l, r, s, e }
-  const make = (s, e) => {
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    for (let i = s; i < e; i++) { const t = order[i]; for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], bmin[t * 3 + k]); hi[k] = Math.max(hi[k], bmax[t * 3 + k]); } }
-    const id = nodes.length; nodes.push({ lo, hi, l: -1, r: -1, s, e });
-    if (e - s <= 4) return id;
-    let ax = 0; for (let k = 1; k < 3; k++) if (hi[k] - lo[k] > hi[ax] - lo[ax]) ax = k;
-    const sub = Array.from(order.subarray(s, e)).sort((a, b) => cen[a * 3 + ax] - cen[b * 3 + ax]);
-    order.set(sub, s);
-    const m = (s + e) >> 1;
-    nodes[id].l = make(s, m); nodes[id].r = make(m, e);
+  const B = [], C = [];   // per node: bounds lo xyz hi xyz; [first child (its sibling next) or -1, start, count]
+  const binLo = new Float64Array(BINS * 3), binHi = new Float64Array(BINS * 3), binN = new Int32Array(BINS);
+  const area = (lx, ly, lz, hx, hy, hz) => { const x = hx - lx, y = hy - ly, z = hz - lz; return x * y + y * z + z * x; };
+  const node = (s, e) => {
+    let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+    let cx0 = Infinity, cy0 = Infinity, cz0 = Infinity, cx1 = -Infinity, cy1 = -Infinity, cz1 = -Infinity;
+    for (let i = s; i < e; i++) {
+      const t = order[i] * 6, u = order[i] * 3;
+      if (tb[t] < lx) lx = tb[t]; if (tb[t + 1] < ly) ly = tb[t + 1]; if (tb[t + 2] < lz) lz = tb[t + 2];
+      if (tb[t + 3] > hx) hx = tb[t + 3]; if (tb[t + 4] > hy) hy = tb[t + 4]; if (tb[t + 5] > hz) hz = tb[t + 5];
+      if (cen[u] < cx0) cx0 = cen[u]; if (cen[u + 1] < cy0) cy0 = cen[u + 1]; if (cen[u + 2] < cz0) cz0 = cen[u + 2];
+      if (cen[u] > cx1) cx1 = cen[u]; if (cen[u + 1] > cy1) cy1 = cen[u + 1]; if (cen[u + 2] > cz1) cz1 = cen[u + 2];
+    }
+    const id = B.length / 6; B.push(lx, ly, lz, hx, hy, hz); C.push(-1, s, e - s);
+    if (e - s <= LEAF) return id;
+    // the best of BINS - 1 splits on each axis by the children's surface areas
+    const lo = [cx0, cy0, cz0], ext = [cx1 - cx0, cy1 - cy0, cz1 - cz0];
+    let best = Infinity, bax = -1, bk = 0;
+    for (let ax = 0; ax < 3; ax++) {
+      if (ext[ax] < 1e-9) continue;
+      binLo.fill(Infinity); binHi.fill(-Infinity); binN.fill(0);
+      const sc = BINS / ext[ax];
+      for (let i = s; i < e; i++) {
+        const t = order[i]; let k = Math.floor((cen[t * 3 + ax] - lo[ax]) * sc); if (k >= BINS) k = BINS - 1;
+        binN[k]++;
+        for (let q = 0; q < 3; q++) { if (tb[t * 6 + q] < binLo[k * 3 + q]) binLo[k * 3 + q] = tb[t * 6 + q]; if (tb[t * 6 + 3 + q] > binHi[k * 3 + q]) binHi[k * 3 + q] = tb[t * 6 + 3 + q]; }
+      }
+      const rA = new Float64Array(BINS), rN = new Int32Array(BINS);
+      let ax0 = Infinity, ay0 = Infinity, az0 = Infinity, ax1 = -Infinity, ay1 = -Infinity, az1 = -Infinity, cnt = 0;
+      for (let k = BINS - 1; k > 0; k--) {
+        if (binN[k]) { ax0 = Math.min(ax0, binLo[k * 3]); ay0 = Math.min(ay0, binLo[k * 3 + 1]); az0 = Math.min(az0, binLo[k * 3 + 2]); ax1 = Math.max(ax1, binHi[k * 3]); ay1 = Math.max(ay1, binHi[k * 3 + 1]); az1 = Math.max(az1, binHi[k * 3 + 2]); }
+        cnt += binN[k]; rN[k] = cnt; rA[k] = cnt ? area(ax0, ay0, az0, ax1, ay1, az1) : 0;
+      }
+      ax0 = Infinity; ay0 = Infinity; az0 = Infinity; ax1 = -Infinity; ay1 = -Infinity; az1 = -Infinity; cnt = 0;
+      for (let k = 0; k < BINS - 1; k++) {
+        if (binN[k]) { ax0 = Math.min(ax0, binLo[k * 3]); ay0 = Math.min(ay0, binLo[k * 3 + 1]); az0 = Math.min(az0, binLo[k * 3 + 2]); ax1 = Math.max(ax1, binHi[k * 3]); ay1 = Math.max(ay1, binHi[k * 3 + 1]); az1 = Math.max(az1, binHi[k * 3 + 2]); }
+        cnt += binN[k];
+        if (!cnt || !rN[k + 1]) continue;
+        const cost = cnt * area(ax0, ay0, az0, ax1, ay1, az1) + rN[k + 1] * rA[k + 1];
+        if (cost < best) { best = cost; bax = ax; bk = k; }
+      }
+    }
+    let m;
+    if (bax < 0) m = (s + e) >> 1;   // (all the centres in one place: halved)
+    else {
+      const sc = BINS / ext[bax]; let i = s, j = e - 1;
+      while (i <= j) {
+        let k = Math.floor((cen[order[i] * 3 + bax] - lo[bax]) * sc); if (k >= BINS) k = BINS - 1;
+        if (k <= bk) i++; else { const x = order[i]; order[i] = order[j]; order[j] = x; j--; }
+      }
+      m = i; if (m === s || m === e) m = (s + e) >> 1;
+    }
+    const kid = B.length / 6;
+    B.push(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); C.push(0, 0, 0, 0, 0, 0);   // (the two children side by side)
+    C[id * 3] = kid;
+    const fill = (slot, src) => { for (let q = 0; q < 6; q++) B[slot * 6 + q] = B[src * 6 + q]; for (let q = 0; q < 3; q++) C[slot * 3 + q] = C[src * 3 + q]; };
+    const l = node(s, m); fill(kid, l); const r = node(m, e); fill(kid + 1, r);
     return id;
   };
-  if (n) make(0, n);
-  return { nodes, order };
+  if (n) node(0, n);
+  const tv = new Float64Array(n * 9);   // each triangle's corners, in leaf order
+  for (let i = 0; i < n; i++) { const t = order[i]; for (let k = 0; k < 3; k++) for (let q = 0; q < 3; q++) tv[i * 9 + k * 3 + q] = P[I[t * 3 + k] * 3 + q]; }
+  const nodes = [{ lo: [B[0], B[1], B[2]], hi: [B[3], B[4], B[5]] }];   // (the root's box, for its callers)
+  return { nodes, order, b: Float64Array.from(B), c: Int32Array.from(C), tv };
 }
 
+const STACK = new Int32Array(256);
 function rayHits(bvh, P, I, ox, oy, oz, dx, dy, dz, tmax) {
-  const { nodes, order } = bvh, stack = [0];
+  const { b, c, tv } = bvh;
+  if (!c.length) return false;
   const ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
-  while (stack.length) {
-    const nd = nodes[stack.pop()];
-    let t0 = 0, t1 = tmax;
-    for (let k = 0; k < 3; k++) {
-      const o = k === 0 ? ox : k === 1 ? oy : oz, inv = k === 0 ? ix : k === 1 ? iy : iz;
-      let a = (nd.lo[k] - o) * inv, b = (nd.hi[k] - o) * inv;
-      if (a > b) { const c = a; a = b; b = c; }
-      if (a > t0) t0 = a; if (b < t1) t1 = b;
-      if (t0 > t1) break;
-    }
-    if (t0 > t1) continue;
-    if (nd.l < 0) {
-      for (let i = nd.s; i < nd.e; i++) {
-        const t = order[i];
-        const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
-        const e1x = P[b] - P[a], e1y = P[b + 1] - P[a + 1], e1z = P[b + 2] - P[a + 2];
-        const e2x = P[c] - P[a], e2y = P[c + 1] - P[a + 1], e2z = P[c + 2] - P[a + 2];
+  const enter = (nd) => {   // where the ray enters node nd's box (Infinity: it misses, or past tmax)
+    const o = nd * 6;
+    let a = (b[o] - ox) * ix, e = (b[o + 3] - ox) * ix; if (a > e) { const x = a; a = e; e = x; }
+    let t0 = a > 0 ? a : 0, t1 = e < tmax ? e : tmax;
+    a = (b[o + 1] - oy) * iy; e = (b[o + 4] - oy) * iy; if (a > e) { const x = a; a = e; e = x; }
+    if (a > t0) t0 = a; if (e < t1) t1 = e;
+    a = (b[o + 2] - oz) * iz; e = (b[o + 5] - oz) * iz; if (a > e) { const x = a; a = e; e = x; }
+    if (a > t0) t0 = a; if (e < t1) t1 = e;
+    return t0 > t1 ? Infinity : t0;
+  };
+  if (enter(0) === Infinity) return false;
+  let sp = 0, nd = 0;
+  for (;;) {
+    const kid = c[nd * 3];
+    if (kid < 0) {
+      const s = c[nd * 3 + 1], e = s + c[nd * 3 + 2];
+      for (let i = s; i < e; i++) {
+        const o = i * 9, ax = tv[o], ay = tv[o + 1], az = tv[o + 2];
+        const e1x = tv[o + 3] - ax, e1y = tv[o + 4] - ay, e1z = tv[o + 5] - az;
+        const e2x = tv[o + 6] - ax, e2y = tv[o + 7] - ay, e2z = tv[o + 8] - az;
         const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
         const det = e1x * px + e1y * py + e1z * pz;
         if (Math.abs(det) < 1e-14) continue;
-        const inv = 1 / det, sx = ox - P[a], sy = oy - P[a + 1], sz = oz - P[a + 2];
+        const inv = 1 / det, sx = ox - ax, sy = oy - ay, sz = oz - az;
         const u = (sx * px + sy * py + sz * pz) * inv; if (u < 0 || u > 1) continue;
         const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
         const v = (dx * qx + dy * qy + dz * qz) * inv; if (v < 0 || u + v > 1) continue;
         const tt = (e2x * qx + e2y * qy + e2z * qz) * inv;
         if (tt > 1e-6 && tt < tmax) return true;
       }
-    } else { stack.push(nd.l, nd.r); }
+      if (!sp) return false;
+      nd = STACK[--sp];
+    } else {
+      const tl = enter(kid), tr = enter(kid + 1);
+      if (tl === Infinity && tr === Infinity) { if (!sp) return false; nd = STACK[--sp]; }
+      else if (tr === Infinity) nd = kid;
+      else if (tl === Infinity) nd = kid + 1;
+      else if (tl <= tr) { STACK[sp++] = kid + 1; nd = kid; }
+      else { STACK[sp++] = kid; nd = kid + 1; }
+    }
   }
-  return false;
 }
 
 const TRI_PTS = [[1 / 3, 1 / 3, 1 / 3], [0.98, 0.01, 0.01], [0.01, 0.98, 0.01], [0.01, 0.01, 0.98], [0.495, 0.495, 0.01], [0.01, 0.495, 0.495], [0.495, 0.01, 0.495],
@@ -96,12 +162,14 @@ function pieces(P, I) {
 
 // is any triangle of another piece within d of point p? (BVH over the blockers, `own` the piece to leave out)
 function nearOther(bvh, P, I, piece, own, px, py, pz, d) {
-  const { nodes, order } = bvh, stack = [0], d2 = d * d;
+  const { b, c, order } = bvh, stack = [0], d2 = d * d;
+  if (!c.length) return false;
   while (stack.length) {
-    const nd = nodes[stack.pop()];
-    if (px < nd.lo[0] - d || px > nd.hi[0] + d || py < nd.lo[1] - d || py > nd.hi[1] + d || pz < nd.lo[2] - d || pz > nd.hi[2] + d) continue;
-    if (nd.l >= 0) { stack.push(nd.l, nd.r); continue; }
-    for (let i = nd.s; i < nd.e; i++) {
+    const nd = stack.pop(), o = nd * 6;
+    if (px < b[o] - d || px > b[o + 3] + d || py < b[o + 1] - d || py > b[o + 4] + d || pz < b[o + 2] - d || pz > b[o + 5] + d) continue;
+    const kid = c[nd * 3];
+    if (kid >= 0) { stack.push(kid, kid + 1); continue; }
+    for (let i = c[nd * 3 + 1], e = i + c[nd * 3 + 2]; i < e; i++) {
       const t = order[i]; if (piece[t] === own) continue;
       if (pointTri2(P, I, t, px, py, pz) < d2) return true;
     }

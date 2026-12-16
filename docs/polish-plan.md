@@ -645,6 +645,17 @@ move. Kessar's own versions after Vael's are approved on the reel.
   outline) and an elastic net over the cover (`helmet_net`, baked); every sole its lugs, chevrons in rows, and a rib
   round its side (`sole_tread`, baked: seen running away and prone); the gloves seams down every finger's sides and the
   work glove's gauntlet its stitching and strap (`glove_seams`, baked). The rifleman ~41.7k texels of baked detail.
+- *Kessar's (2026-12-16), after Vael's medic and engineer were approved:* all three at the rifleman's detail. The
+  rifleman's own chest rig, an older army's (`kessar_rig`: three tall magazine pouches under flaps closed by toggles,
+  a grenade pouch each side, an H-harness), canvas ammunition pouches either side of the buckle and an entrenching
+  tool (`BELT_KIT['rifleman_k']`); the medic Vael's chest rig and belt under her boonie, its brim stitched round in
+  rings; the engineer's suspenders laid as straps over the shirt (`kessar_webbing`: steel slides, a flapped pouch),
+  his ammunition pouches; the steel helmet's cover netted (`helmet_net`). **Boots, every class:** a toe box (the bare
+  foot is 2-3 cm tall at the toes, and flattened it had been a flap on a sole running on past the boot's toe), the
+  sole cut to the finished boot's outline 4 mm proud, and toe spring (1 cm at the tip: flat to it, a running foot
+  rolling onto its ball dug its toe in and the ground solver lifted the stride's planted foot). **The far level** is
+  remeshed from the soldier before the hidden triangles are culled (`proxy_shape`): culled, a gap opened its inside
+  to the remesher and the medic's came out in 194 pieces, shards when decimated (26 now; the others 2-9).
 
 ### 2c. Materials and weathering - M
 - **A material mask** in the texture set (cloth / webbing / hard shell / rubber / metal / skin) driving roughness,
