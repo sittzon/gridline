@@ -13,12 +13,15 @@ import { faceOf, faceCfg, lookWorld, faceImpulse } from './faces.js';
 // pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing.
 // small: the half-size maps (albedoSmall / normalSmall, 1024: build_characters.py write_small), for phones and tablets,
 // where a soldier is never drawn big enough to read the 2048 ones; files from before them have none (the full ones)
-export async function loadCharacters(base = '/models/', pre = null, { small = false } = {}) {
+// over: the characters already loaded, when this is a pack of alternate models (tools/blender/build_alt.py,
+// public/models/alt/: Settings > Graphics > Alternate soldier models): each of its classes is a mesh on its base class's
+// skeleton (c.base), and plays that class's clips (its own tracks and paces too) and first-person arms
+export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null } = {}) {
   const get = (f, p) => (p || fetch(base + f)).then((r) => { if (!r.ok) throw new Error(f + ' ' + r.status); return r; });
   const [manifest, bin] = await Promise.all([get('characters.json', pre?.json).then((r) => r.json()), get('characters.bin', pre?.bin).then((r) => r.arrayBuffer())]);
-  const nb = manifest.boneNames.length;
-  const clips = {};
-  for (const [name, c] of Object.entries(manifest.clips)) clips[name] = { ...c, data: new Float32Array(bin, c.off, c.frames * nb * 7) };
+  const nb = over ? over.nb : manifest.boneNames.length;
+  const clips = over ? over.clips : {};
+  if (!over) for (const [name, c] of Object.entries(manifest.clips)) clips[name] = { ...c, data: new Float32Array(bin, c.off, c.frames * nb * 7) };
   // decoded off the main thread (createImageBitmap), so uploading them is a copy rather than a decode that holds up
   // the title screen; no colour conversion - normal maps must arrive as they were authored
   const loadImg = (src) => typeof createImageBitmap === 'function'
@@ -47,13 +50,15 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
     // cut above draws meanwhile, and for a manifest from before them
     const FP = c.fp && c.fp.file && { file: base + c.fp.file, vc: c.fp.vc, io: c.fp.io, count: c.fp.ic, u32: c.fp.u32, bones: c.fp.bones || [],
       albedo: base + ((small && c.fp.albedoSmall) || c.fp.albedo), normal: base + ((small && c.fp.normalSmall) || c.fp.normal) };   // (its mesh a file of its own, fetched with the maps)
-    if (FP) classes[name].fp = FP;
+    const baseDef = over && over.classes[c.base || name];
+    if (over && !baseDef) throw new Error(`alternate model ${name}: no class ${c.base || name} to play it as`);
+    if (FP) classes[name].fp = FP; else if (baseDef?.fp) classes[name].fp = baseDef.fp;   // (an alternate: its base class's first-person arms)
     // the bones those triangles' vertices are weighted to at all, and every bone above them (forward kinematics runs
     // down from the root): the first-person arms are animated on these alone (animate's p.arms), ~half the skeleton -
     // legs, neck, head and face had been posed every frame for a mesh that never reads them
     const used = new Uint8Array(c.bones.length);
     for (const v of keep) for (let k = 0; k < 4; k++) if (V[v * 32 + 28 + k] > 0) used[V[v * 32 + 24 + k]] = 1;
-    if (FP) for (const j of FP.bones) used[j] = 1;   // (and the first-person mesh's, from the manifest)
+    for (const j of classes[name].fp?.bones || []) used[j] = 1;   // (and the first-person mesh's, from the manifest)
     for (let i = c.bones.length - 1; i >= 0; i--) if (used[i]) for (let j = c.bones[i].parent; j >= 0 && !used[j]; j = c.bones[j].parent) used[j] = 1;
     classes[name].armBones = Int16Array.from(c.bones.flatMap((b, i) => (used[i] ? [i] : [])));
     // the eyeballs' centres in the rest pose (a sphere fitted to each eye's vertices, material 5: their mean sits
@@ -69,6 +74,7 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
     // the class's own tracks laid over the shared clips (build_characters.py CLASS_TRACKS: the hips and limbs put on the
     // ground on this class's skeleton), once here; a manifest from before them has none
     classes[name].clips = clips;
+    if (baseDef) { classes[name].clips = baseDef.clips; continue; }   // (an alternate: its base class's clips, tracks and paces)
     if (c.clips) {
       const own = { ...clips };
       for (const [cn, t] of Object.entries(c.clips)) {

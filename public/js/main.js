@@ -395,6 +395,7 @@ async function streamDetail() {
     boot('characters installed');
     charFrame.palette = new Float32Array(64 * characters.nb * 12);
     CHARS = characters;
+    useAltModels();
   } catch (error) { console.warn('Optional battlefield models unavailable', error); }
   // the startup timeline, once a page load (npm run telemetry prints it as 'startup', per device; warm = from the
   // service worker's cache)
@@ -740,7 +741,25 @@ function classDef(cls, team) {
   const k = cls + (team === 1 ? 8 : 0);
   if (classDefs[k]) return classDefs[k];
   const name = (CLASS_NAMES[cls] || 'RIFLEMAN').toLowerCase();
-  return (classDefs[k] = (team === 1 && CHARS.classes[name + '_k']) || CHARS.classes[name] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0]);
+  const alt = settings.altModels && altChars && ((team === 1 && altChars['alt:' + name + '_k']) || altChars['alt:' + name]);   // (an alternate of the Vael class stands in for both sides' until there's one of the Kessar make)
+  return (classDefs[k] = alt || (team === 1 && CHARS.classes[name + '_k']) || CHARS.classes[name] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0]);
+}
+// Alternate soldier models (Settings > Graphics, gl.altModels, off by default; the client's alone - cosmetic): a pack
+// of other meshes for the classes (tools/blender/build_alt.py -> public/models/alt/), each on its base class's skeleton
+// and playing its clips, fetched the first time the switch is on, then swapped in and out by classDef. Classes named
+// 'alt:<class>' beside the built ones (their rigs, rows and renderer classes apart)
+let altChars = null, altLoading = null;
+function useAltModels() {
+  classDefs.length = 0;
+  if (!settings.altModels || altChars || altLoading || !CHARS || !renderer) return;
+  altLoading = loadCharacters('/models/alt/', null, { small: smallMaps(), over: CHARS }).then(async (a) => {
+    const add = {}, baseOf = {};
+    for (const [n, c] of Object.entries(a.classes)) { c.name = 'alt:' + n; add[c.name] = c; baseOf[c.name] = n; }
+    await renderer.addCharacters({ classes: add }, baseOf);
+    Object.assign(CHARS.classes, add);
+    altChars = add; classDefs.length = 0;
+    boot('alternate models installed');
+  }).catch((e) => console.warn('alternate soldier models unavailable:', e?.message || e)).finally(() => { altLoading = null; });
 }
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
 const off0 = (act) => (act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0);   // (a throw or setting down has the gun already: no low ready under it)
@@ -901,6 +920,7 @@ const settings = {
   music: Number(localStorage.getItem('gl.music') ?? 0.6),   // the score's level, times Volume
   grain: localStorage.getItem('gl.grain') !== '0',
   deploySoldier: localStorage.getItem('gl.deploySoldier') === '1',
+  altModels: localStorage.getItem('gl.altModels') === '1',
   lineup: localStorage.getItem('gl.lineup') === '1',   // the round end's line-up of the winners' top three (portraitSoldier: off unless switched on)   // the soldier beside the deploy panel (portraitSoldier: off unless switched on)   // film grain in the final image (on unless switched off)
   post: postFxStored(),   // the post effects on (Settings > Post effects, POST_FX)
   // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (offered
@@ -928,7 +948,7 @@ startSound();   // (the context at once: running where the browser allows sound 
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
-$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier; $('#lineup').checked = settings.lineup;
+$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier; $('#altModels').checked = settings.altModels; $('#lineup').checked = settings.lineup;
 $('#scenery').value = settings.scenery;
 // what the scenery choice draws, said under it (Auto names the level it picked)
 function sceneryNote() {
@@ -1022,12 +1042,12 @@ const SAVE = {
   vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
-  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), lineup: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
+  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), altModels: () => localStorage.setItem('gl.altModels', settings.altModels ? '1' : '0'), lineup: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
 };
 for (const [id, k, kind] of POST_FX) SAVE[id] = () => localStorage.setItem('gl.post.' + k, kind === 'select' ? settings.post[k] : settings.post[k] ? '1' : '0');
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; settings.lineup = $('#lineup').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; if (settings.altModels !== $('#altModels').checked) { settings.altModels = $('#altModels').checked; useAltModels(); } settings.lineup = $('#lineup').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
   for (const [id, k, kind] of POST_FX) settings.post[k] = kind === 'select' ? $('#' + id).value : $('#' + id).checked;
   renderer?.setPostFx(settings.post);
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
@@ -1479,6 +1499,9 @@ function wildfire(eye, dt) {
 
 // ---- screen-space heat shimmer & shockwaves for the composite pass ----
 const heatU = new Float32Array(24), shockU = new Float32Array(12), projTmp = { x: 0, y: 0, d: 0 };
+// dev (the model lab's effects, BF.fxRate): the particles, blasts' shockwaves and heat haze run at this share of time -
+// slow motion, or 0 to hold a frame (the game's own clock and sounds run on)
+const fxRate = () => (window.BF?.fxRate >= 0 ? window.BF.fxRate : 1);
 function screenFx(eye, fov, dt) {
   heatU.fill(0); shockU.fill(0);
   const cs = cssSize(renderer.canvas), W = cs.w || 1, H = cs.h || 1, tf = 2 * Math.tan(fov / 2);
@@ -1491,7 +1514,7 @@ function screenFx(eye, fov, dt) {
     if (rv.burning && rv.alive) src.push([rv.x, rv.y + 2.6, rv.z, 2.5, 0.8]);
     else if (rv.alive && VDEF[rv.type].tracked && (rv.occ & 1)) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.2, -2.6, [0, 0, 0]); src.push([p[0], p[1], p[2], 1.8, 0.62]); }   // engine deck haze
   }
-  for (let i = G.heat.length - 1; i >= 0; i--) { const h = G.heat[i]; h.t += dt; if (h.t > h.life) { G.heat.splice(i, 1); continue; } src.push([h.x, h.y, h.z, h.r, 1 - h.t / h.life]); }
+  for (let i = G.heat.length - 1; i >= 0; i--) { const h = G.heat[i]; h.t += dt * fxRate(); if (h.t > h.life) { G.heat.splice(i, 1); continue; } src.push([h.x, h.y, h.z, h.r, 1 - h.t / h.life]); }
   let n = 0;
   const vh = G.vmHeatPt, vp = vh && toScreen(vh[0], vh[1], vh[2]);
   if (vp) heatU.set([vp[0], vp[1], 0.16, vh[3]], n++ * 4);   // (the first-person barrel's: a band rising off it)
@@ -1503,7 +1526,7 @@ function screenFx(eye, fov, dt) {
   // shockwaves expand at ~340 m/s for a third of a second
   let m = 0;
   for (let i = G.shocks.length - 1; i >= 0; i--) {
-    const sh = G.shocks[i]; sh.t += dt;
+    const sh = G.shocks[i]; sh.t += dt * fxRate();
     if (sh.t > 0.35) { G.shocks.splice(i, 1); continue; }
     if (m >= 3) continue;
     const p = toScreen(sh.x, sh.y, sh.z); if (!p) continue;
@@ -8012,7 +8035,7 @@ function frameBody(now) {
   fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(fx.max * cpu.c.budget);
   fx.keepMax = deviceClass() === 'desktop' ? 0 : Math.max(330, Math.round(450 * cpu.c.budget));   // (a phone's kept particles: room for ~6 smoke screens at once - smoke hides soldiers from a phone's player as from anyone's)
   fx.sceneMax = deviceClass() === 'desktop' ? 0 : Math.round(500 * cpu.c.budget);   // (the scenery's kept particles - rocket trails, powder - a ceiling of their own, apart from the smoke screens')
-  fx.update(dt, renderer.E.wind);
+  fx.update(dt * fxRate(), renderer.E.wind);
   pm('v.particles');
   // falling building blocks that hit the ground
   for (const l of fx.landed.splice(0)) {

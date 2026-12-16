@@ -283,7 +283,7 @@ else if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) 
   const args = process.argv.slice(2), only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
   let notes = {};   // the user's verdicts from the lab (server.js), beside the findings
   notes = readNotes();
-  let assets = runChecks();
+  let assets = [...runChecks(), ...(await import('./fx.js')).fxAssets()];   // (and the effects, fx.js: their notes)
   if (only) assets = assets.filter((a) => a.id.includes(only));
   if (args.includes('--json')) console.log(JSON.stringify(assets.map((a) => ({ ...a, feedback: notes[a.id] ?? null })), null, 2));   // (no process.exit: it cut a piped write off at 64 KB)
   else report(assets, args, only, notes);

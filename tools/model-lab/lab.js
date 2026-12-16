@@ -17,13 +17,16 @@ import { CLASS_NAMES, FACTIONS, WEAPONS, PRIMARIES, OPTICS, GRIPS, MUZZLES, attB
 import { VDEF, hullBoxes } from '/shared/vehicles.js';
 import { SIGNATURE } from '/shared/map.js';
 import { cssSize } from '/js/layout.js';
+import { FX_TAGS, fxOf } from '/lab/fx.js';
+import { E as EV, HIT } from '/shared/protocol.js';
+import { BOOM, SURFACE } from '/shared/constants.js';
 
 const { PI, sin, cos, atan2, asin, hypot, max, min, round, log, exp, abs } = Math;
 const until = (cond) => new Promise((done) => { const t = setInterval(() => { if (cond()) { clearInterval(t); done(); } }, 100); });
 const el = (tag, props = {}, parent = null, kids = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); parent?.append(e); return e; };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-const KINDS = [['char', 'Characters'], ['clip', 'Animations'], ['veh', 'Vehicles'], ['weapon', 'Weapons'], ['prop', 'Props'], ['struct', 'Structures'], ['show', 'Showpieces'], ['legacy', 'Legacy']];
+const KINDS = [['char', 'Characters'], ['clip', 'Animations'], ['veh', 'Vehicles'], ['weapon', 'Weapons'], ['prop', 'Props'], ['struct', 'Structures'], ['show', 'Showpieces'], ['fx', 'Effects'], ['legacy', 'Legacy']];
 const VEH = { tank: [0, 0], tankb: [0, 1], jeep: [1, 0], jeepb: [1, 1], heli: [2, 0], helib: [2, 1], boat: [4, 0],
   apc: [5, 0], apcb: [5, 1], aa: [6, 0], aab: [6, 1], theli: [7, 0], thelib: [7, 1], hmg: [8, 0], tow: [9, 0] };   // [type (VT), make]
 // the Showpieces drawn as the game draws them rather than as loose meshes: the strike round's flyable bomber
@@ -69,6 +72,9 @@ const S = {
   ortho: false,           // near-orthographic: a long lens from far off (ORTHO_FOV), for lining parts up
   look: { yaw: 0, pitch: -0.05 },   // first person: where the player looks (dragging turns it)
   fpAds: false, fpReload: -1,       // first person: aimed; a reload frozen at that point (-1: none)
+  // an effect (the Effects tab, fx.js): the share of time it runs at (BF.fxRate: slow motion, 0 holds the frame), fired
+  // again every fxEvery s (effect time) with Repeat, a laid one running, its variant (per effect), its sound
+  fxRate: 1, fxRepeat: false, fxEvery: 2, fxRun: true, fxVar: {}, fxSound: true, fxT: 0, fxAcc: 0, fxHold: 0,
 };
 // fixed views, round the asset as it stands (S.turn): [camera yaw from its front, pitch]. Front looks at the asset's
 // front (its -Z, the way a weapon points and a vehicle drives); right at its right side (+X). In the address too:
@@ -357,6 +363,7 @@ function layout(a) {
 }
 // how big an asset is (metres), for the camera and the row of levels
 function extent(a) {
+  if (a.kind === 'fx') { const [r, h] = fxOf(a.name)?.size || [3, 3]; return { lo: [-r, 0, -r], hi: [r, h, r] }; }
   if (soldierish(a)) return { lo: [-0.4, 0, -0.4], hi: [0.4, 1.85, 0.4] };
   if (a.id === 'show:bomber') return { lo: [-15.8, 0, -11.2], hi: [15.8, 8.1, 12.8] };   // (bb_body's box, lifted 2.1 m: frame)
   const BK = a.bunker && bunkerOf(a);
@@ -382,6 +389,7 @@ function frame(now) {
   if (S.reel) return;   // (the reel has the stage: reel.js sets the soldiers and the camera, a step of game time a frame)
   const a = asset();
   if (!a) return;
+  if (a.kind === 'fx') return fxFrame(a, dt);
   if (isPrim(a) !== primOn) { primOn = isPrim(a); BF.primitiveSoldiers = primOn; }
   S.turn += S.spin * dt;
   const clip = clipOf(a), C = clip && BF.chars.CHARS.clips[clip];
@@ -452,6 +460,72 @@ function frame(now) {
   R.shadowOrigin = S.stage === 'studio' ? stageAt : null; stageAt[0] = stage.x; stageAt[1] = stage.y; stageAt[2] = stage.z;
   if (R.skip.clouds && R.cloudDome && R.cloudDome !== clearedDome && R.clearCloudDome()) clearedDome = R.cloudDome;
   holdCam();
+}
+// ---------------- an effect (the Effects tab: fx.js)
+// fired as the game fires it, at the stage's middle: blasts as the server's E.EXPLODE through main.js's processEvents
+// (particles, dust ring, scorch, light, shockwave and sound as in a match), the rest by the same calls main.js makes, at
+// its rates. BF.fxRate slows the particles, shockwaves and heat haze (0 holds the frame); the sounds play at their own
+// speed when fired. In the studio the plate is the ground (fx.map: the map, with the land under the stage raised to
+// it), so what falls lands on it; a blast's dust ring and scorch are main.js's, laid on the map's own land - on the map.
+const fxWallM = mat4.create(), fxWall = [];
+let fxMap = null, fxLive = 0;
+function fxGround() {   // (fx.map in the studio: the land under the plate at the plate's height)
+  const fx = BF.fx; if (!fx) return;
+  if (S.stage !== 'studio') { if (fxMap && fx.map === fxMap) fx.map = BF.map; fxMap = null; return; }
+  if (fx.map === fxMap && fxMap && Object.getPrototypeOf(fxMap) === BF.map) return;
+  const m = BF.map, R2 = 30 * 30;
+  fxMap = Object.create(m, { heightAt: { value: (x, z) => ((x - stage.x) ** 2 + (z - stage.z) ** 2 < R2 ? stage.y : m.heightAt(x, z)) } });
+  fx.map = fxMap;
+}
+function fxCtx(f, dt) {
+  const c = camPose(); let tx = c.pos[0] - stage.x, tz = c.pos[2] - stage.z; const l = hypot(tx, tz) || 1; tx /= l; tz /= l;
+  const w = R.E?.wind || [0, 0, 0];
+  return { fx: BF.fx, audio: S.fxSound ? BF.audio : null, G: BF.G, E: EV, BOOM, HIT, SURFACE, P: [stage.x, stage.y, stage.z], toCam: [tx, tz], side: [-tz, tx],
+    wind: [w[0] * w[2], w[1] * w[2]], v: S.fxVar[f.id] ?? f.variants?.[0]?.[0], t: S.fxT, dt, rnd: (a, b) => a + Math.random() * (b - a),
+    push: (e) => BF.G.events.push({ tick: BF.G.renderTick ?? 0, ...e }) };
+}
+function fxFire(f) {
+  try { f.fire(fxCtx(f, 0)); } catch (e) { console.warn('model lab: effect', f.id, e); }
+}
+// the bar's Fire (or space): fired once; a laid effect started or stopped
+function fxGo(a) {
+  const f = fxOf(a.name); if (!f) return;
+  if (f.hold) { S.fxRun = !S.fxRun; drawBar(); }
+  else { S.fxAcc = 0; fxFire(f); }
+}
+function fxFrame(a, dt) {
+  const f = fxOf(a.name);
+  BF.debugViewModel = null; BF.debugSoldiers = []; BF.debugVehicles = []; BF.debugBunkers = [];
+  hits.length = 0;
+  fxGround();
+  BF.fxRate = S.fxRate;
+  const edt = dt * S.fxRate; S.fxT += edt;
+  if (f?.fire && S.fxRepeat && S.fxRate > 0 && (S.fxAcc += edt) >= S.fxEvery) { S.fxAcc = 0; fxFire(f); }
+  if (f?.hold && S.fxRun && edt > 0) {
+    try {
+      if (!f.hold.rate) f.hold.call(fxCtx(f, edt));
+      else for (S.fxHold += edt * f.hold.rate; S.fxHold >= 1; S.fxHold--) f.hold.call(fxCtx(f, 1 / f.hold.rate));
+    } catch (e) { console.warn('model lab: effect', f.id, e); S.fxRun = false; drawBar(); }
+  }
+  // a wall behind the point, facing the camera (bullet impacts strike it)
+  const list = [];
+  if (f?.wall) {
+    const c = camPose(), yaw = atan2(c.pos[0] - stage.x, c.pos[2] - stage.z);
+    mat4.compose(fxWallM, stage.x - sin(yaw) * 0.15, stage.y + 1.2, stage.z - cos(yaw) * 0.15, yaw, 0, 0, 2.4, 2.4, 0.3);
+    fxWall[0] = { shape: SHAPE.BOX, m: fxWallM, col: f.wall.col, mat: MAT[f.wall.mat] ?? MAT.CONCRETE, wear: 0.3, name: 'wall', lod: 0 };
+    list.push(fxWall[0]);
+  }
+  BF.debugMeshes = S.stage === 'studio' && S.plate ? list.concat(platform(extent(a), 1)) : list;
+  R.shadowOrigin = S.stage === 'studio' ? stageAt : null; stageAt[0] = stage.x; stageAt[1] = stage.y; stageAt[2] = stage.z;
+  if (R.skip.clouds && R.cloudDome && R.cloudDome !== clearedDome && R.clearCloudDome()) clearedDome = R.cloudDome;
+  holdCam();
+  // the card's live numbers, 4 times a second
+  const now = performance.now();
+  if (now - fxLive > 250) {
+    fxLive = now;
+    const live = card.querySelector('.fxlive');
+    if (live && BF.fx) live.textContent = `${BF.fx.p.length} particles · ${BF.fx.debris.length} debris · ${BF.fx.lights.length} lights · ${S.fxT.toFixed(1)} s of effect time`;
+  }
 }
 // The hitboxes (the bar's 'hitboxes', key x): what the server's shots test, drawn as wireframes over the frame. A
 // soldier's are rayPlayer's in shared/sim.js - a head box and a body box, upright in the world (they don't turn with
@@ -653,7 +727,9 @@ function drawList() {
 }
 
 function pick(id) {
+  const was = asset()?.kind;
   S.id = id; const a = asset();
+  if (a.kind === 'fx' || was === 'fx') { S.fxT = 0; S.fxAcc = 0; S.fxHold = 0; S.fxRun = true; applyToggles(); }   // (a laid effect starts laid)
   if (a.kind !== S.kind) { S.kind = a.kind; drawTabs(); }
   S.u = 0; S.clip = a.kind === 'char' ? S.clip : null;   // (S.bare, no weapon, is kept from clip to clip: the user's setting)
   drawList(); drawCard(); drawBar(); fit();
@@ -740,6 +816,13 @@ function drawCard() {
   if (a.kind === 'char') nums = table([['', 'lod0', 'lod1', 'lod2'], ['triangles', ...a.tris.map(fmt)], ['vertices', ...a.lods.map((l) => fmt(l.verts))], ['vs lod0', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]) + `<p class="dim">${a.bones} bones · ${a.height} m</p>`;
   else if (a.kind === 'clip') nums = `<p>${a.frames} frames at ${a.fps} fps · ${a.secs} s${a.loop ? ' · loops' : ''}${a.speed ? ` · ${a.speed} m/s` : ''} · largest step ${a.peakStepDeg}°</p>` +
     (a.mocap ? `<p class="dim">Motion capture: ${esc(a.mocap)}, ${a.cams} cameras${a.legScale ? ` · legs scaled ×${a.legScale.toFixed(2)} to the rig's` : ' · putting it on the rig…'}</p><p><label><input type="checkbox" id="mlcut_inplace"${S.mocapInPlace ? ' checked' : ''}> in place (the hips kept over the spot)</label></p>` + cutPanel(a) : '');
+  else if (a.kind === 'fx') {
+    const f = fxOf(a.name) || {};
+    nums = `<p>${esc(f.seen)}</p><p class="dim">${esc(f.group)} · ${f.hold ? `laid continuously${f.hold.rate ? `, ${f.hold.rate} a second` : ', every frame'}` : 'fired once (space)'} · <code>${esc(a.name)}</code> in tools/model-lab/fx.js</p>` +
+      (f.ground && S.stage === 'studio' ? '<p class="note">Its dust ring and scorch are laid on the map\'s own ground: Stage <b>on the map</b> shows them.</p>' : '') +
+      (f.water ? '<p class="note">It needs water under it: Stage <b>on the map</b>, on a map by the sea (the archipelago\'s), with the camera over the water.</p>' : '') +
+      '<p class="dim fxlive">…</p>';
+  }
   else if (a.bunker) { const E = extent(a); nums = `<p class="dim">Drawn from primitives by the game (<code>writeBunker</code> in main.js) round the server's own colliders, as laid out on Bitter Saddle's strike base (seed 20) · ${E.hi.map((v, k) => round((v - E.lo[k]) * 10) / 10).join(' × ')} m</p>`; }
   else {
     nums = table([['', 'full', '_l1', '_l2'], ['triangles', ...a.tris.map(fmt)], ['vs full', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]);
@@ -748,12 +831,12 @@ function drawCard() {
   }
   const finds = a.findings.length ? a.findings.map((f, i) => `<li class="${f.sev}">${f.mesh ? `<code>${esc(f.mesh)}</code> ` : ''}${esc(f.text)}${f.frame != null ? ` <button data-frame="${f.frame}">see frame ${f.frame}</button>` : ''}${/^(lod|.*_l[12])/.test(f.mesh || '') ? ` <button data-lod="${/l2|lod2/.test(f.mesh) ? 2 : 1}">show</button>` : ''}</li>`).join('') : '<li class="ok">nothing found</li>';
   card.innerHTML = `<h2>${esc(a.label || a.name)}</h2><div class="id">${esc(a.id)}</div>${nums}
-    <div class="onscreen" title="every triangle drawn for this asset in the frame: all its meshes and subassemblies as placed (wheels, links, guns, held weapons, attachments, soldiers at their level, first-person arms), not the studio plate"><b class="ost">…</b><details><summary>by mesh</summary><table><thead><tr><th>mesh</th><th></th><th>triangles</th></tr></thead><tbody></tbody></table></details></div>
-    <h3>Checks</h3><ul class="finds">${finds}</ul>
+    <div class="onscreen"${a.kind === 'fx' ? ' hidden' : ''} title="every triangle drawn for this asset in the frame: all its meshes and subassemblies as placed (wheels, links, guns, held weapons, attachments, soldiers at their level, first-person arms), not the studio plate"><b class="ost">…</b><details><summary>by mesh</summary><table><thead><tr><th>mesh</th><th></th><th>triangles</th></tr></thead><tbody></tbody></table></details></div>
+    ${a.kind === 'fx' ? '' : `<h3>Checks</h3><ul class="finds">${finds}</ul>`}
     ${a.meshes ? `<h3 title="measure.js: pieces that nearly line up, pass through a thin wall, or float just off another">Measured</h3><ul class="finds meas"><li class="dim">measuring…</li></ul>` : ''}
     <h3>Your feedback</h3>
     <div class="stars">${[1, 2, 3, 4, 5].map((k) => `<button data-star="${k}" class="${n.rating >= k ? 'on' : ''}">★</button>`).join('')}<span class="dim">${n.at ? `saved ${new Date(n.at).toLocaleString()}` : ''}</span></div>
-    <div class="tags">${TAGS.map((t) => `<button data-tag="${esc(t)}" class="${n.tags?.includes(t) ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>
+    <div class="tags">${(a.kind === 'fx' ? FX_TAGS : TAGS).map((t) => `<button data-tag="${esc(t)}" class="${n.tags?.includes(t) ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>
     <textarea placeholder="What's wrong, what's good, where to look (the view is saved with the note)">${esc(n.text)}</textarea>
     <div class="row"><button class="save">Save note</button><button class="snap">Save note + screenshot</button>${S.notes[a.id] ? '<button class="fixed" title="the note is dealt with: it leaves the list of open feedback (kept under Fixed, and Undo brings it back)">Mark fixed</button>' : ''}<span class="msg"></span></div>
     <div class="shots">${(n.shots || []).map((s) => `<a href="/lab/out/${esc(s.file)}" target="_blank" title="${esc(s.caption)}"><img src="/lab/out/${esc(s.file)}"></a>`).join('')}</div>
@@ -821,13 +904,22 @@ function drawBar() {
   const clip = clipOf(a), C = clip && BF.chars.CHARS.clips[clip];
   const opt = (v, cur, label = v) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${label}</option>`;
   const heldSelect = () => `<select class="weapon" title="what the soldier holds: every primary, the launcher, knife and pistol">${HELD.map((h) => opt(h.key, `${S.weapon}:${S.weapon === 0 ? S.prim : 0}`, h.name)).join('')}</select>`;
-  bar.innerHTML = `
+  const F = a.kind === 'fx' ? fxOf(a.name) : null;
+  bar.innerHTML = F ? `
+    <div class="grp"><label>Effect</label>${F.fire ? '<button class="fxfire" title="fire it (space)">Fire</button>' : `<button class="fxrun" title="lay it or stop (space)">${S.fxRun ? 'Stop' : 'Run'}</button>`}
+      ${F.variants ? `<select class="fxvar">${F.variants.map(([v, label]) => opt(v, S.fxVar[F.id] ?? F.variants[0][0], label)).join('')}</select>` : ''}
+      ${F.fire ? `<label class="chk"><input type="checkbox" class="fxrep" ${S.fxRepeat ? 'checked' : ''}>repeat every</label><select class="fxevery">${[0.5, 1, 2, 4, 8].map((v) => opt(v, S.fxEvery, `${v} s`)).join('')}</select>` : ''}
+      <label>speed</label><select class="fxrate">${[[1, '1×'], [0.5, '½×'], [0.25, '¼×'], [0.1, '⅒×'], [0, 'hold']].map(([v, l]) => opt(v, S.fxRate, l)).join('')}</select>
+      <label class="chk" title="its sound, as the game plays it (always at full speed)"><input type="checkbox" class="fxsound" ${S.fxSound ? 'checked' : ''}>sound</label>
+      <button class="fxclear" title="every particle and piece of debris gone">clear</button></div>` + barCommon() : `
     <div class="grp"><label>Detail</label>${['auto', 0, 1, 2, 'row'].map((v) => `<button data-lod="${v}" class="${String(S.lod) === String(v) ? 'on' : ''}">${v === 'auto' ? 'Auto' : v === 'row' ? 'All three' : `L${v}`}</button>`).join('')}
       <label class="chk"><input type="checkbox" data-k="tint" ${S.tint ? 'checked' : ''}>tint</label>
       <label class="chk" title="draw the faces turned away from the camera too, in magenta: inside-out or one-sided surfaces"><input type="checkbox" data-k="backFaces" ${S.backFaces ? 'checked' : ''}>back faces</label>
       <label class="chk" title="the hitboxes shots are tested against, as wireframes: head red, body / hull yellow, a helicopter's tail (hits count as from behind) orange, a vehicle's collision circles blue (x)"><input type="checkbox" data-k="hitboxes" ${S.hitboxes ? 'checked' : ''}>hitboxes</label></div>
+    ${barCommon(true)}`;
+  function barCommon(turn = false) { return `
     <div class="grp"><label>Distance</label><input type="range" class="dist" min="0" max="1000" value="0"><span class="distv"></span><span class="lodv"></span></div>
-    <div class="grp"><label>Turn</label><input type="range" class="spin" min="-100" max="100" value="${round(S.spin / 1.2 * 100)}"><button class="front">front</button><button class="fit">fit</button></div>
+    ${turn ? `<div class="grp"><label>Turn</label><input type="range" class="spin" min="-100" max="100" value="${round(S.spin / 1.2 * 100)}"><button class="front">front</button><button class="fit">fit</button></div>` : '<div class="grp"><button class="fit">fit</button></div>'}
     <div class="grp"><label>View</label>${Object.keys(VIEWS).map((v) => `<button data-view="${v}" class="${S.view === v ? 'on' : ''}">${v}</button>`).join('')}${S.notes[a.id]?.view ? `<button data-view="note" class="${S.view === 'note' ? 'on' : ''}" title="the view the note was written at">note</button>` : ''}
       <button data-view="eye" class="${S.view === 'eye' ? 'on' : ''}" title="from a standing player's eyes, with the player's field of view (e)">eye</button>${heldOf(a) ? `<button data-view="fp" class="${S.view === 'fp' ? 'on' : ''}" title="first person: as the player holding it sees it (p)">first person</button>` : ''}
       <label class="chk" title="a long lens from far off: next to no perspective, for lining parts up (o)"><input type="checkbox" class="ortho" ${S.ortho ? 'checked' : ''}>ortho</label></div>
@@ -852,6 +944,7 @@ function drawBar() {
       <label title="the hull's tilt: front up (+) or down, as on a slope or a helicopter pitching">pitch</label><input type="range" class="vpitch" min="-30" max="30" value="${S.vPitch}"><span class="vpitchv">${S.vPitch}°</span>
       <label title="the hull's tilt: right side up (+) or down, as across a slope or a helicopter banking">roll</label><input type="range" class="vroll" min="-30" max="30" value="${S.vRoll}"><span class="vrollv">${S.vRoll}°</span>
       <button class="vlevel" title="pitch and roll back to 0 (double-click a slider to reset that one)">level</button></div>` : ''}`;
+  }
   bar.querySelectorAll('[data-lod]').forEach((b) => b.onclick = () => setLod(b.dataset.lod === 'auto' || b.dataset.lod === 'row' ? b.dataset.lod : +b.dataset.lod));
   bar.querySelectorAll('[data-k]').forEach((b) => b.onchange = () => { S[b.dataset.k] = b.checked; if (b.dataset.k === 'bare') drawBar(); if (b.dataset.k === 'plate' || b.dataset.k === 'hitboxes') try { localStorage.setItem(`gl.lab.${b.dataset.k}`, S[b.dataset.k] ? '1' : '0'); } catch { /* no storage */ } applyToggles(); });
   const on = (sel, ev, fn) => { const e = bar.querySelector(sel); if (e) e.addEventListener(ev, () => fn(e)); };
@@ -883,6 +976,14 @@ function drawBar() {
   on('.vpitch', 'dblclick', () => { S.vPitch = 0; drawBar(); });
   on('.vroll', 'dblclick', () => { S.vRoll = 0; drawBar(); });
   on('.vlevel', 'click', () => { S.vPitch = 0; S.vRoll = 0; drawBar(); });
+  on('.fxfire', 'click', () => fxGo(a));
+  on('.fxrun', 'click', () => fxGo(a));
+  on('.fxvar', 'change', (e) => { const v = F.variants.find(([x]) => String(x) === e.value); S.fxVar[F.id] = v ? v[0] : e.value; });
+  on('.fxrep', 'change', (e) => { S.fxRepeat = e.checked; S.fxAcc = 0; });
+  on('.fxevery', 'change', (e) => { S.fxEvery = +e.value; });
+  on('.fxrate', 'change', (e) => { S.fxRate = +e.value; });
+  on('.fxsound', 'change', (e) => { S.fxSound = e.checked; });
+  on('.fxclear', 'click', () => { BF.fx?.clearParticles(); BF.fx?.clearDebris(); });
   syncDist();
 }
 // the card's Measured list (the server runs measure.js on the asset; a rebuilt mesh is measured again)
@@ -913,6 +1014,8 @@ function applyToggles() {
   const studio = S.stage === 'studio';
   for (const k of STUDIO_SKIP) R.skip[k] = studio;
   if (!studio) { R.skip.grass = !S.grass; R.skip.foliage = !S.trees; }
+  if (asset()?.kind === 'fx') { R.skip.particles = false; R.skip.decals = false; }   // (an effect: what's being looked at)
+  else BF.fxRate = 1;
   applyLight();
 }
 // the light picked; in the studio a sky with no clouds behind (renderer.clearCloudDome, the dome's refresh stopped)
@@ -1021,6 +1124,7 @@ addEventListener('keydown', (e) => {   // (capture: the game's own input stops k
   else if (e.key === 'n') noteView();
   else if (e.key === 'p') setView('fp');
   else if (e.key === 'e') setView('eye');
+  else if (e.key === ' ' && a?.kind === 'fx') { fxGo(a); e.preventDefault(); }   // (an effect: fired, or a laid one started and stopped)
   else if (e.key === ' ' && C) { S.play = !S.play; drawBar(); e.preventDefault(); }
   else if ((e.key === ',' || e.key === '.') && C) bar.querySelector(e.key === ',' ? '.prev' : '.next')?.click();
   else if (e.key === 'f') fit();
