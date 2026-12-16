@@ -959,10 +959,10 @@
       "dir": "~/kokoro-tts-mcp/out/radio",
       "takes": [
         {
-          "src": "am_michael_grenade",
+          "src": "george_war_grenade",
           "cut": "whole",
           "start": 0,
-          "end": 0.92
+          "end": 0.875
         },
         {
           "src": "am_fenrir_grenade",
@@ -1333,10 +1333,10 @@
       "dir": "~/kokoro-tts-mcp/out/radio",
       "takes": [
         {
-          "src": "bm_george_grenade",
+          "src": "george_war_grenade",
           "cut": "whole",
           "start": 0,
-          "end": 1.02
+          "end": 0.875
         },
         {
           "src": "bm_lewis_grenade",
