@@ -748,10 +748,12 @@ function classDef(cls, team) {
 // of other meshes for the classes (tools/blender/build_alt.py -> public/models/alt/), each on its base class's skeleton
 // and playing its clips, fetched the first time the switch is on, then swapped in and out by classDef. Classes named
 // 'alt:<class>' beside the built ones (their rigs, rows and renderer classes apart)
-let altChars = null, altLoading = null;
+let altChars = null, altLoading = null, altError = '';
 function useAltModels() {
   classDefs.length = 0;
+  altNote();
   if (!settings.altModels || altChars || altLoading || !CHARS || !renderer) return;
+  altError = '';
   altLoading = loadCharacters('/models/alt/', null, { small: smallMaps(), over: CHARS }).then(async (a) => {
     const add = {}, baseOf = {};
     for (const [n, c] of Object.entries(a.classes)) { c.name = 'alt:' + n; add[c.name] = c; baseOf[c.name] = n; }
@@ -759,7 +761,20 @@ function useAltModels() {
     Object.assign(CHARS.classes, add);
     altChars = add; classDefs.length = 0;
     boot('alternate models installed');
-  }).catch((e) => console.warn('alternate soldier models unavailable:', e?.message || e)).finally(() => { altLoading = null; });
+  }).catch((e) => { altError = String(e?.message || e); console.warn('alternate soldier models unavailable:', altError); })
+    .finally(() => { altLoading = null; altNote(); });
+  altNote();
+}
+// what the switch is doing, under it: which classes have an alternate (only those change - and your own soldier is
+// seen in first person), loading, or why there's none (a server started before the pack existed lists no such files)
+function altNote() {
+  const el = $('#altNote'); if (!el) return;
+  const names = altChars && Object.keys(altChars).map((n) => n.slice(4).replace(/_k$/, ' (Kessar)'));
+  el.textContent = !settings.altModels ? ''
+    : altError ? `Not available here (${altError.includes('404') ? 'this server has no alternate models: restart it after updating' : altError})`
+    : altLoading || (!altChars && !CHARS) ? 'Loading the alternate models…'
+    : names ? `Alternate model for: ${names.join(', ')} - other soldiers of ${names.length > 1 ? 'those classes' : 'that class'} show it (your own is seen in first person)`
+    : '';
 }
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
 const off0 = (act) => (act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0);   // (a throw or setting down has the gun already: no low ready under it)
