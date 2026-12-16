@@ -6,6 +6,7 @@ import { Audio } from '/js/audio.js';
 import { SCENES } from './scenes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
+import { LINES } from '/js/voices.js';
 
 const SR = 48000, Q = 128;
 // the game's sound files (public/sounds/sounds.json), decoded once and shared by every render; ?samples=0 renders the
@@ -71,7 +72,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 let state = { current: {}, baseline: {}, notes: {} };
 const FIELDS = [['lufs', 'LUFS', 1], ['truePeakDb', 'true peak dB', 1], ['rmsDb', 'RMS dB', 1], ['centroidHz', 'centroid Hz', 0], ['attackMs', 'attack ms', 0], ['tailMs', 'tail ms', 0], ['lra', 'LRA LU', 1]];
 
-async function refresh() { state = await (await fetch('/api/list')).json(); draw(); drawMusic?.(); }
+async function refresh() { state = await (await fetch('/api/list')).json(); draw(); drawMusic?.(); drawVoices?.(); }
 
 function statsTable(cur, base) {
   if (!cur) return '<p class="dim">not rendered yet</p>';
@@ -223,7 +224,58 @@ document.addEventListener('click', (e) => {
   else if (b.dataset.mstop) stopMusic();
 });
 
+// Voice callouts (public/js/voices.js; sounds.json's vo_n_* / vo_s_*): every line in each of the four voices, played as
+// audio.radio plays it - the file's own take through the shared bank, dry - at the game's level (the manifest's gain,
+// low under the battle) or full; a voice's whole set one line after another; a note per line (saved as voice-<line>)
+const VOICES = [['n', 0, 'Vael 1'], ['n', 1, 'Vael 2'], ['s', 0, 'Kessar 1'], ['s', 1, 'Kessar 2']];   // [team, take, name]
+let voiceCtx = null, voiceSrc = null, voiceRun = 0, voiceLoud = false;
+function drawVoices() {
+  const has = (line, t) => bank.sounds?.has?.(`vo_${t}_${line}`);
+  const rows = Object.entries(LINES).map(([line, [cool, prio, chance]]) => {
+    const nid = `voice-${line}`, note = state.notes[nid] || {};
+    return `<tr><th>${line.replace(/_/g, ' ')}</th><td class="dim">${cool} s · p${prio}${chance < 1 ? ` · ${Math.round(chance * 100)}%` : ''}</td>
+      ${VOICES.map(([t, k]) => `<td>${has(line, t) ? `<button data-vo="${t}:${line}:${k}">▶</button>` : '<span class="dim">-</span>'}</td>`).join('')}
+      <td class="note"><select data-rate="${nid}">${['rate…', '1 bad', '2 weak', '3 ok', '4 good', '5 great'].map((x, i) => `<option value="${i}" ${note.rating === i && i ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        <input data-text="${nid}" value="${esc(note.text)}" placeholder="what you hear…"><button data-note="${nid}">Save</button>${note.at ? `<span class="dim">${note.at.slice(5, 16).replace('T', ' ')}</span>` : ''}</td></tr>`;
+  }).join('');
+  $('#voices').innerHTML = `<h2>Voice callouts</h2><div class="card">
+    <div class="mrow"><label class="dim"><input type="checkbox" id="voLoud" ${voiceLoud ? 'checked' : ''}> full level (the game plays them at the manifest's gain, under the battle)</label>
+      <button data-vostop="1">Stop</button><span class="dim" id="voNow"></span></div>
+    <table class="vo"><tr><th></th><td class="dim">cooldown · priority · chance</td>${VOICES.map(([t, k, name], i) => `<td><b>${name}</b><br><button data-voall="${i}">Play all</button></td>`).join('')}<td></td></tr>${rows}</table></div>`;
+}
+function stopVoice() { voiceRun++; if (voiceSrc) { try { voiceSrc.stop(); } catch { /* over */ } voiceSrc = null; } $('#voNow').textContent = ''; }
+async function playVoice(team, line, take) {   // resolves when it has played (false: no file)
+  voiceCtx ||= new AudioContext();
+  await voiceCtx.resume();
+  await bank.decode(voiceCtx);
+  const g = voiceCtx.createGain(); g.gain.value = voiceLoud ? 1 / (bank.sounds.get(`vo_${team}_${line}`)?.gain || 1) : 1;
+  g.connect(voiceCtx.destination);
+  const src = bank.play(voiceCtx, g, voiceCtx.currentTime, `vo_${team}_${line}`, { pick: take });
+  if (!src) { g.disconnect(); return false; }
+  voiceSrc = src;
+  $('#voNow').textContent = `${VOICES.find(([t, k]) => t === team && k === take)[2]}: ${line.replace(/_/g, ' ')} · ${src.buffer.duration.toFixed(2)} s`;
+  await new Promise((r) => { src.onended = r; });
+  g.disconnect();
+  return true;
+}
+document.addEventListener('change', (e) => { if (e.target.id === 'voLoud') voiceLoud = e.target.checked; });
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.vo) { stopVoice(); const [t, line, k] = b.dataset.vo.split(':'); playVoice(t, line, +k); }
+  else if (b.dataset.vostop) stopVoice();
+  else if (b.dataset.voall) {
+    stopVoice();
+    const run = voiceRun, [t, k] = VOICES[+b.dataset.voall];
+    for (const line of Object.keys(LINES)) {
+      if (run !== voiceRun) return;
+      if (await playVoice(t, line, k)) await new Promise((r) => setTimeout(r, 350));   // (voices.js's GAP)
+    }
+  }
+});
+
 await loadMusic();
+await bank.loaded;   // (the voice grid lists the lines that have files)
 await refresh();
 if (SCENES.some((x) => changed(x.id))) { onlyChanged = true; draw(); }   // open on what there is to hear
 const want = new URLSearchParams(location.search).get('render');
