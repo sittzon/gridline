@@ -60,6 +60,10 @@ tangent-space normal, b roughness). Only the built pack is committed.
    soldier with `BF.debugSoldiers` (`{ id, x, y, z, yaw, cls, team, weapon: 0, alive: true }`, through `classDef`).
    The browser caches `/models/` files: after rebuilding, `fetch(url, { cache: 'reload' })` each changed file and
    reload, or the page shows the old maps.
+   A production server (`npm start` without `DEV=1`) lists its static files when it starts: one running from before
+   the pack (or a new file in it) existed answers 404 for it - restart it. The note under the switch (`altNote` in
+   `main.js`) says which classes have an alternate, or why there's none; only those classes change, and your own
+   soldier is seen in first person (its arms stay the base class's).
 
 ## Known limits
 
