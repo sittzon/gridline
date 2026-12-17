@@ -1852,6 +1852,43 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
+  // Foam round what stands in the water (3e): the boxes crossing the waterline - bridge piers and struts, jetty piles,
+  // walls run into a lake - each leave a foam strength fading out over 1.6 m (the water shader breaks it up and
+  // moves it), half-metre texels over the map's square. Built again when the map changes or one of them falls.
+  updateContact() {
+    const gl = this.gl, map = this.map;
+    if (!map) return;
+    if (this.contactMap !== map) {   // (which boxes cross the waterline: once a map)
+      this.contactMap = map; this.contactIds = [];
+      map.boxes.forEach((b, i) => { if (b && b.min[1] < 0.25 && b.max[1] > -0.1 && b.max[0] - b.min[0] < 60 && b.max[2] - b.min[2] < 60) this.contactIds.push(i); });
+      this.contactStamp = -1;
+    }
+    let stamp = 0; for (const i of this.contactIds) stamp += map.alive[i] ? 1 : 0;
+    if (this.contactTex && stamp === this.contactStamp) return;
+    this.contactStamp = stamp;
+    const K = 2, R = 1.6, S = Math.max(1, Math.ceil(MAP_SIZE * K)), half = MAP_SIZE / 2, data = new Uint8Array(S * S);
+    for (const id of this.contactIds) {
+      if (!map.alive[id]) continue;
+      const b = map.boxes[id];
+      const i0 = Math.max(0, Math.floor((b.min[0] + half - R) * K)), i1 = Math.min(S - 1, Math.ceil((b.max[0] + half + R) * K));
+      const j0 = Math.max(0, Math.floor((b.min[2] + half - R) * K)), j1 = Math.min(S - 1, Math.ceil((b.max[2] + half + R) * K));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const x = (i + 0.5) / K - half, z = (j + 0.5) / K - half;
+        const dx = Math.max(b.min[0] - x, 0, x - b.max[0]), dz = Math.max(b.min[2] - z, 0, z - b.max[2]);
+        const v = Math.round(Math.max(0, 1 - Math.hypot(dx, dz) / R) * 255);
+        if (v > data[j * S + i]) data[j * S + i] = v;
+      }
+    }
+    if (!this.contactTex) this.contactTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.contactTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
   // A bake's program, taken out of the table (it is freed after the bake). Compiled at page load with the rest; a
   // second bake of the same kind (the terrain fields again for a level of another size) compiles it anew.
   bakeProgram(name) {
@@ -3815,6 +3852,13 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.iceTex);
     P.water.i('uHeight', 1).i('uIceHole', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uSea', this.biomePal().sea);
     gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, this.ring ? this.ring.height : this.blankTex()); P.water.i('uSkirtH', 11).f('uSkirtE', this.ring ? this.ring.E : 1);
+    gl.activeTexture(gl.TEXTURE12);
+    this.updateContact();   // (returns at once unless the map or a box in the water changed; binds on unit 12)
+    gl.bindTexture(gl.TEXTURE_2D, this.contactTex || this.blankTex()); P.water.i('uContact', 12);
+    // the boats' hulls (main.js: renderer.hulls, [x, z, yaw, speed] each) for the foam round them
+    const H = this.hulls || [], hn = Math.min(8, H.length), HU = (this.hullU ||= new Float32Array(32));
+    for (let k = 0; k < hn; k++) HU.set(H[k], k * 4);
+    gl.uniform4fv(P.water.u('uHulls'), HU); P.water.i('uHullN', hn);
     gl.bindVertexArray(this.water.vao);
     if (!sk.water) {   // the wet tiles in view, in one indexed draw
       const T = this.water;

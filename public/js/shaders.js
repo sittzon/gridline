@@ -161,11 +161,12 @@ vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
   return albedo * acc;
 }
 // sunlight focused by the moving water surface onto whatever is below it
+// (3e: finer and thinner - they had been thick bright webs; the depth they're seen through sets how strong, sunLit)
 float caustics(vec3 wp){
-  vec2 p = wp.xz * 0.9 + uDrift.xy * 0.15; float t = uTime * 0.7;
+  vec2 p = wp.xz * 1.5 + uDrift.xy * 0.15; float t = uTime * 0.7;
   float a = vnoise(p + vec2(t, t * 0.6)), b = vnoise(p * 1.6 - vec2(t * 0.5, -t * 0.8));
   float c = vnoise(p * 2.7 + vec2(-t * 0.9, t * 0.4));
-  return pow(max(0.0, 1.0 - abs(a - b) * 3.2), 5.0) + pow(max(0.0, 1.0 - abs(b - c) * 3.5), 6.0) * 0.6;
+  return pow(max(0.0, 1.0 - abs(a - b) * 4.5), 9.0) + pow(max(0.0, 1.0 - abs(b - c) * 5.0), 10.0) * 0.6;
 }
 // shadeSh / snowLitSh take the sun's shadow (shadowAt) already looked up: a shader that lights a pixel more than
 // once, or on more than one branch, looks it up once. Direct3D's compiler (ANGLE on Windows) inlines every call and
@@ -177,7 +178,7 @@ vec3 sunLit(vec3 albedo, vec3 n, vec3 wp, float spec, float gloss, float ao, flo
   if (wp.y < WATER_Y + 0.02) {   // submerged: light fades with depth and is focused into caustics
     float d = max(0.0, WATER_Y - wp.y);
     float k = exp(-d * 0.45);
-    sh *= k * (0.45 + 1.8 * caustics(wp) * exp(-d * 0.25));
+    sh *= k * (0.6 + 1.0 * caustics(wp) * smoothstep(0.05, 0.8, d) * exp(-d * 0.25));
     amb *= mix(vec3(0.35, 0.6, 0.55), vec3(0.8, 0.95, 0.9), k);
   }
   vec3 col = albedo * (amb + uSunColor * ndl * sh);
@@ -810,6 +811,21 @@ void main(){
   float porous = max(max(max(dirtAmt, town), churn), field) * (1.0 - pad.a * 0.8) * (1.0 - paved * 0.75);
   spec += paved * 0.05; gloss += paved * 24.0;
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
+  // the shore (3e): wet under the water and up a band the waves have washed, ragged at its top; and the swash - a thin
+  // sheet of water running up the sand and back, each stretch of beach at its own moment, a lace of foam at its edge.
+  // Not on ice (a frozen lake's shore is snow)
+  float shoreH = wp.y - WATER_Y;
+  if (shoreH < 0.7 && snowAmt < 0.5) {
+    float wash = 0.22 + 0.18 * vnoise(p * 0.6) + 0.04 * uWind.z / 10.0;
+    float swing = 0.5 + 0.5 * sin(uTime * 0.55 + vnoise(p * 0.07) * 6.2831 + vnoise(p * 0.5) * 0.8);
+    float run = (0.03 + 0.1 * swing * swing) * (0.7 + 0.05 * uWind.z);   // how high the sheet reaches now (m)
+    float edge = run + (vnoise(p * 4.0 + uTime * 0.15) - 0.5) * 0.025;
+    float sheet = 1.0 - smoothstep(edge - 0.012, edge, shoreH);
+    float rim = sheet * smoothstep(edge - 0.03, edge - 0.008, shoreH) * smoothstep(0.3, 0.6, vnoise(p * 7.0 + uTime * 0.3) + 0.2) * (0.4 + 0.6 * swing);
+    wetten(col, spec, gloss, max((1.0 - smoothstep(wash * 0.6, wash, shoreH)) * 0.9, sheet));
+    if (sheet > 0.0) { spec = mix(spec, 1.0, sheet); gloss = mix(gloss, 160.0, sheet); n = normalize(mix(n, vec3(0.0, 1.0, 0.0), sheet * 0.8)); }
+    col = mix(col, vec3(0.62, 0.62, 0.58), rim * 0.8);
+  }
   float sun = shadowAt(wp, n);   // (looked up once, lit once: a puddle only changes what's lit)
   vec3 pudRefl = vec3(0.0); float pudK = 0.0, pudCrest = 0.0;
 #ifdef T_LITE
@@ -2125,7 +2141,36 @@ uniform float uSkirtE;
 uniform float uHeightRes;
 uniform float uSea;   // open sea (the archipelago): clear salt water, turquoise over the sand, blue in the deep
 uniform sampler2D uIceHole;   // where blasts broke the ice (renderer.updateIceHoles): 1/3 at a hole's edge, 0 beyond its cracked rim
+uniform sampler2D uContact;   // foam round what stands in the water: piers, piles, walls (renderer.updateContact), 1 at its side
+uniform vec4 uHulls[8];       // the boats afloat: x, z, yaw, speed (main.js waterHulls)
+uniform int uHullN;
 out vec4 outColor;
+// how much foam the boats' hulls stir up here: a ring hugging each hull (an 8 x 2.6 m launch), wider and whiter under
+// way, a bow wave folding off its stem, and the churn in its wake
+float hullFoam(vec2 p){
+  float f = 0.0;
+  for (int i = 0; i < 8; i++) {
+    if (i >= uHullN) break;
+    vec4 h = uHulls[i];
+    vec2 d = p - h.xy;
+    float sp = clamp(h.w / 12.0, 0.0, 1.0), reach = 6.0 + 50.0 * sp;
+    if (dot(d, d) > reach * reach) continue;   // (out of its reach, wake and all: the rest skipped - most water is far from any boat)
+    vec2 fw = vec2(-sin(h.z), -cos(h.z));
+    float along = dot(d, fw), across = dot(d, vec2(-fw.y, fw.x));
+    // distance outside the hull's waterline (an ellipse, a little blunter astern)
+    // (the collar overhangs the hull: the ring starts under its edge and reaches out past it)
+    vec2 q = vec2(across / 1.45, along / (along > 0.0 ? 4.2 : 3.9));
+    float out_ = (length(q) - 1.0) * 1.45;
+    float ring = smoothstep(0.25 + 0.9 * sp, 0.0, out_) * smoothstep(-0.3, -0.05, out_);   // (moored: a lap at the waterline; under way, a collar of foam)
+    // the bow wave: a vee folding back off the stem, wider the faster; the churned water astern, spreading and fading
+    float vee = abs(across) - max(0.0, 4.2 - along) * 0.32 - 1.2;
+    float bow = smoothstep(1.0 + 1.5 * sp, 0.0, abs(vee)) * smoothstep(5.0, 3.5, along) * smoothstep(-12.0 * sp - 1.0, 0.0, along) * sp;
+    float back = clamp((-along - 3.5) / (45.0 * sp + 0.01), 0.0, 1.0);
+    float wake = (1.0 - back) * (1.0 - back) * smoothstep(-3.0, -5.0, along) * smoothstep(1.4 + (-along) * 0.08, 0.2, abs(across)) * sp;
+    f = max(f, max(ring * (0.6 + 0.4 * sp), max(bow, wake * 0.85)));
+  }
+  return f;
+}
 // sum of wind-aligned travelling waves (analytic slopes) + fine noise chop. dpx, dpy: the water a pixel step covers,
 // each way. A wave whose phase runs on more than a third of a turn from pixel to pixel can't be drawn (it beat against
 // the pixel grid), so it fades out of the slope and into rough - the slope variance it would have had - which widens
@@ -2183,15 +2228,21 @@ void main(){
   } else {
   float rough;
   vec2 g = waveSlope(p, dpx, dpy, rough) * (uSnow > 0.0 ? 0.35 : 1.0);   // (a hole in the ice: sheltered, a ripple)
-  // raindrop ripples
-  if (uRain > 0.01) {
-    vec2 rg = p * 3.0; vec2 id = floor(rg);
-    vec2 r = hash22(id);
-    float t = fract(uTime * 1.3 + r.x);
-    vec2 dd = fract(rg) - 0.5 - (r - 0.5) * 0.4;
-    float d = length(dd);
-    float ring = cos((d - t * 0.5) * 60.0) * smoothstep(0.5, 0.0, d) * (1.0 - t) * step(r.y, uRain);
-    g += dd / max(d, 1e-3) * ring * 0.12;
+  // raindrop rings (the puddles' own: two staggered layers of cells, each drop at its own moment, its ring spreading
+  // and fading; gone where a pixel covers more than a few centimetres)
+  float rainCrest = 0.0;
+  if (uRain > 0.01 && fp < 0.06) {
+    for (int L = 0; L < 2; L++) {
+      vec2 rg = p * (4.0 + float(L) * 1.7) + float(L) * 0.5; vec2 id = floor(rg);
+      vec2 r = hash22(id + float(L) * 17.0);
+      float rate = 1.1 + r.y * 0.6, t = fract(uTime * rate + r.x);
+      vec2 dd = fract(rg) - 0.5 - (r - 0.5) * 0.5;
+      float d = length(dd), R = t * 0.48;
+      float ring = sin((d - R) * 42.0) * smoothstep(0.09, 0.0, abs(d - R)) * (1.0 - t) * (1.0 - t) * step(hash12(id + 3.7 + floor(uTime * rate + r.x)), uRain);
+      g += dd / max(d, 1e-3) * ring * 0.3 * (1.0 - smoothstep(0.02, 0.06, fp));
+      rainCrest += max(ring, 0.0);
+    }
+    rainCrest *= 1.0 - smoothstep(0.015, 0.05, fp);
   }
   vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
   vec3 v = normalize(uCamPos - vWorld);
@@ -2244,12 +2295,26 @@ void main(){
   float gn = 1.0 / (1.0 / 700.0 + rough * 2.0), bn = 1.0 / (1.0 / 90.0 + rough * 2.0);
   col += uSunColor * (pow(nh, gn) * 6.0 * gn / 700.0 + pow(nh, bn) * 0.25 * bn / 90.0 + pow(nh, 300.0) * sparkle * 4.0) * sh;
   plAlb = vec3(0.5 * 0.35); plN = n; plK = 1.0;   // (the lamps on the water: added below, over the foam)
-  // shoreline & crest foam, dirty and broken up
+  // foam, dirty and broken up: lines of it running in to the shore over the last metre of depth (each a wave breaking,
+  // their phase walking toward the beach), a lace at the very edge, round what stands in the water (piers, piles: the
+  // contact mask) and round the boats, and on the crests in a strong wind
   float fn = vnoise(p * 2.4 + vec2(uTime * 0.3, -uTime * 0.2)) * 0.6 + vnoise(p * 7.0 - uTime * 0.5) * 0.4;
-  float shore = smoothstep(0.45, 0.0, depth) * smoothstep(0.42, 0.68, fn + 0.25 * sin(depth * 18.0 - uTime * 2.0));
+  vec2 pr = mat2(0.8, -0.6, 0.6, 0.8) * p;   // (two octaves turned apart: value noise's square cells showed through the foam's edges)
+  float lace = vnoise(p * 5.0 + vec2(uTime * 0.4, uTime * 0.25)) * 0.55 + vnoise(pr * 12.0 - vec2(uTime * 0.3, -uTime * 0.2)) * 0.45;
+  float runIn = sin(depth * 8.0 + uTime * 1.5 + vnoise(p * 0.15) * 6.2831);
+  float shore = smoothstep(0.9, 0.0, depth) * smoothstep(0.55, 0.95, runIn) * smoothstep(0.35, 0.7, fn)
+              + smoothstep(0.12, 0.0, depth) * smoothstep(0.25, 0.55, lace + 0.15);
+  vec2 cuv = (p + uMapSize * 0.5) / uMapSize;
+  float touch = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? texture(uContact, cuv).r : 0.0;
+  touch *= touch;
+  // (thick right against what stands in the water, lacy further out; a hull's foam all lace - its wake's spray and
+  // churn are particles too, fx.boatWake - churned faster the faster it goes)
+  float stir = smoothstep(0.5, 0.9, touch + (lace - 0.5) * 0.35) + touch * 0.6 * smoothstep(0.3, 0.8, fn * 0.6 + lace * 0.6 + 0.1 * sin(uTime * 2.3 + dot(p, vec2(3.1, 2.7))));
+  float hf = uHullN > 0 ? hullFoam(p) : 0.0;
+  if (hf > 0.0) stir = max(stir, hf * smoothstep(0.25, 0.7, lace * 0.75 + fn * 0.45 + hf * 0.25));
   float crest = smoothstep(0.08, 0.16, length(g)) * smoothstep(0.55, 0.75, fn) * smoothstep(6.0, 12.0, uWind.z);
-  float foam = max(shore, crest);
-  col = mix(col, vec3(0.62, 0.6, 0.53) * (uAmbSky * 1.5 + uSunColor * sh * 0.45), foam * 0.75);
+  float foam = clamp(max(max(shore, crest), stir) + rainCrest * 0.25, 0.0, 1.0);
+  col = mix(col, vec3(0.62, 0.6, 0.53) * (uAmbSky * 1.7 + uSunColor * sh * 0.45), min(foam, 1.0) * 0.8);
   float alpha = clamp(1.0 - exp(-depth * mix(1.6, 0.7, uSea)) + fres * 0.5 + foam * 0.6, 0.0, 0.97);   // (clear sea: the sand shows through the shallows)
   outC = col; outA = alpha;
   }
@@ -3890,7 +3955,7 @@ void main(){
   }
   if (wp.y < WATER_Y + 0.02) {
     float d = max(0.0, WATER_Y - wp.y), k = exp(-d * 0.45);
-    sh *= k * (0.45 + 1.8 * caustics(wp) * exp(-d * 0.25));
+    sh *= k * (0.6 + 1.0 * caustics(wp) * smoothstep(0.05, 0.8, d) * exp(-d * 0.25));
     amb *= mix(vec3(0.35, 0.6, 0.55), vec3(0.8, 0.95, 0.9), k);
   }
   // skin: the light that scatters under it reddens the shadow's soft edge

@@ -1514,6 +1514,18 @@ function wildfire(eye, dt) {
 
 // ---- screen-space heat shimmer & shockwaves for the composite pass ----
 const heatU = new Float32Array(24), shockU = new Float32Array(12), projTmp = { x: 0, y: 0, d: 0 };
+// the boats afloat, for the foam round their hulls in the water shader (renderer.hulls: [x, z, yaw, speed], 8 at most)
+const hullPool = [];
+function waterHulls() {
+  const out = renderer.hulls || (renderer.hulls = []);
+  out.length = 0;
+  for (const rv of G.vehicles.values()) {
+    if (rv.type !== VT.BOAT || !rv.alive || rv.onGround || out.length >= 8) continue;
+    const cp = renderer.camPos; if (cp && Math.hypot(rv.x - cp[0], rv.z - cp[2]) > 300) continue;   // (its foam can't be seen from further)
+    const h = hullPool[out.length] || (hullPool[out.length] = [0, 0, 0, 0]);
+    h[0] = rv.x; h[1] = rv.z; h[2] = rv.yaw; h[3] = Math.hypot(rv.vx || 0, rv.vz || 0); out.push(h);
+  }
+}
 // dev (the model lab's effects, BF.fxRate): the particles, blasts' shockwaves and heat haze run at this share of time -
 // slow motion, or 0 to hold a frame (the game's own clock and sounds run on)
 const fxRate = () => (window.BF?.fxRate >= 0 ? window.BF.fxRate : 1);
@@ -8129,6 +8141,7 @@ function frameBody(now) {
   // a benchmark's back-to-back frames (renderer.benchRepeat, bench.js): the same frame drawn that many times in a row
   // and waited for once, so the GPU never idles between them (a phone's GPU clocks down when it does)
   const repeat = G.benchHook ? Math.max(1, renderer.benchRepeat | 0) : 1;
+  waterHulls();
   for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
   renderer.benchHold = false;
   if (G.captureNext) { const f = G.captureNext; G.captureNext = null; f(); }   // (the frame just drawn, read before it's composited: the lobby's swap)

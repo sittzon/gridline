@@ -809,6 +809,15 @@ tyre marks.
 **3e.** The moiré fix from Stage 0; foam where waves meet a shore and round hulls and bridge piers; rain rings;
 a wet band on sand and rock above the waterline; shallow-water caustics on the islands.
 
+*3e (2026-12-17):* foam lines running in to the shore over the last metre with a lace at the edge; foam round what
+stands in the water (a mask from the boxes crossing the waterline: piers, piles, walls) and round the boats (a lap
+moored, collar, bow wave and wake under way, as lace under their particle wakes); rain rings on the water as the
+puddles have them; the shore wet under the water and up a band the waves wash, with a swash running up the sand and
+back; caustics finer, none at the waterline. Timed against the commit before it, both on Quiet Bend at 1920x1080 on
+high (BF.bench, back to back, the builds alternated): the water over open sea 0.96 ms both (medians of 3-5), the
+terrain within the noise. The hull foam had cost ~0.5-1 ms there at first - every water pixel ran all 8 boats' foam -
+until each boat's reach was checked first and only boats within 300 m sent.
+
 **3f.** A tab in the model lab that fires any `fx.*` at a point on the stage, in slow motion, day and night, with
 a note and rating per effect, as the sound lab does for sounds. Then a pass in order of how often they're seen:
 muzzle flashes (variety, the light they cast), bullet impacts per surface (chips and dust that match the
