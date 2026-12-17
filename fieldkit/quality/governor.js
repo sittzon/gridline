@@ -134,6 +134,7 @@ export class QualityGovernor {
     return best === Infinity ? 0 : Math.min(0.08, best);
   }
   decide(w, now) {
+    this.wins = (this.wins || 0) + 1;   // (windows judged: a move's age in windows)
     if (!this.trial && !this.probe) { const h = (this.lateBy[this.g] ||= []); h.push((w.steadyLate ?? w.late ?? 0) / (w.n || 1)); if (h.length > 12) h.shift(); }
     const noise = this.noise;
     // (what the window that decided showed, kept with the move in the log: late frames of all, the long share, work)
@@ -163,12 +164,18 @@ export class QualityGovernor {
       if (++t.n < t.need) return;
       this.wait[t.key] = 0; this.trial = null; this.why = `trial ${t.key} held`;
     }
-    const cpuBound = w.work > slot * 0.85;
+    // CPU-bound: the work over the slot, and a good part of the frame as it came - work of 35 ms in frames 200 ms apart
+    // is not what holds them back (a weak GPU on a desktop had its CPU levels taken one by one at 4 fps for minutes
+    // while its GPU step never moved)
+    const cpuBound = w.work > slot * 0.85 && !(w.mid > w.work * 2.5);
     if (w.miss && (w.fast || !(w.longShare <= Math.max(0.06, noise * 2)))) {
       this.good = 0;
       // moves on a track that bought nothing, twice: the other track gets the blame for a while - if it could be the
-      // limit (a GPU step's saving can be too small to show; the CPU is only suspected with work near the slot)
-      if (this.lastMove && now - this.lastMove.at < 3000 && w.share >= this.lastMove.share * 0.75) {
+      // limit (a GPU step's saving can be too small to show; the CPU is only suspected with work near the slot). The
+      // move counts if it was this window's or the one before (or under 3 s ago): at a few frames a second a window
+      // takes seconds, and by time alone no move had ever counted
+      const recent = this.lastMove && (now - this.lastMove.at < 3000 || this.wins - this.lastMove.win <= 2);
+      if (recent && w.share >= this.lastMove.share * 0.75) {
         const m = this.lastMove, other = m.track === 'gpu' ? 'cpu' : 'gpu';
         if (++this.noGain[m.track] >= 2 && now >= this.blameUntil && (other === 'gpu' || w.work > slot * 0.6)) { this.noGain[m.track] = 0; this.blame = other; this.blameUntil = now + 20000; }
       } else if (this.lastMove) this.noGain[this.lastMove.track] = 0;
@@ -185,14 +192,14 @@ export class QualityGovernor {
         const floor = last ? this.P.steps.length - 1 : this.P.keep;
         if (pins.gpu == null && this.g < floor) {
           this.g = Math.min(floor, this.g + (w.share > 0.6 ? 3 : 1));
-          this.why = 'gpu-bound'; this.lastMove = { track: 'gpu', share: w.share, at: now };
+          this.why = 'gpu-bound'; this.lastMove = { track: 'gpu', share: w.share, at: now, win: this.wins };
           this.restart(); this.push('gpu down');
           return;
         }
         track = 'rate';
       }
       if (track === 'cpu') {
-        this.c++; this.why = 'cpu-bound'; this.lastMove = { track: 'cpu', share: w.share, at: now };
+        this.c++; this.why = 'cpu-bound'; this.lastMove = { track: 'cpu', share: w.share, at: now, win: this.wins };
         this.restart(); this.push('cpu down');
         return;
       }

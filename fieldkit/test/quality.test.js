@@ -227,6 +227,25 @@ test('governor: CPU-bound moves the CPU level, never the resolution', () => {
   assert.equal(o.scale, 1);
 });
 
+test('governor: frames far longer than the work over the slot are the GPU\'s (a weak desktop GPU at 5 fps)', () => {
+  // a Chromebook in the field: 30-40 ms of the page's own work, frames ~150-200 ms apart. Taken as CPU-bound, every
+  // CPU level went and then the rate, at 4-5 fps for minutes, before its GPU step moved at all
+  const D = { cls: 'desktop', hz: 60, cpu: () => 34, gpu: (s, e) => 260 * s * s * (1 - e / 11) };
+  const G = gov({ device: 'desktop' }), start = G.g;
+  let at = null;
+  run(D, G, 60, (t) => { if (at === null && G.g >= G.P.keep) at = t; });
+  assert.ok(at !== null && at < 20, `GPU steps down to keep within 20 s (${at} s; from ${start})`);
+});
+
+test('governor: CPU moves that buy nothing at a few frames a second send the next moves to the GPU', () => {
+  // work a good part of each frame (CPU-bound by every measure) but the CPU levels save nothing and the GPU holds the
+  // frames: at ~6 fps a window takes seconds, and the two moves without gain were never counted
+  const D = { cls: 'desktop', hz: 60, cpuGain: 0, cpu: () => 70, gpu: (s, e) => 240 * s * s * (1 - e / 11) };
+  const G = gov({ device: 'desktop', cpuGain: 0 }), start = G.g;
+  run(D, G, 60);
+  assert.ok(G.g > start + 2, `the GPU track moved (step ${G.g}, from ${start}; C${G.c})`);
+});
+
 test('governor: pinned tracks never move', () => {
   const G = gov({ device: 'desktop', pins: () => ({ fps: 30, gpu: 0 }) });
   run({ ...phone, cls: 'desktop', gpu: () => 40 }, G, 30);
