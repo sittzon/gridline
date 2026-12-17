@@ -12,7 +12,7 @@
 // GPU frame hardly follows the pixels down there; relief 8 is no further effect, only that resolution.) A phone's list starts higher, up to its ceiling of 1080p's
 // worth of pixels (1.5, at up to 3 device pixels per CSS pixel: RES_CEILING): an iPhone held 30 fps at 1413x652 with
 // pixels to spare while Auto sat at 678x313. Tablets keep the list without them. Desktops alternate: a little resolution,
-// the cheap-to-lose effects, more resolution, MSAA, the rest, then half.
+// the cheap-to-lose effects, more resolution, MSAA, the rest, then half, then the low preset.
 //
 // keep: the worst step allowed before the frame rate drops a tier; trial: where a faster rate is tried and a slower
 // one starts; start: a first run's step. Steps whose upgrade reallocates (MSAA or shadow map size) are
@@ -26,6 +26,10 @@ const DESKTOP = [
   [1, 'high', 0], [0.9, 'high', 0], [0.9, 'high', 1], [0.8, 'high', 1], [0.8, 'high', 2], [0.8, 'high', 3],
   [0.8, 'high', 3, true], [0.7, 'high', 4, true], [0.7, 'high', 5], [0.62, 'high', 5],
   [0.62, 'high', 6], [0.62, 'high', 7], [0.55, 'high', 7], [0.5, 'high', 8],
+  // below keep, reached only at the slowest rate: the low preset - half the trees' and bushes' reach, the near trees
+  // pulled in, 6 lights, a quarter of the rain, a bloom level less - then fewer pixels. A Chromebook on Intel UHD 600
+  // sat at [0.5 high 8], 683x384, with 35-86 ms of GPU a frame (terrain and foliage most of it) at 12-22 fps
+  [0.5, 'low', 8], [0.42, 'low', 8],
 ];
 export const GPU_STEPS = {
   phone: { steps: PHONE, keep: 10, trial: 7, start: 7, cpuAtGpuFloor: 3 },
