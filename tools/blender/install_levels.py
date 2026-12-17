@@ -1,18 +1,23 @@
 # A class's three detail levels made by hand (or by a script of their own), put in the game in place of the ones the
 # character build thins by itself: for a model whose levels are meshes of their own with maps baked for them.
 #   blender -b --python tools/blender/install_levels.py -- <levels .blend> <class> <albedo .png> <normal .png> [public/models]
+#   blender -b --python tools/blender/install_levels.py -- --fp <arms .blend> <class> <albedo .png> <normal .png> [public/models]
 # The .blend holds three meshes named LOD0, LOD1 and LOD2 on the class's skeleton (its bones and rest pose), their UVs in
 # 'atlas' (one sheet for the three), their materials carrying the runtime's ids ('mid': MID in build_characters.py, and
 # 9 painted cloth, 10 painted webbing: SKIN_FS). The maps: albedo with its alpha opaque; normal x, y and roughness in
 # the blue. The middle and far levels are put on the body bones alone (bake_body), the flush layers lifted, and the
 # class's entry in characters.{json,bin} given the new levels; every clip, every other class and this one's skeleton,
 # scale and first-person arms are copied as they are, to the byte. The entry is marked 'made': --stage lods leaves such
-# a class alone. A whole build (or one with --only <class>) makes its own levels again: run this after it.
+# a class alone. With --fp the .blend holds one mesh, FP: the class's first-person arms (build_characters.py 4d) in the
+# same rest pose, on a sheet of their own; written as <class>_fp.bin and its maps, characters.bin not touched.
+# A whole build (or one with --only <class>) makes its own levels again: run this after it.
 import bpy, os, sys, json, struct, subprocess, tempfile, shutil
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[sys.argv.index('--') + 1:]
+arms = args[0] == '--fp'
+if arms: args = args[1:]
 src, cls, albedo, normal = os.path.abspath(args[0]), args[1], os.path.abspath(args[2]), os.path.abspath(args[3])
 out = os.path.abspath(args[4] if len(args) > 4 else os.path.join(HERE, '..', '..', 'public', 'models'))
 
@@ -26,7 +31,7 @@ exec(compile(code[:code.rindex('\nmain()')], path, 'exec'), B)
 man = json.load(open(os.path.join(out, 'characters.json'))); old = open(os.path.join(out, 'characters.bin'), 'rb').read()
 entry = man['classes'][cls]
 bpy.ops.wm.open_mainfile(filepath=src); B['SCENE'] = bpy.context.scene
-lods = [bpy.data.objects[f'LOD{i}'] for i in range(3)]
+lods = [bpy.data.objects[n] for n in (('FP',) if arms else ('LOD0', 'LOD1', 'LOD2'))]
 rig = next(m.object for m in lods[0].modifiers if m.type == 'ARMATURE')
 bones = [b.name for b in rig.data.bones]
 if bones != [b['name'] for b in entry['bones']]: raise SystemExit(f'{cls}: the levels are on another skeleton')
@@ -35,6 +40,21 @@ for b, e in zip(rig.data.bones, entry['bones']):   # (the clips are solved on th
     inv = [x for col in (K @ B['C4'] @ b.matrix_local).inverted().transposed() for x in col]
     if max(abs(x - y) for x, y in zip(inv, e['invBind'])) > 1e-4: raise SystemExit(f'{cls}: {b.name} rests elsewhere')
 for l in lods[1:]: B['bake_body'](l)
+
+def webps(stem, where):   # (the small copies for phones made from them: write_small)
+    for png, kind, q in ((albedo, 'albedo', 92), (normal, 'normal', 94)):
+        subprocess.run(['cwebp', '-quiet', '-exact', '-sharp_yuv', '-q', str(q), '-alpha_q', '100', png, '-o', os.path.join(where, f'{stem}_{kind}.webp')], check=True)
+if arms:
+    verts, index, nv = B['mesh_arrays'](lods[0], bones, entry['scale'])
+    wide = nv > 65535; data = bytearray(verts); io = len(data); data += struct.pack(f'<{len(index)}{"I" if wide else "H"}', *index)   # (a vertex is 32 bytes: the indices start aligned)
+    webps(cls + '_fp', out)
+    entry['fp'] = {'file': f'{cls}_fp.bin', 'vc': nv, 'io': io, 'ic': len(index), 'u32': wide,
+                   'bones': sorted({verts[o + 24 + k] for o in range(0, len(verts), 32) for k in range(4) if verts[o + 28 + k] > 0}),
+                   'albedo': f'{cls}_fp_albedo.webp', 'normal': f'{cls}_fp_normal.webp', **B['write_small'](cls, out, cls + '_fp', B['FP_TEX'] // 2)}
+    open(os.path.join(out, f'{cls}_fp.bin'), 'wb').write(data)
+    json.dump(man, open(os.path.join(out, 'characters.json'), 'w'), separators=(',', ':'))
+    print('INSTALLED', cls, 'first-person arms', len(index) // 3, 'triangles', nv, 'vertices ->', out)
+    sys.exit(0)
 
 def put(blob, data):
     while len(blob) % 4: blob.append(0)
@@ -64,8 +84,7 @@ try:
             v, ix = data[l['vo']:l['vo'] + l['vc'] * 32], data[l['io']:l['io'] + l['ic'] * (4 if l['u32'] else 2)]
             l['vo'] = put(blob, v); l['io'] = put(blob, ix)
         if 'clips' in e: e['clips'] = {n: B['copy_clip'](old, k, len(k['bones']), blob) for n, k in e['clips'].items()}
-    for png, kind, q in ((albedo, 'albedo', 92), (normal, 'normal', 94)):
-        subprocess.run(['cwebp', '-quiet', '-exact', '-sharp_yuv', '-q', str(q), '-alpha_q', '100', png, '-o', os.path.join(tmp, f'{cls}_{kind}.webp')], check=True)
+    webps(cls, tmp)
     B['write_small'](cls, tmp)
     for f in os.listdir(tmp):
         if f.endswith('.webp'): shutil.copyfile(os.path.join(tmp, f), os.path.join(out, f))
