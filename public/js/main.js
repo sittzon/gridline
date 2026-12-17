@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
 import { loadCharacters, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
@@ -556,7 +556,7 @@ function drawSoldier(p, key) {
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
   A.root = p.root || null;
   A.leanSide = p.alive !== 0 ? p.lean || 0 : 0;
-  A.blade = dead < 0.5 && !p.seated && !p.bare && !p.wheel && !p.repairing && ((p.weapon || 0) === 0 || p.weapon === 1) ? 0.26 : 0;   // (a long gun in both hands: the shoulders turned 15 degrees toward it)
+  A.blade = dead < 0.5 && !p.seated && !p.bare && !p.wheel && !p.repairing && ((p.weapon || 0) === 0 || p.weapon === 1) ? holdBlade(0.26, st.carry || 0, (p.weapon || 0) === 0 ? st.aimT || 0 : 0, Math.max(st.crouchT || 0, Math.min(1, st.v || 0))) : 0; A.cheek = (p.weapon || 0) === 0 ? SHOULDER.cheek : 0;   // (a long gun in both hands: the shoulders turned 15 degrees toward it; carried across the chest, squarer)
   A.mv = p.mv || 0; A.mvU = A.mv ? (G.time - (p.mvAt ?? G.time)) / MOVE_SECS[A.mv] : 0;
   A.deathVar = p.fallVar ?? (typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined); A.face = p.face;
   A.id = p.id; A.faceId = p.faceId;   // (whose face: faces.js - its shape, habits and expressions)
@@ -623,6 +623,7 @@ function drawSoldier(p, key) {
     if (p.reload && ((p.weapon || 0) === 0 || p.weapon === 3)) { if (!st.reloadT0) st.reloadT0 = G.time; reloadP = clamp((G.time - st.reloadT0) / (p.weapon === 3 ? WEAPONS[3] : PRIMARIES[p.prim || 0] || PRIMARIES[0]).reload, 0, 1); } else st.reloadT0 = 0;
     if (p.reloadAt !== undefined) reloadP = p.reloadAt;   // dev (BF.debugSoldiers): a reload frozen at that point
     const reloadDip = reloadP >= 0 ? 0.3 : p.reload ? 0.5 : 0;
+    const carried = st.carry || 0; st.carry = 0;   // (seated, at work: none; set below when he's on his feet)
     let readyK = 0;   // (at rest, not aimed or running: models.js holds a pistol at low ready by it)
     if (p.seated && p.root) {   // riding: rifle upright between the knees (on the seat's tilt)
       const R = p.root;
@@ -631,23 +632,15 @@ function drawSoldier(p, key) {
     } else if (p.seated) mat4.compose(aimM, mx + Math.cos(p.yaw) * 0.06, my - 0.36, mz - Math.sin(p.yaw) * 0.06, p.yaw + 0.3, 1.05, 0.15, 1, 1, 1);   // riding: rifle upright between the knees
     else if (working) mat4.compose(aimM, mx, my, mz, p.yaw, -0.2, 0, 1, 1, 1);   // (the wrench works low in front: toolPose)
     else {
-      const kb = recoil * 0.035, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
-      // the stock in the right shoulder's pocket, not the middle of the chest; at rest (low ready) the muzzle a little
-      // down and in toward the middle and the gun canted, so the right wrist meets the pistol grip straight rather than
-      // bent round it (it had read as a twisted hand); aimed, it straightens out along the aim
-      const ready = (1 - (st.aimT || 0)) * (1 - st.runT), side = 0.035 + 0.02 * (st.aimT || 0);
-      readyK = ready;
-      // the layer of life (characters.js lifeLayer, st.life): a long gun at the low ready when there's nothing to shoot at
-      // this second - the muzzle down and across the body, the stock still at the shoulder - and its weight: bouncing
-      // a beat behind the stride, trailing a turn, wandering off the aim and on the breath. What others see of a
-      // soldier, not that player's own aim: theirs is exact in their own view
-      const L = window.BF?.life === false ? null : st.life, long = (p.weapon || 0) === 0 || p.weapon === 1, low = L && long && !p.reload ? L.low * (1 - st.runT) * (1 - off0(act)) * (1 - 0.65 * (st.crouchT || 0)) : 0;   // (crouched, the gun stays nearer the shoulder: bent over a gun carried low the right hand came down by the thigh, and the arm's solve flicked)
-      const lp = L ? L.gunP : 0, ly = L ? L.gunY : 0, lz = L ? L.gunZ : 0;
-      // throwing or setting something down: the gun swung down and across in the left hand, out of the right's way
-      const off = act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0;
-      mat4.compose(aimM, mx + sy * kb + cy * (side - off * 0.12), my + 0.035 - off * 0.1 + lz - low * 0.03, mz + cy * kb - sy * (side - off * 0.12), p.yaw + st.runT * 0.45 + ready * 0.1 + off * 0.5 + low * 0.3 + ly, (p.pitch || 0) * (1 - low * 0.7) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12 - off * 0.8 - low * 0.5 + lp, ready * 0.1 + off * 0.3 + low * 0.12, 1, 1, 1);
+      // (models.js holdFrame: where a weapon is held, aimed, at the low ready or carried across the chest)
+      const H = holdArg, L = window.BF?.life === false ? null : st.life, off = off0(act);
+      H.mx = mx; H.my = my; H.mz = mz; H.yaw = p.yaw; H.pitch = p.pitch || 0; H.recoil = recoil; H.aimT = st.aimT || 0; H.runT = st.runT; H.crouchT = st.crouchT || 0; H.off = off; H.dip = reloadDip; H.life = L;
+      H.low = L && ((p.weapon || 0) === 0 || p.weapon === 1) && !p.reload ? L.low * (1 - st.runT) * (1 - off) : 0;
+      H.carry = st.carry = (p.weapon || 0) === 0 && !A.airborne && L ? carryOf(p.reload ? 0 : L.low * (1 - off), st.crouchT || 0, carried, animDt, st.os?.c === 'brake') : 0;
+      readyK = (1 - H.aimT) * (1 - st.runT);
+      holdFrame(aimM, H);
     }
-    const ww = p.portrait ? dyn : p.shadowOnly ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK);
+    const ww = p.portrait ? dyn : p.shadowOnly ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK, st);
     const mark = instMark(hwW);
     const hw = writeHeldWeapon(hwW, aimM, hargs);
     instKeep(st, hwW, mark, hargs);   // (what it wrote, kept: the frames between this soldier's updates move it along, carryPose)
@@ -687,7 +680,7 @@ function carryPose(p, st, rig, def, dist, lod) {
     // had been put together again every frame - a dozen meshes, joints and mesh names a soldier - just to move it
     if (!instReplay(st, hwW, p, far, mid, dx, dy, dz)) {
       const m = carryAim; m.set(st.aim); m[12] += dx; m[13] += dy; m[14] += dz;
-      writeHeldWeapon(hwW, m, heldArgs(p, -1, far, mid));   // (no reload pose between full updates, as before)
+      writeHeldWeapon(hwW, m, heldArgs(p, -1, far, mid, undefined, 0, st));   // (no reload pose between full updates, as before)
     }
   }
   pushSoldierRow(p, def, lod);
@@ -777,8 +770,9 @@ function altNote() {
     : '';
 }
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
+const holdArg = {};   // (holdFrame's arguments: one object for every soldier)
 const off0 = (act) => (act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0);   // (a throw or setting down has the gun already: no low ready under it)
-function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone, ready = 0) { const h = heldArg; h.ready = ready; h.weapon = p.weapon; h.prim = p.prim || 0; h.att = p.att || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
+function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone, ready = 0, st = null) { const h = heldArg; h.ready = ready; h.carry = st?.carry || 0; h.pace = st ? carryPace(st.v || 0) : 0; h.aimT = st?.aimT || 0; h.crouchT = st?.crouchT || 0; h.proneT = st?.proneT || 0; h.seated = !!p.seated; h.weapon = p.weapon; h.prim = p.prim || 0; h.att = p.att || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
 // a soldier's mesh detail this frame: full only for the few right in front of the camera (the low preset never uses
 // it); worked out before it's animated (drawSoldier: a mid or far mesh may need only the body bones)
 // The deploy screen's soldier (docs/polish-plan.md 4a): the one you're about to play - your side's make of the class,

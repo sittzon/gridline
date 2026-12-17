@@ -716,6 +716,7 @@ export function animate(rig, p, st, dt, aimOut) {
     }
     actYaw *= body; actPitch *= body;
   }
+  const cheek = p.blade ? (p.cheek || 0) * (st.aimT || 0) * body : 0;
   for (let k = 0, n = only ? only.length : nb; k < n; k++) {   // (the body's list is in bone order too: parents first)
     const i = only ? only[k] : k;
     fromRT(Rm, rig.rot, i * 4, rig.loc, i * 3);
@@ -731,6 +732,10 @@ export function animate(rig, p, st, dt, aimOut) {
     // holding a long gun the shoulders turn a little toward it (p.blade, radians: + the left shoulder forward), spread
     // over the whole spine: the left hand reaches the handguard across the chest, which square on it could not
     if (p.blade && (i === iS1 || i === iS2 || i === iS3)) preRotateWorld(rig, i, 0, 1, 0, -p.blade * body * (i === iS1 ? 0.3 : 0.35));
+    // (and the head turned back, so he looks where he faces, not where his chest does: 13 degrees off it, aiming)
+    if (p.blade && (i === iNeck || i === iHead)) preRotateWorld(rig, i, 0, 1, 0, p.blade * body * 0.5);
+    // (aimed, the cheek down on the stock: the neck forward and over to the right, the face kept level and ahead; models.js SHOULDER.cheek)
+    if (cheek > 0.002 && (i === iNeck || i === iHead)) { preRotateWorld(rig, i, rx, 0, rz, cheek * (i === iNeck ? -0.42 : 0.34)); preRotateWorld(rig, i, fx, 0, fz, cheek * (i === iNeck ? 0.2 : 0.06)); }
     if (accLean && (i === iS1 || i === iS2)) preRotateWorld(rig, i, rx, 0, rz, accLean * 0.5);
     if (life) {
       if (i === iS1 || i === iS2) { preRotateWorld(rig, i, rx, 0, rz, life.fold * 0.5); preRotateWorld(rig, i, fx, 0, fz, life.sway * 0.5); }
@@ -1046,6 +1051,7 @@ function armSide(rig, side, grip, wrist0, G) {
   const left = normTo(_l, colTo(_l, chest, 0)), up = normTo(_up, colTo(_up, chest, 1)), fwdC = normTo(_fw, colTo(_fw, chest, 2));
   const out = side === 'r' ? -1 : 1;                       // chest X points to the character's left
   const P = _P; P[0] = left[0] * out * 0.9 - up[0] - fwdC[0] * 0.3; P[1] = left[1] * out * 0.9 - up[1] - fwdC[1] * 0.3; P[2] = left[2] * out * 0.9 - up[2] - fwdC[2] * 0.3;
+  if (G.pole) { const q = G.pole; for (let i = 0; i < 3; i++) P[i] = left[i] * out * q[0] + up[i] * q[1] + fwdC[i] * q[2]; }   // (a hold's own way for the elbow, in the chest's frame: models.js CARRY)
   const ks = rig.ikScale || 1, AL = rig.armLen[side], a = AL[0] * ks, b = AL[1] * ks;   // ikScale: a rig drawn scaled (first-person arms)
   const d = subTo(_d, wrist0, S), L = len(d);
   const reach = Math.min(L, a + b - 0.002);
@@ -1061,7 +1067,7 @@ function armSide(rig, side, grip, wrist0, G) {
   { const ex = wrist[0] - gy[0] * b - S[0], ey = wrist[1] - gy[1] * b - S[1], ez = wrist[2] - gy[2] * b - S[2];
     const pd = ex * d[0] + ey * d[1] + ez * d[2], px = ex - d[0] * pd, py = ey - d[1] * pd, pz = ez - d[2] * pd, pl = Math.hypot(px, py, pz);
     const ql = Math.hypot(P[0], P[1], P[2]) || 1;
-    const k = armLean;
+    const k = G.lean ?? armLean;
     if (pl > 1e-4) { P[0] = P[0] / ql * (1 - k) + px / pl * k; P[1] = P[1] / ql * (1 - k) + py / pl * k; P[2] = P[2] / ql * (1 - k) + pz / pl * k; } }
   const E = solveElbow(S, wrist, a, b, P, _E);
   const u = normTo(_u, subTo(_u, E, S)), f = normTo(_f, subTo(_f, wrist, E));
