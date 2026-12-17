@@ -4705,8 +4705,8 @@ def write_lods_only():
     man['clips'] = {n: copy_clip(old, c, nb, blob) for n, c in man['clips'].items()}
     for cls, entry in man['classes'].items():
         f = os.path.join(CACHE, cls + '.blend')
-        if (ONLY and cls not in ONLY) or not os.path.exists(f):
-            if not (ONLY and cls not in ONLY): print('LODS', cls, 'has no kept mesh (run a full build once): left as it is', flush=True)
+        if (ONLY and cls not in ONLY) or entry.get('made') or not os.path.exists(f):   # ('made': levels made by hand, install_levels.py's)
+            if not (ONLY and cls not in ONLY): print('LODS', cls, 'has levels made by hand' if entry.get('made') else 'has no kept mesh (run a full build once)', '- left as it is', flush=True)
             for lod in entry['lods']:
                 vb, ib = old[lod['vo']:lod['vo'] + lod['vc'] * 32], old[lod['io']:lod['io'] + lod['ic'] * (4 if lod['u32'] else 2)]
                 while len(blob) % 4: blob.append(0)

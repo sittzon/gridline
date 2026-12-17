@@ -38,6 +38,23 @@ import { saveFrame, endScene, keepBaseline, serveReelFile, reelPage } from './re
 const MOCAP_FILES = new Set(['retarget.js', 'linalg.js']), MOCAP_TAKE = /^take-\d{8}-\d{6}\.3d\.json$/;
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url)), OUT = NOTES_OUT;   // (notes.js: out/, or MODEL_LAB_OUT)
 const MOCAP_TAKES = process.env.MOCAP_TAKES || join(ROOT, 'tools/mocap/out/takes'), MOCAP_CLIPS = process.env.MOCAP_CLIPS || join(ROOT, 'tools/blender/mocap');   // (the motion capture's takes, played on the rig)
+// the characters' full-detail originals (tools/blender/build_original.py; gitignored, so only where they've been built):
+// <class>/characters.{json,bin} and its maps, listed with the catalogue and served under /lab/original/
+const ORIGINALS = process.env.MODEL_LAB_ORIGINALS || join(ROOT, 'tools/blender/cache/original');
+const ORIGINAL_FILE = /^([a-z]+(?:_k)?)\/(characters\.json|characters\.bin|\1_(?:albedo|normal)(?:_small)?\.webp)$/;
+const ORIGINAL_TYPE = { json: 'application/json', bin: 'application/octet-stream', webp: 'image/webp' };
+export async function listOriginals(dir = ORIGINALS) {
+  const out = {};
+  let names = [];
+  try { names = await readdir(dir); } catch { return out; }   // (none built here)
+  for (const n of names) {
+    try {
+      const f = join(dir, n, 'characters.json'), c = JSON.parse(await readFile(f, 'utf8')).classes[n], l = c.lods[0];
+      if (existsSync(join(dir, n, 'characters.bin'))) out[n] = { tris: l.ic / 3, verts: l.vc, map: c.map || null, v: Math.round(statSync(f).mtimeMs) };
+    } catch { /* not one, or half written: left out */ }
+  }
+  return out;
+}
 const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['fx.js', 'text/javascript; charset=utf-8'], ['parts.js', 'text/javascript; charset=utf-8'], ['reel.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
 const ID = /^[a-z]+:[\w-]{1,80}$/, SHOT_MAX = 12 << 20, NOTE_MAX = 64 << 10;
@@ -137,7 +154,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
 
   async function api(req, res, name, url) {
     if (req.method === 'POST' && req.headers.origin !== origins[0] && req.headers.origin !== origins[1]) { res.writeHead(403, HEADERS); return res.end(); }
-    if (name === 'catalogue' && req.method === 'GET') return sendJson(res, 200, { ok: true, assets: catalogue(), notes: await readJson(join(OUT, 'notes.json'), {}), resolved: readResolved() }, HEADERS);
+    if (name === 'catalogue' && req.method === 'GET') return sendJson(res, 200, { ok: true, assets: catalogue(), notes: await readJson(join(OUT, 'notes.json'), {}), resolved: readResolved(), originals: await listOriginals() }, HEADERS);
     if (name === 'maps' && req.method === 'GET') return sendJson(res, 200, mapList(), HEADERS);
     if (name === 'bunkers' && req.method === 'GET') return sendJson(res, 200, { ok: true, bunkers: bunkers() }, HEADERS);
     // the motion capture's takes in 3D (tools/mocap/out/takes/*.3d.json), to play on the rig: the list, and one
@@ -262,6 +279,12 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
         if (!MOCAP_FILES.has(f)) { res.writeHead(404, HEADERS); return res.end(); }
         res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end(readFileSync(join(ROOT, 'tools/mocap', f)));
+      }
+      if (path.startsWith('/lab/original/')) {
+        const f = path.slice(14), m = ORIGINAL_FILE.exec(f);
+        if (!m || !existsSync(join(ORIGINALS, f))) { res.writeHead(404, HEADERS); return res.end(); }
+        res.writeHead(200, { ...HEADERS, 'Content-Type': ORIGINAL_TYPE[f.slice(f.lastIndexOf('.') + 1)], 'Cache-Control': 'no-store' });
+        return res.end(await readFile(join(ORIGINALS, f)));
       }
       if (path.startsWith('/lab/')) {
         const name = path.slice(5);

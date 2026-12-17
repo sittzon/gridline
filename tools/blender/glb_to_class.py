@@ -111,7 +111,10 @@ for v in g.data.vertices:
     for vi, b in zip(tri, bw):
         for n, w in vw[vi].items(): acc[n] = acc.get(n, 0) + w * b / s
     tot = sum(acc.values()) or 1
-    GW.append({n: w / tot for n, w in acc.items() if w / tot > 0.01})
+    # (what's kept sums to 1 again: left short, the un-skinning below scaled the vertex away from the origin by what was
+    # dropped, 1-3 cm up at the head - a dense face came out covered in spikes)
+    kept = {n: w for n, w in acc.items() if w / tot > 0.01}; ks = sum(kept.values()) or 1
+    GW.append({n: w / ks for n, w in kept.items()})
 ev.to_mesh_clear()
 print('WEIGHTS', len(GW), 'verts;', far, 'over 6 cm from the old body')
 

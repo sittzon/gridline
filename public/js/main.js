@@ -520,7 +520,7 @@ function drawSoldier(p, key) {
     return writeSoldier(dyn, p, p.lod ?? (d < 7 * k ? 0 : d < (viewQuality() === 'high' ? 34 : 24) * k ? 1 : 2));
   }
   const cls = p.cls ?? 0;
-  const def = classDef(cls, p.team);
+  const def = (p.char && CHARS.classes[p.char]) || classDef(cls, p.team);   // (p.char, dev - BF.debugSoldiers: the model lab's Original, a character of its own name)
   const rig = charRigs[def.name] || (charRigs[def.name] = new Rig(def, CHARS));
   let st = charState.get(key);
   if (!st) { st = newCharState(((charState.size + 1) * 0.37) % 1); charState.set(key, st); }

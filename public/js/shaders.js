@@ -3743,9 +3743,9 @@ void main(){
   float px = max(fwidth(tx.x), fwidth(tx.y));          // atlas texels per screen pixel
   float micro = 1.0 - smoothstep(0.12, 0.3, px);
   if (micro > 0.0) {
-    if (mat == 1 || mat == 2) {
+    if (mat == 1 || mat == 2 || mat >= 9) {
       vec2 w = vec2(sin(tx.x * 7.0) * cos(tx.y * 3.5), sin(tx.y * 7.0) * cos(tx.x * 3.5));
-      nxy += w * (mat == 1 ? 0.1 : 0.14) * micro;
+      nxy += w * (mat == 1 || mat == 9 ? 0.1 : 0.14) * micro;
     } else if (mat == 0) {
       vec2 g = vec2(vnoise(tx * 3.1), vnoise(tx * 3.1 + 37.0)) - 0.5;
       nxy += g * 0.14 * micro; rough += (g.x + g.y) * 0.1 * micro;
@@ -3764,7 +3764,10 @@ void main(){
   float sat = max(alb.r, max(alb.g, alb.b)) - min(alb.r, min(alb.g, alb.b));
   float grey = 1.0 - smoothstep(0.035, 0.12, sat);
   float lum = dot(alb, vec3(0.3, 0.55, 0.15));
-  if (mat == 1) {            // camo fabric: four-tone disruptive pattern in the team palette, stuck to the cloth
+  // (9 and 10: cloth and webbing painted in colours of their own, a model made by hand: as painted on green land, and
+  // the winter's or the desert's kit over it where everyone else wears that, its folds and wear kept)
+  float own = mat >= 9 ? max(uSnow, uSand) : 0.0, worn = clamp(0.62 + lum * 1.9, 0.6, 1.25);
+  if (mat == 1 || mat == 9) {   // camo fabric: four-tone disruptive pattern in the team palette, stuck to the cloth
     vec3 q = vRest * 8.0;
     q.xy += (vec2(vnoise(q.yz * 0.7 + 3.0), vnoise(q.zx * 0.7 + 9.0)) - 0.5) * 1.6;        // warp: no round blobs
     float n1 = vnoise(q.xy + q.z * 0.7), n2 = vnoise(q.zy * 1.6 + 5.0 + q.x * 0.5), n3 = vnoise(q.xz * 2.6 + 11.0 + q.y * 1.3);
@@ -3795,10 +3798,11 @@ void main(){
       w = mix(w, vec3(0.34, 0.25, 0.16), smoothstep(0.6, 0.63, n2));
       c = mix(c, w, uSand);
     }
-    alb = mix(alb, c * lum * 2.1, grey);
+    alb = mat == 9 ? mix(alb, c * worn, own) : mix(alb, c * lum * 2.1, grey);
     spec = 0.03; gloss = 8.0;
-  } else if (mat == 2) {     // webbing / nylon kit
-    alb = mix(alb, mix(mix(uGear, vec3(0.5, 0.51, 0.5), uSnow * 0.7), vec3(0.44, 0.37, 0.25), uSand * 0.7) * lum * 2.1, grey);   // (winter: pale webbing; desert: tan)
+  } else if (mat == 2 || mat == 10) {     // webbing / nylon kit
+    vec3 kit = mix(mix(uGear, vec3(0.5, 0.51, 0.5), uSnow * 0.7), vec3(0.44, 0.37, 0.25), uSand * 0.7);
+    alb = mat == 10 ? mix(alb, kit * worn, own * 0.85) : mix(alb, kit * lum * 2.1, grey);   // (winter: pale webbing; desert: tan)
     spec = 0.05; gloss = 14.0;
   } else if (mat == 7) {     // the shoulder tape, in the nation's flag colours (FACTIONS): stripes across it, ~3 cm a repeat
     float sz = fract(vRest.z * 33.0), mid = 1.0 - smoothstep(0.12, 0.18, abs(sz - 0.5));
