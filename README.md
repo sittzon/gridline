@@ -24,7 +24,7 @@ npm test                              # integration, prediction-determinism and 
 | `TRUST_PROXY` | – | `1` = use `X-Forwarded-For` when the server sits behind a reverse proxy |
 | `ALLOWED_ORIGINS` | – | Comma-separated whitelist of WebSocket origins |
 | `DAY_MINUTES` | 24 | Real-time minutes per full day/night cycle (`0` freezes time) |
-| `START_HOUR` | 15.5 | Time of day when the server boots |
+| `START_HOUR` | 12.5 | Time of day when the server boots |
 | `WEATHER` | dynamic | `dynamic` (fronts roll through), `clear`, `overcast`, `rain` or `storm` |
 | `ADMIN_TOKEN` | – | The secret for the commander's admin commands and stats, 16+ characters. Unset: the server makes `.admin-token` in the checkout and the commander reads it. In the read-only container admin is off unless this is set. Through an SSH tunnel, give the commander the server's |
 | `ADMIN_PORT` | – | The **web commander** (the terminal commander's view and commands as a page): its own port, signed in with `ADMIN_TOKEN`. Never route it through the public proxy; publish it on the host's loopback (`127.0.0.1:8099:8099` in Docker) and open `http://localhost:8099`. `ADMIN_HOST` sets the address it listens on (default `HOST`) |

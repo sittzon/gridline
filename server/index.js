@@ -69,7 +69,7 @@ const houseOptions = (() => { try { return {
   botFill: env.BOT_FILL !== '0',
   airdrop: env.AIRDROP !== '0',   // the transport planes' pass at each round's start, and the deploy screen's Airdrop (shared/flyover.js)   // each level its own number of bots (big levels full, the rest half to full); BOT_FILL=0: BOTS everywhere
   dayMinutes: Number(env.DAY_MINUTES ?? 24),
-  startHour: Number(env.START_HOUR ?? 15.5),
+  startHour: Number(env.START_HOUR ?? 12.5),
   weather: env.WEATHER || 'dynamic',
   botDifficulty: Number(env.BOT_DIFFICULTY ?? 25) / 100,
   log,
