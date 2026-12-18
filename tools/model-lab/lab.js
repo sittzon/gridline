@@ -50,7 +50,9 @@ function bunkerExtent(B) {   // (its colliders, its dressing's footprint - a hil
   return { lo, hi };
 }
 const TAGS = ['looks right', 'proportions', 'silhouette', 'shading / normals', 'texture', 'colour', 'LOD pop', 'LOD holes', 'too heavy', 'clipping', 'animation pop', 'foot sliding', 'loop seam', 'pose', 'scale'];
-const LIGHTS = { noon: null, morning: { time: 8, cloud: 0.2 }, evening: { time: 18.6, cloud: 0.25 }, overcast: { time: 13, cloud: 0.95 }, night: { time: 23.5, cloud: 0.1 } };
+// (afternoon the default: at the noon the server keeps the sun stands almost overhead, and a face under it is bands of shade
+// and an orange terminator - nothing like what it is in most of a day's light)
+const LIGHTS = { afternoon: { time: 15.5, cloud: 0.2 }, noon: null, morning: { time: 8, cloud: 0.2 }, evening: { time: 18.6, cloud: 0.25 }, overcast: { time: 13, cloud: 0.95 }, night: { time: 23.5, cloud: 0.1 } };
 const LOD_COL = ['#5fe676', '#ffd127', '#ff4d38'];
 const DIST_MAX = 900;   // (the camera's farthest: a 310 m carrier wants ~400 m to frame it, more to see it small)
 // ---------------- state
@@ -65,7 +67,7 @@ const S = {
   sort: (() => { try { return localStorage.getItem('gl.lab.sort') || 'list'; } catch { return 'list'; } })(),   // the list's order (SORTS; kept as gl.lab.sort)
   hitboxes: (() => { try { return localStorage.getItem('gl.lab.hitboxes') === '1'; } catch { return false; } })(),   // the asset's hitboxes drawn over it (kept as gl.lab.hitboxes)
   vPitch: 0, vRoll: 0,     // a vehicle's tilt (degrees: the front up, the right side up), as a slope or a bank would have it
-  drive: false, lamps: false, tint: false, backFaces: false, grass: false, trees: false, light: 'noon',
+  drive: false, lamps: false, tint: false, backFaces: false, grass: false, trees: false, light: 'afternoon',
   plate: (() => { try { return localStorage.getItem('gl.lab.plate') !== '0'; } catch { return true; } })(),   // the studio's round platform under the asset (kept as gl.lab.plate)   // (off at first: a meadow's grass hides a tank, a wood the chapel)
   stage: (() => { try { return localStorage.getItem('gl.lab.stage') || 'studio'; } catch { return 'studio'; } })(),   // 'studio': the asset alone on a round platform in empty space; 'map': on the level's ground, as in the game
   shot: null,             // a screenshot asked for: { caption, resolve }
