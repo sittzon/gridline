@@ -92,8 +92,8 @@ async function codeSection(data, home) {
     }
   }
   out += '<div class="pcActs"><button class="ghost" data-act="use">Use a code</button><button class="ghost" data-act="renew">New code</button></div>';
-  if (ui.use) out += '<div class="pcUse"><input data-in="code" placeholder="XXXX-XXXX-XXXX-XX" autocomplete="off" spellcheck="false" maxlength="24"><button class="primary" data-act="useGo">Use</button></div><p class="note">This device will play as that profile from your next join.</p>';
-  if (ui.renew) out += '<p class="note">Your old code stops working on each server the next time you play there from this device. Make a new code?</p><div class="pcActs"><button class="primary" data-act="renewGo">Yes, new code</button><button class="ghost" data-act="renewNo">Cancel</button></div>';
+  if (ui.use) out += '<div class="pcUse"><input data-in="code" placeholder="XXXX-XXXX-XXXX-XX" autocomplete="off" spellcheck="false" maxlength="24"><button class="primary" data-act="useGo">USE</button></div><p class="note">This device will play as that profile from your next join.</p>';
+  if (ui.renew) out += '<p class="note">Your old code stops working on each server the next time you play there from this device. Make a new code?</p><div class="pcActs"><button class="primary" data-act="renewGo">YES, NEW CODE</button><button class="ghost" data-act="renewNo">Cancel</button></div>';
   if (ui.msg) out += `<p class="note pcMsg">${esc(ui.msg)}</p>`;
   return out;
 }

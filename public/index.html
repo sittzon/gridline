@@ -63,6 +63,7 @@
   <link rel="modulepreload" href="/js/hdtex.js">
   <link rel="modulepreload" href="/js/houses.js">
   <link rel="modulepreload" href="/js/hud.js">
+  <link rel="modulepreload" href="/js/icons.js">
   <link rel="modulepreload" href="/js/input.js">
   <link rel="modulepreload" href="/js/layout.js">
   <link rel="modulepreload" href="/js/leaders.js">
@@ -79,6 +80,7 @@
   <link rel="modulepreload" href="/js/renderer.js">
   <link rel="modulepreload" href="/js/targets.js">
   <link rel="modulepreload" href="/js/telemetry.js">
+  <link rel="modulepreload" href="/js/uisound.js">
   <link rel="modulepreload" href="/js/voices.js">
   <link rel="modulepreload" href="/shared/airship.js">
   <link rel="modulepreload" href="/shared/airwar.js">
@@ -116,6 +118,7 @@
   <link rel="modulepreload" href="/shared/port.js">
   <link rel="modulepreload" href="/shared/protocol.js">
   <link rel="modulepreload" href="/shared/railway.js">
+  <link rel="modulepreload" href="/shared/ranks.js">
   <link rel="modulepreload" href="/shared/refinery.js">
   <link rel="modulepreload" href="/shared/regatta.js">
   <link rel="modulepreload" href="/shared/rocket.js">
@@ -138,7 +141,7 @@
 <body>
   <div id="glWrap"><canvas id="gl"></canvas></div>
   <img id="poster" src="/poster.webp" alt="" decoding="async" fetchpriority="high">
-  <div id="loading" role="status" aria-live="polite"><i></i><span>Connecting</span><small>The first start on this device takes a while: the graphics are being built for it</small></div>
+  <div id="loading" role="status" aria-live="polite"><i></i><span>Connecting…</span><small>The first start on this device takes a while: the graphics are being built for it</small></div>
   <canvas id="overlay"></canvas>
 
   <div id="hud" hidden>
@@ -238,7 +241,7 @@
     </div>
   </div>
 
-  <div id="offer" class="panel reg" hidden><div class="by">MATCH COMMAND</div><div class="why"></div><div class="acts"><button id="offerYes" class="primary">ACCEPT <kbd>Y</kbd></button><button id="offerNo" class="ghost">Decline <kbd>N</kbd></button></div><div class="left"></div></div>
+  <div id="offer" class="panel reg" hidden><div class="by">MATCH COMMAND</div><div class="why"></div><div class="acts"><button id="offerYes" class="primary">ACCEPT <kbd>Y</kbd></button><button id="offerNo" class="ghost">DECLINE <kbd>N</kbd></button></div><div class="left"></div></div>
   <div id="watchBar" class="reg" hidden><div class="by">SPECTATING</div><div class="who"></div><div class="acts"><button id="watchPrev" class="ghost" aria-label="Previous"></button><button id="watchBack" class="primary"></button><button id="watchNext" class="ghost" aria-label="Next"></button></div></div>
   <div id="deathCard" hidden><div class="by"></div><div class="who"></div><div class="how"></div></div>
   <div id="scoreboard" hidden></div>
@@ -247,9 +250,9 @@
   <div id="padShield"></div>
   <div id="rotate">TURN YOUR PHONE<br>TO LANDSCAPE</div>
   <div id="fatal" hidden><div class="panel reg small"><h2>GRAPHICS</h2><p></p><button id="fatalReload" class="primary">RELOAD</button></div></div>
-  <div id="benchBox" hidden><div class="panel reg small"><h2>BENCHMARK</h2><p id="benchMsg"></p><div id="benchOut"></div><div class="benchBtns"><button id="benchCopy" class="ghost" hidden>Copy results</button><button id="benchClose" class="primary">Cancel</button></div></div></div>
+  <div id="benchBox" hidden><div class="panel reg small"><h2>BENCHMARK</h2><p id="benchMsg"></p><div id="benchOut"></div><div class="benchBtns"><button id="benchCopy" class="ghost" hidden>Copy results</button><button id="benchClose" class="primary">CANCEL</button></div></div></div>
   <div id="pingWheel" hidden></div>
-  <div id="unlockHint" hidden>Click to resume · <b>P</b> menu</div>
+  <div id="unlockHint" hidden>Click to resume · <kbd>P</kbd> menu</div>
   <div id="pause" hidden>
     <div class="panel reg small">
       <h2>PAUSED</h2>
@@ -336,7 +339,7 @@
         <div id="altNote" class="note"></div>
         <label class="row"><input id="lineup" type="checkbox"> The winners' line-up at the round's end</label>
         <label>Field of view <input id="fov" type="range" min="60" max="100" step="1"></label>
-        <label class="row" id="fsRow"><input id="fullscreen" type="checkbox"> Fullscreen (again on every Deploy)</label>
+        <label class="row" id="fsRow"><input id="fullscreen" type="checkbox"> Fullscreen (again on every deploy)</label>
         <div class="sect">Post effects</div>
         <label>Anti-aliasing
           <select id="fxAa"><option value="both">FXAA + MSAA</option><option value="fxaa">FXAA</option><option value="msaa">MSAA</option><option value="taa">TAA</option><option value="taaUp">TAA upscaled (faster)</option><option value="off">Off</option></select>
@@ -353,6 +356,7 @@
           <label class="row"><input id="fxFlare" type="checkbox"> Lens flare</label>
           <label class="row"><input id="fxVignette" type="checkbox"> Vignette</label>
           <label class="row"><input id="fxMotion" type="checkbox"> Motion blur at the edges</label>
+          <label class="row"><input id="fxDof" type="checkbox"> Depth of field (aimed, the killcam, the soldier screens)</label>
           <label class="row"><input id="grain" type="checkbox"> Film grain</label>
           <label class="row"><input id="fxLens" type="checkbox"> Rain on lens</label>
           <label class="row"><input id="fxDistort" type="checkbox"> Heat haze &amp; shockwaves</label>
@@ -363,10 +367,11 @@
         <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05"></label>
         <label class="row"><input id="invert" type="checkbox"> Invert Y</label>
         <label class="row"><input id="toggleAim" type="checkbox"> Toggle aim (click / tap AIM to aim, again to stop)</label>
-        <label class="row"><input id="toggleRun" type="checkbox"> Toggle run (Shift / L3 to run, again or stop to walk)</label>
+        <label class="row"><input id="toggleRun" type="checkbox"> Toggle sprint (Shift / L3 to sprint, again or stop to walk)</label>
         <div class="sect">Audio &amp; game</div>
         <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05"></label>
         <label>Music <input id="music" type="range" min="0" max="1" step="0.05"></label>
+        <label>Interface sounds <input id="uiSound" type="range" min="0" max="1" step="0.05"></label>
       </details>
       <button id="install" class="ghost" hidden>Install app</button>
       <div id="installNote" hidden>Installing as an app needs the game opened over HTTPS.</div>

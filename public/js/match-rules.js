@@ -109,7 +109,7 @@ export class MatchRules {
   }
   addSeed() {
     const n = Number($('#mrSeed').value);
-    if (!Number.isInteger(n) || n < 1 || (this.seedMax && n > this.seedMax)) return this.say(`Seeds go from 1 to ${this.seedMax || 'any'}`);
+    if (!Number.isInteger(n) || n < 1 || (this.seedMax && n > this.seedMax)) return this.say(this.seedMax ? `Seeds go from 1 to ${this.seedMax}` : 'A seed is a whole number from 1 up');
     if (!this.extra.includes(n)) this.extra.push(n);
     this.picked.add(String(n)); $('#mrSeed').value = '';
     this.renderMaps();

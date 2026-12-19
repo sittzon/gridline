@@ -113,6 +113,18 @@ const summary = [...groups.values()].map((g) => {
     // how the sound started (main.js 'boot' events' audio): at once (autoplay), on a click / key / tap, or by the browser
     // later; 'held' = not running yet when the event went. The music only starts on the title by itself on 'autoplay'
     sound: Object.entries(g.events.filter((e) => e.kind === 'boot' && e.audio?.state).reduce((a, e) => { const k = e.audio.how || 'held'; a[k] = (a[k] || 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]),
+    // the audio thread (telemetry.js sample's audio, AudioCore.health): its clock's lag behind the wall over each window
+    // (a render thread missing deadlines - heard as crackle - falls behind), the voices and loops at once, its latency,
+    // and contexts replaced for a stopped clock ('audioDead' events)
+    audio: (() => {
+      const l = g.samples.map((s) => s.audio).filter((a) => a && a.state && a.state !== 'none');
+      if (!l.length) return null;
+      const lags = l.map((a) => a.lag).filter((v) => v != null);
+      return { n: l.length, states: Object.entries(l.reduce((a, x) => ({ ...a, [x.state]: (a[x.state] || 0) + 1 }), {})), hint: l[l.length - 1].hint, base: l[l.length - 1].base, out: l[l.length - 1].out,
+        lagMed: median(lags), lagMax: lags.length ? Math.max(...lags) : null, behind: lags.filter((v) => v > 0.05).length, windows: lags.length,
+        voices: Math.max(...l.map((a) => a.voices || 0)), loops: Math.max(...l.map((a) => a.loops || 0)), amb: Math.max(...l.map((a) => a.amb || 0)),
+        dead: g.events.filter((e) => e.kind === 'audioDead').length };
+    })(),
     // the title that stopped waiting for its shaders (main.js 'titleHold'): which programs the driver never reported compiled
     titleHolds: Object.entries(g.events.filter((e) => e.kind === 'titleHold').flatMap((e) => (e.waiting?.length ? e.waiting : [e.roads ? 'roads' : '?'])).reduce((a, k) => ({ ...a, [k]: (a[k] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]),
   };
@@ -191,6 +203,7 @@ for (const d of summary) {
   if (Object.keys(d.rebuild).length) console.log(`  rebuild      worst frame's static rebuild: ${Object.entries(d.rebuild).map(([k, v]) => `${k.slice(7)} ${r1(v)}`).join('  ')} ms (median of windows)`);
   for (const st of d.startup) console.log(`  startup      ${st.w} (${st.n}×): ${st.steps.map(([k, ms]) => `${k} ${ms}`).join(' · ')}   (ms since page start, median)`);
   if (d.sound.length) console.log(`  sound        ${d.sound.map(([k, n]) => `${k} ×${n}`).join('  ')}   (page loads: how the audio started; only autoplay plays the title's music unasked)`);
+  if (d.audio) { const a = d.audio; console.log(`  audio        ${a.states.map(([k, n]) => `${k} ${n}`).join(', ')} samples · ${a.hint || '?'}${a.base != null ? ` ${a.base} ms` : ''}${a.out ? ` (+${a.out} out)` : ''} · clock behind the wall in ${a.behind} of ${a.windows} windows (median ${a.lagMed != null ? Math.round(a.lagMed * 1000) : '-'} ms, worst ${a.lagMax != null ? Math.round(a.lagMax * 1000) : '-'} ms) · most at once: ${a.voices} sounds, ${a.loops} loops, ${a.amb} background${a.dead ? ` · ${a.dead} context${a.dead > 1 ? 's' : ''} replaced (clock stopped)` : ''}`); }
   if (d.titleHolds.length) console.log(`  title hold   gave up waiting on: ${d.titleHolds.map(([k, n]) => `${k} ×${n}`).join('  ')}`);
   if (d.events.length) console.log(`  events       ${d.events.map(([k, n]) => `${k} ×${n}`).join('  ')}`);
   for (const b of d.benches) printBench(b);

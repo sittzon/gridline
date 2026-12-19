@@ -835,6 +835,19 @@ later one, a smaller fire, is the one that runs - the flame tongues above it nev
 **3g.** A grade per biome and hour on top of the gritty default: cold and clear in the alps, bleached and warm in
 the desert, saturated on the islands, a readable blue night. Depth of field in three places only: the weapon's rear
 when aimed (1g), the killcam, and the deploy and round-end soldiers (4a).
+*Done (2026-12-19):* **the mood** - `MOODS` / `moodFor` in `renderer.js`: each biome's saturation, contrast, shadow and
+light tints and night blue over the gritty or vivid grade (`uMood`, `uMoodLo` / `uMoodHi` / `uMoodNight` in
+`COMPOSITE_FS`; the neutral grade is left alone) - the countryside as the grade was, the alpine winter cold and clear,
+the alpine summer clear, the desert bleached and warm, the islands saturated; the golden hour warms the lights and lifts
+the colour, overcast takes half of it away, and at night the mood eases off and the darks are lifted a little toward
+the biome's blue, so a night battle reads (`BF.renderer.moodOff = true` to compare). **Depth of field**, three places
+only (Settings > Post effects > Depth of field, `gl.post.dof`; `post.dof` = { aim, world, focus, max }, `BF.dofForce` to
+look at one, `BF.renderer.dofGain` to tune): aimed, the weapon's rear and the sight's housing soften (the scene's depth
+copied after the weapon - TAA's copy, else a blit when on - where only the weapon's pixels aren't at 1; nearer than
+~0.85 m blurs, more the nearer; not through a magnified scope); the killcam, the world about the killer (`G.kcFocus`,
+a thin lens's spread, what's behind half as soft, eased in with the colour); the deploy and round-end soldiers in their
+own pass (`PORTRAIT_FS`, the portrait's depth now a texture: sharp at the nearest soldier's chest, his hands and gun and
+the two behind soft; `renderer.portraitDof = false` off). A 16-tap gather in the composite, only on pixels with a blur.
 
 ---
 
@@ -888,6 +901,27 @@ once per round, never on a mid-round join.
   server full), not a line of text.
 - **A consistency sweep:** capitalisation, units, key caps, spacing and wording across every screen, phones
   included.
+- *Done (2026-12-19):* **icons** - `public/js/icons.js` draws every kill weapon (KW), the classes, vehicles (VT),
+  gadgets and the wait states as inline SVG in the text's colour (`icon(kind, id, { h, title })`; `BF.iconSheet()`
+  lists them): in the kill feed (the weapon, a headshot's mark), the death card and killcam, the deploy screen's
+  class and weapon picks and its spawn rows (a squadmate's vehicle, the beacon, bomber, train), the vehicle panel, the
+  ammo panel and gadget line, and the scoreboard (each player's class). **Motion** - toasts, feeds and chat lines on
+  the shared tokens (`--t-fast` / `--t` / `--t-slow`, `--t-out`, `--spring`; new feed lines slide in); the tickets
+  count down to the snapshot's (`MOTION.tickets`), a drop of five or more flashing the side's number; the round-end
+  card's numbers count up as it arrives (`countUp`, `MOTION.count`) and an **XP bar** fills under our round from where
+  we stood (this server's record, `/api/profile`, plus the rounds this page saw end, `roundXp` in `main.js`, each as
+  `xpOf` counts it), a promotion stopping at the full bar with the new level and rank lit (`xpShow`) and its sound.
+  **Sound** - `audio.ui(kind)`: hover, press, back, tab, error, deploy, tick, go, promote, count in the flag tones'
+  mallet voice, past the world's gate into the mix (so heard on the title); wired once on the document
+  (`public/js/uisound.js`: any button, select or summary sounds by itself, `data-ui` picks by hand), the pad's focus
+  and the game's pointer (`PadMenu`'s `onFocus`, `VirtualCursor`'s `onHover`), the match's start countdown and the
+  combat line's; Settings > Audio > Interface sounds (`gl.uiSound`). **States** - `hud.setConn` takes
+  `{ kind, title, detail, progress }`: a card under the tickets with a drawn mark, heading, detail and a bar while the
+  map loads, for connecting, loading, reconnecting, offline, a new version, server full and turned away (a line of
+  text still works: its kind from the words, `connKind`). **Sweep** - an audit of every screen's wording: notices all
+  upper case, `S` / ` m` / `m/s` units, key caps through `kbd()` (join, the offer card, resume), British spelling
+  (NEUTRALISED, ARMOUR), curly apostrophes, ellipses on every wait, one name each (squad beacon, sprint, bot skill,
+  spawn point), the best K/D as a ratio.
 
 ### 4d. Options and accessibility - M
 Key and button remapping (the controls sheet is generated from `CONTROLS`, so the table becomes editable);

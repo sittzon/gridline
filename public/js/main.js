@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
 import { loadCharacters, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
@@ -22,7 +22,7 @@ import { MatchRules } from './match-rules.js';
 import { InputQueue, absorbError, decayError } from '/fieldkit/client/predict.js';
 import { EventTimeline } from '/fieldkit/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt } from '/fieldkit/client/pwa.js';
-import { PadMenu, VirtualCursor } from '/fieldkit/input/menu.js';
+import { PadMenu, VirtualCursor, SelectPicker } from '/fieldkit/input/menu.js';
 import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
@@ -100,14 +100,26 @@ import { gpuStepsFor, uselessSteps } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
+import { icon, iconSheet } from './icons.js';
+import { wireUiSounds } from './uisound.js';
+import { xpOf } from '/shared/ranks.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gl');
 const hud = new Hud();
 const audio = new Audio();
+// the interface's sounds (uisound.js, audio.ui): hover, press, back, tab, refusal and deploy on every control
+const uiSound = wireUiSounds(audio);
+try { audio.uiLevel = Number(localStorage.getItem('gl.uiSound') ?? 1); } catch { /* no storage */ }
 // a phone's reverb tail shorter: the 2.8 s stereo convolution ran all the time, and Safari's audio thread used ~40% of
 // an iPhone 12 mini's core in play (its Web Inspector recording)
 if (deviceClass() !== 'desktop') audio.reverbSecs = 1.2;
+// a phone's or tablet's audio thread kept from running dry: weaker devices crackled more and more in a fight and then
+// fell silent (an iPad, 2026-12-19). A bigger buffer ('playback': more latency, room for a slow render quantum), fewer
+// sounds at once - the engines and other loops taking places from them (Audio.loopLoad) - and background one-shots
+// (rain drops, birds) capped too. ?audiolatency=interactive|balanced|playback to try another
+if (deviceClass() !== 'desktop') { audio.latencyHint = 'playback'; audio.maxVoices = { placed: 22, flat: 28, amb: 10 }; }
+{ const h = devFlag('audiolatency'); if (['interactive', 'balanced', 'playback'].includes(h)) audio.latencyHint = h; }
 const voices = new Voices(audio, { off: devFlag('voices') === '0' });   // squad radio callouts (voices.js)
 // sound files layered over the synthesised sounds (public/sounds/sounds.json): requested once the world is up
 // (streamDetail), decoded when the audio context starts; until then, or with ?samples=0, the synth plays alone
@@ -148,6 +160,22 @@ function startSound(e) {
   if (e?.isTrusted) audioGesture = true;
   soundGestures();
 }
+// An overloaded context Safari has given up on says it's running with its clock stopped, and nothing sounds again:
+// the clock is watched once a second with the page in view, and a stuck one replaced with a new context (at most
+// three times in two minutes; the music goes on from where it was; on iOS the new one waits for the next tap)
+const audioDeaths = [];
+setInterval(() => {
+  if (document.hidden) { audio._clk = null; return; }   // (a hidden page's clock may rest: watched afresh once back)
+  if (!audio.clockStuck(performance.now())) return;
+  const now = performance.now();
+  while (audioDeaths.length && now - audioDeaths[0] > 120000) audioDeaths.shift();
+  if (audioDeaths.length >= 3) return;
+  audioDeaths.push(now);
+  telemetry?.event('audioDead', { secs: Math.round(now / 1000), rebuilds: audio.rebuilds, health: audio.health(now) });
+  music.detach(); for (const t of Object.values(cues)) t.detach();
+  audio.rebuild();
+  startSound();
+}, 1000);
 let audioGesture = false;   // (a click, key or tap has asked for the sound: a later 'running' is the gesture's)
 function soundGestures() {
   const on = audio.ctx?.state !== 'running';
@@ -556,7 +584,7 @@ function drawSoldier(p, key) {
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
   A.root = p.root || null;
   A.leanSide = p.alive !== 0 ? p.lean || 0 : 0;
-  A.blade = dead < 0.5 && !p.seated && !p.bare && !p.wheel && !p.repairing && ((p.weapon || 0) === 0 || p.weapon === 1) ? 0.26 : 0;   // (a long gun in both hands: the shoulders turned 15 degrees toward it)
+  A.blade = dead < 0.5 && !p.seated && !p.bare && !p.wheel && !p.repairing && ((p.weapon || 0) === 0 || p.weapon === 1) ? holdBlade(0.26, st.carry || 0, (p.weapon || 0) === 0 ? st.aimT || 0 : 0, Math.max(st.crouchT || 0, Math.min(1, st.v || 0))) : 0; A.cheek = (p.weapon || 0) === 0 ? SHOULDER.cheek : 0;   // (a long gun in both hands: the shoulders turned 15 degrees toward it; carried across the chest, squarer)
   A.mv = p.mv || 0; A.mvU = A.mv ? (G.time - (p.mvAt ?? G.time)) / MOVE_SECS[A.mv] : 0;
   A.deathVar = p.fallVar ?? (typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined); A.face = p.face;
   A.id = p.id; A.faceId = p.faceId;   // (whose face: faces.js - its shape, habits and expressions)
@@ -623,6 +651,7 @@ function drawSoldier(p, key) {
     if (p.reload && ((p.weapon || 0) === 0 || p.weapon === 3)) { if (!st.reloadT0) st.reloadT0 = G.time; reloadP = clamp((G.time - st.reloadT0) / (p.weapon === 3 ? WEAPONS[3] : PRIMARIES[p.prim || 0] || PRIMARIES[0]).reload, 0, 1); } else st.reloadT0 = 0;
     if (p.reloadAt !== undefined) reloadP = p.reloadAt;   // dev (BF.debugSoldiers): a reload frozen at that point
     const reloadDip = reloadP >= 0 ? 0.3 : p.reload ? 0.5 : 0;
+    const carried = st.carry || 0; st.carry = 0;   // (seated, at work: none; set below when he's on his feet)
     let readyK = 0;   // (at rest, not aimed or running: models.js holds a pistol at low ready by it)
     if (p.seated && p.root) {   // riding: rifle upright between the knees (on the seat's tilt)
       const R = p.root;
@@ -631,23 +660,15 @@ function drawSoldier(p, key) {
     } else if (p.seated) mat4.compose(aimM, mx + Math.cos(p.yaw) * 0.06, my - 0.36, mz - Math.sin(p.yaw) * 0.06, p.yaw + 0.3, 1.05, 0.15, 1, 1, 1);   // riding: rifle upright between the knees
     else if (working) mat4.compose(aimM, mx, my, mz, p.yaw, -0.2, 0, 1, 1, 1);   // (the wrench works low in front: toolPose)
     else {
-      const kb = recoil * 0.035, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
-      // the stock in the right shoulder's pocket, not the middle of the chest; at rest (low ready) the muzzle a little
-      // down and in toward the middle and the gun canted, so the right wrist meets the pistol grip straight rather than
-      // bent round it (it had read as a twisted hand); aimed, it straightens out along the aim
-      const ready = (1 - (st.aimT || 0)) * (1 - st.runT), side = 0.035 + 0.02 * (st.aimT || 0);
-      readyK = ready;
-      // the layer of life (characters.js lifeLayer, st.life): a long gun at the low ready when there's nothing to shoot at
-      // this second - the muzzle down and across the body, the stock still at the shoulder - and its weight: bouncing
-      // a beat behind the stride, trailing a turn, wandering off the aim and on the breath. What others see of a
-      // soldier, not that player's own aim: theirs is exact in their own view
-      const L = window.BF?.life === false ? null : st.life, long = (p.weapon || 0) === 0 || p.weapon === 1, low = L && long && !p.reload ? L.low * (1 - st.runT) * (1 - off0(act)) * (1 - 0.65 * (st.crouchT || 0)) : 0;   // (crouched, the gun stays nearer the shoulder: bent over a gun carried low the right hand came down by the thigh, and the arm's solve flicked)
-      const lp = L ? L.gunP : 0, ly = L ? L.gunY : 0, lz = L ? L.gunZ : 0;
-      // throwing or setting something down: the gun swung down and across in the left hand, out of the right's way
-      const off = act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0;
-      mat4.compose(aimM, mx + sy * kb + cy * (side - off * 0.12), my + 0.035 - off * 0.1 + lz - low * 0.03, mz + cy * kb - sy * (side - off * 0.12), p.yaw + st.runT * 0.45 + ready * 0.1 + off * 0.5 + low * 0.3 + ly, (p.pitch || 0) * (1 - low * 0.7) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12 - off * 0.8 - low * 0.5 + lp, ready * 0.1 + off * 0.3 + low * 0.12, 1, 1, 1);
+      // (models.js holdFrame: where a weapon is held, aimed, at the low ready or carried across the chest)
+      const H = holdArg, L = window.BF?.life === false ? null : st.life, off = off0(act);
+      H.mx = mx; H.my = my; H.mz = mz; H.yaw = p.yaw; H.pitch = p.pitch || 0; H.recoil = recoil; H.aimT = st.aimT || 0; H.runT = st.runT; H.crouchT = st.crouchT || 0; H.off = off; H.dip = reloadDip; H.life = L;
+      H.low = L && ((p.weapon || 0) === 0 || p.weapon === 1) && !p.reload ? L.low * (1 - st.runT) * (1 - off) : 0;
+      H.carry = st.carry = (p.weapon || 0) === 0 && !A.airborne && L ? carryOf(p.reload ? 0 : L.low * (1 - off), st.crouchT || 0, carried, animDt, st.os?.c === 'brake') : 0;
+      readyK = (1 - H.aimT) * (1 - st.runT);
+      holdFrame(aimM, H);
     }
-    const ww = p.portrait ? dyn : p.shadowOnly ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK);
+    const ww = p.portrait ? dyn : p.shadowOnly ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK, st);
     const mark = instMark(hwW);
     const hw = writeHeldWeapon(hwW, aimM, hargs);
     instKeep(st, hwW, mark, hargs);   // (what it wrote, kept: the frames between this soldier's updates move it along, carryPose)
@@ -687,7 +708,7 @@ function carryPose(p, st, rig, def, dist, lod) {
     // had been put together again every frame - a dozen meshes, joints and mesh names a soldier - just to move it
     if (!instReplay(st, hwW, p, far, mid, dx, dy, dz)) {
       const m = carryAim; m.set(st.aim); m[12] += dx; m[13] += dy; m[14] += dz;
-      writeHeldWeapon(hwW, m, heldArgs(p, -1, far, mid));   // (no reload pose between full updates, as before)
+      writeHeldWeapon(hwW, m, heldArgs(p, -1, far, mid, undefined, 0, st));   // (no reload pose between full updates, as before)
     }
   }
   pushSoldierRow(p, def, lod);
@@ -773,12 +794,13 @@ function altNote() {
   el.textContent = !settings.altModels ? ''
     : altError ? `Not available here (${altError.includes('404') ? 'this server has no alternate models: restart it after updating' : altError})`
     : altLoading || (!altChars && !CHARS) ? 'Loading the alternate models…'
-    : names ? `Alternate model for: ${names.join(', ')} - other soldiers of ${names.length > 1 ? 'those classes' : 'that class'} show it (your own is seen in first person)`
+    : names ? `Alternate model for: ${names.join(', ')} — other soldiers of ${names.length > 1 ? 'those classes' : 'that class'} show it (your own is seen in first person)`
     : '';
 }
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
+const holdArg = {};   // (holdFrame's arguments: one object for every soldier)
 const off0 = (act) => (act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0);   // (a throw or setting down has the gun already: no low ready under it)
-function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone, ready = 0) { const h = heldArg; h.ready = ready; h.weapon = p.weapon; h.prim = p.prim || 0; h.att = p.att || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
+function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone, ready = 0, st = null) { const h = heldArg; h.ready = ready; h.carry = st?.carry || 0; h.pace = st ? carryPace(st.v || 0) : 0; h.aimT = st?.aimT || 0; h.crouchT = st?.crouchT || 0; h.proneT = st?.proneT || 0; h.seated = !!p.seated; h.weapon = p.weapon; h.prim = p.prim || 0; h.att = p.att || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
 // a soldier's mesh detail this frame: full only for the few right in front of the camera (the low preset never uses
 // it); worked out before it's animated (drawSoldier: a mid or far mesh may need only the body bones)
 // The deploy screen's soldier (docs/polish-plan.md 4a): the one you're about to play - your side's make of the class,
@@ -899,7 +921,7 @@ let extraStatic = [];
 // keep their value, checkboxes on unless switched off. Film grain keeps its own key (gl.grain).
 const POST_FX = [
   ['fxAa', 'aa', 'select'], ['fxGrade', 'grade', 'select'], ['fxSharpen', 'sharpen'], ['fxAo', 'ao'], ['fxBloom', 'bloom'], ['fxDirt', 'dirt'], ['fxRays', 'rays'],
-  ['fxFlare', 'flare'], ['fxVignette', 'vignette'], ['fxMotion', 'motion'], ['fxLens', 'lens'], ['fxDistort', 'distort'], ['fxAberr', 'aberr'], ['fxMini', 'mini'],
+  ['fxFlare', 'flare'], ['fxVignette', 'vignette'], ['fxMotion', 'motion'], ['fxDof', 'dof'], ['fxLens', 'lens'], ['fxDistort', 'distort'], ['fxAberr', 'aberr'], ['fxMini', 'mini'],
 ];
 const POST_CHOICES = { aa: ['both', 'fxaa', 'msaa', 'taa', 'taaUp', 'off'], grade: ['gritty', 'vivid', 'neutral'] };   // (the first is the default)
 function postFxStored() {
@@ -959,6 +981,7 @@ $('#sens').value = input.sens;
 $('#fov').value = settings.fov;
 $('#vol').value = settings.volume;
 $('#music').value = settings.music;
+$('#uiSound').value = audio.uiLevel;
 startSound();   // (the context at once: running where the browser allows sound before a click, else waiting for one)
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
@@ -1011,7 +1034,7 @@ function resLabels() {
     const s = modeScale(o.value);
     o.textContent = o.value === 'auto' ? `Auto · up to ${at(top)} (${Math.round(Math.min(1, top * nativeBase()) * 100)}%)` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(o.value * 100)}% · ${at(s)}`;
   }
-  $('#resMode').title = `100% is this display's own resolution (${at(1 / nativeBase())})`;
+  $('#resMode').title = `100% is this display’s own resolution (${at(1 / nativeBase())})`;
 }
 resLabels();
 addEventListener('resize', resLabels);
@@ -1054,7 +1077,7 @@ settingsEl.querySelector('summary').addEventListener('click', (e) => { e.prevent
 const SAVE = {
   quality: () => localStorage.setItem('gl.auto.gfx', settings.gfx), fpsCap: () => localStorage.setItem('gl.auto.fps', String(settings.fpsCap)),
   resMode: () => localStorage.setItem('gl.auto.resNative', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
-  vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), sens: () => localStorage.setItem('bf.sens', input.sens),
+  vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), uiSound: () => localStorage.setItem('gl.uiSound', String(audio.uiLevel)), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
   scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), altModels: () => localStorage.setItem('gl.altModels', settings.altModels ? '1' : '0'), lineup: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
@@ -1062,7 +1085,7 @@ const SAVE = {
 for (const [id, k, kind] of POST_FX) SAVE[id] = () => localStorage.setItem('gl.post.' + k, kind === 'select' ? settings.post[k] : settings.post[k] ? '1' : '0');
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; if (settings.altModels !== $('#altModels').checked) { settings.altModels = $('#altModels').checked; useAltModels(); } settings.lineup = $('#lineup').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); audio.uiLevel = Number($('#uiSound').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; if (settings.altModels !== $('#altModels').checked) { settings.altModels = $('#altModels').checked; useAltModels(); } settings.lineup = $('#lineup').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
   for (const [id, k, kind] of POST_FX) settings.post[k] = kind === 'select' ? $('#' + id).value : $('#' + id).checked;
   renderer?.setPostFx(settings.post);
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
@@ -1193,12 +1216,12 @@ const net = new Net({
   status(state, attempt) {
     if (state === 'open') { hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is
-    else if (state === 'reconnecting') hud.setConn(`Connection lost — reconnecting${attempt > 1 ? ` (attempt ${attempt})` : ''}…`);
-    else if (state === 'connecting') hud.setConn('Connecting…');
+    else if (state === 'reconnecting') hud.setConn({ kind: 'reconnecting', detail: `Reconnecting${attempt > 1 ? ` · attempt ${attempt}` : ''}…` });
+    else if (state === 'connecting') hud.setConn({ kind: 'connecting', detail: 'Reaching the server…' });
   },
   welcome(w) {
     if (!map) boot('welcome received');
-    if (!w.spectate) $('#playedBefore').hidden = true;   // (joined: no longer a new profile here)
+    if (!w.spectate) { $('#playedBefore').hidden = true; askXpBase(); }   // (joined: no longer a new profile here)
     const keepSpec = w.spectate && G.holdView ? G.spec : null;   // after Leave match: the title watches on from the shot it flew to
     const newRound = G.round !== w.round || map?.hash !== w.map.hash;   // (by what the map is: a restarted server may build another under the same key)
     if (!map || newRound) initWorld(w.level, w.map);
@@ -1297,7 +1320,7 @@ const net = new Net({
     const flagName = mark.kind === CALLOUT.OBJECTIVE ? map.flags[mark.target].name : '';
     const label = mark.order ? 'Order · ' + (mark.kind === CALLOUT.OBJECTIVE ? (G.flags[mark.target]?.owner === G.team ? 'Defend ' : 'Take ') + flagName : CALLOUT_LABELS[mark.kind])
       : mark.kind === CALLOUT.OBJECTIVE ? 'Objective ' + flagName : CALLOUT_LABELS[mark.kind];
-    hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, mark.order ? '#f2c14e' : '#5dff7a', mark.order ? 3 : 2, 2);
+    hud.notice(((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label).toUpperCase(), mark.order ? '#f2c14e' : '#5dff7a', mark.order ? 3 : 2, 2);
     if (mark.order) audio.flagTone(true);
     const line = { [CALLOUT.MEDIC]: 'need_medic', [CALLOUT.AMMO]: 'need_ammo', [CALLOUT.GO]: 'moving_up' }[mark.kind];
     if (line && mark.id !== G.myId) say(line, mark.id);
@@ -1312,14 +1335,15 @@ const net = new Net({
     if (lobby?.isOpen) lobby.render();
   },
   mapLoading(done, failed) {   // the server's map on its way (net.js): nothing is streamed until it's here
-    const text = failed ? 'Battlefield download failed: retrying…' : `Loading battlefield… ${Math.floor(done * 100)}%`;
-    if (!(net.spectate && lobby.isOpen && !failed) && !(lobbyScene() === 'match' && !failed)) hud.setConn(text);   // (the lobby's row says LOADING already; the match lobby's panel says it)
+    const text = failed ? 'Battlefield download failed — retrying…' : `Loading the battlefield… ${Math.floor(done * 100)}%`;
+    if (!(net.spectate && lobby.isOpen && !failed) && !(lobbyScene() === 'match' && !failed)) hud.setConn(failed ? { kind: 'reconnecting', title: 'DOWNLOAD FAILED', detail: 'Retrying…' } : { kind: 'loading', detail: `${Math.floor(done * 100)}%`, progress: done });   // (the lobby's row says LOADING already; the match lobby's panel says it)
     if (lobbyScene() === 'match') G.waitLoading = !failed && done < 1;
     if (!G.inGame && !net.spectate) $('#menuMsg').textContent = text;   // Deploy was pressed
   },
   kicked(reason, retry) {
     telemetry?.event('kicked', { reason: String(reason).slice(0, 80), retry: !!retry });
     if (/out of date/i.test(reason) && protocolReload()) return;   // a new build is up: fetch it and reload (title screen or in game)
+    if (!net.spectate || G.inGame) audio.ui('error');
     if (!G.inGame && net.spectate) {   // the viewer: the title just goes back to its own scenery; if the match it watched is over, it watches the house match
       G.spectating = false;
       if (lobby.isOpen) lobby.message(reason, true);
@@ -3879,7 +3903,7 @@ function reconcile(ack) {
     const want = G.spawnWant ?? -1; G.spawnWant = -1;
     if (want >= 0 && want < map.flags.length) {
       const f = map.flags[want];
-      if (Math.hypot(s.x - f.x, s.z - f.z) > 45) hud.notice(`${f.name} WAS LOST · DEPLOYED AT THE NEAREST BASE`, '#ff9271', 3.5, 2);
+      if (Math.hypot(s.x - f.x, s.z - f.z) > 45) hud.notice(`${f.name} WAS LOST · DEPLOYED AT THE NEAREST SPAWN POINT`, '#ff9271', 3.5, 2);
     }
     if (!input.locked && document.activeElement !== hud.el.chatInput) input.requestLock();   // back in the fight: grab the mouse (the Deploy click still counts as a user gesture)
     hud.showDeploy(false);
@@ -4014,7 +4038,7 @@ function makeKillcam() {
   const fly = dv ? KC.fly + KC.flyFar * Math.min(1, dist / 150) : 0;
   const from = Math.max(kcRing[0].tick, K - Math.round((KC.before + fly) * TICK_RATE));
   const ro = G.roster.get(G.killer);
-  hud.killcam?.({ name: ro?.name || '', team: ro?.team ?? -1, weapon: KW_NAMES[G.killW] || '', head: !!G.killHead });
+  hud.killcam?.({ name: ro?.name || '', team: ro?.team ?? -1, weapon: KW_NAMES[G.killW] || '', kw: G.killW, head: !!G.killHead });
   return { K, from, to, R: from, t: 0, shot: kcShots.findIndex((e) => e.tick >= from), cam: null, over: false, riseT: 0, fly, flyT: 0, view: dv && { pos: dv.pos.slice(), yaw: dv.yaw, pitch: dv.pitch, roll: dv.roll, fov: dv.fov }, inK: dv ? 0 : 1 };
 }
 // the replay's clock: real time until slowFrom s before the kill, slowed after; returns the camera
@@ -6035,7 +6059,7 @@ function onEvents(r) {
           G.killFocus = w === KW.MAST ? mastFocus(me) : null;   // crushed by a mast: the death cam looks at the mast
           if (G.killFocus) hud.deathCard({ name: 'MAST', team: -1, weapon: killer && k !== v ? `brought down by ${killer.name}` : '', head: 0, dist: null });
           else if (w === KW.BOUNDS) hud.deathCard({ name: 'DESERTED', team: -1, weapon: 'out of the combat area too long', head: 0, dist: null });
-          else hud.deathCard(killer && k !== v ? { name: killer.name, team: killer.team, weapon: KW_NAMES[w] || '', head, dist: kr ? Math.hypot(kr.x - me.x, kr.y - me.y, kr.z - me.z) : null } : { self: true });
+          else hud.deathCard(killer && k !== v ? { name: killer.name, team: killer.team, weapon: KW_NAMES[w] || '', kw: w, head, dist: kr ? Math.hypot(kr.x - me.x, kr.y - me.y, kr.z - me.z) : null } : { self: true });
         }
         if (victim && victim.team === G.team && v !== G.myId && killer && killer.team !== G.team) {
           const vr = G.remote.get(v), near = vr && Math.hypot(vr.x - G.pred.x, vr.z - G.pred.z) < 60;
@@ -6122,7 +6146,7 @@ function onEvents(r) {
         if (k === 2) {   // a strike base's target, spotted for our bombers (game.js spotBase): marked on the HUD and in the bombsight
           const B = baseSpots(), fresh = !(B.until[id] > G.time);
           B.until[id] = G.time + t;
-          if (fresh) hud.notice(`${(map.base?.targets?.[id]?.kind || 'target').toUpperCase()} marked for the bombers`, '#ff8a3d', 2, 1);
+          if (fresh) hud.notice(`${(map.base?.targets?.[id]?.kind || 'target').toUpperCase()} MARKED FOR THE BOMBERS`, '#ff8a3d', 2, 1);
           break;
         }
         const o = k ? G.vehicles.get(id) : G.remote.get(id);
@@ -6169,7 +6193,7 @@ function onEvents(r) {
       }
       case E.BOTSKILL: {
         const v = r.u8(); r.u8();   // (who: always the server's commander now)
-        hud.chat(null, -1, `Server set bot difficulty to ${botSkillName(v)} (${v}%)`);
+        hud.chat(null, -1, `Server set bot skill to ${botSkillName(v)} (${v}%)`);
         break;
       }
       case E.LIGHTNING: { const x = r.pos(), z = r.pos(), seed = r.u8(); onLightning(x, z, seed); break; }
@@ -6189,7 +6213,7 @@ function onEvents(r) {
         if (f) {
           if (owner === G.team) { hud.notice(`FLAG ${f.name} CAPTURED`, TEAM_CSS[G.team], 2.5, 3); audio.flagTone(true); say('flag_taken', fi * 3); }
           else if (owner >= 0) { hud.notice(`FLAG ${f.name} LOST`, TEAM_CSS[owner], 2.5, 3); audio.flagTone(false); say('flag_lost', fi * 3 + 1); }
-          else hud.notice(`FLAG ${f.name} NEUTRALIZED`, '#ddd', 1.6, 3);
+          else hud.notice(`FLAG ${f.name} NEUTRALISED`, '#ddd', 1.6, 3);
         }
         break;
       }
@@ -6198,7 +6222,7 @@ function onEvents(r) {
         if (G.holds[line]) G.holds[line].owner = owner;
         if (owner === G.team) { hud.notice('TRAIN CAPTURED', TEAM_CSS[G.team], 2.5, 3); audio.flagTone(true); say('flag_taken', 90 + line); }
         else if (owner >= 0) { hud.notice('TRAIN LOST', TEAM_CSS[owner], 2.5, 3); audio.flagTone(false); say('flag_lost', 91 + line); }
-        else hud.notice('TRAIN NEUTRALIZED', '#ddd', 1.6, 3);
+        else hud.notice('TRAIN NEUTRALISED', '#ddd', 1.6, 3);
         break;
       }
       case E.ROUND: { const ph = r.u8(), win = r.i8(); if (ph === 1) { G.winner = win; if (win !== 2 && !(win === G.team ? cues.won : cues.lost).play((music.off ? 0 : settings.music) * CUE_AT.end)) audio.flagTone(win === G.team); } break; }   // (the cue, or the old two notes while it isn't loaded)
@@ -7386,7 +7410,11 @@ function frameBody(now) {
         padMenu.update($('#menu .panel'), $('#play'));
       }
     }
-    else if (!G.inGame && lobby.isOpen) padMenu.update($('#lobby .panel'), $('#lobbyJoin'));
+    else if (!G.inGame && lobby.isOpen) {   // the title's match list: Y makes a match (its button's badge)
+      if (input.consume('PadY') && !selPicker.isOpen) $('#createMatch').click();
+      padMenu.update($('#lobby .panel'), $('#lobbyJoin'));
+    }
+    else if (G.inGame && G.phase === 2 && !hud.el.deploy.hidden) padMenu.update(hud.el.deploy.querySelector('.panel'), hud.el.deployBtn);   // the match lobby: its settings, team, class, squad and START (nobody spawns yet)
     else padMenu.update(null);
   }
   // the title waits for the shaders without freezing: a frame that used a program still compiling would block the page
@@ -7575,6 +7603,7 @@ function frameBody(now) {
   const kcJump = input.keys.has('Space') || !!(input.gp.buttons & BTN.JUMP) || !!input.touch?.jump;
   if (kc && kcJump && !G.kcJumpHeld && !kc.over) { kc.over = true; kc.skipped = true; }
   G.kcJumpHeld = kcJump;
+  G.kcFocus = null;   // (the killcam's depth of field: on the killer - set below while it plays)
   if (!G.alive && !G.deathCam) {
     const oc = overheadCam(); eye = oc.pos; yaw = oc.yaw; pitch = oc.pitch; deathFov = oc.fov; G.overhead = 1;
   } else if (kc) {
@@ -7620,6 +7649,7 @@ function frameBody(now) {
       if (r >= 1 && !kc.deployed) { kc.deployed = true; if (!G.pred.alive && G.inGame) hud.showDeploy(true); }
     }
     hud.killcamShow?.(!kc.over && kc.inK > 0.5, kc.R >= kc.K - KC.slowFrom * TICK_RATE);
+    if (kc.cam && !kc.over && kk) G.kcFocus = { d: Math.hypot(kk.x - eye[0], kk.y + 1.3 - eye[1], kk.z - eye[2]), k: kc.inK || 0 };
   } else if (!G.alive) {
     // death cam: hit jolt -> knocked back -> collapse sideways with a bounce -> find the killer and zoom in on them
     // -> pull out and up to the battlefield overview the deploy screen is drawn over
@@ -8135,6 +8165,9 @@ function frameBody(now) {
       // middle narrows while sprinting on foot
       motion: G.scoped || (G.overhead || 0) > 0.01 || (spectating && !window.BF?.camOverride && (G.lobbyK || 0) < 1 && settings.post.mini) ? 0 : 1,
       run: G.alive && !inVeh ? G.sprintT || 0 : 0,
+      // depth of field (3g): aimed on foot, the weapon's rear and the sight's housing (not through a magnified scope: its
+      // window is all there is); the killcam, the world about the killer. Settings > Post effects > Depth of field
+      dof: window.BF?.dofForce || (settings.post.dof ? { aim: window.BF?.debugViewModel ? smoothstep(0.35, 1, window.BF.debugViewModel.ads || 0) : G.alive && !inVeh && !G.scoped ? smoothstep(0.35, 1, G.adsT || 0) : 0, world: G.kcFocus ? G.kcFocus.k : 0, focus: G.kcFocus?.d || 10, max: G.kcFocus ? 0.008 : 0.009 } : null),   // (BF.dofForce = { aim, world, focus, max }: forced, to look at one)
     },
   };
   // a benchmark's back-to-back frames (renderer.benchRepeat, bench.js): the same frame drawn that many times in a row
@@ -8192,6 +8225,8 @@ function frameBody(now) {
   if (input.isTouch) { const kb = input.touchRoot?.querySelector('.b-kit'), cool = G.kit.readyAt > G.time || G.kit.out >= gadget.max; if (kb && kb._cool !== cool) { kb._cool = cool; kb.classList.toggle('cooling', cool); } if (kb && kb._name !== gadget.name) { kb._name = gadget.name; kb.textContent = gadget.name; } }
   const repair = ownRepair(s, inVeh, dt);
   const outLeft = G.outUntil > 0 && G.alive ? Math.max(0, G.outUntil - performance.now() / 1000) : -1;   // (E.BOUNDS)
+  const outS = outLeft >= 0 ? Math.ceil(outLeft) : -1;   // the guard's countdown ticks each second (audio.ui)
+  if (outS !== G.outTick) { if (outS > 0) audio.ui('tick'); G.outTick = outS; }
   hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped, scopeShift: G.scoped ? scopeShift(s, dt) : null }));
   const grenades = hudGrenades, vehList = hudVehicles;   // (kept lists, filled again each frame: the HUD only reads them)
   grenades.length = 0; vehList.length = 0;
@@ -8211,7 +8246,7 @@ function frameBody(now) {
   watchBar();
   if (G.phase === 1) {
     if (G.vote?.open && !G.chatting) for (let i = 0; i < G.vote.options.length; i++) if (input.consume(`Digit${i + 1}`)) castVote(i);   // 1 / 2 / 3 vote on the card
-    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null, G.summary, G.strike);
+    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null, G.summary, G.strike, roundXp());
   } else hud.roundEnd(-1);   // (the labels only while the card is up)
   if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
@@ -9485,7 +9520,7 @@ function vehicleHudInfo(rv) {
   }
   const seats = D.seats.map((_, i) => (i === seat ? 2 : (rv.occ >> i) & 1 ? 1 : 0));
   const fuel = isHeli(rv.type) && G.predVeh ? G.predVeh.fuel ?? 1 : null;
-  return { name: D.name, hp: rv.hp, weapon: D.cable ? ((rv.vy || 0) > 0.2 ? 'UP TO THE MAST' : (rv.vy || 0) < -0.2 ? 'DOWN TO THE VALLEY' : cableTop(rv) ? 'AT THE TOP STATION' : 'AT THE VALLEY STATION') : weapon, ammo, bar, barCol, seats, fuel, cable: !!D.cable,
+  return { name: D.name, type: rv.type, hp: rv.hp, weapon: D.cable ? ((rv.vy || 0) > 0.2 ? 'UP TO THE MAST' : (rv.vy || 0) < -0.2 ? 'DOWN TO THE VALLEY' : cableTop(rv) ? 'AT THE TOP STATION' : 'AT THE VALLEY STATION') : weapon, ammo, bar, barCol, seats, fuel, cable: !!D.cable,
     labels: seatLabels(D) };
 }
 // the vehicle panel's name for each seat, from what the seat does: the armoured train's by its guns (nobody drives
@@ -9717,7 +9752,7 @@ function startGovernor() {
     onExternal: (fps) => {
       if (!fps || browserCapShown || !G.inGame) return;
       browserCapShown = true;
-      hud.notice(`FRAME RATE CAPPED AT ${fps} BY THE BROWSER · POWER SAVING / BATTERY MODE`, '#f2c14e', 6, 1);
+      hud.notice(`FRAME RATE CAPPED AT ${fps} FPS BY THE BROWSER · POWER SAVING / BATTERY MODE`, '#f2c14e', 6, 1);
     },
     apply: ({ gpu: [scale, preset, relief, terrainLite], cpu: level }) => {
       if (renderer.benchSync) return;   // (a benchmark owns the renderer; its done() hands back)
@@ -9895,7 +9930,7 @@ function titleLine(dt) {
   if (G.titleT > 0) return;
   G.titleT = 1;
   const e = G.env, hh = `${String(Math.floor(e.time)).padStart(2, '0')}:${String(Math.floor((e.time % 1) * 60)).padStart(2, '0')}`;
-  $('#mapLine').textContent = `SHEET ${levelLabel(map.level)} · ${hh} · ${skyWord(e.rain, e.cloud)} · WIND ${Math.round(e.windSpeed)} M/S`;
+  $('#mapLine').textContent = `SHEET ${levelLabel(map.level)} · ${hh} · ${skyWord(e.rain, e.cloud)} · WIND ${Math.round(e.windSpeed)} m/s`;
 }
 function skyWord(rain, cloud, key = map?.biome) { return biomeSkyWord(rain, cloud, key); }   // (named for the biome: snow, sand)
 
@@ -9926,7 +9961,7 @@ function requestAid() {
     if (distance <= closest) { closest = distance; target = v; }
   }
   if (target) net.sendCallout(CALLOUT.REPAIR, target.id);
-  else hud.notice('Move closer to a damaged friendly vehicle', '#e9ece4', 1.5, 1);
+  else hud.notice('MOVE CLOSER TO A DAMAGED FRIENDLY VEHICLE', '#e9ece4', 1.5, 1);
 }
 
 // an enemy soldier or vehicle near the crosshair, in sight: { id, veh } (3D spotting, SPOT: the server checks it again)
@@ -9976,7 +10011,7 @@ function baseSpotAim() {
 function pingAtAim() {
   if (!G.alive) { requestAid(); return; }
   const spot = spotTarget();
-  if (spot) { net.sendCallout(CALLOUT.SPOT, spot.id, spot.veh ? 1 : 0, 0); hud.notice('Spotted', '#ff6b5b', 1, 1); return; }
+  if (spot) { net.sendCallout(CALLOUT.SPOT, spot.id, spot.veh ? 1 : 0, 0); hud.notice('SPOTTED', '#ff6b5b', 1, 1); return; }
   const bt = baseSpotAim();
   if (bt >= 0) { net.sendCallout(CALLOUT.SPOT, bt, 2, 0); return; }
   let target = -1, closest = Math.min(innerWidth, innerHeight) * 0.055;
@@ -10018,7 +10053,7 @@ function pingWheel() {
   if (!h.open) { pingAtAim(); return; }
   const kind = WHEEL[h.sel];
   if (kind === undefined) return;
-  if (kind === CALLOUT.BEACON) { if (G.roster.get(G.myId)?.leader) net.sendCallout(CALLOUT.BEACON); else hud.notice('Only the squad leader sets a beacon', '#e9ece4', 1.5, 1); return; }
+  if (kind === CALLOUT.BEACON) { if (G.roster.get(G.myId)?.leader) net.sendCallout(CALLOUT.BEACON); else hud.notice('ONLY THE SQUAD LEADER SETS A BEACON', '#e9ece4', 1.5, 1); return; }
   if (kind === CALLOUT.MEDIC || kind === CALLOUT.AMMO) { net.sendCallout(kind); return; }
   net.sendCallout(kind, 0, h.point[0], h.point[1]);
 }
@@ -10059,15 +10094,16 @@ function handleUiKeys() {
   hud.showBigMap(G.mapOpen, `${kbd('M')} CLOSE`);
   // deploy screen on a pad: D-pad picks the spawn point, bumpers the class, A deploys
   if (!hud.el.deploy.hidden && !G.menuOpen) {
-    const up = input.consume('PadUp'), down = input.consume('PadDown');
+    const lobbyPanel = G.phase === 2;   // the match lobby's panel is worked as a menu (padMenu): D-pad and A are its
+    const up = !lobbyPanel && input.consume('PadUp'), down = !lobbyPanel && input.consume('PadDown');
     if (up || down) {
       const ids = hud.spawnOptions({ ...G, map }).filter((p) => !(p.bomber && p.blocked && p.id !== hud.selectedSpawn)).map((p) => p.id), k = ids.indexOf(hud.selectedSpawn);
       if (ids.length) { hud.selectedSpawn = ids[((k < 0 ? 0 : k) + (down ? 1 : -1) + ids.length) % ids.length]; hud.cache.spawnList = ''; }
     }
     if (input.consume('PadLB')) pickClass((settings.cls + 2) % 3);
     if (input.consume('PadRB')) pickClass((settings.cls + 1) % 3);
-    if (input.consume('PadA') && !G.deployRequested) hud.el.deployBtn.click();
-    if (input.consume('PadRight')) {
+    if (!lobbyPanel && input.consume('PadA') && !G.deployRequested) hud.el.deployBtn.click();
+    if (!lobbyPanel && input.consume('PadRight')) {
       const select = $('#squadPick');
       if (select.options.length) { select.selectedIndex = (select.selectedIndex + 1) % select.options.length; net.sendSquad(Number(select.value)); }
     }
@@ -10130,9 +10166,9 @@ function waitingPanel() {
     }).join('');
   }
   const left = G.phaseTimer > 0 ? Math.max(1, Math.ceil(G.phaseTimer)) : 0;
-  const label = left ? `STARTING IN ${left}` : mine ? `START MATCH ${kbd('Enter')}` : 'WAITING FOR COMMANDER TO START';
+  const label = left ? `STARTING IN ${left}` : mine ? `START MATCH ${kbd('Enter')}` : 'WAITING FOR THE COMMANDER TO START';
   if (G.waitBtn !== label) {
-    if (left && left !== G.waitLeft) audio.click(left === 1 ? 1800 : 1200, 0.3);   // (a tick each second of the countdown)
+    if (left && left !== G.waitLeft) audio.ui('tick');   // (a tick each second of the countdown; uisound.js's family)
     G.waitBtn = label; G.waitLeft = left; btn.innerHTML = label; btn.disabled = !!left || !mine;
     hud.el.deployInfo.classList.toggle('go', !!left);
   }
@@ -10141,7 +10177,7 @@ function waitingPanel() {
 }
 // the countdown ran out: the battle is on, and whoever is still on the screen goes in now
 function matchBegins() {
-  hud.notice('THE BATTLE BEGINS', '#fff', 3, 3); audio.flagTone(true);
+  hud.notice('THE BATTLE BEGINS', '#fff', 3, 3); audio.ui('go');
   if (!G.alive && !hud.el.deploy.hidden && !G.deployRequested && !G.menuOpen) deployNow();
 }
 $('#requestRevive').addEventListener('click', requestAid);
@@ -10213,7 +10249,7 @@ function showAttachments(prim) {
 const statBar = (v) => '▮'.repeat(Math.max(1, Math.min(5, Math.round(v)))).padEnd(5, '▯');
 function showWeapons() {
   const c = settings.cls, cur = primaryFor(c, settings.prim[c]), el = $('#weaponPick');
-  el.innerHTML = LOADOUTS[c].map((i) => `<button data-prim="${i}"${i === cur ? ' class="on"' : ''}>${PRIMARIES[i].short}<small>${PRIMARIES[i].role}</small></button>`).join('');
+  el.innerHTML = LOADOUTS[c].map((i) => `<button data-prim="${i}"${i === cur ? ' class="on"' : ''}>${icon('kw', PRIMARIES[i].kw, { h: 13 })}${PRIMARIES[i].short}<small>${PRIMARIES[i].role}</small></button>`).join('');
   for (const b of el.querySelectorAll('button')) b.addEventListener('click', () => { settings.prim[c] = Number(b.dataset.prim); try { localStorage.setItem('gl.prim.' + c, b.dataset.prim); } catch { /* no storage */ } playerProfile.touch('prim', settings.prim.slice()); showWeapons(); });
   // its handling, against the AR-7: rate of fire, damage close, reach (where it falls off), control (spread and recoil)
   showAttachments(cur);
@@ -10221,7 +10257,10 @@ function showWeapons() {
   const rate = 3 * R.interval / W.interval, dmg = 3 * W.dmgNear * (W.pellets || 1) / R.dmgNear, reach = 3 * W.farRange / R.farRange, ctrl = 3 * Math.sqrt((R.spreadAds * R.recoil) / (W.spreadAds * W.recoil));
   $('#weaponRole').innerHTML = `<b>${W.name}</b> · ${W.mag} ${W.pellets ? `shells of ${W.pellets} pellets` : 'rounds'}${W.auto ? '' : ', semi-automatic'} · rate ${statBar(rate)} damage ${statBar(dmg)} reach ${statBar(reach)} control ${statBar(ctrl)}`;
 }
-for (const b of document.querySelectorAll('#classPick button')) b.addEventListener('click', () => pickClass(Number(b.dataset.cls), true));
+for (const b of document.querySelectorAll('#classPick button')) {
+  b.innerHTML = `${icon('class', Number(b.dataset.cls), { h: 18 })}<span>${b.textContent}</span>`;   // (icons.js: the class drawn beside its name)
+  b.addEventListener('click', () => pickClass(Number(b.dataset.cls), true));
+}
 // The profile document (public/js/profile.js): what a server has newer than this device - from another device of the
 // same profile - is taken: the callsign, the class and each class's primary and attachments
 playerProfile.onDoc = (f) => {
@@ -10512,7 +10551,7 @@ function refreshKeyHints() {
   hud.el.deployBtn.innerHTML = `DEPLOY ${kbd('Enter')}`; G.waitBtn = '';   // (the match lobby's label: written again next frame)
   pickClass(settings.cls);
   hud.recoach?.();
-  $('#unlockHint').innerHTML = input.device === 'pad' ? '' : 'Click to resume · <b>P</b> menu';
+  $('#unlockHint').innerHTML = input.device === 'pad' ? '' : `Click to resume · ${kbd('P')} menu`;
 }
 input.onDevice = () => refreshKeyHints();
 refreshKeyHints();
@@ -10564,7 +10603,8 @@ $('#resume').addEventListener('click', () => closeMenu());
 // ---- gamepad menu navigation: a highlight moves through the menu's controls ----
 // up/down: next/previous control (in page order, scrolled into view) · left/right: nudge a slider, cycle a list, or
 // move along the tab bar · A: press / toggle / open · B: back (close the pause menu, fold the settings) · LB/RB: tabs
-const padMenu = new PadMenu(input, { onBack: () => {   // B: out of the pause menu, or back from the title's match list (its Back button)
+const selPicker = new SelectPicker({ onMove: (row) => uiSound.hover(row) });   // a select's list for the pad and the game's pointer (the browser's can't be opened by a script)
+const padMenu = new PadMenu(input, { picker: selPicker, onFocus: (el) => uiSound.hover(el), onBack: () => {   // B: out of the pause menu, or back from the title's match list (its Back button)
   if (G.menuOpen) { closeMenu(); return true; }
   if (!G.inGame && lobby.isOpen) { $('#lobbyBack')?.click(); return true; }
   return false;
@@ -10575,12 +10615,12 @@ function openMenu() {
   else document.exitPointerLock?.();
 }
 function closeMenu(silent = false) {
-  G.menuOpen = false;
+  G.menuOpen = false; selPicker.close();
   if (input.cursor) input.stopCursor();
   else if (!silent && !input.locked) input.requestLock();
 }
 // ---- the game's pointer: moves with the captured mouse, clicks / drags / scrolls whatever is under it ----
-input.onCursor = new VirtualCursor().handle;
+input.onCursor = new VirtualCursor({ picker: selPicker, onHover: (el) => { if (el.matches('button, summary, select, input, [role="option"]')) uiSound.hover(el); } }).handle;
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
 // everything the game puts on screen taken down: Leave match, and a match over (or a kick) that sends us to the title
 function clearGameScreen() {
@@ -10798,6 +10838,33 @@ function voteView() {
   return { open: !!v.open, mine: v.mine, options: v.options.map((o) => ({ name: label(o.level), votes: o.votes })), left: Math.max(0, Math.ceil(G.phaseTimer - 5)) };
 }
 hud.onVote = castVote;
+hud.onSound = (k) => audio.ui(k);   // (the round-end card's numbers counting, a promotion)
+// The XP bar on the round-end card (hud.js xpHtml): where we stood when we first joined this server - its record of our
+// profile, /api/profile, which counts finished sessions - plus the rounds this page has seen end since, each worth what
+// the server counts it (shared/ranks.js xpOf: score, a win, the medals). No bar without a profile record here (a server
+// keeping none: our roster level is 0).
+const xpTrack = { base: null, asked: false, gained: 0, rounds: new Map() };
+function askXpBase() {
+  if (xpTrack.asked) return;
+  xpTrack.asked = true;
+  let pid = '';
+  try { pid = playerProfile.ensure(); } catch { return; }
+  if (!pid) return;
+  fetch(`/api/profile?pid=${encodeURIComponent(pid)}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (Number.isFinite(d?.record?.standing?.xp)) xpTrack.base = d.record.standing.xp; else if (d?.kept && !d.record) xpTrack.base = 0; }).catch(() => { xpTrack.asked = false; });   // ({ kept, record }: no record yet, a new profile here)
+}
+function roundXp() {
+  if (xpTrack.base == null || !G.summary || G.winner < 0 || !G.roster.get(G.myId)?.level) return null;
+  let r = xpTrack.rounds.get(G.round);
+  if (!r) {
+    const S = G.summary;
+    let medals = 0; for (let m = S.medals; m; m &= m - 1) medals++;
+    const before = xpTrack.base + xpTrack.gained, gain = xpOf({ score: S.score, wins: G.winner === G.team ? 1 : 0, medals });
+    xpTrack.gained += gain;
+    xpTrack.rounds.set(G.round, r = { before, after: before + gain });
+  }
+  return r;
+}
 hud.onMedalShown = () => audio.medal?.();   // (a medal's toast: a bright three-note figure)
 // the deploy screen's line about the match we're in: its name, and a private one's code to pass on
 function matchLine(m) {
@@ -10967,11 +11034,11 @@ startSpectating();
   const hh = typeof s.time === 'number' ? `${String(Math.floor(s.time)).padStart(2, '0')}:${String(Math.floor((s.time % 1) * 60)).padStart(2, '0')}` : '--:--';
   const rain = s.rain || 0, cloud = typeof s.cloud === 'number' ? s.cloud : rain > 0 ? 0.95 : 0.3;
   const sky = skyWord(rain, cloud, s.biome);
-  const wind = typeof s.wind === 'number' ? ` · WIND ${Math.round(s.wind)} M/S` : '';
+  const wind = typeof s.wind === 'number' ? ` · WIND ${Math.round(s.wind)} m/s` : '';
   $('#mapLine').textContent = `SHEET ${levelLabel(s.level ?? s.seed ?? 1337)} · ${hh} · ${sky}${wind}`;
   if (G.round === null && typeof s.time === 'number') { G.menuHour = s.time; G.env.time = s.time; G.env.rain = rain; G.env.cloud = cloud; G.env.wet = rain; }
   if (PLAY_ON_LOAD) openLobby();
-}).catch(() => { $('#serverInfo').textContent = APP_HOME ? 'Not connected to a server' : 'Server offline — retrying'; if (!map) initWorld(1337); });
+}).catch(() => { $('#serverInfo').textContent = APP_HOME ? 'Not connected to a server' : 'Server offline — retrying…'; if (!map) initWorld(1337); });
 
 // The server runs a different protocol (a new build): the engine updates the service worker and reloads onto the new
 // build (title screen or in game), at most two tries a minute so a client newer than its server doesn't loop.
@@ -10988,23 +11055,23 @@ function protocolReload() {
   return true;
 }
 function waitForServer(theirs) {
-  const say = (v) => hud.setConn(`Server is on an older version (${v}, this page ${PROTOCOL_VERSION}) — restart the server; waiting for it…`);
+  const say = (v) => hud.setConn({ kind: 'update', title: 'SERVER OUT OF DATE', detail: `The server is on version ${v}, this page ${PROTOCOL_VERSION}. Restart the server; waiting for it…` });
   say(theirs);
   if (!G.inGame) $('#menuMsg').textContent = 'The server is older than this page: restart it to play.';
   const poll = () => fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()).then((s) => {
     if (s.version === PROTOCOL_VERSION) return location.reload();
     if (s.version > PROTOCOL_VERSION) { protoWait = null; return updateReload(); }
     say(s.version); setTimeout(poll, 3000);
-  }).catch(() => { hud.setConn('Server offline — waiting for it…'); setTimeout(poll, 3000); });
+  }).catch(() => { hud.setConn({ kind: 'offline', detail: 'Waiting for it to come back…' }); setTimeout(poll, 3000); });
   setTimeout(poll, 3000);
 }
 function updateReload() {
   return reloadForUpdate({
     key: 'gl.protoReload',
-    onLimit: () => hud.setConn('Server is on a different version — retrying shortly'),
+    onLimit: () => hud.setConn({ kind: 'update', detail: 'The server is on a different version. Retrying shortly…' }),
     // reloading didn't bring the server's build: if it is newer than this page, the cached worker is stuck - clear it
     stale: () => fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()).then((s) => typeof s.version === 'number' && s.version > PROTOCOL_VERSION),
-    onStart: () => { hud.setConn('Updating to the new version…'); if (G.inGame) hud.notice('UPDATING TO THE NEW VERSION', '#f2c14e', 6, 3); },
+    onStart: () => { hud.setConn({ kind: 'update', detail: 'Updating to the new version…' }); if (G.inGame) hud.notice('UPDATING TO THE NEW VERSION', '#f2c14e', 6, 3); },
   });
 }
 
@@ -11052,6 +11119,7 @@ var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev), stages: slowStages() }),
   gpuProbe,
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
+  audio: () => audio.health(performance.now()),   // (the audio thread: state, latency, voices, its clock's lag behind the wall, rebuilds)
 }, { ...(devFlag('telemetry') === 'fast' ? { every: 6, sendEvery: 12 } : {}), onLive: (on) => {   // (back on: what changed while paused isn't this frame's news)
   if (on && !telLive) { frameNotes.reallocs = renderer?.reallocs ?? 0; frameNotes.parts = fx?.count ?? 0; frameNotes.shadow = renderer?.stats.shadowStatic || 0; }
   telLive = on;
@@ -11095,7 +11163,7 @@ async function runBenchSuite(kind = 'quick') {
   G.benching = true; G.benchFreeze = true;
   const t0 = performance.now();
   $('#benchClose').onclick = null; $('#benchNote').textContent = '';
-  box.hidden = false; box.classList.add('running'); out.textContent = ''; $('#benchCopy').hidden = true; $('#benchClose').textContent = 'Cancel';
+  box.hidden = false; box.classList.add('running'); out.textContent = ''; $('#benchCopy').hidden = true; $('#benchClose').textContent = 'CANCEL';
   const say = (t) => { msg.textContent = t; };
   const result = { source: 'button', kind, repeat: suite.views.repeat || 1, frozen: true, ...benchContext() };
   try {
@@ -11133,12 +11201,12 @@ async function runBenchSuite(kind = 'quick') {
     box.classList.remove('running');
     say(`Done${telemetry ? ' · sent to the server' : ''}`);
     out.innerHTML = benchTable(result);
-    $('#benchCopy').hidden = false; $('#benchClose').textContent = 'Close';
+    $('#benchCopy').hidden = false; $('#benchClose').textContent = 'CLOSE';
     $('#benchCopy').onclick = () => navigator.clipboard?.writeText(JSON.stringify(result)).then(() => say('Copied as JSON'), () => say('Could not copy'));
   } catch (e) {
     box.classList.remove('running');
     say(e.message === 'cancelled' ? 'Cancelled' : `Stopped: ${e.message}`);
-    $('#benchClose').textContent = 'Close';
+    $('#benchClose').textContent = 'CLOSE';
   } finally {
     G.benching = false; G.benchFreeze = false; benchAbort = null;
     if (result.useless && gov) { const P = gpuPolicy(); renderer.maxScale = targetScale(P); gov.setPolicy(P); }   // (Auto's list without them, from now on)
@@ -11218,7 +11286,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { hdtex, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
+window.BF = { hdtex, iconSheet, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and

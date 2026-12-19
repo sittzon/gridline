@@ -12,14 +12,19 @@ import { WATER_LEVEL } from '/shared/map.js';
 import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
-const GADGET_ICON = { SMOKE: '☁', KIT: '✚', MINE: '◉' };
 import { ribbonBar, medalSvg } from './medals.js';
+import { icon } from './icons.js';
+import { levelOf, xpFor, rankOf } from '/shared/ranks.js';
+// one set of timings for what moves (style.css's --t-fast / --t / --t-slow are the panels'): toasts in and out, the
+// round-end card's numbers counting, the tickets counting down
+export const MOTION = { count: 1.1, tickets: 6 };
 import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, MEDALS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 // what a squadmate's vehicle is called in the deploy list ("In Anna's tank"), by type (shared/vehicles.js VT)
 const MATE_RIDES = ['tank', 'jeep', 'helicopter', 'cable car', 'patrol boat', 'IFV', 'AA gun', 'transport helicopter', 'HMG nest', 'TOW launcher'];
 
 const $ = (s) => document.querySelector(s);
+const CLASS_NAMES = ['Rifleman', 'Medic', 'Engineer'];
 export const TEAM_CSS = ['#4aa3ff', '#ff7a2e'];
 // a lattice mast glyph: tapering legs, two cross braces and a dot for the beacon
 // the cable cars (alpine): each line station to station in its team's colour over a dark casing, ticks across it at
@@ -307,7 +312,20 @@ export class Hud {
     if (g.strike) {   // a strike round (docs/strike-plan.md): the defenders' base and the attackers' bombers in place of tickets
       const S = g.strike, num = (t) => (t === S.attacker ? `${S.reserve}${S.aloft ? '+' + S.aloft : ''}` : `${Math.round(S.integ * 100)}%`);
       this.set('t0', e.t0, num(0)); this.set('t1', e.t1, num(1));
-    } else { this.set('t0', e.t0, String(g.tickets[0])); this.set('t1', e.t1, String(g.tickets[1])); }
+    } else {
+      // the tickets count down to what the snapshot says rather than jump (MOTION.tickets: how fast they close in); a
+      // drop of several at once (a mast down, a bleed) flashes the side's number. A new round's refill is taken at once.
+      const tk = this.tk ||= [g.tickets[0], g.tickets[1]];
+      for (let t = 0; t < 2; t++) {
+        const want = g.tickets[t], d = want - tk[t];
+        if (d > 0 || Math.abs(d) > 120) tk[t] = want;
+        else if (d < 0) {
+          if (d <= -5 && !this.tkFlash?.[t]) { (this.tkFlash ||= [0, 0])[t] = 1; const el = t ? e.tt1 : e.tt0; el.classList.remove('drop'); void el.offsetWidth; el.classList.add('drop'); setTimeout(() => { this.tkFlash[t] = 0; }, 700); }
+          tk[t] = Math.abs(d) < 0.5 ? want : tk[t] + d * Math.min(1, (g.dt || 0.016) * MOTION.tickets);
+        }
+      }
+      this.set('t0', e.t0, String(Math.round(tk[0]))); this.set('t1', e.t1, String(Math.round(tk[1])));
+    }
     this.seriesBar(g.roundsToWin, g.series);
     this.strikeBar(g.strike, g.team);
     if (this.myTeam !== g.team) {   // which side is yours: marked on the scores, and named by your health
@@ -315,7 +333,8 @@ export class Hud {
       e.tt0.classList.toggle('mine', g.team === 0); e.tt1.classList.toggle('mine', g.team === 1);
       e.teamChip.textContent = TEAM_NAMES[g.team] || ''; e.teamChip.style.color = TEAM_CSS[g.team] || '#fff';
     }
-    const k0 = Math.max(0, Math.min(1, g.tickets[0] / g.startTickets)), k1 = Math.max(0, Math.min(1, g.tickets[1] / g.startTickets));
+    const tkv = !g.strike && this.tk ? this.tk : g.tickets;
+    const k0 = Math.max(0, Math.min(1, tkv[0] / g.startTickets)), k1 = Math.max(0, Math.min(1, tkv[1] / g.startTickets));
     this.sty(e.b0, 'transform', `scaleX(${k0.toFixed(4)})`); this.sty(e.b1, 'transform', `scaleX(${k1.toFixed(4)})`);
     const held = g.holds?.length ? [...g.flags, ...g.holds] : g.flags;   // (the train's hold after the flags)
     for (let i = 0; i < held.length; i++) {
@@ -359,7 +378,9 @@ export class Hud {
     const melee = W.kind === 'melee';
     this.set('mag', e.mag, melee ? '—' : String(s.mag[s.weapon]));
     this.set('res', e.res, melee ? '' : `/ ${s.reserve[s.weapon]}`);
-    this.set('wn', e.wname, W.name);
+    // the weapon drawn beside its name (icons.js): a primary's or the pistol's own, the launcher's, the knife's
+    const wkw = W.kw ?? (W.kind === 'melee' ? 9 : W.kind === 'rocket' ? 1 : 0);
+    this.set('wn', e.wname, `${icon('kw', wkw, { h: 12 })}<span>${esc(W.name)}</span>`, 'innerHTML');
     this.set('nd', e.nades, '● '.repeat(s.grenades).trim() || '—');
     // low: a fifth of the magazine or less, rounded down (a single-shot launcher is only "low" once it's empty)
     const mag = s.mag[s.weapon], lowAmmo = !melee && mag <= Math.floor(W.mag * 0.2) && s.reload <= 0;
@@ -409,7 +430,7 @@ export class Hud {
     this.hide(e.veh, !V);
     this.hide(e.health, !!V); this.hide(e.ammo, !!V);
     if (V) {
-      this.set('vn', e.vehName, V.name);
+      this.set('vn', e.vehName, `${icon('veh', V.type, { h: 18 })}<span>${esc(V.name)}</span>`, 'innerHTML');
       this.set('vhp', e.vehHp, `${Math.round(V.hp * 100)}%`, 'width');
       this.sty(e.vehHp, 'background', V.hp < 0.3 ? '#ff4a3a' : '#e8eef2');
       // helicopter fuel: the gauge, and a warning as it runs low and when it's gone
@@ -440,8 +461,8 @@ export class Hud {
     const kit = g.kit;
     this.hide(e.kit, !kit);
     if (kit) {
-      const wait = Math.max(0, kit.readyAt - now), full = kit.out >= kit.max, ic = GADGET_ICON[kit.name] || '✚', nm = kit.name;
-      this.set('kit', e.kit, full ? `${ic} ${nm === 'SMOKE' ? 'SMOKE OUT' : nm + 'S OUT'} ${kit.out}/${kit.max}` : wait > 0 ? `${ic} ${nm} ${Math.ceil(wait)}s` : `${ic} ${nm} READY${kit.max > 1 ? ` · ${kit.max - kit.out}` : ''}`);
+      const wait = Math.max(0, kit.readyAt - now), full = kit.out >= kit.max, ic = icon('gadget', kit.name, { h: 13 }), nm = kit.name;
+      this.set('kit', e.kit, full ? `${ic} ${nm === 'SMOKE' ? 'SMOKE OUT' : nm + 'S OUT'} ${kit.out}/${kit.max}` : wait > 0 ? `${ic} ${nm} ${Math.ceil(wait)} S` : `${ic} ${nm} READY${kit.max > 1 ? ` · ${kit.max - kit.out}` : ''}`, 'innerHTML');
       this.cls(e.kit, 'wait', full || wait > 0);
     }
     // an engineer at work (g.repair: { name, hp 0..1 }): what's being mended and how far
@@ -505,7 +526,7 @@ export class Hud {
     // sight's state under the crosshair with which way to look
     const seen = renderer.project(B.a[0], B.a[1] + 0.5, B.a[2], pt) && pt.x > 0 && pt.x < innerWidth && pt.y > 0 && pt.y < innerHeight;
     if (!seen) {
-      const t = g.time - (B.away ?? -1e9) < 2.2 ? 'BOMBS AWAY' : B.reload ? `BAY RELOADING · ${Math.ceil(B.reload)} s` : B.on ? `ON TARGET · ${B.on.name}` : `BOMBSIGHT · ${B.look}`;
+      const t = g.time - (B.away ?? -1e9) < 2.2 ? 'BOMBS AWAY' : B.reload ? `BAY RELOADING · ${Math.ceil(B.reload)} S` : B.on ? `ON TARGET · ${B.on.name}` : `BOMBSIGHT · ${B.look}`;
       setFont(ctx, '800 13px system-ui, sans-serif'); ctx.textAlign = 'center';
       ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(t, innerWidth / 2, innerHeight / 2 + 48);
       ctx.fillStyle = t === 'BOMBS AWAY' ? '#ff8a3d' : col; ctx.fillText(t, innerWidth / 2, innerHeight / 2 + 48);
@@ -516,7 +537,7 @@ export class Hud {
       ctx.stroke();
       const lines = [];
       if (g.time - (B.away ?? -1e9) < 2.2) lines.push(['BOMBS AWAY', '#ff8a3d']);
-      if (B.reload) lines.push([`BAY RELOADING · ${Math.ceil(B.reload)} s`, col]);
+      if (B.reload) lines.push([`BAY RELOADING · ${Math.ceil(B.reload)} S`, col]);
       else if (B.on) lines.push([`ON TARGET · ${B.on.name}`, col]);
       else lines.push([`${B.left} BOMB${B.left === 1 ? '' : 'S'} · NO TARGET UNDER THE STICK`, col]);
       setFont(ctx, '800 13px system-ui, sans-serif'); ctx.textAlign = 'center';
@@ -542,7 +563,7 @@ export class Hud {
     setTimeout(() => el.classList.add('gone'), 2800);
     setTimeout(() => el.remove(), 3400);
   }
-  vehicleHit(dmg) { this.vhitT = 0.4; this.notice(dmg <= 1 ? 'ARMOR GLANCE' : 'HULL −' + dmg, '#f2c14e', 0.7); }
+  vehicleHit(dmg) { this.vhitT = 0.4; this.notice(dmg <= 1 ? 'ARMOUR GLANCE' : 'HULL −' + dmg, '#f2c14e', 0.7); }
 
   // a hit marker: white, gold for the head, red for a kill; a blast's heavier; it pops out bigger the more the hit
   // did and settles back (hitS) in a tenth of a second
@@ -556,7 +577,7 @@ export class Hud {
   killcam(k) {
     const el = this.el.kc ||= document.getElementById('killcam');
     if (!el) return;
-    el.innerHTML = `<div class="tag"><i></i>KILLCAM</div><div class="who" style="color:${TEAM_CSS[k.team] || '#fff'}">${esc(k.name)}</div><div class="how">${esc(k.weapon)}${k.head ? ' · HEADSHOT' : ''}</div><div class="skip">${kbd('Space')} SKIP</div>`;
+    el.innerHTML = `<div class="tag"><i></i>KILLCAM</div><div class="who" style="color:${TEAM_CSS[k.team] || '#fff'}">${esc(k.name)}</div><div class="how">${k.kw != null ? icon('kw', k.kw, { h: 13 }) + ' ' : ''}${esc(k.weapon)}${k.head ? ' · HEADSHOT' : ''}</div><div class="skip">${kbd('Space')} SKIP</div>`;
   }
   killcamShow(on, slow = false) {
     const el = this.el.kc ||= document.getElementById('killcam');
@@ -609,7 +630,8 @@ export class Hud {
     el.querySelector('.by').textContent = info.self ? 'YOU DIED' : 'KILLED BY';
     const who = el.querySelector('.who');
     who.textContent = info.self ? '' : info.name; who.style.color = TEAM_CSS[info.team] || '#fff';
-    el.querySelector('.how').textContent = info.self ? 'Select a spawn point to redeploy' : [info.weapon, info.dist != null ? `${Math.round(info.dist)} m` : '', info.head ? 'HEADSHOT' : ''].filter(Boolean).join('  ·  ');
+    const ic = !info.self && info.kw != null ? icon('kw', info.kw, { h: 16 }) : '';
+    el.querySelector('.how').innerHTML = (ic ? `<span class="w">${ic}</span>` : '') + esc(info.self ? 'Pick a spawn point to deploy again' : [info.weapon, info.dist != null ? `${Math.round(info.dist)} m` : '', info.head ? 'HEADSHOT' : ''].filter(Boolean).join('  ·  '));
     el.hidden = false;
   }
   setClassRole(html) { $('#classRole').innerHTML = html; }
@@ -617,7 +639,9 @@ export class Hud {
     const d = document.createElement('div');
     const wname = KW_NAMES[weapon] || '?';
     const k = killer ? `<b style="color:${TEAM_CSS[killer.team]}">${esc(killer.name)}</b>` : '';
-    d.innerHTML = `${k} <span class="w">[${wname}${head ? ' ✸' : ''}]</span> <b style="color:${TEAM_CSS[victim.team]}">${esc(victim.name)}</b>`;
+    // the weapon drawn (icons.js), named on hover; a headshot's mark after it
+    const w = icon('kw', weapon, { h: 14, title: wname }) || `[${esc(wname)}]`;
+    d.innerHTML = `${k}<span class="w">${w}${head ? icon('gadget', 'HEAD', { h: 12, cls: 'hs', title: 'Headshot' }) : ''}</span><b style="color:${TEAM_CSS[victim.team]}">${esc(victim.name)}</b>`;
     if ((killer && killer.id === myId) || victim.id === myId) d.classList.add('me');
     this.el.killfeed.prepend(d);
     while (this.el.killfeed.children.length > 4) this.el.killfeed.lastChild.remove();
@@ -668,13 +692,13 @@ export class Hud {
       const q = FP[i];
       if (!q?.on) continue;
       ctx.globalAlpha = q.dist < FLAG.radius ? 0.35 : 0.9;
-      ctx.fillText(`${Math.round(q.dist)}m`, q.x, q.y + r + 10);
+      ctx.fillText(`${Math.round(q.dist)} m`, q.x, q.y + r + 10);
     }
     ctx.globalAlpha = 1;
     for (const mark of g.marks.values()) {
       if (!renderer.project(mark.x, mark.y + 2.5, mark.z, pt)) continue;
       setFont(ctx, 'bold 12px system-ui'); ctx.lineWidth = 3; ctx.strokeStyle = '#19201b'; ctx.fillStyle = markColor(mark.kind, mark.order);
-      const label = (MARK_GLYPH[mark.kind] || '◇') + ' ' + (mark.order ? 'ORDER · ' : '') + CALLOUT_LABELS[mark.kind] +
+      const label = (MARK_GLYPH[mark.kind] || '◇') + ' ' + (mark.order ? 'ORDER · ' : '') + CALLOUT_LABELS[mark.kind].toUpperCase() +
         (mark.kind === CALLOUT.OBJECTIVE ? ' ' + g.map.flags[mark.target].name : '');
       ctx.strokeText(label, pt.x, pt.y); ctx.fillText(label, pt.x, pt.y);
     }
@@ -783,7 +807,7 @@ export class Hud {
       ctx.fillStyle = ownerCss(obj.st.owner); ctx.globalAlpha = 0.9;
       ctx.beginPath(); ctx.moveTo(...at(0, -11)); ctx.lineTo(...at(8, 4)); ctx.lineTo(ax, ay); ctx.lineTo(...at(-8, 4)); ctx.closePath(); ctx.fill();
       setFont(ctx, '700 12px system-ui, sans-serif'); ctx.fillStyle = '#fff'; ctx.globalAlpha = 0.9;
-      ctx.fillText(`${obj.f.name} ${Math.round(od)}m`, ax - ex * 26, ay - ey * 22);
+      ctx.fillText(`${obj.f.name} ${Math.round(od)} m`, ax - ex * 26, ay - ey * 22);
       ctx.globalAlpha = 1;
     }
     // damage direction arcs
@@ -1149,7 +1173,7 @@ export class Hud {
     ctx.setLineDash([]);
     const t = Math.max(0, g.respawn);
     const held = pts.find((p) => p.blocked && p.id === this.selectedSpawn), why = held && { 'DOWN': 'is down', 'NO SEAT': 'has no free seat', 'IN THE AIR': 'is in the air', 'IN A FIREFIGHT': 'is in a firefight' }[held.blocked];
-    this.set('dinfo', this.el.deployInfo, held?.bomber && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for a bomber · ${held.blocked.toLowerCase()}` : `No bomber to board · ${held.blocked.toLowerCase()} · you'll deploy when one is`) : held && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for ${held.name} · ${held.blocked.toLowerCase()}` : `${held.name} ${why} · you'll deploy when they're clear`) : g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
+    this.set('dinfo', this.el.deployInfo, held?.bomber && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for a bomber · ${held.blocked.toLowerCase()}` : `No bomber to board · ${held.blocked.toLowerCase()} · you’ll deploy when one is`) : held && g.waitInfo === undefined ? (g.deployRequested ? `Waiting for ${held.name} · ${held.blocked.toLowerCase()}` : `${held.name} ${why} · you’ll deploy when they’re clear`) : g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
     this.set('dteam', this.el.teamTag, `${TEAM_NAMES[g.team]}`);
     this.el.teamTag.style.color = TEAM_CSS[g.team];
   }
@@ -1170,12 +1194,14 @@ export class Hud {
     el.innerHTML = pts.map((p) => {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
+      // a mark in the sym for what isn't a flag: the vehicle a squadmate rides, the beacon, the bomber, the train
+      const mk = p.vt != null ? icon('veh', p.vt, { h: 11 }) : p.id === BEACON_SPAWN ? icon('gadget', 'BEACON', { h: 12 }) : p.bomber ? icon('veh', 12, { h: 11 }) : p.id === TRAIN_SPAWN ? icon('veh', 10, { h: 11 }) : '';
       const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.bomber ? 'Bomber' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
-      if (p.bomber) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}${p.blocked && p.id !== this.selectedSpawn ? ' held' : ''}" style="color:${TEAM_CSS[g.team]}"${p.blocked && p.id !== this.selectedSpawn ? ' aria-disabled="true"' : ''}><span class="sym mate"></span><span style="color:var(--fg)">${label}</span>${p.blocked ? `<span class="ref" style="color:var(--danger)">${p.blocked}</span>` : `<span class="ref">${g.strike.reserve} LEFT${g.strike.aloft ? ` · ${g.strike.aloft} UP` : ''}</span>`}</button>`;
+      if (p.bomber) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}${p.blocked && p.id !== this.selectedSpawn ? ' held' : ''}" style="color:${TEAM_CSS[g.team]}"${p.blocked && p.id !== this.selectedSpawn ? ' aria-disabled="true"' : ''}><span class="sym mate">${mk}</span><span style="color:var(--fg)">${label}</span>${p.blocked ? `<span class="ref" style="color:var(--danger)">${p.blocked}</span>` : `<span class="ref">${g.strike.reserve} LEFT${g.strike.aloft ? ` · ${g.strike.aloft} UP` : ''}</span>`}</button>`;
       if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}${fresh ? ' fresh' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
-      if (p.blocked) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">${p.blocked}</span></button>`;
-      if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
-      return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
+      if (p.blocked) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate">${mk}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">${p.blocked}</span></button>`;
+      if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${mk || esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
+      return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${mk || esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
     }).join('');
     for (const b of el.querySelectorAll('button')) b.onclick = () => { if (b.getAttribute('aria-disabled')) return; this.selectedSpawn = Number(b.dataset.id); this.cache.spawnList = ''; };   // (a bomber with none to board: not picked - spawnOptions)
   }
@@ -1211,7 +1237,7 @@ export class Hud {
     });
     // squadmates: on foot somewhere safe, or in a vehicle with a free seat (the server's spawnSafe says which: game.js
     // safeSquadMate), into that seat. The one picked stays listed while they're no spawn (blocked: why - in a firefight,
-    // in the air, down, no free seat), so the pick holds and comes good when they're clear (the server waits too:
+    // in the air, down, no free seat), so the pick holds and comes good when they’re clear (the server waits too:
     // waitForMate) instead of moving to some other point
     for (const o of g.others || g.remote.values()) {
       if (o.team !== g.team || o.squad !== g.squad || o.id === g.myId) continue;
@@ -1221,7 +1247,7 @@ export class Hud {
       if (ok && o.veh >= 0 && !v) continue;
       const kind = v ? MATE_RIDES[v.type] || 'vehicle' : '', name = o.name || 'squadmate';
       const blocked = ok ? '' : !o.alive ? 'DOWN' : o.veh >= 0 ? 'NO SEAT' : o.chute ? 'IN THE AIR' : 'IN A FIREFIGHT';
-      pts.push({ id, x: v ? v.x : o.x, y: v ? v.y : o.y, z: v ? v.z : o.z, mate: v ? `${name}’s ${kind}` : name, name, veh: !!v, blocked });
+      pts.push({ id, x: v ? v.x : o.x, y: v ? v.y : o.y, z: v ? v.z : o.z, mate: v ? `${name}’s ${kind}` : name, name, veh: !!v, vt: v ? v.type : undefined, blocked });
     }
     return pts;
   }
@@ -1244,9 +1270,9 @@ export class Hud {
     if (!on) return;
     const cols = [0, 1].map((t) => {
       const ps = [...g.roster.values()].filter((p) => p.team === t).sort((a, b) => b.score - a.score);
-      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${p.level ? `<span class="lv">${p.level}</span>` : ''}${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}${g.friendIds?.has(p.id) ? ' <small class="fr">FRIEND</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td class="medals">${ribbons(p.medals)}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
+      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${p.level ? `<span class="lv">${p.level}</span>` : ''}${icon('class', p.cls, { h: 12, cls: 'cl', title: CLASS_NAMES[p.cls] })}${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}${g.friendIds?.has(p.id) ? ' <small class="fr">FRIEND</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td class="medals">${ribbons(p.medals)}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
       const humans = ps.filter((p) => !p.bot).length;
-      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <em>${ps.length} ${ps.length === 1 ? 'player' : 'players'}${humans && humans < ps.length ? ` · ${humans} human` : ''}</em><span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Medals</th><th>Ping</th></tr>${rows}</table></div>`;
+      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <em>${ps.length} ${ps.length === 1 ? 'player' : 'players'}${humans && humans < ps.length ? ` · ${humans} ${humans === 1 ? 'human' : 'humans'}` : ''}</em><span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Medals</th><th>Ping</th></tr>${rows}</table></div>`;
     });
     // how many are in the battle: everyone, and of them people and bots
     const all = [...g.roster.values()], humans = all.filter((p) => !p.bot).length, bots = all.length - humans;
@@ -1257,7 +1283,25 @@ export class Hud {
     this.el.score.innerHTML = sum + cols.join('');
   }
 
-  setConn(text) { this.el.conn.hidden = !text; if (text) this.el.conn.textContent = text; }
+  // The wait states (docs/polish-plan.md 4c): connecting, loading the map, reconnecting, offline, an update, server
+  // full, turned away - a card at the top with what's happening, a drawn mark (icons.js), and a bar while loading.
+  // st: '' / null clears it; { kind, title, detail, progress (0..1, a bar), attempt } or a line of text (its kind
+  // worked out from the words: connKind)
+  setConn(st) {
+    const el = this.el.conn;
+    if (!st) { this.hide(el, true); this.cache.conn = ''; return; }
+    if (typeof st === 'string') st = { kind: connKind(st), detail: st };
+    const K = CONN[st.kind] || CONN.kicked, title = st.title || K.title;
+    const key = `${st.kind}|${title}|${st.detail || ''}|${st.progress != null}`;
+    if (this.cache.conn !== key) {
+      this.cache.conn = key;
+      el.className = `reg ${K.tone}${K.busy ? ' busy' : ''}`;
+      el.innerHTML = `<div class="mk">${icon('ui', K.icon, { h: 22 })}</div><div class="tx"><b>${esc(title)}</b>${st.detail ? `<span>${esc(st.detail)}</span>` : ''}</div>`
+        + (st.progress != null ? '<div class="bar"><i></i></div>' : '');
+    }
+    if (st.progress != null) el.querySelector('.bar i').style.width = `${Math.round(Math.max(0, Math.min(1, st.progress)) * 100)}%`;
+    this.hide(el, false);
+  }
   // the next-map vote, kept as one element while the card is up and changed in place: rewritten with the card each
   // second, it played its arrival (@starting-style) again at every tick and its bars' widths never eased
   voteFoot(v, nextName, timer) {
@@ -1328,10 +1372,11 @@ export class Hud {
       this.sty(c, 'transform', t ? `translate(${Math.round(t.x)}px, ${Math.round(t.y)}px) translate(-50%, 4px)` : 'translate(-9999px, 0)');
     }
   }
-  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null, vote = null, summary = null, strike = null) {
+  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null, vote = null, summary = null, strike = null, xp = null) {
     if (winner < 0) {
-      this.hide(this.el.round, true); this.cache.round = '';
+      this.hide(this.el.round, true); this.cache.round = ''; this.cache.roundMain = '';
       if (this.el.vote?.parentNode) { this.el.vote.remove(); this.cache.voteHead = this.cache.voteNames = undefined; }   // (the next card's vote arrives anew)
+      cancelAnimationFrame(this.countRaf); this.countRaf = 0;
       return;
     }
     this.hide(this.el.round, false);
@@ -1347,22 +1392,55 @@ export class Hud {
     const tally = series ? `<div class="series"><span class="n">${TEAM_NAMES[0]}</span><b class="n">${series.wins[0]}</b>–<b class="s">${series.wins[1]}</b><span class="s">${TEAM_NAMES[1]}</span>${over ? '' : ` · FIRST TO ${series.to}`}</div>` : '';
     // a strike round's air war: what went up, how many bombs found a target, what was shot down
     const A = strike?.air, air = A ? `<div class="series">AIR WAR · ${A.sorties} SORTIE${A.sorties === 1 ? '' : 'S'} · ${A.hits}/${A.dropped} BOMBS ON TARGET · ${A.downed} BOMBER${A.downed === 1 ? '' : 'S'} DOWN</div>` : '';
-    const html = `<div class="res">${res}</div><div class="sub">${sub}</div>${tally}${air}`
-      + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? `${kd.kills}/${kd.deaths}` : '')}</div>`
-      + (summary ? summaryHtml(summary) : '')
-      + (over ? `<div class="next">BACK TO THE LOBBY IN ${Math.ceil(timer)} S</div>`
-        : vote ? ''
-        : `<div class="next">NEXT BATTLEFIELD${nextName ? ` <b>${esc(nextName)}</b>` : ''} IN ${Math.ceil(timer)} S</div>`);
+    // the card's body in two parts: what the round was (written when it changes, its numbers counted up and the XP bar
+    // filled once as it arrives) and the line under it (rewritten each second as the timer runs)
+    const main = `<div class="res">${res}</div><div class="sub">${sub}</div>${tally}${air}`
+      + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? (kd.kills / Math.max(1, kd.deaths)).toFixed(2) : '')}</div>`
+      + (summary ? summaryHtml(summary) : '') + (xp ? xpHtml(xp) : '');
+    const next = over ? `<div class="next">BACK TO THE MATCH LIST IN ${Math.ceil(timer)} S</div>`
+      : vote ? ''
+      : `<div class="next">NEXT BATTLEFIELD${nextName ? ` <b>${esc(nextName)}</b>` : ''} IN ${Math.ceil(timer)} S</div>`;
     if (!this.voteBound) {   // (the card is rewritten as it changes: one listener on it)
       this.voteBound = true;
       this.el.round.addEventListener('click', (e) => { const b = e.target.closest('[data-vote]'); if (b) this.onVote?.(Number(b.dataset.vote)); });
     }
-    const body = this.el.roundBody ||= this.el.round.appendChild(Object.assign(document.createElement('div'), { className: 'body' }));
-    this.set('round', body, html, 'innerHTML');
+    const body = this.el.roundBody ||= this.el.round.appendChild(Object.assign(document.createElement('div'), { className: 'body', innerHTML: '<div class="main"></div><div class="tail"></div>' }));
+    if (this.cache.roundMain !== main) {
+      const first = !this.cache.roundMain || this.cache.roundRes !== res;   // (the card arriving, not a name changing under it)
+      this.cache.roundMain = main; this.cache.roundRes = res;
+      body.firstChild.innerHTML = main;
+      if (first) this.countUp(body.firstChild); else this.countUp(body.firstChild, true);
+    }
+    this.set('roundTail', body.lastChild, next, 'innerHTML');
     const foot = vote && !over ? this.voteFoot(vote, nextName, timer) : null;
     if (foot && foot.parentNode !== this.el.round) this.el.round.appendChild(foot);
     if (!foot && this.el.vote?.parentNode) { this.el.vote.remove(); this.cache.voteHead = this.cache.voteNames = undefined; }
     this.el.round.className = `panel reg ${draw ? 'draw' : win ? 'win' : 'lose'}${over ? ' match' : ''}`;
+  }
+  // The card's numbers count up from 0 ([data-n]: the value, [data-fmt] how it's written) and its XP bar fills from
+  // where we stood to where the round leaves us, a promotion stopping at the full bar with its rank and sound
+  // (MOTION.count s, eased out). done: written again with the card up - shown at their values at once.
+  countUp(root, done = false) {
+    cancelAnimationFrame(this.countRaf);
+    const nums = [...root.querySelectorAll('[data-n]')], bar = root.querySelector('.xp');
+    const fmt = (el, v) => { const f = el.dataset.fmt || ''; el.textContent = f.replace('#', String(Math.round(v))) || String(Math.round(v)); };
+    if (done || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      for (const el of nums) fmt(el, Number(el.dataset.n));
+      if (bar) xpShow(bar, 1, null);
+      return;
+    }
+    const t0 = performance.now(), D = MOTION.count * 1000, xpAt = D * 0.55;
+    let promoted = false, ticked = 0;
+    const step = (now) => {
+      const u = Math.min(1, (now - t0) / D), k = 1 - (1 - u) ** 3;
+      for (const el of nums) fmt(el, Number(el.dataset.n) * k);
+      if (Math.floor(u * 14) > ticked && u < 1) { ticked = Math.floor(u * 14); this.onSound?.('count'); }
+      // the bar: after the numbers have mostly landed, over its own stretch
+      const xu = Math.max(0, Math.min(1, (now - t0 - xpAt) / (D * 1.1)));
+      if (bar) { const p = xpShow(bar, 1 - (1 - xu) ** 2, promoted); if (p && !promoted) { promoted = true; this.onSound?.('promote'); } }
+      if (u < 1 || xu < 1) this.countRaf = requestAnimationFrame(step); else this.countRaf = 0;
+    };
+    this.countRaf = requestAnimationFrame(step);
   }
 }
 
@@ -1377,12 +1455,60 @@ function ribbons(bits) {
 // our round on the round-end card: the numbers worth reading (those at zero left out) and the medals earned
 function summaryHtml(s) {
   const kd = s.deaths ? (s.kills / s.deaths).toFixed(2) : String(s.kills);
-  const place = s.place === 1 ? '1st' : s.place === 2 ? '2nd' : s.place === 3 ? '3rd' : `${s.place}th`;
+  const place = s.place === 1 ? '1ST' : s.place === 2 ? '2ND' : s.place === 3 ? '3RD' : `${s.place}TH`;
   const nums = [['SCORE', s.score], ['PLACE ON THE TEAM', place], ['KILLS', s.kills], ['DEATHS', s.deaths], ['K/D', kd], ['HEADSHOTS', s.heads], ['BEST LIFE', s.bestLife ? `${s.bestLife} kills` : 0],
     ['LONGEST KILL', s.longest ? `${s.longest} m` : 0], ['REVIVES', s.revives], ['HEALTH GIVEN', s.healed], ['REPAIRED', s.repaired ? `${s.repaired}%` : 0], ['FLAGS', s.captures], ['VEHICLES', s.vehicles], ['SORTIES', s.sorties], ['BOMBS ON TARGET', s.bombsOn], ['BOMBERS DOWNED', s.downed], ['AMMO GIVEN', s.resupplies]]
     .filter(([k, v], i) => i < 5 || (v && v !== '0'));
   const medals = [];
   for (let i = MEDALS.length - 1; i >= 0; i--) if (s.medals & (1 << i)) medals.push(`<div class="m" title="${MEDALS[i].desc}">${medalSvg(MEDALS[i].id, 38)}<b>${MEDALS[i].name}</b></div>`);
-  return `<div class="mine"><div class="nums">${nums.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join('')}</div>`
+  // (a number on its own, or with a unit around it, counts up: countUp)
+  const num = (v) => { const m = /^(\D*)(\d+)(\D*)$/.exec(String(v)); return m ? `<b data-n="${m[2]}" data-fmt="${esc(m[1])}#${esc(m[3])}">${esc(m[1])}0${esc(m[3])}</b>` : `<b>${esc(v)}</b>`; };
+  return `<div class="mine"><div class="nums">${nums.map(([k, v]) => `<div><small>${k}</small>${num(v)}</div>`).join('')}</div>`
     + (medals.length ? `<div class="medals">${medals.join('')}</div>` : '<div class="medals none">NO MEDALS THIS ROUND</div>') + '</div>';
+}
+
+// the XP bar under our round (xp: { before, after, level, rank, nextRank } from main.js roundXp; levels from
+// shared/ranks.js): LEVEL n · RANK, the bar from where we stood, +N XP
+function xpHtml(xp) {
+  const gain = Math.max(0, xp.after - xp.before);
+  return `<div class="xp" data-before="${xp.before}" data-after="${xp.after}"><div class="lvl"><span class="lv">${levelOf(xp.before)}</span><b class="rk">${esc(rankOf(levelOf(xp.before)).toUpperCase())}</b><span class="gain">+<b data-n="${gain}" data-fmt="#">0</b> XP</span></div>`
+    + `<div class="track"><i class="was"></i><i class="now"></i></div><div class="promo" hidden><small>PROMOTED</small><b></b></div></div>`;
+}
+// the XP bar at share u (0..1) of the way from before to after: the level it's in, the fill, and past a level its
+// promotion shown (-> true once promoted)
+function xpShow(el, u, shown) {
+  const before = Number(el.dataset.before), after = Number(el.dataset.after), xp = before + (after - before) * u;
+  const lv0 = levelOf(before), lv = levelOf(xp), from = xpFor(lv), to = xpFor(lv + 1);
+  const into = to > from ? (xp - from) / (to - from) : 1;
+  const was = lv === lv0 ? (before - from) / Math.max(1, to - from) : 0;
+  el.querySelector('.was').style.width = `${(was * 100).toFixed(2)}%`;
+  el.querySelector('.now').style.width = `${(into * 100).toFixed(2)}%`;
+  const lvEl = el.querySelector('.lv');
+  if (lvEl.textContent !== String(lv)) { lvEl.textContent = String(lv); el.querySelector('.rk').textContent = rankOf(lv).toUpperCase(); }
+  if (lv > lv0) {
+    if (!shown) { const p = el.querySelector('.promo'); p.querySelector('b').textContent = `LEVEL ${lv} · ${rankOf(lv).toUpperCase()}`; p.hidden = false; el.classList.add('up'); }
+    return true;
+  }
+  return false;
+}
+
+// the wait states' look (Hud.setConn): the mark, the heading, the tone (its colour), busy (the mark pulses: still trying)
+const CONN = {
+  connecting: { icon: 'link', title: 'CONNECTING', tone: 'calm', busy: true },
+  loading: { icon: 'map', title: 'LOADING THE BATTLEFIELD', tone: 'calm', busy: true },
+  reconnecting: { icon: 'lost', title: 'CONNECTION LOST', tone: 'warn', busy: true },
+  offline: { icon: 'server', title: 'SERVER OFFLINE', tone: 'warn', busy: true },
+  update: { icon: 'update', title: 'NEW VERSION', tone: 'accent', busy: true },
+  full: { icon: 'full', title: 'SERVER FULL', tone: 'danger' },
+  kicked: { icon: 'stop', title: 'DISCONNECTED', tone: 'danger' },
+};
+// a line of text's wait state (a kick's reason, mostly: server/lobby.js and game.js word them)
+function connKind(t) {
+  if (/full/i.test(t)) return 'full';
+  if (/version|out of date|updat/i.test(t)) return 'update';
+  if (/offline/i.test(t)) return 'offline';
+  if (/reconnect|connection lost/i.test(t)) return 'reconnecting';
+  if (/connecting/i.test(t)) return 'connecting';
+  if (/loading/i.test(t)) return 'loading';
+  return 'kicked';
 }

@@ -2824,10 +2824,37 @@ in vec2 vUV;
 uniform sampler2D uTex;
 uniform vec2 uScale;   // the frame's share of the target
 uniform float uExposure;
+uniform highp sampler2D uDepth;   // its depth: the depth of field
+uniform vec4 uDof;     // x on (0 / 1), y the focus (m), zw the camera's near and far
+uniform vec2 uTexel;   // 1 / the target's size
+uniform float uAspect;
 out vec4 o;
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+// the blur's radius (in the frame's heights) at a point: a thin lens focused at uDof.y; the empty backdrop counts as
+// in focus (it's painted below, not blurred)
+float pcoc(vec2 u){
+  float d = textureLod(uDepth, u * uScale, 0.0).r;
+  if (d >= 0.99999) return 0.0;
+  float n = uDof.z, f = uDof.w, z = 2.0 * n * f / (f + n - (d * 2.0 - 1.0) * (f - n));
+  return clamp(abs(z - uDof.y) / z * 0.08 - 0.006, 0.0, 0.01);   // (the body, within ~0.35 m of the focus, sharp)
+}
 void main(){
   vec4 c = texture(uTex, vUV * uScale);
+  if (uDof.x > 0.0) {
+    float r = pcoc(vUV);
+    // a pixel next to a soft one gathers from it too, so a blurred edge spreads past the figure's outline
+    float rn = max(r, max(pcoc(vUV + vec2(0.006 / uAspect, 0.0)), pcoc(vUV - vec2(0.006 / uAspect, 0.0))));
+    if (rn > uTexel.y * 1.5) {
+      vec4 acc = c; float ws = 1.0;
+      for (int i = 0; i < 16; i++) {
+        float fi = float(i), a = fi * 2.39996, rr = sqrt((fi + 0.5) / 16.0) * rn;
+        vec2 q = vUV + vec2(cos(a) / uAspect, sin(a)) * rr;
+        float w = smoothstep(rr * 0.4, rr, max(pcoc(q), r));
+        acc += texture(uTex, clamp(q, 0.0, 1.0) * uScale) * w; ws += w;
+      }
+      c = acc / ws;
+    }
+  }
   // the backdrop: the panel's near-black, a little lighter behind him, and a soft pool of light on the floor at his feet
   vec2 q = vUV - vec2(0.5, 0.55);
   vec3 bg = mix(vec3(0.035, 0.04, 0.038), vec3(0.085, 0.092, 0.086), exp(-dot(q * vec2(2.2, 1.1), q * vec2(2.2, 1.1)) * 3.0));
@@ -3353,6 +3380,13 @@ uniform int uGrade;        // colour grade: 0 neutral (the tone curve alone), 1 
 uniform float uClarity;    // local contrast (vivid): mid-sized detail lifted against a blurred surround
 uniform float uDirt;       // lens dirt lit up by bloom: 1 on
 uniform float uVignette;   // the darkened corners: 1 on
+uniform vec4 uMood;        // the biome's and hour's grade over the gritty / vivid one (renderer.js moodFor): saturation, contrast, a lift of the darks (night), its strength
+uniform vec3 uMoodLo, uMoodHi;   // tints of the shadows and the lights
+uniform vec3 uMoodNight;   // the night's blue (the moonlit darkness, a lamp's light keeping its own colour)
+uniform highp sampler2D uDepthT;   // the scene's depth (a copy, when uDof is on)
+uniform vec2 uDepthVp;     // its share of the texture
+uniform vec4 uDof;         // depth of field: x the weapon's own blur while aimed, y the world's about a focus (the killcam), z that focus (m), w the widest blur (screen heights)
+uniform vec4 uDofZ;        // the depth's projection terms: xy the camera's (P[10], P[14]), zw the weapon's
 uniform mat4 uReproj;      // motion blur: this frame's screen (at infinity) to the last frame's, the camera's turn alone
 uniform vec4 uMotion;      // x: the turn's share of a frame's motion blurred (shutter), y: radial streak (forward speed),
                            // z, w: the clear middle's edge and where the blur is full, in half screens from the centre
@@ -3407,6 +3441,33 @@ void lensDrops(vec2 uv, float w, float t, out vec2 off, out float rim, out float
 }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y); }
+// Depth of field (docs/polish-plan.md 3g), in three places only: aimed, the weapon's rear and the sight's housing go soft
+// (the eye is on the target: everything of the gun nearer than ~0.85 m blurs, the more the nearer - the weapon's depth,
+// the rest of the scene is cleared to 1 under it); the killcam, the world about the killer (a thin lens's spread:
+// |z - focus| / z); the deploy and round-end soldiers in their own pass (PORTRAIT_FS). Returns the blur's radius in
+// screen heights.
+float dofCoc(vec2 u){
+  float d = textureLod(uDepthT, clamp(u, 0.0, 1.0) * uDepthVp, 0.0).r, zn = d * 2.0 - 1.0;
+  if (uDof.x > 0.0) {
+    if (d >= 0.99999) return 0.0;
+    float z = uDofZ.w / (zn + uDofZ.z);
+    return uDof.x * clamp(0.32 / max(z, 0.01) - 0.36, 0.0, 1.0) * uDof.w;   // (the sight's rear ~0.35 m: about half; its front past 0.85 m: sharp)
+  }
+  float z = d >= 0.99999 ? 1e4 : uDofZ.y / (zn + uDofZ.x);
+  return uDof.y * clamp((z - uDof.z) / max(z, 0.1) * (z < uDof.z ? -0.9 : 0.4) - 0.04, 0.0, 1.0) * uDof.w;   // (what's behind the focus half as soft: the hills and sky stay readable)
+}
+vec3 dof(vec2 u, vec3 c){
+  float r = dofCoc(u);
+  if (r * 0.5 < uTexel.y) return c;   // (under a pixel across: sharp)
+  vec3 acc = c; float wsum = 1.0, j = h(gl_FragCoord.xy) * 6.2832;
+  for (int i = 0; i < 16; i++) {
+    float fi = float(i), a = fi * 2.39996 + j, rr = sqrt((fi + 0.5) / 16.0) * r;
+    vec2 q = u + vec2(cos(a) / uAspect, sin(a)) * rr;
+    float rq = dofCoc(q), w = smoothstep(rr * 0.5, rr, max(rq, r * 0.35));   // (a sharp neighbour behind doesn't smear over)
+    acc += max(tScene(q).rgb, vec3(0.0)) * w; wsum += w;
+  }
+  return acc / wsum;
+}
 // luma as the tone curve will show it (HDR scene: x / (1 + x)), so edges are found where they'll be seen
 float fxLuma(vec3 c){ float l = dot(max(c, 0.0), vec3(0.299, 0.587, 0.114)); return l / (1.0 + l); }
 // FXAA (Lottes' fast PC variant): four corner taps between pixels find the edge's way across, then two or four taps
@@ -3500,6 +3561,7 @@ void main(){
       }
     }
   }
+  if (!uCompositeLite && uDof.x + uDof.y > 0.0) c = dof(uv, c);
   if (uRayCol.r + uRayCol.g + uRayCol.b > 0.0) {
     // shafts, slightly blurred on the way up from their low resolution
     float r = tRays(vUV).r * 0.5 + (tRays(vUV + uTexel * vec2(2.5, 1.5)).r + tRays(vUV - uTexel * vec2(2.5, 1.5)).r) * 0.25;
@@ -3560,7 +3622,7 @@ void main(){
     // gritty war grade: drained colour, teal-grey shadows, dusty warm highlights, filmic contrast
     c = max(mix(vec3(l0), c, 0.74 - uNight * 0.38 + lampLit * 0.3), 0.0);
     c *= mix(vec3(0.9, 0.98, 1.04), vec3(1.03, 1.0, 0.92), smoothstep(0.04, 0.55, l0));
-    c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6 * (1.0 - lampLit * 0.85));   // blue-shifted night grade
+    c = mix(c, c * uMoodNight, uNight * 0.6 * (1.0 - lampLit * 0.85));   // blue-shifted night grade
     c = c * c * (3.0 - 2.0 * c) * 0.5 + c * 0.5;
     c = c * 0.97 + vec3(0.006, 0.0055, 0.005);                  // slightly lifted blacks
   } else if (uGrade == 2) {
@@ -3569,12 +3631,21 @@ void main(){
     float sat = 1.06 - uNight * 0.5 + lampLit * 0.35, chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
     c = clamp(mix(vec3(l0), c, sat + 0.22 * (1.0 - smoothstep(0.0, 0.45, chroma)) * (1.0 - uNight)), 0.0, 1.0);
     c *= mix(vec3(0.95, 0.99, 1.03), vec3(1.025, 1.0, 0.96), smoothstep(0.04, 0.55, l0));
-    c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6 * (1.0 - lampLit * 0.85));
+    c = mix(c, c * uMoodNight, uNight * 0.6 * (1.0 - lampLit * 0.85));
     c = clamp(c, 0.0, 1.0);
     c = mix(c, c * c * (3.0 - 2.0 * c), 0.7);
     c = c * 0.99 + vec3(0.002);
   } else {
     c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6 * (1.0 - lampLit * 0.85));   // neutral: the tone curve, the night's blue alone
+  }
+  if (uGrade != 0 && uMood.w > 0.0) {
+    // the biome's and hour's mood (renderer.js MOODS): its saturation, a tint each for the shadows and the lights,
+    // contrast about the middle, and at night the darks lifted toward the night's blue so a moonlit field reads
+    float lm = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = max(mix(vec3(lm), c, uMood.x), 0.0);
+    c *= mix(uMoodLo, uMoodHi, smoothstep(0.04, 0.6, lm));
+    c = clamp((c - 0.5) * (1.0 + uMood.y) + 0.5, 0.0, 1.0);
+    c += uMood.z * (1.0 - smoothstep(0.0, 0.3, lm)) * normalize(uMoodNight) * (1.0 - lampLit);
   }
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
   if (uMini > 0.0) {   // toy-model colours: saturated, punchy, a touch brighter
@@ -3716,6 +3787,7 @@ uniform float uHit;                  // brief flash when hit (unused: 0)
 // z sun, w grime; paint: x style (0 none, 1 stripes, 2 blotches, 3 a band across the eyes, 4 smears under them),
 // y how thickly it's on, z the pattern's seed, w the light colour's share. The eyes' rest centres place it on the head.
 uniform float uFaceOn;
+uniform float uFaceMade;   // (1: a face made by hand, its sockets already shaded in its paint and bake: no shading of our own round the eyes)
 uniform vec4 uFaceTone, uFacePaint;
 uniform vec3 uEyeL, uEyeR;
 // the world on the soldier (main.js): uMud, mud down the front from lying on wet ground (0..1); uMarks, up to four
@@ -3881,7 +3953,7 @@ void main(){
       float g = smoothstep(0.58, 0.85, vnoise(uv * 26.0 + seed * 1.7) * 0.7 + vnoise(uv * 70.0 - seed) * 0.3);
       alb = mix(alb, alb * vec3(0.55, 0.48, 0.4), g * uFaceTone.w * head);
       // the eyes sit in their sockets: shade under the brow and round the eye, the lids' red rims eased
-      float sock = (1.0 - smoothstep(0.016, 0.034, dE)) * (0.75 + 0.25 * smoothstep(-0.012, 0.012, pe.y));
+      float sock = (1.0 - smoothstep(0.016, 0.034, dE)) * (0.75 + 0.25 * smoothstep(-0.012, 0.012, pe.y)) * (1.0 - uFaceMade);
       // the ears (out at the sides, a little below the eyes, well behind them) and the nose's tip and wings: thin
       // enough for the sun to shine through
       float ear = smoothstep(0.055, 0.068, abs(f.x)) * (1.0 - smoothstep(0.025, 0.05, abs(f.y + 0.02))) * smoothstep(-0.03, -0.07, fwd);

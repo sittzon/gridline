@@ -4065,11 +4065,23 @@ def drive_pose(t=0.0):
             'upperarm_l': DRIVE_ARM[0], 'lowerarm_l': DRIVE_ARM[1], 'upperarm_r': mirror_rot(DRIVE_ARM[0]), 'lowerarm_r': mirror_rot(DRIVE_ARM[1]),
             'pelvis@': (0, 0.05, -0.38 - 0.004 * rock)}
 
+AIM = {'hips': -28.0, 'off': (0.0, -0.045, -0.055), 'lean': 9.0, 'side': 8.0,                  # the hips turned (- to his right), moved and tipped
+       'l': ((0.11, -0.27), -6.0, 18.0), 'r': ((-0.15, 0.26), -46.0, -16.0),             # each ankle (armature x, y), its foot's way (degrees, - to his right) and its knee's (from the hips')
+       'spine': ((3, 0, 0), (4, 0, 0), (3, 0, 0)), 'neck': (-5, 0, 11), 'head': (-7, 0, 17)}
 def aim_pose():
-    """standing firing stance: left foot forward, right back and turned out, knees soft, torso into the gun"""
-    return {'thigh_l': (-14, -6, 8), 'calf_l': (12, 0, 0), 'foot_l': (2, 0, 0), 'thigh_r': (12, 8, 25), 'calf_r': (10, 0, 0), 'foot_r': (-12, 0, 0),
-            'pelvis': (3, 0, 22), 'spine_01': (4, 0, -10), 'spine_02': (5, 0, -8), 'spine_03': (3, 0, -4), 'neck_01': (-4, 0, 0), 'head': (-4, 0, 0),
-            'pelvis@': (0, 0.0, -0.035)}
+    """standing to fire, right-handed (the user's reference, pose 4): the left foot ahead, pointing at the target, its knee
+    driven over it; the right back and turned out; the hips turned to his right so the left shoulder leads and the
+    right has the stock, the trunk leaning into the gun, the head turned back to the sights. (The hips had been turned
+    the other way, 22 degrees to his left, the feet side by side 70 cm apart and both pointing off to the left.)
+    The game turns the shoulders further (main.js A.blade)"""
+    k = LEG_K[0]; A = AIM; pel = (A['lean'], A['side'], A['hips']); off = tuple(v * k for v in A['off'])
+    P = {'pelvis': pel, 'pelvis@': off, 'neck_01': A['neck'], 'head': A['head']}
+    for n, v in zip(('spine_01', 'spine_02', 'spine_03'), A['spine']): P[n] = v
+    for side in ('l', 'r'):
+        (x, y), toe, knee = A[side]
+        ent, _, ok = leg_ik(side, (x * k, LEG_REST['ankle'][1] + y * k, LEG_REST['ankle'][2]), pel, off, knee, Matrix.Rotation(math.radians(toe), 3, 'Z'))
+        P.update(ent)
+    return P
 
 # ---- actions as clips of their own (docs/polish-plan.md 1e): the game plays each over the stance from the action's own
 # timing (characters.js animate: p.act / p.actU, p.working / p.toolK); the hands stay the IK's (the knife, the thing set

@@ -303,11 +303,12 @@ export function writeSoldier(w, p, lod = 0) {
 }
 
 // World-space muzzle position of a remote soldier (approximate, for flashes / tracers)
+// (fitted to where the AR-7's muzzle is drawn, aimed and fired from the ready: SHOULDER)
 export function soldierMuzzle(p, out) {
   const cp = Math.cos(p.pitch), dx = -Math.sin(p.yaw) * cp, dy = Math.sin(p.pitch), dz = -Math.cos(p.yaw) * cp;
-  const rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
-  const sh = p.prone ? p.y + 0.42 : p.y + 0.94 - p.crouch * 0.34 + 0.5;
-  out[0] = p.x + dx * 0.88 + rx * 0.1; out[1] = sh - 0.06 + dy * 0.88; out[2] = p.z + dz * 0.88 + rz * 0.1;
+  const rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw), ahead = p.prone ? 0.95 : 1.24;
+  const sh = p.prone ? p.y + 0.35 : p.y + 1.4 - p.crouch * 0.42;
+  out[0] = p.x + dx * ahead + rx * 0.13; out[1] = sh + dy * ahead; out[2] = p.z + dz * ahead + rz * 0.13;
   return out;
 }
 
@@ -1190,8 +1191,72 @@ export const PISTOL_FRAMES = { r: { y: [-0.3888, 0.3883, -0.8355], z: [-0.7663, 
 export const PISTOL_FP = { wrist: [0.0627, 0.0075, 0.071], left: [-0.0615, 0.0045, 0.0532] };
 // where it's held on the aim frame, aimed and at rest (low ready, p.ready 1): [right, up, ahead (-), yaw, pitch, roll]
 export const PISTOL_HOLD = { aim: [0.0178, -0.0269, -0.6003, 0, 0, 0], ready: [0.0872, -0.2748, -0.5221, 0.1468, -0.578, -0.1495] };
+// A long gun carried: nothing to shoot at, standing or at a walk, it hangs across the front of the vest - the stock up
+// by the right shoulder, the muzzle down past the left hip, the firing hand on the grip at the lower chest, the support
+// hand palm up under the handguard. (At the low ready, the stock at the shoulder, a quarter of the gun was inside the
+// chest of a soldier with a plate carrier and pouches on.) On the aim frame, turned to the soldier's facing: at = [right,
+// up, ahead (-), yaw, pitch, roll]; the support hand `fore` behind the primary's own, its wrist and frame there (as
+// armIK's: y wrist -> knuckles, z the palm's normal), the firing hand's. Fitted by the game's own animate / armIK with
+// every class and primary (test/hold.test.js)
+export const CARRY = { at: [0.071, -0.282, -0.292, 1.146, -0.713, -0.489], back: 0.115, wristL: [-0.081, -0.041, 0.05], wristR: [0.03, -0.001, 0.068],
+  l: { y: [0.852, -0.442, -0.28], z: [0.421, 0.897, -0.137] }, r: { y: [0.19, 0.548, -0.815], z: [-0.973, -0.007, -0.232] }, run: [-0.007, 0.054, -0.033, -0.073, 0.096, 0.247], pace: [2, 5], blade: 0.6, pole: [0.9, -0.6, 0.1], lean: 0 };
+// how far a soldier carries it so: low (holdFrame's), not crouched. (was: how far it was last update; it comes to the
+// shoulder at once and goes down again at ease - and not while he's braking from a run, the trunk bent over it: the
+// left elbow had flicked from one side of the arm to the other)
+export function carryOf(low, crouchT, was = 0, dt = 1, braking = false) {
+  const to = low * (1 - crouchT), k = to > was && braking ? was : was + (to - was) * Math.min(1, dt * (to > was ? 4 : 14));
+  return k < 0.004 ? 0 : k;
+}
+// 0..1: carried at a run (CARRY.run added: higher and further out, the magazine clear of the knees)
+export function carryPace(speed) { const W = CARRY.pace, f = Math.max(0, Math.min(1, (speed - W[0]) / (W[1] - W[0]))); return f * f * (3 - 2 * f); }
+// A long gun at the shoulder: aimed (aim), and at the ready or crouched with it lowered (rest; RIFLE_AT's place, [right, up,
+// ahead (-)] on the aim frame; `crouch` further ahead aimed from a crouch, `prone` back aimed lying down), the butt against the front of the shoulder; the hands as CARRY's. Aimed, the shoulders
+// turn `blade` further, `square` more where the hips don't (the aim clip turns them, standing still), and the head
+// comes over to the stock (cheek: animate's p.cheek)
+export const SHOULDER = { aim: [0.043, 0.019, -0.465], rest: [-0.015, 0.011, -0.478], crouch: -0.03, prone: 0.05, back: 0.209, wristL: [-0.077, -0.042, 0.092], wristR: [0.035, -0.03, 0.081],
+  l: { y: [0.187, 0.394, -0.9], z: [0.008, 0.915, 0.403] }, r: { y: [-0.053, 0.48, -0.876], z: [-0.997, 0.019, 0.071] }, pole: [0.4, -1, 0.5], lean: 0, blade: 0.22, square: 0.22, cheek: 1.2 };
+// animate's p.blade: how far the shoulders turn to a long gun; carried, they square up again
+export const holdBlade = (blade, carry, aimT = 0, square = 0) => blade * (1 - CARRY.blade * carry) + aimT * (SHOULDER.blade + SHOULDER.square * square);
+const NO_KEYS = [0, 0, 0, 0, 0, 0], smooth01 = (x) => x * x * (3 - 2 * x), carryAt = [0, 0, 0, 0, 0, 0], carryFrames = { r: { y: [0, 0, 0], z: [0, 0, 0] }, l: { y: [0, 0, 0], z: [0, 0, 0], pole: [0, 0, 0], lean: 0.3 } };
+const GRIPS = { r: { y: [-0.0794, 0.0496, -0.9956], z: [-0.995, 0.0995, 0] }, l: { y: [0.4502, 0.1501, -0.8803], z: [0.2422, 0.9690, 0.0484], pole: [0.9, -1, -0.3], lean: 0.3 } };   // (characters.js GRIP_R / GRIP_L: the reload's)
+// the hands between the shoulder and the carry (k), and given over to a reload's keys (e)
+function mixFrames(k, e) {
+  for (const s of ['r', 'l']) for (const a of ['y', 'z']) {
+    const A = SHOULDER[s][a], B = CARRY[s][a], o = carryFrames[s][a];
+    for (let i = 0; i < 3; i++) { o[i] = A[i] + (B[i] - A[i]) * k; o[i] += (GRIPS[s][a][i] - o[i]) * e; }
+    const l = Math.hypot(o[0], o[1], o[2]) || 1; o[0] /= l; o[1] /= l; o[2] /= l;
+  }
+  for (let i = 0; i < 3; i++) carryFrames.l.pole[i] = SHOULDER.pole[i] + (CARRY.pole[i] - SHOULDER.pole[i]) * k;   // (the left elbow's way)
+  for (let i = 0; i < 3; i++) carryFrames.l.pole[i] += (GRIPS.l.pole[i] - carryFrames.l.pole[i]) * e;
+  carryFrames.l.lean = SHOULDER.lean + (CARRY.lean - SHOULDER.lean) * k; carryFrames.l.lean += (GRIPS.l.lean - carryFrames.l.lean) * e;
+  return carryFrames;
+}
+// the aim frame of a soldier on his feet (drawSoldier in main.js): the weapon's place from the middle of the shoulders
+// (o.mx / my / mz), turned to the aim. o: yaw, pitch, recoil; aimT, runT, crouchT 0..1; off: the gun swung away for a
+// throw or setting something down; dip: a reload's; low 0..1: nothing to shoot at this second; carry 0..1: of that,
+// carried across the chest (carryOf: the frame then faces as he does, CARRY turns the gun on it); life: st.life or null
+export function holdFrame(out, o) {
+  const kb = o.recoil * 0.035, sy = Math.sin(o.yaw), cy = Math.cos(o.yaw), off = o.off, L = o.life;
+  // the stock in the right shoulder's pocket, not the middle of the chest; at rest (low ready) the muzzle a little
+  // down and in toward the middle and the gun canted, so the right wrist meets the pistol grip straight rather than
+  // bent round it (it had read as a twisted hand); aimed, it straightens out along the aim
+  const c = o.carry || 0, ready = (1 - o.aimT) * (1 - o.runT) * (1 - c), side = (0.035 + 0.02 * o.aimT) * (1 - c);
+  // the layer of life (characters.js lifeLayer, st.life): a long gun at the low ready when there's nothing to shoot at
+  // this second - the muzzle down and across the body, the stock still at the shoulder - and its weight: bouncing
+  // a beat behind the stride, trailing a turn, wandering off the aim and on the breath. What others see of a
+  // soldier, not that player's own aim: theirs is exact in their own view
+  const low = o.low * (1 - 0.65 * o.crouchT) * (1 - c);   // (crouched, the gun stays nearer the shoulder: bent over a gun carried low the right hand came down by the thigh, and the arm's solve flicked)
+  const lp = L ? L.gunP : 0, ly = L ? L.gunY : 0, lz = L ? L.gunZ : 0;
+  mat4.compose(out, o.mx + sy * kb + cy * (side - off * 0.12), o.my + 0.035 - off * 0.1 + lz - low * 0.03, o.mz + cy * kb - sy * (side - off * 0.12),
+    o.yaw + o.runT * 0.45 * (1 - c) + ready * 0.1 + off * 0.5 + low * 0.3 + ly, o.pitch * (1 - low * 0.7) * (1 - c) - o.dip - o.runT * 0.75 * (1 - c) + o.recoil * 0.03 - ready * 0.12 - off * 0.8 - low * 0.5 + lp,
+    ready * 0.1 + off * 0.3 + low * 0.12, 1, 1, 1);
+  return out;
+}
 export function writeHeldWeapon(w, aimM, p) {
   FAR = !!p.far; LODK = p.far ? 2 : p.mid ? 1 : 0;
+  const held = (p.weapon || 0) === 0 && !p.seated, ck = held ? p.carry || 0 : 0;   // (CARRY, SHOULDER; riding, the rifle stands between his knees as RIFLE_AT has it)
+  // a reload plays its own keys from RIFLE_AT, eased out of the hold he's in and back into it (1: the keys' alone)
+  const re = held && p.reloadP >= 0 ? smooth01(Math.min(1, p.reloadP / 0.08, (1 - p.reloadP) / 0.08)) : 0;
   if (p.tool >= 0) {   // an engineer at work: the rifle slung, the wrench out (aimM: level, at the chest)
     toolPose(w, aimM, p.tool, 0.14, -0.3, -0.5, 0, hwR, hwL);
     return { grip: gripM, fore: foreM, wristR: hwR, wristL: hwL, gun: gripM };
@@ -1220,11 +1285,23 @@ export function writeHeldWeapon(w, aimM, p) {
     const pose = p.reloadP >= 0 ? reloadPose(p.reloadP, reloadKeys(0, p.prim || 0), (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore) : null;   // the full reload, as in first person
     // (RIFLE_AT: the butt against the shoulder's front, the grip a forearm's reach ahead of it; 24 cm ahead of the
     // shoulders the stock sat inside them, the grip 12 cm from the shoulder, and the right elbow folded shut at 148 degrees)
-    if (pose) { const g = pose.gun; joint(gunM, aimM, RIFLE_AT[0] + g[0], RIFLE_AT[1] + g[1], RIFLE_AT[2] + g[2], g[3], g[4], g[5]); }
+    if (held) {
+      const N = CARRY.run, n = p.pace || 0, A = carryAt, R = SHOULDER.rest, S = SHOULDER.aim, t = p.aimT || 0, q = (i) => { let b = R[i] + (S[i] - R[i]) * t; b += (A[i] - b) * ck; return b + (RIFLE_AT[i] - b) * re + g[i]; }, g = pose ? pose.gun : NO_KEYS;
+      for (let i = 0; i < 6; i++) A[i] = CARRY.at[i] + N[i] * n;
+      joint(gunM, aimM, q(0), q(1), q(2) + t * (SHOULDER.crouch * (p.crouchT || 0) + SHOULDER.prone * (p.proneT || 0)) * (1 - ck) * (1 - re), A[3] * ck + g[3], A[4] * ck + g[4], A[5] * ck + g[5]);
+    }
     else joint(gunM, aimM, RIFLE_AT[0], RIFLE_AT[1], RIFLE_AT[2], 0, 0, 0);
     rifleMesh(w, gunM, pose ? 0 : p.reload ? 0.5 : 0, pose, p.prim || 0, false, p.att || 0);
-    if (pose) { const h = pose.hand; joint(foreM, gunM, h[0], h[1], h[2], h[3], h[4], h[5]); }
-    else joint(foreM, gunM, 0, 0.012, (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore + SUPPORT_BACK, 0, 0, 0);
+    const fz = (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore + (held ? SHOULDER.back + (CARRY.back - SHOULDER.back) * ck : SUPPORT_BACK);
+    if (pose) { const h = pose.hand, k = held ? re : 1; joint(foreM, gunM, h[0] * k, 0.012 + (h[1] - 0.012) * k, fz + (h[2] - fz) * k, h[3] * k, h[4] * k, h[5] * k); }
+    else joint(foreM, gunM, 0, 0.012, fz, 0, 0, 0);
+  }
+  if (held) {
+    const R = CARRY.wristR, L = CARRY.wristL, G = SHOULDER.wristR, H = SHOULDER.wristL;
+    const at = (a, b, c) => { const v = a + (b - a) * ck; return v + (c - v) * re; };   // (given over to the reload's: GRIP_WRIST and the plain support hand)
+    pt(gripM, at(G[0], R[0], GRIP_WRIST[0]), at(G[1], R[1], GRIP_WRIST[1]), at(G[2], R[2], GRIP_WRIST[2]), hwR);
+    pt(foreM, at(H[0], L[0], -0.03), at(H[1], L[1], -0.06), at(H[2], L[2], 0.065), hwL);
+    return { grip: gripM, fore: foreM, wristR: hwR, wristL: hwL, gun: gunM, frames: mixFrames(ck, re) };
   }
   pt(gripM, GRIP_WRIST[0], GRIP_WRIST[1], GRIP_WRIST[2], hwR);
   pt(foreM, -0.03, -0.06, 0.065, hwL);

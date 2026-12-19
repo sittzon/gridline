@@ -423,6 +423,32 @@ function grassGeometry({ blades = 4, spread = 0.09, wMin = 0.03, wMax = 0.05, se
   return new Float32Array(v);
 }
 
+// ---------------- the grade's mood ----------------
+// Each biome's mood over the gritty (or vivid) grade, by day (docs/polish-plan.md 3g): sat (saturation), con (contrast
+// about the middle), lo / hi (tints of the shadows and the lights) and night (the moonlit blue). The golden hour warms the
+// lights and lifts the colour; overcast takes half the mood away; at night the mood eases off and the darks are lifted a
+// little toward the blue (lift), so a night battle stays readable. The countryside is the grade as it was.
+export const MOODS = {
+  countryside: { sat: 1, con: 0, lo: [1, 1, 1], hi: [1, 1, 1], night: [0.85, 0.95, 1.2] },
+  alpineWinter: { sat: 0.9, con: 0.07, lo: [0.92, 0.99, 1.09], hi: [0.98, 1.0, 1.04], night: [0.8, 0.96, 1.24] },   // cold and clear
+  alpineSummer: { sat: 1.05, con: 0.05, lo: [0.95, 1.0, 1.05], hi: [1.0, 1.0, 0.98], night: [0.83, 0.95, 1.22] },   // clear mountain air
+  desert: { sat: 0.86, con: -0.04, lo: [1.03, 0.99, 0.93], hi: [1.07, 1.01, 0.87], night: [0.88, 0.92, 1.2] },   // bleached and warm
+  islands: { sat: 1.2, con: 0.04, lo: [0.92, 1.0, 1.07], hi: [1.03, 1.0, 0.95], night: [0.8, 0.95, 1.25] },   // saturated
+};
+const GOLDEN_HI = [1.05, 0.995, 0.92], GOLDEN_LO = [0.98, 0.98, 1.04];
+// -> the composite's mood uniforms for a biome and the environment as it is now (into out: { mood, lo, hi, night })
+export function moodFor(biomeKey, E, out = { mood: [1, 0, 0, 1], lo: [1, 1, 1], hi: [1, 1, 1], night: [0.85, 0.95, 1.2] }) {
+  const M = MOODS[biomeKey] || MOODS.countryside;
+  const k = (1 - 0.5 * (E.overcast || 0)) * (1 - 0.7 * E.night), g = (E.golden || 0) * (1 - (E.overcast || 0));
+  for (let i = 0; i < 3; i++) {
+    out.lo[i] = (1 + (M.lo[i] - 1) * k) * (1 + (GOLDEN_LO[i] - 1) * g);
+    out.hi[i] = (1 + (M.hi[i] - 1) * k) * (1 + (GOLDEN_HI[i] - 1) * g);
+    out.night[i] = M.night[i];
+  }
+  out.mood[0] = 1 + (M.sat - 1) * k + 0.07 * g; out.mood[1] = M.con * k; out.mood[2] = 0.035 * E.night; out.mood[3] = 1;
+  return out;
+}
+
 // ---------------- environment model ----------------
 const mixv = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const scalev = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
@@ -469,7 +495,7 @@ export function computeEnv(env, lightning = 0, sand = 0) {
   const flash = lightning * 2.2;
   const wd = env.windDir;
   return {
-    light, sun, moon, sunColor, zen, hor, ambSky, ambGnd, glow, night, day,
+    light, sun, moon, sunColor, zen, hor, ambSky, ambGnd, glow, night, day, golden, overcast,
     flashAmb: [flash * 0.8, flash * 0.85, flash],
     fog: 0.0026 + rain * 0.0065 * (1 - sand) + storm * 0.02 + sand * 0.0006 + overcast * 0.001 + night * 0.0005,
     exposure: lerp(2.7, 0.7, day) * (1 + overcast * 0.12 * day),
@@ -833,7 +859,7 @@ export class Renderer {
       await breath();
       const albedo = tex(c.albedo, true);
       await breath();
-      classes[name] = { lods, arms, fp, albedo, normal: tex(c.normal, false), eyes: c.eyes };   // (eyes: the rest centres, faces in SKIN_FS)
+      classes[name] = { lods, arms, fp, albedo, normal: tex(c.normal, false), eyes: c.eyes, made: c.made };   // (eyes: the rest centres, faces in SKIN_FS)
       await breath();
     }
     return classes;
@@ -902,7 +928,7 @@ export class Renderer {
       if (!depth && !flat) {
         P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band).i('uFaction', c.team === 1 ? 1 : 0);
         const F = c.face || PLAIN_FACE;   // (faces.js: this soldier's skin, paint and the class's eyes)
-        P.f('uFaceOn', F.on).v4('uFaceTone', F.tone).v4('uFacePaint', F.paint).v3('uEyeL', C.eyes ? C.eyes[0] : NO_EYE).v3('uEyeR', C.eyes ? C.eyes[1] : NO_EYE);
+        P.f('uFaceOn', F.on).v4('uFaceTone', F.tone).v4('uFacePaint', F.paint).v3('uEyeL', C.eyes ? C.eyes[0] : NO_EYE).v3('uEyeR', C.eyes ? C.eyes[1] : NO_EYE).f('uFaceMade', C.made ? 1 : 0);
         P.f('uMud', c.mud || 0); gl.uniform4fv(P.u('uMarks[0]'), c.marks || NO_MARKS);   // (the world on him: main.js pushSoldierRow)
       }
       gl.bindVertexArray(L.vao);
@@ -2902,13 +2928,15 @@ export class Renderer {
     if (w < 16 || h < 16) return;
     let T = this.portraitT;
     if (!T || T.W < w * ss || T.H < h * ss) {   // (grown as needed, never shrunk: a window resize reallocates once)
-      if (T) { gl.deleteTexture(T.tex); gl.deleteRenderbuffer(T.depth); gl.deleteFramebuffer(T.fbo); }
+      if (T) { gl.deleteTexture(T.tex); gl.deleteTexture(T.depth); gl.deleteFramebuffer(T.fbo); }
       const W = Math.ceil(w * ss / 64) * 64, H = Math.ceil(h * ss / 64) * 64;
-      T = this.portraitT = { W, H, tex: this.colorTex(W, H), depth: gl.createRenderbuffer(), fbo: gl.createFramebuffer() };
-      gl.bindRenderbuffer(gl.RENDERBUFFER, T.depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, W, H);
+      // (its depth a texture: PORTRAIT_FS's depth of field reads it)
+      T = this.portraitT = { W, H, tex: this.colorTex(W, H), depth: gl.createTexture(), fbo: gl.createFramebuffer() };
+      gl.bindTexture(gl.TEXTURE_2D, T.depth); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, W, H);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
       gl.bindFramebuffer(gl.FRAMEBUFFER, T.fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T.tex, 0);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, T.depth);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, T.depth, 0);
     }
     const tw = w * ss, th = h * ss;
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.fbo); gl.viewport(0, 0, tw, th);
@@ -2943,8 +2971,14 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(x0, y0, w, h);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, T.depth);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.tex);
-    P.portrait.use().i('uTex', 0).v2('uScale', tw / T.W, th / T.H).f('uExposure', 0.72);
+    // depth of field (3g): sharp at the nearest soldier's chest (the MVP in front of a line-up; the one soldier), what's
+    // nearer or further going soft - his own hands and gun a little, the two behind more (R.dof false: off)
+    let focus = d;
+    if (R.tags?.length) focus = Math.min(...R.tags.map(([x, y, z]) => Math.hypot(x - eye[0], y - 0.5 - eye[1], z - eye[2])));
+    P.portrait.use().i('uTex', 0).i('uDepth', 1).v2('uScale', tw / T.W, th / T.H).f('uExposure', 0.72)
+      .v4('uDof', [this.portraitDof === false || R.dof === false ? 0 : 1, focus, 0.1, 40]).v2('uTexel', 1 / T.W, 1 / T.H).f('uAspect', w / h);
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.BLEND);
     this.stats.draws += 2;
@@ -3905,7 +3939,8 @@ export class Renderer {
     gl.depthMask(true);
 
     this.pmark('viewmodel');
-    if (!sk.viewmodel && (this.vmShapes.some((t) => t.count) || (f.chars && f.chars.vm))) {
+    this.vmDrawn = !sk.viewmodel && (this.vmShapes.some((t) => t.count) || !!(f.chars && f.chars.vm));   // (the depth of field's aim needs the scene's depth cleared under it)
+    if (this.vmDrawn) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       mat4.perspective(this.vmProj, cam.vmFov || 0.95, aspect, 0.01, 10);
       mat4.multiply(this.vmViewProj, this.vmProj, this.view);
@@ -3934,7 +3969,7 @@ export class Renderer {
         PS.i('uRow', fv.row).v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band).i('uFaction', fv.team === 1 ? 1 : 0);
         if (this.lodLive) PS.v4('uLodTint', this.highlight?.arms ? hlPulse() : this.highlight ? HL_DIM : NO_TINT);   // (not a soldier's tint left on the program)
         PS.f('uMud', 0); gl.uniform4fv(PS.u('uMarks[0]'), NO_MARKS);   // (the player's own arms: clean)
-        PS.f('uFaceOn', faceCfg.off ? 0 : 1).v4('uFaceTone', PLAIN_FACE.tone).v4('uFacePaint', PLAIN_FACE.paint).v3('uEyeL', NO_EYE).v3('uEyeR', NO_EYE);   // (the player's own hands)
+        PS.f('uFaceOn', faceCfg.off ? 0 : 1).v4('uFaceTone', PLAIN_FACE.tone).v4('uFacePaint', PLAIN_FACE.paint).v3('uEyeL', NO_EYE).v3('uEyeR', NO_EYE).f('uFaceMade', 0);   // (the player's own hands)
         gl.disable(gl.CULL_FACE);
         gl.bindVertexArray(AM.vao); gl.drawElements(gl.TRIANGLES, AM.count, AM.type, 0);
         this.stats.draws++; this.stats.tris += AM.count / 3;
@@ -4069,6 +4104,26 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.rays.tex);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.sunVis.tex);
     P.comp.i('uSunVis', 3).i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / ow, 1 / oh).f('uSharpen', sharpen);
+    // the biome's and hour's mood over the grade (moodFor; BF.renderer.moodOff = true: the grade alone, to compare)
+    const MD = this.moodNow = moodFor(this.map?.biome, E, this.moodNow);
+    P.comp.v4('uMood', this.moodOff ? [1, 0, 0, 0] : MD.mood).v3('uMoodLo', MD.lo).v3('uMoodHi', MD.hi).v3('uMoodNight', MD.night);
+    // depth of field (post.dof: { aim, world, focus }; COMPOSITE_FS dof): the scene's depth copied as TAA copies it
+    // (after the weapon: its pixels the only ones not at 1), unless TAA has just done so; units 4
+    const DF = post.dof, aimK = DF && this.vmDrawn ? DF.aim || 0 : 0, worldK = DF && !this.vmDrawn ? DF.world || 0 : 0;
+    const dofOn = (aimK > 0.01 || worldK > 0.01) && !!this.halfPart && !this.dofOff;
+    if (dofOn) {
+      const H = this.halfPart;
+      if (!taaOut) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, H.copyFbo);
+        gl.blitFramebuffer(0, 0, this.w, this.h, 0, 0, this.w, this.h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      }
+      gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy); gl.activeTexture(gl.TEXTURE0);
+      const Pr = this.proj, Vm = this.vmProj;
+      P.comp.i('uDepthT', 4).v2('uDepthVp', this.w / this.W, this.h / this.H).v4('uDofZ', [Pr[10], Pr[14], Vm[10], Vm[14]]);
+    }
+    P.comp.v4('uDof', dofOn ? [aimK, worldK, DF.focus || 10, (DF.max ?? 0.012) * (this.dofGain ?? 1)] : [0, 0, 0, 0]);   // (BF.renderer.dofGain: wider or narrower, to tune)
+    this.dofLast = dofOn ? [aimK, worldK] : null;
     P.comp.f('uFxaa', PX.aa === 'both' || PX.aa === 'fxaa' ? 1 : 0).i('uGrade', PX.grade === 'gritty' ? 1 : PX.grade === 'neutral' ? 0 : 2)
       .f('uClarity', PX.grade === 'vivid' ? 0.3 : 0).f('uDirt', PX.dirt ? 1 : 0).f('uVignette', PX.vignette ? (PX.grade === 'vivid' ? 0.8 : 1) : 0);
     // motion blur: post.motion 0..1 (0 off: the setting, a scope, the overview); post.run 0..1 narrows the clear middle
