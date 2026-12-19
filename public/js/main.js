@@ -22,7 +22,7 @@ import { MatchRules } from './match-rules.js';
 import { InputQueue, absorbError, decayError } from '/fieldkit/client/predict.js';
 import { EventTimeline } from '/fieldkit/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt } from '/fieldkit/client/pwa.js';
-import { PadMenu, VirtualCursor } from '/fieldkit/input/menu.js';
+import { PadMenu, VirtualCursor, SelectPicker } from '/fieldkit/input/menu.js';
 import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
@@ -7389,7 +7389,11 @@ function frameBody(now) {
         padMenu.update($('#menu .panel'), $('#play'));
       }
     }
-    else if (!G.inGame && lobby.isOpen) padMenu.update($('#lobby .panel'), $('#lobbyJoin'));
+    else if (!G.inGame && lobby.isOpen) {   // the title's match list: Y makes a match (its button's badge)
+      if (input.consume('PadY') && !selPicker.isOpen) $('#createMatch').click();
+      padMenu.update($('#lobby .panel'), $('#lobbyJoin'));
+    }
+    else if (G.inGame && G.phase === 2 && !hud.el.deploy.hidden) padMenu.update(hud.el.deploy.querySelector('.panel'), hud.el.deployBtn);   // the match lobby: its settings, team, class, squad and START (nobody spawns yet)
     else padMenu.update(null);
   }
   // the title waits for the shaders without freezing: a frame that used a program still compiling would block the page
@@ -10069,15 +10073,16 @@ function handleUiKeys() {
   hud.showBigMap(G.mapOpen, `${kbd('M')} CLOSE`);
   // deploy screen on a pad: D-pad picks the spawn point, bumpers the class, A deploys
   if (!hud.el.deploy.hidden && !G.menuOpen) {
-    const up = input.consume('PadUp'), down = input.consume('PadDown');
+    const lobbyPanel = G.phase === 2;   // the match lobby's panel is worked as a menu (padMenu): D-pad and A are its
+    const up = !lobbyPanel && input.consume('PadUp'), down = !lobbyPanel && input.consume('PadDown');
     if (up || down) {
       const ids = hud.spawnOptions({ ...G, map }).filter((p) => !(p.bomber && p.blocked && p.id !== hud.selectedSpawn)).map((p) => p.id), k = ids.indexOf(hud.selectedSpawn);
       if (ids.length) { hud.selectedSpawn = ids[((k < 0 ? 0 : k) + (down ? 1 : -1) + ids.length) % ids.length]; hud.cache.spawnList = ''; }
     }
     if (input.consume('PadLB')) pickClass((settings.cls + 2) % 3);
     if (input.consume('PadRB')) pickClass((settings.cls + 1) % 3);
-    if (input.consume('PadA') && !G.deployRequested) hud.el.deployBtn.click();
-    if (input.consume('PadRight')) {
+    if (!lobbyPanel && input.consume('PadA') && !G.deployRequested) hud.el.deployBtn.click();
+    if (!lobbyPanel && input.consume('PadRight')) {
       const select = $('#squadPick');
       if (select.options.length) { select.selectedIndex = (select.selectedIndex + 1) % select.options.length; net.sendSquad(Number(select.value)); }
     }
@@ -10577,7 +10582,8 @@ $('#resume').addEventListener('click', () => closeMenu());
 // ---- gamepad menu navigation: a highlight moves through the menu's controls ----
 // up/down: next/previous control (in page order, scrolled into view) · left/right: nudge a slider, cycle a list, or
 // move along the tab bar · A: press / toggle / open · B: back (close the pause menu, fold the settings) · LB/RB: tabs
-const padMenu = new PadMenu(input, { onFocus: (el) => uiSound.hover(el), onBack: () => {   // B: out of the pause menu, or back from the title's match list (its Back button)
+const selPicker = new SelectPicker({ onMove: (row) => uiSound.hover(row) });   // a select's list for the pad and the game's pointer (the browser's can't be opened by a script)
+const padMenu = new PadMenu(input, { picker: selPicker, onFocus: (el) => uiSound.hover(el), onBack: () => {   // B: out of the pause menu, or back from the title's match list (its Back button)
   if (G.menuOpen) { closeMenu(); return true; }
   if (!G.inGame && lobby.isOpen) { $('#lobbyBack')?.click(); return true; }
   return false;
@@ -10588,12 +10594,12 @@ function openMenu() {
   else document.exitPointerLock?.();
 }
 function closeMenu(silent = false) {
-  G.menuOpen = false;
+  G.menuOpen = false; selPicker.close();
   if (input.cursor) input.stopCursor();
   else if (!silent && !input.locked) input.requestLock();
 }
 // ---- the game's pointer: moves with the captured mouse, clicks / drags / scrolls whatever is under it ----
-input.onCursor = new VirtualCursor({ onHover: (el) => { if (el.matches('button, summary, select, input, [role="option"]')) uiSound.hover(el); } }).handle;
+input.onCursor = new VirtualCursor({ picker: selPicker, onHover: (el) => { if (el.matches('button, summary, select, input, [role="option"]')) uiSound.hover(el); } }).handle;
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
 // everything the game puts on screen taken down: Leave match, and a match over (or a kick) that sends us to the title
 function clearGameScreen() {

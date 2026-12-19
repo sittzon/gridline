@@ -754,6 +754,12 @@ label:has(> .pfocus) { color: var(--fg) !important; }
 .primary.vhover { filter: brightness(1.08); }
 #pause .tabs button.vhover { color: var(--fg); }
 #settings label.vhover { color: var(--fg); }
+/* a select's list opened by the pad's A or the game's pointer (SelectPicker in fieldkit/input/menu.js): the browser's own can't be */
+.selpick { position: fixed; z-index: 90; overflow-y: auto; background: #121714; font-family: var(--font); border: 1px solid var(--accent); border-radius: 2px; padding: 3px 0; box-shadow: 0 10px 24px rgba(0, 0, 0, .55); font-size: 15px; letter-spacing: .04em; animation: selpickIn var(--t-fast) var(--t-out); }
+.selpick [role=option] { padding: 7px 12px; color: var(--dim); white-space: nowrap; cursor: pointer; }
+.selpick [role=option].on { color: var(--ink); background: var(--accent); }
+.selpick [role=option][aria-disabled] { opacity: .4; }
+@keyframes selpickIn { from { opacity: 0; transform: translateY(-4px); } }
 
 #touch .b-menu { left: calc(16px + var(--safe-l)); top: 136px; width: 40px; height: 40px; font-size: 13px; letter-spacing: 0; }   /* under the minimap: the pause menu and its settings */
 body:has(#pause:not([hidden])) #touch { display: none; }
