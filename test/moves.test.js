@@ -203,3 +203,11 @@ test('vault: a sandbag wall running diagonally - its chain of square boxes ~1 m 
   assert.equal(kind, MOVE.VAULT);
   assert.ok(Math.abs(s.y - G0) < 1e-6, `landed on the ground past it (y ${s.y.toFixed(2)})`);
 });
+
+test('steep ground slows a soldier on foot: a cliff climbed slowly, a gentle slope at a walk', () => {
+  const slopeMap = (grade) => ({ ...flatMap([]), heightAt: (x, z) => G0 + Math.max(0, -z - 1) * grade, solidAt: (x, z) => G0 + Math.max(0, -z - 1) * grade });
+  const up = (grade) => { const s = soldier(), m = slopeMap(grade); for (let i = 0; i < 300; i++) stepPlayer(s, input(0), m, DT); return { along: -s.z, climbed: s.y - G0 }; };
+  const gentle = up(0.2), cliff = up(3);
+  assert.ok(gentle.along > 20, `a gentle slope at a walk (${gentle.along.toFixed(1)} m in 5 s)`);
+  assert.ok(cliff.climbed > 2 && cliff.climbed < 6, `a cliff climbed at about a metre a second (${cliff.climbed.toFixed(1)} m in 5 s)`);
+});

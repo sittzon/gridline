@@ -1,7 +1,7 @@
 // Shared player simulation (movement + weapon state machine).
 // The server runs this authoritatively; the client runs the exact same code for prediction
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
-import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, MOVE, LEAN, CHUTE, PRIMARIES, weaponIn, attachFor } from './constants.js';
+import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, SLOPE, MOVE, LEAN, CHUTE, PRIMARIES, weaponIn, attachFor } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from '../fieldkit/core/math.js';
 import { toLocalX, toLocalZ, toWorldX, toWorldZ } from './frames.js';
@@ -191,6 +191,16 @@ function moveOnFoot(s, map, dt, b, mx, mz, swim, ev) {
   let wx = -sy * mz + cy * mx, wz = -cy * mz - sy * mx;
   const wl = Math.hypot(wx, wz);
   if (wl > 1) { wx /= wl; wz /= wl; }
+  // steep ground underfoot (not a deck or a floor over it): the climb's grade the way he's going slows him
+  if (s.onGround && !swim && wl > 0.05) {
+    const g0 = map.solidAt ? map.solidAt(s.x, s.z) : map.heightAt(s.x, s.z);
+    if (s.y - g0 < 0.15) {
+      const n = Math.min(wl, 1), ux = wx / n, uz = wz / n, P = SLOPE.probe;   // (the way he's going, as a unit)
+      const g1 = map.solidAt ? map.solidAt(s.x + ux * P, s.z + uz * P) : map.heightAt(s.x + ux * P, s.z + uz * P);
+      const g = (g1 - g0) / P, t = clamp((g - SLOPE.start) / (SLOPE.steep - SLOPE.start), 0, 1);
+      if (t > 0) speed = Math.min(speed, (speed + (SLOPE.slow - speed) * t) / Math.sqrt(1 + g * g * t));   // (the speed up the slope itself, not across the map: a cliff climbed at SLOPE.slow)
+    }
+  }
   if (s.mv === MOVE.SLIDE) {   // sliding: straight on, slowing evenly
     const v = MOVE.slideSpeed + (MOVE.slideEnd - MOVE.slideSpeed) * Math.min(1, s.mvT / s.mvDur);
     s.vx = s.mvX1 * v; s.vz = s.mvZ1 * v;
