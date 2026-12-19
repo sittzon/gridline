@@ -161,7 +161,7 @@ async function loadOriginal(n) {
   try {
     const CH = BF.chars.CHARS, small = R.gl.getParameter(R.gl.MAX_TEXTURE_SIZE) < (originals[n].map || 0);
     const c = (await loadCharacters(`/lab/original/${n}/`, null, { small, over: CH })).classes[n];
-    c.name = `orig:${n}`;
+    c.name = `orig:${n}`; c.made = true;   // (its sockets shaded in its own maps, as the made levels')
     const up = await R.uploadCharClasses({ classes: { [c.name]: c } });   // (not addCharacters: its maps aren't compressed for the GPU - minutes of work at this size)
     for (const t of [up[c.name].albedo, up[c.name].normal]) R.charImgs?.delete(t);
     c.albedo.close?.(); c.normal.close?.(); R.setAniso();

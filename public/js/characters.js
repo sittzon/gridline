@@ -32,7 +32,7 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
   for (const [name, c] of Object.entries(manifest.classes)) {
     const [albedo, normal] = await Promise.all([loadImg((small && c.albedoSmall) || c.albedo), loadImg((small && c.normalSmall) || c.normal)]);
     classes[name] = {
-      name, scale: c.scale, albedo, normal,
+      name, scale: c.scale, albedo, normal, made: !!c.made,   // (made: levels made by hand, their sockets shaded in the bake: SKIN_FS uFaceMade)
       bones: c.bones.map((b) => ({ name: b.name, parent: b.parent, local: new Float32Array(b.local), invBind: new Float32Array(b.invBind) })),
       lods: c.lods.map((l) => ({ verts: new Uint8Array(bin, l.vo, l.vc * 32), idx: l.u32 ? new Uint32Array(bin, l.io, l.ic) : new Uint16Array(bin, l.io, l.ic), count: l.ic, u32: l.u32, body: !!l.body })),   // body: skinned to the body bones alone (Rig.body)
     };
