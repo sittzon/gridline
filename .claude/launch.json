@@ -480,6 +480,27 @@
         "HISTORY": "0",
         "TELEMETRY": "0"
       }
+    },
+    {
+      "name": "gridline-coast",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "LEVEL": "map:coast",
+        "PORT": "8187",
+        "START_HOUR": "11",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "32",
+        "HISTORY": "0",
+        "PROFILES": "0",
+        "TELEMETRY": "0"
+      },
+      "port": 8187
     }
   ]
 }

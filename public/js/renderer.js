@@ -55,6 +55,7 @@ export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 
 const BASE_LOOK = {
   bunker: [0.46, 0.45, 0.42, 8], base: [0.6, 0.58, 0.53, 8], hangar: [0.33, 0.36, 0.27, 26], hangarRoof: [0.3, 0.32, 0.26, 26],
   fuelTank: [0.72, 0.7, 0.62, 26], mast: [0.62, 0.14, 0.1, 26], mastWhite: [0.82, 0.8, 0.76, 26], ammo: [0.28, 0.31, 0.2, 2],
+  castle: [0.56, 0.54, 0.5, 21],   // the coast's ruined castle (shared/gen/castle.js): weathered fieldstone
 };
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
@@ -1820,7 +1821,7 @@ export class Renderer {
       if (t.x1 < x0 - cell || t.x0 > x1 + cell || t.z1 < z0 - cell || t.z0 > z1 + cell) continue;
       if (t.x0 < -half || t.z0 < -half || t.x1 > half || t.z1 > half) {   // off the map: where the land beyond it dips under the waterline
         const S = this.map.skirt, E = S ? half + S.width : 0;
-        if (!S || t.frame || t.x0 < -E || t.z0 < -E || t.x1 > E || t.z1 > E) { t.wet = !S || !!biome(this.map.biome).terrain?.islands; continue; }   // (past the skirt: the land eases to its level, above the water but on the archipelago)
+        if (!S || t.frame || t.x0 < -E || t.z0 < -E || t.x1 > E || t.z1 > E) { t.wet = !S || !!biome(this.map.biome).terrain?.islands || !!this.map.coast; continue; }   // (past the skirt: the land eases to its level, above the water but on the archipelago)
         let wet = false;
         for (let z = t.z0; z <= t.z1 && !wet; z += 5) for (let x = t.x0; x <= t.x1; x += 5) if (this.map.heightAt(x, z) < 0.05) { wet = true; break; }
         t.wet = wet; continue;
@@ -2011,7 +2012,7 @@ export class Renderer {
     if (this._palMap === this.map) return this._pal;
     const P = biome(this.map.biome).palette;
     const Bm = biome(this.map.biome);
-    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]), snow: Bm.snow || 0, snowLine: Bm.snowLine || 0, sand: Bm.sand || 0, sea: Bm.water ?? (Bm.terrain?.islands ? 1 : 0), grass: Bm.grass ?? 1, grassH: Bm.grassH ?? 1 };
+    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]), snow: Bm.snow || 0, snowLine: Bm.snowLine || 0, sand: Bm.sand || 0, sea: Bm.water ?? (Bm.terrain?.islands || this.map.coast ? 1 : 0), rocky: this.map.coast ? 1 : 0, grass: Bm.grass ?? 1, grassH: Bm.grassH ?? 1 };   // (rocky: a coast's shore is rock and shingle, not sand)
     this._palMap = this.map;
     return this._pal;
   }
@@ -3134,7 +3135,7 @@ export class Renderer {
       .v3('uSkyZen', E.zen).v3('uSkyHor', E.hor).v3('uSunGlow', E.glow).v3('uAmbSky', E.ambSky).v3('uAmbGnd', E.ambGnd).v3('uFlashAmb', E.flashAmb)
       .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind).v4('uDrift', this.drift || [0, 0, 0, 0])
       .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uShadowSoft', this.q.softShadow ? 1 : 0).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96) * (this.fogScale ?? 1))   // (fogScale: the level editor's fog toggle, 1 in the game).f('uUnder', this.under || 0)
-      .i('uNumLights', this.numLights).f('uSnow', this.map ? this.biomePal().snow : 0).f('uSnowLine', this.map ? this.biomePal().snowLine : 0).f('uSand', this.map ? this.biomePal().sand : 0);
+      .i('uNumLights', this.numLights).f('uSnow', this.map ? this.biomePal().snow : 0).f('uSnowLine', this.map ? this.biomePal().snowLine : 0).f('uSand', this.map ? this.biomePal().sand : 0).f('uRocky', this.map ? this.biomePal().rocky : 0);
     if (this.numLights) {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
       const lo = p.u('uLightOcc[0]'); if (lo) { gl.uniform4fv(lo, this.lightOcc); gl.uniform2fv(p.u('uLightOccTop[0]'), this.lightOccTop); }

@@ -5067,6 +5067,19 @@ function drawArtillery(eye) {
     if (w) writeBarrels(w, A, arty.recoil);
   }
 }
+// A base map's artillery battery inside the combat area (map.battery: the coast's, on its south-east clifftop):
+// scenery - the howitzers in their sandbags, their barrels laid out to sea, never firing; its colliders are the map's
+const BATTERY_STILL = [0, 0, 0, 0, 0, 0, 0, 0];
+function drawBattery(eye) {
+  const A = map?.battery;
+  if (!A) return;
+  const n = A.guns.length, cx = A.guns.reduce((a, g) => a + g.x, 0) / n, cz = A.guns.reduce((a, g) => a + g.z, 0) / n, cy = A.guns[0].y;
+  const d = Math.hypot(cx - eye[0], cz - eye[2]), half = Math.max(...A.guns.map((g) => Math.hypot(g.x - cx, g.z - cz))) + 8;
+  if (d > 900) return;
+  const w = writerFor(cx, cy + 2, cz, half), lod = d < 120 ? 0 : d < 350 ? 1 : 2;
+  if (w === dyn) cachedDraw('mapBattery', `${map.hash || 'battery'}|${lod}`, dyn, (ww) => { writeBatteryStill(ww, A, lod); writeBarrels(ww, A, BATTERY_STILL); }, true);
+  else if (w) { writeBatteryStill(w, A, lod); writeBarrels(w, A, BATTERY_STILL); }
+}
 // The archipelago's naval duel (shared/warships.js): each side's destroyers steaming round their patrol offshore,
 // trading salvos - each gun's flash and smoke as the clock passes its shot (its turrets trained on the ship it's firing
 // at), a column of water where each shell falls round the target as it passes its landing, every boom as late as sound
@@ -7874,6 +7887,7 @@ function frameBody(now) {
   drawWaterfall(eye, dt); spm('Waterfall');
   drawBalloons(eye); spm('Balloons');
   drawArtillery(eye); spm('Artillery');
+  drawBattery(eye);
   drawWarships(eye, dt); spm('Warships');
   drawAirWar(eye, dt); spm('AirWar');
   drawFlypast(eye, dt); spm('Flypast');

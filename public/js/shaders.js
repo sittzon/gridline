@@ -42,6 +42,7 @@ uniform float uNight, uCloud, uWet, uRain;
 uniform float uSnow;       // the biome's snow cover (0 none .. 1 deep winter): ground, roofs, crowns, ledges
 uniform float uSnowLine;   // summer: the height (m) above which the peaks keep their snow (0: none)
 uniform float uSand;       // the biome's sand (0 none .. 1 desert): drifted over the flat ground, on ledges and in the corners
+uniform float uRocky;      // 1: a coast (map.coast) - its shore rock ledges and shingle, not sand
 uniform vec4 uWind;        // dir.x, dir.z, speed, gust phase
 uniform vec4 uDrift;       // wind travel so far, integrated each frame from the eased wind: xy = dir * t, zw = dir * speed * t
                            // (never wind * uTime: every change of wind would jump everything it moves)
@@ -567,6 +568,13 @@ void main(){
     col = mix(col, rock, rockAmt);
   }
   float beach = 1.0 - smoothstep(0.35, 1.3, wp.y + n2 * 0.6);
+  if (uRocky > 0.5) {   // a coast: wave-cut rock and shingle up to the cliff's foot - grey stones, dark and wet low down, wrack at the tide line
+    beach = 1.0 - smoothstep(1.7, 2.9, wp.y + n2 * 0.8);
+    float peb = vnoise(p * 2.3 + 4.0), cob = vnoise(p * 0.7 - 2.0);
+    sand = mix(uPal[4] * 0.8, vec3(0.42, 0.4, 0.37), 0.5) * (0.62 + 0.5 * peb) * (0.8 + 0.35 * cob);
+    sand = mix(sand, vec3(0.16, 0.15, 0.1), smoothstep(0.25, 0.6, wp.y) * (1.0 - smoothstep(0.6, 1.0, wp.y)) * 0.55 * smoothstep(0.4, 0.7, cob));   // wrack: weed left at the tide line
+    sand *= mix(0.5, 1.0, smoothstep(0.05, 0.9, wp.y + (peb - 0.5) * 0.3));   // wet below the reach of the waves
+  }
   if (hd && beach > 0.0) { vec4 t = hdGround(HD_SAND, p); sand *= hdK(t); beach = hdBlend(beach, t.a * 0.6 + 0.2 - gHh); hdMix(beach, vec4(gHq, t.a)); }
   col = mix(col, sand, beach);
   col *= mix(0.55, 1.0, smoothstep(-0.6, 0.25, wp.y));

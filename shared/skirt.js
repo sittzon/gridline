@@ -418,9 +418,10 @@ export function farGround(map, x, z, mean = 0) {
   const half = map.half, W = map.skirt?.width ?? 0, E = half + W;
   const d = Math.max(Math.abs(x), Math.abs(z)) - half;
   if (d <= W) return map.heightAt(x, z);
-  const level = biome(map.biome).terrain?.islands ? -12 : Math.max(1.5, mean * 0.8);
-  const k = E / (d + half), t = smoothstep(W, W + 600, d);
-  return map.heightAt(x * k, z * k) * (1 - t) + level * t;
+  const k = E / (d + half), t = smoothstep(W, W + 600, d), edge = map.heightAt(x * k, z * k);
+  // (a coast: the sea floor where the skirt's edge out that way is under water, the land's level where it's land)
+  const level = biome(map.biome).terrain?.islands ? -12 : map.coast ? -12 + (Math.max(1.5, mean * 0.8) + 12) * smoothstep(-1, 3, edge) : Math.max(1.5, mean * 0.8);
+  return edge * (1 - t) + level * t;
 }
 
 // The ring's loops out past the skirt (buildSkirtRing in renderer.js): [distance past the square's edge, vertex

@@ -16,7 +16,7 @@ import { SKIRT } from '../shared/skirt.js';
 // the limits the game has (docs/map-editor-plan.md says where each comes from)
 export const LIMITS = { boxes: 32767, vehicles: 254, flags: 6, pads: 24, plots: 6, sandbags: 4000, size: [400, 1000], landmarks: 8 };   // landmarks: oil fields, forts, radar stations, each
 const DENSE = { cellEntries: 300000, boxesInACell: 1200, roadPointsInACell: 600 };   // stock maxima: 19079, 113, 48
-const SURFACES = ['brick', 'bull', 'concrete', 'derrick', 'fort', 'fortdoor', 'fortgate', 'fortstep', 'metal', 'pale', 'pipe', 'post', 'pylon', 'station', 'stone', 'tank', 'wood'];
+const SURFACES = ['brick', 'bull', 'castle', 'concrete', 'derrick', 'fort', 'fortdoor', 'fortgate', 'fortstep', 'metal', 'pale', 'pipe', 'post', 'pylon', 'station', 'stone', 'tank', 'wood'];
 const PROPS = ['armchair', 'barrel', 'bed', 'car_wreck', 'chair', 'container', 'crate', 'dresser', 'fence', 'fern', 'hay', 'hedgehog', 'log', 'picture', 'rock_a', 'rock_b', 'rock_c',
   'rubble', 'rug', 'sacks', 'shelf', 'sign', 'sofa', 'stove', 'stump', 'table', 'tpole', 'wardrobe', 'well', 'wire', 'workbench',
   // the signature props (shared/map.js SIGNATURE): a few on every seeded level, any put down in the level editor
@@ -185,6 +185,8 @@ function schemaFor(D) {
     }), LIMITS.landmarks)),
   }, {
     frames: list(obj({ ox: num(-2 * D.size, 2 * D.size), oz: num(-2 * D.size, 2 * D.size), c: UNIT, s: UNIT, yaw: num(-7, 7) }), 0, 600),
+    battery: obj({ team: int(0, 1), yaw: ANG, guns: list(obj(spot), 1, 8) }),   // a base map's artillery battery (scenery: shared/map.js, the client's drawBattery)
+    coast: bool,   // the sea meets the land in cliffs (a coast base map's, shared/gen/coast.js): it runs on past the edge, its shore rock
     railways: list(obj({ pts: list(P3, 2, 2000), deck: list(int(0, 1), 2, 2000), pieces: Bs(1, 1000) }), 1, 2),   // the railway along the front (shared/map.js RAIL): a seeded map's, if it drew one
     skirt: skirtSchema(D),   // the land beyond the square (shared/skirt.js): files from before have none (worked out at load)
   });

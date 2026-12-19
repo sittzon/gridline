@@ -191,7 +191,83 @@ function hillsideLevel() {
   };
 }
 
-export const BASE_MAPS = [hillsideLevel()];
+// Coast (countryside, 600 m; a curated map's starting point, finished in the level editor): the land meets the sea in
+// cliffs over a strip of wave-cut rock and boulders - the sea to the north and east. A ruined castle stands out on a
+// headland cut off from the mainland by a deep chasm, reached over a high bridge from its gatehouse on the mainland;
+// a second high bridge crosses the water from the castle to a ruined outlook tower on a sea stack. A village in the
+// middle, a harbour in a cove below it (the patrol boats, both sides'), an artillery battery on the south-east
+// clifftop (scenery). Its terrain is the generator's coast (shape.coast, shared/gen/coast.js): polys the land's
+// outlines (the mainland first, reaching far past the map; top the cliff's height over the sea), cuts the ways down
+// through the cliffs to the shore (x, z its foot, dir inland, len, w, top).
+function coastLevel() {
+  const base = seededLevel('coast-base', 5101, 'countryside', 600, true);
+  return {
+    ...base, key: 'coast-base', name: 'Coast',
+    river: { ...base.river, none: true, branch: null, fords: [], lakes: [] },
+    hqs: [{ x: -235, z: 25 }, { x: 80, z: 225 }],
+    shape: { hq: 'opposite', river: 'none', isles: null, ridge: null, desert: null, towns: ['village'], coast: true },
+    terrain: { relief: 0.8, rough: 0.6 },
+    coast: {
+      top: 16, shore: 9, sea: -9, relief: 0.5, rise: 10, riseOver: 200,
+      polys: [
+        { pts: [   // the mainland: the north coast west to east, the chasm's south side, the east coast down past the cove
+          [-1400, -215], [-300, -212], [-250, -196], [-215, -172], [-180, -186], [-140, -182], [-112, -160], [-86, -150], [-68, -126], [-50, -104],
+          [-20, -94], [15, -90], [44, -84], [62, -66], [72, -38], [80, -10], [90, 14], [84, 34], [74, 52], [82, 72], [100, 82],
+          [116, 100], [126, 132], [140, 168], [152, 204], [164, 242], [174, 280], [190, 330], [260, 1400], [-1400, 1400],
+        ] },
+        { top: 20, pts: [   // the castle's headland, north of the chasm
+          [-50, -124], [-16, -114], [18, -110], [50, -106], [64, -122], [68, -148], [60, -172], [36, -186], [4, -188], [-26, -178], [-46, -162], [-58, -142],
+        ] },
+        { top: 17, pts: [   // the sea stack: the outlook's
+          [100, -226], [116, -220], [122, -204], [116, -190], [100, -184], [86, -190], [80, -206], [86, -220],
+        ] },
+      ],
+      cuts: [   // the ways down: a gully to the north shore, the cove's road down to the harbour, a gully on the east coast
+        { x: -150, z: -186, dir: Math.PI / 2, len: 40, w: 5, top: 17, side: 1.2 },
+        { x: 80, z: 52, dir: Math.PI, len: 150, w: 20, top: 24, foot: 0.5, sea: 0.12, side: 0.7 },
+        { x: 138, z: 150, dir: Math.PI, len: 40, w: 5, top: 18, side: 1.2 },
+      ],
+    },
+    flags: [
+      { name: 'A', title: '', x: -150, z: -125, inner: 22, outer: 34, approach: null },
+      { name: 'B', title: 'Castle', x: 6, z: -148, inner: 18, outer: 26, approach: null },
+      { name: 'C', title: 'Outlook', foot: true, x: 101, z: -205, inner: 10, outer: 15, approach: null },
+      { name: 'D', title: 'Village', x: -20, z: 45, inner: 30, outer: 42, approach: null, town: true },
+      { name: 'E', title: 'Harbour', x: 58, z: 52, inner: 10, outer: 15, approach: null },
+      { name: 'F', title: '', x: -110, z: 175, inner: 22, outer: 34, approach: null },
+    ],
+    // the ruins (shared/gen/castle.js): the castle round flag B - its bailey's half sizes, the gate's x in the south
+    // wall, the keep's corner - and its barbican at the bridge's mainland end (a passage 3.4 m wide: no tank through);
+    // the outlook's tower on flag C; bollards across the footbridge's ends (x, z, its heading)
+    castle: { flag: 'B', x: 6, z: -148, hx: 24, hz: 17, gate: 6, keep: 'ne', barbican: { x: -3.5, z: -80, gw: 1.7, axis: 'z', wing: 7 } },
+    outlook: { flag: 'C', x: 102, z: -207, s: 8, door: 's', wall: 11, open: 's' },
+    // the harbour's jetties: from the cove's beach (x, z) out along (ax, az) into water deep enough to moor, a patrol
+    // boat each side of the end - [side, team] - Vael's on the north one, Kessar's on the south
+    harbour: { jetties: [{ x: 79, z: 45, ax: 1, az: 0, boats: [[-1, 0], [1, 0]] }, { x: 79, z: 60, ax: 1, az: 0, boats: [[-1, 1], [1, 1]] }] },
+    // the artillery battery on the south-east clifftop (scenery): Kessar's howitzers laid out to sea (yaw -pi/2: east)
+    battery: { team: 1, yaw: -Math.PI / 2, guns: [[128, 186], [139, 214], [148, 242]] },
+    bollards: [[52.6, -165.3, 0.815, -0.579], [95.4, -195.7, -0.815, 0.579]],
+    // G: before the castle's gatehouse, on the mainland at the chasm's edge
+    junctions: { G: { x: -4, z: -74 } },
+    // the gaps the roads are carried over (shared/map.js viaducts): the chasm from the gatehouse to the castle, the
+    // water from the castle to the outlook's sea stack (a footbridge)
+    viaducts: [[-3, -85, 5, -116], [55, -167, 93, -194]], stoneBridges: true,
+    roads: [
+      { from: 'H0', to: 'D', via: null, infantry: false },
+      { from: 'D', to: 'H1', via: null, infantry: false },
+      { from: 'H0', to: 'A', via: null, infantry: false },
+      { from: 'H0', to: 'F', via: null, infantry: false },
+      { from: 'F', to: 'H1', via: null, infantry: false },
+      { from: 'D', to: 'G', via: null, infantry: false },
+      { from: 'A', to: 'G', via: null, infantry: false },
+      { from: 'D', to: 'E', via: [[12, 50], [36, 52]], infantry: false },
+      { from: 'G', to: 'B', via: [[-3, -85], [5, -116], [6, -128]], infantry: false },
+      { from: 'B', to: 'C', via: [[38, -158], [55, -167], [93, -194]], infantry: true, bridge: true },
+    ],
+  };
+}
+
+export const BASE_MAPS = [hillsideLevel(), coastLevel()];
 
 // Saved maps (maps/<slug>.glmap, server/library.js): the key is map:<slug> and the name follows the slug, so anyone
 // can label one from its key alone (the round-end card names the next map before anyone has its file).

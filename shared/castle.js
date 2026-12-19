@@ -18,7 +18,7 @@ export const CASTLE = { d0: 60, d1: 300, along: 450, step: 25, clear: 60, r: 34,
 // courtyard's level: the highest ground under the walls), foot (the lowest, sunk `sink`), z, yaw (its gate toward the
 // map's middle), whole (whether an HQ sees it down to its mound, not just its walls over a rise) }
 export function castleSite(map, { rail = null, plant = null, turbines = [] } = {}) {
-  if (map.biome !== 'countryside' || !map.skirt || !map.hqs) return null;
+  if (map.biome !== 'countryside' || !map.skirt || !map.hqs || map.coast) return null;   // (a coast has its own ruined castle, inside the combat area)
   const C = CASTLE, E = map.half + map.skirt.width;
   let mean = 0, n0 = 0;
   for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }

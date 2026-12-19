@@ -9,6 +9,8 @@ import { fbm, mulberry32, smoothstep, lerp, clamp, rayAABB } from '../fieldkit/c
 import { FLAG, SURFACE } from './constants.js';
 import { levelDefinition, riverFrame } from './levels.js';
 import { buildTown, buildFarms } from './gen/countryside.js';
+import { makeCoast } from './gen/coast.js';
+import { castleBuilder } from './gen/castle.js';
 import { biome } from './biomes.js';
 import { damSite, damColliders } from './dam.js';
 import { plantSite, plantColliders } from './plant.js';
@@ -399,6 +401,8 @@ export function generateMap(source = 1337) {
   const { seed, river } = layout;
   const B = biome(layout.biome);   // what kind of land (shared/biomes.js): which settlements, trees, colours
   const IS = B.terrain.islands || 0;   // an archipelago (no river: the sea between the islands)
+  // a coast (a base map's layout.coast, shared/gen/coast.js): the land ends in cliffs over the sea, which runs on past the edge
+  const CO = layout.coast ? makeCoast(layout.coast, seed) : null, SEAS = IS || !!CO;
   // the level's size and grid (these names shadow the module's standard ones for everything below): 2.5 m cells,
   // the play area 12 m inside the edge; MS = its size over the standard 400 (1 keeps the standard maps identical)
   const MAP_SIZE = layout.size ?? 400, MAP_RES = Math.round(MAP_SIZE / 2.5), CELL = MAP_SIZE / MAP_RES, HALF = MAP_SIZE / 2, PLAY_BOUND = HALF - 12;
@@ -726,7 +730,7 @@ export function generateMap(source = 1337) {
   // the old edge hills (the play area was walled in): every decision the generator makes still sees them, so the land
   // inside stays as it was, and easeEdge (shared/skirt.js) takes them off the finished ground for the skirt to run on
   const edgeHill = (x, z) => {
-    if (IS) return 0;
+    if (SEAS) return 0;
     const e = Math.max(Math.abs(x), Math.abs(z)) / HALF;
     return smoothstep(0.86, 1.0, e) * 42 * (0.6 + 0.4 * fbm(x * 0.02, z * 0.02, seed + 3, 3));
   };
@@ -752,6 +756,7 @@ export function generateMap(source = 1337) {
     // broken ground: hummocks and hollows (~11 m across) that come and go - rough heath next to smooth meadow
     const broken = smoothstep(0.38, 0.72, fbm(x * 0.009 - 3.3, z * 0.009 + 8.6, seed + 29, 3));
     h += (fbm(x * 0.09 + 2.2, z * 0.09 - 6.4, seed + 31, 2) - 0.5) * (0.35 + 1.9 * broken) * rough;
+    if (CO) return CO.coastShape(x, z, h);   // (the coast: its cliffs, rock strip and sea; no river, lakes or edge hills)
     for (const k of hills) {
       const d = Math.hypot(x - k.x, z - k.z);
       if (d < k.r) h += k.h * smoothstep(k.r, k.r * (k.top ?? 0), d) * crest(x, z);
@@ -911,6 +916,7 @@ export function generateMap(source = 1337) {
   const sites = [];
   for (const f of flags) { f.y = Math.max(rawHeight(f.x, f.z), 2.2); f.radius = FLAG.radius; sites.push({ x: f.x, z: f.z, y: f.y, inner: f.inner, outer: f.outer }); }
   for (const h of hqs) { h.y = Math.max(rawHeight(h.x, h.z), 3); sites.push({ x: h.x, z: h.z, y: h.y, inner: 20, outer: 32 }); }
+  for (const [x, z] of layout.battery?.guns ?? []) sites.push({ x, z, y: rawHeight(x, z), inner: 6, outer: 11 });   // (a base map's artillery battery: each gun on a levelled pad)
   for (const fm of farms) {   // a farm on its own gets a small levelled yard
     fm.y = fm.flag ? fm.flag.y : Math.max(rawHeight(fm.x, fm.z), 1.6);
     if (!fm.flag) sites.push({ x: fm.x, z: fm.z, y: fm.y, inner: 23, outer: 33, farm: true });
@@ -953,7 +959,7 @@ export function generateMap(source = 1337) {
 
   const finalHeight = (x, z) => {
     let h = rawHeight(x, z);
-    const keepSea = IS ? smoothstep(-0.4, 1.0, h) : 1;   // (an island's site never fills the sea round it)
+    const keepSea = SEAS ? smoothstep(-0.4, 1.0, h) : 1;   // (an island's site never fills the sea round it)
     for (const s of sites) {
       const d = Math.hypot(x - s.x, z - s.z);
       if (d < s.outer) h = lerp(h, s.y, smoothstep(s.outer, s.inner, d) * keepSea);
@@ -990,6 +996,7 @@ export function generateMap(source = 1337) {
     return t > 0.02 && t < 0.98 && Math.hypot(x - ax - dx * t, z - az - dz * t) < BRIDGE_HALF + m;
   };
   const onViaduct = (x, z, m = 0) => viaducts.some((v) => isOn(v, [x, z], m));
+  for (const v of layout.viaducts ?? []) viaducts.push([...v]);   // (a base map's own: gaps its roads are carried over)
   // ---------- Dirt roads ----------
   // Curved tracks linking the HQs and flags (drawn by the terrain shader); buildings, trees and props keep off them.
   const prng = mulberry32((seed ^ 0x2f6e2b1) >>> 0);   // stream for roads, props & dressing
@@ -1193,7 +1200,7 @@ export function generateMap(source = 1337) {
       }
       return 0;
     }
-    for (const { from: a, to: b, via, infantry } of roadPlan) {
+    for (const { from: a, to: b, via, infantry, bridge } of roadPlan) {
       const p = P[a], q = P[b], L = Math.hypot(q.x - p.x, q.z - p.z), nx = -(q.z - p.z) / L, nz = (q.x - p.x) / L;
       if (!via && !infantry) {   // follows the lie of the land, and joins the roads already there
         const path = bridgeShortcut(contourRoute(p.x, p.z, q.x, q.z, net));   // (a long way round a gap: a bridge across it instead)
@@ -1223,14 +1230,14 @@ export function generateMap(source = 1337) {
       else for (const t of [0.33, 0.66]) { const o = (prng() - 0.5) * L * 0.28; ctrl.push([p.x + (q.x - p.x) * t + nx * o, p.z + (q.z - p.z) * t + nz * o]); }
       ctrl.push([q.x, q.z]);
       const pts = spline(ctrl);
-      planned.push({ from: a, to: b, pts, infantry, fixed: !!via });   // (a level's own via points: placed by hand, kept)
+      planned.push({ from: a, to: b, pts, infantry, fixed: !!via, ...(bridge ? { bridge: true } : {}) });   // (a level's own via points: placed by hand, kept; bridge: a footpath carried over its gap)
       if (!infantry) markNet(pts);
     }
     for (const r of planned) if (!r.infantry && !r.fixed) squareCrossings(r, planned);
     gradeRoads(planned, layout.roadGrade ?? 0.13);   // what routing couldn't avoid is cut and filled to the grade
-    for (const { from: a, to: b, pts, infantry } of planned) {
+    for (const { from: a, to: b, pts, infantry, bridge } of planned) {
       const firstBridge = bridges.length;
-      const spans = infantry ? [] : buildBridges(pts);
+      const spans = infantry && !bridge ? [] : buildBridges(pts);
       roads.push({ from: a, to: b, pts, spans, infantry, bridges: bridges.slice(firstBridge) });
       for (const pt of pts) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
     }
@@ -1354,7 +1361,7 @@ export function generateMap(source = 1337) {
     // Where rivers run, ground below 1 m counts as level too: that much of a river bank is the bridge's (its run-out
     // goes on to 1 m), so the steep carved bank doesn't push the road to slant down it - a crossing goes straight
     // over. (Not the desert's wadi: dry, never bridged, driven through.)
-    const FLOOR = IS ? 0.3 : DRY ? -Infinity : 1.0, WET = IS || DRY ? 0.5 : 1.0;
+    const FLOOR = SEAS ? 0.3 : DRY ? -Infinity : 1.0, WET = SEAS || DRY ? 0.5 : 1.0;
     const rAt = new Float64Array(W * W).fill(NaN), R0 = (i, j) => { const o = j * W + i; if (rAt[o] !== rAt[o]) rAt[o] = heightAt(wx(i), wx(j)); return rAt[o]; };
     const H = (i, j) => Math.max(FLOOR, R0(i, j));
     const tollAt = new Float64Array(W * W).fill(-1);
@@ -1559,7 +1566,7 @@ export function generateMap(source = 1337) {
       const arch = Math.max(0, BRIDGE_CLEAR - (hA + hB) / 2);
       const tops = [], secs = [];
       for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; tops.push(hA + (hB - hA) * t + arch * Math.sin(Math.PI * t)); }
-      if (IS) {   // boats pass under: a hump over the navigable water, ramped up from the banks (end sections raised: the end embankments meet them)
+      if (SEAS) {   // boats pass under: a hump over the navigable water, ramped up from the banks (end sections raised: the end embankments meet them)
         const run = Math.abs(step) * Math.hypot(1, slope), rise = BOAT_CLEAR.ramp * run;
         const need = tops.map((_, k) => { const t = (k + 0.5) / n; return heightAt(A[0] + dx * t, A[1] + dz * t) < BOAT_CLEAR.water ? BOAT_CLEAR.under + BRIDGE_DECK : -Infinity; });
         for (let k = 1; k < n; k++) need[k] = Math.max(need[k], need[k - 1] - rise);
@@ -1574,7 +1581,7 @@ export function generateMap(source = 1337) {
       // section boundary heights: the banks at the ends, halfway between neighbouring sections inside
       const edge = [hA, ...tops.slice(1).map((t, k) => (tops[k] + t) / 2), hB];
       // long spans are concrete (tougher, they ring like stone); short ones are timber trestle bridges
-      const concrete = L >= 38, hpK = concrete ? 1.6 : 1;
+      const concrete = L >= 38 || (!!layout.stoneBridges && mine.length > 0), hpK = concrete ? 1.6 : 1;   // (a base map may want its own viaducts' bridges stone: the coast's castle)
       const bridge = { a: A, b: B, deck: [], piers: [], tops, edge, concrete };
       spans.push([i0, i1]);
       for (let k = 0; k < n; k++) {
@@ -2623,8 +2630,11 @@ export function generateMap(source = 1337) {
     if (f.oil) buildOil(f);
     if (f.fort) buildFort(f);
     if (f.radar) buildRadar(f);
+    // a base map's ruins (shared/gen/castle.js): the castle on its flag, the outlook's tower on its own
+    const ruin = layout.castle?.flag === f.name ? 'castle' : layout.outlook?.flag === f.name ? 'outlook' : null;
+    if (ruin) { const cb = castleBuilder({ addBox, boxes, heightAt, KIND, rects, seed }); if (ruin === 'castle') cb.castle(f, layout.castle); else cb.outlook(f, layout.outlook); }
     let placed = 0, tries = 0;
-    const want = layout.buildings || f.town || f.farm || f.oil || f.fort || f.radar ? 0 : 3 + Math.floor(rng() * 2);   // a farm flag's buildings are the farm's (buildFarm)
+    const want = layout.buildings || f.town || f.farm || f.oil || f.fort || f.radar || ruin ? 0 : 3 + Math.floor(rng() * 2);   // a farm flag's buildings are the farm's (buildFarm)
     while (placed < want && tries++ < 200) {
       const ang = rng() * Math.PI * 2, dist = 12 + rng() * 11;
       let w = 6 + 2 * Math.floor(rng() * 3), d = 6 + 2 * Math.floor(rng() * 2);
@@ -2656,7 +2666,7 @@ export function generateMap(source = 1337) {
       continue;
     }
     // sandbag arcs, curving round the flag (inside the fort: its walls are the cover)
-    for (let s = 0; s < (f.fort ? 1 : 3); s++) {
+    for (let s = 0; s < (f.fort || ruin ? 1 : 3); s++) {
       const ang = rng() * Math.PI * 2, dist = 7 + rng() * 4, L = 3.5 + rng() * 3, R = 3.5 + rng() * 6;
       bagWall(f.x + Math.cos(ang) * dist, f.z + Math.sin(ang) * dist, f.y, ang, R, L, 70, rng());
     }
@@ -2688,6 +2698,33 @@ export function generateMap(source = 1337) {
     }
     return pts;
   };
+  if (layout.castle?.barbican || layout.bollards) {   // the castle's barbican at the bridge's mainland end; bollards keeping vehicles off a footbridge
+    const cb = castleBuilder({ addBox, boxes, heightAt, KIND, rects, seed });
+    if (layout.castle?.barbican) cb.barbican(layout.castle.barbican);
+    if (layout.castle) { const C = layout.castle; rects.push([C.x - C.hx - 14, C.z - C.hz - 14, C.x + C.hx + 14, C.z + C.hz + 14]); }   // (the ground round the castle kept open: no trees or props in front of its walls)
+    for (const [x, z, ux, uz] of layout.bollards ?? []) cb.bollards(x, z, ux, uz, BRIDGE_HALF);
+  }
+  // a base map's artillery battery (layout.battery; scenery, the client draws it from map.battery: writeBatteryStill in
+  // models.js): towed howitzers on their pads, each in a horseshoe of sandbags open behind, laid on `yaw` (a quarter
+  // turn, so their colliders lie along the axes); the sandbags and carriages solid, ghost boxes under the models
+  let battery = null;
+  const clearings = [];   // [x, z, r]: ground the trees keep off
+  if (layout.battery) {
+    const A = layout.battery, c = Math.round(Math.cos(A.yaw)), sn = Math.round(Math.sin(A.yaw));
+    battery = { team: A.team, yaw: A.yaw, guns: [] };
+    for (const [x, z] of A.guns) {
+      const y = heightAt(x, z);
+      battery.guns.push({ x, y, z });
+      const L = (lx, ly, lz, sx, sy, sz) => {   // a box in the gun's frame (-Z its muzzle's way), turned to the world
+        const wx = x + lx * c + lz * sn, wz = z - lx * sn + lz * c, hx = Math.abs(sx * c) + Math.abs(sz * sn), hz = Math.abs(sx * sn) + Math.abs(sz * c);
+        boxes[addBox(wx - hx / 2, y + ly - sy / 2, wz - hz / 2, wx + hx / 2, y + ly + sy / 2, wz + hz / 2, KIND.LANDMARK, 0)].ghost = true;
+      };
+      for (const [bx, bz, sx, sz] of [[0, -3.6, 5.6, 1.2], [-3.2, -2.2, 1.2, 3.4], [3.2, -2.2, 1.2, 3.4], [-3.4, 1.4, 1.2, 3.8], [3.4, 1.4, 1.2, 3.8]]) L(bx, 0.35, bz, sx, 1.1, sz);   // (as models.js lays them)
+      L(0, 0.9, 0.8, 2.4, 1.8, 5.2);   // the carriage
+      rects.push([x - 5, z - 5, x + 5, z + 5]);
+      clearings.push([x, z, 22]);   // (no trees in the way of its line of fire, or of the view of it)
+    }
+  }
   buildFarms(genCtx());   // (shared/gen/countryside.js)
   // ---------- The cable cars (alpine) ----------
   // One line per team, from a valley station at the foot of the mountain up to the station beside the team's mast on
@@ -3282,8 +3319,32 @@ export function generateMap(source = 1337) {
   // its home, and on the islet nearest the middle in its half, facing the main island (at least 70 m from any other
   // jetty). A jetty runs along x or z (its deck is boxes) from the beach, where there's room. Own stream.
   const jetties = [];
+  // a jetty: its deck along ax / az from (sx, sz) to (ex, ez), boats moored at its end on `sides` (-1 / 1, or [side, team])
+  const DECK = 0.75, JW = 1.1;
+  const buildJetty = (best, team, sides) => {
+    const { sx, sz, ex, ez, ax, az, L } = best, px = -az, pz = ax;
+    // the deck in 2 m lengths (timber floor boxes), on pairs of posts down to the bottom, a bollard at each berth
+    const jt = { team, a: [sx, sz], b: [ex, ez], deck: [], posts: [] };
+    for (let u = 0; u < L; u += 2) {
+      const u1 = Math.min(L, u + 2), cx = sx + ax * (u + u1) / 2, cz = sz + az * (u + u1) / 2, hl = (u1 - u) / 2;
+      const id = addBox(cx - (ax ? hl : JW), DECK - 0.18, cz - (az ? hl : JW), cx + (ax ? hl : JW), DECK, cz + (az ? hl : JW), KIND.FLOOR, 0);
+      boxes[id].surface = 'wood'; jt.deck.push(id);
+      if (u % 4 === 0) for (const sd of [-1, 1]) {
+        const qx = cx + px * sd * (JW - 0.15), qz = cz + pz * sd * (JW - 0.15), g = heightAt(qx, qz);
+        if (g < DECK - 0.3) { const pid = addBox(qx - 0.13, g - 0.4, qz - 0.13, qx + 0.13, DECK - 0.18, qz + 0.13, KIND.LANDMARK, 0); boxes[pid].surface = 'post'; jt.posts.push(pid); }
+      }
+    }
+    for (const s of sides) {
+      const [sd, tm] = Array.isArray(s) ? s : [s, team];
+      const qx = ex - ax * 1.5 + px * sd * (JW - 0.2), qz = ez - az * 1.5 + pz * sd * (JW - 0.2);
+      const bid = addBox(qx - 0.12, DECK, qz - 0.12, qx + 0.12, DECK + 0.45, qz + 0.12, KIND.LANDMARK, 0); boxes[bid].surface = 'post';
+      vehicleSpawns.push({ team: tm, type: 4, x: ex + px * sd * 2.7 - ax * 3, z: ez + pz * sd * 2.7 - az * 3, yaw: Math.atan2(-ax, -az), field: true });   // (field: no depot pad)
+    }
+    rects.push([best.x0 - 1, best.z0 - 1, best.x1 + 1, best.z1 + 1]);
+    jetties.push(jt);
+  };
   if (IS) {
-    const jr = mulberry32((seed ^ 0x4f1bbcdc) >>> 0), DECK = 0.75, JW = 1.1;
+    const jr = mulberry32((seed ^ 0x4f1bbcdc) >>> 0);
     // a jetty on island o for the team: the best spot round its coast by face(ca, sa) (+ a little chance), boats on
     // `sides` of its end
     const placeJetty = (o, team, sides, face, where = () => true, gap = 70 * MS) => {
@@ -3309,25 +3370,7 @@ export function generateMap(source = 1337) {
         if (score > bs) { bs = score; best = { sx: sx0, sz: sz0, ex, ez, ax, az, L, x0, z0, x1, z1 }; }
       }
       if (!best) return false;
-      const { sx, sz, ex, ez, ax, az, L } = best, px = -az, pz = ax;
-      // the deck in 2 m lengths (timber floor boxes), on pairs of posts down to the bottom, a bollard at each berth
-      const jt = { team, a: [sx, sz], b: [ex, ez], deck: [], posts: [] };
-      for (let u = 0; u < L; u += 2) {
-        const u1 = Math.min(L, u + 2), cx = sx + ax * (u + u1) / 2, cz = sz + az * (u + u1) / 2, hl = (u1 - u) / 2;
-        const id = addBox(cx - (ax ? hl : JW), DECK - 0.18, cz - (az ? hl : JW), cx + (ax ? hl : JW), DECK, cz + (az ? hl : JW), KIND.FLOOR, 0);
-        boxes[id].surface = 'wood'; jt.deck.push(id);
-        if (u % 4 === 0) for (const sd of [-1, 1]) {
-          const qx = cx + px * sd * (JW - 0.15), qz = cz + pz * sd * (JW - 0.15), g = heightAt(qx, qz);
-          if (g < DECK - 0.3) { const pid = addBox(qx - 0.13, g - 0.4, qz - 0.13, qx + 0.13, DECK - 0.18, qz + 0.13, KIND.LANDMARK, 0); boxes[pid].surface = 'post'; jt.posts.push(pid); }
-        }
-      }
-      for (const sd of sides) {
-        const qx = ex - ax * 1.5 + px * sd * (JW - 0.2), qz = ez - az * 1.5 + pz * sd * (JW - 0.2);
-        const bid = addBox(qx - 0.12, DECK, qz - 0.12, qx + 0.12, DECK + 0.45, qz + 0.12, KIND.LANDMARK, 0); boxes[bid].surface = 'post';
-        vehicleSpawns.push({ team, type: 4, x: ex + px * sd * 2.7 - ax * 3, z: ez + pz * sd * 2.7 - az * 3, yaw: Math.atan2(-ax, -az), field: true });   // (field: no depot pad)
-      }
-      rects.push([best.x0 - 1, best.z0 - 1, best.x1 + 1, best.z1 + 1]);
-      jetties.push(jt);
+      buildJetty(best, team, sides);
       return true;
     };
     const main = isles.find((o) => o.main);
@@ -3345,6 +3388,17 @@ export function generateMap(source = 1337) {
         if (placeJetty(o, team, [1], (ca, sa) => ca * Math.cos(toMain) + sa * Math.sin(toMain), ownAt, gap)) extra++;
       }
     });
+  }
+  // a coast's harbour (layout.harbour): each jetty from the cove's beach out along its axis to water deep enough to
+  // moor (-2.4 m), its boats' teams by side
+  if (CO && layout.harbour) for (const J of layout.harbour.jetties) {
+    let sx = J.x, sz = J.z;
+    while (heightAt(sx, sz) > 0.7 && Math.hypot(sx - J.x, sz - J.z) < 30) { sx += J.ax; sz += J.az; }
+    let L = 4;
+    while (L < 40 && heightAt(sx + J.ax * L, sz + J.az * L) > -2.4) L += 1;
+    const ex = sx + J.ax * L, ez = sz + J.az * L;
+    const x0 = Math.min(sx, ex) - (J.ax ? 0 : JW), x1 = Math.max(sx, ex) + (J.ax ? 0 : JW), z0 = Math.min(sz, ez) - (J.az ? 0 : JW), z1 = Math.max(sz, ez) + (J.az ? 0 : JW);
+    buildJetty({ sx, sz, ex, ez, ax: J.ax, az: J.az, L, x0, z0, x1, z1 }, J.boats[0][1], J.boats);
   }
   // the cable cars' cabins: two on each line, one per haul cable (type 3: VT.GONDOLA)
   cableLines.forEach((L, line) => { for (const track of [0, 1]) vehicleSpawns.push({ team: L.team, type: 3, x: L.lo.x, z: L.lo.z, yaw: L.yaw, line, track }); });
@@ -3749,6 +3803,20 @@ export function generateMap(source = 1337) {
     if (!free(x, z, sc * 0.8)) continue;
     prop('rock_' + 'abc'[Math.floor(prng() * 3)], x, y - 0.25 * sc, z, prng() * 6.28, sc, [0.75 * sc, 0.75 * sc, 1.0 * sc]);
     claim(x, z, sc * 0.9); k++;
+  }
+  // a coast: boulders strewn along the rock strip under the cliffs, piled at their foot, a few out in the shallows
+  // (shared/gen/coast.js; own stream)
+  if (CO) {
+    const cr = mulberry32((seed ^ 0x2c1b3c6d) >>> 0);
+    for (let k = 0, tries = 0; k < 520 * AREA && tries < 40000 * AREA; tries++) {
+      const x = (cr() * 2 - 1) * PLAY_BOUND, z = (cr() * 2 - 1) * PLAY_BOUND, y = heightAt(x, z), d = CO.coastDist(x, z);
+      if (y < -0.6 || y > 3.2 || d > 3 || d < -16 || normalAt(x, z)[1] < 0.55) continue;
+      if (sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner) || jetties.some((j) => segDist(x, z, j.a, j.b) < 4)) continue;
+      const sc = (0.6 + cr() * 1.2) * (d > -4 ? 1.35 : 1) * (y < 0.2 ? 1.2 : 1);   // (bigger at the cliff's foot, and the ones the sea washes round)
+      if (!free(x, z, sc * 0.7)) continue;
+      prop('rock_' + 'abc'[Math.floor(cr() * 3)], x, y - 0.3 * sc, z, cr() * 6.28, sc, [0.75 * sc, 0.75 * sc, 1.0 * sc]);
+      claim(x, z, sc * 0.8); k++;
+    }
   }
   // ---------- Furnishing (visual only; upper-floor pieces need their floor tile, pictures their wall block) ----------
   // Every room gets a use: a kitchen (range, dresser, table and chairs), a living room (sofa, armchair, rug, shelf),
@@ -4163,12 +4231,14 @@ export function generateMap(source = 1337) {
     }
   }
   let ttries = B.trees.palm ? Infinity : 0;
-  while (trees.length < 1500 * AREA && ttries++ < 26000 * AREA) {   // (counts by area: a bigger level, as many trees to the hectare)
+  while (trees.length < (CO ? 900 : 1500) * AREA && ttries++ < 26000 * AREA) {   // (a coast: more open country - heath and gorse on the windswept land)   // (counts by area: a bigger level, as many trees to the hectare)
     const x = (rng() * 2 - 1) * (PLAY_BOUND + 10), z = (rng() * 2 - 1) * (PLAY_BOUND + 10);
     const y = heightAt(x, z);
     if (y < 0.7) continue;
     if (AL && y > (B.snowLine ? B.snowLine - 10 : 60) + (fbm(x * 0.02, z * 0.02, seed + 91, 2) - 0.5) * 16) continue;   // (alpine: the treeline - bare rock and snow above it)
     if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner + 4)) continue;
+    if (clearings.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r)) continue;
+    if (CO) { const cd = CO.coastDist(x, z); if (y < 3 || cd < 9 || (cd < 45 && rng() < 0.75 - cd / 80) || normalAt(x, z)[1] < 0.82) continue; }   // (a coast: none on the cliffs or the rock, few on the windswept clifftops)
     if (overlaps(x - 1, z - 1, x + 1, z + 1, 1) || nearRoad(x, z, 2.5) || inPlot(x, z, 3) || onPiste(x, z, 2)) continue;
     // clustering: dense forests + sparse meadow trees
     const forest = fbm(x * 0.011, z * 0.011, seed + 99, 3);
@@ -4190,6 +4260,7 @@ export function generateMap(source = 1337) {
     const y = heightAt(x, z);
     if (y < 0.5) continue;
     if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner - 4)) continue;
+    if (CO && (y < 2.2 || normalAt(x, z)[1] < 0.72)) continue;   // (a coast: gorse on the clifftops, none on the rock)
     if (overlaps(x - 0.8, z - 0.8, x + 0.8, z + 0.8, 0.3) || nearRoad(x, z, 0.8) || inPlot(x, z, 1.2) || onPiste(x, z, 1)) continue;
     const forest = fbm(x * 0.011, z * 0.011, seed + 99, 3);
     if (!B.trees.palm && forest < 0.38 && rng() > 0.25) continue;
@@ -4355,7 +4426,7 @@ export function generateMap(source = 1337) {
     doors,
     wires: props.filter((p) => p.t === 'wire').map((p) => ({ x: p.x, y: p.y, z: p.z, ux: Math.cos(p.yaw), uz: -Math.sin(p.yaw) })),
     plots, farms: farms.filter((fm) => !fm.dropped).map((fm) => ({ x: fm.x, z: fm.z, flag: fm.flag ? fm.flag.id : -1 })),
-    cableLines, pistes, oil, fort, radar, ...(railways.length ? { railways } : {}),
+    cableLines, pistes, oil, fort, radar, ...(railways.length ? { railways } : {}), ...(CO ? { coast: true } : {}), ...(battery ? { battery } : {}),
     town: town && { flag: town.flag, x: town.x, z: town.z, r: town.r, streets: town.streets },
     // the road-distance index's points: more than the roads' (a town's square and streets are in it too), and physics reads it
     roadPts: [...roadGrid.values()].flat(),
@@ -4579,7 +4650,7 @@ export function liveMap(data) {
     doors: data.doors,
     wires: data.wires,
     plots: data.plots, farms: data.farms,
-    moveBox, cableLines: data.cableLines, ...(data.railways ? { railways: data.railways } : {}), pistes: data.pistes, iceY, iceHoles, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
+    moveBox, cableLines: data.cableLines, ...(data.railways ? { railways: data.railways } : {}), ...(data.coast ? { coast: data.coast } : {}), ...(data.battery ? { battery: data.battery } : {}), pistes: data.pistes, iceY, iceHoles, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
     // the landmarks as lists, which is how everything reads them (landmarks(): the data's field is one or a list)
     oils: landmarks(data.oil), forts: landmarks(data.fort), radars: landmarks(data.radar),
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
