@@ -4026,8 +4026,8 @@ function killcamStep(kc, dt) {
   if (!k) return null;
   // over the killer's shoulder: back along the aim, to the right and a little up, looking where they look
   const h = k.prone ? 0.45 : k.crouch ? 1.15 : PLAYER.eye, cy = Math.cos(k.yaw), sy = Math.sin(k.yaw), cp = Math.cos(k.pitch || 0), sp = Math.sin(k.pitch || 0);
-  const fx = -sy * cp, fy = sp, fz = -cy * cp, rx = cy, rz = -sy;
-  kcEye[0] = k.x - fx * 1.5 + rx * 0.5; kcEye[1] = k.y + h + 0.28 - fy * 1.5; kcEye[2] = k.z - fz * 1.5 + rz * 0.5;
+  const ax = -sy * cp, ay = sp, az = -cy * cp, rx = cy, rz = -sy;   // (the aim: not fx, which is the effects)
+  kcEye[0] = k.x - ax * 1.5 + rx * 0.5; kcEye[1] = k.y + h + 0.28 - ay * 1.5; kcEye[2] = k.z - az * 1.5 + rz * 0.5;
   const g = map ? map.heightAt(kcEye[0], kcEye[2]) + 0.4 : -1e9;
   if (kcEye[1] < g) kcEye[1] = g;
   // the shots fired by the replayed moment: their flash and tracer (no sound: the replay is silent but for the kill)
@@ -4036,13 +4036,12 @@ function killcamStep(kc, dt) {
     if (!who) continue;
     const m = [0, 0, 0]; soldierMuzzle(who, m);
     const d = [e.x - m[0], e.y - m[1], e.z - m[2]], l = Math.hypot(...d) || 1;
-    fx_muzzle(m, d[0] / l, d[1] / l, d[2] / l, e.w === 1);
+    fx.muzzle(m[0], m[1], m[2], d[0] / l, d[1] / l, d[2] / l, e.w === 1);
     if (e.w !== 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);
   }
   if (kc.R >= kc.to) kc.over = true;
   return { pos: kcEye, yaw: k.yaw, pitch: (k.pitch || 0) - 0.06, k };
 }
-function fx_muzzle(m, dx, dy, dz, big) { fx.muzzle(m[0], m[1], m[2], dx, dy, dz, big); }
 // ---------------- parachutes (CHUTE in constants.js, shared/sim.js) ----------------
 // An open canopy over each soldier under one, ours too (so in first person it's overhead and its lines run up past the
 // edges of the view): a ram-air wing of nine cells in an arc, flying the way the soldier last looked when it opened and

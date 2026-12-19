@@ -4,7 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
   BONUS, STRIKE,
-  BUNKER,
+  BUNKER, KW_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import { passPath, rampAt, jumpTime } from '../shared/flyover.js';
@@ -2121,8 +2121,17 @@ export class Game {
       if (from && victim.deathPos) st.longest = Math.max(st.longest, Math.round(Math.hypot(victim.deathPos[0] - from.x, victim.deathPos[1] - from.y, victim.deathPos[2] - from.z)));
       this.checkMedals(attacker);
     }
+    if (attacker && attacker !== victim && (!attacker.bot || !victim.bot)) this.logKill(victim, attacker, weapon, head);
     this.evAll().u8(E.KILL).u8(attacker ? attacker.id : 255).u8(victim.id).u8(weapon).u8(head ? 1 : 0);
     this.checkRoundEnd();
+  }
+
+  // a kill a human was in (by or of), to the log: who, what with, from how far, from which seat - to check bots' reach
+  logKill(victim, attacker, weapon, head) {
+    const a = attacker.s, d = victim.deathPos, v = a.veh >= 0 ? this.vehicles[a.veh] : null;
+    const vt = v ? Object.keys(VT).find((k) => VT[k] === v.type)?.toLowerCase() : null;
+    const dist = d ? Math.round(Math.hypot(d[0] - a.x, d[1] - a.y, d[2] - a.z)) : -1;
+    this.log(`[kill] ${attacker.name}${attacker.bot ? ' (bot)' : ''} -> ${victim.name}${victim.bot ? ' (bot)' : ''} ${KW_NAMES[weapon] ?? weapon}${head ? ' head' : ''} ${dist} m${vt ? ` from ${vt} seat ${a.seat}` : ''}${attacker.alive ? '' : ' (dead)'} at ${Math.round(a.x)},${Math.round(a.z)}`);
   }
 
   // medic revive: USE next to a teammate who fell in the last few seconds brings them back where they lay
