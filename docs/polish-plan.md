@@ -835,6 +835,19 @@ later one, a smaller fire, is the one that runs - the flame tongues above it nev
 **3g.** A grade per biome and hour on top of the gritty default: cold and clear in the alps, bleached and warm in
 the desert, saturated on the islands, a readable blue night. Depth of field in three places only: the weapon's rear
 when aimed (1g), the killcam, and the deploy and round-end soldiers (4a).
+*Done (2026-12-19):* **the mood** - `MOODS` / `moodFor` in `renderer.js`: each biome's saturation, contrast, shadow and
+light tints and night blue over the gritty or vivid grade (`uMood`, `uMoodLo` / `uMoodHi` / `uMoodNight` in
+`COMPOSITE_FS`; the neutral grade is left alone) - the countryside as the grade was, the alpine winter cold and clear,
+the alpine summer clear, the desert bleached and warm, the islands saturated; the golden hour warms the lights and lifts
+the colour, overcast takes half of it away, and at night the mood eases off and the darks are lifted a little toward
+the biome's blue, so a night battle reads (`BF.renderer.moodOff = true` to compare). **Depth of field**, three places
+only (Settings > Post effects > Depth of field, `gl.post.dof`; `post.dof` = { aim, world, focus, max }, `BF.dofForce` to
+look at one, `BF.renderer.dofGain` to tune): aimed, the weapon's rear and the sight's housing soften (the scene's depth
+copied after the weapon - TAA's copy, else a blit when on - where only the weapon's pixels aren't at 1; nearer than
+~0.85 m blurs, more the nearer; not through a magnified scope); the killcam, the world about the killer (`G.kcFocus`,
+a thin lens's spread, what's behind half as soft, eased in with the colour); the deploy and round-end soldiers in their
+own pass (`PORTRAIT_FS`, the portrait's depth now a texture: sharp at the nearest soldier's chest, his hands and gun and
+the two behind soft; `renderer.portraitDof = false` off). A 16-tap gather in the composite, only on pixels with a blur.
 
 ---
 

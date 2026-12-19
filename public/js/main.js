@@ -899,7 +899,7 @@ let extraStatic = [];
 // keep their value, checkboxes on unless switched off. Film grain keeps its own key (gl.grain).
 const POST_FX = [
   ['fxAa', 'aa', 'select'], ['fxGrade', 'grade', 'select'], ['fxSharpen', 'sharpen'], ['fxAo', 'ao'], ['fxBloom', 'bloom'], ['fxDirt', 'dirt'], ['fxRays', 'rays'],
-  ['fxFlare', 'flare'], ['fxVignette', 'vignette'], ['fxMotion', 'motion'], ['fxLens', 'lens'], ['fxDistort', 'distort'], ['fxAberr', 'aberr'], ['fxMini', 'mini'],
+  ['fxFlare', 'flare'], ['fxVignette', 'vignette'], ['fxMotion', 'motion'], ['fxDof', 'dof'], ['fxLens', 'lens'], ['fxDistort', 'distort'], ['fxAberr', 'aberr'], ['fxMini', 'mini'],
 ];
 const POST_CHOICES = { aa: ['both', 'fxaa', 'msaa', 'taa', 'taaUp', 'off'], grade: ['gritty', 'vivid', 'neutral'] };   // (the first is the default)
 function postFxStored() {
@@ -7578,6 +7578,7 @@ function frameBody(now) {
   const kcJump = input.keys.has('Space') || !!(input.gp.buttons & BTN.JUMP) || !!input.touch?.jump;
   if (kc && kcJump && !G.kcJumpHeld && !kc.over) { kc.over = true; kc.skipped = true; }
   G.kcJumpHeld = kcJump;
+  G.kcFocus = null;   // (the killcam's depth of field: on the killer - set below while it plays)
   if (!G.alive && !G.deathCam) {
     const oc = overheadCam(); eye = oc.pos; yaw = oc.yaw; pitch = oc.pitch; deathFov = oc.fov; G.overhead = 1;
   } else if (kc) {
@@ -7623,6 +7624,7 @@ function frameBody(now) {
       if (r >= 1 && !kc.deployed) { kc.deployed = true; if (!G.pred.alive && G.inGame) hud.showDeploy(true); }
     }
     hud.killcamShow?.(!kc.over && kc.inK > 0.5, kc.R >= kc.K - KC.slowFrom * TICK_RATE);
+    if (kc.cam && !kc.over && kk) G.kcFocus = { d: Math.hypot(kk.x - eye[0], kk.y + 1.3 - eye[1], kk.z - eye[2]), k: kc.inK || 0 };
   } else if (!G.alive) {
     // death cam: hit jolt -> knocked back -> collapse sideways with a bounce -> find the killer and zoom in on them
     // -> pull out and up to the battlefield overview the deploy screen is drawn over
@@ -8138,6 +8140,9 @@ function frameBody(now) {
       // middle narrows while sprinting on foot
       motion: G.scoped || (G.overhead || 0) > 0.01 || (spectating && !window.BF?.camOverride && (G.lobbyK || 0) < 1 && settings.post.mini) ? 0 : 1,
       run: G.alive && !inVeh ? G.sprintT || 0 : 0,
+      // depth of field (3g): aimed on foot, the weapon's rear and the sight's housing (not through a magnified scope: its
+      // window is all there is); the killcam, the world about the killer. Settings > Post effects > Depth of field
+      dof: window.BF?.dofForce || (settings.post.dof ? { aim: window.BF?.debugViewModel ? smoothstep(0.35, 1, window.BF.debugViewModel.ads || 0) : G.alive && !inVeh && !G.scoped ? smoothstep(0.35, 1, G.adsT || 0) : 0, world: G.kcFocus ? G.kcFocus.k : 0, focus: G.kcFocus?.d || 10, max: G.kcFocus ? 0.008 : 0.009 } : null),   // (BF.dofForce = { aim, world, focus, max }: forced, to look at one)
     },
   };
   // a benchmark's back-to-back frames (renderer.benchRepeat, bench.js): the same frame drawn that many times in a row
