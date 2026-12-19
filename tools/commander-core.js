@@ -70,6 +70,13 @@ export function readMessage(st, r, { takeMap }) {
       if (n) { const options = []; for (let i = 0; i < n; i++) { const sd = r.u32(); options.push({ level: r.str() || sd, votes: r.u8() }); } st.vote = { options, open: r.u8() }; }
     } else st.nextLevel = null;
     st.roundsToWin = r.u8(); st.series = [r.u8(), r.u8()];   // a match's series (0: none)
+    st.strike = null;
+    if (r.u8()) {   // a strike round (game.js broadcast, read as main.js does): attacker, integrity, reserve, aloft, clock, the air war, each bunker's health
+      const S = st.strike = { attacker: r.u8(), integ: r.u8() / 200, reserve: r.u8(), aloft: r.u8(), secs: r.u16(), sortie: r.u8(), inAir: r.u8() };
+      S.air = { sorties: r.u8(), dropped: r.u16(), hits: r.u16(), downed: r.u8() };
+      const nb = r.u8(); S.bunkers = [];
+      for (let i = 0; i < nb; i++) S.bunkers.push(r.u8() / 255);
+    }
     readEnv(r, st.env);
     const nf = r.u8(); st.flags = [];
     for (let i = 0; i < nf; i++) { const o = r.i8(); st.flags.push({ owner: o >= 3 ? o - 4 : o, contested: o >= 3, cap: r.i8() / 127 }); }
