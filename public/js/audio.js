@@ -12,6 +12,16 @@ const UI_GAP = { hover: 0.045, press: 0.06, back: 0.08, tab: 0.08, error: 0.25, 
 
 export class Audio extends AudioCore {
   ready() { this.startAmbience(); this._warmBuffers(); }
+  // the looping voices playing now (vehicles' engines, planes, the slide): each takes a one-shot's place (AudioCore)
+  loopLoad() { return (this.engines?.size || 0) + (this.planes?.size || 0) + (this.skidNode && !this._skidQuiet ? 1 : 0); }
+  // a context made again (AudioCore.rebuild): every node and voice of the old one dropped, and the times on its clock;
+  // the buffers made from the synthesis (_pulses, _squeal...) play in any context and are kept
+  forget() {
+    this._uiBus = null; this.weatherGain = this.wind = this.rainNode = this.leaves = this.amb = null;
+    this.engines = null; this.planes = null; this.skidNode = null; this._skidQuiet = false;
+    this._wxWind = this._wxRain = this._wxIn = undefined; this.isUnder = false;
+    this.lastLoud = 0; this._farT = undefined; this._far = undefined; this._ambT = undefined; this._uiLast = null;
+  }
   // The vehicles' sample buffers, made ahead: built the first time a vehicle came within earshot, they took that
   // frame 10-30 ms on an M1 and 100+ on an iPhone (the tank's squeal and track clank most of it) - a hitch in the
   // middle of a fight. The context starts at Play / Deploy, so these run while the menus are up, one short task each.

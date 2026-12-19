@@ -114,6 +114,12 @@ try { audio.uiLevel = Number(localStorage.getItem('gl.uiSound') ?? 1); } catch {
 // a phone's reverb tail shorter: the 2.8 s stereo convolution ran all the time, and Safari's audio thread used ~40% of
 // an iPhone 12 mini's core in play (its Web Inspector recording)
 if (deviceClass() !== 'desktop') audio.reverbSecs = 1.2;
+// a phone's or tablet's audio thread kept from running dry: weaker devices crackled more and more in a fight and then
+// fell silent (an iPad, 2026-12-19). A bigger buffer ('playback': more latency, room for a slow render quantum), fewer
+// sounds at once - the engines and other loops taking places from them (Audio.loopLoad) - and background one-shots
+// (rain drops, birds) capped too. ?audiolatency=interactive|balanced|playback to try another
+if (deviceClass() !== 'desktop') { audio.latencyHint = 'playback'; audio.maxVoices = { placed: 22, flat: 28, amb: 10 }; }
+{ const h = devFlag('audiolatency'); if (['interactive', 'balanced', 'playback'].includes(h)) audio.latencyHint = h; }
 const voices = new Voices(audio, { off: devFlag('voices') === '0' });   // squad radio callouts (voices.js)
 // sound files layered over the synthesised sounds (public/sounds/sounds.json): requested once the world is up
 // (streamDetail), decoded when the audio context starts; until then, or with ?samples=0, the synth plays alone
@@ -154,6 +160,22 @@ function startSound(e) {
   if (e?.isTrusted) audioGesture = true;
   soundGestures();
 }
+// An overloaded context Safari has given up on says it's running with its clock stopped, and nothing sounds again:
+// the clock is watched once a second with the page in view, and a stuck one replaced with a new context (at most
+// three times in two minutes; the music goes on from where it was; on iOS the new one waits for the next tap)
+const audioDeaths = [];
+setInterval(() => {
+  if (document.hidden) { audio._clk = null; return; }   // (a hidden page's clock may rest: watched afresh once back)
+  if (!audio.clockStuck(performance.now())) return;
+  const now = performance.now();
+  while (audioDeaths.length && now - audioDeaths[0] > 120000) audioDeaths.shift();
+  if (audioDeaths.length >= 3) return;
+  audioDeaths.push(now);
+  telemetry?.event('audioDead', { secs: Math.round(now / 1000), rebuilds: audio.rebuilds, health: audio.health(now) });
+  music.detach(); for (const t of Object.values(cues)) t.detach();
+  audio.rebuild();
+  startSound();
+}, 1000);
 let audioGesture = false;   // (a click, key or tap has asked for the sound: a later 'running' is the gesture's)
 function soundGestures() {
   const on = audio.ctx?.state !== 'running';
@@ -11098,6 +11120,7 @@ var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev), stages: slowStages() }),
   gpuProbe,
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
+  audio: () => audio.health(performance.now()),   // (the audio thread: state, latency, voices, its clock's lag behind the wall, rebuilds)
 }, { ...(devFlag('telemetry') === 'fast' ? { every: 6, sendEvery: 12 } : {}), onLive: (on) => {   // (back on: what changed while paused isn't this frame's news)
   if (on && !telLive) { frameNotes.reallocs = renderer?.reallocs ?? 0; frameNotes.parts = fx?.count ?? 0; frameNotes.shadow = renderer?.stats.shadowStatic || 0; }
   telLive = on;

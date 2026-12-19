@@ -44,7 +44,18 @@ export class MusicTrack {
     if (this.ctx) return;
     this.ctx = ctx;
     this.out = ctx.createGain(); this.out.gain.value = 0; this.out.connect(dst);
-    if (this._loading) this._loading.then(() => this._decode());
+    if (this.buffer) { if (this.target > 0 && this.def?.loop !== false) this.level(this.target, 1); }   // (decoded already: a context made again, detach())
+    else if (this._loading) this._loading.then(() => this._decode());
+  }
+  // off the context it was attached to (one being replaced): stopped, its place kept for the next attach() to go on
+  // from; the decoded buffer is kept (a buffer plays in any context)
+  detach() {
+    if (!this.ctx) return;
+    const at = this.def?.loop !== false ? this.position : 0;
+    if (this.src) { try { this.src.stop(); } catch { /* over */ } this.src = null; }
+    try { this.out?.disconnect(); } catch { /* gone */ }
+    this.out = null; this.ctx = null; this._decoding = false;
+    if (at > 0) this.resume(at);
   }
   async _decode() {
     if (this._decoding || this.buffer || !this.def) return;

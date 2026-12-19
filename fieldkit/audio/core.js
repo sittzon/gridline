@@ -13,11 +13,15 @@
 // noise layer's onset - so layers are made afresh)
 const CHAIN_REUSE = 30;
 export class AudioCore {
-  // maxVoices: how many sounds may play at once, placed in the world / without a position (beyond that new ones are
-  // dropped; background sounds don't count); voiceHold: how long (ms) a sound counts against it
-  constructor({ maxVoices = { placed: 40, flat: 52 }, voiceHold = 2500 } = {}) {
-    this.ctx = null; this.enabled = true; this.volume = 0.8; this.voices = 0;
-    this.maxVoices = maxVoices; this.voiceHold = voiceHold;
+  // maxVoices: how many sounds may play at once, placed in the world / without a position / background ones (beyond
+  // that new ones are dropped; the looping voices a subclass counts in loopLoad() take places from the first two);
+  // voiceHold: how long (ms) a sound counts against it. latencyHint: the context's ('interactive', the smallest
+  // buffer; 'balanced' or 'playback' give a slow device's audio thread room before it runs dry and crackles).
+  // Both may be set on the instance before init().
+  constructor({ maxVoices = { placed: 40, flat: 52, amb: Infinity }, voiceHold = 2500, latencyHint = 'interactive' } = {}) {
+    this.ctx = null; this.enabled = true; this.volume = 0.8; this.voices = 0; this.ambVoices = 0;
+    this.maxVoices = maxVoices; this.voiceHold = voiceHold; this.latencyHint = latencyHint;
+    this.gen = 0; this.rebuilds = 0;   // (gen: which context the voice counts belong to: rebuild())
     this.listener = { x: 0, y: 0, z: 0 };
     this.samples = null;   // a SampleBank (samples.js): useSamples()
   }
@@ -29,7 +33,9 @@ export class AudioCore {
     if (this.ctx) { if (!this.offline && this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {}); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC && !offlineCtx) { this.enabled = false; return; }
-    const ctx = this.ctx = offlineCtx || new AC({ latencyHint: 'interactive' });
+    let ctx = offlineCtx;
+    if (!ctx) { try { ctx = new AC({ latencyHint: this.latencyHint }); } catch { ctx = new AC(); } }
+    this.ctx = ctx; this._clk = null; this._lag = null;
     this._levelSet = false;   // (a new context: its listener is set level again)
     this.offline = !!offlineCtx;
     // master: every sound of the world (its gain the world's gate, world()); then the muffler, then mix: the volume,
@@ -82,8 +88,48 @@ export class AudioCore {
     if (this.samples) this.samples.decode(ctx);
     this.ready();
   }
-  // the graph is up (once): a subclass starts its ambience here
+  // the graph is up (once a context): a subclass starts its ambience here
   ready() {}
+  // the looping voices playing now (engines and the like): each takes a place from maxVoices' placed and flat
+  loopLoad() { return 0; }
+  // a subclass drops everything it made in the old context (nodes, voices, times on its clock): rebuild()
+  forget() {}
+  // A new context in place of this one (an overloaded one Safari has given up on: clockStuck()): the old is closed,
+  // the subclass forgets its nodes, and init() builds the graph again (ready() starting the ambience again). The
+  // caller attaches what else played into it (music) again. A new context on iOS waits for a tap to run.
+  rebuild() {
+    if (!this.ctx || this.offline) return;
+    const old = this.ctx;
+    this.ctx = null; this.master = this.mix = this.muffler = this.reverb = this.echoIn = null;
+    this._poolCtx = null; this._pools = null;
+    this.gen++; this.voices = 0; this.ambVoices = 0; this.rebuilds++;
+    this.forget();
+    try { old.close().catch(() => {}); } catch { /* already closed */ }
+    this.init();
+  }
+  // Ask once a second or so with the page in view (wallMs: performance.now()). true: the context says it's running
+  // but its clock hasn't moved for `ms` - Safari leaves an overloaded context like that, silent for good
+  clockStuck(wallMs, ms = 2500) {
+    const c = this.ctx;
+    if (!c || this.offline || c.state !== 'running') { this._clk = null; return false; }
+    const t = c.currentTime;
+    if (!this._clk || t > this._clk.t + 0.05) { this._clk = { t, w: wallMs }; return false; }
+    return wallMs - this._clk.w > ms;
+  }
+  // how the audio thread is keeping up, since the last call (a telemetry sample's window): lag is the wall's seconds
+  // less the context clock's (a render thread that misses its deadlines - heard as crackle - falls behind the wall)
+  health(wallMs) {
+    const c = this.ctx;
+    if (!c) return { state: 'none' };
+    const t = c.currentTime, prev = this._lag;
+    this._lag = { t, w: wallMs };
+    const lag = prev && c.state === 'running' ? Math.round(((wallMs - prev.w) / 1000 - (t - prev.t)) * 1000) / 1000 : null;
+    return {
+      state: c.state, rate: c.sampleRate, hint: this.latencyHint,
+      base: c.baseLatency != null ? Math.round(c.baseLatency * 1e4) / 10 : null, out: c.outputLatency ? Math.round(c.outputLatency * 1e4) / 10 : null,   // (ms)
+      voices: this.voices, amb: this.ambVoices, loops: this.loopLoad(), lag, rebuilds: this.rebuilds,
+    };
+  }
   // close the muffling low-pass to `freq` (20000: open), easing over tau seconds
   muffle(freq, tau) {
     if (!this.muffler) return;
@@ -123,7 +169,8 @@ export class AudioCore {
   // dullness and echo: a larger air keeps the distance filter and the reverb send from adding them twice)
   _chain(pos, gain, maxDist = 400, echo = 0, amb = false, air = 1) {
     if (!this._live()) return null;
-    if (!amb && this.voices > (pos ? this.maxVoices.placed : this.maxVoices.flat)) return null;
+    const mv = this.maxVoices;
+    if (amb ? this.ambVoices >= (mv.amb ?? Infinity) : this.voices + this.loopLoad() > (pos ? mv.placed : mv.flat)) return null;
     const ctx = this.ctx;
     let when = ctx.currentTime, dist = 0, d = 0;
     if (pos) {
@@ -144,7 +191,9 @@ export class AudioCore {
       dist = d;
     } else if (echo) h.es.gain.value = echo * 0.5;
     h.free = when + CHAIN_REUSE;
-    if (!amb) { this.voices++; setTimeout(() => this.voices--, this.voiceHold); }
+    const gen = this.gen;
+    if (!amb) { this.voices++; setTimeout(() => { if (gen === this.gen) this.voices--; }, this.voiceHold); }
+    else if (mv.amb !== Infinity && mv.amb != null) { this.ambVoices++; setTimeout(() => { if (gen === this.gen) this.ambVoices--; }, this.voiceHold); }
     return { out, when, d: dist };
   }
   // A one-shot chain's nodes behind its input - placed: a low-pass into a panner into the master, the low-pass's send
