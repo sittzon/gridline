@@ -100,11 +100,17 @@ import { gpuStepsFor, uselessSteps } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
+import { icon, iconSheet } from './icons.js';
+import { wireUiSounds } from './uisound.js';
+import { xpOf } from '/shared/ranks.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gl');
 const hud = new Hud();
 const audio = new Audio();
+// the interface's sounds (uisound.js, audio.ui): hover, press, back, tab, refusal and deploy on every control
+const uiSound = wireUiSounds(audio);
+try { audio.uiLevel = Number(localStorage.getItem('gl.uiSound') ?? 1); } catch { /* no storage */ }
 // a phone's reverb tail shorter: the 2.8 s stereo convolution ran all the time, and Safari's audio thread used ~40% of
 // an iPhone 12 mini's core in play (its Web Inspector recording)
 if (deviceClass() !== 'desktop') audio.reverbSecs = 1.2;
@@ -766,7 +772,7 @@ function altNote() {
   el.textContent = !settings.altModels ? ''
     : altError ? `Not available here (${altError.includes('404') ? 'this server has no alternate models: restart it after updating' : altError})`
     : altLoading || (!altChars && !CHARS) ? 'Loading the alternate models…'
-    : names ? `Alternate model for: ${names.join(', ')} - other soldiers of ${names.length > 1 ? 'those classes' : 'that class'} show it (your own is seen in first person)`
+    : names ? `Alternate model for: ${names.join(', ')} — other soldiers of ${names.length > 1 ? 'those classes' : 'that class'} show it (your own is seen in first person)`
     : '';
 }
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
@@ -953,6 +959,7 @@ $('#sens').value = input.sens;
 $('#fov').value = settings.fov;
 $('#vol').value = settings.volume;
 $('#music').value = settings.music;
+$('#uiSound').value = audio.uiLevel;
 startSound();   // (the context at once: running where the browser allows sound before a click, else waiting for one)
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
@@ -1005,7 +1012,7 @@ function resLabels() {
     const s = modeScale(o.value);
     o.textContent = o.value === 'auto' ? `Auto · up to ${at(top)} (${Math.round(Math.min(1, top * nativeBase()) * 100)}%)` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(o.value * 100)}% · ${at(s)}`;
   }
-  $('#resMode').title = `100% is this display's own resolution (${at(1 / nativeBase())})`;
+  $('#resMode').title = `100% is this display’s own resolution (${at(1 / nativeBase())})`;
 }
 resLabels();
 addEventListener('resize', resLabels);
@@ -1048,7 +1055,7 @@ settingsEl.querySelector('summary').addEventListener('click', (e) => { e.prevent
 const SAVE = {
   quality: () => localStorage.setItem('gl.auto.gfx', settings.gfx), fpsCap: () => localStorage.setItem('gl.auto.fps', String(settings.fpsCap)),
   resMode: () => localStorage.setItem('gl.auto.resNative', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
-  vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), sens: () => localStorage.setItem('bf.sens', input.sens),
+  vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), uiSound: () => localStorage.setItem('gl.uiSound', String(audio.uiLevel)), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
   scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), altModels: () => localStorage.setItem('gl.altModels', settings.altModels ? '1' : '0'), lineup: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
@@ -1056,7 +1063,7 @@ const SAVE = {
 for (const [id, k, kind] of POST_FX) SAVE[id] = () => localStorage.setItem('gl.post.' + k, kind === 'select' ? settings.post[k] : settings.post[k] ? '1' : '0');
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; if (settings.altModels !== $('#altModels').checked) { settings.altModels = $('#altModels').checked; useAltModels(); } settings.lineup = $('#lineup').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); audio.uiLevel = Number($('#uiSound').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; if (settings.altModels !== $('#altModels').checked) { settings.altModels = $('#altModels').checked; useAltModels(); } settings.lineup = $('#lineup').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
   for (const [id, k, kind] of POST_FX) settings.post[k] = kind === 'select' ? $('#' + id).value : $('#' + id).checked;
   renderer?.setPostFx(settings.post);
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
@@ -1187,12 +1194,12 @@ const net = new Net({
   status(state, attempt) {
     if (state === 'open') { hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is
-    else if (state === 'reconnecting') hud.setConn(`Connection lost — reconnecting${attempt > 1 ? ` (attempt ${attempt})` : ''}…`);
-    else if (state === 'connecting') hud.setConn('Connecting…');
+    else if (state === 'reconnecting') hud.setConn({ kind: 'reconnecting', detail: `Reconnecting${attempt > 1 ? ` · attempt ${attempt}` : ''}…` });
+    else if (state === 'connecting') hud.setConn({ kind: 'connecting', detail: 'Reaching the server…' });
   },
   welcome(w) {
     if (!map) boot('welcome received');
-    if (!w.spectate) $('#playedBefore').hidden = true;   // (joined: no longer a new profile here)
+    if (!w.spectate) { $('#playedBefore').hidden = true; askXpBase(); }   // (joined: no longer a new profile here)
     const keepSpec = w.spectate && G.holdView ? G.spec : null;   // after Leave match: the title watches on from the shot it flew to
     const newRound = G.round !== w.round || map?.hash !== w.map.hash;   // (by what the map is: a restarted server may build another under the same key)
     if (!map || newRound) initWorld(w.level, w.map);
@@ -1291,7 +1298,7 @@ const net = new Net({
     const flagName = mark.kind === CALLOUT.OBJECTIVE ? map.flags[mark.target].name : '';
     const label = mark.order ? 'Order · ' + (mark.kind === CALLOUT.OBJECTIVE ? (G.flags[mark.target]?.owner === G.team ? 'Defend ' : 'Take ') + flagName : CALLOUT_LABELS[mark.kind])
       : mark.kind === CALLOUT.OBJECTIVE ? 'Objective ' + flagName : CALLOUT_LABELS[mark.kind];
-    hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, mark.order ? '#f2c14e' : '#5dff7a', mark.order ? 3 : 2, 2);
+    hud.notice(((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label).toUpperCase(), mark.order ? '#f2c14e' : '#5dff7a', mark.order ? 3 : 2, 2);
     if (mark.order) audio.flagTone(true);
     const line = { [CALLOUT.MEDIC]: 'need_medic', [CALLOUT.AMMO]: 'need_ammo', [CALLOUT.GO]: 'moving_up' }[mark.kind];
     if (line && mark.id !== G.myId) say(line, mark.id);
@@ -1306,14 +1313,15 @@ const net = new Net({
     if (lobby?.isOpen) lobby.render();
   },
   mapLoading(done, failed) {   // the server's map on its way (net.js): nothing is streamed until it's here
-    const text = failed ? 'Battlefield download failed: retrying…' : `Loading battlefield… ${Math.floor(done * 100)}%`;
-    if (!(net.spectate && lobby.isOpen && !failed) && !(lobbyScene() === 'match' && !failed)) hud.setConn(text);   // (the lobby's row says LOADING already; the match lobby's panel says it)
+    const text = failed ? 'Battlefield download failed — retrying…' : `Loading the battlefield… ${Math.floor(done * 100)}%`;
+    if (!(net.spectate && lobby.isOpen && !failed) && !(lobbyScene() === 'match' && !failed)) hud.setConn(failed ? { kind: 'reconnecting', title: 'DOWNLOAD FAILED', detail: 'Retrying…' } : { kind: 'loading', detail: `${Math.floor(done * 100)}%`, progress: done });   // (the lobby's row says LOADING already; the match lobby's panel says it)
     if (lobbyScene() === 'match') G.waitLoading = !failed && done < 1;
     if (!G.inGame && !net.spectate) $('#menuMsg').textContent = text;   // Deploy was pressed
   },
   kicked(reason, retry) {
     telemetry?.event('kicked', { reason: String(reason).slice(0, 80), retry: !!retry });
     if (/out of date/i.test(reason) && protocolReload()) return;   // a new build is up: fetch it and reload (title screen or in game)
+    if (!net.spectate || G.inGame) audio.ui('error');
     if (!G.inGame && net.spectate) {   // the viewer: the title just goes back to its own scenery; if the match it watched is over, it watches the house match
       G.spectating = false;
       if (lobby.isOpen) lobby.message(reason, true);
@@ -3873,7 +3881,7 @@ function reconcile(ack) {
     const want = G.spawnWant ?? -1; G.spawnWant = -1;
     if (want >= 0 && want < map.flags.length) {
       const f = map.flags[want];
-      if (Math.hypot(s.x - f.x, s.z - f.z) > 45) hud.notice(`${f.name} WAS LOST · DEPLOYED AT THE NEAREST BASE`, '#ff9271', 3.5, 2);
+      if (Math.hypot(s.x - f.x, s.z - f.z) > 45) hud.notice(`${f.name} WAS LOST · DEPLOYED AT THE NEAREST SPAWN POINT`, '#ff9271', 3.5, 2);
     }
     if (!input.locked && document.activeElement !== hud.el.chatInput) input.requestLock();   // back in the fight: grab the mouse (the Deploy click still counts as a user gesture)
     hud.showDeploy(false);
@@ -4008,7 +4016,7 @@ function makeKillcam() {
   const fly = dv ? KC.fly + KC.flyFar * Math.min(1, dist / 150) : 0;
   const from = Math.max(kcRing[0].tick, K - Math.round((KC.before + fly) * TICK_RATE));
   const ro = G.roster.get(G.killer);
-  hud.killcam?.({ name: ro?.name || '', team: ro?.team ?? -1, weapon: KW_NAMES[G.killW] || '', head: !!G.killHead });
+  hud.killcam?.({ name: ro?.name || '', team: ro?.team ?? -1, weapon: KW_NAMES[G.killW] || '', kw: G.killW, head: !!G.killHead });
   return { K, from, to, R: from, t: 0, shot: kcShots.findIndex((e) => e.tick >= from), cam: null, over: false, riseT: 0, fly, flyT: 0, view: dv && { pos: dv.pos.slice(), yaw: dv.yaw, pitch: dv.pitch, roll: dv.roll, fov: dv.fov }, inK: dv ? 0 : 1 };
 }
 // the replay's clock: real time until slowFrom s before the kill, slowed after; returns the camera
@@ -6030,7 +6038,7 @@ function onEvents(r) {
           G.killFocus = w === KW.MAST ? mastFocus(me) : null;   // crushed by a mast: the death cam looks at the mast
           if (G.killFocus) hud.deathCard({ name: 'MAST', team: -1, weapon: killer && k !== v ? `brought down by ${killer.name}` : '', head: 0, dist: null });
           else if (w === KW.BOUNDS) hud.deathCard({ name: 'DESERTED', team: -1, weapon: 'out of the combat area too long', head: 0, dist: null });
-          else hud.deathCard(killer && k !== v ? { name: killer.name, team: killer.team, weapon: KW_NAMES[w] || '', head, dist: kr ? Math.hypot(kr.x - me.x, kr.y - me.y, kr.z - me.z) : null } : { self: true });
+          else hud.deathCard(killer && k !== v ? { name: killer.name, team: killer.team, weapon: KW_NAMES[w] || '', kw: w, head, dist: kr ? Math.hypot(kr.x - me.x, kr.y - me.y, kr.z - me.z) : null } : { self: true });
         }
         if (victim && victim.team === G.team && v !== G.myId && killer && killer.team !== G.team) {
           const vr = G.remote.get(v), near = vr && Math.hypot(vr.x - G.pred.x, vr.z - G.pred.z) < 60;
@@ -6117,7 +6125,7 @@ function onEvents(r) {
         if (k === 2) {   // a strike base's target, spotted for our bombers (game.js spotBase): marked on the HUD and in the bombsight
           const B = baseSpots(), fresh = !(B.until[id] > G.time);
           B.until[id] = G.time + t;
-          if (fresh) hud.notice(`${(map.base?.targets?.[id]?.kind || 'target').toUpperCase()} marked for the bombers`, '#ff8a3d', 2, 1);
+          if (fresh) hud.notice(`${(map.base?.targets?.[id]?.kind || 'target').toUpperCase()} MARKED FOR THE BOMBERS`, '#ff8a3d', 2, 1);
           break;
         }
         const o = k ? G.vehicles.get(id) : G.remote.get(id);
@@ -6164,7 +6172,7 @@ function onEvents(r) {
       }
       case E.BOTSKILL: {
         const v = r.u8(); r.u8();   // (who: always the server's commander now)
-        hud.chat(null, -1, `Server set bot difficulty to ${botSkillName(v)} (${v}%)`);
+        hud.chat(null, -1, `Server set bot skill to ${botSkillName(v)} (${v}%)`);
         break;
       }
       case E.LIGHTNING: { const x = r.pos(), z = r.pos(), seed = r.u8(); onLightning(x, z, seed); break; }
@@ -6184,7 +6192,7 @@ function onEvents(r) {
         if (f) {
           if (owner === G.team) { hud.notice(`FLAG ${f.name} CAPTURED`, TEAM_CSS[G.team], 2.5, 3); audio.flagTone(true); say('flag_taken', fi * 3); }
           else if (owner >= 0) { hud.notice(`FLAG ${f.name} LOST`, TEAM_CSS[owner], 2.5, 3); audio.flagTone(false); say('flag_lost', fi * 3 + 1); }
-          else hud.notice(`FLAG ${f.name} NEUTRALIZED`, '#ddd', 1.6, 3);
+          else hud.notice(`FLAG ${f.name} NEUTRALISED`, '#ddd', 1.6, 3);
         }
         break;
       }
@@ -6193,7 +6201,7 @@ function onEvents(r) {
         if (G.holds[line]) G.holds[line].owner = owner;
         if (owner === G.team) { hud.notice('TRAIN CAPTURED', TEAM_CSS[G.team], 2.5, 3); audio.flagTone(true); say('flag_taken', 90 + line); }
         else if (owner >= 0) { hud.notice('TRAIN LOST', TEAM_CSS[owner], 2.5, 3); audio.flagTone(false); say('flag_lost', 91 + line); }
-        else hud.notice('TRAIN NEUTRALIZED', '#ddd', 1.6, 3);
+        else hud.notice('TRAIN NEUTRALISED', '#ddd', 1.6, 3);
         break;
       }
       case E.ROUND: { const ph = r.u8(), win = r.i8(); if (ph === 1) { G.winner = win; if (win !== 2 && !(win === G.team ? cues.won : cues.lost).play((music.off ? 0 : settings.music) * CUE_AT.end)) audio.flagTone(win === G.team); } break; }   // (the cue, or the old two notes while it isn't loaded)
@@ -8187,6 +8195,8 @@ function frameBody(now) {
   if (input.isTouch) { const kb = input.touchRoot?.querySelector('.b-kit'), cool = G.kit.readyAt > G.time || G.kit.out >= gadget.max; if (kb && kb._cool !== cool) { kb._cool = cool; kb.classList.toggle('cooling', cool); } if (kb && kb._name !== gadget.name) { kb._name = gadget.name; kb.textContent = gadget.name; } }
   const repair = ownRepair(s, inVeh, dt);
   const outLeft = G.outUntil > 0 && G.alive ? Math.max(0, G.outUntil - performance.now() / 1000) : -1;   // (E.BOUNDS)
+  const outS = outLeft >= 0 ? Math.ceil(outLeft) : -1;   // the guard's countdown ticks each second (audio.ui)
+  if (outS !== G.outTick) { if (outS > 0) audio.ui('tick'); G.outTick = outS; }
   hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped, scopeShift: G.scoped ? scopeShift(s, dt) : null }));
   const grenades = hudGrenades, vehList = hudVehicles;   // (kept lists, filled again each frame: the HUD only reads them)
   grenades.length = 0; vehList.length = 0;
@@ -8206,7 +8216,7 @@ function frameBody(now) {
   watchBar();
   if (G.phase === 1) {
     if (G.vote?.open && !G.chatting) for (let i = 0; i < G.vote.options.length; i++) if (input.consume(`Digit${i + 1}`)) castVote(i);   // 1 / 2 / 3 vote on the card
-    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null, G.summary, G.strike);
+    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null, G.summary, G.strike, roundXp());
   } else hud.roundEnd(-1);   // (the labels only while the card is up)
   if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
@@ -9480,7 +9490,7 @@ function vehicleHudInfo(rv) {
   }
   const seats = D.seats.map((_, i) => (i === seat ? 2 : (rv.occ >> i) & 1 ? 1 : 0));
   const fuel = isHeli(rv.type) && G.predVeh ? G.predVeh.fuel ?? 1 : null;
-  return { name: D.name, hp: rv.hp, weapon: D.cable ? ((rv.vy || 0) > 0.2 ? 'UP TO THE MAST' : (rv.vy || 0) < -0.2 ? 'DOWN TO THE VALLEY' : cableTop(rv) ? 'AT THE TOP STATION' : 'AT THE VALLEY STATION') : weapon, ammo, bar, barCol, seats, fuel, cable: !!D.cable,
+  return { name: D.name, type: rv.type, hp: rv.hp, weapon: D.cable ? ((rv.vy || 0) > 0.2 ? 'UP TO THE MAST' : (rv.vy || 0) < -0.2 ? 'DOWN TO THE VALLEY' : cableTop(rv) ? 'AT THE TOP STATION' : 'AT THE VALLEY STATION') : weapon, ammo, bar, barCol, seats, fuel, cable: !!D.cable,
     labels: seatLabels(D) };
 }
 // the vehicle panel's name for each seat, from what the seat does: the armoured train's by its guns (nobody drives
@@ -9712,7 +9722,7 @@ function startGovernor() {
     onExternal: (fps) => {
       if (!fps || browserCapShown || !G.inGame) return;
       browserCapShown = true;
-      hud.notice(`FRAME RATE CAPPED AT ${fps} BY THE BROWSER · POWER SAVING / BATTERY MODE`, '#f2c14e', 6, 1);
+      hud.notice(`FRAME RATE CAPPED AT ${fps} FPS BY THE BROWSER · POWER SAVING / BATTERY MODE`, '#f2c14e', 6, 1);
     },
     apply: ({ gpu: [scale, preset, relief, terrainLite], cpu: level }) => {
       if (renderer.benchSync) return;   // (a benchmark owns the renderer; its done() hands back)
@@ -9890,7 +9900,7 @@ function titleLine(dt) {
   if (G.titleT > 0) return;
   G.titleT = 1;
   const e = G.env, hh = `${String(Math.floor(e.time)).padStart(2, '0')}:${String(Math.floor((e.time % 1) * 60)).padStart(2, '0')}`;
-  $('#mapLine').textContent = `SHEET ${levelLabel(map.level)} · ${hh} · ${skyWord(e.rain, e.cloud)} · WIND ${Math.round(e.windSpeed)} M/S`;
+  $('#mapLine').textContent = `SHEET ${levelLabel(map.level)} · ${hh} · ${skyWord(e.rain, e.cloud)} · WIND ${Math.round(e.windSpeed)} m/s`;
 }
 function skyWord(rain, cloud, key = map?.biome) { return biomeSkyWord(rain, cloud, key); }   // (named for the biome: snow, sand)
 
@@ -9921,7 +9931,7 @@ function requestAid() {
     if (distance <= closest) { closest = distance; target = v; }
   }
   if (target) net.sendCallout(CALLOUT.REPAIR, target.id);
-  else hud.notice('Move closer to a damaged friendly vehicle', '#e9ece4', 1.5, 1);
+  else hud.notice('MOVE CLOSER TO A DAMAGED FRIENDLY VEHICLE', '#e9ece4', 1.5, 1);
 }
 
 // an enemy soldier or vehicle near the crosshair, in sight: { id, veh } (3D spotting, SPOT: the server checks it again)
@@ -9971,7 +9981,7 @@ function baseSpotAim() {
 function pingAtAim() {
   if (!G.alive) { requestAid(); return; }
   const spot = spotTarget();
-  if (spot) { net.sendCallout(CALLOUT.SPOT, spot.id, spot.veh ? 1 : 0, 0); hud.notice('Spotted', '#ff6b5b', 1, 1); return; }
+  if (spot) { net.sendCallout(CALLOUT.SPOT, spot.id, spot.veh ? 1 : 0, 0); hud.notice('SPOTTED', '#ff6b5b', 1, 1); return; }
   const bt = baseSpotAim();
   if (bt >= 0) { net.sendCallout(CALLOUT.SPOT, bt, 2, 0); return; }
   let target = -1, closest = Math.min(innerWidth, innerHeight) * 0.055;
@@ -10013,7 +10023,7 @@ function pingWheel() {
   if (!h.open) { pingAtAim(); return; }
   const kind = WHEEL[h.sel];
   if (kind === undefined) return;
-  if (kind === CALLOUT.BEACON) { if (G.roster.get(G.myId)?.leader) net.sendCallout(CALLOUT.BEACON); else hud.notice('Only the squad leader sets a beacon', '#e9ece4', 1.5, 1); return; }
+  if (kind === CALLOUT.BEACON) { if (G.roster.get(G.myId)?.leader) net.sendCallout(CALLOUT.BEACON); else hud.notice('ONLY THE SQUAD LEADER SETS A BEACON', '#e9ece4', 1.5, 1); return; }
   if (kind === CALLOUT.MEDIC || kind === CALLOUT.AMMO) { net.sendCallout(kind); return; }
   net.sendCallout(kind, 0, h.point[0], h.point[1]);
 }
@@ -10125,9 +10135,9 @@ function waitingPanel() {
     }).join('');
   }
   const left = G.phaseTimer > 0 ? Math.max(1, Math.ceil(G.phaseTimer)) : 0;
-  const label = left ? `STARTING IN ${left}` : mine ? `START MATCH ${kbd('Enter')}` : 'WAITING FOR COMMANDER TO START';
+  const label = left ? `STARTING IN ${left}` : mine ? `START MATCH ${kbd('Enter')}` : 'WAITING FOR THE COMMANDER TO START';
   if (G.waitBtn !== label) {
-    if (left && left !== G.waitLeft) audio.click(left === 1 ? 1800 : 1200, 0.3);   // (a tick each second of the countdown)
+    if (left && left !== G.waitLeft) audio.ui('tick');   // (a tick each second of the countdown; uisound.js's family)
     G.waitBtn = label; G.waitLeft = left; btn.innerHTML = label; btn.disabled = !!left || !mine;
     hud.el.deployInfo.classList.toggle('go', !!left);
   }
@@ -10136,7 +10146,7 @@ function waitingPanel() {
 }
 // the countdown ran out: the battle is on, and whoever is still on the screen goes in now
 function matchBegins() {
-  hud.notice('THE BATTLE BEGINS', '#fff', 3, 3); audio.flagTone(true);
+  hud.notice('THE BATTLE BEGINS', '#fff', 3, 3); audio.ui('go');
   if (!G.alive && !hud.el.deploy.hidden && !G.deployRequested && !G.menuOpen) deployNow();
 }
 $('#requestRevive').addEventListener('click', requestAid);
@@ -10208,7 +10218,7 @@ function showAttachments(prim) {
 const statBar = (v) => '▮'.repeat(Math.max(1, Math.min(5, Math.round(v)))).padEnd(5, '▯');
 function showWeapons() {
   const c = settings.cls, cur = primaryFor(c, settings.prim[c]), el = $('#weaponPick');
-  el.innerHTML = LOADOUTS[c].map((i) => `<button data-prim="${i}"${i === cur ? ' class="on"' : ''}>${PRIMARIES[i].short}<small>${PRIMARIES[i].role}</small></button>`).join('');
+  el.innerHTML = LOADOUTS[c].map((i) => `<button data-prim="${i}"${i === cur ? ' class="on"' : ''}>${icon('kw', PRIMARIES[i].kw, { h: 13 })}${PRIMARIES[i].short}<small>${PRIMARIES[i].role}</small></button>`).join('');
   for (const b of el.querySelectorAll('button')) b.addEventListener('click', () => { settings.prim[c] = Number(b.dataset.prim); try { localStorage.setItem('gl.prim.' + c, b.dataset.prim); } catch { /* no storage */ } playerProfile.touch('prim', settings.prim.slice()); showWeapons(); });
   // its handling, against the AR-7: rate of fire, damage close, reach (where it falls off), control (spread and recoil)
   showAttachments(cur);
@@ -10216,7 +10226,10 @@ function showWeapons() {
   const rate = 3 * R.interval / W.interval, dmg = 3 * W.dmgNear * (W.pellets || 1) / R.dmgNear, reach = 3 * W.farRange / R.farRange, ctrl = 3 * Math.sqrt((R.spreadAds * R.recoil) / (W.spreadAds * W.recoil));
   $('#weaponRole').innerHTML = `<b>${W.name}</b> · ${W.mag} ${W.pellets ? `shells of ${W.pellets} pellets` : 'rounds'}${W.auto ? '' : ', semi-automatic'} · rate ${statBar(rate)} damage ${statBar(dmg)} reach ${statBar(reach)} control ${statBar(ctrl)}`;
 }
-for (const b of document.querySelectorAll('#classPick button')) b.addEventListener('click', () => pickClass(Number(b.dataset.cls), true));
+for (const b of document.querySelectorAll('#classPick button')) {
+  b.innerHTML = `${icon('class', Number(b.dataset.cls), { h: 18 })}<span>${b.textContent}</span>`;   // (icons.js: the class drawn beside its name)
+  b.addEventListener('click', () => pickClass(Number(b.dataset.cls), true));
+}
 // The profile document (public/js/profile.js): what a server has newer than this device - from another device of the
 // same profile - is taken: the callsign, the class and each class's primary and attachments
 playerProfile.onDoc = (f) => {
@@ -10507,7 +10520,7 @@ function refreshKeyHints() {
   hud.el.deployBtn.innerHTML = `DEPLOY ${kbd('Enter')}`; G.waitBtn = '';   // (the match lobby's label: written again next frame)
   pickClass(settings.cls);
   hud.recoach?.();
-  $('#unlockHint').innerHTML = input.device === 'pad' ? '' : 'Click to resume · <b>P</b> menu';
+  $('#unlockHint').innerHTML = input.device === 'pad' ? '' : `Click to resume · ${kbd('P')} menu`;
 }
 input.onDevice = () => refreshKeyHints();
 refreshKeyHints();
@@ -10559,7 +10572,7 @@ $('#resume').addEventListener('click', () => closeMenu());
 // ---- gamepad menu navigation: a highlight moves through the menu's controls ----
 // up/down: next/previous control (in page order, scrolled into view) · left/right: nudge a slider, cycle a list, or
 // move along the tab bar · A: press / toggle / open · B: back (close the pause menu, fold the settings) · LB/RB: tabs
-const padMenu = new PadMenu(input, { onBack: () => {   // B: out of the pause menu, or back from the title's match list (its Back button)
+const padMenu = new PadMenu(input, { onFocus: (el) => uiSound.hover(el), onBack: () => {   // B: out of the pause menu, or back from the title's match list (its Back button)
   if (G.menuOpen) { closeMenu(); return true; }
   if (!G.inGame && lobby.isOpen) { $('#lobbyBack')?.click(); return true; }
   return false;
@@ -10575,7 +10588,7 @@ function closeMenu(silent = false) {
   else if (!silent && !input.locked) input.requestLock();
 }
 // ---- the game's pointer: moves with the captured mouse, clicks / drags / scrolls whatever is under it ----
-input.onCursor = new VirtualCursor().handle;
+input.onCursor = new VirtualCursor({ onHover: (el) => { if (el.matches('button, summary, select, input, [role="option"]')) uiSound.hover(el); } }).handle;
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
 // everything the game puts on screen taken down: Leave match, and a match over (or a kick) that sends us to the title
 function clearGameScreen() {
@@ -10793,6 +10806,33 @@ function voteView() {
   return { open: !!v.open, mine: v.mine, options: v.options.map((o) => ({ name: label(o.level), votes: o.votes })), left: Math.max(0, Math.ceil(G.phaseTimer - 5)) };
 }
 hud.onVote = castVote;
+hud.onSound = (k) => audio.ui(k);   // (the round-end card's numbers counting, a promotion)
+// The XP bar on the round-end card (hud.js xpHtml): where we stood when we first joined this server - its record of our
+// profile, /api/profile, which counts finished sessions - plus the rounds this page has seen end since, each worth what
+// the server counts it (shared/ranks.js xpOf: score, a win, the medals). No bar without a profile record here (a server
+// keeping none: our roster level is 0).
+const xpTrack = { base: null, asked: false, gained: 0, rounds: new Map() };
+function askXpBase() {
+  if (xpTrack.asked) return;
+  xpTrack.asked = true;
+  let pid = '';
+  try { pid = playerProfile.ensure(); } catch { return; }
+  if (!pid) return;
+  fetch(`/api/profile?pid=${encodeURIComponent(pid)}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))
+    .then((d) => { if (Number.isFinite(d?.record?.standing?.xp)) xpTrack.base = d.record.standing.xp; else if (d?.kept && !d.record) xpTrack.base = 0; }).catch(() => { xpTrack.asked = false; });   // ({ kept, record }: no record yet, a new profile here)
+}
+function roundXp() {
+  if (xpTrack.base == null || !G.summary || G.winner < 0 || !G.roster.get(G.myId)?.level) return null;
+  let r = xpTrack.rounds.get(G.round);
+  if (!r) {
+    const S = G.summary;
+    let medals = 0; for (let m = S.medals; m; m &= m - 1) medals++;
+    const before = xpTrack.base + xpTrack.gained, gain = xpOf({ score: S.score, wins: G.winner === G.team ? 1 : 0, medals });
+    xpTrack.gained += gain;
+    xpTrack.rounds.set(G.round, r = { before, after: before + gain });
+  }
+  return r;
+}
 hud.onMedalShown = () => audio.medal?.();   // (a medal's toast: a bright three-note figure)
 // the deploy screen's line about the match we're in: its name, and a private one's code to pass on
 function matchLine(m) {
@@ -10962,11 +11002,11 @@ startSpectating();
   const hh = typeof s.time === 'number' ? `${String(Math.floor(s.time)).padStart(2, '0')}:${String(Math.floor((s.time % 1) * 60)).padStart(2, '0')}` : '--:--';
   const rain = s.rain || 0, cloud = typeof s.cloud === 'number' ? s.cloud : rain > 0 ? 0.95 : 0.3;
   const sky = skyWord(rain, cloud, s.biome);
-  const wind = typeof s.wind === 'number' ? ` · WIND ${Math.round(s.wind)} M/S` : '';
+  const wind = typeof s.wind === 'number' ? ` · WIND ${Math.round(s.wind)} m/s` : '';
   $('#mapLine').textContent = `SHEET ${levelLabel(s.level ?? s.seed ?? 1337)} · ${hh} · ${sky}${wind}`;
   if (G.round === null && typeof s.time === 'number') { G.menuHour = s.time; G.env.time = s.time; G.env.rain = rain; G.env.cloud = cloud; G.env.wet = rain; }
   if (PLAY_ON_LOAD) openLobby();
-}).catch(() => { $('#serverInfo').textContent = APP_HOME ? 'Not connected to a server' : 'Server offline — retrying'; if (!map) initWorld(1337); });
+}).catch(() => { $('#serverInfo').textContent = APP_HOME ? 'Not connected to a server' : 'Server offline — retrying…'; if (!map) initWorld(1337); });
 
 // The server runs a different protocol (a new build): the engine updates the service worker and reloads onto the new
 // build (title screen or in game), at most two tries a minute so a client newer than its server doesn't loop.
@@ -10983,23 +11023,23 @@ function protocolReload() {
   return true;
 }
 function waitForServer(theirs) {
-  const say = (v) => hud.setConn(`Server is on an older version (${v}, this page ${PROTOCOL_VERSION}) — restart the server; waiting for it…`);
+  const say = (v) => hud.setConn({ kind: 'update', title: 'SERVER OUT OF DATE', detail: `The server is on version ${v}, this page ${PROTOCOL_VERSION}. Restart the server; waiting for it…` });
   say(theirs);
   if (!G.inGame) $('#menuMsg').textContent = 'The server is older than this page: restart it to play.';
   const poll = () => fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()).then((s) => {
     if (s.version === PROTOCOL_VERSION) return location.reload();
     if (s.version > PROTOCOL_VERSION) { protoWait = null; return updateReload(); }
     say(s.version); setTimeout(poll, 3000);
-  }).catch(() => { hud.setConn('Server offline — waiting for it…'); setTimeout(poll, 3000); });
+  }).catch(() => { hud.setConn({ kind: 'offline', detail: 'Waiting for it to come back…' }); setTimeout(poll, 3000); });
   setTimeout(poll, 3000);
 }
 function updateReload() {
   return reloadForUpdate({
     key: 'gl.protoReload',
-    onLimit: () => hud.setConn('Server is on a different version — retrying shortly'),
+    onLimit: () => hud.setConn({ kind: 'update', detail: 'The server is on a different version. Retrying shortly…' }),
     // reloading didn't bring the server's build: if it is newer than this page, the cached worker is stuck - clear it
     stale: () => fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()).then((s) => typeof s.version === 'number' && s.version > PROTOCOL_VERSION),
-    onStart: () => { hud.setConn('Updating to the new version…'); if (G.inGame) hud.notice('UPDATING TO THE NEW VERSION', '#f2c14e', 6, 3); },
+    onStart: () => { hud.setConn({ kind: 'update', detail: 'Updating to the new version…' }); if (G.inGame) hud.notice('UPDATING TO THE NEW VERSION', '#f2c14e', 6, 3); },
   });
 }
 
@@ -11090,7 +11130,7 @@ async function runBenchSuite(kind = 'quick') {
   G.benching = true; G.benchFreeze = true;
   const t0 = performance.now();
   $('#benchClose').onclick = null; $('#benchNote').textContent = '';
-  box.hidden = false; box.classList.add('running'); out.textContent = ''; $('#benchCopy').hidden = true; $('#benchClose').textContent = 'Cancel';
+  box.hidden = false; box.classList.add('running'); out.textContent = ''; $('#benchCopy').hidden = true; $('#benchClose').textContent = 'CANCEL';
   const say = (t) => { msg.textContent = t; };
   const result = { source: 'button', kind, repeat: suite.views.repeat || 1, frozen: true, ...benchContext() };
   try {
@@ -11128,12 +11168,12 @@ async function runBenchSuite(kind = 'quick') {
     box.classList.remove('running');
     say(`Done${telemetry ? ' · sent to the server' : ''}`);
     out.innerHTML = benchTable(result);
-    $('#benchCopy').hidden = false; $('#benchClose').textContent = 'Close';
+    $('#benchCopy').hidden = false; $('#benchClose').textContent = 'CLOSE';
     $('#benchCopy').onclick = () => navigator.clipboard?.writeText(JSON.stringify(result)).then(() => say('Copied as JSON'), () => say('Could not copy'));
   } catch (e) {
     box.classList.remove('running');
     say(e.message === 'cancelled' ? 'Cancelled' : `Stopped: ${e.message}`);
-    $('#benchClose').textContent = 'Close';
+    $('#benchClose').textContent = 'CLOSE';
   } finally {
     G.benching = false; G.benchFreeze = false; benchAbort = null;
     if (result.useless && gov) { const P = gpuPolicy(); renderer.maxScale = targetScale(P); gov.setPolicy(P); }   // (Auto's list without them, from now on)
@@ -11213,7 +11253,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { hdtex, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
+window.BF = { hdtex, iconSheet, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and

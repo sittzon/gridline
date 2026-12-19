@@ -4,12 +4,13 @@
 // chat line to the commander alone and announces what was done to everyone.
 import { TEAM_NAMES, TEAM_WORD_RE, teamOfWord } from '/shared/constants.js';
 import { levelLabel } from '/shared/levels.js';
+import { kbd } from './hud.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const HOURS = { dawn: 6, morning: 9, noon: 12, afternoon: 15.5, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 const WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard', 'snow', 'sand'];
-export const CHAT_HELP = '/time 06:30 · /weather storm · /bots 0-100 · /map next|<map> · /reset · /teams · /kick /mute /team /handover <name> · /public · /private · /code · /end · /accept · /decline';
+export const CHAT_HELP = '/time 06:30 · /weather storm · /bots 0–100 · /map next|<map> · /reset · /teams · /kick /mute /team /handover <name> · /public · /private · /code · /end · /accept · /decline';
 
 export class CommandUi {
   // ctx: { net, G, hud }
@@ -81,6 +82,7 @@ export class CommandUi {
     if (!secs) { this.offerUntil = 0; el.hidden = true; return; }
     this.offerUntil = performance.now() + secs * 1000;
     el.querySelector('.why').textContent = `${why}. Take command of the match?`;
+    $('#offerYes').innerHTML = `ACCEPT ${kbd('Y')}`; $('#offerNo').innerHTML = `DECLINE ${kbd('N')}`;   // (key caps for the device in use)
     el.hidden = false;
     const tick = () => {
       const left = Math.ceil((this.offerUntil - performance.now()) / 1000);
@@ -115,7 +117,7 @@ export class CommandUi {
       return a && Number.isFinite(h) && h >= 0 && h < 24 ? { cmd, hour: h } : '/time 06:30, 21.5 or dawn / noon / dusk / night';
     }
     if (cmd === 'weather') return WEATHERS.includes(a) ? { cmd, mode: a } : `/weather ${WEATHERS.slice(0, 5).join(' | ')}`;
-    if (cmd === 'bots') { const v = Number(a.replace('%', '')); return a && v >= 0 && v <= 100 ? { cmd, difficulty: v } : '/bots 0-100'; }
+    if (cmd === 'bots') { const v = Number(a.replace('%', '')); return a && v >= 0 && v <= 100 ? { cmd, difficulty: v } : '/bots 0–100'; }
     if (cmd === 'map') return a ? { cmd, level: a === 'next' ? 'next' : /^\d+$/.test(a) ? Number(a) : a } : '/map next, a seed or a map';
     if (['reset', 'teams', 'public', 'private', 'code', 'end'].includes(cmd)) return { cmd };
     if (['kick', 'mute', 'handover', 'team'].includes(cmd)) {

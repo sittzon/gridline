@@ -7,6 +7,9 @@ import { AudioCore } from '/fieldkit/audio/core.js';
 const FAR_BOOMS = { perMin: 36, burst: 6, near: 700 };
 const IMPACTS = ['impact_dirt', 'impact_wood', 'impact_stone', 'impact_metal', 'impact_glass'];
 
+// the least time between two of one interface sound (Audio.ui), by kind
+const UI_GAP = { hover: 0.045, press: 0.06, back: 0.08, tab: 0.08, error: 0.25, deploy: 0.5, tick: 0.3, go: 0.5, promote: 1, count: 0.035 };
+
 export class Audio extends AudioCore {
   ready() { this.startAmbience(); this._warmBuffers(); }
   // The vehicles' sample buffers, made ahead: built the first time a vehicle came within earshot, they took that
@@ -585,6 +588,34 @@ export class Audio extends AudioCore {
     const c = this._chain(null, 0.22);
     if (!c) return;
     [262, 330, 392].forEach((f, i) => this._mallet(c.out, c.when + i * 0.09, f, i === 2 ? 1 : 0.7));
+  }
+  // The interface's own sounds (docs/polish-plan.md 4c): the flag tones' felt mallet, small and dry, one family -
+  //   hover   a breath of the bar's top mode          press   one short note (C)       back   the note falling a fourth
+  //   tab     a pair, quick, a step apart              error   a low double knock       deploy C, G, C rising, the felt heard
+  //   tick    a countdown second (high, short)         go     its last: the octave below, longer
+  // They go past the world's gate (audio.world shuts the battle the title watches) into the mix, so they're heard on
+  // every screen at the player's volume; each kind spaced at least UI_GAP s from its last (a pointer run along a list
+  // isn't a drum roll). uiLevel 0 turns them off (Settings > Audio, gl.uiSound).
+  ui(kind) {
+    if (!this._live() || !(this.uiLevel ?? 1)) return;
+    const ctx = this.ctx, now = ctx.currentTime, last = (this._uiLast ||= {});
+    if (now - (last[kind] ?? -9) < (UI_GAP[kind] ?? 0.05)) return;
+    last[kind] = now;
+    if (!this._uiBus) { this._uiBus = ctx.createGain(); this._uiBus.connect(this.mix); }
+    this._uiBus.gain.value = 0.32 * (this.uiLevel ?? 1);
+    const o = this._uiBus, t = now + 0.005, m = (f, dt, g) => this._mallet(o, t + dt, f, g);
+    switch (kind) {
+      case 'hover': this._tone(o, t, 0.06, 1046, 1044, 0.035); this._noise(o, t, 0.012, { type: 'highpass', freq: 3000, gain: 0.03, decay: 0.012 }); break;
+      case 'press': m(523, 0, 0.5); break;
+      case 'back': m(523, 0, 0.42); m(392, 0.07, 0.42); break;
+      case 'tab': m(659, 0, 0.32); m(587, 0.05, 0.28); break;
+      case 'error': m(185, 0, 0.6); m(175, 0.09, 0.6); this._noise(o, t, 0.05, { type: 'lowpass', freq: 600, gain: 0.25, decay: 0.05 }); break;
+      case 'deploy': m(262, 0, 0.42); m(392, 0.08, 0.46); m(523, 0.16, 0.6); break;
+      case 'tick': this._tone(o, t, 0.12, 1318, 1316, 0.18); this._noise(o, t, 0.015, { type: 'lowpass', freq: 1600, gain: 0.08, decay: 0.015 }); break;
+      case 'go': m(659, 0, 0.7); this._tone(o, t, 0.5, 1318, 1316, 0.06); break;
+      case 'promote': [392, 523, 659, 784].forEach((f, i) => m(f, i * 0.11, i === 3 ? 0.9 : 0.6)); break;
+      case 'count': this._tone(o, t, 0.03, 1760 + Math.random() * 60, 1760, 0.025); break;
+    }
   }
   // a felt mallet on a wooden bar: the fundamental rings, the bar's fourth-harmonic mode dies fast (it carries the
   // note on a phone's speaker), a faint tenth and a soft knock for the felt

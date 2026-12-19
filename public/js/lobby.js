@@ -7,6 +7,7 @@
 //
 // The list comes from GET /api/matches (public matches only; never a code), polled while the lobby is open.
 import { JOIN } from '/shared/protocol.js';
+import { kbd } from './hud.js';
 import { levelLabel } from '/shared/levels.js';
 import { biome } from '/shared/biomes.js';
 
@@ -78,14 +79,14 @@ export class LobbyScreen {
           + `<span class="mmap">${m.roundsToWin ? `${m.series[0]}–${m.series[1]} of ${m.roundsToWin} · ` : ''}${esc(label(m.level))} · ${esc(biome(m.biome).name.toLowerCase())}</span>`
           + `<span class="mscore">${m.phase === 2 ? (m.starting ? 'STARTING' : 'IN LOBBY') : m.phase === 1 ? 'ROUND OVER' : `<i class="n">${t[0]}</i> · <i class="s">${t[1]}</i>`}</span>`
           + `</button>`;
-      }).join('') || '<p class="none">No battles running</p>';
+      }).join('') || '<p class="none">No matches running</p>';
       for (const b of el.querySelectorAll('button')) b.onclick = () => this.pick(Number(b.dataset.id));
     }
     const sel = rows.find((m) => m.id === this.selected);
     $('#lobbySheet').textContent = sel?.level !== undefined ? `SHEET ${label(sel.level)} · ${hhmm(sel.time)}` : '';
     const btn = $('#lobbyJoin');
     btn.disabled = !sel || (sel.humans >= sel.maxPlayers);
-    btn.innerHTML = sel && sel.humans >= sel.maxPlayers ? 'FULL' : 'JOIN MATCH <kbd>Enter</kbd>';
+    btn.innerHTML = sel && sel.humans >= sel.maxPlayers ? 'FULL' : `JOIN MATCH ${kbd('Enter')}`;
   }
 
   // pick a match: the title's camera goes to watch it

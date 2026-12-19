@@ -888,6 +888,27 @@ once per round, never on a mid-round join.
   server full), not a line of text.
 - **A consistency sweep:** capitalisation, units, key caps, spacing and wording across every screen, phones
   included.
+- *Done (2026-12-19):* **icons** - `public/js/icons.js` draws every kill weapon (KW), the classes, vehicles (VT),
+  gadgets and the wait states as inline SVG in the text's colour (`icon(kind, id, { h, title })`; `BF.iconSheet()`
+  lists them): in the kill feed (the weapon, a headshot's mark), the death card and killcam, the deploy screen's
+  class and weapon picks and its spawn rows (a squadmate's vehicle, the beacon, bomber, train), the vehicle panel, the
+  ammo panel and gadget line, and the scoreboard (each player's class). **Motion** - toasts, feeds and chat lines on
+  the shared tokens (`--t-fast` / `--t` / `--t-slow`, `--t-out`, `--spring`; new feed lines slide in); the tickets
+  count down to the snapshot's (`MOTION.tickets`), a drop of five or more flashing the side's number; the round-end
+  card's numbers count up as it arrives (`countUp`, `MOTION.count`) and an **XP bar** fills under our round from where
+  we stood (this server's record, `/api/profile`, plus the rounds this page saw end, `roundXp` in `main.js`, each as
+  `xpOf` counts it), a promotion stopping at the full bar with the new level and rank lit (`xpShow`) and its sound.
+  **Sound** - `audio.ui(kind)`: hover, press, back, tab, error, deploy, tick, go, promote, count in the flag tones'
+  mallet voice, past the world's gate into the mix (so heard on the title); wired once on the document
+  (`public/js/uisound.js`: any button, select or summary sounds by itself, `data-ui` picks by hand), the pad's focus
+  and the game's pointer (`PadMenu`'s `onFocus`, `VirtualCursor`'s `onHover`), the match's start countdown and the
+  combat line's; Settings > Audio > Interface sounds (`gl.uiSound`). **States** - `hud.setConn` takes
+  `{ kind, title, detail, progress }`: a card under the tickets with a drawn mark, heading, detail and a bar while the
+  map loads, for connecting, loading, reconnecting, offline, a new version, server full and turned away (a line of
+  text still works: its kind from the words, `connKind`). **Sweep** - an audit of every screen's wording: notices all
+  upper case, `S` / ` m` / `m/s` units, key caps through `kbd()` (join, the offer card, resume), British spelling
+  (NEUTRALISED, ARMOUR), curly apostrophes, ellipses on every wait, one name each (squad beacon, sprint, bot skill,
+  spawn point), the best K/D as a ratio.
 
 ### 4d. Options and accessibility - M
 Key and button remapping (the controls sheet is generated from `CONTROLS`, so the table becomes editable);

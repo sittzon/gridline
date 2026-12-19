@@ -12,7 +12,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const ago = (t) => {
   if (!t) return 'not seen here yet';
   const m = (Date.now() - t) / 60000;
-  return m < 60 ? 'seen within the hour' : m < 1440 ? `seen ${Math.round(m / 60)} h ago` : m < 2880 ? 'seen yesterday' : `seen ${Math.round(m / 1440)} days ago`;
+  return m < 60 ? 'seen within the hour' : m < 1440 ? `seen ${Math.round(m / 60)} hours ago` : m < 2880 ? 'seen yesterday' : `seen ${Math.round(m / 1440)} days ago`;
 };
 
 export class FriendsUI {
@@ -44,7 +44,7 @@ export class FriendsUI {
     // in play: a new request, or a friend come into this match, said on screen
     const req = new Set(d.requests.map((r) => r.pid)), here = new Set(d.friends.filter((f) => f.here).map((f) => f.pid));
     if (!first && this.inGame()) {
-      for (const r of d.requests) if (!this.seenRequests?.has(r.pid)) this.notify(`${r.name} wants to be your friend: see the menu’s Friends tab`);
+      for (const r of d.requests) if (!this.seenRequests?.has(r.pid)) this.notify(`${r.name} wants to be your friend: see Friends in the menu`);
       for (const f of d.friends) if (f.here && !this.seenHere?.has(f.pid)) this.notify(`${f.name} joined the match`);
     }
     this.seenRequests = req; this.seenHere = here;

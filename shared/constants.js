@@ -136,7 +136,7 @@ export const SQUAD_NAMES = ['Able', 'Baker', 'Charlie', 'Dog', 'Echo', 'Fox', 'G
 // the whole team, E.SPOT: SPOT), the squad leader's spawn beacon (BEACON). The squad leader's flag, go and defend
 // callouts are orders (ORDER): they last, bots follow them, and following one pays.
 export const CALLOUT = { OBJECTIVE: 0, DANGER: 1, REVIVE: 2, REPAIR: 3, GO: 4, DEFEND: 5, MEDIC: 6, AMMO: 7, SPOT: 8, BEACON: 9 };
-export const CALLOUT_LABELS = ['Objective', 'Danger', 'Revive', 'Repair', 'Move here', 'Defend here', 'Need medic', 'Need ammo', 'Spotted', 'Spawn beacon'];
+export const CALLOUT_LABELS = ['Objective', 'Danger', 'Revive', 'Repair', 'Move here', 'Defend here', 'Need medic', 'Need ammo', 'Spotted', 'Squad beacon'];
 // 3D spotting (CALLOUT.SPOT, aimed at an enemy within `range` and `cone` rad of the aim, in sight): marked for the
 // spotter's whole team for `secs`; a kill on it by a teammate pays the spotter `assist`. Bots spot what they fight.
 export const SPOT = { range: 180, cone: 0.09, secs: 7, assist: 10, every: 1.5 };

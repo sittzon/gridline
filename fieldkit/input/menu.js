@@ -7,12 +7,12 @@ import { clamp } from '../core/math.js';
 // opens (a text input takes the keyboard), B calls onBack (or folds an open <details>), LB/RB switch tabs.
 // Call update(root, first) once a frame with the open menu's root (null when none is open).
 export class PadMenu {
-  constructor(input, { focusClass = 'pfocus', onBack = null } = {}) { this.input = input; this.focusClass = focusClass; this.onBack = onBack; this.focus = null; }
+  constructor(input, { focusClass = 'pfocus', onBack = null, onFocus = null } = {}) { this.input = input; this.focusClass = focusClass; this.onBack = onBack; this.onFocus = onFocus; this.focus = null; }
   setFocus(el) {
     if (this.focus === el) return;
     if (this.focus) this.focus.classList.remove(this.focusClass);
     this.focus = el;
-    if (el) { el.classList.add(this.focusClass); el.scrollIntoView({ block: 'nearest' }); }
+    if (el) { el.classList.add(this.focusClass); el.scrollIntoView({ block: 'nearest' }); this.onFocus?.(el); }
   }
   update(root, first) {
     const input = this.input;
@@ -63,9 +63,9 @@ export class PadMenu {
 // it, `hoverClass` on the control under it, clicks, slider drags, select cycling and wheel scrolling. A click on a
 // canvas is passed on as a pointerdown (a map to click on). Install it as the input's onCursor.
 export class VirtualCursor {
-  constructor({ id = 'vcursor', hoverClass = 'vhover' } = {}) {
+  constructor({ id = 'vcursor', hoverClass = 'vhover', onHover = null } = {}) {
     const el = this.el = document.createElement('div'); el.id = id; el.hidden = true; document.body.appendChild(el);
-    this.hoverClass = hoverClass; this.hover = null; this.drag = null;
+    this.hoverClass = hoverClass; this.onHover = onHover; this.hover = null; this.drag = null;
     this.handle = this.handle.bind(this);
   }
   static scrollableAt(el) {
@@ -87,7 +87,7 @@ export class VirtualCursor {
     if (kind === 'move') {
       if (this.drag) { VirtualCursor.setRange(this.drag, x); return; }
       const h = el && el.closest('button, summary, select, label, input');
-      if (h !== this.hover) { if (this.hover) this.hover.classList.remove(this.hoverClass); this.hover = h; if (h) h.classList.add(this.hoverClass); }
+      if (h !== this.hover) { if (this.hover) this.hover.classList.remove(this.hoverClass); this.hover = h; if (h) { h.classList.add(this.hoverClass); this.onHover?.(h); } }
     } else if (kind === 'down' && arg === 0 && el) {
       if (el instanceof HTMLCanvasElement) { el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, button: 0 })); return; }
       if (el instanceof HTMLInputElement && el.type === 'range') { this.drag = el; VirtualCursor.setRange(el, x); return; }
