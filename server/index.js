@@ -67,6 +67,7 @@ const houseOptions = (() => { try { return {
   maxPlayers: Number(env.MAX_PLAYERS || 32),
   bots: Number(env.BOTS ?? 16),
   botFill: env.BOT_FILL !== '0',
+  ferry: env.FERRY !== '0',   // bots ferrying idle vehicles to the front on the HC-40's sling (server/bots.js planFerry)
   airdrop: env.AIRDROP !== '0',   // the transport planes' pass at each round's start, and the deploy screen's Airdrop (shared/flyover.js)   // each level its own number of bots (big levels full, the rest half to full); BOT_FILL=0: BOTS everywhere
   dayMinutes: Number(env.DAY_MINUTES ?? 24),
   startHour: Number(env.START_HOUR ?? 12.5),

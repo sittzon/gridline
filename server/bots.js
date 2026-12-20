@@ -2,9 +2,10 @@
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { concealment } from '../shared/grass.js';
 import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE } from '../shared/constants.js';
-import { KIND } from '../shared/map.js';
+import { KIND, WATER_LEVEL } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
-import { VT, VW, VDEF, seatWorld, entryOf, toWorld, distToVehicle, isHeli, isAir, bombFall, PLANE } from '../shared/vehicles.js';
+import { VT, VW, VDEF, seatWorld, entryOf, toWorld, distToVehicle, isHeli, isAir, bombFall, PLANE, HELI_CEILING } from '../shared/vehicles.js';
+import { SLING, liftY } from '../shared/sling.js';
 
 // Strike mode's bots (docs/strike-plan.md, phase 5): attackers take a bomber share of the time (air), a bot pilot's
 // bomb run (run: the bombsight within on m of its target lets the stick go; extend: flies out until the bombs' throw
@@ -17,6 +18,14 @@ import { VT, VW, VDEF, seatWorld, entryOf, toWorld, distToVehicle, isHeli, isAir
 // target well before the release; the target nearest that player's line of sight (within `cone` rad of it: by angle,
 // since a ray to the ground from far off stops short on whatever stands in front) is flown at, rechecked every `every`
 // ticks while the release is more than `hold` m off
+// Ferrying (docs/sling-plan.md, phase 5): a bot spawning within `reach` m of a free HC-40 now and then (chance) flies a
+// friendly ground vehicle standing empty within `idle` m of it to the front on the sling (`trip` m at least): to the held flag nearest a
+// flag it doesn't hold (`far` m or more from the vehicle), set down `near` m from it on the side away from that flag, where spawners there take it -
+// or, holding none forward, `short` m short of the flag it doesn't hold. It climbs to `clear` m over the highest ground
+// along each leg (plus the load hanging under it), never over the ceiling less `margin`, sets it down, lets go, flies
+// home and lands; `secs` s and it gives up and goes home; shot under `hurt` of its health it sets the load down where it is. A bot in a vehicle slung under an enemy transport bails out
+// over `bail` m up (its parachute armed)
+export const BOT_FERRY = { chance: 0.3, reach: 90, idle: 130, far: 150, trip: 120, near: [25, 40], short: [90, 130], clear: 18, margin: 4, secs: 200, bail: 15, cruise: 26, hurt: 0.5 };
 export const BOT_CREW = { crewOut: 140, cone: 0.14, every: 20, hold: 260 };
 export const BOT_STRIKE = { bunker: 1.2, air: 0.4, on: 10, out: 380, alt: 150, look: 260, flak: 900, lead: 0.8, leadSkill: 0.2, gun: 0.75, mend: 160 };
 
@@ -70,7 +79,7 @@ export class BotBrain {
 
   onSpawn() {
     this.yaw = this.p.s.yaw; this.pitch = 0; this.target = null; this.targetVeh = null; this.nextGoalTick = 0; this.weapon = 0;
-    this.wantVeh = null; this.route = null; this.goal = null;
+    this.wantVeh = null; this.route = null; this.goal = null; this.ferry = null;
     this.cover = null; this.suppressedUntil = 0; this.detourUntil = 0; this.reverseUntil = 0;
     this.dropMast(); this.avenge = null; this.job = null; this.run = null;
     // a defending engineer deployed by a downed part of the base: that first, no vehicle
@@ -84,6 +93,8 @@ export class BotBrain {
         v.claim = this.p.id; v.claimUntil = g.tick + TICK_RATE * (VDEF[v.type].remote ? 40 : 20); this.wantVeh = v; return;   // (a remote gun: the walk in to its post is longer)
       }
     }
+    // a ferry: a free HC-40 here and an idle vehicle of ours to fly to the front on its sling (BOT_FERRY)
+    if (this.g.ferry && Math.random() < BOT_FERRY.chance && this.planFerry()) return;
     // grab a free ground vehicle at the depot
     if (Math.random() < 0.55) {
       const g = this.g, s = this.p.s;
@@ -903,6 +914,127 @@ export class BotBrain {
     return null;
   }
 
+  // ---- ferrying a vehicle on the HC-40's sling (BOT_FERRY) ----
+  // The plan, made at the HQ on spawning: the transport, the load, where to set it down. false: none to be had
+  planFerry() {
+    const g = this.g, p = this.p, s = p.s, F = BOT_FERRY;
+    if (g.strike) return false;
+    const heli = g.vehicles.find((v) => v.type === VT.TRANSPORT && v.alive && !v.hidden && v.team === p.team && v.onGround && v.load < 0
+      && !v.occ.some((o) => o >= 0) && !(v.claim >= 0 && v.claim !== p.id && g.tick < v.claimUntil) && Math.hypot(v.x - s.x, v.z - s.z) < F.reach);
+    if (!heli) return false;
+    const held = (i) => g.flags[i]?.owner === p.team;
+    const open = g.map.flags.map((_, i) => i).filter((i) => !held(i) && !g.map.flags[i].bunker);
+    if (!open.length) return false;
+    for (const L of g.vehicles) {
+      const LD = VDEF[L.type];
+      if (!L.alive || L.hidden || !LD.sling || LD.boat || L.team !== p.team || L.slung >= 0 || L.load >= 0 || L.occ.some((o) => o >= 0) || !L.onGround) continue;
+      if ((L.claim >= 0 && L.claim !== p.id && g.tick < L.claimUntil) || Math.hypot(L.x - heli.x, L.z - heli.z) > F.idle) continue;
+      // where to: the held flag nearest a flag we don't hold, else short of the nearest one we don't hold
+      let best = null, bd = Infinity;
+      g.map.flags.forEach((f, i) => {
+        if (!held(i) || f.bunker || Math.hypot(f.x - L.x, f.z - L.z) < F.far) return;
+        for (const j of open) { const o = g.map.flags[j], d = Math.hypot(o.x - f.x, o.z - f.z); if (d < bd) { bd = d; best = { f, toward: { x: 2 * f.x - o.x, z: 2 * f.z - o.z }, k: F.near }; } }   // (on its side away from the fight)
+      });
+      if (!best) {
+        for (const j of open) { const o = g.map.flags[j], d = Math.hypot(o.x - L.x, o.z - L.z); if (d >= F.far && d < bd) { bd = d; best = { f: o, toward: L, k: F.short }; } }
+      }
+      if (!best) continue;
+      const drop = this.dropSpot(best.f, best.toward, best.k, LD);
+      if (!drop || Math.hypot(drop[0] - L.x, drop[1] - L.z) < F.trip) continue;
+      const lm = LD.sling.mass, ceil = HELI_CEILING - SLING.ceil * lm - F.margin;
+      const hang = SLING.len + liftY(LD) - SLING.hook;
+      if (this.legClear(heli.x, heli.z, L.x, L.z) + F.clear > ceil || this.legClear(L.x, L.z, drop[0], drop[1]) + F.clear + hang > ceil) continue;   // (too high to carry it over)
+      heli.claim = L.claim = p.id; heli.claimUntil = L.claimUntil = g.tick + TICK_RATE * F.secs;
+      this.ferry = { heli: heli.id, load: L.id, drop, stage: 'pick', until: g.tick + TICK_RATE * F.secs, home: [heli.x, heli.z], fire: 0 };
+      this.wantVeh = heli;
+      return true;
+    }
+    return false;
+  }
+  // a level, dry spot clear of what's built, k[0]-k[1] m from flag f on the side toward `toward`
+  dropSpot(f, toward, k, LD) {
+    const map = this.g.map, r = (LD.half ? Math.max(LD.half[0], LD.half[2]) : 2) + 1.5, pb = (map.playBound ?? 188) - 10;
+    const a0 = Math.atan2(toward.x - f.x, toward.z - f.z), tmp = [];
+    for (let t = 0; t < 24; t++) {
+      const d = k[0] + (k[1] - k[0]) * ((t * 7) % 24) / 23, a = a0 + (t % 2 ? 1 : -1) * Math.floor(t / 2) * 0.35;
+      const x = f.x + Math.sin(a) * d, z = f.z + Math.cos(a) * d;
+      if (Math.abs(x) > pb || Math.abs(z) > pb) continue;
+      const h = map.heightAt(x, z);
+      if (h < WATER_LEVEL + 0.4) continue;
+      if (Math.max(...[[r, 0], [-r, 0], [0, r], [0, -r]].map(([ox, oz]) => Math.abs(map.heightAt(x + ox, z + oz) - h))) > 1.2) continue;
+      if (map.queryBoxes(x - r, h - 1, z - r, x + r, h + 30, z + r, tmp).some((b) => !map.alive || map.alive[b.id])) continue;
+      return [x, z];
+    }
+    return null;
+  }
+  // the highest ground along a leg (every 8 m, and 20 m either side of its line)
+  legClear(x0, z0, x1, z1) {
+    const map = this.g.map, d = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.ceil(d / 8)), ux = (x1 - x0) / (d || 1), uz = (z1 - z0) / (d || 1);
+    let top = -Infinity;
+    for (let i = 0; i <= n; i++) {
+      const x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n;
+      for (const o of [0, 20, -20]) top = Math.max(top, map.heightAt(x - uz * o, z + ux * o));
+    }
+    return Math.max(top, WATER_LEVEL);
+  }
+  // Flying the HC-40 on a ferry: up to the load, hooked; over to the drop spot, lowered until it rests, let go; home,
+  // landed, out. Steered by the velocity the flight model asks for: the nose at the target from afar, sideways and fore
+  // and aft over it close in, the height by climbing (JUMP), sinking (CROUCH) or holding
+  thinkFerry(v, D) {
+    const g = this.g, F = this.ferry, B = BOT_FERRY;
+    const L = g.vehicles[F.load], LD = L && VDEF[L.type];
+    if (g.tick > F.until && F.stage !== 'home') F.stage = v.load >= 0 ? 'lower' : 'home';
+    if (F.stage === 'pick' && v.load === F.load) F.stage = 'carry';
+    if (F.stage === 'pick' && (!L || !L.alive || L.slung >= 0 || L.occ[0] >= 0)) F.stage = 'home';
+    if ((F.stage === 'carry' || F.stage === 'lower') && v.load < 0) F.stage = 'home';
+    if (F.stage === 'carry' && v.hp < D.hp * B.hurt) { F.drop = [v.x, v.z]; F.stage = 'lower'; }   // (shot up: set it down here)
+    // resting on something over the ground (a roof, a wall it swung onto): lift it off again before letting go
+    const perched = F.stage === 'lower' && L && L.onGround && L.y - g.map.heightAt(L.x, L.z) > 1.2;
+    if (perched) F.lift = g.tick + TICK_RATE * 3;
+    let tx, tz, ty, close = 8;
+    const hang = LD ? SLING.len + liftY(LD) - SLING.hook : 0;
+    if (F.stage === 'pick') {
+      tx = L.x; tz = L.z;
+      const over = L.y + liftY(LD) + 10 - SLING.hook, d = Math.hypot(tx - v.x, tz - v.z);
+      ty = d > 25 ? Math.max(over, this.legClear(v.x, v.z, tx, tz) + B.clear) : over;
+      close = 2.5;
+    } else if (F.stage === 'carry' || F.stage === 'lower') {
+      [tx, tz] = F.drop;
+      const d = Math.hypot(tx - v.x, tz - v.z), gy = g.map.heightAt(tx, tz);
+      if (F.stage === 'carry' && d < 6 && Math.hypot(v.vx, v.vz) < 2.5) F.stage = 'lower';
+      ty = F.stage === 'lower' ? gy + hang - 1.5 + (g.tick < (F.lift || 0) ? 7 : 0) : Math.max(gy + hang + 6, this.legClear(v.x, v.z, tx, tz) + B.clear + hang);
+      close = 2.5;
+    } else {
+      [tx, tz] = F.home;
+      const d = Math.hypot(tx - v.x, tz - v.z);
+      ty = d > 12 ? this.legClear(v.x, v.z, tx, tz) + B.clear : g.map.heightAt(tx, tz) - 2;
+      if (v.onGround && d < 20) { this.ferry = null; return this.push(this.use(true), 0, 0); }   // landed: out
+    }
+    // the nose at the target while it's far; close in, fore and aft and sideways at it on the heading it has
+    const dx = tx - v.x, dz = tz - v.z, d = Math.hypot(dx, dz);
+    if (d > close * 3) this.yaw = Math.atan2(-dx, -dz);
+    else this.yaw = v.yaw;
+    const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), ahead = dx * fx + dz * fz, right = dx * -fz + dz * fx;
+    const va = v.vx * fx + v.vz * fz, vr = v.vx * -fz + v.vz * fx;
+    const want = Math.min(B.cruise, d * 0.45 + 0.5), facing = Math.abs(wrapAngle(Math.atan2(-dx, -dz) - v.yaw)) < 0.5;
+    let mz, mx;
+    if (d > close * 3) { mz = clamp(facing ? (want - va) / 4 : -va / 4, -1, 1); mx = clamp(-vr / 3, -1, 1); }
+    else { mz = clamp(ahead * 0.25 - va * 0.6, -1, 1); mx = clamp(right * 0.35 - vr * 0.6, -1, 1); }
+    // the height: never with the load (or itself) lower than 6 m over the ground under it on the way
+    const under = g.map.heightAt(v.x, v.z), low = v.y - under < (F.stage === 'carry' ? hang + 6 : 4) && !(F.stage === 'lower' || (F.stage === 'home' && d < 12));
+    let buttons = 0;
+    if (low || v.y < ty - 0.6) buttons |= BTN.JUMP;
+    else if (v.y > ty + 0.8 && v.vy > (F.stage === 'lower' ? -1.5 : F.stage === 'pick' && d < 6 ? -2 : -5)) buttons |= BTN.CROUCH;
+    if (d > close * 3 && v.y < ty - 4) mz = Math.min(mz, 0.4);   // (climb before running at it)
+    // FIRE as an edge, every other half second: hook when over it, let go once it rests
+    const ready = F.stage === 'pick' ? d < close && Math.abs(v.y - ty) < 2.5 && Math.hypot(v.vx, v.vy, v.vz) < SLING.window.speed * 0.8
+      : F.stage === 'lower' ? L && L.onGround && !perched && g.tick >= (F.lift || 0) : false;
+    if (ready && g.tick >= F.fire) { buttons |= BTN.FIRE; F.fire = g.tick + TICK_RATE / 2; if (F.stage === 'lower') F.let = true; }
+    if (F.stage === 'lower' && F.let && v.load < 0) { F.stage = 'home'; if (L) L.claim = -1; }
+    this.use(false);
+    return this.push(buttons, mx, mz);
+  }
+
   // Riding in a helicopter someone else flies: a gunner fights from its seat; anyone gets off once it has set down
   // near the objective or sat on the ground a while, or (by parachute, if aloft) when it's badly hit or its pilot has gone.
   thinkHeliRider(v, D) {
@@ -932,7 +1064,16 @@ export class BotBrain {
     let buttons = 0, mx = 0, mz = 0;
     if (D.heli && s.seat !== 0) return this.thinkHeliRider(v, D);
     if (D.plane) return this.thinkBomber(v, D);
+    if (v.type === VT.TRANSPORT && s.seat === 0 && this.ferry && this.ferry.heli === v.id && v.hp >= D.hp * 0.15) return this.thinkFerry(v, D);
     if (v.hp < D.hp * 0.12 || (!D.ground && !D.boat && !D.fixed && !D.rail)) return this.push(this.use(true), 0, 0); // bail out
+    // hanging under a transport (shared/sling.js): nothing to drive; out if it's the enemy's and high enough for the
+    // parachute, else sit tight (a gun still fights)
+    const hung = v.slung >= 0;
+    if (hung) {
+      const c = g.vehicles[v.slung];
+      if (c && c.team !== p.team && v.y - g.map.heightAt(v.x, v.z) > BOT_FERRY.bail) return this.push(this.use(true), 0, 0);
+      if (D.seats[s.seat].w < 0) return this.push(this.use(false), 0, 0);
+    }
     // aboard the armoured train without a gun (shared/train.js): riding it is taking it; off once it's held a while
     if (D.rail && D.seats[s.seat].w < 0) {
       const h = g.holds[v.line];
@@ -980,7 +1121,7 @@ export class BotBrain {
       this.yaw += clamp(wrapAngle(v.yaw - this.yaw), -turnRate, turnRate);
       this.pitch += clamp(0.02 - this.pitch, -turnRate, turnRate);
     }
-    if (s.seat !== 0) return this.push(buttons, 0, 0);
+    if (s.seat !== 0 || hung) return this.push(buttons, 0, 0);
     if (D.fixed || D.rail) {   // an emplacement (or the train's guns): fight from it; leave it after a quiet while
       this.quietT = t ? 0 : (this.quietT || 0) + 1 / TICK_RATE;
       if (this.quietT > (D.bunker ? 120 : 25)) { this.quietT = 0; return this.push(this.use(true), 0, 0); }   // (a bunker gun waits out the gap between raids)

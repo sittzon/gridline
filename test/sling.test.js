@@ -243,3 +243,36 @@ test('picking up from the full state, the pilot\'s prediction of helicopter and 
   const eh = Math.hypot(cv.x - heli.x, cv.y - heli.y, cv.z - heli.z), el = Math.hypot(cl.x - jeep.x, cl.y - jeep.y, cl.z - jeep.z);
   assert.ok(eh < 0.02 && el < 0.02, `helicopter ${eh.toFixed(4)} m, load ${el.toFixed(4)} m off`);
 });
+
+// ---- bots (phase 5): a bot pilot ferries a vehicle to the front; a bot lifted by the enemy bails out ----
+import { BotBrain } from '../server/bots.js';
+import { entryOf } from '../shared/vehicles.js';
+
+test('a bot pilot ferries an idle jeep to the front on the sling, sets it down unhurt, flies home and gets out', () => {
+  const game = new Game({ seed: 1337, bots: 2, log: () => {}, weather: 'clear', ferry: true });
+  seconds(game, 0.5);
+  const p = [...game.players.values()].find((q) => q.team === 0);
+  if (!p.alive) game.spawn(p, 255);
+  const heli = game.vehicles.find((v) => v.type === VT.TRANSPORT && v.team === 0), home = [heli.x, heli.z];
+  const e = entryOf(heli); p.s.x = e[0]; p.s.y = e[1]; p.s.z = e[2];
+  assert.ok(p.bot.planFerry(), 'a ferry planned');
+  const { drop } = p.bot.ferry, L = game.vehicles[p.bot.ferry.load], from = [L.x, L.z];
+  game.tryEnter(p);
+  let hooked = false;
+  for (let t = 0; t < 150 * TICK_RATE && (p.bot.ferry || p.s.veh >= 0); t++) { game.update(); hooked ||= L.slung === heli.id; }
+  assert.ok(hooked, 'hooked');
+  assert.ok(Math.hypot(L.x - from[0], L.z - from[1]) > 100, 'carried a long way');
+  assert.ok(Math.hypot(L.x - drop[0], L.z - drop[1]) < 4, `set down at the spot (${Math.hypot(L.x - drop[0], L.z - drop[1]).toFixed(1)} m off)`);
+  assert.equal(L.hp, VDEF[L.type].hp, 'unhurt'); assert.equal(L.slung, -1);
+  assert.equal(p.s.veh, -1, 'the pilot out'); assert.ok(heli.onGround && Math.hypot(heli.x - home[0], heli.z - home[1]) < 20, 'landed back home');
+});
+
+test('a bot in a jeep the enemy lifts bails out once it is high enough for its parachute', () => {
+  const { game, pilot, foe, heli, jeep } = hover(1);
+  foe.bot = new BotBrain(game, foe);
+  board(game, foe, jeep);
+  hook(game, pilot);
+  let out = -1;
+  for (let t = 0; t < 12 * TICK_RATE && out < 0; t++) { press(pilot, BTN.JUMP); game.update(); if (foe.s.veh < 0) out = jeep.y - game.map.heightAt(jeep.x, jeep.z); }
+  assert.ok(out > 14, `out at ${out.toFixed(1)} m`); assert.ok(foe.s.chute >= 1);
+});

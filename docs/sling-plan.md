@@ -256,7 +256,28 @@ the touchdown sound (a drop that hurts already shows its damage).
 
 ---
 
-## Phase 5: bots
+## Phase 5: bots - done
+
+Bots had never flown a helicopter (a bot in a pilot's seat bailed out; they rode behind human pilots), so phase 5
+added a bot pilot for this one job (`planFerry` / `thinkFerry` in `server/bots.js`, `BOT_FERRY`). A bot spawning within
+90 m of a free HC-40 of its side (30% of the time; not in strike rounds) looks for an empty friendly ground vehicle
+(not a boat) within 130 m of it, and a destination: the held flag nearest a flag it doesn't hold, set down 25-40 m
+from it on the side away from that flag (where bots spawning there take it), else 90-130 m short of the nearest flag
+it doesn't hold, at least 120 m from where the vehicle stands, on level dry ground clear of what's built
+(`dropSpot`). Both legs must clear the ground (plus the load hanging under) under the loaded ceiling (`legClear`), so
+the high alpine maps get none. It walks to the helicopter and flies: up to the load and over it, FIRE when it's in
+the window and slow; cruising 18 m over the highest ground on the leg with the load under it; over the spot, lowered
+at 1.5 m/s until the load rests on the ground itself (on a roof it lifts off and tries again), FIRE to let go; then
+home to its pad, landed, out. Shot under half its health it sets the load down where it is; after 200 s it gives up.
+A bot in a vehicle lifted by an enemy transport bails out once it's over 15 m up (its parachute armed); otherwise
+nobody aboard a slung vehicle drives or gets out, and its guns still fight. On in the server (`FERRY=0` turns it off);
+off in the `Game` constructor by default, as the airdrop is, so the seeded tests and the wire fingerprint keep their
+timings (`ferry: true` turns it on).
+
+In 10-minute 32-bot battles: 2-5 ferries a map (1337, 99, 7, 21), most set down unhurt; now and then one is shot down
+on the way and its load falls. Left out: crew boarding before a ferry, and a chance to lift an unmanned enemy tank.
+
+### What phase 5 was to do
 
 - A bot transport pilot with a friendly jeep or IFV standing idle near its HQ while a flag is contested far away may
   ferry it: it hovers over it, hooks it, flies to a landing spot 60-100 m short of the flag (as `landingFor` does for
