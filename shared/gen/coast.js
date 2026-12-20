@@ -61,7 +61,7 @@ export function coastField(polys, ext, cell = 2.5, band = 48) {
 // coastDist(x, z) the signed distance to the (roughened) coastline
 export function makeCoast(C, seed) {
   const polys = C.polys.map((p) => loop(p.pts, 4));
-  const ext = C.ext ?? 520, F = coastField(polys, ext);
+  const ext = C.ext ?? 520, F = coastField(polys, ext, 2.5, C.hills ? 150 : 48);   // (hills inland want the distance further in)
   const tops = C.polys.map((p) => p.top ?? C.top);
   const raw = (x, z) => {   // bilinear over the field; out past it, far inland or far out to sea
     const u = (x + ext) / F.cell, v = (z + ext) / F.cell;
@@ -114,11 +114,33 @@ export function makeCoast(C, seed) {
     }
     return h;
   };
+  // the country inland (C.hills): rolling hills and a few peaks rising over the plateau, eased in from `from` to `to` m
+  // in from the coast, so the cliffs and what stands on their edge keep their height. Rolling: `amp` m of soft swells
+  // and broken ridges `scale` m apart; each peak { x, z, h, r, crag }: a dome h m high r m round, steepening to a
+  // rocky top broken into ledges (crag 0..1)
+  const H = C.hills;
+  const hillsAt = (x, z, d) => {
+    if (!H) return 0;
+    const k = smoothstep(H.from ?? 55, H.to ?? 130, d), kp = smoothstep(25, 70, d);   // (the peaks stand where they're put: their own, shorter ease)
+    if (kp <= 0) return 0;
+    const f = 1 / (H.scale ?? 150), a = fbm(x * f + 3.3, z * f - 7.1, seed + 221, 3), r = 1 - Math.abs(2 * fbm(x * f * 1.7 - 2.2, z * f * 1.7 + 4.4, seed + 223, 3) - 1);
+    let h = (H.amp ?? 10) * (smoothstep(0.32, 0.78, a) * 0.75 + smoothstep(0.55, 0.95, r) * 0.45) * k;
+    for (const P of H.peaks ?? []) {
+      const dd = Math.hypot(x - P.x, z - P.z) / P.r;
+      if (dd >= 1.4) continue;
+      const dome = Math.pow(clamp(1 - dd, 0, 1), 1.6) * (1 - dd * 0.15) + 0.06 * smoothstep(1.4, 0.9, dd);
+      const n = fbm(x * 0.045 + P.x * 0.01, z * 0.045 - P.z * 0.01, seed + 225, 3);
+      let p = P.h * dome * (0.8 + 0.4 * n);
+      if (P.crag && dome > 0.35) { const step = 3.2, q = p / step, t = q - Math.floor(q); p = (Math.floor(q) + smoothstep(0.25, 0.75, t)) * step * P.crag + p * (1 - P.crag); }   // (ledges near the top)
+      h = Math.max(h, h * 0.4 + p * kp);
+    }
+    return h;
+  };
   const coastShape = (x, z, land) => {
-    const d = coastDist(x, z);
+    const dFull = coastDist(x, z), d = Math.min(dFull, 48);   // (the cliffs and the rise read it as they always did, out to 48 m)
     const top = topAt(x, z);
     // the clifftop's land: the rolling country lifted to the cliff's height and rising inland
-    const up = top + (land - 5) * (C.relief ?? 0.55) + (C.rise ?? 12) * smoothstep(0, C.riseOver ?? 180, d);
+    const up = top + (land - 5) * (C.relief ?? 0.55) + (C.rise ?? 12) * smoothstep(0, C.riseOver ?? 180, d) + hillsAt(x, z, dFull);
     // the rock strip: wave-cut ledges and boulders just over the water, highest at the cliff's foot
     const rock = 0.45 + 0.9 * fbm(x * 0.13 + 7.7, z * 0.13 - 3.3, seed + 207, 2);
     const n = fbm(x * 0.21 - 5.1, z * 0.21 + 1.9, seed + 209, 2), knob = 1 - Math.abs(2 * n - 1);
