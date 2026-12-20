@@ -1076,8 +1076,8 @@ export class Audio extends AudioCore {
     let e = this.engines.get(id);
     if (!e) {
       if (this.engines.size >= 8 || (!this._warmed && !this.offline)) return;   // (its buffers not made yet: _warmBuffers)
-      e = type === 2 ? this._makeHeli() : this._makeEngine(type);
-      e.type = type; e.rpm = type === 2 ? 0 : Audio.ENGINE[type].idle; e.gear = 0; e.load = 0; e.last = t; e.shiftT = 0; e.boost = 0; e.prevLoad = 0; e.slew = 0; e.slewWas = 0;
+      e = type === 2 || type === 7 ? this._makeHeli(type === 7) : this._makeEngine(type);   // (7: the HC-40's two rotors)
+      e.type = type; e.rpm = type === 2 || type === 7 ? 0 : Audio.ENGINE[type].idle; e.gear = 0; e.load = 0; e.last = t; e.shiftT = 0; e.boost = 0; e.prevLoad = 0; e.slew = 0; e.slewWas = 0;
       this.engines.set(id, e);
     }
     e.frame = frame;
@@ -1085,7 +1085,7 @@ export class Audio extends AudioCore {
     if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.05); pan.positionY.setTargetAtTime(pos[1], t, 0.05); pan.positionZ.setTargetAtTime(pos[2], t, 0.05); }
     else pan.setPosition(pos[0], pos[1], pos[2]);
     const dt = Math.min(0.1, Math.max(0, t - e.last)); e.last = t;
-    if (type === 2) return this._updateHeli(e, throttle, rotor, t);
+    if (type === 2 || type === 7) return this._updateHeli(e, throttle, rotor, t);
     const D = Audio.ENGINE[type];
     const thr = Math.abs(throttle), v = Math.abs(speed);
     e.load += (thr - e.load) * Math.min(1, dt * (thr > e.load ? 6 : 3));
@@ -1269,14 +1269,17 @@ export class Audio extends AudioCore {
     }
     return e;
   }
-  _makeHeli() {
+  // tandem: the HC-40 - two big three-bladed rotors turning slower, so a deeper, heavier chop, the second rotor's beat
+  // a hair off the first's so the two drift in and out of step (the tandem's "whup-whup"); no tail rotor
+  _makeHeli(tandem = false) {
     const ctx = this.ctx;
-    const { out, pan } = this._voiceOut(12);
+    const { out, pan } = this._voiceOut(tandem ? 16 : 12);
     const { buf, F0 } = this._slapBuffer();
     const slapF = ctx.createBiquadFilter(); slapF.type = 'lowpass'; slapF.frequency.value = 900;
     const slapG = ctx.createGain(); slapG.gain.value = 0;
     slapF.connect(slapG).connect(out);
     const src = this._loop(buf, slapF);
+    const src2 = tandem ? this._loop(buf, slapF) : null;
     // turbine whine + compressor hiss
     const tur = ctx.createOscillator(); tur.type = 'triangle'; tur.frequency.value = 400;
     const tur2 = ctx.createOscillator(); tur2.type = 'sine'; tur2.frequency.value = 600;
@@ -1291,23 +1294,24 @@ export class Audio extends AudioCore {
     const tailF = ctx.createBiquadFilter(); tailF.type = 'lowpass'; tailF.frequency.value = 500;
     const tailG = ctx.createGain(); tailG.gain.value = 0;
     tail.connect(tailF).connect(tailG).connect(out); tail.start();
-    return { out, pan, src, F0, slapG, slapF, tur, tur2, turG, hissG, tail, tailG, sources: [src, hs, tur, tur2, tail] };
+    return { out, pan, src, src2, tandem, F0, slapG, slapF, tur, tur2, turG, hissG, tail, tailG, sources: [src, hs, tur, tur2, tail, ...(src2 ? [src2] : [])] };
   }
   _updateHeli(e, throttle, rotor, t) {
     const spin = Math.max(0, rotor) / 30;                     // 0..1 of full rotor speed
-    const bladePass = rotor / (Math.PI * 2) * 4;              // 4 blades
+    const T = e.tandem, bladePass = rotor / (Math.PI * 2) * (T ? 2.2 : 4);   // 4 blades; the tandem's three, turning ~3/4 as fast
     e.src.playbackRate.setTargetAtTime(Math.max(0.02, bladePass / e.F0), t, 0.08);
+    if (e.src2) e.src2.playbackRate.setTargetAtTime(Math.max(0.02, bladePass * 1.018 / e.F0), t, 0.08);   // (the rear rotor, a hair off: they beat)
     // the recorded blades (heli_blades: their slap and chop at a hover, played faster and slower with the rotor) over the
     // synthesised slap, which drops back under them
-    const rec = this._engineLoop(e, 'heli_blades', spin * spin * (1.2 + Math.max(0, throttle) * 0.6), Math.max(0.2, spin), t);
-    e.slapG.gain.setTargetAtTime(spin * spin * (0.7 + throttle * 0.5) * (rec ? 0.45 : 1), t, 0.1);
-    e.slapF.frequency.setTargetAtTime(500 + spin * 900 + throttle * 600, t, 0.1);
+    const rec = this._engineLoop(e, 'heli_blades', spin * spin * (1.2 + Math.max(0, throttle) * 0.6) * (T ? 0.8 : 1), Math.max(0.2, spin) * (T ? 0.62 : 1), t);
+    e.slapG.gain.setTargetAtTime(spin * spin * (0.7 + throttle * 0.5) * (rec ? 0.45 : 1) * (T ? 1.1 : 1), t, 0.1);
+    e.slapF.frequency.setTargetAtTime((T ? 380 + spin * 620 : 500 + spin * 900) + throttle * 600, t, 0.1);
     e.tur.frequency.setTargetAtTime(250 + spin * 1500, t, 0.3);
     e.tur2.frequency.setTargetAtTime(380 + spin * 2400, t, 0.3);
     e.turG.gain.setTargetAtTime(0.02 + spin * 0.03, t, 0.3);
     e.hissG.gain.setTargetAtTime(spin * 0.12, t, 0.3);
     e.tail.frequency.setTargetAtTime(Math.max(5, bladePass * 4.5), t, 0.1);
-    e.tailG.gain.setTargetAtTime(spin * 0.1, t, 0.2);
+    e.tailG.gain.setTargetAtTime(T ? 0 : spin * 0.1, t, 0.2);
     e.out.gain.setTargetAtTime(Math.min(1, 0.15 + spin) * 1.1, t, 0.2);
   }
   // a recorded loop playing inside an engine's voice (the manifest's loop sounds: tank_tracks, heli_blades, boat_hull):

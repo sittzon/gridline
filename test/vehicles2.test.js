@@ -100,3 +100,33 @@ test('the transport flies as a helicopter: it lifts off with its pilot climbing'
   assert.ok(v.y > 9, `climbed (${v.y.toFixed(1)})`);
   assert.equal(v.w.length, SEATS_MAX);
 });
+
+// The HC-40's hull is a chain of spheres along it (VDEF[7].hullSpheres): flown nose first at a wall, it stops with its
+// nose short of it (one sphere round its middle had let 4 m of fuselage into the wall), and backed into one the same
+test('the HC-40 meets a wall with its nose and its tail, not just its middle', () => {
+  const wall = { id: 0, min: [-10, 0, -20], max: [10, 30, -19], kind: 0 };   // a wall across its way ahead (-z), 19 m off
+  const boxes = (x0, y0, z0, x1, y1, z1, out) => { out.length = 0; if (x1 > wall.min[0] && x0 < wall.max[0] && y1 > wall.min[1] && y0 < wall.max[1] && z1 > wall.min[2] && z0 < wall.max[2]) out.push(wall); return out; };
+  const map = { hqs: [], playBound: 180, hardBound: 190, heightAt: () => 0, groundAt: () => 0, solidAt: () => 0, queryBoxes: boxes };
+  const v = createVehicle(0, VT.TRANSPORT, 0, 0, 10, 0, 0);
+  v.onGround = 0;
+  for (let i = 0; i < 8 * TICK_RATE; i++) stepVehicle(v, { buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 1 }, map, DT, { wet: 0 });
+  const nose = v.z - 5.6 - VDEF[VT.TRANSPORT].radius;   // (the front sphere's leading edge; yaw 0 faces -z)
+  assert.ok(nose >= wall.max[2] - 0.05, `its nose stopped at the wall (${nose.toFixed(2)} against ${wall.max[2]})`);
+  assert.ok(v.z < -9, `it got there (${v.z.toFixed(1)})`);
+  const w = createVehicle(1, VT.TRANSPORT, 0, 0, 10, 0, Math.PI);   // facing +z: backing toward the wall
+  w.onGround = 0;
+  for (let i = 0; i < 8 * TICK_RATE; i++) stepVehicle(w, { buttons: 0, yaw: Math.PI, pitch: 0, mx: 0, mz: -1 }, map, DT, { wet: 0 });
+  assert.ok(w.z - 5.6 - VDEF[VT.TRANSPORT].radius >= wall.max[2] - 0.05, `its tail stopped at the wall (${w.z.toFixed(2)})`);
+});
+
+test('the HC-40: six seats, its ramp gunner aims out of the back, its hitboxes span the hull', async () => {
+  const { seatAim, rayVehicle } = await import('../shared/vehicles.js');
+  const D = VDEF[VT.TRANSPORT];
+  assert.equal(D.seats.length, SEATS_MAX);
+  const v = createVehicle(0, VT.TRANSPORT, 0, 0, 0, 0, 0);   // yaw 0: facing -z
+  const d = seatAim(v, 5, 0, 0, [0, 0, 0]);   // asked to aim straight ahead, the ramp gun holds to its arc astern
+  assert.ok(d[2] > 0.2, `the ramp gun points back (${d.map((x) => x.toFixed(2))})`);
+  // a shot along the side meets the nose, the middle and the aft pylon; one just past the nose or tail misses
+  for (const z of [-6.5, 0, 6.2]) assert.ok(rayVehicle(10, 2, z, -1, 0, 0, 50, 0, 0, 0, 0, VT.TRANSPORT), `hit at z ${z}`);
+  for (const z of [-7.6, 7.3]) assert.equal(rayVehicle(10, 2, z, -1, 0, 0, 50, 0, 0, 0, 0, VT.TRANSPORT), null, `missed at z ${z}`);
+});

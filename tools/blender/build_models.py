@@ -342,7 +342,7 @@ LEGACY_LODS = {'head', 'scarf', 'helmet', 'torso', 'vest', 'boot', 'hand_grip', 
 
 def lod_ratio(name, k, tris):
     """the decimation ratio of a mesh's level k (0: _l1, 1: _l2), or None when it has no levels"""
-    if not ((name.startswith(LOD_PREFIX) or name in LOD_PROPS or name in LEGACY_LODS) and name not in ('tank_link', 'heli_blade') and not name.endswith(('_marks', '_stamps')) and tris > 150): return None   # (a gun's markings: drawn at full detail only, models.js)
+    if not ((name.startswith(LOD_PREFIX) or name in LOD_PROPS or name in LEGACY_LODS) and name not in ('tank_link', 'heli_blade', 'theli_blade') and not name.endswith(('_marks', '_stamps')) and tris > 150): return None   # (a gun's markings: drawn at full detail only, models.js)
     return max(lod_param(name, 'ratio', k), 16.0 / max(1, tris))
 
 # A level is made piece by piece: the mesh welded, split into its loose pieces, and each decimated on its own, never
@@ -2850,185 +2850,275 @@ def heli_bulkhead(st, z, k=0.975, N=32):
     pts = [heli_ring_pt(st, z, i / N * math.tau, k) for i in range(N)]
     return plate([(p[0], p[1]) for p in pts], 'z', z - 0.02, z + 0.02, 0.0)
 
+# The HC-40 HAULER: a tandem-rotor heavy-lift transport (shared/vehicles.js VDEF[7]; models.js THELI). Body space: -Z
+# forward, origin on the ground under the middle (the wheels' bottoms at y = 0). Both makes share these points, so the
+# game draws either on the same mechanicals: the rotor heads (theli_hub, three theli_blade each; the front one turning
+# one way, the rear the other) at HC_HUB_F / HC_HUB_R, the loading ramp (theli_ramp, in its hinge's frame: level at
+# rotation 0, extending to +Z) hinged at HC_RAMP, the door guns' pivots at (+-HC_GUN[0], HC_GUN[1], HC_GUN[2]) in the
+# crew door (right) and the escape hatch (left) and the ramp gun's on the ramp's post, the cargo hooks under the belly
+# at HC_HOOKS, the cabin floor at HC_FLOOR.
+HC_HUB_F, HC_HUB_R = (0, 3.75, -4.9), (0, 4.85, 5.2)
+HC_RAMP, HC_RAMP_LEN = (0, 1.05, 4.4), 2.2
+HC_RAMP_SHUT = math.radians(37)              # (the ramp closed: up at this angle, its sides against the aft skin's edges)
+HC_GUN = (1.6, 2.0, -3.95)
+HC_HOOKS = (-2.2, 0.0, 2.2)
+HC_FLOOR = 1.0
+HC_DOOR = (-4.35, -3.55, 1.15, 2.7)          # the crew door and the escape hatch: z0, z1, y0, y1 (both sides)
+HC_MID = (-4.8, -4.35, -3.55, -2.0, 0.0, 2.0, 3.6)   # the fuselage's stations along its middle (at the doors' edges, so they cut clean)
+
+def hc_ybot(z):
+    """the aft skin's lower edge: the closed ramp's line, up from its hinge"""
+    return HC_RAMP[1] + (z - HC_RAMP[2]) * math.tan(HC_RAMP_SHUT)
+
+def hc_shell(st, thick=0.04, N=40, name='fus'):
+    """the fuselage forward of the ramp's hinge: a loft through st (heli_shell's stations), closed at the nose and open
+    at its aft end, the crew door and escape hatch cut out of both sides, thickened inward"""
+    ob = loft([ring((0, y, z), a, b, n, N, 'z') for z, a, b, y, n in st], cap0=True, cap1=False, sharp=None, name=name)
+    z0, z1, y0, y1 = HC_DOOR
+    bm = bmesh.new(); bm.from_mesh(ob.data)
+    cut = [f for f in bm.faces if z0 < f.calc_center_median().z < z1 and y0 < f.calc_center_median().y < y1 and abs(f.calc_center_median().x) > 0.9]
+    bmesh.ops.delete(bm, geom=cut, context='FACES')
+    bm.to_mesh(ob.data); bm.free()
+    smooth(ob, 50)
+    return solidify(ob, thick)
+
+def hc_u(z, a, b, yc, n, M=24):
+    """the aft skin's section at z: the superellipse from its lower edge on the right (hc_ybot) up over the top and
+    down to it on the left"""
+    yb = min(hc_ybot(z), yc + b * 0.92)
+    d = max(-1.0, min(1.0, (yb - yc) / b))
+    t0 = math.asin(math.copysign(abs(d) ** (n / 2), d))      # where the ring is at the edge's height
+    pts = []
+    for i in range(M):
+        t = t0 + (math.pi - 2 * t0) * i / (M - 1)
+        c, s = math.cos(t), math.sin(t)
+        pts.append((a * math.copysign(abs(c) ** (2 / n), c), yc + b * math.copysign(abs(s) ** (2 / n), s), z))
+    return pts
+
+def hc_aft(sts, thick=0.04, name='aft'):
+    """the aft fuselage over the ramp: an open U lofted through sts (z, a, b, yc, n), its lower edges along the closed
+    ramp's line, and a wall closing its end over the ramp's tip"""
+    rows = [hc_u(*s) for s in sts]
+    ob = solidify(loft(rows, cap0=False, cap1=False, closed=False, sharp=None, name=name), thick)
+    end = rows[-1]
+    wall = plate([(p[0], p[1]) for p in end], 'z', end[0][2] - 0.04, end[0][2], 0.0)
+    return [ob, wall]
+
+def hc_cap_below(st, z, ycut, k=0.985, N=40):
+    """a bulkhead filling the fuselage's section at z under y = ycut (the belly under the floor at the hinge)"""
+    pts = [heli_ring_pt(st, z, i / N * math.tau, k) for i in range(N)]
+    pts = [(p[0], p[1]) for p in pts if p[1] <= ycut]
+    pts.sort(key=lambda p: -p[0])
+    if len(pts) < 3: return None
+    poly = [(pts[0][0], ycut)] + pts + [(pts[-1][0], ycut)]
+    return plate(poly, 'z', z - 0.02, z + 0.02, 0.0)
+
+def hc_pylon(rings_, cap=True):
+    """a pylon rising off the roof: horizontal superellipse rings (y, a, b, zc, n) lofted upward"""
+    return loft([ring((0, y, zc), a, b, n, 24, 'y') for y, a, b, zc, n in rings_], cap0=False, cap1=cap, sharp=None)
+
+def hc_wheel(G, x, y, z, r, w):
+    """a wheel turned along X: tyre and hub (dark fittings)"""
+    G.append(cyl((x - w / 2, y, z), (x + w / 2, y, z), r, None, 20, 40, r * 0.25))
+    G.append(cyl((x - w / 2 - 0.01, y, z), (x + w / 2 + 0.01, y, z), r * 0.45, None, 12))
+
+def hc_common(P, st, B, G, GL, C):
+    """the parts both makes share: the ramp, cabin interior, belly hooks, gun pintles, rotor masts; and the rotors (once)"""
+    z0, z1, y0, y1 = HC_DOOR
+    for sx in (-1, 1):
+        # the crew door's (right) and the escape hatch's (left) frames, the door gun's pintle in each
+        for z in (z0, z1):
+            B.append(tube([heli_ring_pt(st, z, math.radians(90 - sx * (90 - t)), 1.006) for t in range(-34, 46, 8)], 0.035, 6))
+        for t in (-34, 44):
+            G.append(tube([heli_ring_pt(st, z, math.radians(90 - sx * (90 - t)), 1.02) for z in (z0 - 0.02, z1 + 0.02)], 0.022, 5))
+        gx, gy, gz = sx * HC_GUN[0], HC_GUN[1], HC_GUN[2]
+        G.append(box((sx * 1.36, 1.52, gz), (0.3, 0.05, 0.22), 0.008))                   # the pintle's arm off the sill
+        G.append(cyl((sx * 1.48, 1.52, gz), (gx, gy - 0.08, gz), 0.03, None, 8))
+        G.append(cyl((gx, gy - 0.1, gz), (gx, gy - 0.02, gz), 0.045, 0.04, 10, 40, 0.006))
+        # position lights on the sponsons' tips, a step up into the crew door
+        G.append(box((sx * 1.86, 1.0, -2.95), (0.05, 0.07, 0.12), 0.006))
+    G.append(box((1.5, 0.72, -3.95), (0.3, 0.03, 0.4), 0.008))                            # (the crew door's step)
+    for dz in (-0.15, 0.15): G.append(cyl((1.5, 0.72, -3.95 + dz), (1.42, 1.15, -3.95 + dz), 0.015, None, 5))
+    # cargo hooks under the belly: a fairing and its hook each
+    for hz in HC_HOOKS:
+        G.append(box((0, 0.58, hz), (0.34, 0.1, 0.46), 0.02))
+        G.append(at(torus((0, 0, 0), 0.07, 0.022, 12, 5), Matrix.Translation((0, 0.44, hz)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))
+        G.append(cyl((0, 0.53, hz), (0, 0.5, hz), 0.03, None, 6))
+    # rotor masts: the drive up out of each pylon to its head
+    for hx, hy, hz in (HC_HUB_F, HC_HUB_R):
+        G.append(cyl((0, hy - 0.22, hz), (0, hy - 0.02, hz), 0.12, 0.1, 14))
+        G.append(cyl((0, hy - 0.16, hz), (0, hy - 0.12, hz), 0.26, None, 18, 40))       # swashplate
+    # the cabin: floor, benches of red webbing down both walls facing in, the cockpit's seats and panel, its back
+    # bulkhead with the way through, the ceiling liner, the belly bulkhead at the hinge
+    C.append(box((0, HC_FLOOR - 0.03, -0.2), (2.76, 0.06, 9.2), 0.01))
+    for x in (-0.9, 0.0, 0.9): C.append(box((x, HC_FLOOR + 0.002, -0.2), (0.06, 0.012, 9.1), 0.0))   # tie-down rails
+    for sx in (-1, 1):
+        C.append(box((sx * 1.15, 1.44, 0.3), (0.38, 0.05, 6.6), 0.012))                       # seat pans
+        C.append(box((sx * 1.36, 1.86, 0.3), (0.04, 0.72, 6.6), 0.01))                        # webbing backs
+        for z in [-2.7 + i * 0.75 for i in range(9)]:
+            C.append(cyl((sx * 1.0, HC_FLOOR, z), (sx * 1.0, 1.42, z), 0.016, None, 6))
+            C.append(box((sx * 1.36, 1.86, z), (0.05, 0.74, 0.03), 0.0))
+        C.append(box((sx * 0.55, 1.42, -5.4), (0.5, 0.08, 0.5), 0.03)); C.append(box((sx * 0.55, 1.82, -5.15), (0.5, 0.75, 0.08), 0.03))   # cockpit seats
+        C.append(box((sx * 0.85, HC_FLOOR + 0.9, -4.75), (0.95, 1.8, 0.05), 0.01))            # cockpit bulkhead, each side of its way through
+        C.append(box((sx * 1.1, 2.85, 0.0), (0.04, 0.05, 8.0), 0.008))                        # overhead rails
+    C.append(box((0, 2.55, -4.75), (0.8, 0.5, 0.05), 0.01))
+    C.append(box((0, 1.85, -6.35), (2.0, 0.38, 0.16), 0.02)); C.append(box((0, 2.05, -6.28), (2.0, 0.06, 0.3), 0.01))   # instrument panel and glareshield
+    C.append(box((0, 1.4, -5.75), (0.3, 0.6, 0.8), 0.02))                                     # centre console
+    C.append(box((0, 3.0, -0.2), (2.4, 0.04, 9.0), 0.01))
+    cap = hc_cap_below(st, HC_RAMP[2] - 0.02, HC_FLOOR - 0.06)
+    if cap: C.append(cap)
+    # the ramp (its hinge's frame: level at rotation 0, out along +Z): the panel with its side lips, ribs inside, a toe
+    # plate, the ramp gun's post near its end (the gun's pivot at (0, 0.95, 1.35) in this frame)
+    R = [box((0, -0.05, HC_RAMP_LEN / 2), (2.84, 0.1, HC_RAMP_LEN), 0.015)]
+    for sx in (-1, 1): R.append(box((sx * 1.38, 0.06, HC_RAMP_LEN / 2), (0.08, 0.14, HC_RAMP_LEN - 0.06), 0.01))
+    RG = []
+    for i in range(6): RG.append(box((0, 0.012, 0.2 + i * 0.36), (2.6, 0.024, 0.05), 0.004))
+    RG.append(box((0, -0.02, HC_RAMP_LEN + 0.12), (2.5, 0.04, 0.26), 0.008, rot=rot_x(-0.25)))   # toe plate
+    for sx in (-1, 1): RG.append(cyl((sx * 0.9, 0.0, 0.05), (sx * 0.9, 0.0, -0.05), 0.07, None, 10))   # hinge knuckles
+    RG.append(box((0, 0.03, 1.35), (0.24, 0.03, 0.24), 0.006))
+    RG.append(cyl((0, 0.04, 1.35), (0, 0.87, 1.35), 0.035, 0.03, 8))
+    RG.append(cyl((0, 0.85, 1.35), (0, 0.93, 1.35), 0.045, 0.04, 10, 40, 0.006))
+    for sx in (-1, 1): RG.append(cyl((0, 0.1, 1.35), (sx * 0.3, 0.02, 1.1), 0.016, None, 5))   # its braces
+    return R, RG
+
+HC_BUILT = {'rotor': False}
+def hc_rotor():
+    """the rotor heads (both makes): a three-armed hub and the wide-chord blades, one blade along -Z from the hub"""
+    if HC_BUILT['rotor']: return
+    HC_BUILT['rotor'] = True
+    hub = [cyl((0, -0.08, 0), (0, 0.1, 0), 0.26, 0.2, 18, 40, 0.012), uvsphere((0, 0.14, 0), (0.18, 0.07, 0.18), 12, 6)]
+    for i in range(3):
+        Rm = Matrix.Rotation(i * math.tau / 3, 4, 'Y')
+        hub.append(at(box((0, 0.02, -0.45), (0.24, 0.12, 0.46), 0.02), Rm))
+        hub.append(at(box((0, 0.02, -0.72), (0.3, 0.07, 0.16), 0.012), Rm))
+        hub.append(at(cyl((0.18, -0.2, -0.25), (0.18, 0.02, -0.36), 0.016, None, 5), Rm))
+        hub.append(at(cyl((-0.1, 0.03, -0.25), (-0.18, 0.03, -0.6), 0.03, None, 6), Rm))   # damper
+    part('theli_hub', *hub); AO['theli_hub'] = (0.15, 0.5)
+    L = 6.6
+    blade = poly_loft([(z, [(-0.32 * k + sw, -0.03 * k), (0.32 * k + sw, 0.0), (0.29 * k + sw, 0.035 * k), (-0.29 * k + sw, 0.03 * k)])
+                       for z, k, sw in ((-0.7, 0.5, 0.0), (-1.0, 1.0, 0.0), (-(L - 0.4), 0.97, 0.0), (-(L - 0.1), 0.75, 0.06), (-L, 0.4, 0.12))], 40, 'blade')
+    part('theli_blade', blade)
+
+def hc_finish(P, B, G, GL, C, R, RG):
+    part(P + '_body', *B); AO[P + '_body'] = (0.5, 0.7)
+    part(P + '_gear', *G); AO[P + '_gear'] = (0.25, 0.6)
+    part(P + '_glass', *GL)
+    part(P + '_cabin', *C); AO[P + '_cabin'] = (0.4, 0.7)
+    part(P + '_ramp', *R); AO[P + '_ramp'] = (0.3, 0.6)
+    part(P + '_ramp_gear', *RG); AO[P + '_ramp_gear'] = (0.15, 0.5)
+
 def build_transport():
-    """UH-12: a utility transport helicopter for a squad. A round-nosed cabin with a wrap-round glazed cockpit and chin
-    windows, the troop bay's side doors open (z -1.6 .. 0.9, both sides) onto bench seats, the engine and gearbox
-    cowling over the bay, skids, door-gun pintles in the doorways, a tapering tail boom with a fin. Body space: -Z
-    forward, origin on the ground under the middle (skid bottoms at y = 0); the rotor head (the gunship's heli_hub and
-    heli_blade, drawn larger) at (0, 3.25, -0.3), the tail rotor (heli_trotor) at (0.4, 2.55, 6.4), pintles at
-    (+-1.3, 1.1, -1.2)."""
-    B, G, GL, C = [], [], [], []             # paint, dark fittings, glass, the bay's interior
-    st = [(-6.3, 0.1, 0.12, 1.45, 2.0), (-6.15, 0.45, 0.5, 1.5, 2.2), (-5.8, 0.8, 0.82, 1.58, 2.4), (-5.2, 1.05, 1.04, 1.66, 2.6),
-          (-4.3, 1.22, 1.16, 1.7, 2.8), (-3.2, 1.3, 1.22, 1.72, 3.0), (-1.6, 1.3, 1.22, 1.72, 3.2), (0.9, 1.3, 1.22, 1.72, 3.2),
-          (1.7, 1.24, 1.16, 1.78, 3.0), (2.6, 0.95, 0.85, 2.0, 2.6), (3.6, 0.55, 0.5, 2.3, 2.2), (4.8, 0.32, 0.32, 2.45, 2.0), (6.6, 0.2, 0.2, 2.55, 2.0)]
-    B.append(heli_shell(st, (-1.6, 0.9, 0.88, 2.6), 0.04, name='theli_body'))
-    # cockpit: the glazed band round the nose and over the roof, chin windows, the frames between the panes
-    zs = [-6.12, -5.8, -5.5, -5.2, -4.75]
-    GL.append(heli_glass(st, zs, -14, 194, 20))                                            # windscreen, wrapped round
-    for t0, t1 in ((-14, 48), (132, 194)): GL.append(heli_glass(st, [-4.75, -4.3, -3.8, -3.3], t0, t1, 8))   # the cockpit doors' windows
-    GL.append(heli_glass(st, [-6.08, -5.8, -5.5, -5.15], 228, 312, 10))                    # chin windows
+    """HC-40 HAULER (Vael): a tandem-rotor heavy-lift helicopter after the CH-47. A long box fuselage with rounded
+    corners and a glazed nose, the forward rotor's pylon over the cockpit, the tall aft pylon with an engine on each
+    side, a dorsal tunnel joining them, fuel sponsons down the lower sides, four-wheel landing gear (twin wheels
+    forward, single aft), a row of square windows, the loading ramp under the upswept aft fuselage, the crew door
+    forward on the right and the escape hatch opposite it (both with a gun's pintle), three cargo hooks. See HC_* for
+    the points the game draws by."""
+    hc_rotor()
+    B, G, GL, C = [], [], [], []
+    n = 5.0
+    st = [(-7.05, 0.22, 0.26, 1.92, 2.0), (-6.95, 0.7, 0.72, 1.86, 2.4), (-6.65, 1.06, 1.0, 1.84, 3.0), (-6.2, 1.3, 1.15, 1.83, 3.8),
+          (-5.6, 1.42, 1.22, 1.83, 4.6)] + [(z, 1.44, 1.24, 1.84, n) for z in HC_MID] + [(4.4, 1.44, 1.22, 1.86, n)]
+    B.append(hc_shell(st, 0.04, name='theli_body'))
+    B += hc_aft([(4.4, 1.44, 1.22, 1.86, n), (4.9, 1.43, 1.21, 1.86, n), (5.4, 1.4, 1.2, 1.86, n), (5.8, 1.34, 1.18, 1.87, n), (6.2, 1.24, 1.14, 1.89, 4.2)])
+    # cockpit glazing: the windscreen round the nose, side windows, chin windows, and the frames between the panes
+    GL.append(heli_glass(st, [-6.86, -6.75, -6.62, -6.47, -6.32, -6.16, -6.0], 12, 168, 34, 1.012))
+    for t0, t1 in ((-8, 40), (140, 188)): GL.append(heli_glass(st, [-6.0, -5.8, -5.6, -5.15, -4.85], t0, t1, 12, 1.01))
+    GL.append(heli_glass(st, [-6.9, -6.8, -6.7, -6.6, -6.45, -6.2], 240, 300, 14, 1.022))
     fr = 1.016
-    for z in (-5.8, -5.2): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for t in range(-14, 195, 13)], 0.026, 6))
-    for z in (-4.75, -3.3):
-        for t0, t1 in ((-14, 49), (131, 194)): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for t in range(t0, t1 + 1, 7)], 0.026, 6))
-    B.append(tube([heli_ring_pt(st, -4.75, math.radians(t), fr) for t in range(48, 133, 12)], 0.026, 6))
-    for t in (-14, 48, 132, 194):
-        B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in (-6.12, -5.8, -5.5, -5.2, -4.75, -4.3, -3.8, -3.3)], 0.026, 6))
-    for t in (90,): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in (-6.12, -5.8, -5.5, -5.2, -4.75)], 0.026, 6))
-    for sx in (-1, 1): B.append(tube([heli_ring_pt(st, -4.05, math.radians(90 - sx * t), fr) for t in range(-104, -41, 7)], 0.022, 6))   # door window post
-    for t in (228, 270, 312): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in (-6.08, -5.8, -5.5, -5.15)], 0.02, 5))
-    B.append(tube([heli_ring_pt(st, -5.15, math.radians(t), fr) for t in range(228, 313, 12)], 0.02, 5))
+    for z in (-6.62, -6.0): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for t in range(12, 169, 12)], 0.028, 6))
+    for t in (12, 52, 90, 128, 168): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in (-6.86, -6.62, -6.32, -6.0)], 0.028, 6))
+    B.append(tube([heli_ring_pt(st, -6.86, math.radians(t), fr) for t in range(12, 169, 12)], 0.028, 6))
+    for t0, t1 in ((-8, 40), (140, 188)):
+        for z in (-5.6, -4.85): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for t in range(t0, t1 + 1, 8)], 0.024, 6))
+    for t in (-8, 40, 140, 188): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in (-6.0, -5.6, -5.15, -4.85)], 0.024, 6))
+    # square cabin windows down both sides, each in its frame
     for sx in (-1, 1):
-        # cockpit doors' outlines and handles below the glazing, the steps
-        p0, p1 = heli_ring_pt(st, -4.4, math.radians(90 - sx * 103), 1.01), heli_ring_pt(st, -3.3, math.radians(90 - sx * 103), 1.01)
-        G.append(box(((p0[0] + p1[0]) / 2 + sx * 0.01, p0[1] - 0.2, -3.85), (0.02, 0.05, 0.14), 0.006))
-        G.append(box((sx * 1.18, 0.62, -3.85), (0.24, 0.03, 0.3), 0.008))
-        # the bay doorway: frame hoops at its ends, rails over and under it
-        for z in (-1.6, 0.9):
-            B.append(tube([heli_ring_pt(st, z, math.radians(90 - sx * (90 - t)), 1.006) for t in range(-36, 37, 9)], 0.04, 6))
-        for t in (-36, 34):
-            G.append(tube([heli_ring_pt(st, z, math.radians(90 - sx * (90 - t)), 1.02) for z in (-1.62, 0.92)], 0.022, 5))
-        # door-gun pintle: post off the floor's edge, swivel head at (sx * 1.3, 1.1, -1.2)
-        G.append(cyl((sx * 1.14, 0.84, -1.2), (sx * 1.28, 1.04, -1.2), 0.028, None, 8))
-        G.append(box((sx * 1.12, 0.83, -1.2), (0.16, 0.03, 0.16), 0.006))
-        G.append(cyl((sx * 1.3, 1.02, -1.2), (sx * 1.3, 1.1, -1.2), 0.045, 0.04, 10, 40, 0.006))
-        # skids: tubes with upturned toes, two bowed cross tubes, a step
-        G.append(bent([(sx * 1.25, 0.34, -3.5), (sx * 1.25, 0.06, -3.0), (sx * 1.25, 0.06, 1.9)], 0.06, 10, 0.3))
-        for z in (-2.3, 0.6):
-            G.append(bent([(sx * 1.25, 0.06, z), (sx * 1.18, 0.4, z), (sx * 0.75, 0.55, z), (0, 0.58, z)], 0.05, 8, 0.2))
-        G.append(box((sx * 1.25, 0.3, -1.3), (0.2, 0.03, 0.5), 0.008))
-        for dz in (-0.2, 0.2): G.append(cyl((sx * 1.25, 0.06, -1.3 + dz), (sx * 1.25, 0.3, -1.3 + dz), 0.015, None, 5))
-        # position lights, a step into the cowling
-        G.append(box((sx * 1.3, 1.9, 1.1), (0.04, 0.06, 0.12), 0.006))
-    # cowling: engine and gearbox over the bay, the mast fairing up to y 3.2, intakes, the exhaust turned up
-    B.append(loft([ring((0, 2.92, z), a, b, 3.0, 20, 'z') for z, a, b in ((-2.3, 0.15, 0.06), (-1.9, 0.5, 0.17), (-1.2, 0.64, 0.2), (1.8, 0.62, 0.2), (2.8, 0.38, 0.15), (3.5, 0.1, 0.05))], sharp=None))
-    B.append(cyl((0, 3.04, -0.3), (0, 3.2, -0.3), 0.34, 0.22, 20, 40, 0.01))
-    G.append(cyl((0, 3.18, -0.3), (0, 3.24, -0.3), 0.1, None, 12)); G.append(cyl((0, 3.19, -0.3), (0, 3.21, -0.3), 0.2, None, 16, 40))
+        for z in (-2.6, -1.3, 0.0, 1.3, 2.6):
+            GL.append(box((sx * 1.455, 2.2, z), (0.02, 0.34, 0.34), 0.0))
+            B.append(box((sx * 1.448, 2.2, z), (0.02, 0.42, 0.42), 0.006))
+    # forward pylon over the cockpit, the aft pylon, the dorsal tunnel between them, a walkway on it
+    B.append(hc_pylon([(2.95, 0.62, 1.25, -4.7, 3.0), (3.4, 0.48, 0.9, -4.82, 3.0), (3.6, 0.32, 0.55, -4.88, 2.6)]))
+    B.append(hc_pylon([(2.98, 0.74, 1.8, 4.95, 3.2), (3.9, 0.56, 1.32, 5.05, 3.0), (4.5, 0.42, 0.84, 5.16, 2.8), (4.68, 0.3, 0.52, 5.2, 2.4)]))
+    B.append(box((0, 3.16, -0.3), (0.72, 0.22, 7.6), 0.05, 3))
+    G.append(box((0, 3.28, -0.3), (0.5, 0.02, 7.2), 0.004))
+    for z in (-3.6, -1.8, 0.0, 1.8): G.append(box((0, 3.27, z), (0.74, 0.04, 0.05), 0.005))
+    # the engines: a nacelle each side of the aft pylon, intakes ahead behind screens, exhausts aft
     for sx in (-1, 1):
-        G.append(cyl((sx * 0.32, 2.98, -1.86), (sx * 0.32, 2.98, -1.6), 0.13, None, 14))
-        B.append(at(torus((0, 0, 0), 0.13, 0.025, 14, 6), Matrix.Translation((sx * 0.32, 2.98, -1.88))))
-        for i in range(5): G.append(box((sx * 0.62, 2.95, 0.2 + i * 0.22), (0.02, 0.1, 0.14), 0.004))
-        G.append(box((sx * 0.6, 2.85, -0.8), (0.03, 0.02, 1.0), 0.004))
-    G.append(bent([(0, 3.02, 2.9), (0, 3.06, 3.3), (0, 3.25, 3.6)], 0.15, 12, 0.2))
-    G.append(at(torus((0, 0, 0), 0.15, 0.02, 14, 4), Matrix.Translation((0, 3.26, 3.62)) @ Matrix.Rotation(-0.6, 4, 'X')))
-    # nose: pitot tubes, the landing light under the chin, aerials
-    for sx in (-1, 1): G.append(tube([(sx * 0.3, 2.2, -5.6), (sx * 0.32, 2.28, -6.0)], 0.012, 5))
-    G.append(cyl((0, 0.62, -3.6), (0, 0.56, -3.65), 0.12, None, 14, 40)); GL.append(cyl((0, 0.56, -3.65), (0, 0.55, -3.66), 0.1, None, 14, 40))
-    G.append(plate([(-2.2, 0.5), (-1.9, 0.5), (-2.0, 0.24), (-2.12, 0.24)], 'x', -0.008, 0.008, 0.0))
-    G.append(plate([(1.2, 2.94), (1.5, 2.94), (1.4, 3.18), (1.28, 3.18)], 'x', -0.008, 0.008, 0.0))
-    # tail: driveshaft cover, the stabiliser, the fin (under the rotor's sweep), the tail rotor's gearbox, a skid
-    B.append(box((0, 2.75, 4.6), (0.16, 0.08, 3.4), 0.03))
-    B.append(box((0, 2.42, 4.7), (2.3, 0.06, 0.5), 0.02, fn=lambda x, y, z: (x, y, z + 0.3 * abs(x))))
-    for sx in (-1, 1): B.append(plate([(4.65, 2.3), (5.05, 2.32), (5.1, 2.62), (4.8, 2.58)], 'x', sx * 1.15 - 0.02, sx * 1.15 + 0.02, 0.006))
-    B.append(poly_loft([(5.5, [(-0.08, 2.6), (0.08, 2.6), (0.07, 2.72), (-0.07, 2.72)]), (6.2, [(-0.06, 2.6), (0.06, 2.6), (0.05, 3.08), (-0.05, 3.08)]),
-                        (6.75, [(-0.04, 2.6), (0.04, 2.6), (0.03, 3.1), (-0.03, 3.1)])], 30))
-    B.append(plate([(5.9, 2.4), (6.7, 2.45), (6.75, 1.95), (6.4, 1.98)], 'x', -0.035, 0.035, 0.008))   # ventral fin
-    G.append(bent([(0, 2.0, 6.5), (0, 1.72, 6.55), (0, 1.72, 6.9)], 0.025, 6, 0.08))      # tail skid
-    B.append(cyl((0.05, 2.55, 6.4), (0.34, 2.55, 6.4), 0.13, 0.09, 12, 40, 0.01))
-    B.append(cyl((0, 2.55, 6.6), (0, 2.55, 6.7), 0.2, 0.12, 12, 40))
-    for z, y in ((2.2, 2.92), (4.0, 2.78)): G.append(plate([(z, y), (z + 0.3, y), (z + 0.2, y + 0.3), (z + 0.08, y + 0.3)], 'x', -0.008, 0.008, 0.0))
-    G.append(tube([(0, 2.95, 3.0), (0, 2.85, 5.0), (0, 3.08, 6.4)], 0.006, 4))           # HF wire
-    # the bay: floor, bulkheads fore and aft, a bench back to back down the middle facing the doors, one across the
-    # rear facing forward; and in the cockpit two seats and the instrument panel
-    C.append(box((0, 0.77, -0.4), (2.12, 0.06, 3.5), 0.01))
-    for z in (-1.72, 1.32): C.append(heli_bulkhead(st, z))
-    for sx in (-1, 1):
-        C.append(box((sx * 0.45, 1.24, -0.4), (0.44, 0.06, 2.1), 0.02))                      # seat pans
-        C.append(box((sx * 0.22, 1.62, -0.4), (0.06, 0.72, 2.1), 0.02))                      # backs
-        for z in (-1.35, -0.4, 0.55):
-            C.append(cyl((sx * 0.62, 0.8, z), (sx * 0.62, 1.21, z), 0.018, None, 6))
-            C.append(cyl((sx * 0.25, 0.8, z), (sx * 0.25, 1.21, z), 0.018, None, 6))
-        for z in (-1.0, -0.2, 0.6): C.append(box((sx * 0.4, 1.6, z), (0.3, 0.46, 0.03), 0.01))   # webbing straps
-        C.append(box((sx * 0.55, 1.15, -3.55), (0.5, 0.08, 0.5), 0.03)); C.append(box((sx * 0.55, 1.55, -3.3), (0.5, 0.75, 0.08), 0.03))
-        C.append(box((sx * 1.05, 2.45, -0.4), (0.04, 0.05, 2.4), 0.008))                    # overhead rails
-    C.append(box((0, 1.24, 1.08), (1.9, 0.06, 0.42), 0.02)); C.append(box((0, 1.62, 1.26), (1.9, 0.7, 0.06), 0.02))
-    for x in (-0.8, 0.0, 0.8): C.append(cyl((x, 0.8, 0.95), (x, 1.21, 0.95), 0.018, None, 6))
-    C.append(box((0, 1.6, -4.55), (1.9, 0.35, 0.16), 0.02)); C.append(box((0, 1.8, -4.48), (1.9, 0.06, 0.3), 0.01))
-    C.append(box((0, 1.25, -4.2), (0.3, 0.5, 0.6), 0.02))                                 # centre console
-    C.append(box((0, 2.78, -0.4), (1.6, 0.04, 2.4), 0.01))                                # ceiling liner
-    part('theli_body', *B); AO['theli_body'] = (0.5, 0.7)
-    part('theli_gear', *G); AO['theli_gear'] = (0.25, 0.6)
-    part('theli_glass', *GL)
-    part('theli_cabin', *C); AO['theli_cabin'] = (0.4, 0.7)
+        ex = sx * 1.12
+        B.append(loft([ring((ex, 3.15, z), a, a, 2.4, 20, 'z') for z, a in ((3.0, 0.2), (3.25, 0.34), (5.0, 0.35), (5.55, 0.24))], sharp=None))
+        B.append(at(torus((0, 0, 0), 0.33, 0.035, 18, 6), Matrix.Translation((ex, 3.15, 2.98))))
+        G.append(uvsphere((ex, 3.15, 3.02), (0.24, 0.24, 0.16), 12, 6))
+        G.append(cyl((ex, 3.15, 5.5), (ex, 3.15, 5.85), 0.2, 0.17, 16, 40, 0.01))
+        B.append(box((sx * 0.75, 3.15, 4.2), (0.5, 0.16, 1.2), 0.04))                         # its mount to the pylon
+        # the sponsons: fuel tanks faired down the lower sides
+        sxp = sx * 1.5
+        B.append(loft([ring((sxp, 0.98, z), a, b, 3.0, 20, 'z') for z, a, b in ((-3.2, 0.1, 0.12), (-2.85, 0.34, 0.35), (2.7, 0.34, 0.35), (3.15, 0.1, 0.12))], sharp=None))
+        # landing gear: twin wheels on an oleo off the sponson's nose, a single wheel on a braced leg aft
+        G.append(cyl((sx * 1.45, 0.38, -3.4), (sx * 1.45, 0.92, -3.05), 0.06, None, 10))
+        G.append(cyl((sx * 1.3, 0.38, -3.4), (sx * 1.62, 0.38, -3.4), 0.05, None, 8))
+        hc_wheel(G, sx * 1.27, 0.38, -3.4, 0.38, 0.22); hc_wheel(G, sx * 1.63, 0.38, -3.4, 0.38, 0.22)
+        G.append(cyl((sx * 1.42, 0.38, 3.55), (sx * 1.42, 1.0, 3.3), 0.065, None, 10))
+        G.append(cyl((sx * 1.42, 0.7, 3.42), (sx * 1.1, 0.95, 3.0), 0.03, None, 6))
+        hc_wheel(G, sx * 1.42, 0.38, 3.55, 0.38, 0.26)
+    # nose: pitot tubes, a landing light under the chin, aerials, the anti-collision lamps' bases, the HF wire
+    for sx in (-1, 1): G.append(tube([(sx * 0.35, 2.3, -6.75), (sx * 0.38, 2.35, -7.2)], 0.012, 5))
+    G.append(cyl((0, 0.66, -5.8), (0, 0.6, -5.86), 0.13, None, 14, 40)); GL.append(cyl((0, 0.6, -5.86), (0, 0.59, -5.87), 0.11, None, 14, 40))
+    G.append(plate([(-1.2, 0.6), (-0.9, 0.6), (-1.0, 0.32), (-1.12, 0.32)], 'x', -0.008, 0.008, 0.0))
+    for z, y in ((-2.4, 3.27), (1.2, 3.27)): G.append(plate([(z, y), (z + 0.3, y), (z + 0.2, y + 0.3), (z + 0.08, y + 0.3)], 'x', -0.008, 0.008, 0.0))
+    G.append(tube([(0, 3.62, -4.6), (0, 3.4, 0.0), (0, 4.4, 4.2)], 0.006, 4))
+    R, RG = hc_common('theli', st, B, G, GL, C)
+    hc_finish('theli', B, G, GL, C, R, RG)
 
 def build_transport_b():
-    """The other side's transport helicopter: a slab-sided cabin with a long blunt nose under flat panes, twin engines
-    side by side on the roof with big screened intakes, a wheeled undercarriage (main wheels on sponsons, twin nose
-    wheels), square cabin windows aft of the doors, a deeper tail fin. Rotor head, tail rotor, doors and pintles where
-    the UH-12's are."""
+    """HC-40 HAULER (Kessar): the same mechanicals as the Vael make in a squarer, slab-sided fuselage with a stepped
+    cockpit (flat panes over a bulbous chin), round portholes, both engines side by side on the roof ahead of a broad
+    aft pylon, and wheels in spats. Rotor heads, ramp, doors, gun pintles and hooks where the Vael make's are."""
+    hc_rotor()
     B, G, GL, C = [], [], [], []
-    st = [(-6.3, 0.15, 0.2, 1.3, 2.0), (-6.1, 0.6, 0.6, 1.45, 2.4), (-5.6, 1.0, 0.95, 1.6, 3.0), (-4.6, 1.25, 1.15, 1.7, 3.6),
-          (-3.2, 1.3, 1.22, 1.72, 4.2), (-1.6, 1.3, 1.22, 1.72, 4.5), (0.9, 1.3, 1.22, 1.72, 4.5), (1.9, 1.25, 1.15, 1.78, 4.0),
-          (2.8, 0.9, 0.8, 2.0, 3.0), (3.8, 0.55, 0.5, 2.25, 2.4), (6.6, 0.24, 0.24, 2.55, 2.0)]
-    B.append(heli_shell(st, (-1.6, 0.9, 0.84, 2.62), 0.04, name='thelib_body'))
-    zs = [-6.08, -5.8, -5.6, -5.1, -4.6]
-    GL.append(heli_glass(st, zs, -8, 188, 16))                                             # the nose's panes
-    for t0, t1 in ((-6, 38), (142, 186)): GL.append(heli_glass(st, [-4.4, -4.0, -3.5], t0, t1, 6))   # blister windows in the cockpit doors
-    GL.append(heli_glass(st, [-6.05, -5.85, -5.6], 236, 304, 8))
+    n = 7.0
+    st = [(-7.05, 0.55, 0.4, 1.38, 2.4), (-6.9, 1.0, 0.75, 1.5, 3.4), (-6.55, 1.3, 1.02, 1.68, 4.8), (-6.05, 1.42, 1.18, 1.8, 6.0)] + [(z, 1.44, 1.24, 1.84, n) for z in HC_MID] + [(4.4, 1.44, 1.22, 1.86, n)]
+    B.append(hc_shell(st, 0.04, name='thelib_body'))
+    B += hc_aft([(4.4, 1.44, 1.22, 1.86, n), (4.9, 1.43, 1.21, 1.86, n), (5.4, 1.41, 1.2, 1.86, n), (5.8, 1.37, 1.18, 1.87, n), (6.2, 1.3, 1.14, 1.89, 5.5)])
+    # the stepped cockpit: flat panes over the chin, eyebrow windows over them, side blisters
+    GL.append(heli_glass(st, [-6.88, -6.75, -6.62, -6.46, -6.3, -6.12, -5.95], 8, 172, 34, 1.014))
+    for t0, t1 in ((-4, 36), (144, 184)): GL.append(heli_glass(st, [-5.95, -5.75, -5.55, -5.1], t0, t1, 10, 1.01))
     fr = 1.016
-    for z in (-5.6, -4.6): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for t in range(-8, 189, 14)], 0.03, 6))
-    for t in (-8, 30, 65, 90, 115, 150, 188): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in zs], 0.03, 6))
-    for t0, t1 in ((-6, 38), (142, 186)):
-        B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z, t in [(-4.4, t0), (-4.4, t1), (-3.5, t1), (-3.5, t0), (-4.4, t0)]], 0.028, 6))
+    for z in (-6.88, -6.3, -5.95): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for t in range(8, 173, 12)], 0.034, 6))
+    for t in (8, 50, 90, 130, 172): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in (-6.88, -6.62, -6.3, -5.95)], 0.034, 6))
+    for t0, t1 in ((-4, 36), (144, 184)):
+        B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z, t in [(-5.95, t0), (-5.95, t1), (-5.1, t1), (-5.1, t0), (-5.95, t0)]], 0.03, 6))
+    B.append(uvsphere((0, 0.95, -6.55), (0.5, 0.32, 0.6), 14, 8))                             # the chin's radome
+    # round portholes down both sides
     for sx in (-1, 1):
-        # square windows aft of the doorway, and the doorway's frame
-        for z in (1.25, 1.7):
-            p = heli_ring_pt(st, z, math.radians(90 - sx * 80), 1.004)
-            GL.append(box(p, (0.02, 0.34, 0.32), 0.0, rot=rot_z(sx * 0.12)))
-            B.append(box(p, (0.016, 0.4, 0.38), 0.004, rot=rot_z(sx * 0.12)))
-        for z in (-1.6, 0.9):
-            B.append(tube([heli_ring_pt(st, z, math.radians(90 - sx * (90 - t)), 1.006) for t in range(-38, 40, 8)], 0.045, 6))
-        for t in (-38, 36): G.append(tube([heli_ring_pt(st, z, math.radians(90 - sx * (90 - t)), 1.02) for z in (-1.62, 0.92)], 0.022, 5))
-        G.append(cyl((sx * 1.16, 0.8, -1.2), (sx * 1.28, 1.04, -1.2), 0.028, None, 8))
-        G.append(box((sx * 1.14, 0.8, -1.2), (0.16, 0.03, 0.16), 0.006))
-        G.append(cyl((sx * 1.3, 1.02, -1.2), (sx * 1.3, 1.1, -1.2), 0.045, 0.04, 10, 40, 0.006))
-        # sponson with the main wheel under it, a braced leg
-        B.append(box((sx * 1.42, 0.78, 1.5), (0.42, 0.34, 1.1), 0.08, 3))
-        G.append(cyl((sx * 1.5, 0.3, 1.45), (sx * 1.5, 0.75, 1.5), 0.05, None, 8))
-        G.append(cyl((sx * 1.2, 0.62, 1.2), (sx * 1.5, 0.34, 1.45), 0.025, None, 6))
-        G.append(cyl((sx * 1.38, 0.3, 1.45), (sx * 1.66, 0.3, 1.45), 0.3, None, 18, 40, 0.06)); G.append(cyl((sx * 1.66, 0.3, 1.45), (sx * 1.69, 0.3, 1.45), 0.12, None, 12))
-        G.append(cyl((sx * 1.35, 0.3, 1.45), (sx * 1.38, 0.3, 1.45), 0.12, None, 12))
-        # engines: nacelles side by side on the roof, screened intakes, exhausts out to the sides
-        ex = sx * 0.43
-        B.append(loft([ring((ex, 2.95, z), a, a, 2.4, 16, 'z') for z, a in ((-1.95, 0.18), (-1.8, 0.21), (1.0, 0.21), (1.5, 0.15))], sharp=None))
-        B.append(at(torus((0, 0, 0), 0.19, 0.03, 16, 6), Matrix.Translation((ex, 2.95, -1.97))))
-        G.append(uvsphere((ex, 2.95, -2.0), (0.15, 0.15, 0.12), 12, 6))
-        G.append(bent([(ex, 2.95, 1.4), (sx * 0.55, 2.95, 1.7), (sx * 0.78, 2.9, 1.85)], 0.11, 10, 0.12))
-        for i in range(4): G.append(box((sx * 0.64, 2.95, -1.2 + i * 0.25), (0.02, 0.12, 0.16), 0.004))
-        HL_ = box((sx * 1.3, 1.8, 0.95), (0.04, 0.06, 0.1), 0.006); G.append(HL_)
-        G.append(box((sx * 1.22, 0.56, -3.9), (0.22, 0.03, 0.3), 0.008))
-    B.append(loft([ring((0, 2.9, z), a, b, 3.0, 18, 'z') for z, a, b in ((-1.2, 0.2, 0.08), (-0.9, 0.36, 0.18), (0.4, 0.36, 0.18), (0.9, 0.18, 0.08))], sharp=None))
-    B.append(cyl((0, 3.02, -0.3), (0, 3.2, -0.3), 0.3, 0.2, 18, 40, 0.01))
-    G.append(cyl((0, 3.18, -0.3), (0, 3.24, -0.3), 0.1, None, 12)); G.append(cyl((0, 3.19, -0.3), (0, 3.21, -0.3), 0.21, None, 16, 40))
-    # nose gear: twin wheels on an oleo, a radome under the nose
-    G.append(cyl((0, 0.72, -4.55), (0, 0.22, -4.65), 0.05, None, 8)); G.append(cyl((0, 0.45, -4.6), (0, 0.72, -4.25), 0.025, None, 6))
-    for sx in (-1, 1): G.append(cyl((sx * 0.05, 0.22, -4.65), (sx * 0.2, 0.22, -4.65), 0.22, None, 14, 40, 0.04))
-    B.append(uvsphere((0, 0.64, -5.0), (0.32, 0.16, 0.45), 14, 8))
-    for sx in (-1, 1): G.append(tube([(sx * 0.4, 2.0, -5.7), (sx * 0.42, 2.0, -6.2)], 0.014, 5))
-    # tail: boom spine, a deep swept fin with the tail rotor's gearbox at its foot, low stabilator, bumper
-    B.append(box((0, 2.82, 4.8), (0.18, 0.08, 3.4), 0.03))
-    B.append(poly_loft([(5.2, [(-0.08, 2.5), (0.08, 2.5), (0.07, 2.8), (-0.07, 2.8)]), (6.1, [(-0.07, 2.4), (0.07, 2.4), (0.06, 3.05), (-0.06, 3.05)]),
-                        (6.8, [(-0.05, 2.35), (0.05, 2.35), (0.04, 3.1), (-0.04, 3.1)])], 30))
-    B.append(plate([(5.8, 2.4), (6.8, 2.35), (6.7, 1.85), (6.3, 1.95)], 'x', -0.04, 0.04, 0.008))
-    B.append(box((0, 2.3, 5.3), (2.0, 0.06, 0.55), 0.02, fn=lambda x, y, z: (x, y, z + 0.2 * abs(x))))
-    B.append(cyl((0.05, 2.55, 6.4), (0.34, 2.55, 6.4), 0.14, 0.09, 12, 40, 0.01))
-    G.append(cyl((-0.05, 1.9, 6.55), (0.05, 1.9, 6.55), 0.09, None, 10, 40, 0.02)); G.append(cyl((0, 2.0, 6.5), (0, 1.9, 6.55), 0.02, None, 5))
-    for z, y in ((2.4, 2.98), (4.2, 2.84)): G.append(plate([(z, y), (z + 0.3, y), (z + 0.2, y + 0.3), (z + 0.08, y + 0.3)], 'x', -0.008, 0.008, 0.0))
-    # the bay as the UH-12's: floor, bulkheads, benches facing out down the middle, a rear bench, cockpit seats and panel
-    C.append(box((0, 0.77, -0.4), (2.2, 0.06, 3.6), 0.01))
-    for z in (-1.72, 1.95): C.append(heli_bulkhead(st, z))
+        for z in (-2.7, -1.6, -0.5, 0.6, 1.7, 2.8):
+            GL.append(cyl((sx * 1.44, 2.15, z), (sx * 1.47, 2.15, z), 0.17, None, 16))
+            B.append(at(torus((0, 0, 0), 0.19, 0.03, 16, 6), Matrix.Translation((sx * 1.455, 2.15, z)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))
+    # forward pylon, a broad aft pylon, the engines side by side on the roof ahead of it with big screened intakes
+    B.append(hc_pylon([(2.95, 0.72, 1.3, -4.7, 4.0), (3.45, 0.52, 0.85, -4.84, 3.4), (3.6, 0.34, 0.5, -4.88, 2.6)]))
+    B.append(hc_pylon([(2.98, 0.95, 1.9, 4.95, 4.5), (3.9, 0.72, 1.35, 5.05, 4.0), (4.5, 0.48, 0.82, 5.16, 3.2), (4.68, 0.32, 0.5, 5.2, 2.6)]))
+    B.append(box((0, 3.15, -1.6), (0.64, 0.2, 5.6), 0.05, 3))
     for sx in (-1, 1):
-        C.append(box((sx * 0.46, 1.22, -0.35), (0.42, 0.06, 2.2), 0.02)); C.append(box((sx * 0.22, 1.6, -0.35), (0.06, 0.7, 2.2), 0.02))
-        for z in (-1.35, -0.35, 0.65): C.append(box((sx * 0.45, 1.0, z), (0.36, 0.4, 0.04), 0.01))
-        C.append(box((sx * 0.55, 1.15, -3.6), (0.5, 0.08, 0.5), 0.03)); C.append(box((sx * 0.55, 1.55, -3.35), (0.5, 0.75, 0.08), 0.03))
-        C.append(box((sx * 1.1, 1.24, 1.55), (0.3, 0.06, 0.6), 0.02)); C.append(box((sx * 1.2, 1.6, 1.55), (0.06, 0.7, 0.6), 0.02))   # side seats aft
-    C.append(box((0, 1.22, 1.7), (1.4, 0.06, 0.42), 0.02)); C.append(box((0, 1.6, 1.88), (1.4, 0.7, 0.06), 0.02))
-    C.append(box((0, 1.6, -4.7), (1.9, 0.38, 0.18), 0.02)); C.append(box((0, 1.82, -4.62), (1.9, 0.06, 0.3), 0.01))
-    C.append(box((0, 2.82, -0.4), (1.7, 0.04, 2.6), 0.01))
-    part('thelib_body', *B); AO['thelib_body'] = (0.5, 0.7)
-    part('thelib_gear', *G); AO['thelib_gear'] = (0.25, 0.6)
-    part('thelib_glass', *GL)
-    part('thelib_cabin', *C); AO['thelib_cabin'] = (0.4, 0.7)
+        ex = sx * 0.5
+        B.append(loft([ring((ex, 3.38, z), a, a, 2.6, 20, 'z') for z, a in ((0.9, 0.22), (1.1, 0.34), (2.9, 0.34), (3.3, 0.26))], sharp=None))
+        B.append(at(torus((0, 0, 0), 0.33, 0.04, 18, 6), Matrix.Translation((ex, 3.38, 0.88))))
+        G.append(uvsphere((ex, 3.38, 0.92), (0.26, 0.26, 0.16), 12, 6))
+        G.append(bent([(ex, 3.38, 3.2), (sx * 0.72, 3.4, 3.6), (sx * 0.98, 3.35, 3.85)], 0.15, 12, 0.15))   # exhausts out to the sides
+        for i in range(4): G.append(box((sx * 0.82, 3.36, 1.4 + i * 0.35), (0.02, 0.14, 0.2), 0.004))
+        # slab sponsons, square-cut
+        B.append(box((sx * 1.55, 0.98, -0.1), (0.62, 0.62, 5.8), 0.1, 3))
+        # spatted single wheels: forward under the sponson's nose, aft on a leg
+        G.append(cyl((sx * 1.55, 0.42, -2.8), (sx * 1.55, 0.8, -2.8), 0.07, None, 10))
+        hc_wheel(G, sx * 1.55, 0.42, -2.8, 0.42, 0.3)
+        B.append(uvsphere((sx * 1.55, 0.5, -2.8), (0.22, 0.5, 0.62), 14, 8, fn=lambda x, y, z: (x, max(y, -0.35), z)))
+        G.append(cyl((sx * 1.45, 0.42, 3.55), (sx * 1.45, 1.0, 3.3), 0.07, None, 10))
+        hc_wheel(G, sx * 1.45, 0.42, 3.55, 0.42, 0.3)
+        B.append(uvsphere((sx * 1.45, 0.5, 3.55), (0.22, 0.5, 0.62), 14, 8, fn=lambda x, y, z: (x, max(y, -0.35), z)))
+        G.append(box((sx * 1.88, 1.0, -2.95), (0.05, 0.07, 0.12), 0.006))
+    for sx in (-1, 1): G.append(tube([(sx * 0.5, 2.0, -6.9), (sx * 0.52, 2.0, -7.35)], 0.014, 5))
+    G.append(cyl((0, 3.48, -2.6), (0, 3.95, -2.6), 0.025, 0.012, 6))                          # whip aerial
+    R, RG = hc_common('thelib', st, B, G, GL, C)
+    hc_finish('thelib', B, G, GL, C, R, RG)
 
 # ---- emplacements ----
 def sandbag(L=0.5, D=0.3, H=0.26, N=8):
@@ -6020,9 +6110,8 @@ elif ONLY == 'apc':      # the IFV (--b: the other side's); the tank's running g
 elif ONLY == 'aa':       # the mobile AA gun's turret, guns and radar; the tank's hull only to preview it on
     (build_aa_b if VAR else build_aa)()
     if PREVIEW: build_tank()
-elif ONLY == 'transport':   # the transport helicopter; the gunship's rotor head, blades and tail rotor only to preview it with
+elif ONLY == 'transport':   # the HC-40 transport helicopter (--b: the other side's)
     (build_transport_b if VAR else build_transport)()
-    if PREVIEW: build_heli()
 elif ONLY == 'emplace':
     build_emplacements()
 elif ONLY == 'plane':    # the transport plane of the round start's pass
@@ -6342,12 +6431,15 @@ if PREVIEW:
                      ('turret', (-0.6, 0.45, -1.0), (0, 2.3, -0.4), 2.2))
         elif ONLY == 'transport':
             for n, col in (('_body', paint), ('_gear', dark), ('_glass', glass), ('_cabin', (0.13, 0.13, 0.12, 1))): add(P + n, col)
-            HM = Matrix.Translation((0, 3.25, -0.3)) @ Matrix.Diagonal((1.15, 1.15, 1.15, 1))
-            add('heli_hub', dark, HM)
-            for i in range(4): add('heli_blade', dark, HM @ Matrix.Rotation(0.4 + i * math.tau / 4, 4, 'Y'))
-            add('heli_trotor', dark, Matrix.Translation((0.4, 2.55, 6.4)) @ Matrix.Rotation(0.5, 4, 'X'))
-            views = (('front', (-0.75, 0.35, -1.0), (0, 1.8, 0), 6.5), ('rear', (0.8, 0.45, 1.0), (0, 1.8, 0.5), 6.5), ('side', (-1.0, 0.08, 0.02), (0, 1.8, 0.2), 7.6),
-                     ('door', (-1.0, 0.2, -0.15), (0, 1.6, -0.4), 2.4), ('nose', (-0.6, 0.3, -1.0), (0, 1.8, -4.5), 2.4), ('top', (-0.3, 1.0, 0.3), (0, 2.0, 0.3), 6.5))
+            RAMP_ANG = float(os.environ.get('HC_RAMP', '0.5'))   # (0.5 down on the ground, 0 level, -0.65 shut)
+            RM = Matrix.Translation(HC_RAMP) @ Matrix.Rotation(RAMP_ANG, 4, 'X')
+            add(P + '_ramp', paint, RM); add(P + '_ramp_gear', dark, RM)
+            for k, H in enumerate((HC_HUB_F, HC_HUB_R)):
+                HM = Matrix.Translation(H)
+                add('theli_hub', dark, HM)
+                for i in range(3): add('theli_blade', dark, HM @ Matrix.Rotation((0.3 if k else 0.82) + i * math.tau / 3, 4, 'Y') @ Matrix.Rotation(0.04, 4, 'X'))
+            views = (('front', (-0.75, 0.35, -1.0), (0, 2.0, 0), 9.0), ('rear', (0.8, 0.45, 1.0), (0, 2.0, 0.5), 9.0), ('side', (-1.0, 0.08, 0.02), (0, 2.2, 0.2), 10.0),
+                     ('door', (1.0, 0.2, -0.3), (1.2, 1.8, -3.9), 2.6), ('nose', (-0.6, 0.3, -1.0), (0, 1.8, -6.0), 3.0), ('ramp', (0.3, 0.25, 1.0), (0, 1.6, 5.2), 3.6), ('top', (-0.3, 1.0, 0.3), (0, 2.6, 0.3), 9.5))
         else:
             sand = (0.52, 0.46, 0.32, 1)
             add('emp_bags', sand); add('emp_hmg_tripod', dark); add('emp_hmg_gun', (0.12, 0.12, 0.12, 1), Matrix.Translation((0, 1.0, 0)) @ Matrix.Rotation(0.35, 4, 'Y') @ Matrix.Rotation(0.06, 4, 'X'))

@@ -171,7 +171,7 @@ export function vehicleParts(type, team) {
     for (const sx of [-1, 1]) parts.push(P('#box', RUBBER, [sx * sx0, 0.5, 0], [0.55, 0.85, apc ? 5.8 : 6.3]));
     return parts;
   }
-  if (type === 7) { const p = b ? 'thelib' : 'theli'; return [P(`${p}_body`, paint), P(`${p}_gear`, DARK), P(`${p}_glass`, GLASS), P('heli_hub', DARK, [0, 3.25, -0.3], [1.1, 1.1, 1.1])]; }
+  if (type === 7) { const p = b ? 'thelib' : 'theli'; return [P(`${p}_body`, paint), P(`${p}_gear`, DARK), P(`${p}_glass`, GLASS), P('theli_hub', DARK, [0, 3.75, -4.9]), P('theli_hub', DARK, [0, 4.85, 5.2])]; }   // (the HC-40: models.js HC)
   if (type === 8) return [P('emp_bags', [0.55, 0.49, 0.36]), P('emp_hmg_tripod', DARK), P('emp_hmg_gun', [0.2, 0.2, 0.19], [0, 1.0, 0])];
   if (type === 9) return [P('emp_tow_tripod', DARK), P('emp_tow', paint, [0, 1.05, 0])];
   return [P('boat_hull', b ? [0.58, 0.35, 0.22] : [0.25, 0.38, 0.52]), P('boat_collar', DARK), P('boat_deck', [0.55, 0.52, 0.45]), P('boat_console', [0.8, 0.8, 0.76]), P('boat_kit', DARK)];

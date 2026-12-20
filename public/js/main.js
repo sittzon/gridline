@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
 import { loadCharacters, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
@@ -4437,7 +4437,7 @@ function drawMedevac(eye, dt) {
       const mx = S.sea ? S.lz.x - S.dx * 4 : S.lz.x + 9, my = S.sea ? 1.2 : S.lz.y + 0.2, mz = S.sea ? S.lz.z - S.dz * 4 : S.lz.z - 4;   // (at sea: off the boat's stern)
       for (; med.smoke[team] >= 1; med.smoke[team]--) fx.markerSmoke(mx, my, mz, Math.cos(G.env.windDir) * ws * 0.5, Math.sin(G.env.windDir) * ws * 0.5);
     }
-    if (o.rotor > 0.05 && d < 450 && sceneEngine('medevac' + team)) audio.engine('medevac' + team, VT.HELI, [o.x, o.y + 2, o.z], o.up > 1 ? 1 : 0.3, 0, G.frame, v.rotorSpeed);
+    if (o.rotor > 0.05 && d < 450 && sceneEngine('medevac' + team)) audio.engine('medevac' + team, VT.TRANSPORT, [o.x, o.y + 2, o.z], o.up > 1 ? 1 : 0.3, 0, G.frame, v.rotorSpeed);
     // the hospital (still: cached) and the ambulances
     const dh = Math.hypot(S.pad.x - eye[0], S.pad.z - eye[2]);
     if (S.sea) {   // the hospital ship (still: cached) and the boat bringing the wounded out, rising and falling on the swell
@@ -8613,6 +8613,11 @@ function updateVehiclesRender(renderTick, dt) {
     rv.rotorSpeed += (spinTarget - rv.rotorSpeed) * Math.min(1, dt * 0.6);
     rv.rotor += rv.rotorSpeed * dt;
     rv.recoil = Math.max(0, rv.recoil - dt * 2.5);
+    if (rv.type === VT.TRANSPORT) {   // the HC-40's loading ramp: down on the ground, level in flight with its gunner there (seat 5), else shut
+      const want = !rv.alive || rv.onGround ? HC.down : rv.occ & 32 ? HC.level : HC.shut;
+      rv.ramp = rv.ramp ?? want;
+      rv.ramp += clamp(want - rv.ramp, -dt * 0.4, dt * 0.4);   // (~3 s from down to shut, as a real one's hydraulics)
+    }
     if (rv.type === VT.AA || rv.type === VT.FLAKPIT) rv.radar = ((rv.radar || 0) + dt * (rv.alive && rv.occ ? 4 : 0.6)) % (Math.PI * 2);   // (the search radar turns, quicker crewed)
     if (rv.spotted > 0) rv.spotted -= dt;
     rv.occupied = rv.occ !== 0;
@@ -8774,6 +8779,7 @@ const BOARD_T = 0.6, boardTo = [0, 0, 0];
 // inside), `tur` the points are on the turret (turned with it about its pivot). The soldier stops being drawn at the
 // end of the way in, and getting out comes the same way backwards.
 const HATCH_TANK = { tur: true, pts: [[1.95, 0, -0.4], [1.55, 1.72, -0.4], [0.62, 2.42, -0.35], [0.62, 1.55, -0.35]], hatch: 2 };
+const TRANSPORT_GUNS = [1, 2, 5];   // the HC-40's gunners' seats: the doors (left, right) and the ramp (rv.doorAims in this order)
 const ENTRY = {
   [VT.TANK]: { 0: HATCH_TANK },
   [VT.AA]: { 0: { tur: true, pts: [[1.95, 0, -0.9], [1.55, 1.72, -0.9], [0.6, 2.5, -0.7], [0.6, 1.6, -0.7]], hatch: 2 },
@@ -8781,7 +8787,7 @@ const ENTRY = {
   [VT.APC]: { 0: { tur: true, pts: [[1.85, 0, 0.6], [1.45, 1.87, 0.6], [0.35, 2.6, 0.45], [0.35, 1.7, 0.45]], hatch: 2 },
     rear: { mirror: false, pts: [[0, 0, -4.3], [0, 0.55, -3.35], [0, 0.85, -2.6]], hatch: 1 } },
   [VT.HELI]: { all: { pts: [[2.1, 0, 0], [1.05, 0.75, 0], [0.45, 1.25, 0]], hatch: 1, z: true } },
-  [VT.TRANSPORT]: { 0: { pts: [[2.1, 0, 4.0], [1.15, 0.8, 4.0], [0.6, 1.25, 4.05]], hatch: 1, rightOnly: true } },
+  [VT.TRANSPORT]: { 0: { pts: [[2.6, 0, 3.95], [1.55, 0.72, 3.95], [0.95, 1.0, 3.95], [0.55, 1.05, 4.9]], hatch: 1, rightOnly: true } },   // (in by the crew door, forward into the cockpit)
 };
 function entryFor(type, seat) {
   const E = ENTRY[type];
@@ -8934,9 +8940,15 @@ function writeRider(p, yaw, pitch) {
     mat4.multiply(wheelM, B, wheelM1);
     wheel = p.seat === 0 ? { m: wheelM, r: mat4.transformPoint(wheelM, 0.15, 0, 0.06, wheelR), l: mat4.transformPoint(wheelM, -0.15, 0, 0.06, wheelL) }
       : { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
-  } else if (rv.type === VT.TRANSPORT && (p.seat === 1 || p.seat === 2)) {   // a door gunner on his gun's spade grips
-    const a = rv.doorAims?.[p.seat - 1], sx = p.seat === 2 ? 1 : -1;
-    mat4.compose(wheelM1, sx * THELI_DOOR[0], THELI_DOOR[1], THELI_DOOR[2], (a ? a.yaw : rv.yaw - sx * Math.PI / 2) - rv.yaw, (a ? a.pitch : -0.25) - (rv.pitch || 0), 0, 1, 1, 1);
+  } else if (rv.type === VT.TRANSPORT && TRANSPORT_GUNS.includes(p.seat)) {   // a gunner on his gun's spade grips (a door's, or the ramp's on its post)
+    const i = TRANSPORT_GUNS.indexOf(p.seat), a = rv.doorAims?.[i];
+    if (i < 2) {
+      const sx = i ? 1 : -1;
+      mat4.compose(wheelM1, sx * THELI_DOOR[0], THELI_DOOR[1], THELI_DOOR[2], (a ? a.yaw : rv.yaw - sx * Math.PI / 2) - rv.yaw, (a ? a.pitch : -0.25) - (rv.pitch || 0), 0, 1, 1, 1);
+    } else {   // (the ramp's post: its head on the ramp as drawn, the gun upright on it)
+      const r = rv.ramp ?? HC.level, c = Math.cos(r), sn = Math.sin(r), gy = HC.rampGun[1], gz = HC.rampGun[2];
+      mat4.compose(wheelM1, 0, HC.ramp[1] + gy * c - gz * sn, HC.ramp[2] + gy * sn + gz * c, (a ? a.yaw : rv.yaw + Math.PI) - rv.yaw, (a ? a.pitch : -0.25) - (rv.pitch || 0), 0, 1, 1, 1);
+    }
     mat4.multiply(wheelM, B, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
   } else if (rv.type === VT.TRAIN_CAR && p.seat === 0) {   // a wagon's 30 mm gunner on its grips, either side of the breech's rear
@@ -8991,7 +9003,7 @@ function vehicleTok(v) {
 function vehicleKey(v) {
   const S = v.susp, d = v.doorAims;
   return `${v.type},${v.make ?? v.team},${v.team},${v.lod},${v.far ? 1 : 0},${r3(v.x)},${r3(v.y)},${r3(v.z)},${r3(v.yaw)},${r3(v.pitch)},${r3(v.roll)},${r3(v.bob)},${S ? `${r3(S.h)},${r3(S.p)},${r3(S.r)}` : '-'},`
-    + `${r3(v.turret)},${r3(v.gun)},${r3(v.wheel)},${r3(v.wheelRear)},${r3(v.steer)},${r3(v.rotor)},${v.lights ? 1 : 0},${r3(v.mgYaw)},${r3(v.mgPitch)},${r3(v.recoil)},${r3(v.stab)},${r3(v.radar)},${v.hasRocket ? 1 : 0},`
+    + `${r3(v.turret)},${r3(v.gun)},${r3(v.wheel)},${r3(v.wheelRear)},${r3(v.steer)},${r3(v.rotor)},${v.lights ? 1 : 0},${r3(v.mgYaw)},${r3(v.mgPitch)},${r3(v.recoil)},${r3(v.stab)},${r3(v.radar)},${r3(v.ramp)},${v.hasRocket ? 1 : 0},`
     + `${d ? d.map((a) => (a ? `${r3(a.yaw)}:${r3(a.pitch)}` : '-')).join('/') : '-'}`;
 }
 function writeVehicles(dt, night, lights, occupiedVehicle) {
@@ -9033,10 +9045,10 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     else gunner = seatOf.get(rv.id * 8 + gunSeat) || null;
     gunner ||= window.BF?.debugRiders?.find((d) => d.veh === rv.id && d.seat === gunSeat) || null;   // dev hook
     rv.mgYaw = gunner ? gunner.yaw : (rv.type === VT.TANK ? rv.turret : rv.yaw);
-    if (rv.type === VT.TRANSPORT) {   // the transport's two door gunners (seats 1, 2): each gun where its gunner aims
-      rv.doorAims ||= [null, null];
-      for (let i = 0; i < 2; i++) {
-        const seat = i + 1;
+    if (rv.type === VT.TRANSPORT) {   // the transport's gunners (seats 1, 2 the doors, 5 the ramp): each gun where its gunner aims
+      rv.doorAims ||= [null, null, null];
+      for (let i = 0; i < 3; i++) {
+        const seat = TRANSPORT_GUNS[i];
         let a = null;
         if (G.pred.veh === rv.id && G.pred.seat === seat) a = { yaw: input.yaw, pitch: input.pitch };
         else a = seatOf.get(rv.id * 8 + seat) || null;
@@ -9047,7 +9059,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
     { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; }
-    const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, VDEF[rv.type].plane ? 18 : isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 9.5 : 8) : 4.5);
+    const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, VDEF[rv.type].plane ? 18 : isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 14 : 8) : 4.5);
     // an empty vehicle standing still, past full detail (the aerials' pennants are only gathered there), is the same
     // instances frame after frame: kept and copied while nothing that draws it changes (vehicleKey). On an iPhone the
     // vehicles were ~9% of the page's JavaScript, nearly all the dozens parked at the depots.
@@ -9073,7 +9085,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     if (VDEF[rv.type].plane) {   // a strike round's bomber: four engines' drone with its Doppler (the scenery raids' voice)
       const d3 = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]), toward = d3 > 1 ? -((rv.x - eye[0]) * rv.vx + (rv.y - eye[1]) * rv.vy + (rv.z - eye[2]) * rv.vz) / d3 : 0;
       if (d3 < 2500) audio.plane?.('bomber' + rv.id, [rv.x, rv.y, rv.z], 343 / (343 - clamp(toward, -200, 200)), d3, G.frame, 1.4);
-    } else if (dist < 160 && (rv.occ || rv.rotorSpeed > 2) && !VDEF[rv.type].fixed) audio.engine(rv.id, VDEF[rv.type].tracked ? VT.TANK : isHeli(rv.type) ? VT.HELI : rv.type,   // (voiced by family: tracked, rotor)
+    } else if (dist < 160 && (rv.occ || rv.rotorSpeed > 2) && !VDEF[rv.type].fixed) audio.engine(rv.id, VDEF[rv.type].tracked ? VT.TANK : rv.type === VT.TRANSPORT ? VT.TRANSPORT : isHeli(rv.type) ? VT.HELI : rv.type,   // (voiced by family: tracked, rotor; the HC-40's tandem its own)
       [rv.x, rv.y + 1, rv.z], isHeli(rv.type) ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed, rv.turret);
     pm('vehicles.audio');
     // sideways slide (from the rendered motion) drives the tyre-skid voice

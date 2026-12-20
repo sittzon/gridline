@@ -134,17 +134,33 @@ export const VDEF = [
     ],
   },
   {
-    // 7: the UH-12 transport helicopter: a pilot, two door gunners and three troops in the open bay
-    name: 'UH-12 TRANSPORT', hp: 800, ground: false, heli: true, rotor: 1.1, radius: 3.2, maxSpeed: 30, turn: 0.8,
+    // 7: the HC-40 HAULER, a tandem-rotor heavy-lift transport (after the CH-47): a pilot, two door gunners (the crew door
+    // forward on the right, the escape hatch opposite), two troops on the cabin's benches and a gunner on the loading
+    // ramp, which is down on the ground and level in flight while he's there (the client's own). Its hull meets
+    // structures as a chain of spheres along it (hullSpheres: z ahead of the middle, r), not the one round its middle,
+    // which a 14 m fuselage had poked out of at both ends. Origin: the ground under its middle (the wheels' bottoms).
+    name: 'HC-40 HAULER', hp: 1100, ground: false, heli: true, rotor: 1.3, radius: 1.75, maxSpeed: 32, turn: 0.7,
+    hullSpheres: [-5.6, -2.8, 0, 2.8, 5.6], circles: [-5.6, -2.8, 0, 2.8, 5.6], len: 14,   // (circles: other vehicles meet it parked along its length)
     // heavier than the AH-9: slower to pick up and lose speed, to climb, to sidestep and to lean (stepHeli's defaults are the AH-9's)
-    fly: { resp: 0.6, vresp: 1.6, climb: 5.2, strafe: 11, tilt: 2.2 },
-    half: [1.4, 1.4, 5.6], cy: 1.6, enterR: 6.5, respawn: 45,
+    fly: { resp: 0.5, vresp: 1.5, climb: 4.8, strafe: 9, tilt: 2.0 },
+    half: [1.9, 1.55, 6.7], cy: 1.85, enterR: 7.5, respawn: 50,
+    // hitboxes fitted to both makes ([x0, y0, z0, x1, y1, z1, rear]: x right, y up, z ahead): the cabin from the nose to
+    // the ramp's hinge, the aft fuselage over the ramp, the aft pylon with the engines beside it, the forward pylon,
+    // the sponsons with the wheels. Everything aft of the cabin counts as from behind.
+    hit: [
+      [-1.45, 0.6, -4.4, 1.45, 3.1, 7.05, 0],
+      [-1.44, 1.05, -6.2, 1.44, 3.1, -4.4, 1],
+      [-0.75, 3.0, -6.9, 0.75, 4.75, -3.1, 1],
+      [-1.5, 2.8, -5.85, 1.5, 3.5, -2.95, 1],
+      [-0.65, 3.0, 3.4, 0.65, 3.65, 6.0, 0],
+      [-1.9, 0.0, -3.7, 1.9, 1.35, 3.8, 0],
+    ],
     seats: [
-      { w: -1, pos: [0.45, 1.6, 4.1], exposed: false, cam: 'heli' },
-      { w: 1, pos: [-1.2, 1.55, 1.2], exposed: true, cam: 'gun', door: -1, stand: true, sit: 0.95 },
-      { w: 1, pos: [1.2, 1.55, 1.2], exposed: true, cam: 'gun', door: 1, stand: true, sit: 0.95 },
-      { w: -1, pos: [-0.55, 1.35, -0.1], exposed: true, cam: 'orbit' }, { w: -1, pos: [0.55, 1.35, -0.1], exposed: true, cam: 'orbit' },
-      { w: -1, pos: [0, 1.35, -0.8], exposed: true, cam: 'orbit' },
+      { w: -1, pos: [0.55, 1.8, 5.4], exposed: false, cam: 'heli' },
+      { w: 1, pos: [-1.0, 1.75, 3.95], exposed: true, cam: 'gun', door: -1, stand: true, sit: 0.95 },
+      { w: 1, pos: [1.0, 1.75, 3.95], exposed: true, cam: 'gun', door: 1, stand: true, sit: 0.95 },
+      { w: -1, pos: [-1.1, 1.62, 0.6], exposed: true, cam: 'orbit' }, { w: -1, pos: [1.1, 1.62, -0.6], exposed: true, cam: 'orbit' },
+      { w: 1, pos: [0, 1.8, -5.1], exposed: true, cam: 'gun', door: 2, stand: true, sit: 0.95 },   // (door 2: out of the back, doorFacing)
     ],
   },
   {
@@ -796,6 +812,7 @@ export const HELI_CEILING = 80;
 // engine dies: the helicopter autorotates down (steerable, slower forward, no climb; holding climb flares the
 // descent) and can't lift off again until it's refuelled. A respawned helicopter comes back full.
 export const HELI_FUEL = { time: 200, refill: 15, low: 0.2, hqR: 50, idle: 0.35, climb: 1.6 };   // rates: idle (on the ground, or descending), climb
+const HULL_ONE = [0];   // (a hull met as one sphere round its middle)
 const HELI_FLY = { resp: 0.85, vresp: 2.2, climb: 6.5, strafe: 15, tilt: 3 };   // the AH-9's handling; a VDEF's fly overrides
 function stepHeli(v, inp, map, dt, ev, driven) {
   const D = VDEF[v.type], F = D.fly || HELI_FLY;
@@ -834,22 +851,28 @@ function stepHeli(v, inp, map, dt, ev, driven) {
   v.throttle = driven ? (v.fuel > 0 ? 1 : -1) : 0;   // -1: a pilot aboard but the engine dead (others' rotors stop on the ground)
   v.x += v.vx * dt; v.y += v.vy * dt; v.z += v.vz * dt;
   if (v.y > HELI_CEILING) { v.y = HELI_CEILING; if (v.vy > 0) v.vy = 0; }
-  // hull sphere vs structures; what's under the skids (a roof, a wall top) is ground instead, below
-  const r = D.radius, cy = v.y + D.cy;
-  const hits = map.queryBoxes(v.x - r, cy - r, v.z - r, v.x + r, cy + r, v.z + r, tmp).slice();
+  // hull spheres vs structures (one round the middle, or a chain along a long hull: hullSpheres, their z ahead); what's
+  // under the skids or wheels (a roof, a wall top) is ground instead, below
+  const r = D.radius, hfx = -Math.sin(v.yaw), hfz = -Math.cos(v.yaw);
   let deck = -Infinity;
-  for (const b of hits) {
-    // below the skids: only the skids can meet it, so it's something to land on (within the skids' reach), not a wall
-    const [qx, qz] = map.nearestXZ ? map.nearestXZ(b, v.x, v.z, near) : [clamp(v.x, b.min[0], b.max[0]), clamp(v.z, b.min[2], b.max[2])], t = boxTop(b, qx, qz);
-    if (t <= v.y + 0.5) { if (Math.hypot(qx - v.x, qz - v.z) < 1.2 && t > deck) deck = t; continue; }
-    const px = qx, py = clamp(cy, b.min[1], b.max[1]), pz = qz;
-    let dx = v.x - px, dy = cy - py, dz = v.z - pz;
-    const d = Math.hypot(dx, dy, dz);
-    if (d >= r || d < 1e-6) continue;
-    dx /= d; dy /= d; dz /= d;
-    v.x += dx * (r - d); v.y += dy * (r - d); v.z += dz * (r - d);
-    const vn = v.vx * dx + v.vy * dy + v.vz * dz;
-    if (vn < 0) { v.vx -= vn * dx; v.vy -= vn * dy; v.vz -= vn * dz; ev.impact = Math.max(ev.impact, -vn); }
+  for (const oz of D.hullSpheres || HULL_ONE) {
+    let sx = v.x + hfx * oz, sz = v.z + hfz * oz;
+    const cy = v.y + D.cy;
+    const hits = map.queryBoxes(sx - r, cy - r, sz - r, sx + r, cy + r, sz + r, tmp).slice();
+    for (const b of hits) {
+      // below the skids: only the skids can meet it, so it's something to land on (within the skids' reach), not a wall
+      const [qx, qz] = map.nearestXZ ? map.nearestXZ(b, sx, sz, near) : [clamp(sx, b.min[0], b.max[0]), clamp(sz, b.min[2], b.max[2])], t = boxTop(b, qx, qz);
+      if (t <= v.y + 0.5) { if (Math.hypot(qx - sx, qz - sz) < 1.2 && t > deck) deck = t; continue; }
+      const px = qx, py = clamp(cy, b.min[1], b.max[1]), pz = qz;
+      let dx = sx - px, dy = cy - py, dz = sz - pz;
+      const d = Math.hypot(dx, dy, dz);
+      if (d >= r || d < 1e-6) continue;
+      dx /= d; dy /= d; dz /= d;
+      v.x += dx * (r - d); v.y += dy * (r - d); v.z += dz * (r - d);
+      sx += dx * (r - d); sz += dz * (r - d);   // (the sphere goes with the hull)
+      const vn = v.vx * dx + v.vy * dy + v.vz * dz;
+      if (vn < 0) { v.vx -= vn * dx; v.vy -= vn * dy; v.vz -= vn * dz; ev.impact = Math.max(ev.impact, -vn); }
+    }
   }
   // landed on a roof: on the ground there too (rotors stop); open water is a floor as well - it never flies under it
   // (sitting on it, the server floods it: updateVehicles)

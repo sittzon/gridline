@@ -447,21 +447,27 @@
   ]
  },
  "build_transport": {
-  "secs": 12.5,
+  "secs": 0.2,
   "meshes": [
+   "theli_blade",
    "theli_body",
    "theli_cabin",
    "theli_gear",
-   "theli_glass"
+   "theli_glass",
+   "theli_hub",
+   "theli_ramp",
+   "theli_ramp_gear"
   ]
  },
  "build_transport_b": {
-  "secs": 13.1,
+  "secs": 0.4,
   "meshes": [
    "thelib_body",
    "thelib_cabin",
    "thelib_gear",
-   "thelib_glass"
+   "thelib_glass",
+   "thelib_ramp",
+   "thelib_ramp_gear"
   ]
  },
  "build_emplacements": {

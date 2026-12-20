@@ -408,16 +408,16 @@ function pennant(M, x, y, z, v) {
   pennants.push(p);
 }
 export function takePennants() { pennantOut.length = 0; for (const p of pennants) pennantOut.push(p); pennants.length = 0; return pennantOut; }
-// a medevac helicopter (main.js drawMedevac): the UH-12 transport with a red cross on a white square each side, aft of
+// a medevac helicopter (main.js drawMedevac): the HC-40 transport with a red cross on a white square each side, aft of
 // the doors, and one on its roof
 const MEDIC_WHITE = [0.86, 0.86, 0.83], MEDIC_RED = [0.72, 0.06, 0.05];
 export function writeMedevac(w, v) {
   writeVehicle(w, v);
   if (FAR) return;
   for (const sx of SIDES) {
-    w.box(vRoot, sx * 1.235, 1.7, 2.85, 0.012, 1.25, 1.25, MEDIC_WHITE, MAT.CLOTH);
-    w.box(vRoot, sx * 1.245, 1.7, 2.85, 0.012, 0.95, 0.3, MEDIC_RED, MAT.CLOTH);
-    w.box(vRoot, sx * 1.245, 1.7, 2.85, 0.012, 0.3, 0.95, MEDIC_RED, MAT.CLOTH);
+    w.box(vRoot, sx * 1.455, 2.15, 3.6, 0.012, 1.1, 1.1, MEDIC_WHITE, MAT.CLOTH);
+    w.box(vRoot, sx * 1.465, 2.15, 3.6, 0.012, 0.85, 0.27, MEDIC_RED, MAT.CLOTH);
+    w.box(vRoot, sx * 1.465, 2.15, 3.6, 0.012, 0.27, 0.85, MEDIC_RED, MAT.CLOTH);
   }
 }
 export function writeVehicle(w, v) {
@@ -1545,11 +1545,15 @@ const APCS = [
   { p: 'apcb', path: trackPath([[-2.1, 0.36, 0.34], [2.1, 0.36, 0.34], [2.7, 0.62, 0.33], [-2.7, 0.62, 0.3]]) },
 ];
 const AAS = [{ p: 'aa' }, { p: 'aab' }];
-const THELIS = [{ p: 'theli', blades: 4 }, { p: 'thelib', blades: 4 }];
+const THELIS = [{ p: 'theli' }, { p: 'thelib' }];
+// the HC-40's points (build_models.py HC_*, body space: -Z forward): its rotor heads, the ramp's hinge and length, the
+// ramp's angles (down on the ground, level, shut: compose's pitch about the hinge, + lowers its end) and the ramp gun's
+// pivot in the ramp's frame
+export const HC = { hubF: [0, 3.75, -4.9], hubR: [0, 4.85, 5.2], ramp: [0, 1.05, 4.4], rampLen: 2.2, down: 0.5, level: 0, shut: -0.646, rampGun: [0, 0.95, 1.35] };
 // THELI_DOOR: a transport door gun's pivot (x out each side). At its door gunner's shot height (seatMuzzle: the seat's
 // place 0.25 m up, VDEF seats 1-2) and out in the doorway, so its spade grips, 0.5 m behind the pivot, are 0.15 m in front of
 // him at his chest; it had pivoted at 1.18 m, 0.6 m over his feet, and his arms hung straight down to grips at his knees
-export const APC_TURRET = [0, 1.75, -0.7], AA_RADAR = [0, 1.35, 1.0], THELI_DOOR = [1.85, 1.8, -1.2];
+export const APC_TURRET = [0, 1.75, -0.7], AA_RADAR = [0, 1.35, 1.0], THELI_DOOR = [1.6, 2.0, -3.95];
 const pick = (list, v, part) => ((v.make ?? v.team) === 1 && MESH[kn(list[1].p, part)] !== undefined ? list[1] : list[0]);
 function writeNewVehicle(w, v, paint, A, band, dead) {
   const R = vRoot, steelM = dead ? A : MAT.METAL, rubM = dead ? A : MAT.RUBBER;
@@ -1636,33 +1640,41 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
     if (has(kn(K.p, '_radar'))) w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_radar'));
     return;
   }
-  if (v.type === 7) {   // UH-12 transport: its body, the attack helicopter's rotor scaled up, two door guns
+  if (v.type === 7) {   // HC-40 transport: its body, the loading ramp on its hinge, two rotor heads turning opposite ways, three guns
     const K = pick(THELIS, v, '_body'), M = (n) => lm(kn(K.p, n)), metal = dead ? A : MAT.METAL;
     if (has(kn(K.p, '_body'))) {
       w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'));
       w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, M('_gear'));
       w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, M('_glass'));
       if (!FAR) w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : C_CABIN, dead ? A : MAT.CLOTH, M('_cabin'));
-    } else { w.box(R, 0, 1.5, 0, 2.4, 2.4, 6.5, paint, A); w.box(R, 0, 2.2, 4.8, 0.5, 0.6, 4, paint, A); }
-    for (const sx of SIDES) w.box(R, sx * 1.22, 1.9, 1.6, 0.012, 0.12, 1.0, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe aft of the doors
-    if (!dead) w.box(R, 0, 0.2, -0.5, 0.12, 0.08, 0.12, [3, 0.2, 0.1], MAT.EMISSIVE, SPH);   // anti-collision beacon
-    for (let i = 0; i < 2; i++) {   // the door guns, each where its gunner aims (v.doorAims) or swung out level
-      const sx = i ? 1 : -1, aim = v.doorAims?.[i];
-      const yaw = aim ? aim.yaw - v.yaw : sx * -HALF_PI, pitch = aim ? aim.pitch : -0.25;
-      joint(vMg, R, sx * THELI_DOOR[0], THELI_DOOR[1], THELI_DOOR[2], yaw, pitch - (v.pitch || 0), 0);
+    } else { w.box(R, 0, 1.85, -0.3, 2.9, 2.5, 13.4, paint, A); w.box(R, 0, 3.8, 5.0, 1.2, 1.8, 3.0, paint, A); }
+    const ramp = dead ? HC.down : v.ramp ?? HC.down;
+    joint(vPart, R, HC.ramp[0], HC.ramp[1], HC.ramp[2], 0, ramp, 0);
+    if (has(kn(K.p, '_ramp'))) { w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_ramp')); w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, M('_ramp_gear')); }
+    else w.box(vPart, 0, -0.05, HC.rampLen / 2, 2.84, 0.1, HC.rampLen, paint, A);
+    for (const sx of SIDES) w.box(R, sx * 1.46, 2.75, 1.0, 0.012, 0.14, 1.4, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe along the cabin
+    if (!dead) { w.box(R, 0, 0.5, 0.0, 0.12, 0.08, 0.12, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); w.box(R, 0, 4.78, 5.4, 0.1, 0.08, 0.1, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); }   // anti-collision beacons
+    for (let i = 0; i < 3; i++) {   // the guns, each where its gunner aims (v.doorAims) or swung out level: the door guns, and the ramp gun on its post
+      const aim = v.doorAims?.[i];
+      if (i < 2) {
+        const sx = i ? 1 : -1, yaw = aim ? aim.yaw - v.yaw : sx * -HALF_PI, pitch = aim ? aim.pitch : -0.25;
+        joint(vMg, R, sx * THELI_DOOR[0], THELI_DOOR[1], THELI_DOOR[2], yaw, pitch - (v.pitch || 0), 0);
+      } else {
+        joint(vSub, vPart, HC.rampGun[0], HC.rampGun[1], HC.rampGun[2], 0, -ramp, 0);   // (the post's head, upright whatever the ramp's at)
+        joint(vMg, vSub, 0, 0, 0, aim ? aim.yaw - v.yaw : Math.PI, (aim ? aim.pitch : -0.25) - (v.pitch || 0), 0);
+      }
       w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('jeep_mg'));
     }
-    const sc = 1.1;   // (the AH-9's rotor, scaled up for the transport: any bigger and the tips cross the tail rotor)
-    joint(vPart, R, 0, 3.25, -0.3, v.rotor, 0, 0);
-    w.box(vPart, 0, 0, 0, sc, sc, sc, DARK, metal, lm('heli_hub'));
-    joint(vPart, R, 0, 3.25, -0.3, 0, 0, 0);
-    const blades = dead ? 2 : K.blades;
-    for (let b = 0; b < blades; b++) {
-      joint(vMg, vPart, 0, 0, 0, v.rotor + (b / K.blades) * Math.PI * 2, dead ? -0.3 : 0.03, 0);
-      w.box(vMg, 0, 0, 0, sc, sc, sc, DARK, metal, lm('heli_blade'));
+    const blades = dead ? 1 : 3, hub = has('theli_hub') ? lm('theli_hub') : lm('heli_hub'), blade = has('theli_blade') ? lm('theli_blade') : lm('heli_blade');
+    for (let k = 0; k < 2; k++) {   // the front rotor turns one way, the rear the other, a sixth of a turn apart so the blades mesh
+      const H = k ? HC.hubR : HC.hubF, a = k ? -v.rotor + Math.PI / 3 : v.rotor;
+      joint(vPart, R, H[0], H[1], H[2], a, 0, 0);
+      w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, hub);
+      for (let b = 0; b < blades; b++) {
+        joint(vMg, vPart, 0, 0, 0, (b / 3) * Math.PI * 2, dead ? -0.3 : 0.03 - 0.06 * Math.max(0, 1 - (v.rotorSpeed || 0) / 12), 0);   // (drooping at rest, flying out level as it spins up)
+        w.box(vMg, 0, 0, 0, 1, 1, 1, DARK, metal, blade);
+      }
     }
-    joint(vPart, R, 0.4, 2.55, 6.4, 0, v.rotor * 1.7, 0);
-    w.box(vPart, 0, 0, 0, 1.2, 1.2, 1.2, DARK, metal, lm('heli_trotor'));
     return;
   }
   // 8 HMG nest / 9 TOW: the gun on its tripod (the turret's yaw and pitch), sandbags round the nest
