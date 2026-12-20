@@ -8373,7 +8373,11 @@ function frameBody(now) {
   grenades.length = 0; vehList.length = 0;
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   for (const v of G.vehicles.values()) vehList.push(v);
-  hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null, bombSight: inVeh ? bombSight(inVeh) : null, slingSight: inVeh ? slingSight(inVeh) : null }), renderer);
+  // the HC-40 pilot's touch FIRE button is the sling's (input.js touchState): HOOK over a vehicle, DROP or UNHOOK
+  // with one slung, HOOK dimmed with nothing in reach
+  const slingNow = inVeh ? slingSight(inVeh) : null;
+  input.slingBtn = !slingNow ? '' : slingNow.carry ? (slingNow.rest ? 'UNHOOK' : 'DROP') : slingNow.ready ? 'HOOK' : 'HOOK-';
+  hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null, bombSight: inVeh ? bombSight(inVeh) : null, slingSight: slingNow }), renderer);
   if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
   // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
   if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList }));
@@ -11116,13 +11120,14 @@ function lobbyFlight(c, k) {
 function castVote(i) { if (!G.vote?.open) return; G.vote.mine = i; net.sendVote(i); }
 // what the touch screen's buttons do in a seat (input.js touchState shows only those): role - JUMP and CRCH as a
 // wheeled vehicle's driver's handbrake (stepGround) or a helicopter pilot's climb and descent (stepHeli); fire - the
-// seat has a gun (stepSeat); aim - a turret's sight, which zooms (vehZoomT); swap - another seat to move to
+// seat has a gun (stepSeat), or is the HC-40 pilot's, whose FIRE works the sling (hook); aim - a turret's sight, which zooms (vehZoomT); swap - another seat to move to
 function seatTouch(type, seat) {
   const D = VDEF[type];
   if (!D) return { role: '', fire: false, aim: false, swap: false };
   const S = D.seats?.[seat];
   const role = seat !== 0 ? '' : isHeli(type) || D.plane ? 'fly' : D.ground && !D.tracked && !D.rail && !D.cable && !D.fixed ? 'drive' : '';
-  return { role, fire: !!S && S.w >= 0, aim: D.turret?.seat === seat, swap: (D.seats?.length || 0) > 1 };
+  const hook = type === VT.TRANSPORT && seat === 0;   // the HC-40 pilot: FIRE hooks and lets go of a sling load
+  return { role, fire: (!!S && S.w >= 0) || hook, hook, aim: D.turret?.seat === seat, swap: (D.seats?.length || 0) > 1 };
 }
 function voteView() {
   const v = G.vote, label = (k) => { try { return levelLabel(k); } catch { return String(k); } };
