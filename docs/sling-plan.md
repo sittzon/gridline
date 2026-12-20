@@ -83,7 +83,10 @@ model lab's checks (`node tools/model-lab/checks.js --only veh:transport`).
 
 ---
 
-## Phase 2: the sling in the shared simulation (`shared/sling.js`, new)
+## Phase 2: the sling in the shared simulation (`shared/sling.js`, new) - done
+
+Built as planned, with one change found by its tests: the helicopter is given only the dynamic part of the cable's pull, never the load's weight (its rotor carries that; the flight model's `SLING.climb` / `speed` / `resp` say how well). Given the weight as well, a tank dragged the helicopter down to the ground. The load takes the whole position correction and the helicopter is moved through its speed alone. Nothing sets `v.load` yet: that is phase 3. Measured: the swing's period 6.37 s against 2π√(L/g) = 6.35 s; with a tank the HC-40 climbs at ~2 m/s and flies at ~16 m/s, with a jeep ~4.5 m/s and ~26 m/s, empty 6.5 m/s and 30 m/s.
+
 
 Everything that moves the load or the helicopter has to run identically for the pilot's prediction and for the
 server, so it lives in `shared/`.

@@ -4,6 +4,7 @@ import { BTN, PROJ, KW, BOOM, PLAYER, STRIKE } from './constants.js';
 import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../fieldkit/core/math.js';
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
 import { trainPlace, wagonGunMasked } from './train.js';
+import { SLING, stepSling, slungMass, loadedFly } from './sling.js';
 
 export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11, BOMBER: 12, FLAKPIT: 13, HFLAK: 14 };
 export const SEATS_MAX = 6;   // (the snapshot's occupancy bits: 0-3 and 5-6)
@@ -241,6 +242,9 @@ export const VDEF = [
     seats: [{ w: 8, pos: [1.6, -3.25, 0], exposed: true, stand: true, cam: 'flak' }],
   },
 ];
+// what a transport can carry on its sling (shared/sling.js), and its mass against the helicopter (1: as heavy as it
+// gets: half the climb, a big swing). Gameplay before realism: a real heavy-lift helicopter lifts ~12 t, a tank ~60.
+for (const [t, mass] of [[VT.JEEP, 0.25], [VT.BOAT, 0.3], [VT.APC, 0.6], [VT.AA, 0.9], [VT.TANK, 1.0]]) VDEF[t].sling = { mass };
 // where a soldier takes a vehicle's seat from (and a bot walks to): its middle, or - a remote gun's (VDEF.remote) - its
 // gunner's post, seat 0
 export const entryOf = (v, out = [0, 0, 0]) => VDEF[v.type].remote ? seatWorld(v, 0, out) : (out[0] = v.x, out[1] = v.y, out[2] = v.z, out);
@@ -305,12 +309,13 @@ export function createVehicle(id, type, team, x, y, z, yaw) {
     id, type, team, x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, roll: 0, turret: yaw, gun: 0,
     hp: VDEF[type].hp, onGround: 1, alive: 1, throttle: 0, fuel: 1, w: [],
     rs: 0, rv: 0, rd: 1, rw: 0, car: 0, line: 0,   // (a train car's: shared/train.js)
+    load: -1, slung: -1,   // (a sling load, shared/sling.js: the vehicle a transport carries; the transport carrying this one)
   };
   for (let i = 0; i < SEATS_MAX; i++) { const S = VDEF[type].seats[i]; v.w.push({ cd: 0, heat: 0, lock: 0, mag: S && S.w >= 0 ? VW[S.w].mag ?? 0 : 0, reload: 0, alt: 0 }); }
   return v;
 }
 
-const VF = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'onGround', 'alive', 'throttle', 'fuel', 'team', 'type', 'id', 'rs', 'rv', 'rd', 'rw', 'car', 'line'];
+const VF = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'onGround', 'alive', 'throttle', 'fuel', 'team', 'type', 'id', 'rs', 'rv', 'rd', 'rw', 'car', 'line', 'load', 'slung'];
 const WF = ['cd', 'heat', 'lock', 'mag', 'reload', 'alt'];
 export function copyVehicle(dst, src) {
   for (const f of VF) dst[f] = src[f];
@@ -814,25 +819,28 @@ export const HELI_CEILING = 80;
 export const HELI_FUEL = { time: 200, refill: 15, low: 0.2, hqR: 50, idle: 0.35, climb: 1.6 };   // rates: idle (on the ground, or descending), climb
 const HULL_ONE = [0];   // (a hull met as one sphere round its middle)
 const HELI_FLY = { resp: 0.85, vresp: 2.2, climb: 6.5, strafe: 15, tilt: 3 };   // the AH-9's handling; a VDEF's fly overrides
-function stepHeli(v, inp, map, dt, ev, driven) {
-  const D = VDEF[v.type], F = D.fly || HELI_FLY;
+const FLY_LOADED = {};
+// load: the vehicle slung under it (v.load its id; shared/sling.js), stepped with it after its own step
+function stepHeli(v, inp, map, dt, ev, driven, load = null) {
+  const D = VDEF[v.type], lm = slungMass(load, load && VDEF[load.type]), F = lm ? loadedFly(D.fly || HELI_FLY, lm, FLY_LOADED) : D.fly || HELI_FLY;
+  const ceiling = HELI_CEILING - SLING.ceil * lm;
   let tvx = 0, tvz = 0, tvy = 0, tp = 0, tr = 0;
   if (driven) {
     // sitting on its skids the helicopter stays put and the pilot just looks around; it turns toward the view once
     // it's lifting off or in the air
     if (!v.onGround || (inp.buttons & BTN.JUMP)) v.yaw = wrapAngle(v.yaw + clamp(wrapAngle(inp.yaw - v.yaw), -D.turn * dt, D.turn * dt));
     const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
-    const sp = inp.buttons & BTN.SPRINT ? D.maxSpeed * 1.25 : D.maxSpeed;
+    const sp = (inp.buttons & BTN.SPRINT ? D.maxSpeed * 1.25 : D.maxSpeed) * (1 - SLING.speed * lm);
     const mz = clamp(inp.mz, -1, 1), mx = clamp(inp.mx, -1, 1);
     tvx = fx * mz * sp + rx * mx * F.strafe; tvz = fz * mz * sp + rz * mx * F.strafe;
     tvy = (inp.buttons & BTN.JUMP ? F.climb : 0) - (inp.buttons & BTN.CROUCH ? 8 : 0);   // climbs slower than it can drop
-    if (tvy > 0) tvy *= clamp((HELI_CEILING - v.y) / 12, 0, 1);   // thin air: the climb fades over the last 12 m
+    if (tvy > 0) tvy *= clamp((ceiling - v.y) / 12, 0, 1);   // thin air: the climb fades over the last 12 m (lower with a load)
     tp = -mz * 0.26; tr = -mx * 0.3;
     const climbing = tvy > 0, sinking = tvy < 0;
     if (v.onGround && tvy <= 0) { tvx = 0; tvz = 0; tp = 0; tr = 0; }
     // the rotors are turning whenever there's a pilot: idling on the ground or letting down costs least, flying level
     // (or hovering) the normal rate, climbing most
-    if (v.fuel > 0) v.fuel = Math.max(0, v.fuel - dt / HELI_FUEL.time * (climbing ? HELI_FUEL.climb : sinking || v.onGround ? HELI_FUEL.idle : 1));
+    if (v.fuel > 0) v.fuel = Math.max(0, v.fuel - dt / HELI_FUEL.time * (climbing ? HELI_FUEL.climb : sinking || v.onGround ? HELI_FUEL.idle : 1) * (1 + lm));
     else if (!(v.onGround && tvy <= 0)) {   // engine out: autorotation
       tvx *= 0.5; tvz *= 0.5;
       tvy = v.onGround ? 0 : inp.buttons & BTN.JUMP ? -4.5 : -7.5;
@@ -882,6 +890,7 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     v.y = g; if (v.vy < 0) v.vy = 0; v.vx *= 0.9; v.vz *= 0.9; v.onGround = 1;
   } else v.onGround = v.y - g < 0.05 ? 1 : 0;
   { const pb = map.hardBound ?? map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }   // (the level's own size)
+  if (load) stepSling(v, load, map, dt, ev, VDEF[load.type]);   // its load swings under it, and pulls on it
 }
 
 // A strike round's bomber (VT.BOMBER): an arcade flight model, heavy and wide-turning. Always flying: its speed between
@@ -1059,20 +1068,23 @@ export function stepSeat(v, seat, inp, dt, ev) {
   return ev;
 }
 
-export function newVehEvent() { return { fired: -1, seat: 0, crush: [], impact: 0 }; }
+export function newVehEvent() { return { fired: -1, seat: 0, crush: [], impact: 0, loadImpact: 0 }; }
 
 // Driver step: physics + driver weapon. env = { wet }
-export function stepVehicle(v, inp, map, dt, env, ev = newVehEvent()) {
+// load: the vehicle a transport carries (v.load its id), for stepHeli to swing under it; a vehicle that is slung
+// (v.slung >= 0) isn't moved by its own step - its carrier's moves it - but its gun still lays and fires
+export function stepVehicle(v, inp, map, dt, env, ev = newVehEvent(), load = null) {
   if (!v.alive) return ev;
   const driven = inp !== null;
   const i = inp || NEUTRAL;
+  if (v.slung >= 0) { if (driven) stepSeat(v, 0, i, dt, ev); return ev; }
   if (VDEF[v.type].cable) { gondolaPlace(v, map, dt); return ev; }
   if (VDEF[v.type].rail) { trainPlace(v, map, dt); if (driven) stepSeat(v, 0, i, dt, ev); return ev; }   // (the armoured train: shared/train.js; seat 0 lays a wagon's gun)
   if (VDEF[v.type].fixed) { v.vx = v.vy = v.vz = 0; v.onGround = 1; v.throttle = 0; }   // (an emplacement: only its gun moves)
   else if (VDEF[v.type].ground) stepGround(v, i, map, dt, env, ev, driven);
   else if (VDEF[v.type].boat) stepBoat(v, i, map, dt, ev, driven);
   else if (VDEF[v.type].plane) stepPlane(v, i, map, dt, ev, driven);
-  else stepHeli(v, i, map, dt, ev, driven);
+  else stepHeli(v, i, map, dt, ev, driven, v.load >= 0 && load && load.id === v.load && load.alive ? load : null);
   if (driven) stepSeat(v, 0, i, dt, ev);
   return ev;
 }
