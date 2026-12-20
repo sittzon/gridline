@@ -551,6 +551,26 @@ export class Audio extends AudioCore {
       this._metal(o, s + 0.002, [1900, 3000, 4300], 0.08, 0.12);
     }
   }
+  // the HC-40's sling (main.js, E.SLING): hooked (1) - the cable paying out off its drum in a ratcheting run, then the
+  // hook snapping shut on the lift ring and the load's weight coming on with a groan; let go (0) or lost (2) - the
+  // hook's release clunk and the cable whipping free
+  sling(pos, kind) {
+    const c = this._chain(pos, 0.7);
+    if (!c) return;
+    const o = c.out, t = c.when;
+    if (kind === 1) {
+      for (let i = 0; i < 9; i++) this._noise(o, t + i * 0.07, 0.02, { freq: 2600 - i * 60, q: 2, gain: 0.28, decay: 0.02 });
+      const s = t + 0.72;
+      this._metal(o, s, [610, 1020, 1530, 2240], 0.22, 0.45);
+      this._noise(o, s, 0.04, { freq: 1900, q: 1.4, gain: 0.6, decay: 0.04 });
+      this._tone(o, s + 0.08, 0.6, 140, 95, 0.18, 'sawtooth');
+      this._noise(o, s + 0.06, 0.4, { type: 'lowpass', freq: 380, gain: 0.5, attack: 0.05, decay: 0.35, buffer: this.brown });
+    } else {
+      this._metal(o, t, [480, 830, 1290], 0.18, 0.4);
+      this._noise(o, t, 0.06, { type: 'lowpass', freq: 600, gain: 0.7, decay: 0.06, buffer: this.brown });
+      this._noise(o, t + 0.03, 0.35, { freq: 2400, q: 0.8, gain: 0.25, attack: 0.02, decay: 0.3, sweepTo: 900 });
+    }
+  }
   // the tank gun loaded: the breech block slamming shut - a heavy clank with weight under it and low, dense steel
   // ringing briefly
   breechReady() {

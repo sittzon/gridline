@@ -225,3 +225,21 @@ test('the pilot\'s full vehicle state carries the load, for his prediction', () 
   assert.equal(readVehFull(new Reader(w2.bytes()), {}).slung, heli.id, 'and a load\'s says what carries it');
   void KW;
 });
+
+// ---- the client (phase 4): the pilot predicts his load as the server steps it ----
+import { copyVehicle as copyV } from '../shared/vehicles.js';
+
+test('picking up from the full state, the pilot\'s prediction of helicopter and load follows the server', () => {
+  const { game, pilot, heli, jeep } = hover();
+  hook(game, pilot); seconds(game, 1, () => press(pilot, BTN.JUMP));
+  const w = new Writer(); writeVehFull(w, heli, jeep);
+  const sv = readVehFull(new Reader(w.bytes()), {});
+  const cv = copyV({}, sv), cl = copyV({}, sv.loadV);   // (as main.js reconcile / syncPredLoad copy them)
+  for (let i = 0; i < 3 * TICK_RATE; i++) {
+    const inp = { seq: seq++, buttons: i < 90 ? BTN.JUMP : 0, yaw: 0, pitch: 0, mx: i > 60 ? 1 : 0, mz: i > 30 ? 1 : 0, weapon: 0, renderTick: 0 };
+    pilot.inputs.push({ ...inp }); game.update();
+    stepVehicle(cv, inp, game.map, DT, { wet: 0 }, undefined, cl);
+  }
+  const eh = Math.hypot(cv.x - heli.x, cv.y - heli.y, cv.z - heli.z), el = Math.hypot(cl.x - jeep.x, cl.y - jeep.y, cl.z - jeep.z);
+  assert.ok(eh < 0.02 && el < 0.02, `helicopter ${eh.toFixed(4)} m, load ${el.toFixed(4)} m off`);
+});

@@ -205,7 +205,25 @@ prediction (a replay of the pilot's inputs matches the server's helicopter and l
 
 ---
 
-## Phase 4: the client
+## Phase 4: the client - done
+
+Built as planned, with these differences. The pilot predicts the load with the helicopter (`G.predLoad` /
+`G.prevLoad` / `G.loadVisOff`, `syncPredLoad` / `predLoadFor` in `main.js`): a test steps the full state's copy beside
+the server for 3 s of flight and they agree to under a micrometre. The load's crew needed no prediction change:
+`stepVehicle` already only lays a slung vehicle's gun, so its driver draws it interpolated (`!(G.predVeh.slung >= 0)`).
+The rig (`drawSlings` / `drawSling` / `reelSlings`): a cable from each hook to a yellow spreader bar up the cable from
+the load, four legs to its corners, all grown out of the hooks over `SLING.deploy` when the load first shows as slung
+(`rv.slingT`), and two empty cables reeled back up over 1.6 s after it's let go (`rv.reelT`); `BF.debugSling = [{ heli,
+load, at }]` draws it between two `BF.debugVehicles`. The pilot's sight (`slingSight` in `main.js`, `drawSlingSight`
+in `hud.js`): seeking, a bracket on the nearest liftable vehicle within 32 m (ENEMY marked), a cross on the ground under
+the hook and what's left to do (*LOWER 3 m LEFT*, *SLOW DOWN*, *HOOK READY*); carrying, the ring where it lands if let go
+now (its fall under the ground vehicles' 18 m/s^2) and *SAFE DROP* / *DROP DAMAGES* / *DROP WRECKS*, FIRE's hold filling
+an arc round the crosshair (`G.slingHold`). Prompts: *Hook the tank*, *Hold to drop* / *Unhook*, and in the load *Lifted
+by an enemy transport* with *Bail out*. `E.SLING` plays `audio.sling` (the winch paying out and the hook snapping shut;
+the release's clunk) and the notices. Left out: the hook camera, the cable's creak bed, the downwash over the load and
+the touchdown sound (a drop that hurts already shows its damage).
+
+### What phase 4 was to do
 
 - **The pilot's prediction:** `G.predVeh` gets `G.predLoad` (a copy of the load from the full state), stepped
   through the same `stepSling`. The pilot draws its own load from the prediction, so the cable between the predicted

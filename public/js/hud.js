@@ -503,6 +503,47 @@ export class Hud {
     ctx.globalAlpha = 1;
   }
 
+  // the HC-40 pilot's sling sight (main.js slingSight): looking for a load, a bracket on the nearest liftable vehicle
+  // and a mark on the ground under the hook, with what's left to do (LOWER 3 m RIGHT); carrying one, the ground where
+  // it would land if let go now - green safe, amber damaged, red wrecked - and FIRE's hold to let go filling round it
+  drawSlingSight(ctx, g, renderer, pt, S) {
+    const txt = (t, x, y, c) => { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(t, x, y); ctx.fillStyle = c; ctx.fillText(t, x, y); };
+    setFont(ctx, '800 13px system-ui, sans-serif'); ctx.textAlign = 'center';
+    if (!S.carry) {
+      const col = S.ready ? '#5ee07a' : '#f2c14e';
+      // under the hook: a small cross on the ground
+      if (renderer.project(S.hx, S.hg + 0.3, S.hz, pt)) {
+        ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.globalAlpha = 0.8; ctx.beginPath();
+        ctx.moveTo(pt.x - 8, pt.y); ctx.lineTo(pt.x + 8, pt.y); ctx.moveTo(pt.x, pt.y - 8); ctx.lineTo(pt.x, pt.y + 8); ctx.stroke(); ctx.globalAlpha = 1;
+      }
+      if (renderer.project(S.x, S.y, S.z, pt)) {
+        const s = 20; ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath();
+        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(pt.x + sx * s, pt.y + sy * s * 0.5); ctx.lineTo(pt.x + sx * s, pt.y + sy * s); ctx.lineTo(pt.x + sx * s * 0.5, pt.y + sy * s); }
+        ctx.stroke();
+        txt(`${S.foe ? 'ENEMY ' : ''}${S.name}`, pt.x, pt.y - s - 8, col);
+        txt(S.ready ? 'HOOK READY' : S.cue, pt.x, pt.y + s + 18, col);
+      } else txt(`${S.name} · ${S.ready ? 'HOOK READY' : S.cue}`, innerWidth / 2, innerHeight / 2 + 48, col);
+      return;
+    }
+    const col = S.rest ? '#5ee07a' : S.k <= 0 ? '#5ee07a' : S.k >= 1 ? '#ff6b5b' : '#f2c14e';
+    const ring = [];
+    for (let i = 0; i <= 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      if (renderer.project(S.x + Math.cos(a) * S.r, S.y + 0.3, S.z + Math.sin(a) * S.r, pt)) ring.push([pt.x, pt.y]);
+    }
+    ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+    if (ring.length > 12) { ctx.beginPath(); ring.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); }
+    const word = S.rest ? `${S.name} SET DOWN` : S.k <= 0 ? 'SAFE DROP' : S.k >= 1 ? `DROP WRECKS THE ${S.name}` : `DROP DAMAGES THE ${S.name}`;
+    const seen = renderer.project(S.x, S.y + 0.3, S.z, pt) && pt.x > 0 && pt.x < innerWidth && pt.y > 0 && pt.y < innerHeight;
+    const x = seen ? pt.x : innerWidth / 2, y = seen ? pt.y + 34 : innerHeight / 2 + 48;
+    txt(word, x, y, col);
+    // FIRE held: an arc round the crosshair filling to the release
+    if (S.hold > 0 && !S.rest) {
+      ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 4; ctx.beginPath();
+      ctx.arc(innerWidth / 2, innerHeight / 2, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, S.hold)); ctx.stroke();
+    }
+  }
+
   drawBombSight(ctx, g, renderer, pt, B) {
     const col = B.reload ? '#9aa4ab' : B.on ? '#5ee07a' : '#f2c14e';
     ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.fillStyle = col;
@@ -772,6 +813,7 @@ export class Hud {
     const BS = g.bombSight;
     if (BS || (g.predVeh?.type === 12 && g.bombHits?.length)) this.drawBombHits(ctx, g, renderer, pt);
     if (BS) this.drawBombSight(ctx, g, renderer, pt, BS);
+    else if (g.slingSight) this.drawSlingSight(ctx, g, renderer, pt, g.slingSight);
     else if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {
       const cannon = g.predVeh?.type === 0 && g.pred.seat === 0;
       const loading = cannon && g.predVeh.w[0].cd > 0.05;

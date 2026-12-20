@@ -45,6 +45,7 @@ import {
   groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
   entryOf,
 } from '/shared/vehicles.js';
+import { SLING as CARGO, liftY } from '/shared/sling.js';
 import { writeTarget, writeRadarHead, targetSig, floorOf } from './targets.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
@@ -223,7 +224,7 @@ const G = {
   raid: null,   // a strike round's destruction since telemetry last looked: { blasts, blocks } (a raid's cost on a phone)
   titleHoldGaveUp: hasDevFlag('slowWarm'),   // (?slowWarm: the title's warm-up as after a hold that gave up, one program a frame)
   pred: createPlayerState(), prev: createPlayerState(), server: createPlayerState(),
-  serverVeh: { w: [] }, predVeh: null, prevVeh: null, vehVisOff: [0, 0, 0],
+  serverVeh: { w: [] }, predVeh: null, prevVeh: null, vehVisOff: [0, 0, 0], predLoad: null, prevLoad: null, loadVisOff: [0, 0, 0], slingHold: 0, slingArmed: true,
   health: 100, respawn: 0, alive: false, deployRequested: false,
   pending: new InputQueue(180), outbox: [], seq: 0, acc: 0,   // pending: inputs the server hasn't confirmed (replayed on each snapshot)
   visOff: [0, 0, 0],
@@ -3924,9 +3925,21 @@ function replayInput(inp) {
   stepPlayer(p, inp, map, DT);
   solidVehiclesPred(p);
   if (p.veh >= 0 && G.predVeh) {
-    if (p.seat === 0) stepVehicle(G.predVeh, inp, map, DT, envPhys());
+    if (p.seat === 0) stepVehicle(G.predVeh, inp, map, DT, envPhys(), undefined, predLoadFor(G.predVeh));
     else stepSeat(G.predVeh, p.seat, inp, DT, newVehEvent());
   }
+}
+
+// The load slung under the pilot's own transport (shared/sling.js), predicted with it so the cable between them stays
+// taut: G.predLoad, from the full state's v.loadV; null for anyone else, and when nothing is slung
+function predLoadFor(v) { return v && G.predLoad && v.load >= 0 && G.predLoad.id === v.load ? G.predLoad : null; }
+function syncPredLoad(seat) {
+  const sv = G.serverVeh, L = seat === 0 && sv.load >= 0 && sv.loadV ? sv.loadV : null;
+  if (!L) { G.predLoad = null; return false; }
+  const fresh = !G.predLoad || G.predLoad.id !== L.id;
+  G.predLoad = copyVehicle(fresh ? {} : G.predLoad, L);
+  if (fresh) { G.prevLoad = copyVehicle({}, L); G.loadVisOff = [0, 0, 0]; }
+  return fresh;
 }
 
 function reconcile(ack) {
@@ -3982,10 +3995,14 @@ function reconcile(ack) {
     else if (s.seat !== G.lastSeat) { hintUsed('seat'); G.lastSeat = s.seat; }
     else copyVehicle(G.predVeh, G.serverVeh);
     input.vehSeat = seatTouch(G.serverVeh.type, s.seat);   // (which touch buttons show, and what jump and crouch are called)
+    const oldL = G.predLoad && G.predLoad.id === G.serverVeh.load ? [G.predLoad.x, G.predLoad.y, G.predLoad.z] : null;
+    const freshL = syncPredLoad(s.seat);
     G.pending.replay(replayInput);
     if (!fresh && s.seat === 0 && old) {
       absorbError(G.vehVisOff, old[0] - G.predVeh.x, old[1] - G.predVeh.y, old[2] - G.predVeh.z, 5);
     }
+    if (G.predLoad && oldL && !freshL) absorbError(G.loadVisOff, oldL[0] - G.predLoad.x, oldL[1] - G.predLoad.y, oldL[2] - G.predLoad.z, 5);
+    if (G.predLoad && freshL) copyVehicle(G.prevLoad, G.predLoad);
     if (fresh) copyVehicle(G.prevVeh, G.predVeh);
   } else {
     G.predVeh = null; input.inVehicle = false; input.vehSeat = null;
@@ -6589,6 +6606,13 @@ function processEvents(renderTick) {
         fx.lampShatter(h[0], h[1] + g, h[2], G.lampsOn);
         audio.lampBreak([h[0], h[1] + g, h[2]]);
       }
+    } else if (e.type === E.SLING) {   // a load hooked (1), let go (0) or lost (2) under an HC-40 (shared/sling.js)
+      const H = G.vehicles.get(e.heli), L = G.vehicles.get(e.load), name = VDEF[L?.type]?.name?.toUpperCase() ?? 'LOAD';
+      if (!quiet && H) audio.sling([H.x, H.y, H.z], e.kind);
+      const mine = G.pred.veh === e.heli && G.pred.seat === 0, inLoad = G.pred.veh === e.load && G.alive;
+      if (mine) hud.notice(e.kind === 1 ? `${name} HOOKED` : e.kind === 0 ? (L?.onGround ? `${name} SET DOWN` : `${name} DROPPED`) : `${name} LOST`, e.kind === 2 ? '#ff9271' : '#f2c14e', 2.2, 2);
+      else if (inLoad && e.kind === 1) hud.notice(H && H.team !== G.team ? 'LIFTED BY AN ENEMY TRANSPORT · BAIL OUT' : 'IN THE SLING', H && H.team !== G.team ? '#ff6b5b' : '#f2c14e', 3.5, 2);
+      else if (inLoad && !L?.onGround) hud.notice('DROPPED', '#ff9271', 2, 2);
     } else if (e.type === E.RESTORE) {   // the mended track shown whole (drawTrack keys on visAlive), a last knock on it
       G.visAlive[e.id] = 1;
       const b = map.boxes[e.id], at = railPieceAt(map, e.id) || (b && [(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]);
@@ -6694,6 +6718,11 @@ function clientTick(renderTick) {
   // Zeroing the sent input keeps prediction exact; the server just sees a driver who isn't pressing anything yet.
   const frozen = document.activeElement === hud.el.chatInput || (G.camTrans?.kind === 'enter' && G.pred.veh >= 0);
   const buttons = G.phase !== 0 || frozen ? 0 : smp.buttons;
+  // the HC-40 pilot's FIRE held with a load slung (as the server's slingInput counts it; shown by the sling sight)
+  if (G.alive && G.pred.seat === 0 && predLoadFor(G.predVeh)) {
+    if (!(buttons & BTN.FIRE)) { G.slingHold = 0; G.slingArmed = true; }
+    else if (G.slingArmed) G.slingHold = Math.min(CARGO.release, G.slingHold + DT);
+  } else { G.slingHold = 0; G.slingArmed = !(buttons & BTN.FIRE); }
   G.aimHeld = !!(buttons & BTN.ADS);   // (in a tank: the view zooms)
   // dry rifle: pulling the trigger with nothing left in it (or in reserve) draws the pistol (the knife once it too is dry). Not the launcher: an
   // empty launcher stays in hand (switching is the player's call)
@@ -6709,7 +6738,12 @@ function clientTick(renderTick) {
     else if (G.predVeh?.w[0].cd <= DT) { audio.breechReady(); G.cannonCycle = null; }
   }
   if (G.pred.veh >= 0 && G.predVeh) {
-    if (G.pred.seat === 0) { copyVehicle(G.prevVeh, G.predVeh); vev = stepVehicle(G.predVeh, inp, map, DT, envPhys()); }
+    if (G.pred.seat === 0) {
+      copyVehicle(G.prevVeh, G.predVeh);
+      const L = predLoadFor(G.predVeh);
+      if (L) copyVehicle(G.prevLoad, L);
+      vev = stepVehicle(G.predVeh, inp, map, DT, envPhys(), undefined, L);
+    }
     else vev = stepSeat(G.predVeh, G.pred.seat, inp, DT, newVehEvent());
   }
   G.pending.push(inp);
@@ -7598,7 +7632,7 @@ function frameBody(now) {
     if (G.outbox.length) { if (!spectating) net.sendInputs(G.outbox); G.outbox.length = 0; }
   }
   pm('sim');
-  decayError(G.visOff, Math.exp(-dt * 12)); decayError(G.vehVisOff, Math.exp(-dt * 8));
+  decayError(G.visOff, Math.exp(-dt * 12)); decayError(G.vehVisOff, Math.exp(-dt * 8)); decayError(G.loadVisOff, Math.exp(-dt * 8));
 
   updateRemote(renderTick, dt);
   updateVehiclesRender(renderTick, dt);
@@ -8339,7 +8373,7 @@ function frameBody(now) {
   grenades.length = 0; vehList.length = 0;
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   for (const v of G.vehicles.values()) vehList.push(v);
-  hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null, bombSight: inVeh ? bombSight(inVeh) : null }), renderer);
+  hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null, bombSight: inVeh ? bombSight(inVeh) : null, slingSight: inVeh ? slingSight(inVeh) : null }), renderer);
   if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
   // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
   if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList }));
@@ -8554,7 +8588,7 @@ function newVehicle(id, va) {
     type: va.type, team: 0, make: 0, alive: undefined, burning: 0, onGround: 0, hp: 0, occ: 0, throttle: 0,
     tiltAt: null, tilt: null, pitch: 0, roll: 0, bob: 0, speed: 0, susp: null, hb: false, wheelRear: 0, radar: 0, occupied: false,
     mgYaw: undefined, mgPitch: undefined, doorAims: null, lights: false, lod: undefined, far: false, _kk: null, _kv: undefined, _miss: 0,
-    skidPrev: null, slip: 0, skidW: null, destroyedAt: 0, shotN: 0,
+    skidPrev: null, slip: 0, skidW: null, destroyedAt: 0, shotN: 0, slung: -1, slingT: 0,
   };
 }
 function updateVehiclesRender(renderTick, dt) {
@@ -8578,16 +8612,33 @@ function updateVehiclesRender(renderTick, dt) {
     rv.pitchS = lerp(va.pitch, vb.pitch, tt); rv.rollS = lerp(va.roll, vb.roll, tt);
     const src = tt < 0.5 ? va : vb;
     rv.type = src.type; rv.team = src.team; rv.make = src.make; rv.alive = src.alive; rv.burning = src.burning; rv.onGround = src.onGround; rv.hp = src.hp; rv.occ = src.occ; rv.throttle = src.throttle;
-    // own vehicle as driver: render the predicted state (no interpolation delay)
-    if (G.pred.veh === id && G.pred.seat === 0 && G.predVeh && G.alive) {
+    rv.slung = src.slung ?? -1;
+    // own vehicle as driver: render the predicted state (no interpolation delay) - not while it hangs under a transport,
+    // whose pilot moves it (its crew see it as everyone does)
+    if (G.pred.veh === id && G.pred.seat === 0 && G.predVeh && G.alive && !(G.predVeh.slung >= 0)) {
       const al = clamp(G.acc / DT, 0, 1), P = G.prevVeh, Q = G.predVeh, o = G.vehVisOff;
       rv.x = lerp(P.x, Q.x, al) + o[0]; rv.y = lerp(P.y, Q.y, al) + o[1]; rv.z = lerp(P.z, Q.z, al) + o[2];
       rv.yaw = lerpAngle(P.yaw, Q.yaw, al); rv.turret = lerpAngle(P.turret, Q.turret, al); rv.gun = lerp(P.gun, Q.gun, al);
       rv.vx = Q.vx; rv.vy = Q.vy; rv.vz = Q.vz; rv.pitchS = lerp(P.pitch, Q.pitch, al); rv.rollS = lerp(P.roll, Q.roll, al);
       rv.onGround = Q.onGround; rv.throttle = Q.throttle;
     }
+    // the load under our own transport: from the prediction, as the transport is (shared/sling.js)
+    const myLoad = G.alive && G.pred.seat === 0 && predLoadFor(G.predVeh);
+    if (myLoad && myLoad.id === id) {
+      const al = clamp(G.acc / DT, 0, 1), P = G.prevLoad, Q = myLoad, o = G.loadVisOff;
+      rv.x = lerp(P.x, Q.x, al) + o[0]; rv.y = lerp(P.y, Q.y, al) + o[1]; rv.z = lerp(P.z, Q.z, al) + o[2];
+      rv.yaw = lerpAngle(P.yaw, Q.yaw, al); rv.vx = Q.vx; rv.vy = Q.vy; rv.vz = Q.vz;
+      rv.pitchS = lerp(P.pitch, Q.pitch, al); rv.rollS = lerp(P.roll, Q.roll, al); rv.onGround = Q.onGround; rv.slung = G.pred.veh;
+    }
+    const hung = rv.slung >= 0;   // (slung: its lean is the sim's, not the ground's)
+    if (hung && !rv.slingT) { rv.slingT = G.time; rv.slungBy = rv.slung; }   // (hooked: the cables pay out, drawSlings)
+    else if (!hung && rv.slingT) {   // let go: its carrier reels the cables back in
+      const h = G.vehicles.get(rv.slungBy);
+      if (h && h.alive) { h.reelT = G.time; h.reelType = rv.type; }
+      rv.slingT = 0; rv.slungBy = -1;
+    }
     rv.steer += (clamp(wrapAngle(rv.yaw - prevYaw) / Math.max(dt, 1e-3) * 0.5, -0.5, 0.5) - rv.steer) * Math.min(1, dt * 8);
-    if (isHeli(rv.type) || VDEF[rv.type].plane || rv.type === VT.GONDOLA || VDEF[rv.type].rail) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
+    if (hung || isHeli(rv.type) || VDEF[rv.type].plane || rv.type === VT.GONDOLA || VDEF[rv.type].rail) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
     else if (rv.type === VT.BOAT) {   // afloat: its own trim from the sim, plus a little swell (visual only, calmer under way)
       const sw = rv.onGround ? 0 : (0.35 + G.env.windSpeed * 0.06) * (1 - 0.6 * Math.min(1, Math.hypot(rv.vx, rv.vz) / 10)), t = G.time + id * 1.7;
       rv.pitch = rv.pitchS + Math.sin(t * 1.1) * 0.025 * sw; rv.roll = rv.rollS + Math.sin(t * 0.83 + 1) * 0.04 * sw;
@@ -8603,7 +8654,7 @@ function updateVehiclesRender(renderTick, dt) {
     }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
     rv.speed = Math.hypot(rv.vx, rv.vz);
-    if (!isHeli(rv.type) && !VDEF[rv.type].plane && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed && !VDEF[rv.type].rail) updateSuspension(rv, fwdSpeed, dt);
+    if (!hung && !isHeli(rv.type) && !VDEF[rv.type].plane && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed && !VDEF[rv.type].rail) updateSuspension(rv, fwdSpeed, dt);
     const spin = fwdSpeed * dt / (VDEF[rv.type].tracked ? 0.3 : 0.42) * -1;
     rv.wheel += spin;
     // jeep handbrake locks the rear wheels dead (our own Space as driver; other jeeps when they slide hard)
@@ -9008,6 +9059,78 @@ function vehicleKey(v) {
     + `${r3(v.turret)},${r3(v.gun)},${r3(v.wheel)},${r3(v.wheelRear)},${r3(v.steer)},${r3(v.rotor)},${v.lights ? 1 : 0},${r3(v.mgYaw)},${r3(v.mgPitch)},${r3(v.recoil)},${r3(v.stab)},${r3(v.radar)},${r3(v.ramp)},${v.hasRocket ? 1 : 0},`
     + `${d ? d.map((a) => (a ? `${r3(a.yaw)}:${r3(a.pitch)}` : '-')).join('/') : '-'}`;
 }
+// The sling under an HC-40 carrying a load (shared/sling.js): a cable from each of its two hooks down to a spreader
+// bar over the load, four legs from the bar's ends to the load's corners. Paid out from the hooks over CARGO.deploy
+// as it's hooked (the whole rig grown from them), reeled back up empty after it's let go. Drawn as rods from where
+// the two vehicles are drawn this frame (the pilot's: both predicted), so the cables stay on both
+const CG_HOOKS = [-2.2, 2.2];   // the hooks along the belly, model z (-Z ahead: build_models.py HC_HOOKS)
+const CG_CABLE = [0.13, 0.13, 0.12], CG_BAR = [0.72, 0.56, 0.1], CG_REEL = 1.6;
+const cgM = mat4.create(), cgI = mat4.create(), cgP = [[0, 0, 0], [0, 0, 0]], cgE = [[0, 0, 0], [0, 0, 0]], cgC = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];
+function cgAt(m, x, y, z, o) { o[0] = m[0] * x + m[4] * y + m[8] * z + m[12]; o[1] = m[1] * x + m[5] * y + m[9] * z + m[13]; o[2] = m[2] * x + m[6] * y + m[10] * z + m[14]; return o; }
+function cgRod(w, a, b, k, o, width, col, mat) {   // a rod from a to b, both pulled toward o by (1 - k): paying out
+  const ax = o[0] + (a[0] - o[0]) * k, ay = o[1] + (a[1] - o[1]) * k, az = o[2] + (a[2] - o[2]) * k;
+  const bx = o[0] + (b[0] - o[0]) * k, by = o[1] + (b[1] - o[1]) * k, bz = o[2] + (b[2] - o[2]) * k;
+  w.rod((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2, bx - ax, by - ay, bz - az, width, col, mat);
+}
+function drawSlings(eye) {
+  for (const L of G.vehicles.values()) {
+    if (!(L.slung >= 0) || !L.alive) continue;
+    const H = G.vehicles.get(L.slung);
+    if (H && H.alive && H.type === VT.TRANSPORT) drawSling(eye, H, L, L.slingT || G.time);
+  }
+  // dev: BF.debugSling = [{ heli, load, at }] - two BF.debugVehicles entries, the rig between them (at: when hooked)
+  for (const d of window.BF?.debugSling || []) drawSling(eye, d.heli, d.load, d.at ?? -1e9);
+  reelSlings();
+}
+function drawSling(eye, H, L, at) {
+  const D = VDEF[L.type];
+  if (!D || Math.hypot(L.x - eye[0], L.y - eye[1], L.z - eye[2]) > 900) return;
+  const w = writerFor((H.x + L.x) / 2, (H.y + L.y) / 2 + 1, (H.z + L.z) / 2, 12);
+  if (!w) return;
+  mat4.compose(cgM, H.x, H.y, H.z, H.yaw, H.pitch || 0, H.roll || 0, 1, 1, 1);
+  for (let i = 0; i < 2; i++) cgAt(cgM, 0, CARGO.hook, CG_HOOKS[i], cgP[i]);
+  const o = [(cgP[0][0] + cgP[1][0]) / 2, (cgP[0][1] + cgP[1][1]) / 2, (cgP[0][2] + cgP[1][2]) / 2];
+  // the load's corners and the bar over them, up the cable from its lift point
+  mat4.compose(cgM, L.x, L.y, L.z, L.yaw, L.pitch || 0, L.roll || 0, 1, 1, 1);
+  const ly = liftY(D), hx = (D.half ? D.half[0] : 1) * 0.75, hz = (D.half ? D.half[2] : 2) * 0.7;
+  cgAt(cgM, -hx, ly, -hz, cgC[0]); cgAt(cgM, hx, ly, -hz, cgC[1]); cgAt(cgM, -hx, ly, hz, cgC[2]); cgAt(cgM, hx, ly, hz, cgC[3]);
+  const lp = cgAt(cgM, 0, ly, 0, [0, 0, 0]);
+  let ux = o[0] - lp[0], uy = o[1] - lp[1], uz = o[2] - lp[2];
+  const ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+  const up = Math.min(2.4, ul * 0.3), bar = Math.min(1.8, hz * 0.8);
+  const fx = -Math.sin(L.yaw), fz = -Math.cos(L.yaw);   // (the load's nose)
+  for (let i = 0; i < 2; i++) {   // the bar's two ends: fore (0) over the front corners, aft (1) over the rear
+    const s = i === 0 ? 1 : -1;
+    cgE[i][0] = lp[0] + ux * up + fx * bar * s; cgE[i][1] = lp[1] + uy * up; cgE[i][2] = lp[2] + uz * up + fz * bar * s;
+  }
+  const k = clamp((G.time - at) / CARGO.deploy, 0, 1), ke = 1 - (1 - k) * (1 - k);
+  // the hooks: the forward hook (model z -2.2: ahead) to the bar's fore end - but turned under it, the nearer
+  const d00 = Math.hypot(cgP[0][0] - cgE[0][0], cgP[0][2] - cgE[0][2]) + Math.hypot(cgP[1][0] - cgE[1][0], cgP[1][2] - cgE[1][2]);
+  const d01 = Math.hypot(cgP[0][0] - cgE[1][0], cgP[0][2] - cgE[1][2]) + Math.hypot(cgP[1][0] - cgE[0][0], cgP[1][2] - cgE[0][2]);
+  const sw = d01 < d00;
+  for (let i = 0; i < 2; i++) cgRod(w, cgP[i], cgE[sw ? 1 - i : i], ke, o, 0.035, CG_CABLE, MAT.METAL);
+  cgRod(w, cgE[0], cgE[1], ke, o, 0.12, CG_BAR, MAT.PAINT);
+  for (let c = 0; c < 4; c++) cgRod(w, cgE[c < 2 ? 0 : 1], cgC[c], ke, o, 0.03, CG_CABLE, MAT.METAL);
+}
+function reelSlings() {
+  // reeling the cables back in after a load is let go: two cables hanging from the hooks, shortening, trailing back
+  for (const H of G.vehicles.values()) {
+    if (!H.reelT) continue;
+    const u = (G.time - H.reelT) / CG_REEL;
+    if (u >= 1 || !H.alive || H.type !== VT.TRANSPORT) { H.reelT = 0; continue; }
+    const w = writerFor(H.x, H.y - 4, H.z, 12);
+    if (!w) continue;
+    const len = CARGO.len * (1 - u) * (1 - u);
+    mat4.compose(cgM, H.x, H.y, H.z, H.yaw, H.pitch || 0, H.roll || 0, 1, 1, 1);
+    for (let i = 0; i < 2; i++) {
+      const a = cgAt(cgM, 0, CARGO.hook, CG_HOOKS[i], cgP[i]);
+      const tx = -H.vx * 0.06 * len, tz = -H.vz * 0.06 * len, ty = -Math.sqrt(Math.max(0.01, len * len - tx * tx - tz * tz));
+      w.rod(a[0] + tx / 2, a[1] + ty / 2, a[2] + tz / 2, tx, ty, tz, 0.035, CG_CABLE, MAT.METAL);
+      w.box(cgI, a[0] + tx, a[1] + ty - 0.15, a[2] + tz, 0.16, 0.3, 0.16, CG_BAR, MAT.PAINT);
+    }
+  }
+}
+
 function writeVehicles(dt, night, lights, occupiedVehicle) {
   const skidBest = { k: 0, pos: null, level: 0 };
   const draw = !renderer.skip?.vehicles;   // BF.bench: measure vehicle geometry and its shadows separately from its lights and effects
@@ -9024,6 +9147,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
   // who sits where, once a frame (veh * 8 + seat): each vehicle had searched every soldier for its gunners
   seatOf.clear();
   for (const p of G.remote.values()) if (p.veh >= 0 && !seatOf.has(p.veh * 8 + p.seat)) seatOf.set(p.veh * 8 + p.seat, p);
+  if (draw) drawSlings(eye);
   for (const rv of G.vehicles.values()) {
     const D = VDEF[rv.type];
     const keep = rv === occupiedVehicle;
@@ -9246,6 +9370,45 @@ function bombHit(e) {
 // the bombsight (a bomber's pilot or bomb aimer): where the stick let go now lands - the first bomb (bombFall) and the
 // rest laid out ahead of it along the plane's way, a bomb every VW[7].interval s - and the base target or standing AA
 // bunker it would straddle (within the bomb's reach of the line), for hud.js
+// The HC-40 pilot's sling sight (shared/sling.js; the server's slingTarget / dropLanding): looking for a load, the
+// nearest liftable vehicle under it with where to go to hook it (CARGO.window); carrying one, where it would land if
+// let go now and how hard - safe, damaged or wrecked by CARGO.drop - with FIRE's hold to let go (G.slingHold)
+const SL_SEEK = 32;   // m off sideways a vehicle is still pointed out
+function slingSight(rv) {
+  if (rv.type !== VT.TRANSPORT || G.pred.seat !== 0 || !G.predVeh || !G.alive) return null;
+  const v = G.predVeh, L = predLoadFor(v), W = CARGO.window;
+  if (L) {
+    const D = VDEF[L.type], R = G.vehicles.get(L.id) || L, g = D.boat ? 9.8 : 18;
+    let x = R.x, y = R.y, z = R.z, vy = L.vy, t = 0, floor = 0;
+    for (; t < 8; t += 0.05) {   // its fall, as stepGround's: under the ground vehicles' gravity, its way kept
+      floor = map.groundAt ? map.groundAt(x, z, y + 0.5) : map.heightAt(x, z);
+      if (D.boat) floor = Math.max(floor, WATER_LEVEL);
+      if (y <= floor) break;
+      vy -= g * 0.05; x += L.vx * 0.05; y += vy * 0.05; z += L.vz * 0.05;
+    }
+    const speed = L.onGround ? 0 : Math.max(0, -vy), S = CARGO.drop;
+    const k = speed <= S.safe ? 0 : Math.min(1, (speed - S.safe) / (S.wreck - S.safe));
+    return { carry: true, name: D.name.toUpperCase(), x, y: floor, z, k, rest: !!L.onGround, hold: G.slingHold / CARGO.release, r: Math.max(2, (D.half ? Math.max(D.half[0], D.half[2]) : 2)) };
+  }
+  const hy = rv.y + CARGO.hook, fast = Math.hypot(v.vx, v.vy, v.vz) > W.speed;
+  let best = null, bd = SL_SEEK;
+  for (const o of G.vehicles.values()) {
+    const D = VDEF[o.type];
+    if (o === rv || !o.alive || !D?.sling || o.slung >= 0) continue;
+    const d = Math.hypot(o.x - rv.x, o.z - rv.z), below = hy - (o.y + liftY(D));
+    if (d < bd && below > -4 && below < 60) { bd = d; best = { o, d, below }; }
+  }
+  if (!best) return null;
+  const { o, d, below } = best, D = VDEF[o.type];
+  const cue = d > W.r ? `${Math.ceil(d - W.r * 0.5)} m OFF` : below > W.hi ? `LOWER ${Math.ceil(below - W.hi + 1)} m` : below < W.lo ? `CLIMB ${Math.ceil(W.lo - below + 1)} m` : fast ? 'SLOW DOWN' : '';
+  // which way to fly, by the view: the vehicle relative to the helicopter's nose
+  const dx = o.x - rv.x, dz = o.z - rv.z, fx = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw);
+  const ahead = dx * fx + dz * fz, right = dx * -fz + dz * fx;
+  const way = d <= W.r ? '' : Math.abs(ahead) > Math.abs(right) ? (ahead > 0 ? 'AHEAD' : 'BEHIND') : right > 0 ? 'RIGHT' : 'LEFT';
+  return { carry: false, name: D.name.toUpperCase(), foe: o.team !== G.team, x: o.x, y: o.y + liftY(D), z: o.z, ready: !cue, cue: cue && way ? `${cue} ${way}` : cue,
+    hx: rv.x, hz: rv.z, hg: map.groundAt ? map.groundAt(rv.x, rv.z, rv.y) : map.heightAt(rv.x, rv.z) };
+}
+
 function bombSight(rv) {
   if (!VDEF[rv.type]?.plane || G.pred.seat > 1) return null;
   const src = G.pred.seat === 0 && G.predVeh ? { ...G.predVeh, x: rv.x, y: rv.y, z: rv.z } : rv;
@@ -9691,6 +9854,15 @@ function promptText(s, inVeh) {
   if (!G.alive) return [];
   if (inVeh) {
     const D = VDEF[inVeh.type], out = [];
+    if (inVeh.type === VT.TRANSPORT && G.pred.seat === 0) {   // the sling (slingSight): what FIRE does now
+      const L = predLoadFor(G.predVeh);
+      if (L) return [act('LMB', L.onGround ? `Unhook the ${VDEF[L.type].name.toLowerCase()}` : `Hold to drop the ${VDEF[L.type].name.toLowerCase()}`), act('E', 'Exit', 'exit')];
+      const S = slingSight(inVeh);
+      if (S?.ready) return [act('LMB', `Hook the ${S.name.toLowerCase()}`)];
+    }
+    if (G.predVeh?.slung >= 0) {   // in a vehicle under someone's transport
+      return [{ info: G.vehicles.get(G.predVeh.slung)?.team === G.team ? 'In the sling' : 'Lifted by an enemy transport' }, act('E', 'Bail out')];
+    }
     if (inVeh.type === VT.JEEP && G.pred.seat === 0) {
       if (input.keys.has('Space') && !G.brakeHeld) hintUsed('brake');
       G.brakeHeld = input.keys.has('Space');
