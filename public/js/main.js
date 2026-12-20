@@ -986,7 +986,7 @@ startSound();   // (the context at once: running where the browser allows sound 
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
-$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier; $('#altModels').checked = settings.altModels; $('#lineup').checked = settings.lineup;
+$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier; $('#altModels').checked = settings.altModels; $('#lineupOpt').checked = settings.lineup;
 $('#scenery').value = settings.scenery;
 // what the scenery choice draws, said under it (Auto names the level it picked)
 function sceneryNote() {
@@ -1080,12 +1080,12 @@ const SAVE = {
   vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), uiSound: () => localStorage.setItem('gl.uiSound', String(audio.uiLevel)), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
-  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), altModels: () => localStorage.setItem('gl.altModels', settings.altModels ? '1' : '0'), lineup: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
+  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), altModels: () => localStorage.setItem('gl.altModels', settings.altModels ? '1' : '0'), lineupOpt: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
 };
 for (const [id, k, kind] of POST_FX) SAVE[id] = () => localStorage.setItem('gl.post.' + k, kind === 'select' ? settings.post[k] : settings.post[k] ? '1' : '0');
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); audio.uiLevel = Number($('#uiSound').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; if (settings.altModels !== $('#altModels').checked) { settings.altModels = $('#altModels').checked; useAltModels(); } settings.lineup = $('#lineup').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); audio.uiLevel = Number($('#uiSound').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; if (settings.altModels !== $('#altModels').checked) { settings.altModels = $('#altModels').checked; useAltModels(); } settings.lineup = $('#lineupOpt').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
   for (const [id, k, kind] of POST_FX) settings.post[k] = kind === 'select' ? $('#' + id).value : $('#' + id).checked;
   renderer?.setPostFx(settings.post);
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
