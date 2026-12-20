@@ -28,8 +28,8 @@ test('coast: the castle and the outlook are stone ruins, their bridges stone, no
   assert.ok(stone.every((b) => b.max[1] > b.min[1]), 'every block stands the right way up');
   assert.equal(map.bridges.length, 2);
   assert.ok(map.bridges.every((b) => b.concrete), 'both bridges are stone');
-  // the gate's passage: 3 m between the gatehouse's towers (a jeep 2 m wide, a tank 3.5)
-  const C = levelDefinition('coast-base').castle, z = C.z + C.hz + 0.6;
+  // the gate's passage through the gatehouse: 3.2 m between its walls (a jeep 2 m wide, a tank 3.5)
+  const C = levelDefinition('coast-base').castle, z = C.front.z - 5.5;
   const inGate = stone.filter((b) => b.kind === KIND.WALL && b.min[2] < z && b.max[2] > z && b.max[0] > C.gate - 4 && b.min[0] < C.gate + 4);
   const left = Math.max(...inGate.filter((b) => b.max[0] <= C.gate).map((b) => b.max[0])), right = Math.min(...inGate.filter((b) => b.min[0] >= C.gate).map((b) => b.min[0]));
   assert.ok(right - left > 2.4 && right - left < 3.5, `the gate passage is ${(right - left).toFixed(2)} m`);
@@ -40,7 +40,24 @@ test('coast: the harbour has both sides\' boats, the battery its guns', () => {
   assert.deepEqual([0, 1].map((t) => boats.filter((v) => v.team === t).length), [2, 2]);
   for (const v of boats) assert.ok(map.heightAt(v.x, v.z) < -0.8, 'each boat afloat');
   assert.equal(map.battery.guns.length, 3);
-  for (const g of map.battery.guns) assert.ok(Math.abs(g.y - map.heightAt(g.x, g.z)) < 0.3, 'each gun on its pad');
+  assert.equal(map.battery.posts.length, 1);
+  for (const g of map.battery.guns) {
+    assert.ok(Math.abs(g.y - 0.5 - map.heightAt(g.x, g.z)) < 0.8, 'each gun on its casemate\'s floor');
+    const roof = map.queryBoxes(g.x - 0.1, g.y + 5, g.z - 0.1, g.x + 0.1, g.y + 8, g.z + 0.1, []).filter((b) => b.surface === 'bunker');
+    assert.ok(roof.length > 0, 'under its casemate\'s roof');
+    const ax = -Math.sin(g.yaw), az = -Math.cos(g.yaw);
+    assert.ok(map.heightAt(g.x + ax * 60, g.z + az * 60) < 4, 'laid out to sea');
+  }
+});
+
+test('coast: the outlook can be reached from the sea: a jetty in deep water, a stair up to the top', () => {
+  const O = levelDefinition('coast-base').outlook, J = O.landing, L = Math.hypot(J.ax, J.az), ux = J.ax / L, uz = J.az / L;
+  const ex = J.x + ux * (J.L - 2), ez = J.z + uz * (J.L - 2);
+  const deck = map.queryBoxes(ex - 0.2, 1.3, ez - 0.2, ex + 0.2, 1.6, ez + 0.2, []).filter((b) => b.max[1] > 1.4 && b.max[1] < 1.6);
+  assert.ok(deck.length > 0, 'the jetty\'s deck at its end');
+  assert.ok(map.heightAt(ex + uz * 4, ez - ux * 4) < -1.3, 'water deep enough for a boat alongside its end');
+  const S = O.stair, top = S.y0 + 0.42 * S.n, sx = S.x + Math.cos(S.dir) * 0.55 * S.n, sz = S.z + Math.sin(S.dir) * 0.55 * S.n;
+  assert.ok(Math.abs(map.heightAt(sx + Math.cos(S.dir) * 1.5, sz + Math.sin(S.dir) * 1.5) - top) < 1.2, 'the stair comes out on the top');
 });
 
 test('coast: it passes the saved-map check (server/mapcheck.js: the schema, ids, limits, every flag routable)', () => {

@@ -222,10 +222,11 @@ function coastLevel() {
           [100, -226], [116, -220], [122, -204], [116, -190], [100, -184], [86, -190], [80, -206], [86, -220],
         ] },
       ],
-      cuts: [   // the ways down: a gully to the north shore, the cove's road down to the harbour, a gully on the east coast
+      cuts: [   // the ways down: a gully to the north shore, the cove's road down to the harbour, a gully on the east coast, the outlook's stair
         { x: -150, z: -186, dir: Math.PI / 2, len: 40, w: 5, top: 17, side: 1.2 },
         { x: 80, z: 52, dir: Math.PI, len: 150, w: 20, top: 24, foot: 0.5, sea: 0.12, side: 0.7 },
         { x: 138, z: 150, dir: Math.PI, len: 40, w: 5, top: 18, side: 1.2 },
+        { x: 117, z: -184, dir: Math.atan2(-6.8, -17.7), len: 19.5, w: 3.2, foot: 1.1, top: 15, side: 2.5, sea: 0.12 },   // (the outlook's rock-cut stair up from its landing)
       ],
     },
     flags: [
@@ -236,16 +237,39 @@ function coastLevel() {
       { name: 'E', title: 'Harbour', x: 58, z: 52, inner: 10, outer: 15, approach: null },
       { name: 'F', title: '', x: -110, z: 175, inner: 22, outer: 34, approach: null },
     ],
-    // the ruins (shared/gen/castle.js): the castle round flag B - its bailey's half sizes, the gate's x in the south
-    // wall, the keep's corner - and its barbican at the bridge's mainland end (a passage 3.4 m wide: no tank through);
-    // the outlook's tower on flag C; bollards across the footbridge's ends (x, z, its heading)
-    castle: { flag: 'B', x: 6, z: -148, hx: 24, hz: 17, gate: 6, keep: 'ne', barbican: { x: -3.5, z: -80, gw: 1.7, axis: 'z', wing: 7 } },
-    outlook: { flag: 'C', x: 102, z: -207, s: 8, door: 's', wall: 11, open: 's' },
+    // the ruins (shared/gen/castle.js): the castle round flag B - its landward front across the headland facing the
+    // bridge (z of the curtain's outer face, its round end towers' x, a breach), the gatehouse's passage x, the sea
+    // curtain's outer face along the cliff's edge from the west tower round to the east one (a leg fallen with the
+    // cliff, a breach, the postern onto the footbridge), the keep (a tower house), the hall; the barbican at the
+    // bridge's mainland end (a passage 3.4 m wide: no tank through)
+    castle: {
+      flag: 'B', gate: 5, front: { z: -123, x0: -28, x1: 38, breach: [22, 28] },
+      sea: [[-31, -128], [-45, -136], [-48, -149], [-42, -160], [-29, -166], [-10, -172], [6, -176], [24, -182], [42, -182], [51, -173], [57, -160], [59, -146], [58, -132], [42, -127]],
+      gone: [7], breach: [{ leg: 2, at: 5.5, w: 7 }], postern: { leg: 9, at: 7.7 },
+      keep: { x0: -37, z0: -158, x1: -23, z1: -147 }, hall: { x0: -6, z0: -169, x1: 16, z1: -160, gable: 'w' },
+      keepClear: [-56, -192, 68, -112],
+      barbican: { x: -3.5, z: -80, gw: 1.7, axis: 'z', wing: 7 },
+    },
+    // the outlook on its sea stack (flag C): the old round watch tower, its door toward the footbridge; an observation
+    // tower of the last war on the seaward side; the rock-cut stair (its foot, its way up, steps: as the stack's cut
+    // above) up from the landing, a concrete jetty out into the bay with a hand crane, a hut on the rock shelf
+    outlook: {
+      flag: 'C', x: 94, z: -211, R: 4.5, door: 1.63, hi: -0.6,
+      obs: { x: 112, z: -202 },
+      stair: { x: 117, z: -184, dir: Math.atan2(-6.8, -17.7), n: 35, y0: 1.6 },
+      landing: { x: 118.5, z: -181, ax: 0.5, az: 0.87, L: 22, apron: [116.5, -184.5, 119.5, -180] }, crane: true, hut: { x: 124, z: -186 },
+    },
     // the harbour's jetties: from the cove's beach (x, z) out along (ax, az) into water deep enough to moor, a patrol
     // boat each side of the end - [side, team] - Vael's on the north one, Kessar's on the south
     harbour: { jetties: [{ x: 79, z: 45, ax: 1, az: 0, boats: [[-1, 0], [1, 0]] }, { x: 79, z: 60, ax: 1, az: 0, boats: [[-1, 1], [1, 1]] }] },
-    // the artillery battery on the south-east clifftop (scenery): Kessar's howitzers laid out to sea (yaw -pi/2: east)
-    battery: { team: 1, yaw: -Math.PI / 2, guns: [[128, 186], [139, 214], [148, 242]] },
+    // Kessar's coastal battery on the east clifftop (shared/gen/battery.js): three casemated guns, each facing its
+    // stretch of sea (yaw: -pi/2 east), the northern one bombed; the fire-control post on the cliff's edge between the
+    // southern two, an ammunition bunker and a flak pit behind
+    battery: {
+      team: 1,
+      casemates: [{ x: 97, z: 122, yaw: -Math.PI / 2, bombed: true }, { x: 117, z: 193, yaw: -1.05 }, { x: 135, z: 245, yaw: -1.1 }],
+      post: { x: 148, z: 214, yaw: -Math.PI / 2 }, ammo: { x: 106, z: 168, yaw: Math.PI / 2 }, flak: { x: 86, z: 163, yaw: -0.53 },
+    },
     bollards: [[52.6, -165.3, 0.815, -0.579], [95.4, -195.7, -0.815, 0.579]],
     // G: before the castle's gatehouse, on the mainland at the chasm's edge
     junctions: { G: { x: -4, z: -74 } },

@@ -11,6 +11,7 @@ import { levelDefinition, riverFrame } from './levels.js';
 import { buildTown, buildFarms } from './gen/countryside.js';
 import { makeCoast } from './gen/coast.js';
 import { castleBuilder } from './gen/castle.js';
+import { buildBattery } from './gen/battery.js';
 import { biome } from './biomes.js';
 import { damSite, damColliders } from './dam.js';
 import { plantSite, plantColliders } from './plant.js';
@@ -916,7 +917,6 @@ export function generateMap(source = 1337) {
   const sites = [];
   for (const f of flags) { f.y = Math.max(rawHeight(f.x, f.z), 2.2); f.radius = FLAG.radius; sites.push({ x: f.x, z: f.z, y: f.y, inner: f.inner, outer: f.outer }); }
   for (const h of hqs) { h.y = Math.max(rawHeight(h.x, h.z), 3); sites.push({ x: h.x, z: h.z, y: h.y, inner: 20, outer: 32 }); }
-  for (const [x, z] of layout.battery?.guns ?? []) sites.push({ x, z, y: rawHeight(x, z), inner: 6, outer: 11 });   // (a base map's artillery battery: each gun on a levelled pad)
   for (const fm of farms) {   // a farm on its own gets a small levelled yard
     fm.y = fm.flag ? fm.flag.y : Math.max(rawHeight(fm.x, fm.z), 1.6);
     if (!fm.flag) sites.push({ x: fm.x, z: fm.z, y: fm.y, inner: 23, outer: 33, farm: true });
@@ -986,6 +986,7 @@ export function generateMap(source = 1337) {
   };
 
   const rects = []; // occupied footprints for placement checks
+  const freeFrames = [];   // frames of boxes no building owns (a base map's ruins and battery: shared/gen/castle.js), before the turned houses'
   let roadSpline = null;   // (the road block's spline, for the summit tracks laid after the settlements)
   const overlaps = (x0, z0, x1, z1, m) => rects.some((r) => x0 - m < r[2] && x1 + m > r[0] && z0 - m < r[3] && z1 + m > r[1]);
 
@@ -2632,7 +2633,7 @@ export function generateMap(source = 1337) {
     if (f.radar) buildRadar(f);
     // a base map's ruins (shared/gen/castle.js): the castle on its flag, the outlook's tower on its own
     const ruin = layout.castle?.flag === f.name ? 'castle' : layout.outlook?.flag === f.name ? 'outlook' : null;
-    if (ruin) { const cb = castleBuilder({ addBox, boxes, heightAt, KIND, rects, seed }); if (ruin === 'castle') cb.castle(f, layout.castle); else cb.outlook(f, layout.outlook); }
+    if (ruin) { const cb = castleBuilder({ addBox, boxes, heightAt, KIND, rects, seed, frames: freeFrames }); if (ruin === 'castle') cb.castle(f, layout.castle); else cb.outlook(f, layout.outlook); }
     let placed = 0, tries = 0;
     const want = layout.buildings || f.town || f.farm || f.oil || f.fort || f.radar || ruin ? 0 : 3 + Math.floor(rng() * 2);   // a farm flag's buildings are the farm's (buildFarm)
     while (placed < want && tries++ < 200) {
@@ -2671,7 +2672,7 @@ export function generateMap(source = 1337) {
       bagWall(f.x + Math.cos(ang) * dist, f.z + Math.sin(ang) * dist, f.y, ang, R, L, 70, rng());
     }
     // crates
-    for (let c = 0; c < 7; c++) {
+    for (let c = 0; c < (ruin ? 0 : 7); c++) {
       const ang = rng() * Math.PI * 2, dist = f.town ? 4 + rng() * 5 : 5 + rng() * 20;
       const s = 1.05 + rng() * 0.3;
       const cx = f.x + Math.cos(ang) * dist, cz = f.z + Math.sin(ang) * dist;
@@ -2699,31 +2700,19 @@ export function generateMap(source = 1337) {
     return pts;
   };
   if (layout.castle?.barbican || layout.bollards) {   // the castle's barbican at the bridge's mainland end; bollards keeping vehicles off a footbridge
-    const cb = castleBuilder({ addBox, boxes, heightAt, KIND, rects, seed });
+    const cb = castleBuilder({ addBox, boxes, heightAt, KIND, rects, seed, frames: freeFrames });
     if (layout.castle?.barbican) cb.barbican(layout.castle.barbican);
-    if (layout.castle) { const C = layout.castle; rects.push([C.x - C.hx - 14, C.z - C.hz - 14, C.x + C.hx + 14, C.z + C.hz + 14]); }   // (the ground round the castle kept open: no trees or props in front of its walls)
+    if (layout.castle?.keepClear) rects.push(layout.castle.keepClear);   // (the headland kept open: no trees or props in the bailey or before its walls)
     for (const [x, z, ux, uz] of layout.bollards ?? []) cb.bollards(x, z, ux, uz, BRIDGE_HALF);
   }
-  // a base map's artillery battery (layout.battery; scenery, the client draws it from map.battery: writeBatteryStill in
-  // models.js): towed howitzers on their pads, each in a horseshoe of sandbags open behind, laid on `yaw` (a quarter
-  // turn, so their colliders lie along the axes); the sandbags and carriages solid, ghost boxes under the models
+  // a base map's coastal battery (layout.battery: shared/gen/battery.js): casemated guns on the clifftop, its
+  // fire-control post on the edge; the client draws the guns from map.battery (drawBattery in main.js)
   let battery = null;
   const clearings = [];   // [x, z, r]: ground the trees keep off
   if (layout.battery) {
-    const A = layout.battery, c = Math.round(Math.cos(A.yaw)), sn = Math.round(Math.sin(A.yaw));
-    battery = { team: A.team, yaw: A.yaw, guns: [] };
-    for (const [x, z] of A.guns) {
-      const y = heightAt(x, z);
-      battery.guns.push({ x, y, z });
-      const L = (lx, ly, lz, sx, sy, sz) => {   // a box in the gun's frame (-Z its muzzle's way), turned to the world
-        const wx = x + lx * c + lz * sn, wz = z - lx * sn + lz * c, hx = Math.abs(sx * c) + Math.abs(sz * sn), hz = Math.abs(sx * sn) + Math.abs(sz * c);
-        boxes[addBox(wx - hx / 2, y + ly - sy / 2, wz - hz / 2, wx + hx / 2, y + ly + sy / 2, wz + hz / 2, KIND.LANDMARK, 0)].ghost = true;
-      };
-      for (const [bx, bz, sx, sz] of [[0, -3.6, 5.6, 1.2], [-3.2, -2.2, 1.2, 3.4], [3.2, -2.2, 1.2, 3.4], [-3.4, 1.4, 1.2, 3.8], [3.4, 1.4, 1.2, 3.8]]) L(bx, 0.35, bz, sx, 1.1, sz);   // (as models.js lays them)
-      L(0, 0.9, 0.8, 2.4, 1.8, 5.2);   // the carriage
-      rects.push([x - 5, z - 5, x + 5, z + 5]);
-      clearings.push([x, z, 22]);   // (no trees in the way of its line of fire, or of the view of it)
-    }
+    const cb = castleBuilder({ addBox, boxes, heightAt, KIND, rects, seed, frames: freeFrames });
+    battery = buildBattery({ heightAt, heights, N, CELL, HALF, rects, cb, KIND, boxes }, layout.battery);
+    for (const G of [...layout.battery.casemates, layout.battery.post, layout.battery.ammo, layout.battery.flak].filter(Boolean)) clearings.push([G.x, G.z, 24]);
   }
   buildFarms(genCtx());   // (shared/gen/countryside.js)
   // ---------- The cable cars (alpine) ----------
@@ -3298,6 +3287,7 @@ export function generateMap(source = 1337) {
   // facing out from the flag - built for the side whose HQ is nearer (anyone may take it), with no depot pad (field).
   // Where there's no such room (steep or crowded ground), a second try nearer in and further out, on a road or a rougher slope
   for (const f of flags) {
+    if (layout.outlook?.flag === f.name) continue;   // (a base map's outlook on its sea stack: on foot or by boat)
     if (vehicleSpawns.some((sp) => sp.type === 1 && Math.hypot(sp.x - f.x, sp.z - f.z) < f.outer + FLAG_JEEP.near)) continue;
     const team = Math.hypot(hqs[0].x - f.x, hqs[0].z - f.z) <= Math.hypot(hqs[1].x - f.x, hqs[1].z - f.z) ? 0 : 1, a0 = Math.atan2(hqs[team].z - f.z, hqs[team].x - f.x);
     let put = null;
@@ -4396,7 +4386,7 @@ export function generateMap(source = 1337) {
   // the turned houses (placeTurned), turned now that everything is built: their boxes take the frame (local boxes,
   // world bounds), their doors and the buildings know it, their lamps and furniture are carried out - a collider no
   // building owns stays square, its middle carried (and its sides swapped where the turn is nearer a quarter)
-  const frames = [];
+  const frames = freeFrames;
   for (const T of turned) {
     const f = T.f, fr = frames.push({ ox: f.ox, oz: f.oz, c: f.c, s: f.s, yaw: f.yaw }) - 1, mine = new Set(), own = new Set();
     for (let k = T.from; k < T.to; k++) { mine.add(k); buildings[k].fr = fr; }

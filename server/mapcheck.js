@@ -16,7 +16,7 @@ import { SKIRT } from '../shared/skirt.js';
 // the limits the game has (docs/map-editor-plan.md says where each comes from)
 export const LIMITS = { boxes: 32767, vehicles: 254, flags: 6, pads: 24, plots: 6, sandbags: 4000, size: [400, 1000], landmarks: 8 };   // landmarks: oil fields, forts, radar stations, each
 const DENSE = { cellEntries: 300000, boxesInACell: 1200, roadPointsInACell: 600 };   // stock maxima: 19079, 113, 48
-const SURFACES = ['brick', 'bull', 'castle', 'concrete', 'derrick', 'fort', 'fortdoor', 'fortgate', 'fortstep', 'metal', 'pale', 'pipe', 'post', 'pylon', 'station', 'stone', 'tank', 'wood'];
+const SURFACES = ['brick', 'bull', 'bunker', 'castle', 'concrete', 'derrick', 'fort', 'fortdoor', 'fortgate', 'fortstep', 'metal', 'pale', 'pipe', 'post', 'pylon', 'station', 'stone', 'tank', 'wood'];
 const PROPS = ['armchair', 'barrel', 'bed', 'car_wreck', 'chair', 'container', 'crate', 'dresser', 'fence', 'fern', 'hay', 'hedgehog', 'log', 'picture', 'rock_a', 'rock_b', 'rock_c',
   'rubble', 'rug', 'sacks', 'shelf', 'sign', 'sofa', 'stove', 'stump', 'table', 'tpole', 'wardrobe', 'well', 'wire', 'workbench',
   // the signature props (shared/map.js SIGNATURE): a few on every seeded level, any put down in the level editor
@@ -185,7 +185,7 @@ function schemaFor(D) {
     }), LIMITS.landmarks)),
   }, {
     frames: list(obj({ ox: num(-2 * D.size, 2 * D.size), oz: num(-2 * D.size, 2 * D.size), c: UNIT, s: UNIT, yaw: num(-7, 7) }), 0, 600),
-    battery: obj({ team: int(0, 1), yaw: ANG, guns: list(obj(spot), 1, 8) }),   // a base map's artillery battery (scenery: shared/map.js, the client's drawBattery)
+    battery: obj({ team: int(0, 1), guns: list(obj({ ...spot, yaw: ANG, elev: num(-0.5, 0.8), bombed: bool }), 1, 8), posts: list(obj({ ...spot, yaw: ANG }), 0, 4) }),   // a base map's coastal battery (shared/gen/battery.js; the client's drawBattery)
     coast: bool,   // the sea meets the land in cliffs (a coast base map's, shared/gen/coast.js): it runs on past the edge, its shore rock
     railways: list(obj({ pts: list(P3, 2, 2000), deck: list(int(0, 1), 2, 2000), pieces: Bs(1, 1000) }), 1, 2),   // the railway along the front (shared/map.js RAIL): a seeded map's, if it drew one
     skirt: skirtSchema(D),   // the land beyond the square (shared/skirt.js): files from before have none (worked out at load)
@@ -251,10 +251,12 @@ function agree(D, key) {
     if ((b.fr !== undefined) !== (b.lmin !== undefined) || (b.lmin !== undefined) !== (b.lmax !== undefined)) no(`${at}: fr, lmin and lmax go together`);
     const own = !bld && (b.prop === 'container' || b.prop === 'car_wreck');   // turned to any angle in the editor: a frame of its own (a container shoved by blasts: moveBox carries it)
     const foot = !bld && b.tower !== undefined && b.foot !== undefined;   // a turned mast's fundaments: its four share a frame
-    if (b.fr !== (bld ? bld.fr : undefined) && !((own || foot) && b.fr !== undefined)) no(`${at}.fr: not its building’s frame`);
+    const free = !bld && (b.surface === 'castle' || b.surface === 'bunker' || b.surface === 'metal');   // a base map's ruins and battery (shared/gen/castle.js): turned to any angle, frames of their own
+    if (b.fr !== (bld ? bld.fr : undefined) && !((own || foot || free) && b.fr !== undefined)) no(`${at}.fr: not its building’s frame`);
     if (b.fr === undefined) return;
     if (own) { if (frameUsers[b.fr] !== 1) no(`${at}.fr: a container’s frame is its own`); }
     else if (foot) { if (frameUsers[b.fr] !== 4) no(`${at}.fr: a mast’s fundaments’ frame is theirs alone`); }
+    else if (free) { if (frameUsers[b.fr] < 1) no(`${at}.fr: unused`); }
     else if (b.ramp || b.shove || b.propObj || b.tower !== undefined) no(`${at}: a box that moves, ramps or falls as a mast can’t be turned`);
     for (let k = 0; k < 3; k++) if (!(b.lmax[k] >= b.lmin[k])) no(`${at}: its local corners are the wrong way round`);
     const [lo, hi] = worldBounds(D.frames[b.fr], b.lmin, b.lmax);

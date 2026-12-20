@@ -5067,18 +5067,56 @@ function drawArtillery(eye) {
     if (w) writeBarrels(w, A, arty.recoil);
   }
 }
-// A base map's artillery battery inside the combat area (map.battery: the coast's, on its south-east clifftop):
-// scenery - the howitzers in their sandbags, their barrels laid out to sea, never firing; its colliders are the map's
-const BATTERY_STILL = [0, 0, 0, 0, 0, 0, 0, 0];
+// A base map's coastal battery inside the combat area (map.battery: the coast's, shared/gen/battery.js): the heavy
+// guns in their casemates - each on its turntable, its gun house and a 16 m barrel run out through the embrasure (the
+// bombed one knocked off its line) - and the rangefinder's cupola on the fire-control post. The concrete is the map's
+// boxes; this is the steel, still, so cached
+const batM = mat4.create(), batB = mat4.create(), batT = mat4.create();
+const BAT_PAINT = [0.33, 0.34, 0.29], BAT_DARK = [0.16, 0.17, 0.16], BAT_STEEL = [0.22, 0.23, 0.22];
+function writeCoastGuns(w, A, lod) {
+  for (const g of A.guns) {
+    const wear = g.bombed ? 0.85 : 0.45;
+    mat4.compose(batM, g.x, g.y, g.z, g.yaw, 0, 0, 1, 1, 1);
+    mat4.multiply(batT, batM, mat4.compose(batB, 0, 0.15, 0, 0, Math.PI / 2, 0, 1, 1, 1));
+    w.box(batT, 0, 0, 0, 5.8, 5.8, 0.3, BAT_STEEL, MAT.PAINT, SHAPE.CYL, 0, 0, wear);   // the turntable
+    w.box(batM, 0, 0.75, 0.2, 3.0, 1.2, 4.6, BAT_PAINT, MAT.PAINT, SHAPE.BOX, 0, 0, wear);   // the carriage
+    // the gun house round the breech: its sides and back, a sloped front plate with the gun's port, a roof
+    w.box(batM, 0, 2.5, 0.4, 6.0, 4.0, 4.4, BAT_PAINT, MAT.PAINT, SHAPE.BOX, 0, 0, wear);
+    w.box(batM, 0, 2.45, -2.2, 6.0, 3.9, 0.7, BAT_PAINT, MAT.PAINT, SHAPE.BOX, 0.12, 0.2, wear);
+    w.box(batM, 0, 4.6, 0.1, 6.3, 0.25, 5.4, BAT_PAINT, MAT.PAINT, SHAPE.BOX, 0, 0, wear);
+    if (lod < 2) {
+      w.box(batM, 1.9, 4.9, 0.9, 0.9, 0.4, 0.9, BAT_DARK, MAT.PAINT, SHAPE.BOX, 0, 0, wear);   // the layer's hood
+      w.box(batM, -3.03, 1.6, 1.4, 0.08, 2.0, 0.9, BAT_DARK, MAT.METAL);                      // the side door
+      w.box(batM, 0, 2.6, -2.58, 1.9, 1.9, 0.1, BAT_DARK, MAT.METAL);                         // the gun's port
+      for (const z of [-1.4, 1.6]) w.box(batM, 0, 0.62, z, 5.4, 0.25, 0.4, BAT_STEEL, MAT.METAL);
+    }
+    // the barrel: from inside the house out 14 m, 1.4 m across at the breech to 0.72 at the muzzle, on its pivot
+    mat4.multiply(batT, batM, mat4.compose(batB, 0, 2.6, -1.9, 0, g.elev ?? 0.06, 0, 1, 1, 1));
+    w.box(batT, 0, 0, -7.0, 0.72, 0.72, 14, BAT_STEEL, MAT.PAINT, SHAPE.CYL, -0.95, -0.95, wear * 0.7);
+    w.box(batT, 0, 0, -0.6, 1.6, 1.6, 2.6, BAT_STEEL, MAT.PAINT, SHAPE.CYL, 0, 0, wear);   // the breech ring
+    w.box(batT, 0, 0, -13.8, 0.9, 0.9, 0.6, BAT_DARK, MAT.METAL, SHAPE.CYL);              // the muzzle's swell
+    if (lod < 2) w.box(batT, 0, 0.72, -2.6, 0.5, 0.5, 3.4, BAT_STEEL, MAT.PAINT, SHAPE.CYL, 0, 0, wear);   // the recuperator
+  }
+  for (const P of A.posts ?? []) {   // the rangefinder's cupola: a steel drum and its dome, the rangefinder's arms out either side
+    mat4.compose(batM, P.x, P.y, P.z, P.yaw, 0, 0, 1, 1, 1);
+    mat4.multiply(batT, batM, mat4.compose(batB, 0, 0.6, 0, 0, Math.PI / 2, 0, 1, 1, 1));
+    w.box(batT, 0, 0, 0, 2.6, 2.6, 1.2, BAT_PAINT, MAT.PAINT, SHAPE.CYL, 0, 0, 0.6);
+    w.box(batM, 0, 1.2, 0, 2.6, 1.0, 2.6, BAT_PAINT, MAT.PAINT, SHAPE.DOME, 0, 0, 0.6);
+    w.box(batM, 0, 0.8, 0, 5.2, 0.3, 0.3, BAT_DARK, MAT.METAL);   // the rangefinder's arms
+    for (const sx of [-2.6, 2.6]) w.box(batM, sx, 0.8, 0, 0.4, 0.46, 0.46, BAT_DARK, MAT.METAL);
+    w.box(batM, 0, 0.75, -1.31, 1.4, 0.14, 0.05, [0.04, 0.04, 0.04], MAT.GLASS);   // its slit
+    if (lod < 2) for (const sx of [-0.7, 0.9]) w.box(batM, sx, 2.6, 0.6, 0.04, 2.6, 0.04, BAT_DARK, MAT.METAL);   // its aerials
+  }
+}
 function drawBattery(eye) {
   const A = map?.battery;
-  if (!A) return;
-  const n = A.guns.length, cx = A.guns.reduce((a, g) => a + g.x, 0) / n, cz = A.guns.reduce((a, g) => a + g.z, 0) / n, cy = A.guns[0].y;
-  const d = Math.hypot(cx - eye[0], cz - eye[2]), half = Math.max(...A.guns.map((g) => Math.hypot(g.x - cx, g.z - cz))) + 8;
-  if (d > 900) return;
-  const w = writerFor(cx, cy + 2, cz, half), lod = d < 120 ? 0 : d < 350 ? 1 : 2;
-  if (w === dyn) cachedDraw('mapBattery', `${map.hash || 'battery'}|${lod}`, dyn, (ww) => { writeBatteryStill(ww, A, lod); writeBarrels(ww, A, BATTERY_STILL); }, true);
-  else if (w) { writeBatteryStill(w, A, lod); writeBarrels(w, A, BATTERY_STILL); }
+  if (!A?.guns) return;
+  const all = [...A.guns, ...(A.posts ?? [])], n = all.length, cx = all.reduce((a, g) => a + g.x, 0) / n, cz = all.reduce((a, g) => a + g.z, 0) / n, cy = all[0].y;
+  const d = Math.hypot(cx - eye[0], cz - eye[2]), half = Math.max(...all.map((g) => Math.hypot(g.x - cx, g.z - cz))) + 20;
+  if (d > 1400) return;
+  const w = writerFor(cx, cy + 3, cz, half), lod = d < 160 ? 0 : d < 450 ? 1 : 2;
+  if (w === dyn) cachedDraw('mapBattery', `${map.hash || 'battery'}|${lod}`, dyn, (ww) => writeCoastGuns(ww, A, lod), true);
+  else if (w) writeCoastGuns(w, A, lod);
 }
 // The archipelago's naval duel (shared/warships.js): each side's destroyers steaming round their patrol offshore,
 // trading salvos - each gun's flash and smoke as the clock passes its shot (its turrets trained on the ship it's firing
