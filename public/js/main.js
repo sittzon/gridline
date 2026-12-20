@@ -3362,6 +3362,58 @@ function updateStatic() {
   } else { G.rebuilds.patched = (G.rebuilds.patched || 0) + 1; note('static patch'); }
   G.staticDirty = false; G.staticFull = false;
 }
+// A masonry bridge (map.js: a base map's viaduct marked 'arch', br.stone): round arches between its stout piers and
+// the banks, each a ring of voussoirs with the spandrels filled up to a stone deck, solid parapets; a deck section
+// destroyed takes its slab, parapets and the masonry under it with it, a pier its shaft
+const BR_STONE = [0.55, 0.53, 0.49], BR_DARK = [0.47, 0.45, 0.42];
+function stoneBridge(br, A, push, m, dx, dz, yaw, L, seg, w) {
+  const ux = dx / L, uz = dz / L, n = br.deck.length;
+  const at = (s, y, sx, sy, sz, col, pitch = 0) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, br.a[0] + ux * s, y, br.a[1] + uz * s, yaw, pitch, 0, sx, sy, sz); a.set(m); a.set([...col, MAT.STONE], 16); push(a); };
+  const topAt = (s) => { const k = Math.max(0, Math.min(n - 1, Math.floor(s / seg))); return br.tops[k]; };
+  const alive = (s) => A(br.deck[Math.max(0, Math.min(n - 1, Math.floor(s / seg)))]);
+  // the supports along it: the banks and each pier's faces
+  const sup = [[-1.5, 0.5]];
+  for (const pid of [...br.piers].sort((p, q) => map.boxes[p].k - map.boxes[q].k)) { const sp = (map.boxes[pid].k + 0.5) * seg; sup.push([sp - 1.4, sp + 1.4, pid]); }
+  sup.push([L - 0.5, L + 1.5]);
+  const RING = 0.9, W = w + 0.4;
+  for (let i = 0; i + 1 < sup.length; i++) {
+    const s0 = sup[i][1], s1 = sup[i + 1][0], R = (s1 - s0) / 2, sc = (s0 + s1) / 2;
+    let top = Infinity;
+    for (let s = s0; s <= s1; s += 1) top = Math.min(top, topAt(s));
+    const yS = top - 1.0 - RING - R;   // the springing: the crown's ring a metre under the deck
+    const N = Math.max(10, Math.round(R * 1.6)), rr = R + RING / 2;
+    for (let j = 0; j < N; j++) {   // the ring of voussoirs
+      const t = Math.PI * (j + 0.5) / N, s = sc - rr * Math.cos(t), y = yS + rr * Math.sin(t);
+      if (!alive(s)) continue;
+      at(s, y, W, RING, Math.PI * rr / N + 0.06, j % 2 ? BR_STONE : BR_DARK, Math.PI / 2 - t);
+    }
+    for (let s = s0 + 0.5; s < s1; s += 1) {   // the spandrels: walling from the ring up to the deck
+      if (!alive(s)) continue;
+      const yArch = yS + Math.sqrt(Math.max(0, R * R - (s - sc) * (s - sc))) + RING - 0.15, yDeck = topAt(s) - 0.7;
+      if (yDeck - yArch > 0.1) at(s, (yArch + yDeck) / 2, W, yDeck - yArch, 1.02, BR_STONE);
+    }
+    // under the springings: the pier's shaft or the bank's abutment down to the ground
+    for (const [s, pid] of [[s0 - (i === 0 ? 1 : 1.4), sup[i][2]], [s1 + (i + 1 === sup.length - 1 ? 1 : 1.4), sup[i + 1][2]]]) {
+      if (pid !== undefined && !A(pid)) continue;
+      const g = map.heightAt(br.a[0] + ux * s, br.a[1] + uz * s), y1 = topAt(s) - 0.7, y0 = Math.min(g, yS + 1) - 1;
+      if (y1 - y0 > 0.2) at(s, (y0 + y1) / 2, pid !== undefined ? W + 0.4 : W, y1 - y0, pid !== undefined ? 2.8 : 3, BR_DARK);
+      if (pid !== undefined) at(s, g + 0.4, W + 1.4, 2.2, 3.8, BR_DARK);   // the pier's footing
+    }
+  }
+  br.deck.forEach((id, k) => {   // the deck: a stone slab, solid parapets with a coping
+    if (!A(id)) return;
+    const b = map.boxes[id], R2 = b.ramp, yMid = (R2.ya + R2.yb) / 2, pitch = Math.atan2(R2.yb - R2.ya, seg), s = (k + 0.5) * seg, len = (seg + 0.02) / Math.cos(pitch);
+    at(s, yMid - 0.35, W, 0.7, len, BR_STONE, pitch);
+    for (const sd of [-1, 1]) {
+      const rid = b.rails && b.rails.find((r) => { const rb = map.boxes[r], mx = (rb.min[0] + rb.max[0]) / 2 - (br.a[0] + ux * s), mz = (rb.min[2] + rb.max[2]) / 2 - (br.a[1] + uz * s); return (mx * Math.cos(yaw) - mz * Math.sin(yaw)) * sd > 0; });
+      if (rid !== undefined && !A(rid)) continue;
+      const a = new Float32Array(BOX_STRIDE), o = sd * (w / 2 - 0.05);
+      mat4.compose(m, br.a[0] + ux * s + Math.cos(yaw) * o, yMid + 0.5, br.a[1] + uz * s - Math.sin(yaw) * o, yaw, pitch, 0, 0.55, 1.0, len); a.set(m); a.set([...BR_STONE, MAT.STONE], 16); push(a);
+      const c = new Float32Array(BOX_STRIDE);
+      mat4.compose(m, br.a[0] + ux * s + Math.cos(yaw) * o, yMid + 1.05, br.a[1] + uz * s - Math.sin(yaw) * o, yaw, pitch, 0, 0.7, 0.12, len); c.set(m); c.set([...BR_DARK, MAT.STONE], 16); push(c);
+    }
+  });
+}
 function defineExtraSources(src, A, push) {
   const m = mat4.create();
   // a turned building's pieces (shared/frames.js): drawn in its own frame from its local boxes, then carried out
@@ -3373,6 +3425,7 @@ function defineExtraSources(src, A, push) {
     const dx = br.b[0] - br.a[0], dz = br.b[1] - br.a[1], yaw = Math.atan2(-dx, -dz), L = Math.hypot(dx, dz);
     const rx = Math.cos(yaw), rz = -Math.sin(yaw), w = 2 * (BRIDGE_HALF - 0.05);
     const seg = L / br.deck.length;
+    if (br.stone) { stoneBridge(br, A, push, m, dx, dz, yaw, L, seg, w); return; }
     br.deck.forEach((id, k) => {
       if (!A(id)) return;
       const b = map.boxes[id], c = b.alongX ? [b.u[0], b.u[1]] : [b.u[1], b.u[0]];

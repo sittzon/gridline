@@ -339,7 +339,7 @@ export function castleBuilder(ctx) {
     // an observation tower of the last war built onto the stack's seaward side (after Pleinmont's MP3): concrete,
     // three levels and a roof, a stair round its inside, a slit across each seaward face on every level
     if (O.obs) obsTower(O.obs);
-    if (O.stair) cutStair(O.stair);
+    if (O.stair?.flights) switchStair(O.stair); else if (O.stair) cutStair(O.stair);
     if (O.landing) landing(O.landing, O.hut, O.crane);
   }
 
@@ -395,6 +395,25 @@ export function castleBuilder(ctx) {
     }
     clearL(F, -1, -1, S.n * run + 1, w + 1);
     keepOut(F, 0, -0.6, S.n * run, w + 0.6);
+  }
+
+  // a switchback stair up the face: S = { flights: [cutStair's], landings: [{ x, z, dir, len, y, w }] }; each landing
+  // a stone floor where the rock under it isn't flat at its height, a parapet where the rock falls away beside it
+  function switchStair(S) {
+    for (const f of S.flights) cutStair(f);
+    for (const Ld of S.landings) {
+      const ux = Math.cos(Ld.dir), uz = Math.sin(Ld.dir), F = frameOf(Ld.x + uz * Ld.w / 2, Ld.z - ux * Ld.w / 2, ux, uz);
+      for (let a = -0.3; a < Ld.len; a += 1) {
+        const b = Math.min(Ld.len + 0.3, a + 1), g = lowestL(F, a, 0, b, Ld.w);
+        if (g < Ld.y - 0.05) fixed(F, a, g - 0.4, 0, b, Ld.y, Ld.w);
+        for (const [z0, z1] of [[-0.55, 0], [Ld.w, Ld.w + 0.55]]) {
+          const gs = lowestL(F, a, z0, b, z1);
+          if (gs < Ld.y - 0.5) fixed(F, a, gs - 0.4, z0, b, Ld.y + 0.85, z1);
+        }
+      }
+      clearL(F, -1, -1, Ld.len + 1, Ld.w + 1);
+      keepOut(F, 0, -0.6, Ld.len, Ld.w + 0.6);
+    }
   }
 
   // the landing: a concrete jetty from the rock shelf out to sea (deck 1.5 m over the water, a solid mole down to the

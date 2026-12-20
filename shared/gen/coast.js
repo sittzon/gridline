@@ -109,7 +109,7 @@ export function makeCoast(C, seed) {
       const rx = x - c.x, rz = z - c.z, a = rx * c.ux + rz * c.uz, w = Math.abs(rx * -c.uz + rz * c.ux);
       if (a < -40 || a > c.len + 40 || w > c.w + 30) continue;
       const foot = c.foot ?? 1.4, floor = a >= 0 ? foot + a * (c.grade ?? (c.top - foot) / c.len) : foot + a * (c.sea ?? 0);   // (sea: the floor runs on down into the water - a cove's shingle beach)
-      const side = floor + Math.max(0, w - c.w / 2) * (c.side ?? 1.4) + Math.max(0, a - c.len) * 0.8;
+      const side = floor + Math.max(0, w - c.w / 2) * (c.side ?? 1.4) + Math.max(0, a - c.len) * (c.end ?? 0.8);   // (end: how steeply it closes past its top)
       if (side < h) h = side;
     }
     return h;

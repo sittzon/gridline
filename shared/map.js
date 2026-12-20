@@ -1583,7 +1583,8 @@ export function generateMap(source = 1337) {
       const edge = [hA, ...tops.slice(1).map((t, k) => (tops[k] + t) / 2), hB];
       // long spans are concrete (tougher, they ring like stone); short ones are timber trestle bridges
       const concrete = L >= 38 || (!!layout.stoneBridges && mine.length > 0), hpK = concrete ? 1.6 : 1;   // (a base map may want its own viaducts' bridges stone: the coast's castle)
-      const bridge = { a: A, b: B, deck: [], piers: [], tops, edge, concrete };
+      const stone = mine.some((v) => v[4] === 'arch');   // (a base map's own viaduct marked 'arch': masonry arches on stout piers, the coast's castle bridge)
+      const bridge = { a: A, b: B, deck: [], piers: [], tops, edge, concrete, ...(stone ? { stone: true } : {}) };
       spans.push([i0, i1]);
       for (let k = 0; k < n; k++) {
         const u0 = ua + step * k, u1 = u0 + step, um = (u0 + u1) / 2, vm = va + slope * (um - ua);
@@ -1608,7 +1609,7 @@ export function generateMap(source = 1337) {
         secs.push({ cx, cz, g: heightAt(cx, cz), low });
       }
       // a few piers (one per ~11 m, 2-4 a bridge) spread evenly over the gap, standing on the riverbed or the valley floor
-      const np = Math.max(2, Math.min(12, Math.round(L / 11)));   // (a long viaduct: as many as it needs)
+      const np = stone ? Math.max(1, Math.round(L / 15) - 1) : Math.max(2, Math.min(12, Math.round(L / 11)));   // (a long viaduct: as many as it needs; arches ~15 m across)
       for (let i = 0; i < np; i++) {
         let k = Math.round(((i + 1) / (np + 1)) * (n - 1));
         if (IS && secs[k].g < -0.5) {   // (the archipelago: not in a channel too narrow to leave a boat room beside it - to its edge)
@@ -1620,8 +1621,8 @@ export function generateMap(source = 1337) {
         }
         const s = secs[k];
         if (!(s.g + 0.15 < s.low - BRIDGE_DECK)) continue;   // on the bank: the ground carries it there
-        const ha = 0.45, hc = 1.1;   // pier: a slab across the deck (half along, half across)
-        if (!IS && s.low - BRIDGE_DECK - s.g > STRUT.h && strutPier(bridge, s, k, n, alongX, dx / L, dz / L, concrete, hpK)) continue;
+        const ha = stone ? 1.4 : 0.45, hc = stone ? BRIDGE_HALF + 0.3 : 1.1;   // pier: a slab across the deck (half along, half across); a masonry one stout
+        if (!IS && !stone && s.low - BRIDGE_DECK - s.g > STRUT.h && strutPier(bridge, s, k, n, alongX, dx / L, dz / L, concrete, hpK)) continue;
         const pid = addBox(s.cx - (alongX ? ha : hc), s.g - 0.6, s.cz - (alongX ? hc : ha), s.cx + (alongX ? ha : hc), s.low - BRIDGE_DECK, s.cz + (alongX ? hc : ha), KIND.BRIDGE, 420 * hpK);
         boxes[pid].pier = true; boxes[pid].k = k; bridge.piers.push(pid);
         if (concrete) boxes[pid].surface = 'concrete';
@@ -4420,7 +4421,7 @@ export function generateMap(source = 1337) {
     town: town && { flag: town.flag, x: town.x, z: town.z, r: town.r, streets: town.streets },
     // the road-distance index's points: more than the roads' (a town's square and streets are in it too), and physics reads it
     roadPts: [...roadGrid.values()].flat(),
-    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, jetties, viaducts, roads, props, powerSpans, bridges, vehOnly,
+    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, jetties, viaducts: viaducts.map((v) => v.slice(0, 4)), roads, props, powerSpans, bridges, vehOnly,
   }, rawHeight, edgeHill);
 }
 // the railway's boxes and the heights they're set to once the edge hills are off ({ y0, y1 }, or a pier's { at, y1 }:

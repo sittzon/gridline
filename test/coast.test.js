@@ -56,8 +56,15 @@ test('coast: the outlook can be reached from the sea: a jetty in deep water, a s
   const deck = map.queryBoxes(ex - 0.2, 1.3, ez - 0.2, ex + 0.2, 1.6, ez + 0.2, []).filter((b) => b.max[1] > 1.4 && b.max[1] < 1.6);
   assert.ok(deck.length > 0, 'the jetty\'s deck at its end');
   assert.ok(map.heightAt(ex + uz * 4, ez - ux * 4) < -1.3, 'water deep enough for a boat alongside its end');
-  const S = O.stair, top = S.y0 + 0.42 * S.n, sx = S.x + Math.cos(S.dir) * 0.55 * S.n, sz = S.z + Math.sin(S.dir) * 0.55 * S.n;
-  assert.ok(Math.abs(map.heightAt(sx + Math.cos(S.dir) * 1.5, sz + Math.sin(S.dir) * 1.5) - top) < 1.2, 'the stair comes out on the top');
+  // the switchback: every step of every flight stands (a tread at its height, a box or the rock), and the last landing
+  // comes out on the stack's top
+  for (const f of O.stair.flights) for (let k = 0; k < f.n; k++) {
+    const a = (k + 0.5) * f.run, x = f.x + Math.cos(f.dir) * a, z = f.z + Math.sin(f.dir) * a, tread = f.y0 + f.rise * (k + 1);
+    const step = map.queryBoxes(x - 0.05, tread - 0.1, z - 0.05, x + 0.05, tread - 0.02, z + 0.05, []).length > 0;
+    assert.ok(step || Math.abs(map.heightAt(x, z) - tread) < 0.45, `step ${k} of a flight at ${tread.toFixed(1)} m`);
+  }
+  const last = O.stair.landings.at(-1), tx = last.x + Math.cos(last.dir) * (last.len + 2.5), tz = last.z + Math.sin(last.dir) * (last.len + 2.5);
+  assert.ok(map.heightAt(tx, tz) > last.y - 0.6 && map.heightAt(tx, tz) < last.y + 1.5, 'the stair comes out on the top');
 });
 
 test('coast: it passes the saved-map check (server/mapcheck.js: the schema, ids, limits, every flag routable)', () => {

@@ -199,6 +199,26 @@ function hillsideLevel() {
 // clifftop (scenery). Its terrain is the generator's coast (shape.coast, shared/gen/coast.js): polys the land's
 // outlines (the mainland first, reaching far past the map; top the cliff's height over the sea), cuts the ways down
 // through the cliffs to the shore (x, z its foot, dir inland, len, w, top).
+// A switchback stair up a cliff face: `flights` flights of `steps` steps (rise x run) zigzagging along the face, each
+// band `gap` m further in than the last, a landing at each turn. From its foot (x, z, its tread y0), the first flight
+// along (ax, az), in toward (nx, nz). Gives the coast cuts that shelve each flight and landing into the rock, and the
+// flights and landings for the builder (shared/gen/castle.js switchStair) to lay its steps and parapets on.
+function switchback({ x, z, ax, az, nx, nz, flights = 3, steps = 12, rise = 0.43, run = 0.5, gap = 2.6, y0 = 1.4, w = 1.6 }) {
+  const L = steps * run, H = steps * rise, cuts = [], fl = [], lands = [];
+  for (let k = 0; k < flights; k++) {
+    const bx = x + nx * gap * k, bz = z + nz * gap * k, fwd = k % 2 ? -1 : 1, sx = bx + (fwd < 0 ? ax * L : 0), sz = bz + (fwd < 0 ? az * L : 0);
+    const dir = Math.atan2(az * fwd, ax * fwd), yk = y0 + k * H;
+    fl.push({ x: sx, z: sz, dir, n: steps, y0: yk, w, rise, run });
+    cuts.push({ x: sx, z: sz, dir, len: L, w: w + 0.8, foot: yk - 0.3, top: yk + H - 0.3, side: 2.5, sea: -3, end: 4 });
+    // the landing beyond its top: from its band in to the next one (or on in to the top of the face)
+    const ex = sx + ax * fwd * (L + w / 2 + 0.2), ez = sz + az * fwd * (L + w / 2 + 0.2);
+    lands.push({ x: ex, z: ez, dir: Math.atan2(nz, nx), len: k + 1 < flights ? gap : gap * 0.8, y: yk + H, w: w + 0.4 });
+    cuts.push({ x: ex - nx * 0.8, z: ez - nz * 0.8, dir: Math.atan2(nz, nx), len: gap + 0.8, w: w + 1.2, foot: yk + H - 0.05, top: yk + H - 0.05, side: 2.5, sea: -3, end: k + 1 < flights ? 4 : 0.8 });
+  }
+  return { cuts, stair: { flights: fl, landings: lands } };
+}
+const OUTLOOK_STAIR = switchback({ x: 112.5, z: -184.6, ax: -1, az: 0, nx: 0, nz: -1, y0: 2.6 });   // (its foot on the rock shelf by the landing, its upper flights notched into the face)
+
 function coastLevel() {
   const base = seededLevel('coast-base', 5101, 'countryside', 600, true);
   return {
@@ -226,7 +246,7 @@ function coastLevel() {
         { x: -150, z: -186, dir: Math.PI / 2, len: 40, w: 5, top: 17, side: 1.2 },
         { x: 80, z: 52, dir: Math.PI, len: 150, w: 20, top: 24, foot: 0.5, sea: 0.12, side: 0.7 },
         { x: 138, z: 150, dir: Math.PI, len: 40, w: 5, top: 18, side: 1.2 },
-        { x: 117, z: -184, dir: Math.atan2(-6.8, -17.7), len: 19.5, w: 3.2, foot: 1.1, top: 15, side: 2.5, sea: 0.12 },   // (the outlook's rock-cut stair up from its landing)
+        ...OUTLOOK_STAIR.cuts,   // (the outlook's switchback stair up from its landing: a shelf cut for each flight and landing)
       ],
     },
     flags: [
@@ -248,7 +268,7 @@ function coastLevel() {
       gone: [7], breach: [{ leg: 2, at: 5.5, w: 7 }], postern: { leg: 9, at: 7.7 },
       keep: { x0: -37, z0: -158, x1: -23, z1: -147 }, hall: { x0: -6, z0: -169, x1: 16, z1: -160, gable: 'w' },
       keepClear: [-56, -192, 68, -112],
-      barbican: { x: -3.5, z: -80, gw: 1.7, axis: 'z', wing: 7 },
+      barbican: { x: 5, z: -80, gw: 1.7, axis: 'z', wing: 7 },
     },
     // the outlook on its sea stack (flag C): the old round watch tower, its door toward the footbridge; an observation
     // tower of the last war on the seaward side; the rock-cut stair (its foot, its way up, steps: as the stack's cut
@@ -256,8 +276,8 @@ function coastLevel() {
     outlook: {
       flag: 'C', x: 94, z: -211, R: 4.5, door: 1.63, hi: -0.6,
       obs: { x: 112, z: -202 },
-      stair: { x: 117, z: -184, dir: Math.atan2(-6.8, -17.7), n: 35, y0: 1.6 },
-      landing: { x: 118.5, z: -181, ax: 0.5, az: 0.87, L: 22, apron: [116.5, -184.5, 119.5, -180] }, crane: true, hut: { x: 124, z: -186 },
+      stair: OUTLOOK_STAIR.stair,
+      landing: { x: 113.5, z: -179.5, ax: 0.5, az: 0.87, L: 22 }, crane: true, hut: { x: 119, z: -183.5 },
     },
     // the harbour's jetties: from the cove's beach (x, z) out along (ax, az) into water deep enough to moor, a patrol
     // boat each side of the end - [side, team] - Vael's on the north one, Kessar's on the south
@@ -272,10 +292,10 @@ function coastLevel() {
     },
     bollards: [[52.6, -165.3, 0.815, -0.579], [95.4, -195.7, -0.815, 0.579]],
     // G: before the castle's gatehouse, on the mainland at the chasm's edge
-    junctions: { G: { x: -4, z: -74 } },
+    junctions: { G: { x: 5, z: -72 } },
     // the gaps the roads are carried over (shared/map.js viaducts): the chasm from the gatehouse to the castle, the
     // water from the castle to the outlook's sea stack (a footbridge)
-    viaducts: [[-3, -85, 5, -116], [55, -167, 93, -194]], stoneBridges: true,
+    viaducts: [[5, -85, 5, -116, 'arch'], [55, -167, 93, -194]], stoneBridges: true,
     roads: [
       { from: 'H0', to: 'D', via: null, infantry: false },
       { from: 'D', to: 'H1', via: null, infantry: false },
@@ -285,7 +305,7 @@ function coastLevel() {
       { from: 'D', to: 'G', via: null, infantry: false },
       { from: 'A', to: 'G', via: null, infantry: false },
       { from: 'D', to: 'E', via: [[12, 50], [36, 52]], infantry: false },
-      { from: 'G', to: 'B', via: [[-3, -85], [5, -116], [6, -128]], infantry: false },
+      { from: 'G', to: 'B', via: [[5, -85], [5, -116], [5, -128]], infantry: false },
       { from: 'B', to: 'C', via: [[38, -158], [55, -167], [93, -194]], infantry: true, bridge: true },
     ],
   };

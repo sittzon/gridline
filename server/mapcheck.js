@@ -86,7 +86,7 @@ function schemaFor(D) {
   const P2 = tuple(C, C), P3 = tuple(C, Y, C), RGB = tuple(num(0, 4), num(0, 4), num(0, 4)), RECT = tuple(C, C, C, C), WALL = int(0, 3);
   const spot = { x: C, y: Y, z: C }, N = D.size / 2.5 + 1;
   const FR = int(0, (Array.isArray(D.frames) ? D.frames.length : 0) - 1);   // a turned building's frame (shared/frames.js)
-  const bridge = obj({ a: P2, b: P2, deck: Bs(2, 1000), piers: Bs(0, 2000), tops: list(Y, 2, 1000), edge: list(Y, 3, 1001), concrete: bool });
+  const bridge = obj({ a: P2, b: P2, deck: Bs(2, 1000), piers: Bs(0, 2000), tops: list(Y, 2, 1000), edge: list(Y, 3, 1001), concrete: bool }, { stone: bool });
   const stair = obj({ along: AXIS, up: DIR, s0: C, run: num(0.1, 2), rise: num(0.05, 2), steps: int(1, 24), vWall: C, vOpen: C, y: Y, ids: Bs(1, 24), floor: int(0, 1), rect: RECT });
   const seconds = tuple(num(1, 300), num(1, 300));
   let yes = null;
