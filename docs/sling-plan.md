@@ -291,7 +291,22 @@ on the way and its load falls. Left out: crew boarding before a ferry, and a cha
 
 ---
 
-## Phase 6: tuning and documentation
+## Phase 6: tuning and documentation - done (protocol 143)
+
+Measured on flat ground with the shared simulation (no player at the controls yet: the feel is still to be judged in
+play). Two changes came of it:
+- **The helicopter no longer sinks under a swinging load.** A cable only ever pulls down, so every swing's tug had
+  drained the helicopter's height: with a tank, 12 m in 15 s of level cruise and 26 m in the 15 s after stopping, a
+  load swung into the ground by surprise. It now gets the tug's sideways part alone; the rotor holds its height, as
+  the flight model holds it otherwise (0.0 m lost cruising or stopped, with every load).
+- **A swing dies away** (`SLING.damp` 0.2 1/s, on the load's motion relative to the helicopter, so it doesn't trail
+  further at speed): a tank stopped from cruise swings out to ~58 degrees and is back under 5 in ~11 s (it had swung
+  back and forth for ~25 s). More damping (0.35, 0.5) only made it creep back slower.
+
+Left as they are: the pickup window (r 3.5 m, 6-14 m under the hook, under 3 m/s), the drop table, the loaded flight
+model. `npm test`: 605 of 605.
+
+### What phase 6 was to do
 
 - Play the feel with a player: swing size and damping, the tug on the helicopter, the pickup window. The constants are
   all in `SLING` and `VDEF[t].sling`.

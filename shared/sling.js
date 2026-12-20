@@ -17,6 +17,7 @@ export const SLING = {
   window: { r: 3.5, lo: 6, hi: 14, speed: 3 },   // a pickup: the hook within r m sideways of the lift point, lo-hi m over it, slower than speed m/s
   deploy: 0.8,          // s the cables take to reach the load once hooked (the client's animation; attached at once)
   drag: 0.15,           // air drag on the load, 1/s: damps the swing and trails it behind at speed
+  damp: 0.2,            // 1/s the load's motion relative to the helicopter dies away (the cable's friction and the air round it): settles a swing without trailing it further
   twist: 1.6,           // 1/s the two hooks bring the load's heading round to the helicopter's
   lean: 0.5,            // how much of the cable's angle the load leans with
   tilt: 4,              // 1/s the load's lean follows
@@ -44,8 +45,9 @@ export function stepSling(heli, load, map, dt, ev, LD) {
   const ly = liftY(LD);
   // the load under gravity and air drag
   load.vy -= 9.8 * dt;
-  const dk = 1 - S.drag * dt;
+  const dk = 1 - S.drag * dt, dm = S.damp * dt;
   load.vx *= dk; load.vy *= dk; load.vz *= dk;
+  load.vx -= (load.vx - heli.vx) * dm; load.vz -= (load.vz - heli.vz) * dm;
   load.x += load.vx * dt; load.y += load.vy * dt; load.z += load.vz * dt;
   // the cable: the lift point back onto the sphere round the hook if it's out past it, both bodies sharing the
   // correction and the motion along the cable by their masses
@@ -64,7 +66,7 @@ export function stepSling(heli, load, map, dt, ev, LD) {
       // model's climb under a load says how well) - given it whole, it had dragged the helicopter down to the ground;
       // the load takes the rest, so the two then move apart no more
       const pull = Math.max(0, vrel + 9.8 * dt * dy) * kH, rest = vrel - pull;
-      heli.vx += dx * pull; heli.vy += dy * pull; heli.vz += dz * pull;
+      heli.vx += dx * pull; heli.vz += dz * pull;   // (sideways only: the up and down of a swing is the rotor's to hold - given it too, a swinging tank dragged the helicopter down 26 m in 15 s once it stopped)
       load.vx -= dx * rest; load.vy -= dy * rest; load.vz -= dz * rest;
     }
   }

@@ -70,7 +70,7 @@ test('a swinging load tugs at its helicopter, the heavier the harder', () => {
     return Math.hypot(heli.vx, heli.vy, heli.vz);
   };
   const j = tug(VT.JEEP), t = tug(VT.TANK);
-  assert.ok(j > 0.05, `a jeep moves it (${j.toFixed(3)} m/s)`);
+  assert.ok(j > 0.01, `a jeep moves it (${j.toFixed(3)} m/s)`);
   assert.ok(t > j * 2, `a tank more (${t.toFixed(3)} against ${j.toFixed(3)})`);
 });
 
