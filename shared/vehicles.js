@@ -326,14 +326,19 @@ export function copyVehicle(dst, src) {
   return dst;
 }
 
-// Full state for the occupant's own vehicle (prediction/reconciliation)
-export function writeVehFull(w, v) {
+// Full state for the occupant's own vehicle (prediction/reconciliation); load: the vehicle it carries on its sling
+// (v.load), whose state follows so the pilot predicts it too
+export function writeVehFull(w, v, load = null) {
   w.u8(v.id).u8(v.type).u8(v.team);
   for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle', 'fuel']) w.f32(v[f]);
   w.u8(v.onGround | (v.alive << 1));
   for (let i = 0; i < SEATS_MAX; i++) { const s = v.w[i]; w.f32(s.cd).f32(s.heat).f32(s.lock).u8(s.mag).f32(s.reload).u8(s.alt); }
   if (VDEF[v.type].rail) w.f32(v.rs).f32(v.rv).i8(v.rd).f32(v.rw).u8(v.car).u8(v.line);   // (a train car: the train's state, which car, which line)
+  const L = v.load >= 0 && load && load.id === v.load ? load : null;
+  w.u8(L ? L.id : 255).u8(v.slung >= 0 ? v.slung : 255);   // the sling (shared/sling.js): what it carries, what carries it
+  if (L) { w.u8(L.type).u8(L.team); for (const f of SLUNG_F) w.f32(L[f]); w.u8(L.onGround | (L.alive << 1)); }
 }
+const SLUNG_F = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll'];
 export function readVehFull(r, v) {
   v.id = r.u8(); v.type = r.u8(); v.team = r.u8();
   for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle', 'fuel']) v[f] = r.f32();
@@ -341,6 +346,14 @@ export function readVehFull(r, v) {
   if (!v.w) v.w = [];
   for (let i = 0; i < SEATS_MAX; i++) { const s = v.w[i] || (v.w[i] = {}); s.cd = r.f32(); s.heat = r.f32(); s.lock = r.f32(); s.mag = r.u8(); s.reload = r.f32(); s.alt = r.u8(); }
   if (VDEF[v.type].rail) { v.rs = r.f32(); v.rv = r.f32(); v.rd = r.i8(); v.rw = r.f32(); v.car = r.u8(); v.line = r.u8(); }
+  const ld = r.u8(), sl = r.u8();
+  v.load = ld === 255 ? -1 : ld; v.slung = sl === 255 ? -1 : sl;
+  if (v.load >= 0) {   // the load's state, for the pilot's prediction (v.loadV: a vehicle of its own)
+    const L = v.loadV || (v.loadV = createVehicle(v.load, 0, 0, 0, 0, 0, 0));
+    L.id = v.load; L.type = r.u8(); L.team = r.u8();
+    for (const f of SLUNG_F) L[f] = r.f32();
+    const lb = r.u8(); L.onGround = lb & 1; L.alive = (lb >> 1) & 1; L.slung = v.id; L.load = -1;
+  }
   return v;
 }
 

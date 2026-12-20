@@ -23,7 +23,8 @@ export function snapshotVehicles(r) {
     const occ = r.u8(), type = (b & 3) | (((occ >> 4) & 1) << 2) | (((occ >> 7) & 1) << 3);   // (bit 3 in bit 7: HMG 8, TOW 9 read as tank and jeep without it)
     r.i8();
     const vx = r.i16() / 64; r.i16();
-    out.push({ id, type, alive: (b >> 3) & 1, x, y, z, yaw, vx, vz: r.i16() / 64 });
+    const vz = r.i16() / 64, c = r.u8();
+    out.push({ id, type, alive: (b >> 3) & 1, x, y, z, yaw, vx, vz, slung: c === 255 ? -1 : c });
   }
   return out;
 }

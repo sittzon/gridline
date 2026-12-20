@@ -21,6 +21,7 @@ import {
 import { extraVehicleSpawns } from './vehicle-spots.js';
 import { attackerFor, placeholderTargets, integrityOf, bombPoint, stickPoints, boxVolume, strikeLevel } from './strike.js';
 import { trainStart, trainStep, trainPlace, trainSolid, railCut, TRAIN_CARS, TRAIN } from '../shared/train.js';
+import { SLING, liftY } from '../shared/sling.js';
 import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32, rayAABB } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
@@ -1111,7 +1112,8 @@ export class Game {
       const v = this.vehicles[s.veh];
       let ev;
       if (s.seat === 0) {
-        ev = stepVehicle(v, inp, this.map, DT, this.envPhys);
+        if (v.type === VT.TRANSPORT) this.slingInput(p, v, inp, edge);   // the pilot's FIRE hooks a vehicle under it, held lets it go
+        ev = stepVehicle(v, inp, this.map, DT, this.envPhys, newVehEvent(), this.slungOf(v));
         v.stepTick = this.tick;
         this.afterVehicleStep(v, ev);
       } else ev = stepSeat(v, s.seat, inp, DT, newVehEvent());
@@ -1183,6 +1185,7 @@ export class Game {
     if (s.veh < 0) return;
     const v = this.vehicles[s.veh];
     if (v.occ[s.seat] === p.id) v.occ[s.seat] = -1;
+    if (s.seat === 0 && v.load >= 0) this.releaseLoad(v, 2, p);   // a pilot can't leave a load hanging: it falls (his drop)
     s.veh = -1; s.seat = 0;
     if (!place) return;
     const D = VDEF[v.type], map = this.map, tmp = [];
@@ -1194,7 +1197,8 @@ export class Game {
     let found = false, standing = false;
     // a vehicle standing on something - a helicopter set down on a roof, a jeep on a bridge: out beside it at its own
     // level, on whichever side has a floor there (else the terrain's height under it put them down in the street)
-    if ((D.ground || v.onGround) && v.y - map.heightAt(v.x, v.z) > 0.5) {   // (on the land itself: as before)
+    const slung = v.slung >= 0;   // (out of a load hanging under a transport: into the air beside it)
+    if (((D.ground && !slung) || v.onGround) && v.y - map.heightAt(v.x, v.z) > 0.5) {   // (on the land itself: as before)
       for (const [ox, oz] of offsets) {
         toWorld(v.x, v.y, v.z, v.yaw, ox, 0, oz, pos);
         const y = Math.max(v.y, map.groundAt(pos[0], pos[2], v.y + 0.3));
@@ -1204,15 +1208,15 @@ export class Game {
     if (!found) for (const [ox, oz] of offsets) {
       toWorld(v.x, v.y, v.z, v.yaw, ox, 0, oz, pos);
       const g = map.heightAt(pos[0], pos[2]);
-      const y = D.ground || v.onGround ? g : Math.max(g, v.y);
+      const y = (D.ground && !slung) || v.onGround ? g : Math.max(g, v.y);
       pos[1] = y;
       if (clear(pos[0], y, pos[2])) break;
     }
     s.x = pos[0]; s.y = pos[1]; s.z = pos[2];
     s.vx = v.vx * 0.4; s.vy = 0; s.vz = v.vz * 0.4; s.onGround = 0;
     const agl = standing ? 0 : pos[1] - map.heightAt(pos[0], pos[2]);   // (on a roof: no fall, no parachute)
-    if (!D.ground && agl > 3) p.safeFall = true;   // (a short drop off an aircraft never hurts)
-    s.chute = !D.ground && !D.boat && !D.cable && !D.rail && agl > CHUTE.arm ? 1 : 0;   // the parachute (CHUTE): falling free, it opens on its own
+    if ((!D.ground || slung) && agl > 3) p.safeFall = true;   // (a short drop off an aircraft never hurts)
+    s.chute = ((!D.ground && !D.boat) || slung) && !D.cable && !D.rail && agl > CHUTE.arm ? 1 : 0;   // the parachute (CHUTE): falling free, it opens on its own
   }
 
   switchSeat(p) {
@@ -1234,6 +1238,82 @@ export class Game {
     p.s.x = pos[0]; p.s.y = pos[1] - PLAYER.eye + 0.15; p.s.z = pos[2];
   }
 
+  // ---- sling loads (shared/sling.js; docs/sling-plan.md): the HC-40 carries a ground vehicle on a cable ----
+  // the vehicle a transport carries, if it still does (alive, and still on its cable); else null
+  slungOf(v) {
+    if (!(v.load >= 0)) return null;
+    const L = this.vehicles[v.load];
+    return L && L.alive && L.slung === v.id ? L : null;
+  }
+  // the liftable vehicle under a transport's hook, nearest it: alive, carried by nobody, not carrying anything, its
+  // lift point within SLING.window (sideways and below), the helicopter near a hover - any side's, crewed or not
+  slingTarget(v) {
+    const W = SLING.window, hy = v.y + SLING.hook;
+    if (Math.hypot(v.vx, v.vy, v.vz) > W.speed) return null;
+    let best = null, bd = Infinity;
+    for (const o of this.vehicles) {
+      const D = VDEF[o.type];
+      if (o === v || !o.alive || o.hidden || !D.sling || o.slung >= 0 || o.load >= 0) continue;
+      const below = hy - (o.y + liftY(D)), d = Math.hypot(o.x - v.x, o.z - v.z);
+      if (below < W.lo || below > W.hi || d > W.r) continue;
+      if (d < bd) { bd = d; best = o; }
+    }
+    return best;
+  }
+  // the pilot's FIRE: a press with nothing slung hooks what's under it; with a load, held SLING.release s lets it go
+  // (a press, while it rests on something); a press that hooked must be let up before it can count toward letting go
+  slingInput(p, v, inp, edge) {
+    const fire = (inp.buttons & BTN.FIRE) !== 0;
+    if (!fire) { v.slingHold = 0; v.slingArmed = true; }
+    if (!this.slungOf(v)) {
+      if (edge & BTN.FIRE) { const o = this.slingTarget(v); if (o) this.hookLoad(v, o, p); }
+      return;
+    }
+    const L = this.slungOf(v);
+    if (!fire || !v.slingArmed) return;
+    v.slingHold = (v.slingHold || 0) + DT;
+    if ((L.onGround && (edge & BTN.FIRE)) || v.slingHold >= SLING.release) this.releaseLoad(v, 0, p);
+  }
+  hookLoad(v, o, by) {
+    v.load = o.id; o.slung = v.id; o.falling = 0; o.fallVy = 0;
+    v.slingArmed = false; v.slingHold = 0;
+    o.stepTick = this.tick;
+    this.evAll().u8(E.SLING).u8(v.id).u8(o.id).u8(1);
+    this.log(`[sling] ${by?.name ?? "?"} hooked ${VDEF[o.type].name} #${o.id}`);
+  }
+  // kind: 0 let go, 2 lost (the helicopter wrecked or left, the load wrecked). by: whose drop it is (the pilot's)
+  releaseLoad(v, kind = 0, by = null) {
+    const L = this.vehicles[v.load];
+    v.load = -1; v.slingHold = 0;
+    if (!L || L.slung !== v.id) return;
+    L.slung = -1; L.falling = 1; L.fallVy = L.vy;
+    const pilot = by || (v.occ[0] >= 0 ? this.players.get(v.occ[0]) : null);
+    L.dropBy = pilot ? pilot.id : -1;
+    L.stepTick = this.tick;
+    this.evAll().u8(E.SLING).u8(v.id).u8(L.id).u8(kind);
+  }
+  // a dropped load coming down (afterVehicleStep): its speed when it lands is its drop - nothing up to SLING.drop.safe,
+  // then damage rising to wrecked at .wreck, its crew hurt in proportion and anyone on foot under it crushed; the
+  // pilot who let it go is the one who did it (if it's the enemy's: no credit for one's own side). true while falling.
+  dropLanding(v) {
+    if (!v.onGround) { v.fallVy = v.vy; return true; }
+    const speed = Math.max(0, -(v.fallVy || 0)), S = SLING.drop;
+    v.falling = 0; v.fallVy = 0;
+    if (speed <= S.safe) return true;
+    const k = Math.min(1, (speed - S.safe) / (S.wreck - S.safe));
+    const by = v.dropBy >= 0 ? this.players.get(v.dropBy) : null, foe = by && by.team !== v.team ? by : null;
+    for (const p of this.players.values()) {   // under it: crushed
+      if (!p.alive || p.s.veh >= 0 || Math.abs(p.s.y - v.y) > 2.2 || Math.hypot(p.s.x - v.x, p.s.z - v.z) > 6) continue;
+      if (distToVehicle(v, p.s.x, p.s.y + 0.9, p.s.z) < PLAYER.radius + 0.2) this.damage(p, 300, by && by.team !== p.team ? by : null, KW.DROP, false);
+    }
+    for (const id of v.occ) {   // the crew, shaken or worse
+      const q = id >= 0 && this.players.get(id);
+      if (q && q.alive) this.damage(q, SLING.crew * k, foe, KW.DROP, false);
+    }
+    this.damageVehicle(v, k >= 1 ? v.hp + 1 : k * k * VDEF[v.type].hp * 0.8, foe, KW.DROP, !foe);
+    return true;
+  }
+
   // unpiloted: nobody at the controls (a helicopter its pilot bailed out of falls like a stone)
   afterVehicleStep(v, ev, unpiloted = false) {
     if (ev.crush.length) {
@@ -1245,6 +1325,9 @@ export class Game {
       }
       if (out.length) { settleStructures(this.map, out); this.onDestroyed(out); }
     }
+    if (ev.loadImpact > SLING.swing.hurt && v.load >= 0) { const L = this.slungOf(v); if (L) this.damageVehicle(L, (ev.loadImpact - SLING.swing.hurt) * SLING.swing.k, null, KW.WRECK); }   // a load swung into something
+    if (v.slung >= 0) return;   // (carried: its own step moved nothing)
+    if (v.falling && this.dropLanding(v)) return;   // (a dropped load: its landing is its damage, not the usual knocks)
     if (isPlane(v.type) && ev.impact >= 99) {   // a bomber into the ground or anything built: lost (stepPlane)
       const by = this.tick - v.lastDamageTick < 30 * TICK_RATE ? this.players.get(v.lastAttacker) || null : null;
       this.destroyVehicle(v, by);
@@ -1267,7 +1350,7 @@ export class Game {
   findParked() {
     this.parked.length = 0; this.parkedIds.fill(0);
     for (const v of this.vehicles) {
-      if (!v.alive || !VDEF[v.type].ground) continue;
+      if (!v.alive || !VDEF[v.type].ground || v.slung >= 0) continue;
       const pose = wirePose(v);
       if (isParked(pose)) { this.parked.push(pose); this.parkedIds[v.id] = 1; }
     }
@@ -1291,7 +1374,9 @@ export class Game {
         trainPlace(v, map);
         v.vx = (v.x - ox) / DT; v.vy = (v.y - oy) / DT; v.vz = (v.z - oz) / DT;
         for (const p of this.players.values()) if (p.alive && p.s.veh < 0) trainSolid(p.s, v, PLAYER.radius, PLAYER.height, DT);   // (its hull solid, a wagon's deck to ride on)
-      } else if (!driver || this.tick - v.stepTick > 8) this.afterVehicleStep(v, stepVehicle(v, null, map, DT, this.envPhys), !driver);
+      } else if (!driver || this.tick - v.stepTick > 8) this.afterVehicleStep(v, stepVehicle(v, null, map, DT, this.envPhys, newVehEvent(), this.slungOf(v)), !driver);
+      if (v.load >= 0 && (!driver || !this.slungOf(v))) this.releaseLoad(v, 2);   // (nobody flying it, or the load gone - wrecked, back at its depot: let go)
+      if (v.slung >= 0) { const c = this.vehicles[v.slung]; if (!c || !c.alive || c.load !== v.id) { v.slung = -1; v.falling = 1; } }
       // occupants
       let anyone = false;
       for (let i = 0; i < SEATS_MAX; i++) {
@@ -1302,7 +1387,7 @@ export class Game {
         this.syncOccupant(p, v);
       }
       if (anyone) v.emptySince = this.tick;
-      else if (!D.cable && !D.rail && !D.plane && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
+      else if (!D.cable && !D.rail && !D.plane && v.slung < 0 && v.load < 0 && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
         this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn); continue; // abandoned: return to depot
       }
       // a boat: swimmers in its way are run down; otherwise its hull is solid and its deck walkable (boatSolid)
@@ -1313,7 +1398,7 @@ export class Game {
           if (sp > 4 && driver && p.team !== v.team && p.s.y < v.y + 0.2 && Math.hypot(p.s.x - v.x, p.s.z - v.z) < 4.6 && distToVehicle(v, p.s.x, p.s.y + 0.9, p.s.z) < PLAYER.radius) { this.damage(p, 300, driver, KW.ROADKILL, false); continue; }
           boatSolid(p.s, v, PLAYER.radius, PLAYER.height, DT);
         }
-      } else if (D.ground && !this.parkedIds[v.id]) {   // roadkill & pushing infantry (a parked one pushes in processInput: parkedPush)
+      } else if (D.ground && !this.parkedIds[v.id] && v.slung < 0) {   // roadkill & pushing infantry (a parked one pushes in processInput: parkedPush; a slung one: its drop, afterVehicleStep)
         const sp = Math.hypot(v.vx, v.vz);
         const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
         for (const p of this.players.values()) {
@@ -1334,7 +1419,7 @@ export class Game {
       // vehicle vs vehicle: the same chain of hull circles used against walls (jeep 2, tank 3), so long hulls can't
       // overlap end-on; heavier vehicles shove lighter ones, and speed into the other hull is cancelled
       for (const o of this.vehicles) {
-        if (o === v || !o.alive || o.id < v.id || D.cable || D.rail) continue;
+        if (o === v || !o.alive || o.id < v.id || D.cable || D.rail || v.slung >= 0 || o.slung >= 0) continue;   // (a slung load: in the air, the carrier's)
         const OD = VDEF[o.type];
         if (OD.cable || OD.rail) continue;
         if (!OD.ground && !OD.boat && !o.onGround) continue;
@@ -1391,7 +1476,7 @@ export class Game {
   hullTilt(v) {
     const D = VDEF[v.type], t = v.tilt;
     if (D.cable || D.fixed) { t[0] = 0; t[1] = 0; return t; }
-    if (!D.ground) { t[0] = v.pitch || 0; t[1] = v.roll || 0; return t; }
+    if (!D.ground || v.slung >= 0) { t[0] = v.pitch || 0; t[1] = v.roll || 0; return t; }   // (a slung load leans with its cable: shared/sling.js)
     const k = v.tiltKey, seq = this.craterSeq || 0, air = v.onGround ? 1e9 : v.vy;   // (in the air the tilt follows vy)
     if (k[0] === v.x && k[1] === v.z && k[2] === v.yaw && k[3] === v.y && k[4] === air && k[5] === seq) return t;
     k[0] = v.x; k[1] = v.z; k[2] = v.yaw; k[3] = v.y; k[4] = air; k[5] = seq;
@@ -1439,6 +1524,8 @@ export class Game {
   }
 
   destroyVehicle(v, attacker) {
+    if (v.load >= 0) this.releaseLoad(v, 2);   // a transport wrecked: its load falls
+    if (v.slung >= 0) { const c = this.vehicles[v.slung]; if (c && c.load === v.id) this.releaseLoad(c, 2); }   // a load wrecked: the cable lets go
     v.alive = 0; v.hp = 0; v.wreckLanded = false; v.crashBy = attacker ? attacker.id : -1;
     v.wreckTick = this.tick;
     // the burnt-out wreck (its fire burns in it) stays until the vehicle respawns, but no longer than the type's own time
@@ -2953,6 +3040,7 @@ export class Game {
       c.u16(((wrapAngle(v.turret) + Math.PI) / (Math.PI * 2)) * 65535).i16(v.gun * 10000);
       c.u8(Math.round(clamp(v.hp / D.hp, 0, 1) * 255)).u8(occ | (((v.type >> 2) & 1) << 4) | (((v.type >> 3) & 1) << 7)).i8(v.throttle * 127);   // (occupancy; bit 4: the type's third bit, bit 7 its fourth)
       c.i16(v.vx * 64).i16(v.vy * 64).i16(v.vz * 64);
+      c.u8(v.slung >= 0 ? v.slung : 255);   // the transport carrying it on its sling (shared/sling.js), 255 none
     }
     c.u8(this.projectiles.length);
     for (const pr of this.projectiles) c.u16(pr.id).u8(pr.type | (pr.team === 1 ? 0x80 : 0)).pos(pr.x).pos(pr.y).pos(pr.z).i16(pr.vx * 32).i16(pr.vy * 32).i16(pr.vz * 32);
@@ -2970,7 +3058,7 @@ export class Game {
       p.session.flush(this.tick, world, p.events, (w) => {
         w.u32(p.lastSeq).u8(p.id);
         writeSelf(w, p.s, p.health, (p.respawnTick - this.tick) / TICK_RATE);
-        if (p.s.veh >= 0) writeVehFull(w, this.vehicles[p.s.veh]);
+        if (p.s.veh >= 0) { const v = this.vehicles[p.s.veh]; writeVehFull(w, v, this.slungOf(v)); }
       }, common);
     }
     this.events.reset();

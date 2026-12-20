@@ -128,3 +128,100 @@ test('the same start gives the same floats (the pilot predicts it as the server 
   const c = copyVehicle({}, l1);
   assert.equal(c.slung, 0); assert.equal(copyVehicle({}, h1).load, 1);
 });
+
+// ---- the server (phase 3): hooking, carrying, letting go, drops, and everything that lets a load go by itself ----
+import { Game } from '../server/game.js';
+import { KW } from '../shared/constants.js';
+import { Writer, Reader } from '../shared/protocol.js';
+import { writeVehFull, readVehFull } from '../shared/vehicles.js';
+
+const seconds = (game, s, each = () => {}) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) { each(); game.update(); } };
+let seq = 1;
+const press = (p, buttons) => p.inputs.push({ seq: seq++, buttons, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 0, renderTick: 0 });
+const board = (game, p, v, seat = 0) => { v.occ[seat] = p.id; p.s.veh = v.id; p.s.seat = seat; v.team = p.team; if (seat === 0) v.stepTick = game.tick; };
+// a battle with two soldiers, one each side, and the first side's transport hovering over a jeep (of `jeepTeam`)
+function hover(jeepTeam = 0, over = 10) {
+  const game = new Game({ seed: 1337, bots: 2, log: () => {}, weather: 'clear' });
+  seconds(game, 0.5);
+  const ps = [...game.players.values()];
+  for (const p of ps) { p.bot = null; if (!p.alive) game.spawn(p, 255); }
+  const pilot = ps.find((p) => p.team === 0), foe = ps.find((p) => p.team === 1);
+  const heli = game.vehicles.find((v) => v.type === VT.TRANSPORT && v.team === 0);
+  const jeep = game.vehicles.find((v) => v.type === VT.JEEP && v.team === jeepTeam);
+  board(game, pilot, heli);
+  heli.x = jeep.x; heli.z = jeep.z; heli.y = jeep.y + liftY(VDEF[VT.JEEP]) + over - SLING.hook; heli.yaw = jeep.yaw;
+  heli.onGround = 0; heli.vx = heli.vy = heli.vz = 0;
+  return { game, pilot, foe, heli, jeep };
+}
+const hook = (game, pilot) => { press(pilot, BTN.FIRE); seconds(game, 2 / TICK_RATE); press(pilot, 0); seconds(game, 2 / TICK_RATE); };
+// lift the pair h m straight up and still (as if flown there), then let go: hold FIRE past SLING.release
+function dropFrom(game, pilot, heli, jeep, h) {
+  heli.y += h; jeep.y += h; heli.vx = heli.vy = heli.vz = 0; jeep.vx = jeep.vy = jeep.vz = 0; jeep.onGround = 0;
+  for (let i = 0; i < Math.ceil(SLING.release * TICK_RATE) + 2; i++) { press(pilot, BTN.FIRE); game.update(); }
+  press(pilot, 0);
+}
+
+test('the pilot hooks the vehicle under him with FIRE, and carries it up', () => {
+  const { game, pilot, heli, jeep } = hover();
+  hook(game, pilot);
+  assert.equal(heli.load, jeep.id); assert.equal(jeep.slung, heli.id);
+  const y0 = jeep.y;
+  seconds(game, 4, () => press(pilot, BTN.JUMP));
+  assert.ok(jeep.y > y0 + 6, `lifted (${(jeep.y - y0).toFixed(1)} m)`);
+  assert.equal(heli.load, jeep.id, 'still on its cable: holding FIRE again was needed to let go');
+});
+
+test('nothing is hooked out of reach: too high over it, or off to the side', () => {
+  for (const [over, side] of [[SLING.window.hi + 3, 0], [10, SLING.window.r + 2]]) {
+    const { game, pilot, heli } = hover(0, over);
+    heli.x += side;
+    hook(game, pilot);
+    assert.equal(heli.load, -1, `over ${over}, ${side} aside`);
+  }
+});
+
+test('an enemy vehicle is hooked with its crew aboard; they ride along, and bailing out high their parachute is armed', () => {
+  const { game, pilot, foe, heli, jeep } = hover(1);
+  board(game, foe, jeep);
+  hook(game, pilot);
+  assert.equal(heli.load, jeep.id, 'hooked against its driver\'s will');
+  seconds(game, 4, () => { press(pilot, BTN.JUMP); press(foe, BTN.FIRE | BTN.SPRINT); });   // (its driver flooring it: nothing moves it)
+  assert.ok(Math.abs(foe.s.y - jeep.y) < 3 && Math.hypot(foe.s.x - jeep.x, foe.s.z - jeep.z) < 3, 'its crew still in it, up with it');
+  assert.ok(jeep.y - game.map.heightAt(jeep.x, jeep.z) > 12, 'high up');
+  press(foe, BTN.USE); seconds(game, 2 / TICK_RATE);
+  assert.equal(foe.s.veh, -1); assert.ok(foe.s.chute >= 1, `out under a parachute, armed or open (${foe.s.chute})`);
+});
+
+test('dropped: set down it is unhurt, from 10 m it is damaged, from 40 m it is wrecked and its enemy crew killed by the pilot', () => {
+  { const { game, pilot, heli, jeep } = hover(); hook(game, pilot); dropFrom(game, pilot, heli, jeep, 1); seconds(game, 2);
+    assert.equal(heli.load, -1); assert.equal(jeep.hp, VDEF[VT.JEEP].hp, 'a short drop does nothing'); }
+  { const { game, pilot, heli, jeep } = hover(); hook(game, pilot); dropFrom(game, pilot, heli, jeep, 12); seconds(game, 3);
+    assert.ok(jeep.alive && jeep.hp < VDEF[VT.JEEP].hp, `10 m: damaged (${Math.round(jeep.hp)} of ${VDEF[VT.JEEP].hp})`); }
+  { const { game, pilot, foe, heli, jeep } = hover(1); board(game, foe, jeep);
+    const kills = []; const kill = game.kill.bind(game); game.kill = (v, by, kw, h) => { kills.push({ v, by, kw }); return kill(v, by, kw, h); };
+    hook(game, pilot); dropFrom(game, pilot, heli, jeep, 40); seconds(game, 4);
+    assert.equal(jeep.alive, 0, 'wrecked');
+    assert.ok(kills.some((k) => k.v === foe && k.by === pilot), 'its crew killed, by the pilot'); }
+});
+
+test('a load is let go by itself when its pilot gets out, when its helicopter is wrecked, and a wrecked load drops off the cable', () => {
+  { const { game, pilot, heli, jeep } = hover(); hook(game, pilot); press(pilot, BTN.USE); seconds(game, 2 / TICK_RATE);
+    assert.equal(heli.load, -1); assert.equal(jeep.slung, -1); assert.equal(jeep.falling ? 1 : jeep.onGround, 1, 'falling'); }
+  { const { game, pilot, heli, jeep } = hover(); hook(game, pilot); game.destroyVehicle(heli, null);
+    assert.equal(jeep.slung, -1, 'the helicopter wrecked'); }
+  { const { game, pilot, heli, jeep } = hover(); hook(game, pilot); game.destroyVehicle(jeep, null);
+    assert.equal(heli.load, -1, 'the load wrecked'); }
+});
+
+test('the pilot\'s full vehicle state carries the load, for his prediction', () => {
+  const { game, pilot, heli, jeep } = hover();
+  hook(game, pilot); seconds(game, 1, () => press(pilot, BTN.JUMP));
+  const w = new Writer(); writeVehFull(w, heli, jeep);
+  const out = readVehFull(new Reader(w.bytes()), {});
+  assert.equal(out.load, jeep.id); assert.equal(out.slung, -1);
+  for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll']) assert.equal(out.loadV[f], Math.fround(jeep[f]), f);
+  assert.equal(out.loadV.type, VT.JEEP); assert.equal(out.loadV.slung, heli.id);
+  const w2 = new Writer(); writeVehFull(w2, jeep);
+  assert.equal(readVehFull(new Reader(w2.bytes()), {}).slung, heli.id, 'and a load\'s says what carries it');
+  void KW;
+});

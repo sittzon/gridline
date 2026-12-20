@@ -3827,11 +3827,12 @@ function onSnapshot(r) {
   for (let i = 0; i < nv; i++) {
     const id = r.u8(), b = r.u8();
     const v = S.vp[i] || (S.vp[i] = { id: 0, type: 0, team: 0, alive: 0, burning: 0, onGround: 0, alt: 0, make: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
-      turret: 0, gun: 0, hp: 0, occ: 0, throttle: 0, vx: 0, vy: 0, vz: 0 });
+      turret: 0, gun: 0, hp: 0, occ: 0, throttle: 0, vx: 0, vy: 0, vz: 0, slung: -1 });
     v.id = id; v.type = b & 3; v.team = (b >> 2) & 1; v.alive = (b >> 3) & 1; v.burning = (b >> 4) & 1; v.onGround = (b >> 5) & 1; v.alt = (b >> 6) & 1; v.make = (b >> 7) & 1;
     v.x = r.pos(); v.y = r.pos(); v.z = r.pos(); v.yaw = (r.u16() / 65535) * Math.PI * 2 - Math.PI; v.pitch = r.i8() / 100; v.roll = r.i8() / 100;
     v.turret = (r.u16() / 65535) * Math.PI * 2 - Math.PI; v.gun = r.i16() / 10000; v.hp = r.u8() / 255; v.occ = r.u8(); v.throttle = r.i8() / 127;
     v.vx = r.i16() / 64; v.vy = r.i16() / 64; v.vz = r.i16() / 64;
+    { const c = r.u8(); v.slung = c === 255 ? -1 : c; }   // (the transport carrying it on its sling: shared/sling.js)
     v.type |= (((v.occ >> 4) & 1) << 2) | (((v.occ >> 7) & 1) << 3); v.occ = (v.occ & 15) | (((v.occ >> 5) & 3) << 4);   // (the type's third and fourth bits ride in the occupancy byte, bits 4 and 7; seats 4-5 in bits 5-6: rv.occ is then a plain bit per seat)
     S.vehicles.set(id, v);
   }
@@ -6211,7 +6212,8 @@ function onEvents(r) {
         G.events.push({ tick, type, id });
         break;
       }
-      case E.MEND: G.mend = { k: r.u8() / 100, t: G.time }; break;   // (to us: how far our work on a cut has got, ownRepair)
+      case E.MEND: G.mend = { k: r.u8() / 100, t: G.time }; break;
+      case E.SLING: G.events.push({ tick, type, heli: r.u8(), load: r.u8(), kind: r.u8() }); break;   // a load hooked (1), let go (0) or lost (2): shared/sling.js   // (to us: how far our work on a cut has got, ownRepair)
       case E.DOOR: {   // collision follows at once, and the leaf starts to swing
         const di = r.u16(), how = r.u8(), open = how > 0, d = map?.doors[di];   // (1: into the house, 2: out of it)
         if (d) { setDoor(map, d, open, how === 2 ? -1 : 1); audio.door(doorMid(d), open); }

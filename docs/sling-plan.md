@@ -146,7 +146,10 @@ lands safely, while a tank or jeep dropped into the sea floods as it does now.
 
 ---
 
-## Phase 3: the server
+## Phase 3: the server - done (protocol 142)
+
+Built as planned. Changes: the drop thresholds are by speed for this game's 18 m/s² ground-vehicle gravity (`drop.safe` 10 m/s, about 3 m; `drop.wreck` 30 m/s, about 25 m), and a load's crew lose up to `SLING.crew` (90) hp. A load hanging with no one flying the helicopter is let go at once, and so is one whose vehicle respawned at its depot. Boats dropped on land, and a load's damage from a crash or explosion while swinging, aren't specially handled yet. The client reads the new bytes (`v.slung` in its snapshot vehicles, `loadV` in the full state, E.SLING onto the event timeline) but doesn't use them yet: that is phase 4.
+
 
 ### Hooking (`Game.trySling(p)`)
 - The pilot of a type-7 helicopter presses **FIRE**. The server looks for a liftable vehicle inside

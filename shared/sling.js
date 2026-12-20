@@ -22,7 +22,9 @@ export const SLING = {
   tilt: 4,              // 1/s the load's lean follows
   couple: 0.6,          // the helicopter's share of a pull is m / (1 + m), m = the load's mass * couple
   friction: 3,          // 1/s a load dragged along the ground loses its way
-  drop: { safe: 8, wreck: 22 },   // m/s at touchdown after a drop: up to safe nothing, then damage rising to destroyed at wreck
+  drop: { safe: 10, wreck: 30 },  // m/s at touchdown after a drop (a ground vehicle falls at 18 m/s^2: ~3 m and ~25 m): up to safe nothing, then damage rising to destroyed at wreck
+  crew: 90,             // hp the crew of a load dropped at the wreck speed lose (less in proportion, as the vehicle's damage)
+  swing: { hurt: 9, k: 30 },   // a load swung into something faster than hurt m/s loses k hp a m/s over it
   release: 0.35,        // s FIRE is held to let go in the air (a press when the load rests on something)
   // the flight model under a load of mass m (0..1): climb, top speed, response each lose this share times m; the
   // ceiling comes down ceil * m metres; fuel burns (1 + m) times as fast
