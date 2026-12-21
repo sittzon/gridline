@@ -231,21 +231,39 @@ export const REPORT_PASSES = ['lights', 'lightGridOff', 'cellOrder', 'shadow', '
 export const REPORT_ENVS = { day: { time: 12, rain: 0, cloud: 0.2, wet: 0 }, nightStorm: { time: 23, rain: 1, cloud: 1, wet: 1 } };
 
 // frames timed at the view as it is: one row per environment, the frame and each pass's cost (round-robin as above)
-export function measureHere({ G, renderer, setEnv }, envs, passes, frames, warm) {
+// blocks: each configuration in a block of its own (its own warm-up, then its samples), the full frame before the rest and
+// again after them - not round-robin: interleaved frame by frame on an iPhone, every pass came out at 2-3 ms, passes that
+// were off too (the grass at the low preset), as a frame after a different one costs more there whatever it draws (the
+// floor tests found the same: FLOOR_CONFIGS)
+export function measureHere({ G, renderer, setEnv }, envs, passes, frames, warm, blocks = false) {
   const run = async (env) => {
     setEnv(env);
     const configs = [null, ...passes], n = configs.length + (configs.length % 2 ? 0 : 1), samples = configs.map(() => []), cpu = [];
-    let i = -warm, last = null;
-    await new Promise((resolve) => {
-      G.benchHook = (ms) => {
-        if (i >= 0 && last !== null && last < configs.length) samples[last].push(ms);
-        if (i >= 0 && last === 0) cpu.push(renderer.benchCpuMs);
-        const k = i >= 0 ? i % n : 0;
-        last = i >= 0 ? k : null;
+    if (blocks) {
+      for (const k of [0, ...passes.map((_, j) => j + 1), 0]) {
+        let i = -warm;
         renderer.skip = configs[k] ? { [configs[k]]: true } : {};
-        if (++i >= n * frames) { G.benchHook = null; resolve(); }
-      };
-    });
+        await new Promise((resolve) => {
+          G.benchHook = (ms) => {
+            if (i >= 0) { samples[k].push(ms); if (k === 0) cpu.push(renderer.benchCpuMs); }
+            if (++i >= frames) { G.benchHook = null; resolve(); }
+          };
+        });
+      }
+      renderer.skip = {};
+    } else {
+      let i = -warm, last = null;
+      await new Promise((resolve) => {
+        G.benchHook = (ms) => {
+          if (i >= 0 && last !== null && last < configs.length) samples[last].push(ms);
+          if (i >= 0 && last === 0) cpu.push(renderer.benchCpuMs);
+          const k = i >= 0 ? i % n : 0;
+          last = i >= 0 ? k : null;
+          renderer.skip = configs[k] ? { [configs[k]]: true } : {};
+          if (++i >= n * frames) { G.benchHook = null; resolve(); }
+        };
+      });
+    }
     const t = samples.map(mean80), row = { frame: r2(t[0]), cpu: r2(mean80(cpu)), size: `${renderer.w}x${renderer.h}`, lights: renderer.numLights, cost: {} };
     passes.forEach((p, k) => { row.cost[p] = r2(t[0] - t[k + 1]); });
     return row;

@@ -261,7 +261,7 @@ function writerFor(x, y, z, r) {
 const instCache = new Map();
 const dynView = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), stillW = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512);
 const stillFrame = { w: stillW, version: 0 };
-let stillSeen = [], stillLast = [];
+let stillSeen = [], stillLast = [], stillCast = [];
 const PRIM_R = 0.87, FROB = [0, 1, 2, 4, 5, 6, 8, 9, 10];   // the unit primitives' reach from their origin; the basis entries of an instance
 function cachedDraw(id, key, w, fn, still = false) {
   if (key === null) { instCache.delete(id); fn(w); return; }
@@ -283,7 +283,8 @@ function cachedDraw(id, key, w, fn, still = false) {
       if (b.n > n0) parts.push([k, b.data.slice(n0 * BOX_STRIDE, b.n * BOX_STRIDE)]);
       if (still) b.n = n0;   // (taken back out of the frame's dynamic instances)
     });
-    instCache.set(id, c = { key, parts, spheres: still ? instSpheres(parts) : null });
+    const spheres = still ? instSpheres(parts) : null;
+    instCache.set(id, c = { key, parts, spheres, sphere: spheres ? groupSphere(spheres) : null });
     if (!still) return;
   }
   stillSeen.push(c);
@@ -303,6 +304,26 @@ function instSpheres(parts) {
     return s;
   });
 }
+// one sphere round all of a still group's instance spheres (castsHere)
+function groupSphere(spheres) {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const s of spheres) for (let i = 0; i < s.length; i += 4) {
+    const r = s[i + 3];
+    x0 = Math.min(x0, s[i] - r); x1 = Math.max(x1, s[i] + r); y0 = Math.min(y0, s[i + 1] - r); y1 = Math.max(y1, s[i + 1] + r); z0 = Math.min(z0, s[i + 2] - r); z1 = Math.max(z1, s[i + 2] + r);
+  }
+  if (!(x1 >= x0)) return null;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+  return [cx, cy, cz, Math.sqrt((x1 - cx) ** 2 + (y1 - cy) ** 2 + (z1 - cz) ** 2)];
+}
+// whether a still group can cast into the shadow map: the light's view is an orthographic projection along the sun, so a
+// group whose sphere lies outside the shadow camera's square, in the light's x and y, casts nothing into it (with the
+// square's last frame's place: it moves in 64-texel steps, and a re-cast follows each)
+function castsHere(c) {
+  const SR = renderer?.shadowRect, lv = renderer?.lightView, s = c.sphere;
+  if (!SR || !lv || !s) return true;
+  const x = lv[0] * s[0] + lv[4] * s[1] + lv[8] * s[2] + lv[12], y = lv[1] * s[0] + lv[5] * s[1] + lv[9] * s[2] + lv[13], m = SR[2] + s[3] + 8;
+  return Math.abs(x - SR[0]) < m && Math.abs(y - SR[1]) < m;
+}
 // a still group's instances in the view frustum into dynView, in runs (one copy per run of visible ones)
 function copyVisible(c) {
   const all = !renderer || !renderer.planes;
@@ -320,18 +341,24 @@ function copyVisible(c) {
 }
 // once a frame, after everything is drawn: the still groups this frame drew, as the shadow cache's instances - built
 // again (and a new version for the renderer) only when they differ from last frame's
+// Only the groups that can cast into the shadow map (castsHere) are in it: the power station, castle and wind farm, hundreds
+// of metres off, had come and gone from the list as the player turned past them or their distance band changed, each
+// time a full re-cast of the terrain, every building, prop and still group for nothing in the map
 function endStill() {
-  let same = stillSeen.length === stillLast.length;
-  for (let i = 0; same && i < stillSeen.length; i++) same = stillSeen[i] === stillLast[i];
+  let nc = 0;
+  for (const c of stillSeen) if (castsHere(c)) stillCast[nc++] = c;
+  stillCast.length = nc;
+  let same = stillCast.length === stillLast.length;
+  for (let i = 0; same && i < stillCast.length; i++) same = stillCast[i] === stillLast[i];
   if (!same) {
     stillW.reset();
-    for (const c of stillSeen) for (const [k, d] of c.parts) {
+    for (const c of stillCast) for (const [k, d] of c.parts) {
       const b = stillW.bucket(k), n = Math.min(d.length / BOX_STRIDE, b.cap - b.n);
       if (n > 0) { b.data.set(d.subarray(0, n * BOX_STRIDE), b.n * BOX_STRIDE); b.n += n; }
     }
     stillFrame.version++;
   }
-  [stillLast, stillSeen] = [stillSeen, stillLast];
+  [stillLast, stillCast] = [stillCast, stillLast];
   stillSeen.length = 0;
 }
 // craters so far (x, z, radius), for the keys of what lies on the ground: cratersNear counts those that reach within
@@ -609,7 +636,9 @@ function drawSoldier(p, key) {
   // reduced rates read as a stutter in the gaits, so C0 animates every soldier every frame.) A dying soldier always
   // animates every frame. Out of view beyond the shadows' reach, nothing at all.
   const eye0 = G.camEye || [p.x, p.y, p.z], dist = p.portrait ? 3 : Math.hypot(p.x - eye0[0], p.y - eye0[1], p.z - eye0[2]);   // (the deploy screen's soldier: as if 3 m off, in view)
-  const seen = p.portrait || !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5);
+  // (one's own shadow, shadowOnly: never "seen" - the camera inside his sphere had posed him at the full rate every frame on
+  // any device and given him one of the full-detail slots, which his level 1 then threw away: one enemy fewer drawn whole)
+  const seen = !p.shadowOnly && (p.portrait || !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5));
   if (!seen && dist > cpu.c.shadowCast) return;
   const iv = (dead > 0 && dead < 1) || (st.rag && !st.rag.asleep) || window.BF?.fixedDt > 0 ? 0 : cpu.animInterval(dist, seen, charFrame.fullRate);   // (the lab's reel, BF.fixedDt: every soldier every frame, whatever level the governor is at - it measures the skeletons as posed)
   if (iv === 0 && seen && dist < cpu.c.anim.near) charFrame.fullRate++;
@@ -620,7 +649,11 @@ function drawSoldier(p, key) {
   const lod = soldierLod(p, dist, key, seen), body = !!def.lods?.[lod]?.body;
   const state = (dead >= 0.5 ? 1 : 0) | (p.seated ? 2 : 0) | (p.wheel ? 4 : 0) | ((p.weapon || 0) << 3) | (body ? 1 << 12 : 0);   // (with the class: st.def; body: a palette for a body mesh has no fingers or face)
   const due = soldierPoseDue(st, G.time, iv);
-  const fresh = due || !st.pal || st.state !== state || st.def !== def;
+  // a body come to rest (st.lying, set below as its pose is worked out): its last pose carried as it lies, not worked
+  // out again at the CPU level's rate for as long as it's in view - until its state, whether it's within the settling's
+  // reach, or the craters change
+  const lying = st.lying === state && st.lyingNear === dist < 60 && st.lyingCraters === (G.craterSeq || 0);
+  const fresh = (due && !lying) || !st.pal || st.state !== state || st.def !== def;
   if (!fresh) { carryPose(p, st, rig, def, dist, lod); return; }
   st.state = state; st.def = def;
   const animDt = st.dtAcc; st.dtAcc = 0;
@@ -659,6 +692,7 @@ function drawSoldier(p, key) {
   // alive after it
   if (p.revivedAt && st.revSeen !== p.revivedAt && dead === 0) { st.revSeen = p.revivedAt; if (p.revived || G.time - p.revivedAt < 2) { st.proneT = 1; st.slowUp = true; st.revT = 0; } }   // (p.revived, dev: the reel's)
   A.body = body && !window.BF?.fullRigs;   // (BF.fullRigs, dev: every soldier on all 67 bones, to compare)
+  A.unseen = !seen && !p.portrait;   // (out of view, in the shadows alone: animate leaves the life layer out)
   animate(rig, A, st, animDt);
   // feet on the ground (footIK): standing, walking or crouched up close, faded in and out
   const ikOn = dead < 0.5 && !p.seated && !p.prone && !A.swim && !A.mv && !A.airborne && !p.root && !p.clip && dist < 28 && !!map;
@@ -667,14 +701,15 @@ function drawSoldier(p, key) {
   // the fall: a physical one (ragdoll.js) for the nearest few on a desktop, handed over after the hit's opening;
   // else the clip's, settled on what's under it as it ends (settleBody: turned to the slope, its limbs onto the ground)
   if (dead > 0 && map && !p.seated) {
+    const ragOn = ragdollOn() && ragMost() > 0;
     for (const r of ragAwake) if (G.time - r.seen > 1) ragAwake.delete(r);   // (one no longer drawn - out of view, its soldier gone - frees its place)
-    if (!st.rag && st.deadT >= RAGDOLL.after && st.deadT < RAGDOLL.until && dist < RAGDOLL.reach && ragdollOn() && map.heightAt(p.x, p.z) > WATER_LEVEL - SWIM.depth && ragAwake.size < RAGDOLL.most) { st.rag = new Ragdoll(rig, st.ragPrev); ragAwake.add(st.rag); const kp = p.killPush; if (kp && kp.v > 0 && window.BF?.killPush !== false) st.rag.push(kp.x, kp.z, kp.v); }
+    if (!st.rag && st.deadT >= RAGDOLL.after && st.deadT < RAGDOLL.until && dist < RAGDOLL.reach && ragOn && map.heightAt(p.x, p.z) > WATER_LEVEL - SWIM.depth && ragAwake.size < ragMost()) { st.rag = new Ragdoll(rig, st.ragPrev); ragAwake.add(st.rag); const kp = p.killPush; if (kp && kp.v > 0 && window.BF?.killPush !== false) st.rag.push(kp.x, kp.z, kp.v); }
     if (st.rag) st.rag.seen = G.time;
     if (st.rag) {
       if (!st.rag.asleep) { st.rag.step(Math.min(animDt, 0.05), map, ragPoints(rig, ragPose)); if (st.rag.asleep) ragAwake.delete(st.rag); }   // (the clip's pose, followed a while)
       st.rag.apply(rig);
     } else {
-      st.ragPrev = ragPoints(rig, st.ragPrev);   // (where its joints were this frame: the physical fall's speed, if it takes over)
+      if (ragOn) st.ragPrev = ragPoints(rig, st.ragPrev);   // (where its joints were this frame: the physical fall's speed, if it takes over - not kept where none can)
       if (dead > 0.5 && dist < 60 && window.BF?.settle !== false) settleBody(rig, A.y, footGround, footNormal, smoothstep(0.45, 1, st.deathU || 0));
     }
   } else if (st.rag || st.ragPrev) { if (st.rag) ragAwake.delete(st.rag); st.rag = null; st.ragPrev = null; }
@@ -742,7 +777,11 @@ function drawSoldier(p, key) {
     st.revT += animDt; const u = clamp(st.revT / REVIVE_BLEND, 0, 1);
     blendFromPose(rig, st.lastPose, 1 - u * u * (3 - 2 * u));
   }
-  if (window.BF?.armTrap !== false && dist < ARM_TRAP.reach && !p.portrait && !p.clip && key !== 'self') armTrap(p, st, rig, A, key, dist, lod, armHow, agl);
+  // come to rest: the fall's clip played out and settled (settleBody's blend complete), no ragdoll awake, past the revive
+  // window (the wounded's movements) - nothing more changes its pose (dev poses and the reel's fixed steps excepted)
+  st.lying = dead >= 1 && (st.deathU || 0) >= 1 && !(st.rag && !st.rag.asleep) && !(wAge >= 0 && wAge < ABILITY.reviveWindow) && !p.clip && !p.portrait && !(window.BF?.fixedDt > 0) ? state : -1;
+  st.lyingNear = dist < 60; st.lyingCraters = G.craterSeq || 0;
+  if (seen && window.BF?.armTrap !== false && dist < ARM_TRAP.reach && !p.portrait && !p.clip && key !== 'self') armTrap(p, st, rig, A, key, dist, lod, armHow, agl);   // (only what can be seen: not one's own shadow, nor a soldier out of view)
   { const len = CHARS.nb * 12, pal = st.pal && st.pal.length === len ? st.pal : (st.pal = new Float32Array(len));   // kept for the frames in between
     writePalette(rig, pal, 0); charFrame.palette.set(pal, charFrame.rows * len);
     const at = (st.at ||= [0, 0, 0]); at[0] = p.x; at[1] = p.y; at[2] = p.z; }
@@ -759,11 +798,12 @@ function drawSoldier(p, key) {
 // poses. BF.armTrap = false turns it off.
 const ARM_TRAP = { reach: 60, arm: 0.95, spins: 4, window: 1.5, gap: 0.12, send: 10 }, armLog = [];
 let armSent = 0;
+const notFinite = (M) => { if (!M) return false; for (let k = 0; k < 16; k++) if (!Number.isFinite(M[k])) return true; return false; };
 function armTrap(p, st, rig, A, key, dist, lod, how, agl) {
   const I = rig.index, W = rig.world, ua = W[I.upperarm_l], ub = W[I.upperarm_r], ha = W[I.hand_l], hb = W[I.hand_r], sp = W[I.spine_03];
   if (!ua || !ub || !ha || !hb || !sp) return;
   let why = null, info = null;
-  for (const M of [ua, ub, ha, hb, W[I.lowerarm_l], W[I.lowerarm_r]]) { if (!M) continue; for (let k = 0; k < 16; k++) if (!Number.isFinite(M[k])) { why = 'broken'; info = 'not a number'; break; } if (why) break; }
+  if (notFinite(ua) || notFinite(ub) || notFinite(ha) || notFinite(hb) || notFinite(W[I.lowerarm_l]) || notFinite(W[I.lowerarm_r])) { why = 'broken'; info = 'not a number'; }   // (no array of them made each pose)
   if (!why) {
     const dl = Math.hypot(ha[12] - ua[12], ha[13] - ua[13], ha[14] - ua[14]), dr = Math.hypot(hb[12] - ub[12], hb[13] - ub[13], hb[14] - ub[14]);
     if (Math.max(dl, dr) > ARM_TRAP.arm) { why = 'broken'; info = `hand ${Math.max(dl, dr).toFixed(2)} m from the shoulder (${dl > dr ? 'left' : 'right'})`; }
@@ -1114,6 +1154,7 @@ function placeSettings(inPause) {
 // reports it whenever "Animation effects" is off) it still slides, shorter and without the ease: a list growing in
 // place moves nothing across the screen. A toggle during one turns it round from where it is.
 const SETTINGS_MS = 220, reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const FINE_POINTER = matchMedia('(pointer: fine)');   // (a mouse or trackpad: the open M map softens the world behind it there)
 function toggleSettings(open = !(settingsEl._target ?? settingsEl.open)) {
   const d = settingsEl;
   if (!d.animate) { d.open = open; return; }
@@ -6969,17 +7010,17 @@ if (hasDevFlag('shottest')) {
 // chosen here - what the full Benchmark's 1920x1080 views take an iPhone ten minutes or more to say. The battle held
 // still (G.benchFreeze), each frame drawn four times back to back and waited for once (a phone's GPU clocks down
 // between frames waited for one by one), the passes switched off in turn (measureHere's round-robin). Sent as
-// telemetry (kind 'passes'); the box on screen shows the dearest.
+// telemetry (kind 'passes', with blocks: true); the box on screen shows the dearest.
 const PASS_TEST = [...BENCH_PASSES.filter((p) => p !== 'composite2'), 'viewmodel', 'grassNear', 'lights', 'terrainShade', 'staticShade'];
-async function runPassTest({ frames = 8, warm = 6, repeat = 4 } = {}) {
+async function runPassTest({ frames = 8, warm = 4, repeat = 4, blocks = true } = {}) {
   if (!G.inGame || !G.alive) throw new Error('deploy first: the pass test times the view in front of the soldier');
   if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
   const c = renderer.cam, saved = window.BF.camOverride, frozeWas = G.benchFreeze;
   window.BF.camOverride = c && { pos: [...c.pos], yaw: c.yaw, pitch: c.pitch };
   renderer.benchSync = true; renderer.benchRepeat = repeat; renderer.skip = {}; G.benchFreeze = true;
   try {
-    const row = (await measureHere({ G, renderer, setEnv: () => {} }, { here: null }, PASS_TEST, frames, warm)).here;
-    return { ...row, preset: renderer.qualityName, relief: renderer.relief || 0, step: renderer.stepPreset ?? null, repeat, view: { x: Math.round(c.pos[0]), y: Math.round(c.pos[1]), z: Math.round(c.pos[2]) } };
+    const row = (await measureHere({ G, renderer, setEnv: () => {} }, { here: null }, PASS_TEST, frames, warm, blocks)).here;   // (blocks: each pass off in a block of its own, measureHere)
+    return { ...row, preset: renderer.qualityName, relief: renderer.relief || 0, step: renderer.stepPreset ?? null, repeat, blocks, view: { x: Math.round(c.pos[0]), y: Math.round(c.pos[1]), z: Math.round(c.pos[2]) } };
   } finally {
     G.benchHook = null; renderer.skip = {}; renderer.benchSync = false; renderer.benchRepeat = 1; G.benchFreeze = frozeWas; window.BF.camOverride = saved;
   }
@@ -6988,7 +7029,7 @@ if (hasDevFlag('passtest')) {
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
-    shotTestBox('PASS TEST: STAND STILL ABOUT 40 S');
+    shotTestBox('PASS TEST: STAND STILL ABOUT 60 S');
     runPassTest().then((r) => {
       telemetry?.bench({ source: 'passtest', kind: 'passes', result: r });
       const top = Object.entries(r.cost).filter(([p]) => !p.endsWith('Shade')).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([p, v]) => `${p} ${v}`).join(' · ');
@@ -7569,6 +7610,10 @@ function musicLevel() {
   if (v !== music.target) music.level(v, v > music.target ? 1.5 : 1.2);
   audio.world(G.inGame ? 1 : 0, G.inGame ? 0.4 : 0.15);
 }
+// The smoke and dust a device class may have alive at once, before the CPU level's share of it (fx.budget): an iPhone's
+// fights on Quiet Bend had 4,100-4,400 particles alive and spent 21-23 ms of CPU a frame on them (the pool's 5,000
+// had been every device's budget, C3's share being all of it). Smoke screens (keep) have their own room, keepMax.
+const PART_CAP = { phone: 1500, tablet: 2000 };
 function frameBody(now) {
   if (glLoss.down) { lastFrame = now; musicLevel(); return; }   // (the context lost: nothing drawn until it's rebuilt; the network goes on underneath)
   if (prof.on) prof.t = performance.now();   // (every frame restarts the profiler's clock, the menu's too: a mark there - the static rebuild's - mustn't count the time since the last game frame; prof.frame() below counts the frame)
@@ -8127,6 +8172,9 @@ function frameBody(now) {
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
   const labT = window.BF?.labTally ? dyn.buckets.map((b) => b.n) : null, labRows = charFrame.list.length;   // (the model lab: what these add, below)
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, d.key || 'dbg' + i));
+  // the class picked on the deploy screen: its first-person arms fetched and uploaded now (renderer.fpArms: once a class),
+  // not on the first frame of play, in the middle of the drop
+  if (!hud.el.deploy.hidden && renderer.chars && CHARS && G.team != null) renderer.fpArms(renderer.chars.classes[classDef(settings.cls ?? 0, G.team).name]);
   portraitSoldier();   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = d.forceLod ?? vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
   // dev (the model lab): a strike bunker dressed as drawBunkers does, { b: a map.base.bunkers entry with its cx, y0, cz
@@ -8287,7 +8335,7 @@ function frameBody(now) {
   }
 
   pm('v.rest');
-  fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(fx.max * cpu.c.budget);
+  fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(Math.min(fx.max, PART_CAP[deviceClass()] ?? fx.max) * cpu.c.budget);
   fx.keepMax = deviceClass() === 'desktop' ? 0 : Math.max(330, Math.round(450 * cpu.c.budget));   // (a phone's kept particles: room for ~6 smoke screens at once - smoke hides soldiers from a phone's player as from anyone's)
   fx.sceneMax = deviceClass() === 'desktop' ? 0 : Math.round(500 * cpu.c.budget);   // (the scenery's kept particles - rocket trails, powder - a ceiling of their own, apart from the smoke screens')
   fx.update(dt * fxRate(), renderer.E.wind);
@@ -8345,6 +8393,11 @@ function frameBody(now) {
   pm('viewmodel+lights');
   const perfT1 = performance.now();
   endStill();
+  // the world softened behind the open M map (COMPOSITE_FS uSoft), eased in and out with the sheet - on a fine pointer, as the
+  // CSS backdrop blur it replaces was (it had cost ~2.5 ms a frame at 4K: the browser blurring the whole 3D view behind the
+  // map every frame); ~2 CSS px, in render pixels
+  G.mapSoft = (G.mapSoft || 0) + ((G.mapOpen && FINE_POINTER.matches ? 1 : 0) - (G.mapSoft || 0)) * Math.min(1, dt * 10);
+  if (G.mapSoft < 0.01 && !G.mapOpen) G.mapSoft = 0;
   const frameArgs = {
     time: G.time, dt, env: visEnv(), lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame && !G.benching,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
@@ -8360,6 +8413,7 @@ function frameBody(now) {
       suppress: G.alive ? G.suppress : 0, heat: settings.post.distort ? heatU : null, shocks: settings.post.distort ? shockU : null,
       mini: settings.post.mini && spectating && !window.BF?.camOverride ? 1 - smoothstep(0, 1, G.lobbyK || 0) : 0,   // (the title's tilt-shift, faded out on the way up to the lobby's map)
       grain: settings.grain ? 1 : 0,
+      soft: G.mapSoft, softPx: renderer ? 2 * renderer.w / Math.max(1, innerWidth) : 0,
       // edge motion blur: none through a scope, over the overview maps or under the title's tilt-shift; the clear
       // middle narrows while sprinting on foot
       motion: G.scoped || (G.overhead || 0) > 0.01 || (spectating && !window.BF?.camOverride && (G.lobbyK || 0) < 1 && settings.post.mini) ? 0 : 1,
@@ -8522,7 +8576,9 @@ function renderMenu(dt) {
   G.time += dt;
   G.env.time = ((G.menuHour ?? 15.5) + G.time * 0.0005) % 24;   // the server's hour (from /api/status), drifting slowly
   const t = G.time * 0.035;
-  const c = map.flags[2];
+  // (round the third flag - or the last one, or the middle on a map with none: a map with fewer than three had thrown here
+  // every frame, the title's picture standing still - QA telemetry, 'c.x' at main.js:8226)
+  const c = map.flags[Math.min(2, map.flags.length - 1)] || { x: 0, y: map.heightAt(0, 0), z: 0 };
   const eye = [c.x + Math.cos(t) * 75, c.y + 26 + Math.sin(t * 0.7) * 6, c.z + Math.sin(t) * 75];
   const dx = c.x - eye[0], dz = c.z - eye[2];
   const yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(c.y + 4 - eye[1], Math.hypot(dx, dz));
@@ -10656,6 +10712,11 @@ let blastNext = 0;
 const RAGDOLL = { after: 0.3, until: 1.2, reach: 40, most: 4 };   // (until: not taken over later - a body first seen lying keeps the clip's settled pose; nor in water too deep to stand in, where it would sink to the bottom)
 const ragAwake = new Set(), ragPose = new Float32Array(54);
 const ragdollOn = () => (window.BF?.ragdoll ?? deviceClass() === 'desktop') && window.BF?.ragdoll !== false;
+// how many may fall physically at once, by the CPU level (detail.js): each awake one is ~6 substeps of 8 iterations over
+// 21 sticks and ~200 box queries a frame - an Intel laptop at C1 had paid for four through a firefight. BF.ragdoll = true:
+// RAGDOLL.most whatever the level
+const RAG_MOST = [4, 2];
+const ragMost = () => (window.BF?.ragdoll === true ? RAGDOLL.most : RAG_MOST[cpu.level] ?? 0);
 // swimming's hands (drawSoldier, A.swim): a frame at the surface under the shoulders, turned with him (+x right, +y up,
 // -z ahead), the wrists on it. Treading, they scull out and in just under the surface, palms down and tipping with
 // the sweep; swimming, a breaststroke (SWIM_STROKE: reach forward together, sweep out and pull back under the chest,

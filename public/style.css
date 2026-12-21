@@ -295,8 +295,9 @@ html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .
    underneath). It grows from the minimap: .open scales the disc up from the minimap's size and place. */
 #bigmap { position: absolute; inset: 0; background: rgba(6, 8, 10, 0); pointer-events: none; z-index: 5; transition: background var(--t) var(--ease); }
 #bigmap.open { background: rgba(6, 8, 10, .3); }
-/* a slight blur behind the open map, on desktops only (backdrop blur is too dear on phones; see CLAUDE.md) */
-@media (pointer: fine) { #bigmap.open { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); } }
+/* a slight blur behind the open map, on desktops only: drawn by the game, not CSS */
+/* (the world behind the open map is softened in the game's own composite, COMPOSITE_FS uSoft: a CSS backdrop blur here had
+   the browser blur the whole 3D view every frame, ~2.5 ms at 4K) */
 #bigmap .sheet { position: absolute; left: calc(16px + var(--safe-l)); top: 14px;
   transform-origin: 0 0; transform: scale(var(--from, .2)); opacity: .4; transition: transform var(--t) var(--ease), opacity var(--t-fast) var(--ease); }
 #bigmap.open .sheet { transform: none; opacity: .9; }   /* the world shows through, just */
@@ -312,11 +313,14 @@ html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .
 
 /* a magnified scope aimed through (the DMR: main.js G.scoped): the world in a round window, dark round it, a fine crosshair
    thickening toward the edge, a small red centre. The scope's shadow: the eye off the scope's axis (turning, sway,
-   recoil, walking: --sx / --sy, scopeShift in main.js) moves the window's dark ring off centre, a crescent closing in
+   recoil, walking: .sh's transform, scopeShift in main.js) moves the window's dark ring off centre, a crescent closing in
    on the far side; the tube's inside darkens toward its edge */
-#scope { --sx: 0vmin; --sy: 0vmin; position: absolute; inset: 0; pointer-events: none;
-  background: radial-gradient(circle at 50% 50%, transparent 0, transparent 30vmin, rgba(0, 0, 0, .22) 37vmin, rgba(0, 0, 0, .5) 39vmin, #000 40.5vmin),
-    radial-gradient(circle at calc(50% + var(--sx)) calc(50% + var(--sy)), transparent 0, transparent 36vmin, rgba(0, 0, 0, .85) 39.5vmin, #000 41vmin); }
+#scope { position: absolute; inset: 0; pointer-events: none; overflow: hidden;
+  background: radial-gradient(circle at 50% 50%, transparent 0, transparent 30vmin, rgba(0, 0, 0, .22) 37vmin, rgba(0, 0, 0, .5) 39vmin, #000 40.5vmin); }
+/* the ring that moves (the scope's shadow): its own layer, far bigger than the screen, slid by a transform (hud.js) - as a
+   gradient whose centre moved, the whole screen's layer had been painted again every scoped frame (the breath moves it) */
+#scope .sh { position: absolute; left: -50vmax; top: -50vmax; width: calc(100% + 100vmax); height: calc(100% + 100vmax); will-change: transform;
+  background: radial-gradient(circle at 50% 50%, transparent 0, transparent 36vmin, rgba(0, 0, 0, .85) 39.5vmin, #000 41vmin); }
 #scope i { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(0, 0, 0, .9); }
 #scope .h { width: 78vmin; height: 1px; background: linear-gradient(90deg, #000 0 30%, rgba(0, 0, 0, .9) 30% 70%, #000 70%); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .4); }
 #scope .v { width: 1px; height: 78vmin; background: linear-gradient(180deg, #000 0 30%, rgba(0, 0, 0, .9) 30% 70%, #000 70%); }

@@ -695,7 +695,8 @@ export function animate(rig, p, st, dt, aimOut) {
   // - life (lifeLayer): what a body does on top of any clip because it's a body - the trunk folding a little under each
   //   footfall, the shoulders turning against the hips, sway over the standing foot, breath, a head that leads a turn,
   //   no two strides alike; and for whoever holds the weapon (st.life.gun*: main.js lays them on the aim) its weight
-  const life = !p.root && !p.arms && !p.seated && !p.clip && alive > 0.5 && globalThis.BF?.life !== false ? lifeLayer(st, p, dt, body, k) : null;   // (BF.life = false: without it, to compare)
+  if (p.unseen && st.life) st.life.yaw = p.yaw;   // (kept up while unseen: back in view, its turn is measured from here, not from where it was last seen)
+  const life = !p.root && !p.arms && !p.seated && !p.clip && !p.unseen && alive > 0.5 && globalThis.BF?.life !== false ? lifeLayer(st, p, dt, body, k) : null;   // (BF.life = false: without it, to compare; p.unseen: a soldier drawn into the shadows alone, whose breath and sway nobody sees)
   const fl = (p.flinch || 0) * alive, flx = p.flinchX || 0, flz = p.flinchZ || 0, flS = (p.flinchSide || 0) * fl;
   // - duck (p.duck 0..1, main.js nearMiss): a round passing close - the trunk and head bowed, the head turned away
   //   from the side it passed (p.duckSide +1: his right), and a dip at the knees (st.landK's, as a landing's)

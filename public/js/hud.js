@@ -400,9 +400,8 @@ export class Hud {
     this.sty(e.cross, 'opacity', g.ads > 0.5 ? (s.weapon === 0 || s.weapon === 3 ? '0' : '0.5') : '1');   // (aimed down sights: the rifle's or the pistol's)
     this.hide(e.scope, !g.scoped);   // (the DMR's scope view: main.js)
     if (g.scoped && g.scopeShift) {   // (its shadow: the eye off the axis, in vmin)
-      const sx = g.scopeShift[0].toFixed(1) + 'vmin', sy = g.scopeShift[1].toFixed(1) + 'vmin', c = (e.scope._sv ||= {});
-      if (c.x !== sx) { c.x = sx; e.scope.style.setProperty('--sx', sx); }
-      if (c.y !== sy) { c.y = sy; e.scope.style.setProperty('--sy', sy); }
+      const t = `translate(${g.scopeShift[0].toFixed(1)}vmin, ${g.scopeShift[1].toFixed(1)}vmin)`, sh = (e.scopeSh ||= e.scope.querySelector('.sh'));
+      if (sh) this.sty(sh, 'transform', t);   // (a transform on its own layer: moved, not painted again)
     }
     // hitmarker
     if (this.hitT > 0) {
@@ -886,8 +885,12 @@ export class Hud {
   }
   drawBigMap(g) {
     const el = this.el.bigmap; if (!el || el.hidden || !this.mapImg) return;
+    // a phone's or tablet's sheet at most every 30 ms: it's a 2D canvas Safari's GPU process paints again whole each time
+    // (the units on it move with the snapshots, 20 a second)
+    if (deviceClass() !== 'desktop') { const now = performance.now(); if (now - (this.bigMapAt || 0) < 30) return; this.bigMapAt = now; }
     const cv = el.querySelector('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
     const W = Math.round(cssSize(cv).w * dpr);
+    if (W < 8) return;   // (not laid out yet - the first frames after it opens: the still layer can't be a canvas of no size)
     if (cv.width !== W) { cv.width = cv.height = W; }
     // the whole battlefield, north up, on a square sheet (bigRange() metres across, centred on the map's middle)
     const R = bigRange(), cx0 = 0, cz0 = 0;
@@ -897,29 +900,13 @@ export class Hud {
     // a map sheet: a square with softened corners
     const rad = W / 2 - u, cr = 10 * u;
     ctx.save(); ctx.beginPath(); ctx.roundRect(u, u, W - 2 * u, W - 2 * u, cr); ctx.clip();
-    ctx.fillStyle = '#0b0f0d'; ctx.fillRect(0, 0, W, W);
-    { const [x0, y0] = P(-MAP_SIZE / 2, -MAP_SIZE / 2); ctx.drawImage(this.mapImg, x0, y0, MAP_SIZE * k, MAP_SIZE * k); }
-    ctx.fillStyle = 'rgba(8,10,9,.18)'; ctx.fillRect(0, 0, W, W);
-    // roads
-    ctx.strokeStyle = 'rgba(214,196,150,.55)'; ctx.lineWidth = 2.2 * u; ctx.lineCap = ctx.lineJoin = 'round';
-    for (const r of g.map.roads || []) { if (r.path) continue; ctx.beginPath(); r.pts.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
+    // what doesn't change while it's open - the ground, roads, grid and references, the combat line, the HQs - painted
+    // once into a canvas of its own (bigMapSheet) and laid down whole: it had all been drawn again every frame
+    ctx.drawImage(this.bigMapSheet(g, W, R, k, P, u), 0, 0);
     (g.map.cableLines || []).forEach((L, li) => cableLine(ctx, P(L.lo.x, L.lo.z), P(L.hi.x, L.hi.z), TEAM_CSS[L.team], 2.4 * u, cabinsOf(g, li).map((v) => P(v.x, v.z))));
     trainOnMap(ctx, g, P, 1.8 * u);
-    // grid and references
-    ctx.strokeStyle = 'rgba(233,236,228,.12)'; ctx.lineWidth = 1;
-    ctx.font = `600 ${9 * u}px ui-monospace, Menlo, monospace`; ctx.fillStyle = 'rgba(233,236,228,.55)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (let v = -MAP_SIZE / 2; v <= MAP_SIZE / 2 + 0.1; v += 50) {
-      const [a] = P(v, 0), [, b] = P(0, v);
-      ctx.beginPath(); ctx.moveTo(a, 0); ctx.lineTo(a, W); ctx.moveTo(0, b); ctx.lineTo(W, b); ctx.stroke();
-      if (v + 25 < MAP_SIZE / 2) {
-        const [lx] = P(v + 25, 0), [, ly] = P(0, v + 25);
-        // references just inside the edge: columns along the top, rows down the left
-        if (lx > 22 * u && lx < W - 22 * u) ctx.fillText(gridRef(v + 25, 0).slice(0, 2), lx, 11 * u);
-        if (ly > 22 * u && ly < W - 22 * u) ctx.fillText(gridRef(0, v + 25).slice(2), 12 * u, ly);
-      }
-    }
-    { const b = PLAY_BOUND; combatLine(ctx, [P(-b, -b), P(b, -b), P(b, b), P(-b, b)], 2 * u, 9 * u, (c) => c.rect(0, 0, W, W)); }
     // capture zones
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';   // (the labels' alignment: the still layer's own canvas has its own)
     g.map.flags.forEach((f, i) => {
       const [x, y] = P(f.x, f.z), o = g.flags[i].owner, col = ownerCss(o);
       ctx.fillStyle = col + '40'; ctx.strokeStyle = col; ctx.lineWidth = 2 * u;
@@ -927,12 +914,6 @@ export class Hud {
       ctx.font = `800 ${15 * u}px system-ui`; ctx.lineWidth = 4 * u; ctx.strokeStyle = 'rgba(0,0,0,.7)';
       ctx.strokeText(f.name, x, y); ctx.fillStyle = '#fff'; ctx.fillText(f.name, x, y);
       if (f.title) { ctx.font = `600 ${10 * u}px system-ui`; ctx.lineWidth = 3 * u; ctx.strokeText(f.title, x, y + FLAG.radius * k + 9 * u); ctx.fillStyle = col; ctx.fillText(f.title, x, y + FLAG.radius * k + 9 * u); }
-    });
-    g.map.hqs.forEach((hq, t) => {
-      const [x, y] = P(hq.x, hq.z), h = 10 * u;
-      ctx.fillStyle = TEAM_CSS[t]; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 2 * u;
-      ctx.fillRect(x - h, y - h, 2 * h, 2 * h); ctx.strokeRect(x - h, y - h, 2 * h, 2 * h);
-      ctx.font = `800 ${9 * u}px system-ui`; ctx.fillStyle = '#000'; ctx.fillText('HQ', x, y + 0.5);
     });
     for (const t of g.map.towers || []) { const [x, y] = P(t.x, t.z); mastIcon(ctx, x, y, 13 * u, t.dir >= 0 ? '#888' : TEAM_CSS[t.team]); }
     // vehicles and soldiers we know about
@@ -976,6 +957,43 @@ export class Hud {
     ctx.beginPath(); ctx.roundRect(1.5 * u, 1.5 * u, W - 3 * u, W - 3 * u, cr); ctx.stroke();
     const ref = el.querySelector('.ref'), txt = `YOU · ${gridRef(g.pos[0], g.pos[2])}`;
     if (ref.textContent !== txt) ref.textContent = txt;
+  }
+
+  // the open map's still layer (drawBigMap): painted again only when the sheet's size, the map or its image changes
+  bigMapSheet(g, W, R, k, P, u) {
+    const S = this.bigSheet;
+    if (S && S.W === W && S.R === R && S.map === g.map && S.img === this.mapImg && S.bound === PLAY_BOUND) return S.cv;
+    const cv = S?.cv || document.createElement('canvas');
+    cv.width = cv.height = W;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#0b0f0d'; ctx.fillRect(0, 0, W, W);
+    { const [x0, y0] = P(-MAP_SIZE / 2, -MAP_SIZE / 2); ctx.drawImage(this.mapImg, x0, y0, MAP_SIZE * k, MAP_SIZE * k); }
+    ctx.fillStyle = 'rgba(8,10,9,.18)'; ctx.fillRect(0, 0, W, W);
+    // roads
+    ctx.strokeStyle = 'rgba(214,196,150,.55)'; ctx.lineWidth = 2.2 * u; ctx.lineCap = ctx.lineJoin = 'round';
+    for (const r of g.map.roads || []) { if (r.path) continue; ctx.beginPath(); r.pts.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
+    // grid and references
+    ctx.strokeStyle = 'rgba(233,236,228,.12)'; ctx.lineWidth = 1;
+    ctx.font = `600 ${9 * u}px ui-monospace, Menlo, monospace`; ctx.fillStyle = 'rgba(233,236,228,.55)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let v = -MAP_SIZE / 2; v <= MAP_SIZE / 2 + 0.1; v += 50) {
+      const [a] = P(v, 0), [, b] = P(0, v);
+      ctx.beginPath(); ctx.moveTo(a, 0); ctx.lineTo(a, W); ctx.moveTo(0, b); ctx.lineTo(W, b); ctx.stroke();
+      if (v + 25 < MAP_SIZE / 2) {
+        const [lx] = P(v + 25, 0), [, ly] = P(0, v + 25);
+        // references just inside the edge: columns along the top, rows down the left
+        if (lx > 22 * u && lx < W - 22 * u) ctx.fillText(gridRef(v + 25, 0).slice(0, 2), lx, 11 * u);
+        if (ly > 22 * u && ly < W - 22 * u) ctx.fillText(gridRef(0, v + 25).slice(2), 12 * u, ly);
+      }
+    }
+    { const b = PLAY_BOUND; combatLine(ctx, [P(-b, -b), P(b, -b), P(b, b), P(-b, b)], 2 * u, 9 * u, (c) => c.rect(0, 0, W, W)); }
+    g.map.hqs.forEach((hq, t) => {
+      const [x, y] = P(hq.x, hq.z), h = 10 * u;
+      ctx.fillStyle = TEAM_CSS[t]; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 2 * u;
+      ctx.fillRect(x - h, y - h, 2 * h, 2 * h); ctx.strokeRect(x - h, y - h, 2 * h, 2 * h);
+      ctx.font = `800 ${9 * u}px system-ui`; ctx.fillStyle = '#000'; ctx.fillText('HQ', x, y + 0.5);
+    });
+    this.bigSheet = { cv, W, R, map: g.map, img: this.mapImg, bound: PLAY_BOUND };
+    return cv;
   }
 
   drawMinimap(g) {

@@ -30,7 +30,11 @@ export const groupOf = (name) => GROUP_OF.get(name.split('_')[0]) ?? null;
 const ARMS = /^(rifle|mag|gun_|att_|launcher|rocket|knife|grenade|hand_)/;
 export function packOf(name, names) {
   const base = name.replace(/_l[12]$/, ''), levels = names.has(base + '_l1') || names.has(base + '_l2');
-  if (/_l2$/.test(name) || !levels) return 0;
+  if (/_l2$/.test(name)) return 0;
+  // a mesh with no levels goes with the far levels (it's all there is of it at any distance) - but not a held weapon's
+  // markings (<gun>_marks / _stamps: drawn at full detail only, in first person), which go with the arms: they had been
+  // 745 KB of the pack every page prefetches at load
+  if (!levels) return ARMS.test(base) && /_(marks|stamps)$/.test(base) ? 1 : 0;
   if (/_l1$/.test(name)) return 2;
   return ARMS.test(base) ? 1 : 3;
 }

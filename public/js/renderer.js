@@ -694,6 +694,7 @@ export class Renderer {
   hdBlank() {
     if (this._hdBlank) return this._hdBlank;
     const gl = this.gl;
+    this._hdBound = null;   // (a 2D array is bound on whatever unit is active: maybe 11 or 12)
     return (this._hdBlank = [0, 1].map(() => {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
       gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 255, 128]));
@@ -703,6 +704,7 @@ export class Renderer {
   // allocates the arrays (the old ones go); returns their bytes on the GPU
   hdBegin(size, layers, fmt) {
     const gl = this.gl;
+    this._hdBound = null;
     this.hdOff(true);
     const bptc = gl.getExtension('EXT_texture_compression_bptc'), etc = gl.getExtension('WEBGL_compressed_texture_etc');
     const F = { bc7: [bptc?.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT, bptc?.COMPRESSED_RGBA_BPTC_UNORM_EXT], etc2: [etc?.COMPRESSED_SRGB8_ALPHA8_ETC2_EAC, etc?.COMPRESSED_RGBA8_ETC2_EAC], rgba8: [gl.SRGB8_ALPHA8, gl.RGBA8] }[fmt];
@@ -724,6 +726,7 @@ export class Renderer {
   hdLayer(layer, which, levels) {
     const gl = this.gl, H = this.hd;
     if (!H?.pending) return;
+    this._hdBound = null;
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, H.pending[which]);
     levels.forEach((l, i) => {
       if (H.fmt === 'rgba8') gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, layer, l.w, l.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, l.data);
@@ -735,7 +738,7 @@ export class Renderer {
     const H = this.hd;
     if (!H) return;
     H.on = false;
-    const drop = () => { if (this.hd === H) this.hd = null; for (const t of H.pending || []) this.gl.deleteTexture(t); };
+    const drop = () => { if (this.hd === H) this.hd = null; this._hdBound = null; for (const t of H.pending || []) this.gl.deleteTexture(t); };
     if (now || !H.tex) drop(); else setTimeout(drop, 600);   // (after the ease out)
   }
 
@@ -807,15 +810,17 @@ export class Renderer {
         if (this.gl !== gl) return;
         const L = F.mkLod({ verts: new Uint8Array(buf, 0, S.vc * 32), idx: S.u32 ? new Uint32Array(buf, S.io, S.count) : new Uint16Array(buf, S.io, S.count), count: S.count, u32: S.u32 });
         F.vao = L.vao; F.mkLod = null;
-        const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+        const aniso = gl.getExtension('EXT_texture_filter_anisotropic'), an = aniso && Math.min(8, this.anisoLevel || (this._maxAniso ??= gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));   // (the level asked once, not per map: a synchronous call)
         const up = (img, srgb) => {
           const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
           gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-          if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+          if (an) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, an);
           img.close?.(); return t;
         };
-        F.albedo = up(a, true); F.normal = up(n, false); F.state = 2;
+        // a map a frame (each with its mipmaps is tens of ms on a phone): the albedo, then the normal map the next frame
+        F.albedo = up(a, true);
+        return new Promise(requestAnimationFrame).then(() => { if (this.gl !== gl) return; F.normal = up(n, false); F.state = 2; });
       }).catch((e) => { F.state = 3; console.warn('first-person arms:', e.message); });
     }
     return null;
@@ -3137,8 +3142,11 @@ export class Renderer {
     }
     if (p.u('uHdA')) {
       const a = this.hd?.tex || this.hdBlank();
-      gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D_ARRAY, a[0]);
-      gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D_ARRAY, a[1]);
+      if (this._hdBound !== a) {   // (units 11 and 12 keep them: bound again only when they change - hdBlank, hdBegin, hdLayer and hdOff forget it)
+        gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D_ARRAY, a[0]);
+        gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D_ARRAY, a[1]);
+        this._hdBound = a;
+      }
     }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.shadowPrevTex); gl.activeTexture(gl.TEXTURE0);   // (always a shadow-compare texture there, faded in or not)
@@ -3476,7 +3484,11 @@ export class Renderer {
       mat4.invert(this.invViewProj, this.viewProj);
       this.camPos.set(dc.pos);
     }
-    this.motionFrame(f);
+    // motion blur's reprojection (COMPOSITE_FS): only where the composite will use it - its setting on, the full composite
+    // (the lite one, relief 6+, has none); otherwise forgotten, so it starts afresh rather than from a stale frame
+    const liteComp = !!this.q.compositeLite !== !!this.skip?.compositeLiteSwap;   // (as the composite works it out below)
+    if ((this.postFx || POST_DEFAULTS).motion && !liteComp) this.motionFrame(f);
+    else if (this.motion) { this.motion.has = false; this.motion.k = 0; this.motion.radial = 0; }
     this.taaJitter(f);
     const cr = (this.camRight ||= new Float32Array(3)), cu = (this.camUp ||= new Float32Array(3));
     cr[0] = this.view[0]; cr[1] = this.view[4]; cr[2] = this.view[8]; cu[0] = this.view[1]; cu[1] = this.view[5]; cu[2] = this.view[9];
@@ -3905,7 +3917,7 @@ export class Renderer {
     }
     this.pmark('particles');
     if (f.parts.count && !sk.particles) {
-      this.mask(true); P.part.use().v2('uMask', 0.8, 0); P.partUp.use().v2('uMask', 0.8, 0);
+      this.mask(true); if (this.maskTex) { P.part.use().v2('uMask', 0.8, 0); P.partUp.use().v2('uMask', 0.8, 0); }   // (no mask without TAA: no program switches for it)
       this.drawParticles(f.parts, cam); this.mask(false);
     }
 
@@ -3943,7 +3955,7 @@ export class Renderer {
         P.boxD.use().m4('uViewProj', this.vmViewProj).f('uSway', 0); this.drawShapes(P.boxD, this.vmShapes);
         gl.colorMask(true, true, true, true);   // (the scene's depth test is LEQUAL: the shading pass passes on equal depth)
       }
-      this.mask(true); P.box.use().v2('uMask', 0, 1); this.programs.skin.use().v2('uMask', 0, 1); P.part.use().v2('uMask', 0, 1);   // (held to the camera)
+      this.mask(true); if (this.maskTex) { P.box.use().v2('uMask', 0, 1); this.programs.skin.use().v2('uMask', 0, 1); P.part.use().v2('uMask', 0, 1); }   // (held to the camera; no mask without TAA)
       P.box.use(); this.setCommon(P.box, this.vmViewProj);
       this.drawShapes(P.box, this.vmShapes);
       const fv = f.chars && f.chars.vm, C = fv && this.chars && this.chars.classes[fv.cls];
@@ -3967,9 +3979,9 @@ export class Renderer {
         // coating's tint and the sky's reflection toward a grazing look; alpha kept as the scene's (the open-sky mask)
         gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);   // (BOX_FS writes premultiplied colour)
         gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4);   // (pulled toward the eye: a pane lies just off its optic's body)
-        const cull = gl.isEnabled(gl.CULL_FACE); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);   // (one face of each pane: both blended, a thin disc's back and front overlapped in wedges)
+        gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);   // (one face of each pane: both blended, a thin disc's back and front overlapped in wedges; culling is on here already - the
+        // weapon's pass turns it on and the arms turn it back on - so it's left on, not asked: gl.isEnabled is a synchronous round trip to Safari's GPU process)
         P.box.use(); this.drawShapes(P.box, this.vmGlassShapes);
-        if (!cull) gl.disable(gl.CULL_FACE);
         gl.disable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0, 0);
         gl.disable(gl.BLEND); gl.depthMask(true);
       }
@@ -4086,7 +4098,7 @@ export class Renderer {
       .f('uExposure', this.hdr ? E.exposure : Math.min(1.6, E.exposure * 1.2)).f('uDamage', post.damage).f('uAberration', post.aberration).f('uTime', this.time)
       .f('uHealth', post.health).f('uFlash', post.flash).f('uUnderwater', post.underwater ? 1 : 0)
       .f('uRainLens', post.rainLens || 0).f('uNight', E.night).f('uFade', post.fade || 0).f('uUnderDepth', post.underDepth || 0)
-      .f('uSuppress', post.suppress || 0).f('uAspect', this.w / this.h).f('uMini', post.mini || 0).f('uGrain', post.grain ?? 1);
+      .f('uSuppress', post.suppress || 0).f('uAspect', this.w / this.h).f('uMini', post.mini || 0).f('uGrain', post.grain ?? 1).v2('uSoft', post.soft || 0, post.softPx || 0);
     const b0 = bloom || { w: this.w, h: this.h, W: this.W, H: this.H }, vp = (w, h, W, H) => [w / W, h / H, 1 - 0.5 / w, 1 - 0.5 / h];
     P.comp.v4('uSceneVp', taaOut ? vp(ow, oh, taaOut.W, taaOut.H) : vp(this.w, this.h, this.W, this.H)).v4('uBloomVp', vp(b0.w, b0.h, b0.W, b0.H)).v4('uRaysVp', vp(this.rays.w, this.rays.h, this.rays.W, this.rays.H));
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.rays.tex);
@@ -4098,7 +4110,7 @@ export class Renderer {
     // depth of field (post.dof: { aim, world, focus }; COMPOSITE_FS dof): the scene's depth copied as TAA copies it
     // (after the weapon: its pixels the only ones not at 1), unless TAA has just done so; units 4
     const DF = post.dof, aimK = DF && this.vmDrawn ? DF.aim || 0 : 0, worldK = DF && !this.vmDrawn ? DF.world || 0 : 0;
-    const dofOn = (aimK > 0.01 || worldK > 0.01) && !!this.halfPart && !this.dofOff;
+    const dofOn = (aimK > 0.01 || worldK > 0.01) && !!this.halfPart && !this.dofOff && !compositeLite;   // (the lite composite skips it: no depth copy for nothing - a store of the depth on a tiled GPU every aimed frame)
     if (dofOn) {
       const H = this.halfPart;
       if (!taaOut) {

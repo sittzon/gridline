@@ -823,7 +823,11 @@ void main(){
   // sheet of water running up the sand and back, each stretch of beach at its own moment, a lace of foam at its edge.
   // Not on ice (a frozen lake's shore is snow)
   float shoreH = wp.y - WATER_Y;
-  if (shoreH < 0.7 && snowAmt < 0.5) {
+  if (shoreH < -0.025 && snowAmt < 0.5) {
+    // under the water: what the swash below comes to there (the sheet over it wherever its edge is - the lowest edge is
+    // ~0.009 m - and the rim gone), without its five noises: they had run on every pixel of a seabed in view
+    wetten(col, spec, gloss, 1.0); spec = 1.0; gloss = 160.0; n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.8));
+  } else if (shoreH < 0.7 && snowAmt < 0.5) {
     float wash = 0.22 + 0.18 * vnoise(p * 0.6) + 0.04 * uWind.z / 10.0;
     float swing = 0.5 + 0.5 * sin(uTime * 0.55 + vnoise(p * 0.07) * 6.2831 + vnoise(p * 0.5) * 0.8);
     float run = (0.03 + 0.1 * swing * swing) * (0.7 + 0.05 * uWind.z);   // how high the sheet reaches now (m)
@@ -2306,21 +2310,33 @@ void main(){
   // foam, dirty and broken up: lines of it running in to the shore over the last metre of depth (each a wave breaking,
   // their phase walking toward the beach), a lace at the very edge, round what stands in the water (piers, piles: the
   // contact mask) and round the boats, and on the crests in a strong wind
-  float fn = vnoise(p * 2.4 + vec2(uTime * 0.3, -uTime * 0.2)) * 0.6 + vnoise(p * 7.0 - uTime * 0.5) * 0.4;
-  vec2 pr = mat2(0.8, -0.6, 0.6, 0.8) * p;   // (two octaves turned apart: value noise's square cells showed through the foam's edges)
-  float lace = vnoise(p * 5.0 + vec2(uTime * 0.4, uTime * 0.25)) * 0.55 + vnoise(pr * 12.0 - vec2(uTime * 0.3, -uTime * 0.2)) * 0.45;
-  float runIn = sin(depth * 8.0 + uTime * 1.5 + vnoise(p * 0.15) * 6.2831);
-  float shore = smoothstep(0.9, 0.0, depth) * smoothstep(0.55, 0.95, runIn) * smoothstep(0.35, 0.7, fn)
-              + smoothstep(0.12, 0.0, depth) * smoothstep(0.25, 0.55, lace + 0.15);
   vec2 cuv = (p + uMapSize * 0.5) / uMapSize;
-  float touch = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? texture(uContact, cuv).r : 0.0;
+  float touch = (cuv.x > 0.0 && cuv.x < 1.0 && cuv.y > 0.0 && cuv.y < 1.0) ? textureLod(uContact, cuv, 0.0).r : 0.0;   // (one level: no implicit-LOD read under a condition)
   touch *= touch;
-  // (thick right against what stands in the water, lacy further out; a hull's foam all lace - its wake's spray and
-  // churn are particles too, fx.boatWake - churned faster the faster it goes)
-  float stir = smoothstep(0.5, 0.9, touch + (lace - 0.5) * 0.35) + touch * 0.6 * smoothstep(0.3, 0.8, fn * 0.6 + lace * 0.6 + 0.1 * sin(uTime * 2.3 + dot(p, vec2(3.1, 2.7))));
-  float hf = uHullN > 0 ? hullFoam(p) : 0.0;
-  if (hf > 0.0) stir = max(stir, hf * smoothstep(0.25, 0.7, lace * 0.75 + fn * 0.45 + hf * 0.25));
-  float crest = smoothstep(0.08, 0.16, length(g)) * smoothstep(0.55, 0.75, fn) * smoothstep(6.0, 12.0, uWind.z);
+  float hf = 0.0;
+  if (uHullN > 0) hf = hullFoam(p);   // (an if, not ?: - a ternary may be evaluated on both sides)
+  // Each part only where it can show, the same foam as computing all of them everywhere: open water with no hull near and
+  // a breeze under 6 m/s has none (the shore's lines and lace end at 0.9 and 0.12 m deep, the stir is nothing without a
+  // touch or a hull, the crests nothing under 6 m/s) - most of a sea in view had run five noises and a sin a pixel for it
+  float shore = 0.0, stir = 0.0, crest = 0.0;
+  bool nearFoam = depth < 0.9 || touch > 0.0 || hf > 0.0;
+  if (nearFoam || uWind.z > 6.0) {
+    float fn = vnoise(p * 2.4 + vec2(uTime * 0.3, -uTime * 0.2)) * 0.6 + vnoise(p * 7.0 - uTime * 0.5) * 0.4;
+    if (nearFoam) {
+      vec2 pr = mat2(0.8, -0.6, 0.6, 0.8) * p;   // (two octaves turned apart: value noise's square cells showed through the foam's edges)
+      float lace = vnoise(p * 5.0 + vec2(uTime * 0.4, uTime * 0.25)) * 0.55 + vnoise(pr * 12.0 - vec2(uTime * 0.3, -uTime * 0.2)) * 0.45;
+      if (depth < 0.9) {
+        float runIn = sin(depth * 8.0 + uTime * 1.5 + vnoise(p * 0.15) * 6.2831);
+        shore = smoothstep(0.9, 0.0, depth) * smoothstep(0.55, 0.95, runIn) * smoothstep(0.35, 0.7, fn)
+              + smoothstep(0.12, 0.0, depth) * smoothstep(0.25, 0.55, lace + 0.15);
+      }
+      // (thick right against what stands in the water, lacy further out; a hull's foam all lace - its wake's spray and
+      // churn are particles too, fx.boatWake - churned faster the faster it goes)
+      stir = smoothstep(0.5, 0.9, touch + (lace - 0.5) * 0.35) + touch * 0.6 * smoothstep(0.3, 0.8, fn * 0.6 + lace * 0.6 + 0.1 * sin(uTime * 2.3 + dot(p, vec2(3.1, 2.7))));
+      if (hf > 0.0) stir = max(stir, hf * smoothstep(0.25, 0.7, lace * 0.75 + fn * 0.45 + hf * 0.25));
+    }
+    crest = smoothstep(0.08, 0.16, length(g)) * smoothstep(0.55, 0.75, fn) * smoothstep(6.0, 12.0, uWind.z);
+  }
   float foam = clamp(max(max(shore, crest), stir) + rainCrest * 0.25, 0.0, 1.0);
   col = mix(col, vec3(0.62, 0.6, 0.53) * (uAmbSky * 1.7 + uSunColor * sh * 0.45), min(foam, 1.0) * 0.8);
   float alpha = clamp(1.0 - exp(-depth * mix(1.6, 0.7, uSea)) + fres * 0.5 + foam * 0.6, 0.0, 0.97);   // (clear sea: the sand shows through the shallows)
@@ -3377,6 +3393,7 @@ uniform float uGrain;      // film grain: 1 on, 0 off (Settings > Graphics, gl.g
 uniform vec4 uHeat[6];     // heat shimmer: screen uv.xy, radius (in screen heights), strength
 uniform vec4 uShock[3];    // blast shockwaves: screen uv.xy, ring radius (screen heights), strength
 uniform float uAspect;
+uniform vec2 uSoft;        // the world softened behind the open M map: strength 0..1, the blur's radius in render pixels (a CSS backdrop blur had cost ~2.5 ms a frame at 4K)
 uniform float uMini;       // 0..1 tilt-shift "miniature": sharp band across the middle, blurred top and bottom, toy colours
 uniform sampler2D uRays;   // light shafts (r)
 uniform vec3 uRayCol;      // shaft colour x strength (0 = off)
@@ -3590,6 +3607,11 @@ void main(){
       fl += mix(vec3(0.35, 0.6, 1.0), vec3(1.0, 0.55, 0.25), G[i].w) * disc * G[i].z * 0.12;
     }
     c += fl * uSunFlare.z * vis;
+  }
+  if (uSoft.x > 0.0) {   // a small blur: the centre and four taps on the diagonals, each a 2x2 average (bilinear)
+    vec2 o = uTexel * uSoft.y;
+    vec3 b = (tScene(uv + o).rgb + tScene(uv - o).rgb + tScene(uv + vec2(o.x, -o.y)).rgb + tScene(uv + vec2(-o.x, o.y)).rgb) * 0.2 + c * 0.2;
+    c = mix(c, max(b, vec3(0.0)), uSoft.x);
   }
   if (uMini > 0.0) {
     // shallow depth of field faked in screen space: blur grows away from a band a little below the centre
