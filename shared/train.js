@@ -93,6 +93,9 @@ export function railPieceAt(map, id) {
   }
   return null;
 }
+// up on the line at point i of pts: beside the rails, about as high as they are (on the deck, not under it)
+const upOn = (pts, i, x, y, z) => Math.hypot(pts[i][0] - x, pts[i][2] - z) < RAIL.half + 1.5 && Math.abs(y - pts[i][1]) < 1.6;
+export const onRail = (map, x, y, z) => (map.railways || []).some((rw) => rw.pts.some((_, i) => upOn(rw.pts, i, x, y, z)));
 // where to walk to mend piece id from (x, y, z): the piece itself on the ground; on the deck, up onto it first - from
 // below, the nearer end of the deck inside the combat area (where the line comes down onto the ground), then along the
 // line a few steps at a time (the bots, server/bots.js: they had stood on the ground under a cut in the deck for good);
@@ -106,7 +109,7 @@ export function railMendGoal(map, id, x, y, z, cars = []) {
     if (!rw.deck?.[m]) return at;
     let i0 = 0, bd = Infinity;
     for (let i = 0; i < n; i++) { const d = Math.hypot(pts[i][0] - x, pts[i][2] - z); if (d < bd) { bd = d; i0 = i; } }
-    if (bd < RAIL.half + 1.5 && Math.abs(y - pts[i0][1]) < 1.6) return Math.abs(m - i0) <= 3 ? at : pts[i0 + Math.sign(m - i0) * 3];   // (up on it: along the line)
+    if (upOn(pts, i0, x, y, z)) return Math.abs(m - i0) <= 3 ? at : pts[i0 + Math.sign(m - i0) * 3];   // (up on it: along the line)
     const end = (dir) => { let i = m; while (i + dir >= 0 && i + dir < n && rw.deck[i]) i += dir; return Math.abs(pts[i][2]) < map.playBound && !rw.deck[i] ? i : -1; };
     const ends = [end(-1), end(1)].filter((i) => i >= 0);
     if (!ends.length) return at;

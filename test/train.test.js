@@ -263,7 +263,8 @@ test('a bot engineer goes up onto the deck to mend a cut in it', () => {
   const id = rw.pieces[k], at = railPieceAt(game.map, id), W = WEAPONS[1];
   game.explode(at[0], at[1] + 0.2, at[2], BOOM.ROCKET, W.radius, W.dmg, W.blockDmg, W.blockRadius, -1, KW.LAUNCHER, null, W.vehDmg, -1);
   assert.equal(game.map.alive[id], 0, 'cut');
-  // stood on the ground under it
+  // stood on the ground under it (out of any vehicle it got into in that first second: it had driven off in it)
+  if (p.s.veh >= 0) game.leaveVehicle(p, true);
   const q = p.s, side = [3, -3, 2, -2, 4, -4].find((o) => { const x = at[0] + o, g = game.map.heightAt(x, at[2]); return g > 0.6 && railCut(game.map, x, g, at[2]) !== id; });   // (on dry ground, out of reach: wading under it, a bot had drowned)
   assert.ok(side !== undefined, 'dry ground beside it');
   q.x = at[0] + side; q.z = at[2]; q.y = game.map.heightAt(q.x, q.z); q.vx = q.vy = q.vz = 0;

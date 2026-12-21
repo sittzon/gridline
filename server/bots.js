@@ -34,7 +34,8 @@ export const BOT_STRIKE = { bunker: 1.2, air: 0.4, on: 10, out: 380, alt: 150, l
 export const HELI_BOARD = { reach: 25, alt: 3, speed: 4, chance: 0.4, reroll: 20 };
 import { wrapAngle, clamp } from '../fieldkit/core/math.js';
 import { routeToFlag, parkFor } from './routes.js';
-import { railCut, railPieceAt, railMendGoal, TRAIN } from '../shared/train.js';
+import { footPath, FOOT } from './footpath.js';
+import { railCut, railPieceAt, railMendGoal, onRail, TRAIN } from '../shared/train.js';
 
 // how far bots fight (m): on foot foot + skill * footSkill, at vehicles veh + skill * vehSkill; whoever shot them they
 // answer to avenge (avengeVeh at a vehicle); mounted guns to gun. Their aim's wander grows past steady m, one more
@@ -55,7 +56,7 @@ export class BotBrain {
     this.target = null; this.targetVeh = null; this.reactUntil = 0; this.aimErr = 0.1;
     this.goal = null; this.goalFlag = -1; this.nextGoalTick = 0;
     this.strafe = 1; this.nextStrafe = 0;
-    this.lastPos = [0, 0]; this.stuckCheck = 0; this.detourUntil = 0; this.detourYaw = 0; this.reverseUntil = 0;
+    this.lastPos = [0, 0, 0]; this.stuckCheck = 0; this.detourUntil = 0; this.detourYaw = 0; this.reverseUntil = 0;
     this.burst = 0; this.pauseUntil = 0;
     this.personal = Math.random() - 0.5; // per-bot talent around the server-wide difficulty
     this.updateSkill();
@@ -529,7 +530,7 @@ export class BotBrain {
         mz = 1; if (d > 3) buttons |= BTN.SPRINT;
         if (g.tick > this.stuckCheck) {   // can't get there: give up on this spot
           if (Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]) < 0.4) this.cover = null;
-          this.lastPos[0] = s.x; this.lastPos[1] = s.z; this.stuckCheck = g.tick + TICK_RATE;
+          this.lastPos[0] = s.x; this.lastPos[1] = s.z; this.lastPos[2] = s.y; this.stuckCheck = g.tick + TICK_RATE;
         }
       } else {
         buttons |= BTN.CROUCH;   // in cover: crouch and watch the threat
@@ -600,12 +601,12 @@ export class BotBrain {
         let wantYaw = Math.atan2(-dx, -dz), jump = 0;
         if (g.tick < this.detourUntil) wantYaw = this.detourYaw;
         if (g.tick > this.stuckCheck) {
-          if (Math.hypot(dx, dz) > 2 && Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]) < 1.0) {
+          if (Math.hypot(dx, dz) > 2 && this.stuckOnFoot()) {
             this.detourUntil = g.tick + TICK_RATE * (0.8 + Math.random());
             this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
             jump = BTN.JUMP;
           }
-          this.lastPos[0] = s.x; this.lastPos[1] = s.z;
+          this.lastPos[0] = s.x; this.lastPos[1] = s.z; this.lastPos[2] = s.y;
           this.stuckCheck = g.tick + TICK_RATE;
         }
         this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate, turnRate);
@@ -721,13 +722,12 @@ export class BotBrain {
       else if (Math.random() < 0.01) this.pickGoal();
       if (s.mag[0] < weaponIn(s, 0).mag * 0.4 && s.reserve[0] > 0) buttons |= BTN.RELOAD;
       if (g.tick > this.stuckCheck) {
-        const moved = Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]);
-        if (mz > 0 && moved < 1.0) {
+        if (mz > 0 && this.stuckOnFoot()) {
           this.detourUntil = g.tick + TICK_RATE * (0.8 + Math.random());
           this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
           buttons |= BTN.JUMP;
         }
-        this.lastPos[0] = s.x; this.lastPos[1] = s.z;
+        this.lastPos[0] = s.x; this.lastPos[1] = s.z; this.lastPos[2] = s.y;
         this.stuckCheck = g.tick + TICK_RATE;
       }
       if (g.tick < this.detourUntil && Math.random() < 0.05) buttons |= BTN.JUMP;
@@ -798,6 +798,25 @@ export class BotBrain {
       }
     }
   }
+  // the next point of job j's way on foot to (x, z) (footPath): looked for once, again when it's strayed off it or got
+  // no further along it for 6 s; straight there if there's none
+  footTo(j, x, z) {
+    const g = this.g, s = this.p.s;
+    let w = j.way;
+    if (!w || w.x !== x || w.z !== z || g.tick > w.until || (w.pts && Math.hypot(w.pts[w.k][0] - s.x, w.pts[w.k][1] - s.z) > 5)) {
+      w = j.way = { x, z, k: 0, until: g.tick + TICK_RATE * 6, pts: footPath(g.map, s.x, s.y, s.z, x, z) };
+    }
+    if (!w.pts) return [x, z];
+    while (w.k < w.pts.length - 1 && Math.hypot(w.pts[w.k][0] - s.x, w.pts[w.k][1] - s.z) < 1.2) { w.k++; w.until = g.tick + TICK_RATE * 6; }
+    return w.pts[w.k];
+  }
+  // walking, but hardly anywhere since the last look a second ago (lastPos). Climbing is getting somewhere: up steep
+  // ground (SLOPE) a soldier gains ~0.6 m of height a second and only ~0.5 m along, and taken for stuck a bot turned
+  // off half-way up a bank and slid back down, over and over
+  stuckOnFoot() {
+    const s = this.p.s, L = this.lastPos;
+    return Math.hypot(s.x - L[0], s.z - L[1]) < 1.0 && !(s.onGround && s.y - L[2] > 0.3);
+  }
   // the class gadget (GADGETS) can go now: off cooldown, and fewer than its cap out
   gadgetReady() { const G = GADGETS[this.p.cls]; return !!G && this.g.tick >= this.p.kitReady && this.g.gadgetsOut(this.p) < G.max; }
   engineerComing(v) {
@@ -841,7 +860,9 @@ export class BotBrain {
     } else if (j.kind === 'mend') {   // a cut in the railway: stand at it until it's whole (mendRail in game.js)
       if (g.map.alive[j.id]) return drop('done');
       const at = railPieceAt(g.map, j.id), go = railMendGoal(g.map, j.id, s.x, s.y, s.z, g.vehicles.filter((v) => VDEF[v.type].rail).map((v) => [v.x, v.z]));   // (a cut in the deck: up onto it first)
-      tx = go[0]; tz = go[2]; d = Math.hypot(at[0] - s.x, at[2] - s.z);
+      const to = go !== at && onRail(g.map, s.x, s.y, s.z) && Math.hypot(at[0] - s.x, at[2] - s.z) < FOOT.reach ? at : go;   // (up on it: along it to the cut)
+      [tx, tz] = go !== at ? this.footTo(j, to[0], to[2]) : [go[0], go[2]];
+      d = Math.hypot(at[0] - s.x, at[2] - s.z);
       if ((this.target || this.targetVeh) && d > 12) return drop('fight');
       near = railCut(g.map, s.x, s.y, s.z, TRAIN.fix.reach - 0.5) === j.id;
     } else if (j.kind === 'base') {   // a downed block of the base: stand beside it, still, until it's back (then the next)
@@ -872,14 +893,18 @@ export class BotBrain {
       return true;
     }
     let wantYaw = want, jump = 0;
+    // (up on the railway's deck: never a sidestep, which ran off its edge - a jump, straight on, over the slab's lip)
+    const up = j.kind === 'mend' && onRail(g.map, s.x, s.y, s.z);
+    if (up) this.detourUntil = 0;
     if (g.tick < this.detourUntil) wantYaw = this.detourYaw;
     if (g.tick > this.stuckCheck) {
-      if (Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]) < 1.0) {
+      if (up && this.stuckOnFoot()) jump = BTN.JUMP;
+      else if (this.stuckOnFoot()) {
         this.detourUntil = g.tick + TICK_RATE * (0.8 + Math.random());
         this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
         jump = BTN.JUMP;
       }
-      this.lastPos[0] = s.x; this.lastPos[1] = s.z;
+      this.lastPos[0] = s.x; this.lastPos[1] = s.z; this.lastPos[2] = s.y;
       this.stuckCheck = g.tick + TICK_RATE;
     }
     this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate * 1.5, turnRate * 1.5);
