@@ -1543,6 +1543,7 @@ const CONN = {
   update: { icon: 'update', title: 'NEW VERSION', tone: 'accent', busy: true },
   full: { icon: 'full', title: 'SERVER FULL', tone: 'danger' },
   kicked: { icon: 'stop', title: 'DISCONNECTED', tone: 'danger' },
+  graphics: { icon: 'update', title: 'RESTORING GRAPHICS', tone: 'warn', busy: true },   // (a lost WebGL context, rebuilt in place: main.js glLoss)
 };
 // a line of text's wait state (a kick's reason, mostly: server/lobby.js and game.js word them)
 function connKind(t) {

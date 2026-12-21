@@ -379,16 +379,65 @@ function loadingStep() {
 boot('main.js running');
 startShaders(canvas);   // the shaders compile while the socket opens and the map builds (the Renderer takes them over)
 boot('shaders started');
-// no WebGL2, or a lost context (a phone backgrounding the tab, a GPU reset): say so and offer a reload, never a black
-// screen or an endless "Connecting…". A restored context reloads by itself (the renderer isn't rebuilt in place).
+// no WebGL2, or a lost context that never comes back: say so and offer a reload, never a black screen or an endless
+// "Connecting…". A lost context that's restored is rebuilt in place (glLoss below).
 function graphicsFailed(msg) {
   const el = $('#fatal'); el.querySelector('p').textContent = msg; el.hidden = false;
   $('#play').disabled = true;
 }
 $('#fatalReload').addEventListener('click', () => location.reload());
 if (!canvas.getContext('webgl2')) graphicsFailed('This browser or device can’t run WebGL2, which Gridline needs. Try an up-to-date Chrome, Edge, Firefox or Safari.');
-canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); telemetry?.event('contextLost', { inGame: !!G.inGame, size: renderer ? `${renderer.w}x${renderer.h}` : null }); graphicsFailed('The graphics were reset by the device.'); });
-canvas.addEventListener('webglcontextrestored', () => location.reload());
+// ---- a lost WebGL context, rebuilt in place ----
+// A phone short of memory, a GPU reset or a driver update takes the context away (telemetry's 'contextLost'). The page
+// had shown a reload button and reloaded when it came back: the match, the map and everything downloaded gone. Now the
+// frame stops drawing while it's lost (frameBody: the socket, snapshots and events go on underneath), the card says
+// RESTORING GRAPHICS, and when the browser gives it back (preventDefault on the loss asks for that) the renderer is made
+// again on the map in hand: the shaders handed to the driver again, the mesh packs installed again (from the HTTP or
+// service worker's cache), the characters from the data kept in CHARS, the HD textures from what hdtex prepared, the
+// governor's step, and the static instances rebuilt in full. What lived only on the GPU - decals, scorch, particles'
+// buffers - starts clean. Not restored within GL_LOSS.wait, or lost again too often (GL_LOSS.most in GL_LOSS.window),
+// the old reload card. BF.loseContext(ms) loses it and gives it back after ms to try it.
+const GL_LOSS = { wait: 8000, most: 3, window: 300000 };
+const glLoss = { down: false, at: 0, times: [], timer: 0, rebuilding: false };
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();   // (asks the browser for a restore)
+  const now = performance.now();
+  glLoss.times = glLoss.times.filter((t) => now - t < GL_LOSS.window); glLoss.times.push(now);
+  telemetry?.event('contextLost', { inGame: !!G.inGame, size: renderer ? `${renderer.w}x${renderer.h}` : null, n: glLoss.times.length });
+  if (!renderer || glLoss.times.length > GL_LOSS.most) { graphicsFailed('The graphics were reset by the device.'); return; }   // (before the world: nothing to keep; too often: something's wrong)
+  glLoss.down = true; glLoss.at = now;
+  hud.setConn({ kind: 'graphics', detail: 'The device reset the graphics · picking up where you were…' });
+  clearTimeout(glLoss.timer);
+  glLoss.timer = setTimeout(() => { if (glLoss.down) graphicsFailed('The graphics were reset by the device and didn’t come back.'); }, GL_LOSS.wait);
+});
+canvas.addEventListener('webglcontextrestored', () => {
+  clearTimeout(glLoss.timer);
+  if (!glLoss.down || !renderer || !map) { location.reload(); return; }
+  rebuildGraphics().catch((e) => { console.error(e); graphicsFailed('The graphics couldn’t be restored: ' + (e?.message || e)); });
+});
+async function rebuildGraphics() {
+  glLoss.rebuilding = true;
+  const old = renderer, t0 = performance.now();
+  startShaders(canvas);   // (handed to the driver again, compiling side by side while the rest is made)
+  for (const k of Object.keys(MESH)) delete MESH[k];   // (the names point at the old renderer's shape ids)
+  renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto');
+  renderer.titleLight = old.titleLight; renderer.setPostFx(settings.post); renderer.stageMark = pm;
+  if (gov) { renderer.maxScale = targetScale(gpuPolicy()); gov.apply(gov.state); } else { renderer.maxScale = old.maxScale; renderer.absScale = old.absScale; }
+  renderer.resize(true);
+  instCache.clear(); meshesChanged();
+  depotPads();   // (the ground splats under depots and the wreck: the terrain's own, made again)
+  hdtex.attach(renderer);
+  G.staticDirty = true; G.staticFull = 'context'; G.mapImageDue = true;
+  // the meshes: every pack again, the scenery's for this biome after the far levels (loadShowMeshes)
+  showMeshes.asked.clear(); showMeshes.far = false;
+  installing = Promise.resolve();
+  const packs = streamMeshes(undefined, async (meshes, pack, k) => { await installPack(meshes); if (k === 0) { showMeshes.far = true; loadShowMeshes(); } }, undefined, { onManifest: (m) => { showMeshes.manifest = m; } });
+  if (CHARS) await renderer.initCharacters(CHARS);
+  glLoss.down = false; glLoss.rebuilding = false;   // (drawing again: what's still streaming in draws as it arrives, as at a page load)
+  hud.setConn('');
+  await packs.catch((e) => console.warn('meshes after a context loss:', e?.message || e));
+  telemetry?.event('contextRestored', { ms: Math.round(performance.now() - t0), lostMs: Math.round(t0 - glLoss.at) });
+}
 // the big downloads (the meshes' first pack ~2.4 MB, characters ~9 MB + textures) are requested now, alongside building
 // the map and compiling the shaders, not after them; they're only read and parsed once the world is up (streamDetail),
 // so the work doesn't hold up the welcome and the first frame. The meshes come in packs (tools/blender/model-packs.js):
@@ -7521,6 +7570,7 @@ function musicLevel() {
   audio.world(G.inGame ? 1 : 0, G.inGame ? 0.4 : 0.15);
 }
 function frameBody(now) {
+  if (glLoss.down) { lastFrame = now; musicLevel(); return; }   // (the context lost: nothing drawn until it's rebuilt; the network goes on underneath)
   if (prof.on) prof.t = performance.now();   // (every frame restarts the profiler's clock, the menu's too: a mark there - the static rebuild's - mustn't count the time since the last game frame; prof.frame() below counts the frame)
   const raw = now - lastFrame;
   if (renderer && !gov) startGovernor();
@@ -11681,6 +11731,14 @@ window.BF = { hdtex, iconSheet, get governor() { return gov; }, get input() { re
   // taa(on, upscale): temporal anti-aliasing (renderer.taaJitter / taaResolve) whatever the setting, rendering
   // 1 / upscale a side of the output; taa() hands it back to Settings > Post effects
   turnDraw: TURN_DRAW,   // the drawn turn of others' soldiers (updateRemote): { k, yaw, pitch }; yaw: 1e9 draws them as before
+  // the next drawn frame of the 3D view alone (no HUD), at the render size, as a Blob: tools/splash's share image
+  // (read right after it's drawn, before it's composited; the frame fills the canvas's lower left renderer.w x h - the
+  // targets are kept at the top step's size - so that part, at that size)
+  grab(type = 'image/png', q = 0.95) {
+    return new Promise((done) => { G.captureNext = () => { const { w, h } = renderer; createImageBitmap(canvas, 0, canvas.height - h, w, h).then((bm) => { const c = new OffscreenCanvas(w, h); c.getContext('2d').drawImage(bm, 0, 0); return c.convertToBlob({ type, quality: q }); }).then(done); }; });
+  },
+  // the WebGL context lost now and given back after ms (glLoss: rebuilt in place); ms < 0 never gives it back
+  loseContext(ms = 1000) { const x = renderer?.gl.getExtension('WEBGL_lose_context'); if (!x) return 'no WEBGL_lose_context'; x.loseContext(); if (ms >= 0) setTimeout(() => x.restoreContext(), ms); return 'lost'; },
   taa(on, upscale = 1) { if (on === undefined) { renderer.taaDev = false; renderer.applyQuality(); return 'TAA as set'; } renderer.taaDev = true; renderer.taa = !!on; renderer.upscale = upscale; renderer.resize(true); return { render: [renderer.w, renderer.h], output: [renderer.ow, renderer.oh] }; },
   bench(opts) { return benchViewsHere(opts).then((rows) => { telemetry?.bench({ source: 'console', kind: 'views', ...benchContext(), views: rows }); return rows; }); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing

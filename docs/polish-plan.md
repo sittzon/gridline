@@ -965,10 +965,24 @@ From the pause menu in a private match or as a viewer: free flight, field of vie
 - **Errors reported:** `window.onerror` and unhandled rejections as telemetry events with the build's commit, so a
   broken client is known the day it breaks. A WebGL context loss recovers in place (rebuild the renderer from the
   map in hand) instead of reloading.
+  *Done (2026-12-21):* the errors were already telemetry's (`error` events, `stalls`). **The context loss:** the frame
+  stops drawing while it's lost (the socket and the timeline go on), the wait card says RESTORING GRAPHICS, and when
+  the browser gives it back the renderer is made again on the map in hand (`glLoss` / `rebuildGraphics` in `main.js`:
+  the shaders, the mesh packs from the cache, the characters from `CHARS`, the HD textures, the governor's step, a
+  full static rebuild; decals and scorch start clean); not back within 8 s, or a fourth loss in five minutes, the old
+  reload card. Telemetry `contextLost` / `contextRestored`; `BF.loseContext(ms)` to try it. Tried in Chrome in play:
+  back in ~0.5 s with everything drawn, the soldier still alive.
 - **A release sweep**, written down and walked before a build goes from qa to main: five biomes, three device
   classes, the ten moments, the reel, the lab's checks at zero warnings.
 - **First impressions:** app icons and splash screens for the PWA and the desktop app, a share image and
   description for links, a 30-second trailer cut from the ten moments with photo mode.
+  *Done (2026-12-21), the splash screens and share image* (`tools/splash/`): iOS start-up images for 21 screen
+  sizes in both orientations (`public/splash/`, the title's wordmark on its ink with faint contours, 64-colour PNGs,
+  3.2 MB for all, one fetched per device, kept out of the service worker), the manifest's colours matched to them
+  (Android draws its own splash from the manifest), and the link preview (`public/share.jpg`, 1200 x 630: a frame
+  of the game - `BF.grab()` - with the wordmark and two lines; `og:` and `twitter:` tags, relative, since the server
+  doesn't know its own address: Facebook and LinkedIn want an absolute one). Still open: the desktop app's icons and
+  the trailer.
 - **Curated maps:** the ten-map set (two per biome) each given an art pass once Stages 2-3 are in: dressing at the
   flags, a signature view, a default hour and weather that flatters it.
 

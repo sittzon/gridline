@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Gridline splash and share images</title>
+<style>body { background: #222; color: #ddd; font: 13px system-ui; } canvas { max-width: 300px; margin: 4px; border: 1px solid #444; }</style>
+<p id="msg">Drawing…</p>
+<div id="out"></div>
+<script type="module">
+// Drawn in the title's own look (public/style.css): the ink background, the GRID / LINE wordmark - LINE in the
+// accent with its rule through it - the tag under it, and faint contour lines as on the title's map sheet.
+const INK = '#0b0f0d', FG = '#e9ece4', ACCENT = '#f2c14e', DIM = 'rgba(233, 236, 228, 0.6)';
+const FONT = '"Bahnschrift", "DIN Alternate", "Barlow Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif';
+// iOS's screens: CSS width x height (portrait) and pixel ratio; each gets a portrait and a landscape image
+const SPLASH = [
+  [320, 568, 2], [375, 667, 2], [414, 736, 3], [375, 812, 3], [414, 896, 2], [414, 896, 3], [390, 844, 3], [428, 926, 3],
+  [393, 852, 3], [430, 932, 3], [402, 874, 3], [440, 956, 3],
+  [744, 1133, 2], [768, 1024, 2], [810, 1080, 2], [834, 1112, 2], [820, 1180, 2], [834, 1194, 2], [834, 1210, 2],
+  [1024, 1366, 2], [1032, 1376, 2],
+];
+
+// faint contour lines: closed wobbly rings round two hills, as a map sheet's
+function contours(g, w, h, alpha) {
+  g.save(); g.strokeStyle = `rgba(233, 236, 228, ${alpha})`; g.lineWidth = Math.max(1, Math.min(w, h) / 900);
+  const s = Math.min(w, h), hills = [[w * 0.22, h * 0.7, 1], [w * 0.8, h * 0.3, 0.8]];
+  for (const [cx, cy, k] of hills) for (let r = 1; r <= 9; r++) {
+    g.beginPath();
+    for (let i = 0; i <= 96; i++) {
+      const a = (i / 96) * Math.PI * 2, rr = r * s * 0.055 * k * (1 + 0.12 * Math.sin(a * 3 + r) + 0.07 * Math.sin(a * 5 - r * 0.7));
+      const x = cx + Math.cos(a) * rr * 1.35, y = cy + Math.sin(a) * rr;
+      i ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.stroke();
+  }
+  g.restore();
+}
+// the wordmark: GRID light over LINE bold in the accent, a rule through LINE; size = the cap height of a line in px.
+// align 'center' or 'left' at x; y the top. -> its bottom
+function wordmark(g, x, y, size, align = 'center', tag = 'COMBINED-ARMS CONQUEST') {
+  const lh = size * 0.86;
+  g.textBaseline = 'alphabetic'; g.textAlign = align;
+  g.fillStyle = FG; g.font = `300 ${size}px ${FONT}`; g.letterSpacing = `${size * 0.02}px`;
+  g.fillText('GRID', x, y + lh);
+  g.font = `800 ${size}px ${FONT}`;
+  const wLine = g.measureText('LINE').width, x0 = align === 'center' ? x - wLine / 2 : x;
+  g.globalAlpha = 0.5; g.fillStyle = ACCENT;
+  g.fillRect(x0 - (align === 'center' ? size * 0.12 : size * 0.3), y + lh * 2 - size * 0.48 - size * 0.01, wLine + size * (align === 'center' ? 0.24 : 0.38), Math.max(2, size * 0.02));
+  g.globalAlpha = 1;
+  g.fillText('LINE', x, y + lh * 2);
+  let bottom = y + lh * 2;
+  if (tag) {
+    const ts = Math.max(11, size * 0.11);
+    g.font = `400 ${ts}px ${FONT}`; g.letterSpacing = `${ts * 0.42}px`; g.fillStyle = DIM;
+    g.fillText(tag, x + (align === 'center' ? ts * 0.21 : 0), bottom + ts * 2.1);
+    bottom += ts * 2.1;
+  }
+  g.letterSpacing = '0px';
+  return bottom;
+}
+const blob = (c, type, q) => new Promise((r) => c.toBlob(r, type, q));
+async function save(name, c, type = 'image/png', q) {
+  const b = await blob(c, type, q);
+  await fetch(`/save/${name}`, { method: 'POST', body: b });
+  c.title = name; document.getElementById('out').append(c);
+}
+
+async function splash(w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = INK; g.fillRect(0, 0, w, h);
+  contours(g, w, h, 0.05);
+  const size = Math.min(w, h) * (w > h ? 0.2 : 0.17);
+  const lh = size * 0.86, ts = Math.max(11, size * 0.11), tall = lh * 2 + ts * 2.1;
+  wordmark(g, w / 2, h / 2 - tall / 2 - size * 0.1, size);
+  await save(`splash/${w}x${h}.png`, c);
+}
+
+async function share() {
+  const W = 1200, H = 630, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = INK; g.fillRect(0, 0, W, H);
+  const img = new Image(); img.src = '/backdrop.jpg';
+  try {
+    await img.decode();
+    const k = Math.max(W / img.width, H / img.height), iw = img.width * k, ih = img.height * k;
+    g.drawImage(img, (W - iw) / 2, (H - ih) / 2, iw, ih);
+  } catch { contours(g, W, H, 0.08); }   // (no backdrop taken yet)
+  // the left darkened for the wordmark, a vignette round the edges
+  const lg = g.createLinearGradient(0, 0, W * 0.62, 0);
+  lg.addColorStop(0, 'rgba(11, 15, 13, 0.88)'); lg.addColorStop(0.55, 'rgba(11, 15, 13, 0.55)'); lg.addColorStop(1, 'rgba(11, 15, 13, 0)');
+  g.fillStyle = lg; g.fillRect(0, 0, W, H);
+  const vg = g.createRadialGradient(W * 0.6, H * 0.5, H * 0.35, W * 0.6, H * 0.5, W * 0.75);
+  vg.addColorStop(0, 'rgba(0, 0, 0, 0)'); vg.addColorStop(1, 'rgba(0, 0, 0, 0.3)');
+  g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  const bottom = wordmark(g, 72, 150, 132, 'left', 'COMBINED-ARMS CONQUEST');
+  g.font = `400 22px ${FONT}`; g.fillStyle = FG; g.letterSpacing = '1px';
+  g.fillText('Tanks, helicopters and soldiers on maps you can tear down.', 74, bottom + 58);
+  g.fillStyle = DIM; g.fillText('Play it in your browser.', 74, bottom + 92);
+  g.letterSpacing = '0px';
+  await save('share.jpg', c, 'image/jpeg', 0.88);
+}
+
+const links = [];
+for (const [cw, ch, r] of SPLASH) {
+  for (const land of [false, true]) {
+    const w = (land ? ch : cw) * r, h = (land ? cw : ch) * r;
+    await splash(w, h);
+    links.push(`<link rel="apple-touch-startup-image" href="/splash/${w}x${h}.png" media="(device-width: ${cw}px) and (device-height: ${ch}px) and (-webkit-device-pixel-ratio: ${r}) and (orientation: ${land ? 'landscape' : 'portrait'})">`);
+  }
+}
+await share();
+await fetch('/links', { method: 'POST', body: links.join('\n') + '\n' });
+await fetch('/done', { method: 'POST' });
+document.getElementById('msg').textContent = `Done: ${links.length} splash images and share.jpg`;
+</script>
