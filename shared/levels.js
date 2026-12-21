@@ -231,7 +231,8 @@ function coastLevel() {
       top: 16, shore: 9, sea: -9, relief: 0.5, rise: 10, riseOver: 200,
       // the country inland: rolling hills and four peaks - Watch Hill in the middle between the HQ and the village (its
       // top broken into ledges), a ridge's head north-west by flag A, a crag south of F, and a rise behind the village
-      hills: { amp: 9, scale: 150, from: 55, to: 130, peaks: [
+      // (calm round the village and the inland flags and HQs: their levelled sites meet the hills without a bank)
+      hills: { amp: 9, scale: 150, from: 55, to: 130, calm: [[-20, 45, 34, 50], [-150, -125, 24, 30], [-110, 175, 24, 30], [-235, 25, 22, 30], [80, 225, 22, 30]], peaks: [
         { x: -95, z: -35, h: 28, r: 60, crag: 0.6 }, { x: -245, z: -115, h: 20, r: 48, crag: 0.3 },
         { x: -60, z: 250, h: 22, r: 55, crag: 0.5 }, { x: 40, z: 150, h: 13, r: 42 },
       ] },

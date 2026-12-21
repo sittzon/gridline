@@ -117,7 +117,8 @@ export function makeCoast(C, seed) {
   // the country inland (C.hills): rolling hills and a few peaks rising over the plateau, eased in from `from` to `to` m
   // in from the coast, so the cliffs and what stands on their edge keep their height. Rolling: `amp` m of soft swells
   // and broken ridges `scale` m apart; each peak { x, z, h, r, crag }: a dome h m high r m round, steepening to a
-  // rocky top broken into ledges (crag 0..1)
+  // rocky top broken into ledges (crag 0..1); calm: [[x, z, r, ease]] where the hills ease away to nothing (the flags'
+  // and HQs' levelled sites, which would otherwise cut steep banks into them)
   const H = C.hills;
   const hillsAt = (x, z, d) => {
     if (!H) return 0;
@@ -134,6 +135,7 @@ export function makeCoast(C, seed) {
       if (P.crag && dome > 0.35) { const step = 3.2, q = p / step, t = q - Math.floor(q); p = (Math.floor(q) + smoothstep(0.25, 0.75, t)) * step * P.crag + p * (1 - P.crag); }   // (ledges near the top)
       h = Math.max(h, h * 0.4 + p * kp);
     }
+    for (const [cx, cz, r, ease] of H.calm ?? []) { const dd = Math.hypot(x - cx, z - cz); if (dd < r + ease) h *= smoothstep(r, r + ease, dd); }
     return h;
   };
   const coastShape = (x, z, land) => {

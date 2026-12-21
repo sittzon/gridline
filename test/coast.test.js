@@ -39,6 +39,8 @@ test('coast: the harbour has both sides\' boats, the battery its guns', () => {
   const boats = map.vehicleSpawns.filter((v) => v.type === 4);
   assert.deepEqual([0, 1].map((t) => boats.filter((v) => v.team === t).length), [2, 2]);
   for (const v of boats) assert.ok(map.heightAt(v.x, v.z) < -0.8, 'each boat afloat');
+  // the jetties run out from the cove's beach (the battery's earth banks once filled the cove and left them 4 m stubs)
+  for (const j of map.jetties) assert.ok(Math.hypot(j.b[0] - j.a[0], j.b[1] - j.a[1]) > 10 && j.a[0] < 85, `a jetty out from the beach (${j.a.map((v) => v.toFixed(0))} to ${j.b.map((v) => v.toFixed(0))})`);
   assert.equal(map.battery.guns.length, 3);
   assert.equal(map.battery.posts.length, 1);
   for (const g of map.battery.guns) {

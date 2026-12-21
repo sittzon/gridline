@@ -36,12 +36,13 @@ export function buildBattery(ctx, A) {
     });
   };
   // earth heaped against a structure's sides and back (local footprint x0..x1, z0..z1, its front at z0) up to `top`,
-  // falling away at `slope`; none ahead of its front, and none behind it within `gap` of its middle (its doors)
-  const bank = (F, x0, z0, x1, z1, top, slope, gap) => {
-    const r = Math.hypot(x1 - x0, z1 - z0) / 2 + top / slope + 4, cx = toWorldX(F, (x0 + x1) / 2, (z0 + z1) / 2), cz = toWorldZ(F, (x0 + x1) / 2, (z0 + z1) / 2);
+  // falling away at `slope` down to its pad's height `base` (its reach: no further); none ahead of its front, none
+  // behind it within `gap` of its middle (its doors), and never on the shore or the sea
+  const bank = (F, x0, z0, x1, z1, top, slope, gap, base) => {
+    const reach = (top - base) / slope + 1, r = Math.hypot(x1 - x0, z1 - z0) / 2 + reach + 2, cx = toWorldX(F, (x0 + x1) / 2, (z0 + z1) / 2), cz = toWorldZ(F, (x0 + x1) / 2, (z0 + z1) / 2);
     nodes(cx - r, cz - r, cx + r, cz + r, (x, z, h) => {
       const lx = toLocalX(F, x, z), lz = toLocalZ(F, x, z), dx = Math.max(x0 - lx, 0, lx - x1), dz = Math.max(z0 - lz, 0, lz - z1), d = Math.hypot(dx, dz);
-      if (d <= 0.01) return undefined;   // (under it: as levelled)
+      if (d <= 0.01 || d > reach || h < 1) return undefined;   // (under it: as levelled; past its foot; the shore and the sea)
       let k = dx <= 0 && lz < z0 ? 0 : smoothstep(z0, z0 + 4, lz);   // none ahead of the front, rising along the sides from it
       if (lz > z1 - 0.5) k *= smoothstep(gap, gap + 1.2, Math.abs(lx - (x0 + x1) / 2));   // the court behind (its retaining walls hold the earth back)
       const t = top - (d - 0.6) * slope, want = h + (t - h) * k;
@@ -105,7 +106,7 @@ export function buildBattery(ctx, A) {
     }
     box(-4.6, y0, Zb + 5.2, 4.6, y0 + 2.4, Zb + 6.0);   // the blast wall before the doors
     for (const [x, z, sx, sy, sz] of [[-8, 2, 0.8, 1.2, 0.8], [8, 2, 0.8, 1.2, 0.8], [3, -4, 0.35, 1.6, 0.35], [-2, 6, 1.6, 0.6, 1.0]]) box(x - sx / 2, y0 + RT, z - sz / 2, x + sx / 2, y0 + RT + sy, z + sz / 2);   // vents, the periscope, a hatch
-    bank(F, -X, Zf - VIS, X, Zb, y0 + RT, 0.46, CW + 0.6);
+    bank(F, -X, Zf - VIS, X, Zb, y0 + RT, 0.46, CW + 0.6, y0);
     keepOut(F, -X - 1, Zf - VIS - 1, X + 1, Zb + CL + 1);
     if (G.bombed) for (const [x, z, r, d] of [[-6, Zf - 14, 6, 1.8], [10, Zf - 9, 5, 1.4], [3, Zf - 22, 4.5, 2.2], [16, Zb + 8, 6.5, 2.0], [-12, Zb + 12, 4.5, 1.2]]) crater(toWorldX(F, x, z), toWorldZ(F, x, z), r, d);
   }
@@ -128,7 +129,7 @@ export function buildBattery(ctx, A) {
     box(-X, y0 + 6.6, Zf - 1.6, X, y0 + 7.6, Zb);   // the roof, its visor out over the slit
     fixed(F, -1.25, y0 + 7.6, -1.85, 1.25, y0 + 8.8, 0.65, C);   // (the cupola: the client draws it)
     out.posts.push({ x: toWorldX(F, 0, -0.6), y: y0 + 7.6, z: toWorldZ(F, 0, -0.6), yaw: P.yaw });
-    bank(F, -X, Zf, X, Zb, y0 + 3, 0.6, 3);
+    bank(F, -X, Zf, X, Zb, y0 + 3, 0.6, 3, y0);
     keepOut(F, -X - 1, Zf - 2, X + 1, Zb + 1);
   }
   // ---- the ammunition bunker: 9 x 6, 3 m high, half in the ground, its door at one end
@@ -141,7 +142,7 @@ export function buildBattery(ctx, A) {
     box(-X, y0, Z - 0.8, X, y0 + 3, Z); box(-X, y0, -Z + 0.8, -X + 0.8, y0 + 3, Z - 0.8); box(X - 0.8, y0, -Z + 0.8, X, y0 + 3, Z - 0.8);
     box(-X, y0 + 3, -Z, X, y0 + 3.8, Z);
     for (const sd of [-1, 1]) box(sd * 1.6 - 0.3, y0 - 0.3, -Z - 4, sd * 1.6 + 0.3, y0 + 2.2, -Z);   // the entrance's revetted cut
-    bank(F, -X, -Z, X, Z, y0 + 3.6, 0.42, 0);
+    bank(F, -X, -Z, X, Z, y0 + 3.6, 0.42, 0, y0);
     keepOut(F, -X - 1, -Z - 5, X + 1, Z + 1);
   }
   // ---- the flak pit: a ring of concrete 1.3 m high round an 8 m pit, its ammunition niches, the way in at the back
@@ -159,7 +160,7 @@ export function buildBattery(ctx, A) {
       fixed(S, -ch / 2, y0, 0, ch / 2, y0 + 1.3, 0.9, C);
     }
     fixed(F0, -0.6, y0, -0.6, 0.6, y0 + 0.9, 0.6, C);   // the gun's pedestal
-    bank(F0, -R, -R, R, R, y0 + 1.1, 0.4, 1.5);
+    bank(F0, -R, -R, R, R, y0 + 1.1, 0.4, 1.5, y0);
     rects.push([K.x - R - 1, K.z - R - 1, K.x + R + 1, K.z + R + 1]);
   }
   return out;
