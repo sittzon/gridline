@@ -1014,7 +1014,19 @@ function pushSoldierRow(p, def, lod) {
 // vehicle mesh detail by distance (0 full, 1 mid, 2 far); the low preset steps down sooner
 // the title screen draws lighter than the setting (titlePreset: low, medium on a desktop), soldiers and vehicles too
 const viewQuality = () => (G.inGame || settings.gfx !== 'auto' ? renderer?.stepPreset || settings.quality : titlePreset(settings.quality));   // (a preset picked by hand shows on the title too)
-const vehLod = (d) => { const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK; return d < 20 * k ? 0 : d < 56 * k ? 1 : 2; };
+// A vehicle's detail level, by its distance and its size on screen, as a soldier's middle level is (soldierLod): the
+// bands (20 m and 56 m on high, sooner on medium and low) are a 1080-line view's at the default 78 degrees, and a
+// smaller render or a wider view takes a vehicle's level as though it stood that much further off, never nearer
+// (an Intel laptop at 806x433 had drawn the HQ yard's tanks, jeeps and helicopters 8-33 m off at full detail and the
+// middle level: ~120k of the moving-objects pass's ~150k triangles); aimed through a scope it counts as near
+// (lookNear). BF.vehPx = false: by distance alone, as before
+const VEH_REF_H = 1080, VEH_REF_T = Math.tan((78 * Math.PI) / 360);
+const vehLod = (d) => {
+  const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK, c = renderer?.cam;
+  const px = window.BF?.vehPx !== false && c?.fov && renderer.h ? d * (VEH_REF_H / renderer.h) * (Math.tan(c.fov / 2) / VEH_REF_T) : 0;
+  const dd = window.BF?.vehPx === false ? d : Math.max(lookNear(d), px);
+  return dd < 20 * k ? 0 : dd < 56 * k ? 1 : 2;
+};
 const VM_PARTS = new Float32Array(64 * 16), VM_MUZZLE = [0, 0, 0];
 let vmPartCount = 0;
 const flagUniform = new Float32Array(24);   // up to 6 flags (map.js places 4-6); see uFlags in shaders.js

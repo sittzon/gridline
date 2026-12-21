@@ -317,6 +317,7 @@ Done when `npm run test:quick` passes and QA's iPhone `render` is back to ~1.2-1
 | Paired pass test | Each pass off beside the full frame, median of the differences |
 | Blast test | `?blasttest`, an explosion's and a collapse's parts one by one |
 | Grass floor | The low preset's light grass, `GRASS_FLOOR`, which relief can't remove |
+| Vehicle detail by size | A vehicle's level follows its size on screen as well as its distance: a third fewer triangles in the moving-objects pass at an HQ at 556x300 |
 
 **Phase 2: phone hitches (M).** A1 from the shot test's answer, A2, A5. Done when the iPhone shows under 20
 hitches a minute in play and the iPad under 60, with no frame over 100 ms around a shot in `?shottest`.
