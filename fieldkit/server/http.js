@@ -1,6 +1,8 @@
-// Small HTTP helpers for a game server: JSON replies, loopback-only routes, a local admin endpoint, LAN addresses.
+// Small HTTP helpers for a game server: JSON replies, the client's address, loopback-only routes, a local admin
+// endpoint, LAN addresses.
 import { networkInterfaces } from 'node:os';
 import { timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 
 export function sendJson(res, status, data, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers });
@@ -10,6 +12,14 @@ export function sendJson(res, status, data, headers = {}) {
 // the request target's path, or null when it doesn't parse as a URL (GET //): anyone can send one, so answer 400
 export function requestPath(req) {
   try { return new URL(req.url, 'http://x').pathname; } catch { return null; }
+}
+
+// The client's address, for limits kept per address. header: one the proxy in front sets to the client's own address,
+// replacing any a client sent (e.g. 'cf-connecting-ip'); trustProxy: X-Forwarded-For's first entry (a proxy that passes
+// a client's own X-Forwarded-For on lets the client pick it). Each only if it's an IP address; else the socket's.
+export function clientAddress(req, { header = '', trustProxy = false } = {}) {
+  const ip = (v) => { const s = String(v ?? '').trim(); return isIP(s) ? s : ''; };
+  return (header && ip(req.headers[header.toLowerCase()])) || (trustProxy && ip(String(req.headers['x-forwarded-for'] ?? '').split(',')[0])) || req.socket.remoteAddress || '';
 }
 
 // a request from this machine, addressed to it by a loopback name, and not relayed by a proxy

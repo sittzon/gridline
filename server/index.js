@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createStaticHost } from '../fieldkit/server/static.js';
 import { attachWebSockets } from '../fieldkit/server/sockets.js';
 import { startLoop } from '../fieldkit/server/loop.js';
-import { sendJson, requestPath, fromLocalTool, adminRoute, lanAddresses } from '../fieldkit/server/http.js';
+import { sendJson, requestPath, clientAddress, fromLocalTool, adminRoute, lanAddresses } from '../fieldkit/server/http.js';
 import { Game } from './game.js';
 import { Lobby } from './lobby.js';
 import { runCommand } from './commands.js';
@@ -37,6 +37,14 @@ const DEV = env.DEV === '1';
 const MAX_CONN_PER_IP = Number(env.MAX_CONN_PER_IP || 6);
 const ALLOWED_ORIGINS = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
 const TRUST_PROXY = env.TRUST_PROXY === '1';
+// CLIENT_IP_HEADER: a header the proxy in front sets to each client's own address, replacing any the client sent
+// (Cloudflare: CF-Connecting-IP). The per-address limits go by it: sockets (MAX_CONN_PER_IP), matches made, wrong codes,
+// telemetry. Behind a proxy that hides the address (OrbStack's port forward hands traefik every connection from the
+// docker network's gateway) they'd otherwise treat every player as one. Only set it where nothing but that proxy can
+// reach the server: anyone else could send the header and pick an address.
+const CLIENT_IP_HEADER = (env.CLIENT_IP_HEADER || '').trim().toLowerCase();
+if (CLIENT_IP_HEADER && !/^[a-z0-9-]+$/.test(CLIENT_IP_HEADER)) { console.error(`gridline: CLIENT_IP_HEADER is a header's name (e.g. CF-Connecting-IP), not ${JSON.stringify(env.CLIENT_IP_HEADER)}`); process.exit(1); }
+const ipOf = (req) => clientAddress(req, { header: CLIENT_IP_HEADER, trustProxy: TRUST_PROXY });
 // HTTPS beside HTTP: TLS_CERT and TLS_KEY (PEM files, e.g. from mkcert) also serve the game on HTTPS_PORT. Browsers
 // only install the app and run its service worker over HTTPS (or on localhost), so a game on the LAN needs this to be
 // installable. Plain HTTP stays on PORT (the commander, tests, localhost).
@@ -109,7 +117,7 @@ const statics = createStaticHost({ mounts: STATIC_MOUNTS, sw: STATIC_SW, dev: DE
 const telemetry = createTelemetry({
   dir: env.TELEMETRY_DIR || join(ROOT, 'telemetry'), enabled: env.TELEMETRY !== '0', log,
   level: () => ({ key: game.map.level, name: game.map.name, humans: game.humans(), players: game.players.size }),
-  ipOf: (req) => (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress || '',
+  ipOf,
 });
 
 // admin commands (tools/commander.js): to a match (c.match: its id; the first house match without one), or about
@@ -199,7 +207,7 @@ function presenceChallenge() {
   return { server: lobby.serverId, nonce };
 }
 function presenceRoute(req, res) {
-  const ip = req.socket.remoteAddress || '', t = Date.now(), hits = (presenceHits.get(ip) || []).filter((x) => t - x < 60000);
+  const ip = ipOf(req), t = Date.now(), hits = (presenceHits.get(ip) || []).filter((x) => t - x < 60000);
   if (hits.push(t) > 30) return sendJson(res, 429, { error: 'slow down' });
   presenceHits.set(ip, hits);
   if (presenceHits.size > 5000) presenceHits.delete(presenceHits.keys().next().value);
@@ -281,7 +289,7 @@ if (TLS) {
 
 // ---------------- websocket ----------------
 const wsOptions = {
-  path: '/ws', allowedOrigins: ALLOWED_ORIGINS, maxPerIp: MAX_CONN_PER_IP, trustProxy: TRUST_PROXY, maxPayload: 16 * 1024,
+  path: '/ws', allowedOrigins: ALLOWED_ORIGINS, maxPerIp: MAX_CONN_PER_IP, ipHeader: CLIENT_IP_HEADER, trustProxy: TRUST_PROXY, maxPayload: 16 * 1024,
   onConnection: (ws, ip) => lobby.handleConnection(ws, ip),
 };
 const endpoints = [attachWebSockets(server, wsOptions), ...(tlsServer ? [attachWebSockets(tlsServer, wsOptions)] : [])];
@@ -298,6 +306,7 @@ setInterval(() => {
 }, 60000).unref();
 
 server.listen(PORT, HOST, () => log(`[http] Gridline listening on http://${HOST}:${PORT}${BUILD.short ? ` (build ${BUILD.branch ? BUILD.branch + ' ' : ''}${BUILD.short})` : ''}`));
+if (CLIENT_IP_HEADER) log(`[http] players' addresses from ${CLIENT_IP_HEADER}${TRUST_PROXY ? ', else X-Forwarded-For' : ''}, else the socket's`);
 // the web commander (server/admin-web.js, tools/web-commander/): ADMIN_PORT, on ADMIN_HOST (default HOST); signed in
 // with the admin secret. Never route it through the public proxy (in Docker: publish it on 127.0.0.1 only).
 if (env.ADMIN_PORT && Number(env.ADMIN_PORT) === PORT) { console.error('gridline: ADMIN_PORT must differ from PORT (the web commander has a port of its own)'); process.exit(1); }

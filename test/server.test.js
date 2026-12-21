@@ -13,7 +13,7 @@ const ADMIN_TOKEN = randomBytes(24).toString('base64url');
 let proc;
 
 before(async () => {
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, HISTORY: '0', PROFILES: '0', PORT: String(PORT), BOTS: '6', ADMIN_TOKEN }, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, HISTORY: '0', PROFILES: '0', PORT: String(PORT), BOTS: '6', ADMIN_TOKEN, CLIENT_IP_HEADER: 'CF-Connecting-IP' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((res, rej) => {
     proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); });
     proc.on('exit', (c) => rej(new Error('server exited ' + c)));
@@ -70,6 +70,33 @@ test('malformed requests and reset upgrades leave the server up', async () => {
     await new Promise((r) => setTimeout(r, 100));
     assert.equal((await fetch(`http://127.0.0.1:${PORT}/healthz`)).status, 200, `still up after ${target}`);
   }
+});
+
+// a raw socket upgrade with these headers: its status line, and the socket left open (it counts against its address)
+function upgrade(headers = '') {
+  return new Promise((resolve) => {
+    const s = tcpConnect(PORT, '127.0.0.1', () => s.write(`GET /ws HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n${headers}\r\n`));
+    s.once('data', (d) => resolve({ status: String(d).split('\r\n')[0], s }));
+    s.on('error', () => resolve({ status: 'error', s }));
+    s.setTimeout(3000, () => { s.destroy(); resolve({ status: 'timeout', s }); });
+  });
+}
+
+test('behind a proxy that hides the address, the per-address socket limit goes by its header (CLIENT_IP_HEADER)', async () => {
+  // every connection arrives from one address, as through OrbStack's port forward; MAX_CONN_PER_IP is 6 by default
+  const open = [];
+  try {
+    for (let i = 1; i <= 8; i++) open.push(await upgrade(`CF-Connecting-IP: 203.0.113.${i}\r\n`));
+    assert.deepEqual(open.map((o) => o.status.split(' ')[1]), Array(8).fill('101'), 'eight players, eight addresses');
+    const same = [];
+    for (let i = 0; i < 7; i++) same.push(await upgrade('CF-Connecting-IP: 198.51.100.4\r\n'));
+    open.push(...same);
+    assert.deepEqual(same.map((o) => o.status.split(' ')[1]), [...Array(6).fill('101'), '429'], 'one address: six, then refused');
+    const junk = await upgrade('CF-Connecting-IP: 198.51.100.4, 203.0.113.9\r\n');   // not one address: the socket's own (loopback)
+    open.push(junk);
+    assert.equal(junk.status.split(' ')[1], '101');
+  } finally { for (const o of open) o.s.destroy(); }
+  await new Promise((r) => setTimeout(r, 100));   // (the sockets close: the server's counts come down)
 });
 
 test('admin and stats need the secret, whatever the address says', async () => {

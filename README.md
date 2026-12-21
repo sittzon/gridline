@@ -22,6 +22,7 @@ npm test                              # integration, prediction-determinism and 
 | `SEED_MAX` | 100 | Generated maps are seeds 1–`SEED_MAX` (the rotation stays inside it; higher seeds are refused). `0` = any seed |
 | `MAX_CONN_PER_IP` | 6 | Connection flood limit |
 | `TRUST_PROXY` | – | `1` = use `X-Forwarded-For` when the server sits behind a reverse proxy |
+| `CLIENT_IP_HEADER` | – | A header the proxy in front sets to each client's own address, e.g. `CF-Connecting-IP` behind Cloudflare. The per-address limits (sockets, matches made, wrong codes, telemetry) go by it, before `X-Forwarded-For`; only an IP address is taken. For a proxy that hides the address itself (Docker Desktop's or OrbStack's port forward gives every connection the gateway's), where the one before it says who it was. Set it only where nothing but that proxy can reach the server: anyone else could send the header |
 | `ALLOWED_ORIGINS` | – | Comma-separated whitelist of WebSocket origins |
 | `DAY_MINUTES` | 24 | Real-time minutes per full day/night cycle (`0` freezes time) |
 | `START_HOUR` | 12.5 | Time of day when the server boots |

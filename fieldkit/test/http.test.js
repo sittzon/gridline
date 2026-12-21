@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { fromLocalTool } from '../server/http.js';
+import { fromLocalTool, clientAddress } from '../server/http.js';
 import { createArenaServer } from '../examples/arena/server.js';
 
 const UPGRADE = 'Connection: Upgrade\r\nUpgrade: websocket\r\n';
@@ -38,4 +38,21 @@ test('a local tool: loopback, no Origin, and the secret', () => {
   assert.ok(!ok(key, '192.0.2.7'), 'another machine');
   assert.ok(!ok({ ...key, origin: 'http://localhost:8080' }), 'a page');
   for (const none of ['', null, undefined]) assert.ok(!ok({ 'x-game-admin': '' }, '127.0.0.1', none), 'no secret configured: closed');
+});
+
+test('the client address: the proxy\'s header, else X-Forwarded-For when trusted, else the socket; only IP addresses', () => {
+  const at = (headers, opts, remoteAddress = '192.168.107.1') => clientAddress({ socket: { remoteAddress }, headers }, opts);
+  const cf = { header: 'CF-Connecting-IP' }, both = { header: 'cf-connecting-ip', trustProxy: true };
+  assert.equal(at({ 'cf-connecting-ip': '203.0.113.7' }, cf), '203.0.113.7');
+  assert.equal(at({ 'cf-connecting-ip': ' 2001:db8::7 ' }, cf), '2001:db8::7');
+  assert.equal(at({ 'cf-connecting-ip': '203.0.113.7' }, {}), '192.168.107.1', 'no header named: not read');
+  assert.equal(at({ 'x-forwarded-for': '203.0.113.8, 198.51.100.1' }, {}), '192.168.107.1', 'X-Forwarded-For untrusted');
+  assert.equal(at({ 'x-forwarded-for': '203.0.113.8, 198.51.100.1' }, { trustProxy: true }), '203.0.113.8');
+  assert.equal(at({ 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-for': '203.0.113.8' }, both), '203.0.113.7', 'the header first');
+  assert.equal(at({ 'x-forwarded-for': '203.0.113.8' }, both), '203.0.113.8', 'without the header: X-Forwarded-For');
+  assert.equal(at({ 'cf-connecting-ip': '203.0.113.7, 198.51.100.1' }, cf), '192.168.107.1', 'two in the header: not one address');
+  for (const junk of ['', 'unknown', '203.0.113.300', 'a'.repeat(400)]) {
+    assert.equal(at({ 'cf-connecting-ip': junk, 'x-forwarded-for': junk }, both), '192.168.107.1', `not an address: ${junk.slice(0, 20)}`);
+  }
+  assert.equal(at({}, both, null), '', 'nothing known');
 });

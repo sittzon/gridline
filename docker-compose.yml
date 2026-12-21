@@ -20,6 +20,7 @@ services:
       WEATHER: dynamic      # dynamic | clear | overcast | rain | storm
       MAX_CONN_PER_IP: 6
       # TRUST_PROXY: "1"    # set when behind a reverse proxy (uses X-Forwarded-For)
+      # CLIENT_IP_HEADER: CF-Connecting-IP   # behind Cloudflare: each player's own address, which a port forward (OrbStack, Docker Desktop) hides
       # ALLOWED_ORIGINS: "https://gridline.example.com"
       # ADMIN_TOKEN: "..."    # 16+ characters: the commanders' secret (the read-only container can't make .admin-token)
       # ADMIN_PORT: 8099      # the web commander: http://localhost:8099, signed in with ADMIN_TOKEN
