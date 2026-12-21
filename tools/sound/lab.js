@@ -34,7 +34,7 @@ export async function renderScene(scene, seed = 1) {
   try {
     const a = new LabAudio();
     a.withAmbience = !!scene.ambience;
-    a.useSamples(bank);
+    if (!scene.synth) a.useSamples(bank);   // (a synth scene: the fallback without the files)
     a.init(ctx);
     a.setListener(0, 0, 0, 0);
     // jobs by render quantum; a job may add jobs while the render runs (scene.play itself runs at PRE)

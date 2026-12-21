@@ -12,6 +12,9 @@ const drive = (type, secs, speed, throttle, pos = ahead(6)) => (a, h) => h.every
   a.pruneEngines(Math.round(t * 30));
 });
 
+// a rocket's motor in flight from t0 to t1, at(s) its place s seconds after t0
+const rocket = (a, h, t0, t1, at, vel) => { h.every(1 / 60, t0, t1, (t) => { const f = Math.round(t * 60); a.rocketFlight?.(7, at(t - t0), vel, f); a.pruneEngines(f); }); h.at(t1 + 0.02, () => a.pruneEngines(1e6)); };
+
 export const SCENES = [
   // weapons
   { id: 'rifle-local', group: 'weapons', secs: 1.6, desc: 'your own rifle, one shot', play: (a) => a.shot(null, 0, true) },
@@ -24,11 +27,22 @@ export const SCENES = [
   { id: 'rifle-40m', group: 'weapons', secs: 2, desc: 'a rifle 40 m ahead', play: (a) => a.shot(ahead(40), 0, false) },
   { id: 'rifle-150m', group: 'weapons', secs: 2.4, desc: 'a rifle 150 m ahead', play: (a) => a.shot(ahead(150), 0, false) },
   { id: 'rifle-400m', group: 'weapons', secs: 3, desc: 'a rifle 400 m ahead', play: (a) => a.shot(ahead(400), 0, false) },
-  { id: 'launcher-local', group: 'weapons', secs: 2.5, desc: 'your own rocket launcher', play: (a) => a.shot(null, 1, true) },
+  { id: 'launcher-local', group: 'weapons', secs: 3, desc: 'your own rocket launcher', play: (a) => a.shot(null, 1, true) },
+  { id: 'launcher-12m', group: 'weapons', secs: 3, desc: 'a rocket launcher 12 m ahead', play: (a) => a.shot(ahead(12), 1, false) },
+  { id: 'launcher-40m', group: 'weapons', secs: 3, desc: 'a rocket launcher 40 m ahead', play: (a) => a.shot(ahead(40), 1, false) },
+  { id: 'launcher-150m', group: 'weapons', secs: 3.5, desc: 'a rocket launcher 150 m ahead', play: (a) => a.shot(ahead(150), 1, false) },
+  { id: 'launcher-400m', group: 'weapons', secs: 4.5, desc: 'a rocket launcher 400 m ahead', play: (a) => a.shot(ahead(400), 1, false) },
+  // (synth: the sound files left out - what plays where they are off or haven't loaded)
+  { id: 'launcher-local-synth', group: 'weapons', secs: 3, synth: true, desc: 'your own rocket launcher, the synthesised fallback', play: (a) => a.shot(null, 1, true) },
+  { id: 'launcher-40m-synth', group: 'weapons', secs: 3, synth: true, desc: 'a rocket launcher 40 m ahead, the synthesised fallback', play: (a) => a.shot(ahead(40), 1, false) },
+  { id: 'launcher-shot-and-flight', group: 'weapons', secs: 4, desc: 'your own rocket launcher and its rocket flying off', play: (a, h) => { a.shot(null, 1, true); rocket(a, h, 0.1, 3.5, (t) => ahead(1 + 75 * t), [0, 0, -75]); } },
+  { id: 'rocket-incoming', group: 'weapons', secs: 4, desc: 'a rocket fired 150 m ahead, passing 4 m to the right', play: (a, h) => { a.shot(ahead(150), 1, false); rocket(a, h, 0.05, 3.2, (t) => [4, 0, -150 + 75 * t], [0, 0, 75]); } },
   { id: 'mg-burst-local', group: 'weapons', secs: 2.4, desc: 'your own vehicle MG, 8 rounds', play: (a, h) => burst(h, 8, 0.11, () => a.mg(null, true)) },
   { id: 'mg-100m', group: 'weapons', secs: 2.4, desc: 'a vehicle MG 100 m ahead, 5 rounds', play: (a, h) => burst(h, 5, 0.11, () => a.mg(ahead(100), false)) },
   { id: 'cannon-local', group: 'weapons', secs: 4, desc: 'your own tank gun, with the loader', play: (a) => a.cannon(null, true) },
+  { id: 'cannon-15m', group: 'weapons', secs: 4, desc: 'a tank gun 15 m ahead', play: (a) => a.cannon(ahead(15), false) },
   { id: 'cannon-60m', group: 'weapons', secs: 4, desc: 'a tank gun 60 m ahead', play: (a) => a.cannon(ahead(60), false) },
+  { id: 'cannon-200m', group: 'weapons', secs: 4, desc: 'a tank gun 200 m ahead', play: (a) => a.cannon(ahead(200), false) },
   { id: 'cannon-600m', group: 'weapons', secs: 5, desc: 'a tank gun 600 m ahead', play: (a) => a.cannon(ahead(600), false) },
   { id: 'knife', group: 'weapons', secs: 0.8, desc: 'knife swing that connects', play: (a) => a.knife(null, 3) },
   { id: 'reload', group: 'weapons', secs: 2.6, desc: 'magazine release, seat, bolt', play: (a, h) => { h.at(0.05, () => a.reload('release')); h.at(1.1, () => a.reload('seat')); h.at(1.7, () => a.reload('bolt')); } },

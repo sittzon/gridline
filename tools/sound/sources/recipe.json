@@ -121,6 +121,67 @@
       "rate": 0.03,
       "from": "onset"
     },
+    "launcher_blast": {
+      "level": -14,
+      "takes": [
+        {
+          "src": "launcher_ign_v1",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.62
+        },
+        {
+          "src": "launcher_ign_v2",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.62
+        },
+        {
+          "src": "launcher_ign_v3",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.62
+        },
+        {
+          "src": "launcher_ign_v4",
+          "cut": "whole",
+          "start": 0.015,
+          "end": 0.635
+        }
+      ],
+      "rate": 0.03,
+      "from": "onset"
+    },
+    "launcher_far": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "launcher_far_v3",
+          "cut": "whole",
+          "start": 0.245,
+          "end": 2.05
+        },
+        {
+          "src": "launcher_far_b_v3",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 3.5
+        },
+        {
+          "src": "launcher_far_b_v1",
+          "cut": "whole",
+          "start": 0.075,
+          "end": 3.055
+        },
+        {
+          "src": "launcher_far_b_v2",
+          "cut": "whole",
+          "start": 0.085,
+          "end": 3.415
+        }
+      ],
+      "from": "onset"
+    },
     "cannon": {
       "level": -14,
       "takes": [

@@ -5,6 +5,7 @@ import { AudioCore } from '/fieldkit/audio/core.js';
 // the recorded bullet hit for each SURFACE (sounds.json)
 // the distant one-shots' budget: perMin a minute on average, up to burst at once; near: metres under which one counts half
 const FAR_BOOMS = { perMin: 36, burst: 6, near: 700 };
+const ROCKETS = 6;   // rockets in flight heard at once (rocketFlight)
 const IMPACTS = ['impact_dirt', 'impact_wood', 'impact_stone', 'impact_metal', 'impact_glass'];
 
 // the least time between two of one interface sound (Audio.ui), by kind
@@ -12,13 +13,13 @@ const UI_GAP = { hover: 0.045, press: 0.06, back: 0.08, tab: 0.08, error: 0.25, 
 
 export class Audio extends AudioCore {
   ready() { this.startAmbience(); this._warmBuffers(); }
-  // the looping voices playing now (vehicles' engines, planes, the slide): each takes a one-shot's place (AudioCore)
-  loopLoad() { return (this.engines?.size || 0) + (this.planes?.size || 0) + (this.skidNode && !this._skidQuiet ? 1 : 0); }
+  // the looping voices playing now (vehicles' engines, planes, rockets, the slide): each takes a one-shot's place (AudioCore)
+  loopLoad() { return (this.engines?.size || 0) + (this.planes?.size || 0) + (this.rockets?.size || 0) + (this.skidNode && !this._skidQuiet ? 1 : 0); }
   // a context made again (AudioCore.rebuild): every node and voice of the old one dropped, and the times on its clock;
   // the buffers made from the synthesis (_pulses, _squeal...) play in any context and are kept
   forget() {
     this._uiBus = null; this.weatherGain = this.wind = this.rainNode = this.leaves = this.amb = null;
-    this.engines = null; this.planes = null; this.skidNode = null; this._skidQuiet = false;
+    this.engines = null; this.planes = null; this.rockets = null; this.skidNode = null; this._skidQuiet = false;
     this._wxWind = this._wxRain = this._wxIn = undefined; this.isUnder = false;
     this.lastLoud = 0; this._farT = undefined; this._far = undefined; this._ambT = undefined; this._uiLast = null;
   }
@@ -69,8 +70,8 @@ export class Audio extends AudioCore {
   // rifle (0) and launcher (1). The rifle is built from a supersonic crack, a mid bark, a knock, a chest thump and a
   // short gas tail; close by you also get the action cycling and brass landing. With distance the crack thins out and
   // the report comes back off the terrain.
-  // With sound files (sounds.json) the rifle is recordings made at three ranges and the launcher one of its own, over
-  // the synthesised kick in the chest; what follows them here is the fallback.
+  // With sound files (sounds.json) the rifle is recordings made at three ranges (_rifleShot); what follows here is the
+  // fallback. The launcher has its own, _launcherShot, for both.
   // snd: a primary's voice (PRIMARIES' sound: { rate, weight }) - the rifle's recordings slower and heavier for a
   // bigger gun, quicker and lighter for a small one
   shot(pos, weapon, local, snd = null) {
@@ -80,29 +81,8 @@ export class Audio extends AudioCore {
     if (!c) return;
     this._loud();
     const o = c.out, t = c.when, r = 0.94 + Math.random() * 0.12, near = Math.max(0, 1 - c.d / 130);
-    if (rec && weapon === 1) {
-      this._sample(o, t, 'launcher', { gain: 2.2 });
-      this._kick(o, t, { f0: 170, f1: 55, f2: 46, drop: 0.04, hold: 0.07, dur: 0.6, gain: 1.0, drive: 2.2 });
-      this._kick(o, t, { f0: 75, f1: 58, f2: 40, drop: 0.05, hold: 0.14, dur: 0.95, gain: 0.6, drive: 1.3 });
-      return;
-    }
+    if (weapon === 1) { this._launcherShot(o, t, c.d, local, rec); return; }
     if (rec) { this._rifleShot(o, t, c.d, local, r, snd?.weight ?? 1, snd?.rate ?? 1); return; }
-    // launcher: a blast more than a shot - a broadband crack, then the back-blast's pressure wave in the chest (a
-    // long sub drop, a punchy low-mid body, brown-noise boom), the motor's roar falling away, and a rumble after.
-    // The rocket leaving is broad and quiet: a narrow resonant sweep there made the whole thing sound like a tube.
-    if (weapon === 1) {
-      this._noise(o, t, 0.05, { type: 'highpass', freq: 2500, gain: 0.9, attack: 0.0005, decay: 0.05 });              // crack
-      this._noise(o, t, 0.07, { freq: 700, q: 0.5, gain: 0.8, decay: 0.07 });                                          // ignition
-      this._kick(o, t, { f0: 170, f1: 55, f2: 46, drop: 0.04, hold: 0.07, dur: 0.6, gain: 1.3, drive: 2.2 });          // the kick in the chest
-      this._kick(o, t, { f0: 75, f1: 58, f2: 40, drop: 0.05, hold: 0.14, dur: 0.95, gain: 0.8, drive: 1.3 });          // sub push (not below ~40 Hz: lower only eats headroom)
-      this._tone(o, t, 0.28, 120, 46, 0.6, 'triangle');                                                                // punch
-      this._noise(o, t, 0.32, { freq: 210, q: 0.7, gain: 1.3, attack: 0.003, decay: 0.32 });                           // body
-      this._noise(o, t + 0.02, 0.9, { type: 'lowpass', freq: 200, gain: 1.1, attack: 0.02, decay: 0.9, buffer: this.brown }); // boom (after the kick's attack)
-      this._noise(o, t, 1.0, { type: 'lowpass', freq: 2600, sweepTo: 220, gain: 0.95, attack: 0.004, decay: 1.0 });    // back-blast
-      this._noise(o, t + 0.04, 0.7, { freq: 1100, q: 0.45, sweepTo: 1700, gain: 0.16, attack: 0.06, decay: 0.7 });    // the rocket leaving
-      this._noise(o, t + 0.08, 1.6, { type: 'lowpass', freq: 260, sweepTo: 90, gain: 0.7, attack: 0.08, decay: 1.6, buffer: this.brown });   // rumble
-      return;
-    }
     if (near > 0) this._noise(o, t, 0.02, { type: 'highpass', freq: 3200 * r, gain: (local ? 1.5 : 1.3) * (0.3 + 0.7 * near), attack: 0.0004, decay: 0.02 });
     this._noise(o, t, 0.11, { freq: 1150 * r, q: 0.7, gain: 2.4, decay: 0.11 });
     this._noise(o, t, 0.05, { freq: 420 * r, q: 1.2, gain: 1.2, decay: 0.05 });
@@ -111,6 +91,37 @@ export class Audio extends AudioCore {
     if (local) {
       this._noise(o, t + 0.045, 0.018, { freq: 2400, q: 3, gain: 0.22, decay: 0.018 });        // bolt back...
       this._noise(o, t + 0.07, 0.02, { freq: 1300, q: 2.5, gain: 0.18, decay: 0.02 });         // ...and home
+    }
+  }
+  // the rocket launcher, and the rockets fired from vehicles: the launch charge's crack at the very start (without it the
+  // shot swelled in like a gust), the blast and its shove in the chest, the back-blast's gas behind, and the motor's
+  // tearing rush as the rocket leaves (its flight from there is rocketFlight's). rec: the sound files are there -
+  // launcher_blast (the charge, close by), launcher (the motor's rush) and launcher_far (the report from a few hundred
+  // metres, its echo in it), blended by distance d; else all of it synthesised.
+  // The level falls with distance here (k): the reverb's send grows with it and isn't panned, so at one level a launcher
+  // 400 m off had come out louder than one at 40.
+  _launcherShot(o, t, d, local, rec) {
+    const close = local ? 1 : Math.max(0, 1 - d / 170), far = local ? 0 : Math.min(1, Math.max(0, (d - 60) / 140));
+    const k = local ? 1 : 1 / (1 + Math.pow(d / 280, 1.8)), kk = k * (1 - 0.6 * far);   // (kk: the shove's, less of it far off, where only what's over ~250 Hz carries on small speakers)
+    // the crack: a hard broadband edge, gone in 40 ms; the air takes it with distance
+    if (close > 0) {
+      this._noise(o, t, 0.045, { type: 'highpass', freq: 2300, gain: 1.7 * close, attack: 0.0004, decay: 0.045 });
+      this._noise(o, t, 0.09, { freq: 1000, q: 0.5, gain: 1.8 * close, attack: 0.0006, decay: 0.09 });
+    }
+    // the shove: held shorter than the blast over it, so it doesn't pump the compressor through the motor's rush
+    this._kick(o, t, { f0: 170, f1: 55, f2: 46, drop: 0.04, hold: 0.05, dur: 0.5, gain: 1.0 * kk, drive: 2.2 });
+    this._kick(o, t, { f0: 75, f1: 58, f2: 40, drop: 0.05, hold: 0.1, dur: 0.8, gain: 0.55 * kk, drive: 1.3 });
+    if (rec) {
+      if (close > 0.05) this._sample(o, t, 'launcher_blast', { gain: 2.0 * close });
+      this._sample(o, t + 0.05, 'launcher', { gain: (local ? 2.4 : 2.6) * k * (1 - 0.3 * far) });
+      if (far > 0.05) this._sample(o, t, 'launcher_far', { gain: 4.5 * far * k });
+    } else {
+      this._noise(o, t, 0.4, { freq: 230, q: 0.6, gain: 1.6 * k, attack: 0.002, decay: 0.4 });                                                     // body
+      this._noise(o, t, 1.1, { type: 'lowpass', freq: 3200, sweepTo: 300, gain: 1.5 * k, attack: 0.003, decay: 1.1 });                             // back-blast
+      this._noise(o, t + 0.02, 1.9, { type: 'lowpass', freq: 240, sweepTo: 90, gain: 0.8 * k, attack: 0.03, decay: 1.9, buffer: this.brown });     // boom and rumble
+      // the motor: two broad bands falling as it goes (broad: a narrow sweep here had sounded like a tube)
+      this._noise(o, t + 0.03, 2.4, { freq: 1700, q: 0.4, sweepTo: 420, gain: 1.5 * k, attack: 0.07, decay: 2.4 });
+      this._noise(o, t + 0.05, 1.7, { type: 'highpass', freq: 3000, gain: 0.3 * k, attack: 0.09, decay: 1.7 });
     }
   }
   // a suppressed shot (MUZZLES' suppressor): no boom - the gas out of the can as a hard, short thup, the round's
@@ -867,6 +878,7 @@ export class Audio extends AudioCore {
     if (!c) return;
     this._loud(2);
     const o = c.out, t = c.when, near = Math.max(0, 1 - c.d / 180);
+    if (!local) o.gain.value *= 1 + 0.4 * Math.max(0, 1 - c.d / 200);   // (someone else's, nearer: the reverb's send grows with distance, and one at 60 m had come out quieter than one at 600)
     // the blast recorded (sounds.json) over the synthesised sub-bass push; the synthesised blast is the fallback
     if (!this._sample(o, t, 'cannon', { gain: 0.8 })) {
       if (near > 0) this._noise(o, t, 0.035, { type: 'highpass', freq: 1700, gain: (local ? 1.0 : 2.0) * near, attack: 0.0005, decay: 0.035 });
@@ -1649,6 +1661,37 @@ export class Audio extends AudioCore {
     this._noise(air, t + 0.1, 5, { type: 'bandpass', freq: 1300, q: 0.6, gain: 0.22, attack: 0.5, decay: 5, sweepTo: 700 });            // the tearing edge
     setTimeout(() => out.disconnect(), 8500);
   }
+  // a rocket in flight (main.js writeProjectiles, every frame it's drawn): its motor burning - a tearing hiss and a rough
+  // roar under it, shifted by its approach (vel: m/s), the air dulling it far off - so one is heard leaving, crossing or
+  // coming in. Stopped by pruneEngines a moment after its last frame; at most ROCKETS at once, none past 350 m
+  rocketFlight(id, pos, vel, frame) {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime, L = this.listener;
+    const dx = pos[0] - L.x, dy = pos[1] - L.y, dz = pos[2] - L.z, d = Math.hypot(dx, dy, dz);
+    this.rockets ||= new Map();
+    let e = this.rockets.get(id);
+    if (!e) {
+      if (d > 350 || this.rockets.size >= ROCKETS) return;
+      const { out, pan } = this._voiceOut(9);
+      const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.Q.value = 0.5; air.connect(out);
+      const hiss = ctx.createBiquadFilter(); hiss.type = 'bandpass'; hiss.Q.value = 0.45; hiss.connect(air);
+      const roar = ctx.createBiquadFilter(); roar.type = 'bandpass'; roar.Q.value = 0.6;
+      const roarG = ctx.createGain(); roarG.gain.value = 2.2; roar.connect(roarG).connect(air);
+      e = { out, pan, air, hiss, roar, sources: [this._loop(this.noise, hiss), this._loop(this.brown, roar)], fresh: true };
+      this.rockets.set(id, e);
+    }
+    e.frame = frame;
+    const toward = d > 0.5 ? -(dx * vel[0] + dy * vel[1] + dz * vel[2]) / d : 0, k = 343 / (343 - Math.max(-200, Math.min(200, toward)));
+    const set = (p, v, tau) => { if (e.fresh) p.setValueAtTime(v, t); else p.setTargetAtTime(v, t, tau); };
+    const pan = e.pan;
+    if (pan.positionX) { set(pan.positionX, pos[0], 0.02); set(pan.positionY, pos[1], 0.02); set(pan.positionZ, pos[2], 0.02); }
+    else pan.setPosition(pos[0], pos[1], pos[2]);
+    set(e.hiss.frequency, 1900 * k * k, 0.04); set(e.roar.frequency, 420 * k * k, 0.04);   // (squared: noise needs more shift than a tone to be heard falling)
+    set(e.air.frequency, Math.max(900, 14000 * Math.exp(-d / 110)), 0.05);
+    e.fresh = false;
+    const g = e.out.gain;   // (and it fades by itself if the frames stop: a stalled or hidden page had left it hissing in the air)
+    g.cancelScheduledValues(t); g.setTargetAtTime(0.5, t, 0.05); g.setTargetAtTime(0, t + 0.35, 0.05);
+  }
   // the desert's rocket lifting off (main.js drawRocket): a long low rumble swelling as it climbs, the roar over it and the
   // crackle of the exhaust, all arriving as late as sound takes to cover the distance
   // a rocket-artillery rocket leaving its pod (main.js drawMlrs): the motor's roar tearing off, a thump under it - a
@@ -1681,6 +1724,11 @@ export class Audio extends AudioCore {
     setTimeout(() => out.disconnect(), (D + dist / 343 + 2) * 1000);
   }
   pruneEngines(frame) {
+    if (this.rockets) for (const [id, e] of this.rockets) {
+      if (e.frame === frame) continue;
+      e.out.gain.cancelScheduledValues(this.ctx.currentTime); e.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);   // (it has gone off: the motor stops dead under the blast)
+      if (frame - e.frame > 12) { for (const s of e.sources) { try { s.stop(); } catch { /* already stopped */ } } e.out.disconnect(); this.rockets.delete(id); }
+    }
     if (this.planes) for (const [id, e] of this.planes) {
       if (e.frame === frame) continue;
       e.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.5);

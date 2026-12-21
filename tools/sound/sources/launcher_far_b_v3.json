@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "launcher_far_b",
+  "original_idea": "",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, Rocket launcher, RPG, fired by a soldier far away, a single heavy boom of the launch, then the tearing rush of the rocket motor crossing the valley, long echo rolling away, distant cracking boom, airy hissing rocket rush, recorded 200 metres away outdoors in open hills, natural echo.",
+  "sound_fields": {
+    "source": "Rocket launcher, RPG, fired by a soldier far away",
+    "action": "a single heavy boom of the launch, then the tearing rush of the rocket motor crossing the valley, long echo rolling away",
+    "material": "distant cracking boom, airy hissing rocket rush",
+    "space": "recorded 200 metres away outdoors in open hills, natural echo"
+  },
+  "bpm": null,
+  "seconds": 4.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 7402,
+  "candidate": 3,
+  "file": "launcher_far_b_v3.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-12-21T22:07:49",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -2.05,
+  "raw_peak_dbfs": -2.05,
+  "ceiling_gain_db": 0.0
+}

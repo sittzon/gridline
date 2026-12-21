@@ -9861,6 +9861,7 @@ function writeProjectiles(dt) {
       rocketMesh(dyn, tmpM, 0, 1);
       if (Math.random() < dt * 90) fx.rocketTrail(p.x - p.vx * 0.006, p.y - p.vy * 0.006, p.z - p.vz * 0.006, p.vx, p.vy, p.vz);
       fx.light(p.x, p.y, p.z, 10, 1, 0.55, 0.25, 4, 0.03);
+      audio.rocketFlight(p.id, [p.x, p.y, p.z], [p.vx, p.vy, p.vz], G.frame);
     } else if (p.type === PROJ.BOMB) {   // a strike round's bomb: a dark capsule nosing over as it falls (the scenery raids' look)
       mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
       dyn.box(tmpM, 0, 0, 0, 0.38, 0.38, 1.8, BOMB_COL, MAT.METAL, SHAPE.CAP);

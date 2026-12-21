@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "launcher_ign",
+  "original_idea": "",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, Shoulder-fired anti-tank rocket launcher, RPG firing, single sharp explosive crack of the launch charge, instant hard attack, then a violent back-blast of gas tearing out behind and dying away, hard dry transient, heavy concussive low-mid punch, gritty gas blast, outdoors, open field, close microphone, dry, no music.",
+  "sound_fields": {
+    "source": "Shoulder-fired anti-tank rocket launcher, RPG firing",
+    "action": "single sharp explosive crack of the launch charge, instant hard attack, then a violent back-blast of gas tearing out behind and dying away",
+    "material": "hard dry transient, heavy concussive low-mid punch, gritty gas blast",
+    "space": "outdoors, open field, close microphone, dry, no music"
+  },
+  "bpm": null,
+  "seconds": 2.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 7100,
+  "candidate": 1,
+  "file": "launcher_ign_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-12-21T22:06:35",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 0.15,
+  "ceiling_gain_db": -1.15
+}
