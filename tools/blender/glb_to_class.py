@@ -1,4 +1,4 @@
-# blender -b --python tools/blender/glb_to_class.py -- <cached class .blend> <model.glb> <out .blend> <tex out dir> <class>   (docs/alt-models.md)
+# blender -b --python tools/blender/glb_to_class.py -- <cached class .blend> <model.glb> <out .blend> <tex out dir> <class>
 # Fits an unrigged T-pose GLB onto a class's skeleton: the rig's arms posed into the GLB's T, skin weights copied from
 # the posed old body (nearest surface, barycentric), then the mesh un-skinned back into the rig's rest pose.
 import bpy, sys, os

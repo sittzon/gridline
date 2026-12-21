@@ -150,8 +150,8 @@ const { assets, notes, resolved, originals = {} } = await (await fetch('/lab/api
 // The originals: a character's mesh as it was made, not thinned, its maps at full size (tools/blender/build_original.py
 // -> tools/blender/cache/original/, gitignored: only those built here are listed). The bar's Original, beside L0-L2, is
 // offered for a class and side that has one; it's fetched the first time it's picked (some 50 MB, and ~700 MB on the
-// GPU at 8192) and installed as the alternate soldier models are (main.js useAltModels), as a character named
-// 'orig:<class>' that plays the class's own clips. Until it's in, the class's L0 is drawn
+// GPU at 8192) and installed beside the game's characters (loadCharacters' over, renderer.uploadCharClasses), as a
+// character named 'orig:<class>' that plays the class's own clips. Until it's in, the class's L0 is drawn
 const origState = {};   // (by class: 'loading', 'ready' or an Error)
 const origName = (a) => { if (!a || !soldierish(a) || isPrim(a)) return null; const { cls, team } = charOf(a), n = CLASS_NAMES[cls].toLowerCase() + (team === 1 ? '_k' : ''); return originals[n] ? n : null; };
 const origOn = (a) => { const n = S.lod === 'orig' && origName(a); return n && origState[n] === 'ready' ? n : null; };
@@ -162,7 +162,7 @@ async function loadOriginal(n) {
     const CH = BF.chars.CHARS, small = R.gl.getParameter(R.gl.MAX_TEXTURE_SIZE) < (originals[n].map || 0);
     const c = (await loadCharacters(`/lab/original/${n}/`, null, { small, over: CH })).classes[n];
     c.name = `orig:${n}`; c.made = true;   // (its sockets shaded in its own maps, as the made levels')
-    const up = await R.uploadCharClasses({ classes: { [c.name]: c } });   // (not addCharacters: its maps aren't compressed for the GPU - minutes of work at this size)
+    const up = await R.uploadCharClasses({ classes: { [c.name]: c } });   // (its maps not compressed for the GPU: minutes of work at this size)
     for (const t of [up[c.name].albedo, up[c.name].normal]) R.charImgs?.delete(t);
     c.albedo.close?.(); c.normal.close?.(); R.setAniso();
     Object.assign(R.chars.classes, up); CH.classes[c.name] = c;

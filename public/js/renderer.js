@@ -866,19 +866,6 @@ export class Renderer {
     return classes;
   }
 
-  // more classes after the first: alternate models (tools/blender/build_alt.py; Settings > Graphics > Alternate soldier
-  // models). One sharing its base class's first-person arms shares their loaded mesh and maps too (fpArms' state)
-  async addCharacters(data, baseOf = {}) {
-    const classes = await this.uploadCharClasses(data);
-    for (const [name, C] of Object.entries(classes)) {
-      const B = this.chars.classes[baseOf[name]];
-      if (B?.fp && C.fp && C.fp.src === B.fp.src) C.fp = B.fp;
-    }
-    this.setAniso();
-    this.compressCharacters(classes);
-    Object.assign(this.chars.classes, classes);
-  }
-
   async initCharacters(data) {
     const gl = this.gl;
     const breath = () => new Promise(requestAnimationFrame);

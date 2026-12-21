@@ -13,9 +13,9 @@ import { faceOf, faceCfg, lookWorld, faceImpulse } from './faces.js';
 // pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing.
 // small: the half-size maps (albedoSmall / normalSmall, 1024: build_characters.py write_small), for phones and tablets,
 // where a soldier is never drawn big enough to read the 2048 ones; files from before them have none (the full ones)
-// over: the characters already loaded, when this is a pack of alternate models (tools/blender/build_alt.py,
-// public/models/alt/: Settings > Graphics > Alternate soldier models): each of its classes is a mesh on its base class's
-// skeleton (c.base), and plays that class's clips (its own tracks and paces too) and first-person arms
+// over: the characters already loaded, when this is a pack of further meshes for their classes (the model lab's
+// Original level, /lab/original/<class>/): each of its classes is a mesh on its base class's skeleton (c.base, else
+// its own name), and plays that class's clips (its own tracks and paces too) and first-person arms
 export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null } = {}) {
   const get = (f, p) => (p || fetch(base + f)).then((r) => { if (!r.ok) throw new Error(f + ' ' + r.status); return r; });
   const [manifest, bin] = await Promise.all([get('characters.json', pre?.json).then((r) => r.json()), get('characters.bin', pre?.bin).then((r) => r.arrayBuffer())]);
@@ -51,8 +51,8 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
     const FP = c.fp && c.fp.file && { file: base + c.fp.file, vc: c.fp.vc, io: c.fp.io, count: c.fp.ic, u32: c.fp.u32, bones: c.fp.bones || [],
       albedo: base + ((small && c.fp.albedoSmall) || c.fp.albedo), normal: base + ((small && c.fp.normalSmall) || c.fp.normal) };   // (its mesh a file of its own, fetched with the maps)
     const baseDef = over && over.classes[c.base || name];
-    if (over && !baseDef) throw new Error(`alternate model ${name}: no class ${c.base || name} to play it as`);
-    if (FP) classes[name].fp = FP; else if (baseDef?.fp) classes[name].fp = baseDef.fp;   // (an alternate: its base class's first-person arms)
+    if (over && !baseDef) throw new Error(`${name}: no class ${c.base || name} to play it as`);
+    if (FP) classes[name].fp = FP; else if (baseDef?.fp) classes[name].fp = baseDef.fp;   // (over a base class: its first-person arms)
     // the bones those triangles' vertices are weighted to at all, and every bone above them (forward kinematics runs
     // down from the root): the first-person arms are animated on these alone (animate's p.arms), ~half the skeleton -
     // legs, neck, head and face had been posed every frame for a mesh that never reads them
@@ -74,7 +74,7 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
     // the class's own tracks laid over the shared clips (build_characters.py CLASS_TRACKS: the hips and limbs put on the
     // ground on this class's skeleton), once here; a manifest from before them has none
     classes[name].clips = clips;
-    if (baseDef) { classes[name].clips = baseDef.clips; continue; }   // (an alternate: its base class's clips, tracks and paces)
+    if (baseDef) { classes[name].clips = baseDef.clips; continue; }   // (over a base class: its clips, tracks and paces)
     if (c.clips) {
       const own = { ...clips };
       for (const [cn, t] of Object.entries(c.clips)) {
