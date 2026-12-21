@@ -3773,6 +3773,7 @@ void main(){
 // vertex: pos f32x3 | normal i8x4 (w = material id) | tangent i8x4 (w = bitangent sign) | uv u16x2 | joints u8x4 | weights u8x4
 // bones: RGBA32F texture, one row per soldier, three texels (rows of world * invBind) per bone
 export const SKIN_VS = /* glsl */ `
+invariant gl_Position;   // (the first-person arms' depth pre-pass, skinD, and their shading pass must put every pixel at the same depth)
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec4 aNrm;
 layout(location=2) in vec4 aTan;

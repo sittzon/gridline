@@ -6,6 +6,11 @@ import { mat4 } from '/fieldkit/core/math.js';
 
 const BRASS_CASE = [0.78, 0.56, 0.22];   // (a spent case's brass, MAT.BRASS)
 const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3, FLAKE: 4, LEAF: 5, BEAM: 6 };   // FLAKE: a tumbling scrap (paper, grit) carried by the wind; LEAF: the same, leaf-shaped; BEAM: a searchlight's shaft (a cone along its velocity, PART_VS / PART_FS)
+// the muzzle flash's colours (constants: spawn copies them) and the one options object its particles go through (part)
+const MZ_STAR = [10, 6.5, 2.6], MZ_STAR1 = [4, 1.5, 0.35], MZ_GLOW = [3.2, 1.9, 0.6], MZ_HOT = [9, 5.5, 1.8], MZ_RED = [6, 2.6, 0.6], MZ_PETAL = [6, 3, 0.8];
+const MZ_BRAKE = [7, 3.5, 1], MZ_BRAKE_GLOW = [2.4, 1.2, 0.35], MZ_SMOKE_BIG = [0.6, 0.58, 0.55], MZ_SMOKE = [0.55, 0.55, 0.55];
+const FX_O = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, type: 0, add: 0, s0: 1, s1: undefined, life: 1, c0: null, c1: null, a: 1, drag: 0, stretch: 0,
+  keep: false, scene: false, weather: false, uncapped: false, rot: undefined, rv: undefined, grav: 0, fadeIn: 0, ground: false };
 export const LEAF = P_TYPE.LEAF;
 // fallen-leaf colours: dead brown, ochre, rust, faded green
 export const LEAF_COLS = [[0.36, 0.22, 0.09], [0.55, 0.4, 0.12], [0.5, 0.2, 0.07], [0.24, 0.27, 0.08], [0.3, 0.2, 0.1]];
@@ -17,6 +22,7 @@ export class Effects {
     this.landed = []; // falling blocks that hit the ground this frame (main.js plays sound/shake)
     this.map = map;
     this.max = max; this.budget = max; this.ambient = 1;   // ambient: the share of wind-blown debris and rain splashes spawned
+    this.flashEye = null; this.flashSeen = null; this.flashLite = false;   // (a muzzle flash's detail: flashLod, set by main.js each frame)
     this.weatherBudget = max; this.weatherCount = 0;
     this.p = [];
     this.free = [];
@@ -100,39 +106,63 @@ export class Effects {
   // ---------------- recipes ----------------
   // a gun's flash at its muzzle (x, y, z) firing along (dx, dy, dz); big: a heavy gun's (the autocannon, the flak, the
   // vehicles' machine guns) - larger, with its muzzle brake's jets out to the sides and a cloud of smoke
+  // a gun's flash's detail, from what main.js sets each frame: flashEye (the eye), flashSeen(x, y, z, r) (the view's
+  // frustum) and flashLite (the lighter steps: relief 5+, the CPU's C3+, the low preset). Full: as described below.
+  // Lite: the star, the glow and the hottest tongue of flame (a heavy gun's two puffs of smoke). A shooter over 120 m
+  // off or out of view: the light alone - every shot on the map had spawned its 11 particles (18 a heavy gun's), and on
+  // an Intel laptop on Direct3D bursts of them in view cost 3.4 ms a frame, five frames over 50 ms (the shot test)
+  flashLod(x, y, z) {
+    const e = this.flashEye;
+    if (e) {
+      const ex = x - e[0], ey = y - e[1], ez = z - e[2], d2 = ex * ex + ey * ey + ez * ez;
+      if (d2 > 14400 || (d2 > 9 && this.flashSeen && !this.flashSeen(x, y, z, 2))) return 2;
+    }
+    return this.flashLite ? 1 : 0;
+  }
+  // one particle of a recipe through a single options object, every field set (spawn copies them and keeps nothing):
+  // the flash had made an object and a colour array or two for each of its particles, every shot
+  part(x, y, z, vx, vy, vz, type, add, s0, s1, life, c0, c1, a, drag, stretch) {
+    const o = FX_O;
+    o.x = x; o.y = y; o.z = z; o.vx = vx; o.vy = vy; o.vz = vz; o.type = type; o.add = add; o.s0 = s0; o.s1 = s1; o.life = life;
+    o.c0 = c0; o.c1 = c1; o.a = a; o.drag = drag; o.stretch = stretch;
+    return this.spawn(o);
+  }
+  // ---------------- recipes ----------------
+  // a gun's flash at its muzzle (x, y, z) firing along (dx, dy, dz); big: a heavy gun's (the autocannon, the flak, the
+  // vehicles' machine guns) - larger, with its muzzle brake's jets out to the sides and a cloud of smoke
   muzzle(x, y, z, dx, dy, dz, big = false) {
-    const s = big ? 1.8 : 1;
-    let sx = -dz, sz = dx; const h = Math.hypot(sx, sz) || 1; sx /= h; sz /= h;   // (across the barrel, level)
-    const ux = -sz * dy, uy = sz * dx - sx * dz, uz = sx * dy;   // (and up across it)
-    // the core: a hot star just out of the muzzle, a glow round it
-    this.spawn({ x: x + dx * 0.08 * s, y: y + dy * 0.08 * s, z: z + dz * 0.08 * s, type: P_TYPE.STAR, add: 1, s0: 0.2 * s, s1: 0.34 * s, life: 0.05, c0: [10, 6.5, 2.6], c1: [4, 1.5, 0.35] });
-    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 0.5 * s, s1: 0.25 * s, life: 0.07, c0: [3.2, 1.9, 0.6] });
-    // the flame tongue out along the barrel: streaks of a few lengths, the longer ones thinner, redder
-    for (let i = 0; i < 3; i++) {
-      const k = (0.7 + i * 0.5 + Math.random() * 0.3) * s;
-      this.spawn({ x: x + dx * 0.08, y: y + dy * 0.08, z: z + dz * 0.08, vx: dx * 20 * k, vy: dy * 20 * k, vz: dz * 20 * k, type: P_TYPE.STREAK, add: 1,
-        s0: (0.075 - i * 0.018) * s, life: 0.035, stretch: (0.16 + i * 0.13) * s, c0: i === 0 ? [9, 5.5, 1.8] : [6, 2.6, 0.6] });
-    }
-    // short petals across it: the flash's star from the side
-    const a0 = Math.random() * Math.PI / 2;
-    for (let i = 0; i < 4; i++) {
-      const a = a0 + i * Math.PI / 2, c = Math.cos(a) * 4 * s, n = Math.sin(a) * 4 * s;
-      this.spawn({ x: x + dx * 0.06, y: y + dy * 0.06, z: z + dz * 0.06, vx: sx * c + ux * n + dx * 2, vy: uy * n + dy * 2, vz: sz * c + uz * n + dz * 2, type: P_TYPE.STREAK, add: 1,
-        s0: 0.035 * s, life: 0.025, stretch: 0.07 * s, c0: [6, 3, 0.8] });
-    }
-    if (big) {   // the muzzle brake: jets of flame and smoke out to either side
-      for (const sd of [-1, 1]) {
-        this.spawn({ x: x + dx * 0.05, y: y + dy * 0.05, z: z + dz * 0.05, vx: sx * sd * 9 + dx * 3, vy: dy * 3, vz: sz * sd * 9 + dz * 3, type: P_TYPE.STREAK, add: 1, s0: 0.08, life: 0.05, stretch: 0.35, c0: [7, 3.5, 1] });
-        this.spawn({ x: x + sx * sd * 0.3, y, z: z + sz * sd * 0.3, type: P_TYPE.GLOW, add: 1, s0: 0.4, s1: 0.15, life: 0.06, c0: [2.4, 1.2, 0.35] });
+    const s = big ? 1.8 : 1, lod = this.flashLod(x, y, z);
+    if (lod < 2) {
+      let sx = -dz, sz = dx; const h = Math.hypot(sx, sz) || 1; sx /= h; sz /= h;   // (across the barrel, level)
+      const ux = -sz * dy, uy = sz * dx - sx * dz, uz = sx * dy;   // (and up across it)
+      // the core: a hot star just out of the muzzle, a glow round it
+      this.part(x + dx * 0.08 * s, y + dy * 0.08 * s, z + dz * 0.08 * s, 0, 0, 0, P_TYPE.STAR, 1, 0.2 * s, 0.34 * s, 0.05, MZ_STAR, MZ_STAR1, 1, 0, 0);
+      this.part(x, y, z, 0, 0, 0, P_TYPE.GLOW, 1, 0.5 * s, 0.25 * s, 0.07, MZ_GLOW, null, 1, 0, 0);
+      // the flame tongue out along the barrel: streaks of a few lengths, the longer ones thinner, redder (lite: the hottest)
+      for (let i = 0, n = lod ? 1 : 3; i < n; i++) {
+        const k = (0.7 + i * 0.5 + Math.random() * 0.3) * s;
+        this.part(x + dx * 0.08, y + dy * 0.08, z + dz * 0.08, dx * 20 * k, dy * 20 * k, dz * 20 * k, P_TYPE.STREAK, 1, (0.075 - i * 0.018) * s, undefined, 0.035, i === 0 ? MZ_HOT : MZ_RED, null, 1, 0, (0.16 + i * 0.13) * s);
       }
-      for (let i = 0; i < 5; i++) {
-        const sd = i < 2 ? (i ? 1 : -1) * rnd(2, 4) : rnd(-0.6, 0.6), f = i < 2 ? rnd(0.5, 1.5) : rnd(3, 7);
-        this.spawn({ x, y, z, vx: dx * f + sx * sd, vy: dy * f + rnd(0.2, 0.7), vz: dz * f + sz * sd, type: P_TYPE.SMOKE,
-          s0: 0.2, s1: rnd(1.0, 1.6), life: rnd(1.0, 1.8), c0: [0.6, 0.58, 0.55], a: 0.28, drag: 3 });
+      if (!lod) {
+        // short petals across it: the flash's star from the side
+        const a0 = Math.random() * Math.PI / 2;
+        for (let i = 0; i < 4; i++) {
+          const a = a0 + i * Math.PI / 2, c = Math.cos(a) * 4 * s, n = Math.sin(a) * 4 * s;
+          this.part(x + dx * 0.06, y + dy * 0.06, z + dz * 0.06, sx * c + ux * n + dx * 2, uy * n + dy * 2, sz * c + uz * n + dz * 2, P_TYPE.STREAK, 1, 0.035 * s, undefined, 0.025, MZ_PETAL, null, 1, 0, 0.07 * s);
+        }
       }
-    } else for (let i = 0; i < 2; i++) {
-      this.spawn({ x, y, z, vx: dx * rnd(1, 3) + rnd(-0.3, 0.3), vy: dy * 2 + rnd(0.2, 0.6), vz: dz * rnd(1, 3) + rnd(-0.3, 0.3), type: P_TYPE.SMOKE,
-        s0: 0.08, s1: 0.5, life: rnd(0.6, 1.1), c0: [0.55, 0.55, 0.55], a: 0.16, drag: 2.5 });
+      if (big) {   // the muzzle brake: jets of flame and smoke out to either side
+        if (!lod) for (let sd = -1; sd <= 1; sd += 2) {
+          this.part(x + dx * 0.05, y + dy * 0.05, z + dz * 0.05, sx * sd * 9 + dx * 3, dy * 3, sz * sd * 9 + dz * 3, P_TYPE.STREAK, 1, 0.08, undefined, 0.05, MZ_BRAKE, null, 1, 0, 0.35);
+          this.part(x + sx * sd * 0.3, y, z + sz * sd * 0.3, 0, 0, 0, P_TYPE.GLOW, 1, 0.4, 0.15, 0.06, MZ_BRAKE_GLOW, null, 1, 0, 0);
+        }
+        for (let i = 0, n = lod ? 2 : 5; i < n; i++) {
+          const sd = i < 2 ? (i ? 1 : -1) * rnd(2, 4) : rnd(-0.6, 0.6), f = i < 2 ? rnd(0.5, 1.5) : rnd(3, 7);
+          this.part(x, y, z, dx * f + sx * sd, dy * f + rnd(0.2, 0.7), dz * f + sz * sd, P_TYPE.SMOKE, 0, 0.2, rnd(1.0, 1.6), rnd(1.0, 1.8), MZ_SMOKE_BIG, null, 0.28, 3, 0);
+        }
+      } else if (!lod) for (let i = 0; i < 2; i++) {
+        this.part(x, y, z, dx * rnd(1, 3) + rnd(-0.3, 0.3), dy * 2 + rnd(0.2, 0.6), dz * rnd(1, 3) + rnd(-0.3, 0.3), P_TYPE.SMOKE, 0, 0.08, 0.5, rnd(0.6, 1.1), MZ_SMOKE, null, 0.16, 2.5, 0);
+      }
     }
     this.light(x + dx * 0.3, y + dy * 0.3, z + dz * 0.3, 7 * s, 1, 0.68, 0.32, big ? 9 : 5, big ? 0.07 : 0.06);
   }

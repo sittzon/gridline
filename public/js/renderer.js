@@ -3961,6 +3961,19 @@ export class Renderer {
       const fv = f.chars && f.chars.vm, C = fv && this.chars && this.chars.classes[fv.cls];
       const FA = C && !this.fpOld && this.fpArms(C), AM = FA || (C && C.arms);   // (their own mesh once its maps are in; BF.renderer.fpOld = true: the body's, to compare)
       if (AM) {   // the player's own sleeves and hands, skinned and posed onto the weapon
+        // a depth pre-pass, as the weapon's (vmPrepass: not on Apple GPUs): the arms are drawn from both sides (a sleeve is
+        // open at its cut) and their layers - sleeve, cuff, glove - overlap, so each covered pixel ran the whole skin
+        // shader again; with their depth laid first only the surface seen is shaded (SKIN_VS is invariant, so both
+        // passes land on the same depth, and both discard where the albedo's alpha does)
+        if ((this.armsPrepass ?? this.vmPrepass) && !sk.vmNoPrepass) {   // (BF.renderer.armsPrepass: this alone on or off, to compare - vmPrepass also switches the foliage's, whose program an Apple GPU doesn't have)
+          const PD = this.programs.skinD; PD.use().m4('uViewProj', this.vmViewProj).i('uRow', fv.row);
+          gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); PD.i('uBones', 6);
+          gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, FA ? FA.albedo : C.albedo); PD.i('uAlbedo', 7);
+          gl.colorMask(false, false, false, false); gl.disable(gl.CULL_FACE);
+          gl.bindVertexArray(AM.vao); gl.drawElements(gl.TRIANGLES, AM.count, AM.type, 0);
+          gl.colorMask(true, true, true, true); gl.enable(gl.CULL_FACE);
+          this.stats.draws++;
+        }
         const PS = this.programs.skin; PS.use(); this.setCommon(PS, this.vmViewProj);
         gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); PS.i('uBones', 6);
         gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, FA ? FA.albedo : C.albedo); PS.i('uAlbedo', 7);

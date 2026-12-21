@@ -984,6 +984,7 @@ function lookNear(d) {
   const c = renderer?.cam, base = (settings.fov * Math.PI) / 180;
   return c && c.fov && c.fov < base ? d * Math.tan(c.fov / 2) / Math.tan(base / 2) : d;
 }
+const SOLDIER_H = 1.8, MID_PX = [35, 50];   // (soldierLod: the height on screen, px, down to which the middle level is drawn - high, other presets)
 function soldierLod(p, d, key, seen) {
   const k = cpu.c.lodK, vq = viewQuality();
   // (on a desktop at high the full model reaches a little further and to four soldiers at once: a room's worth of a
@@ -991,7 +992,13 @@ function soldierLod(p, d, key, seen) {
   const roomy = vq === 'high' && deviceClass() === 'desktop', dz = lookNear(d);
   const reach = (roomy ? 9 : 7) * k;
   if (seen && !p.portrait && dz < reach && key != null) { fullPick.keys.push(key); fullPick.near.push(dz); }
-  let lod = dz < reach && fullPick.set.has(key) ? 0 : dz < (vq === 'high' ? 34 : 24) * k ? 1 : 2;
+  // the middle level within the old bands (34 m on high, 24 m below) and only while the soldier stands at least MID_PX
+  // tall on screen (at the render height and field of view: a 1080p view at the default 78 degrees is the bands
+  // exactly; at an Intel laptop's 1056x567 they'd drawn soldiers 22 px tall with the middle level's 13.5-15k triangles,
+  // at a phone's 678x313 17 px tall). Never further than the bands: a taller render doesn't draw more
+  const c = renderer?.cam, px = c?.fov && renderer.h ? (SOLDIER_H * renderer.h) / (2 * Math.tan(c.fov / 2) * Math.max(d, 0.1)) : 0;
+  const mid = dz < (vq === 'high' ? 34 : 24) * k && (!px || px * k >= MID_PX[vq === 'high' ? 0 : 1]);
+  let lod = dz < reach && fullPick.set.has(key) ? 0 : mid ? 1 : 2;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
   if (p.lod != null) lod = p.lod;   // dev (BF.debugSoldiers): this soldier's level, whatever the distance
   if (lod === 0) charFrame.full++;
@@ -7614,6 +7621,7 @@ function musicLevel() {
 // fights on Quiet Bend had 4,100-4,400 particles alive and spent 21-23 ms of CPU a frame on them (the pool's 5,000
 // had been every device's budget, C3's share being all of it). Smoke screens (keep) have their own room, keepMax.
 const PART_CAP = { phone: 1500, tablet: 2000 };
+const flashSeen = (x, y, z, r) => renderer.sphereVisible(x, y, z, r);   // (fx.flashSeen: the view's frustum, last frame's)
 function frameBody(now) {
   if (glLoss.down) { lastFrame = now; musicLevel(); return; }   // (the context lost: nothing drawn until it's rebuilt; the network goes on underneath)
   if (prof.on) prof.t = performance.now();   // (every frame restarts the profiler's clock, the menu's too: a mark there - the static rebuild's - mustn't count the time since the last game frame; prof.frame() below counts the frame)
@@ -8336,6 +8344,8 @@ function frameBody(now) {
 
   pm('v.rest');
   fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(Math.min(fx.max, PART_CAP[deviceClass()] ?? fx.max) * cpu.c.budget);
+  // muzzle flashes (fx.flashLod): culled to their light beyond 120 m or out of view, lighter on the lighter steps
+  fx.flashEye = G.camEye || null; fx.flashSeen = renderer?.planes ? flashSeen : null; fx.flashLite = (renderer?.relief || 0) >= 5 || cpu.level >= 3 || viewQuality() === 'low';
   fx.keepMax = deviceClass() === 'desktop' ? 0 : Math.max(330, Math.round(450 * cpu.c.budget));   // (a phone's kept particles: room for ~6 smoke screens at once - smoke hides soldiers from a phone's player as from anyone's)
   fx.sceneMax = deviceClass() === 'desktop' ? 0 : Math.round(500 * cpu.c.budget);   // (the scenery's kept particles - rocket trails, powder - a ceiling of their own, apart from the smoke screens')
   fx.update(dt * fxRate(), renderer.E.wind);
