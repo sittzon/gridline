@@ -1956,9 +1956,11 @@ void main(){
   vec2 pos = cell + vec2(r1, r2) * uSpacing;
   float dist = distance(pos, uGrassCenter);
   float range = float(uGridN) * uSpacing;
-  // edge of the layer: clumps drop out one by one over a wide band (a falling density, no line) and shrink a little
-  float ft = smoothstep(range * 0.24, range * 0.5, dist);
-  float fade = (1.0 - ft * 0.4) * step(ft, hash12(cell + 63.1) * 0.999);
+  // edge of the layer: clumps drop out one by one over a wide band (a falling density, no line), each growing up out of
+  // the ground over a fifth of that band as the camera nears it rather than appearing whole (its threshold kept above
+  // the ramp's width, so every clump near the camera stands full size)
+  float ft = smoothstep(range * 0.24, range * 0.5, dist), th = 0.2 + hash12(cell + 63.1) * 0.799;
+  float fade = (1.0 - ft * 0.4) * smoothstep(0.0, 0.2, th - ft);
   // the biome's grass: the share of clumps that grow at all, gathered into patches (winter: a little dead straw through
   // the snow; the desert: tufts here and there). 1 in the countryside
   if (uGrassDens < 0.999) fade *= step(hash12(cell + 91.7), uGrassDens * (0.25 + 1.5 * smoothstep(0.35, 0.75, vnoise(pos * 0.11 + 13.0))));
