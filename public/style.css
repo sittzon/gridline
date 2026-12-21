@@ -350,9 +350,11 @@ html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .
 #bounds .t { font-size: 13px; letter-spacing: .3em; font-weight: 700; }
 #bounds .n { font-size: 54px; line-height: 1.05; font-variant-numeric: tabular-nums; font-weight: 700; }
 #bounds .s { font-size: 11px; letter-spacing: .16em; color: rgba(255, 220, 210, .75); text-transform: uppercase; }
-#capture { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); text-align: center; width: 240px; }
-#capture .label { font-size: 12px; letter-spacing: .26em; margin-bottom: 5px; }
-#capture .bar { height: 5px; background: rgba(255, 255, 255, .14); }
+/* capturing / defending a flag: on the notice's line (30%), sliding down into place and back up out of it (--mo-y / --mo-t
+   with the show and hide motion below); while it's up the notice (a flag taken, lost) moves up over it */
+#capture { position: absolute; top: 30%; left: 50%; transform: translateX(-50%); text-align: center; width: 290px; text-shadow: 0 1px 3px rgba(0, 0, 0, .85); }
+#capture .label { font-size: 15px; letter-spacing: .26em; margin-bottom: 6px; white-space: nowrap; }
+#capture .bar { height: 6px; background: rgba(255, 255, 255, .14); box-shadow: 0 1px 3px rgba(0, 0, 0, .5); }
 #capture .bar i { display: block; height: 100%; width: 0; transition: width .2s; }
 /* the one prompt line: what you can do right now, key first */
 #prompt { position: absolute; left: 50%; bottom: calc(50% + 34px); transform: translateX(-50%); display: flex; gap: 14px; align-items: center; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; background: rgba(0, 0, 0, .38); padding: 5px 12px; border-left: 2px solid var(--accent); }
@@ -364,8 +366,9 @@ html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .
 #reloadHint { position: absolute; top: calc(50% + 44px); left: 50%; transform: translateX(-50%); font-size: 12px; letter-spacing: .24em; color: var(--accent); white-space: nowrap; }
 #coach { position: absolute; left: 50%; bottom: calc(96px + var(--safe-b)); transform: translateX(-50%); font-size: 12px; letter-spacing: .1em; color: var(--dim); display: flex; gap: 16px; white-space: nowrap; transition: opacity .6s; }
 #coach.off { opacity: 0; }
-#notice { position: absolute; top: 30%; left: 50%; transform: translate(-50%, 8px); font-size: 20px; letter-spacing: .24em; font-weight: 700; opacity: 0; transition: opacity var(--t-fast) var(--ease), transform var(--t) var(--ease); white-space: nowrap; }
+#notice { position: absolute; top: 30%; left: 50%; transform: translate(-50%, 8px); font-size: 20px; letter-spacing: .24em; font-weight: 700; opacity: 0; transition: opacity var(--t-fast) var(--ease), transform var(--t) var(--ease), top var(--t) var(--ease); white-space: nowrap; }
 #notice.on { opacity: 1; transform: translate(-50%, 0); }
+#capture:not([hidden]) ~ #notice { top: calc(30% - 38px); }   /* over the capture label */
 
 /* vitals: thin bar + number, and the weapon block; both fade back while nothing changes */
 #health, #ammo { transition: opacity .5s; }
@@ -731,6 +734,8 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch, bo
   #killfeed { font-size: 11px; top: 32px; }
   #netinfo { font-size: 11px; padding: 2px 7px; } #killfeed div:nth-child(n+4) { display: none; }
   #notice { font-size: 15px; }
+  #capture { top: auto; bottom: calc(70% + 6px); width: 230px; } #capture .label { font-size: 13px; margin-bottom: 5px; } #capture .bar { height: 5px; }
+  #capture:not([hidden]) ~ #notice { top: 30%; }   /* (the label over the notice here: no room for the notice higher) */
   #tickets .t { min-width: 100px; font-size: 18px; } #tickets .bar { width: 54px; }
   #chat { display: none; }
   #coach { top: calc(64px + var(--safe-t, 0px)); bottom: auto; font-size: 11px; gap: 12px; }   /* clear of the buttons */
@@ -832,7 +837,8 @@ body.camAway #touch { display: none; }   /* spectating, or the camera flying bet
 #scoreboard { --mo-y: calc(-.5 * var(--rise)); --mo-t: var(--t-fast); }   /* held on Tab: quick */
 #roundEnd { --mo-s: .96; --mo-t: var(--t-slow); }
 #pingWheel { --mo-s: .85; --mo-t: var(--t-fast); }
-#capture, #series { --mo-y: calc(-.5 * var(--rise)); }
+#series { --mo-y: calc(-.5 * var(--rise)); }
+#capture { --mo-y: calc(-3 * var(--rise)); --mo-t: .45s; }   /* down into place, up out of it: far enough to see, eased in and out (--ease) */
 #repair, #bounds { --mo-s: .96; --mo-t: var(--t-fast); }
 #vehHud { --mo-x: var(--rise); }
 #waitBox, #matchRules, #mrMapList, #requestRevive, #matchLine, #pause .tab, #roundEnd .vote { --mo-x: 0; --mo-y: calc(.5 * var(--rise)); --mo-s: 1; --mo-t: var(--t); }   /* (their own: the vars inherit) */
