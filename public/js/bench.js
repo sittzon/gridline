@@ -44,6 +44,91 @@ export const SOLDIER_TESTS = ['charsShade', 'charsLow', 'charsCull', 'bonesOnce'
 // 'recull' (row.moving): the buildings, sandbags and props culled and uploaded again every frame, as when the camera
 // moves; a frozen benchmark camera otherwise keeps them as they were, so play paid for something the frames here didn't
 
+// ---------------- the device tests' own views ----------------------------------------------------------------------
+// The tests run on a device from the address (main.js: ?shottest, ?blasttest, ?passtest, ?frametest, ?tracetest) each
+// stand the camera in a view worked out from the map alone, so a test draws the same scene wherever the tester stood
+// and whatever the fight has done (with the battle held still and a clear noon: stageTest in main.js). `meadow`: where
+// the grass stands thickest, looking across trees to houses 50-170 m off (the pass, shot and frame tests: in an HQ's
+// bare yard the grass had cost nothing); `houses`: 19 m out from a kept-up house's wall, looking at it, a blast's
+// point 4 m out from the wall - the biggest houses near a flag first (the blast test takes the first standing whole).
+// `cover` is shared/grass.js's grassCover (imported by the caller: not in the page's own module graph); it's asked of
+// the map without its craters, so the choice doesn't follow what's been fought over.
+export function testViews(map, cover) {
+  const ground = (x, z) => Math.max(map.heightAt(x, z), 0), TAU = Math.PI * 2, BINS = 16, BIN = TAU / BINS;
+  const aim = (pos, tx, ty, tz) => { const dx = tx - pos[0], dy = ty - pos[1], dz = tz - pos[2]; return { pos, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) }; };
+  const binOf = (dx, dz) => Math.floor((((Math.atan2(-dx, -dz) % TAU) + TAU) % TAU) / BIN) % BINS;
+  const world = (b, x, z) => { const f = b.fr === undefined ? null : map.frames[b.fr]; return f ? [f.ox + f.c * x - f.s * z, f.oz + f.s * x + f.c * z] : [x, z]; };
+  const kept = map.buildings.filter((b) => b.cond !== 2 && !b.look?.annex);
+  const centres = kept.map((b) => world(b, (b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2));
+  const sites = [...map.flags, ...map.hqs], lim = map.playBound - 30;
+  // (cover asked of a copy without craters, trees or roads - each of those it scans whole, a call at a time: those
+  // are checked here from a grid of the trees and the road distance)
+  const bare = Object.create(map); bare.craters = []; bare.trees = []; bare.roads = [];
+  const CELL = 20, cells = new Map(), key = (i, j) => i * 4096 + j;
+  for (const t of map.trees) { const k = key(Math.floor(t.x / CELL), Math.floor(t.z / CELL)); let a = cells.get(k); if (!a) cells.set(k, (a = [])); a.push(t); }
+  const near = (x, z, r, fn) => {
+    for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++) for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) for (const t of cells.get(key(i, j)) || []) fn(t);
+  };
+  // the meadow: grid points scored by their grass (the middle and four points 3 m round it; none on a road or under a
+  // tree), then, best grass first, each way they could look by the houses (50-170 m) and trees (15-120 m) within ~34
+  // degrees of it, none of those trees within 10 m dead ahead (it would fill the view)
+  const pts = [];
+  for (let x = -lim; x <= lim; x += 10) for (let z = -lim; z <= lim; z += 10) {
+    if (sites.some((s) => Math.hypot(s.x - x, s.z - z) < 40) || (map.roadDist && map.roadDist(x, z) < 6)) continue;
+    let shade = false; near(x, z, 6, (t) => { if (Math.hypot(t.x - x, t.z - z) < Math.max(4, t.r || 0)) shade = true; });
+    if (shade) continue;
+    const k = (cover(bare, x, z) + cover(bare, x + 3, z) + cover(bare, x - 3, z) + cover(bare, x, z + 3) + cover(bare, x, z - 3)) / 5;
+    if (k >= 0.02) pts.push([k, x, z]);
+  }
+  pts.sort((p, q) => q[0] - p[0] || p[1] - q[1] || p[2] - q[2]);
+  let meadow = null, best = 0;
+  for (const [k, x, z] of pts) {
+    if (k <= best) break;   // (a way's score is its grass times at most 1)
+    const hb = new Array(BINS).fill(0), tb = new Array(BINS).fill(0), close = new Array(BINS).fill(false);
+    for (const [cx, cz] of centres) { const d = Math.hypot(cx - x, cz - z); if (d > 50 && d < 170) hb[binOf(cx - x, cz - z)]++; }
+    near(x, z, 120, (t) => {
+      const dx = t.x - x, dz = t.z - z, d = Math.hypot(dx, dz); if (d > 120) return;
+      const i = binOf(dx, dz);
+      if (d < 10) close[i] = true; else if (d > 15) tb[i]++;
+    });
+    for (let h = 0; h < BINS; h++) {
+      if (close[h]) continue;
+      const n = hb[(h + BINS - 1) % BINS] + hb[h] + hb[(h + 1) % BINS], t = tb[(h + BINS - 1) % BINS] + tb[h] + tb[(h + 1) % BINS];
+      if (n < 2) continue;
+      const sc = k * (0.4 + 0.6 * Math.min(n, 6) / 6) * (0.3 + 0.7 * Math.min(t, 30) / 30);
+      if (sc > best) { best = sc; meadow = { pos: [x, ground(x, z) + 1.6, z], yaw: (h + 0.5) * BIN, pitch: -0.07, grass: Math.round(k * 100) / 100, houses: n, trees: t }; }
+    }
+  }
+  if (!meadow) { const f = benchViews(map).find((v) => v.name === 'field'); meadow = f ? { ...f.cam, grass: 0 } : { pos: [0, ground(0, 0) + 1.6, 0], yaw: 0, pitch: -0.07, grass: 0 }; }
+  // the houses: each side of a kept-up house that isn't turned, its blast's point 4 m out from the wall's middle and
+  // the camera 15 m further out, both on dry ground within the combat area at about the house's floor, nothing built
+  // and no tree trunk on the way between them
+  const houses = [], lim2 = map.playBound - 8;
+  const clearOf = (b, x, z) => {
+    for (const o of map.buildings) { if (o === b || o.fr !== undefined) continue; if (x > o.x0 - 1 && x < o.x1 + 1 && z > o.z0 - 1 && z < o.z1 + 1) return false; }
+    let free = true; near(x, z, 2, (t) => { if (Math.abs(t.x - x) < 2 && Math.abs(t.z - z) < 2) free = false; });
+    return free;
+  };
+  for (const b of kept) {
+    if (b.fr !== undefined) continue;
+    const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, hw = (b.x1 - b.x0) / 2, hd = (b.z1 - b.z0) / 2;
+    for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const wx = cx + nx * hw, wz = cz + nz * hd, bx = wx + nx * 4, bz = wz + nz * 4, px = wx + nx * 19, pz = wz + nz * 19;
+      if (Math.max(Math.abs(px), Math.abs(pz), Math.abs(bx), Math.abs(bz)) > lim2) continue;
+      const hb = map.heightAt(bx, bz), hp = map.heightAt(px, pz);
+      if (hb < 0.8 || hp < 0.8 || Math.abs(hb - b.y0) > 2 || Math.abs(hp - hb) > 3.5) continue;
+      let ok = true;
+      for (let u = 0; u <= 15 && ok; u += 1.5) ok = clearOf(b, bx + nx * u, bz + nz * u);
+      if (!ok) continue;
+      const dFlag = Math.min(...map.flags.map((f) => Math.hypot(f.x - cx, f.z - cz)));   // (among the flags' houses: a summit lodge's view takes in a whole valley)
+      const score = (b.x1 - b.x0) * (b.z1 - b.z0) * (b.storeys || 1) * (b.cond === 0 ? 1.2 : 1) / (1 + dFlag / 60);
+      houses.push({ b: b.id, score, blast: [bx, bz], cam: aim([px, hp + 1.7, pz], bx, hb + 2.2, bz) });
+    }
+  }
+  houses.sort((p, q) => q.score - p.score || p.b - q.b);
+  return { meadow, houses: houses.slice(0, 16) };
+}
+
 export function benchViews(map) {
   const ground = (x, z) => Math.max(map.heightAt(x, z), 0);
   const aim = (pos, tx, ty, tz) => { const dx = tx - pos[0], dy = ty - pos[1], dz = tz - pos[2]; return { pos, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) }; };

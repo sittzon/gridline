@@ -10,7 +10,7 @@ import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail } from './houses.js';
 import { selectLights } from './lights.js';
-import { runBench, runStepBench, runReport, runLightTest, measureHere, FLOOR_CONFIGS, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
+import { runBench, runStepBench, runReport, runLightTest, measureHere, testViews, FLOOR_CONFIGS, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
 import { startTelemetry, telemetryWanted, deviceFacts } from './telemetry.js';
 import { cssSize } from './layout.js';
 import { HdTextures } from './hdtex.js';
@@ -6931,10 +6931,37 @@ function boxUnder(x, y, z, nx, ny, nz) {
 // stall on a buffer still in use) and the gaps between them are what's timed. Each part alone - the flash's light,
 // the flash's particles, the tracer, the impact's particles, the bullet hole (its decal upload), the sounds - then
 // all of them, then none, twice over; bursts of four shots 7 m in front, every third frame. Sent as telemetry.
+// ---------------- where the device tests stand ------------------------------------------------------------------------
+// Run from the address (?shottest, ?blasttest, ?passtest, ?frametest, ?tracetest; `fixed: true` from the console) a test
+// stands the camera in a view of its own worked out from the map (testViews in bench.js: a meadow looking across trees
+// to houses, or 19 m off a house's wall), holds the battle still (G.benchFreeze) and draws a clear noon
+// (LIGHT_ENVS.day), so it times the same scene on every run wherever the tester stood - at an HQ the grass had cost
+// nothing and the blast test found no house to bring down. Its result says where it stood (`spot`).
+let testViewsMap = null, testViewsGot = null;
+async function testSpot(kind) {
+  if (testViewsMap !== map) { const { grassCover } = await import('/shared/grass.js'); testViewsGot = testViews(map, grassCover); testViewsMap = map; }
+  const V = testViewsGot, m = V.meadow;
+  if (kind === 'house') {   // (the first of the best houses still standing whole: the fight may have broken the best)
+    const whole = (h) => { const b = map.buildings[h.b]; return [...b.wallIds, ...b.roofIds].every((id) => map.alive[id] && G.visAlive[id]); };
+    const i = V.houses.findIndex(whole), h = V.houses[Math.max(i, 0)];
+    if (h) return { name: 'house', cam: h.cam, blast: h.blast, b: h.b, rank: i, whole: i >= 0 };
+  }
+  return { name: 'meadow', cam: { pos: m.pos, yaw: m.yaw, pitch: m.pitch }, grass: m.grass };
+}
+function stageTest(spot, freeze = 'battle') {   // gives back the function that lets it all go
+  const B = window.BF, was = { cam: B.camOverride, env: G.envOverride, freeze: G.benchFreeze };
+  B.camOverride = { pos: [...spot.cam.pos], yaw: spot.cam.yaw, pitch: spot.cam.pitch };
+  G.envOverride = { ...LIGHT_ENVS.day.env }; G.benchFreeze = freeze;
+  return Object.assign(() => { B.camOverride = was.cam; G.envOverride = was.env; G.benchFreeze = was.freeze; }, { env: was.env });
+}
+const spotInfo = (spot) => {   // (for a result: where it ran)
+  const c = spot ? spot.cam : renderer.cam, r = (v) => Math.round(v);
+  return { name: spot?.name ?? 'here', x: r(c.pos[0]), y: r(c.pos[1]), z: r(c.pos[2]), yaw: Math.round(c.yaw * 100) / 100, ...(spot?.b != null ? { house: spot.b, rank: spot.rank, whole: spot.whole } : {}), ...(spot?.grass != null ? { grass: spot.grass } : {}) };
+};
 const SHOT_PARTS = ['none', 'all', 'light', 'muzzle', 'tracer', 'impact', 'decal', 'audio'];
 let shotTest = null;
 function shotTestFire(part, n) {
-  const eye = camEye(), yaw = input.yaw, fx_ = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  const c = renderer.cam, eye = window.BF.camOverride ? c.pos : camEye(), yaw = window.BF.camOverride ? c.yaw : input.yaw, fx_ = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
   const all = part === 'all', light = fx.light;
   for (let i = 0; i < n; i++) {
     const side = (i % 2 ? 1 : -1) * (1.5 + i * 0.4), d = 12 + ((i * 3.7) % 8);
@@ -6949,22 +6976,24 @@ function shotTestFire(part, n) {
     if (all || part === 'audio') { audio.shot(m, 0, false, primaryWith(0, 0).sound); audio.impact([tx, ty, tz], HIT.TERRAIN, SURFACE.SOFT, true); }
   }
 }
-async function runShotTest({ secs = 2.5, warm = 0.5, every = 3, burst = 4, rounds = 2, rest = 1, progress = null, partial = null } = {}) {
+async function runShotTest({ secs = 2.5, warm = 0.5, every = 3, burst = 4, rounds = 2, rest = 1, progress = null, partial = null, fixed = false } = {}) {
   if (!G.inGame || !G.alive) throw new Error('deploy first: the shot test fires in front of the soldier');
   if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  const spot = fixed ? await testSpot('meadow') : null, unstage = spot ? stageTest(spot) : null;
   // each part runs for a time, not a count of frames (an iPhone draws ~20 a second: by frames it took minutes)
   const got = Object.fromEntries(SHOT_PARTS.map((p) => [p, []])), total = rounds * SHOT_PARTS.length;
-  shotTest = { part: null };
   const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
   const r1 = (v) => Math.round(v * 10) / 10, sum = (a) => a.reduce((x, y) => x + y, 0);
   const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(sum(s) / (s.length || 1)), p95: r1(s[Math.floor(s.length * 0.95)] || 0), max: r1(s[s.length - 1] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
   const summary = (done) => {
     const parts = Object.fromEntries(SHOT_PARTS.map((p) => [p, stat(got[p])])), base = parts.none.mean;
     for (const p of SHOT_PARTS) parts[p].extra = r1(parts[p].mean - base);
-    return { size: `${renderer.w}x${renderer.h}`, preset: renderer.qualityName, relief: renderer.relief || 0, burst, every, secs, done, parts };
+    return { size: `${renderer.w}x${renderer.h}`, preset: renderer.qualityName, relief: renderer.relief || 0, burst, every, secs, done, free: true, spot: spotInfo(spot), parts };
   };
   let step = 0;
+  shotTest = { part: null, free: true };   // (the frames run free of the pacer: paced, a part's cost under the slot's slack never showed)
   try {
+    if (spot) await new Promise((r) => setTimeout(r, 2000));   // (the view settles: culling, the cached shadow, what streams in)
     for (let round = 0; round < rounds; round++) {
       const order = round % 2 ? [...SHOT_PARTS].reverse() : SHOT_PARTS;
       for (const part of order) {
@@ -6984,7 +7013,7 @@ async function runShotTest({ secs = 2.5, warm = 0.5, every = 3, burst = 4, round
       }
       if (round < rounds - 1) partial?.(summary(`${round + 1}/${rounds}`));
     }
-  } finally { G.benchHook = null; shotTest = null; }
+  } finally { G.benchHook = null; shotTest = null; unstage?.(); }
   return summary('all');
 }
 // the shot test's own box on screen (the game's notices come and go with the fight's)
@@ -7001,9 +7030,9 @@ if (hasDevFlag('shottest')) {
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
-    shotTestBox('SHOT TEST: STAND STILL ABOUT A MINUTE');
+    shotTestBox('SHOT TEST: ABOUT A MINUTE · THE CAMERA GOES TO ITS OWN SPOT');
     const send = (r) => telemetry?.bench({ source: 'shottest', kind: 'shots', result: r });
-    runShotTest({ progress: (i, n, part) => shotTestBox(`SHOT TEST ${i}/${n} · ${part} · STAND STILL`), partial: send }).then((r) => {
+    runShotTest({ fixed: true, progress: (i, n, part) => shotTestBox(`SHOT TEST ${i}/${n} · ${part}`), partial: send }).then((r) => {
       send(r);
       const worst = Object.entries(r.parts).filter(([p]) => p !== 'none').sort((a, b) => b[1].extra - a[1].extra).slice(0, 3).map(([p, v]) => `${p} +${v.extra} ms`).join(' · ');
       shotTestBox(`SHOT TEST DONE · ${worst}`);
@@ -7021,9 +7050,10 @@ if (hasDevFlag('shottest')) {
 // six blocks of the buildings near it hidden and shown again - visually only, the map's colliders untouched: the static
 // patch both ways and their debris), shadow (the cached shadow map cast again), all. The scorch it leaves stays.
 const BLAST_PARTS = ['none', 'all', 'particles', 'terrain', 'splat', 'sound', 'post', 'destroy', 'shadow'];
-let blastHidden = null;   // (the blocks the destroy part has hidden: shown again by its next blast, and at the end)
-function blastTestFire(part) {
-  const eye = camEye(), yaw = input.yaw, x = eye[0] - Math.sin(yaw) * 15, z = eye[2] - Math.cos(yaw) * 15, h = map.heightAt(x, z), y = h + 0.3, all = part === 'all';
+let blastHidden = null, blastBlocks = 0;   // (the blocks the destroy part has hidden: shown again by its next blast, and at the end; how many it found, for the result)
+function blastTestFire(part, spot) {
+  const eye = camEye(), yaw = input.yaw, all = part === 'all';
+  const x = spot?.blast ? spot.blast[0] : eye[0] - Math.sin(yaw) * 15, z = spot?.blast ? spot.blast[1] : eye[2] - Math.cos(yaw) * 15, h = map.heightAt(x, z), y = h + 0.3;
   if (all || part === 'particles') { fx.explosion(x, y, z, true); fx.blastRing(x, h, z, 1); }
   if (all || part === 'terrain') {
     const c = map.size / map.res, r = Math.ceil(3 / c), i = Math.round((x + map.size / 2) / c), j = Math.round((z + map.size / 2) / c);
@@ -7038,35 +7068,42 @@ function blastTestFire(part) {
   if (all || part === 'destroy') {
     if (blastHidden) { for (const id of blastHidden) G.visAlive[id] = 1; blastHidden = null; G.staticDirty = true; }
     else {
-      const ids = [];
-      for (let id = 0; id < map.boxes.length && ids.length < 6; id++) {
+      const ids = [], hb = spot?.b != null ? map.buildings[spot.b] : null;   // (the test's house's own walls and roof first)
+      for (const id of [...(hb ? [...hb.wallIds, ...hb.roofIds] : []), ...map.boxes.keys()]) {
+        if (ids.length >= 6) break;
         const b = map.boxes[id];
-        if (!b || !G.visAlive[id] || !map.alive[id] || (b.kind !== KIND.WALL && b.kind !== KIND.ROOF && b.kind !== KIND.SLAB)) continue;
+        if (!b || ids.includes(id) || !G.visAlive[id] || !map.alive[id] || (b.kind !== KIND.WALL && b.kind !== KIND.ROOF && b.kind !== KIND.SLAB)) continue;
         const bx = (b.min[0] + b.max[0]) / 2, by = (b.min[1] + b.max[1]) / 2, bz = (b.min[2] + b.max[2]) / 2;
         if ((bx - x) ** 2 + (bz - z) ** 2 > 900 || !renderer.sphereVisible(bx, by, bz, 2)) continue;
         ids.push(id);
       }
       for (const id of ids) { G.visAlive[id] = 0; fx.destroyBlock(map.boxes[id]); }
+      blastBlocks = Math.max(blastBlocks, ids.length);
       if (ids.length) { blastHidden = ids; G.staticDirty = true; audio.crumble([x, y, z]); }
     }
   }
   if (all || part === 'shadow') { renderer.shadowStaticDirty = true; renderer.shadowMoved = true; }
 }
-async function runBlastTest({ secs = 3, warm = 0.5, every = 0.6, rounds = 2, rest = 1.5, progress = null, partial = null } = {}) {
+async function runBlastTest({ secs = 3, warm = 0.5, every = 0.6, rounds = 2, rest = 1.5, progress = null, partial = null, fixed = false } = {}) {
   if (!G.inGame || !G.alive) throw new Error('deploy first: the blast test sets blasts off in front of the soldier');
   if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
   const got = Object.fromEntries(BLAST_PARTS.map((p) => [p, []])), total = rounds * BLAST_PARTS.length;
-  shotTest = { part: null };
+  shotTest = { part: null, free: true };   // (the frames run free of the pacer: paced at 30, an iPhone's every part read 33.3 ms)
+  let spot = null, unstage = null;
+  try { spot = fixed ? await testSpot('house') : null; unstage = spot ? stageTest(spot) : null; } catch (e) { shotTest = null; throw e; }
   const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
   const r1 = (v) => Math.round(v * 10) / 10, sum = (a) => a.reduce((x, y) => x + y, 0);
   const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(sum(s) / (s.length || 1)), p95: r1(s[Math.floor(s.length * 0.95)] || 0), max: r1(s[s.length - 1] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
   const summary = (done) => {
     const parts = Object.fromEntries(BLAST_PARTS.map((p) => [p, stat(got[p])])), base = parts.none.mean;
     for (const p of BLAST_PARTS) parts[p].extra = r1(parts[p].mean - base);
-    return { size: `${renderer.w}x${renderer.h}`, preset: renderer.qualityName, relief: renderer.relief || 0, every, secs, done, parts };
+    // (where it ran, and how many blocks the destroy part found there: none in a bare HQ yard)
+    return { size: `${renderer.w}x${renderer.h}`, preset: renderer.qualityName, relief: renderer.relief || 0, every, secs, done, free: true, blocks: blastBlocks, spot: spotInfo(spot), parts };
   };
   let step = 0;
+  blastBlocks = 0;
   try {
+    if (spot) await new Promise((r) => setTimeout(r, 2000));   // (the view settles: culling, the cached shadow, what streams in)
     for (let round = 0; round < rounds; round++) {
       const order = round % 2 ? [...BLAST_PARTS].reverse() : BLAST_PARTS;
       for (const part of order) {
@@ -7078,7 +7115,7 @@ async function runBlastTest({ secs = 3, warm = 0.5, every = 0.6, rounds = 2, res
             const t = performance.now(), el = (t - t0) / 1000;
             if (el > warm && last) got[part].push(t - last);
             last = t;
-            if (part !== 'none' && el > warm * 0.5 && Math.floor(el / every) !== fired) { fired = Math.floor(el / every); blastTestFire(part); }
+            if (part !== 'none' && el > warm * 0.5 && Math.floor(el / every) !== fired) { fired = Math.floor(el / every); blastTestFire(part, spot); }
             if (el >= warm + secs) { G.benchHook = null; res(); }
           };
         });
@@ -7088,18 +7125,18 @@ async function runBlastTest({ secs = 3, warm = 0.5, every = 0.6, rounds = 2, res
       if (round < rounds - 1) partial?.(summary(`${round + 1}/${rounds}`));
     }
   } finally {
-    G.benchHook = null; shotTest = null;
+    G.benchHook = null; shotTest = null; unstage?.();
     if (blastHidden) { for (const id of blastHidden) G.visAlive[id] = 1; blastHidden = null; G.staticDirty = true; }
   }
   return summary('all');
 }
 if (hasDevFlag('blasttest')) {
   const t = setInterval(() => {
-    if (!G.inGame || !G.alive || G.benchHook || G.time - (G.spawnedAt ?? G.time) < 6) return;
+    if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
-    shotTestBox('BLAST TEST: STAND STILL ABOUT A MINUTE AND A HALF');
+    shotTestBox('BLAST TEST: ABOUT A MINUTE AND A HALF · THE CAMERA GOES TO ITS OWN SPOT');
     const send = (r) => telemetry?.bench({ source: 'blasttest', kind: 'blasts', result: r });
-    runBlastTest({ progress: (i, n, part) => shotTestBox(`BLAST TEST ${i}/${n} · ${part} · STAND STILL`), partial: send }).then((r) => {
+    runBlastTest({ fixed: true, progress: (i, n, part) => shotTestBox(`BLAST TEST ${i}/${n} · ${part}`), partial: send }).then((r) => {
       send(r);
       const worst = Object.entries(r.parts).filter(([p]) => p !== 'none').sort((a, b) => b[1].extra - a[1].extra).slice(0, 3).map(([p, v]) => `${p} +${v.extra} ms`).join(' · ');
       shotTestBox(`BLAST TEST DONE · ${worst}`);
@@ -7109,31 +7146,34 @@ if (hasDevFlag('blasttest')) {
   }, 1000);
 }
 // ---------------- the pass test (BF.passTestHere(), or ?passtest in the address: once, 6 s after deploying) ----------
-// What each render pass costs at the view in front of the soldier, at the render size and quality the governor has
-// chosen here - what the full Benchmark's 1920x1080 views take an iPhone ten minutes or more to say. The battle held
+// What each render pass costs at a view - run from the address the meadow of the tests' own views (stageTest: the same
+// scene every run, at a clear noon), from the console the view in front of the soldier - at the render size and
+// quality the governor has chosen here - what the full Benchmark's 1920x1080 views take an iPhone ten minutes or more to say. The battle held
 // still (G.benchFreeze), each frame drawn four times back to back and waited for once (a phone's GPU clocks down
 // between frames waited for one by one), the passes switched off in turn (measureHere's round-robin). Sent as
 // telemetry (kind 'passes', with blocks: 'paired' and each pass's spread); the box on screen shows the dearest.
 const PASS_TEST = [...BENCH_PASSES.filter((p) => p !== 'composite2'), 'viewmodel', 'grassNear', 'lights', 'terrainShade', 'staticShade'];
-async function runPassTest({ frames = 4, warm = 2, repeat = 4, blocks = 'paired', rounds = 3 } = {}) {
+async function runPassTest({ frames = 4, warm = 2, repeat = 4, blocks = 'paired', rounds = 3, fixed = false } = {}) {
   if (!G.inGame || !G.alive) throw new Error('deploy first: the pass test times the view in front of the soldier');
   if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
-  const c = renderer.cam, saved = window.BF.camOverride, frozeWas = G.benchFreeze;
-  window.BF.camOverride = c && { pos: [...c.pos], yaw: c.yaw, pitch: c.pitch };
-  renderer.benchSync = true; renderer.benchRepeat = repeat; renderer.skip = {}; G.benchFreeze = true;
+  const c = renderer.cam, spot = fixed ? await testSpot('meadow') : null;
+  const unstage = stageTest(spot || { cam: { pos: c.pos, yaw: c.yaw, pitch: c.pitch } }, true);
+  if (!spot) G.envOverride = unstage.env;   // (here: the hour and weather as they are)
+  renderer.benchSync = true; renderer.benchRepeat = repeat; renderer.skip = {};
   try {
+    if (spot) await new Promise((r) => setTimeout(r, 2000));   // (the view settles: culling, the cached shadow, what streams in)
     const row = (await measureHere({ G, renderer, setEnv: () => {} }, { here: null }, PASS_TEST, frames, warm, blocks, rounds)).here;   // (paired blocks: each pass off beside the whole frame, measureHere)
-    return { ...row, preset: renderer.qualityName, relief: renderer.relief || 0, step: renderer.stepPreset ?? null, repeat, blocks, view: { x: Math.round(c.pos[0]), y: Math.round(c.pos[1]), z: Math.round(c.pos[2]) } };
+    return { ...row, preset: renderer.qualityName, relief: renderer.relief || 0, step: renderer.stepPreset ?? null, repeat, blocks, spot: spotInfo(spot) };
   } finally {
-    G.benchHook = null; renderer.skip = {}; renderer.benchSync = false; renderer.benchRepeat = 1; G.benchFreeze = frozeWas; window.BF.camOverride = saved;
+    G.benchHook = null; renderer.skip = {}; renderer.benchSync = false; renderer.benchRepeat = 1; unstage();
   }
 }
 if (hasDevFlag('passtest')) {
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
-    shotTestBox('PASS TEST: STAND STILL ABOUT 90 S');
-    runPassTest().then((r) => {
+    shotTestBox('PASS TEST: ABOUT 90 S · THE CAMERA GOES TO ITS OWN SPOT');
+    runPassTest({ fixed: true }).then((r) => {
       telemetry?.bench({ source: 'passtest', kind: 'passes', result: r });
       const top = Object.entries(r.cost).filter(([p]) => !p.endsWith('Shade')).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([p, v]) => `${p} ${v}`).join(' · ');
       shotTestBox(`PASS TEST DONE · frame ${r.frame} ms · ${top}`);
@@ -7164,9 +7204,11 @@ const FRAME_GROUPS = {
 };
 const FRAME_PX = { px50: Math.SQRT1_2, px25: 0.5 };
 const FRAME_TEST = ['normal', 'noOverlay', 'noMinimap', 'noHud', 'floor', 'floorNoHud', ...Object.keys(FRAME_GROUPS)];
-async function runFrameTest({ secs = 3, warm = 0.6, rounds = 2, rest = 0.4, progress = null } = {}) {
+async function runFrameTest({ secs = 3, warm = 0.6, rounds = 2, rest = 0.4, progress = null, fixed = false } = {}) {
   if (!G.inGame || !G.alive) throw new Error('deploy first');
   if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  const spot = fixed ? await testSpot('meadow') : null, unstage = spot ? stageTest(spot) : null;
+  if (spot) await new Promise((r) => setTimeout(r, 2000));   // (the view settles)
   const got = Object.fromEntries(FRAME_TEST.map((p) => [p, []])), total = rounds * FRAME_TEST.length;
   const ov = hud.el.overlay, mini = hud.el.mini, hudEl = document.getElementById('hud'), drawOverlay = hud.drawOverlay;
   const baseScale = renderer.absScale, sizes = {};
@@ -7201,17 +7243,17 @@ async function runFrameTest({ secs = 3, warm = 0.6, rounds = 2, rest = 0.4, prog
         await wait(rest);
       }
     }
-  } finally { G.benchHook = null; shotTest = null; set('normal'); }
+  } finally { G.benchHook = null; shotTest = null; set('normal'); unstage?.(); }
   const r1 = (v) => Math.round(v * 10) / 10;
   const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(s.reduce((x, y) => x + y, 0) / (s.length || 1)), p50: r1(s[s.length >> 1] || 0), p95: r1(s[Math.floor(s.length * 0.95)] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
-  return { size: `${renderer.w}x${renderer.h}`, canvas: `${renderer.gl.canvas.width}x${renderer.gl.canvas.height}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, terrainLite: !!renderer.q?.terrainLite, pace: gov?.state?.fps ?? null, hz: gov ? Math.round(1000 / gov.pacer.vsync) : null, sizes, view: renderer.cam ? { x: Math.round(renderer.cam.pos[0]), y: Math.round(renderer.cam.pos[1]), z: Math.round(renderer.cam.pos[2]) } : null, parts: Object.fromEntries(FRAME_TEST.map((c) => [c, stat(got[c])])) };
+  return { size: `${renderer.w}x${renderer.h}`, canvas: `${renderer.gl.canvas.width}x${renderer.gl.canvas.height}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, terrainLite: !!renderer.q?.terrainLite, pace: gov?.state?.fps ?? null, hz: gov ? Math.round(1000 / gov.pacer.vsync) : null, sizes, spot: spotInfo(spot), parts: Object.fromEntries(FRAME_TEST.map((c) => [c, stat(got[c])])) };
 }
 if (hasDevFlag('frametest')) {
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
-    shotTestBox('FRAME TEST: STAND STILL ABOUT 2 MIN');
-    runFrameTest({ progress: (i, n, c) => shotTestBox(`FRAME TEST ${i}/${n} · ${c} · STAND STILL`) }).then((r) => {
+    shotTestBox('FRAME TEST: ABOUT 2 MIN · THE CAMERA GOES TO ITS OWN SPOT');
+    runFrameTest({ fixed: true, progress: (i, n, c) => shotTestBox(`FRAME TEST ${i}/${n} · ${c}`) }).then((r) => {
       telemetry?.bench({ source: 'frametest', kind: 'frames', result: r });
       shotTestBox(`FRAME TEST DONE · ${Object.entries(r.parts).map(([c, v]) => `${c} ${v.mean}`).join(' · ')}`);
       setTimeout(() => shotTestBox(''), 20000);
@@ -7246,9 +7288,11 @@ function traceTagFrame() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.flush();
 }
-async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, only = null, progress = null } = {}) {
+async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, only = null, progress = null, fixed = false } = {}) {
   if (!G.inGame || !G.alive) throw new Error('deploy first');
   if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  const spot = fixed ? await testSpot('meadow') : null, unstage = spot ? stageTest(spot) : null;
+  if (spot) await new Promise((r) => setTimeout(r, 2000));   // (the view settles)
   const ov = hud.el.overlay, drawOverlay = hud.drawOverlay, hudEl = document.getElementById('hud'), touchEl = document.getElementById('touch');
   const kids = [...hudEl.children].filter((e) => e.id && !e.hidden && getComputedStyle(e).display !== 'none').map((e) => e.id);
   const HUD = ['noOverlay', 'noMinimap', 'noTouch', 'noHud', 'noHudAll', ...kids.map((id) => `hide:${id}`)];
@@ -7289,7 +7333,7 @@ async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, only = null, pro
         });
       }
     }
-  } finally { G.benchHook = null; shotTest = null; traceTag.n = 0; set('normal'); traceTag.n = 0; }
+  } finally { G.benchHook = null; shotTest = null; traceTag.n = 0; set('normal'); traceTag.n = 0; unstage?.(); }
   const r1 = (v) => Math.round(v * 10) / 10;
   const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(s.reduce((x, y) => x + y, 0) / (s.length || 1)), p50: r1(s[s.length >> 1] || 0), n: s.length }; };
   return { tagBase: TRACE_TAG_BASE, tags: Object.fromEntries(list.map((c) => [TRACE_TAG_BASE + all.indexOf(c), c])), size: `${renderer.w}x${renderer.h}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, pace: gov?.state?.fps ?? null, parts: Object.fromEntries(list.map((c) => [c, stat(got[c])])) };
@@ -7301,7 +7345,7 @@ if (hasDevFlag('tracetest')) {
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
-    runTraceTest({ ...opts, progress: (i, n, c, tag) => shotTestBox(`TRACE TEST ${i}/${n} · ${tag} ${c} · STAND STILL`) }).then((r) => {
+    runTraceTest({ fixed: true, ...opts, progress: (i, n, c, tag) => shotTestBox(`TRACE TEST ${i}/${n} · ${tag} ${c}`) }).then((r) => {
       telemetry?.bench({ source: 'tracetest', kind: 'trace', result: r });
       shotTestBox('TRACE TEST DONE'); setTimeout(() => shotTestBox(''), 10000);
       console.log('trace test', r);
@@ -7733,9 +7777,11 @@ function frameBody(now) {
   // where it was and the world steps a hair's breadth, so every frame of every configuration draws the same scene
   // (soldiers, smoke and shots don't walk in and out of view between configurations); let go, held shots are dropped
   // and the other events play as stale ones do
+  // (G.benchFreeze 'battle', the device tests': the battle held as well, but the frame's own time runs, so the test's
+  // own blasts and shots play out and die down)
   const freeze = !!G.benchFreeze;
   if (!freeze && G.frozenTick != null) { G.frozenTick = null; G.events.remove((e) => e.type === E.SHOT || e.type === E.VFIRE); }
-  const dt = freeze ? 1e-4 : fixed || Math.min(0.1, raw / 1000);
+  const dt = freeze && G.benchFreeze !== 'battle' ? 1e-4 : fixed || Math.min(0.1, raw / 1000);
   lastFrame = now;
   telemetry?.frame(raw);
   musicLevel();   // (the title's, before the map is in too)
