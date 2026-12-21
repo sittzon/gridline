@@ -95,7 +95,7 @@ server, so it lives in `shared/`.
 ```js
 export const SLING = {
   len: 10,              // m of cable, hook to the load's lift point
-  window: { r: 3.5, lo: 6, hi: 14, speed: 3 },  // pickup: hook within r m sideways of the lift point, lo-hi m above it, slower than speed m/s
+  window: { r: 3.5, lo: 2.5, hi: 22, speed: 3 },  // pickup: hook within r m sideways of the lift point, lo-hi m above it, slower than speed m/s
   deploy: 0.8,          // s for the cables to reach the load once hooked (client animation; the load is attached at once)
   drag: 0.15,           // air drag on the load (1/s), which damps the swing
   twist: 1.6,           // the two hooks pull the load's heading toward the helicopter's (1/s)

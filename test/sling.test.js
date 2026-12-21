@@ -171,6 +171,19 @@ test('the pilot hooks the vehicle under him with FIRE, and carries it up', () =>
   assert.equal(heli.load, jeep.id, 'still on its cable: holding FIRE again was needed to let go');
 });
 
+test('hooked from anywhere in the height window: from low down, and from high up the cable is wound in, never snapped', () => {
+  for (const over of [SLING.window.lo + 0.3, SLING.window.hi - 0.5]) {
+    const { game, pilot, heli, jeep } = hover(0, over);
+    hook(game, pilot);
+    assert.equal(heli.load, jeep.id, `hooked from ${over} m`);
+    let y = jeep.y, most = 0;
+    seconds(game, 5, () => { press(pilot, BTN.JUMP); most = Math.max(most, jeep.y - y); y = jeep.y; });
+    assert.ok(most < 0.5, `no jump: ${most.toFixed(2)} m in a tick at most`);
+    const L = Math.hypot(heli.x - jeep.x, heli.y + SLING.hook - jeep.y - liftY(VDEF[VT.JEEP]), heli.z - jeep.z);
+    assert.ok(Math.abs(L - SLING.len) < 0.2, `on its full cable, no longer (${L.toFixed(2)} m)`);
+  }
+});
+
 test('nothing is hooked out of reach: too high over it, or off to the side', () => {
   for (const [over, side] of [[SLING.window.hi + 3, 0], [10, SLING.window.r + 2]]) {
     const { game, pilot, heli } = hover(0, over);

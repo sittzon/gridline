@@ -14,7 +14,8 @@ import { WATER_LEVEL, boxTop } from './map.js';
 export const SLING = {
   len: 10,              // m of cable, the hook to the load's lift point
   hook: 0.44,           // m over the helicopter's origin (the ground under it) the hook hangs: its belly (build_models.py HC_HOOKS)
-  window: { r: 3.5, lo: 6, hi: 14, speed: 3 },   // a pickup: the hook within r m sideways of the lift point, lo-hi m over it, slower than speed m/s
+  window: { r: 3.5, lo: 2.5, hi: 22, speed: 3 },   // a pickup: the hook within r m sideways of the lift point, lo-hi m over it, slower than speed m/s
+  reel: 6,              // m/s the cable is wound in when a load is hooked from further up than its length
   deploy: 0.8,          // s the cables take to reach the load once hooked (the client's animation; attached at once)
   drag: 0.15,           // air drag on the load, 1/s: damps the swing and trails it behind at speed
   damp: 0.2,            // 1/s the load's motion relative to the helicopter dies away (the cable's friction and the air round it): settles a swing without trailing it further
@@ -43,6 +44,9 @@ const tmpB = [], nearP = [0, 0];
 export function stepSling(heli, load, map, dt, ev, LD) {
   const S = SLING, m = LD.sling.mass * S.couple, kH = m / (1 + m);
   const ly = liftY(LD);
+  // the cable's length now: S.len, or - hooked from higher than that - what it was last step, wound in S.reel m/s
+  const px = load.x - (heli.x - heli.vx * dt), py = load.y + ly - (heli.y + S.hook - heli.vy * dt), pz = load.z - (heli.z - heli.vz * dt);
+  const len = Math.max(S.len, Math.sqrt(px * px + py * py + pz * pz) - S.reel * dt);
   // the load under gravity and air drag
   load.vy -= 9.8 * dt;
   const dk = 1 - S.drag * dt, dm = S.damp * dt;
@@ -55,10 +59,10 @@ export function stepSling(heli, load, map, dt, ev, LD) {
   let dx = load.x - hx, dy = load.y + ly - hy, dz = load.z - hz;
   const L = Math.sqrt(dx * dx + dy * dy + dz * dz);
   let taut = false;
-  if (L > S.len && L > 1e-6) {
+  if (L > len && L > 1e-6) {
     taut = true;
     dx /= L; dy /= L; dz /= L;
-    const over = L - S.len;
+    const over = L - len;
     load.x -= dx * over; load.y -= dy * over; load.z -= dz * over;   // (the load takes all of it: the helicopter is moved through its speed)
     const vrel = (load.vx - heli.vx) * dx + (load.vy - heli.vy) * dy + (load.vz - heli.vz) * dz;
     if (vrel > 0) {   // separating along the cable: it takes it up
