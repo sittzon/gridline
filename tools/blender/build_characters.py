@@ -2643,6 +2643,9 @@ def write_small(cls, outdir, stem=None, size=None):
         src = os.path.join(outdir, f'{stem}_{kind}.webp'); name = f'{stem}_{kind}_1k.webp'
         subprocess.run(['cwebp', '-quiet', '-exact', '-resize', str(size), str(size), '-q', str(q), '-alpha_q', '100', src, '-o', os.path.join(outdir, name)], check=True)
         out[kind + 'Small'] = name
+    # each as ETC2 + EAC blocks with their mips too (<name>.etc2, tools/blender/etc2-maps.js): what phones and tablets
+    # load, compressed - a quarter of the memory, nothing encoded on the phone
+    subprocess.run(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'etc2-maps.js')] + [os.path.join(outdir, out[k]) for k in ('albedoSmall', 'normalSmall')], check=True)
     return out
 
 # ---------------------------------------------------------------- 4c. LODs

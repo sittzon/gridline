@@ -223,3 +223,34 @@ export function encodeLevel(fmt, data, w, h) {
   }
   return out;
 }
+
+// ---- the build's compressed maps (tools/blender/etc2-maps.js) ----
+// The soldiers' half-size maps for phones and tablets, encoded at build time (here, as above: on a phone the encoding
+// held a core for a minute at every load) and loaded as they are (characters.js loadCharacters' etc2): <map>_1k.etc2,
+// gzipped, holding 'GLT2', a version, the width, height and level count, the SHA-256 of the WebP it was made from
+// (test/etc2-maps.test.js: none stale), then each level's width, height, byte length and ETC2 + EAC blocks, the mips
+// as mipChain makes them. Unpacked with the browser's own DecompressionStream.
+const ETC2_MAGIC = 0x32544c47;   // 'GLT2'
+export function writeEtc2File(w, h, levels, src) {
+  const size = 52 + levels.reduce((a, l) => a + 12 + l.data.byteLength, 0), out = new Uint8Array(size), dv = new DataView(out.buffer);
+  dv.setUint32(0, ETC2_MAGIC, true); dv.setUint32(4, 1, true); dv.setUint32(8, w, true); dv.setUint32(12, h, true); dv.setUint32(16, levels.length, true);
+  out.set(src.subarray(0, 32), 20);
+  let o = 52;
+  for (const l of levels) { dv.setUint32(o, l.w, true); dv.setUint32(o + 4, l.h, true); dv.setUint32(o + 8, l.data.byteLength, true); out.set(l.data, o + 12); o += 12 + l.data.byteLength; }
+  return out;
+}
+export function readEtc2File(buf) {
+  const dv = new DataView(buf instanceof ArrayBuffer ? buf : buf.buffer, buf.byteOffset || 0, buf.byteLength);
+  if (dv.getUint32(0, true) !== ETC2_MAGIC || dv.getUint32(4, true) !== 1) throw new Error('not a GLT2 v1 file');
+  const width = dv.getUint32(8, true), height = dv.getUint32(12, true), n = dv.getUint32(16, true), levels = [];
+  const bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+  let o = 52;
+  for (let i = 0; i < n; i++) { const w = dv.getUint32(o, true), h = dv.getUint32(o + 4, true), len = dv.getUint32(o + 8, true); levels.push({ w, h, data: bytes.subarray(o + 12, o + 12 + len) }); o += 12 + len; }
+  return { width, height, levels, src: [...bytes.subarray(20, 52)].map((b) => b.toString(16).padStart(2, '0')).join('') };
+}
+export async function fetchEtc2(url) {
+  if (typeof DecompressionStream !== 'function') throw new Error('no DecompressionStream');
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ' ' + r.status);
+  return readEtc2File(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+}

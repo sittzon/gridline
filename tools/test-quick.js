@@ -27,7 +27,7 @@ const FILES = [
   // the battle: sim and bots, movement, hits, vehicles
   'sim', 'moves', 'hitbox', 'frames', 'bounds', 'skirt', 'vehicles2', 'sling', 'helicrash', 'heliride', 'bot-rockets', 'botcover', 'wildfire',
   // soldiers and squads
-  'classes', 'gadgets', 'squad', 'loadouts', 'medals', 'bonus', 'hold',
+  'classes', 'gadgets', 'squad', 'loadouts', 'medals', 'bonus', 'hold', 'chars-lean', 'etc2-maps',
   // modes and what's being worked on
   'strike', 'train',
   // players, the commanders, the client's pure parts

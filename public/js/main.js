@@ -494,7 +494,7 @@ async function streamDetail() {
     if (pack.name === devFlag('meshes')) await new Promise(() => {});   // dev: ?meshes=far stops after that pack (what a slow connection shows meanwhile)
   }, detailFiles.meshes, { onManifest: (m) => { showMeshes.manifest = m; } }).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => firstPack());
   try {
-    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps(), lean: leanChars() })
+    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps(), lean: leanChars(), etc2: etc2Maps() })
       .then((c) => { boot('characters downloaded'); return c; })]);
     await renderer.initCharacters(characters);
     boot('characters installed');
@@ -546,6 +546,13 @@ function smallMaps() { const q = devFlag('smallmaps'); return q === null ? devic
 // of the page's (the 20.5 MB file's buffer gone for 9.4 MB of copies) and ~7.5 MB of the GPU's - where a phone at the
 // low preset never draws it; fetched again from the cache if one is ever wanted (wantFullLevel: soldierLod draws the
 // middle level meanwhile). ?l0=1 keeps it on any device, ?l0=0 leaves it out on a desktop too
+// the half-size maps compressed at build time (characters.js etc2: ETC2 + EAC, ~17 MB for the twelve body maps
+// against ~67 as RGBA8) where they're used (phones and tablets: smallMaps) and the GPU takes them; ?etc2=0 keeps the
+// WebPs, ?etc2=1 takes them on a desktop too (with ?smallmaps=1, where the GPU has ETC2: Apple's)
+function etc2Maps() {
+  const q = devFlag('etc2');
+  return q !== '0' && smallMaps() && (q === '1' || deviceClass() !== 'desktop') && typeof DecompressionStream === 'function' && !!renderer?.gl?.getExtension('WEBGL_compressed_texture_etc');
+}
 function leanChars() { const q = devFlag('l0'); return q === null ? deviceClass() !== 'desktop' : q === '0'; }
 let fullLevel = null;
 function wantFullLevel() {

@@ -6,6 +6,7 @@ import { devFlag } from './devflags.js';
 import * as SH from './shaders.js';
 import { paintRoads, roadKey } from './roadtex.js';
 import { stampLightGrid } from './lights.js';
+import { fetchEtc2 } from './texcompress.js';
 import { mat4, clamp, lerp, smoothstep } from '/fieldkit/core/math.js';
 import { KIND, bagWallPoint } from '/shared/map.js';
 import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
@@ -823,6 +824,18 @@ export class Renderer {
     worker.terminate();
     this.charTexStats = { fmt, ms: Math.round(performance.now() - t0), beforeMB: +(before / 1048576).toFixed(1), afterMB: +(after / 1048576).toFixed(1) };
   }
+  // a map compressed at build time (tools/blender/etc2-maps.js, texcompress.js fetchEtc2: { width, height, levels }) -
+  // ETC2 + EAC, sRGB for an albedo - uploaded level by level as it is: a quarter of an RGBA8 map's memory, no encoding
+  uploadEtc2(img, srgb) {
+    const gl = this.gl, ext = gl.getExtension('WEBGL_compressed_texture_etc'), f = srgb ? ext.COMPRESSED_SRGB8_ALPHA8_ETC2_EAC : ext.COMPRESSED_RGBA8_ETC2_EAC;
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, img.levels.length, f, img.width, img.height);
+    img.levels.forEach((l, i) => gl.compressedTexSubImage2D(gl.TEXTURE_2D, i, 0, 0, l.w, l.h, f, l.data));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    return t;
+  }
   // a class's first-person arms, ready to draw (their mesh and maps), or null: the first time a class is asked for its
   // maps are fetched and decoded off the thread, then uploaded (sRGB albedo, linear normal, mipmapped, anisotropic) -
   // only the classes a player plays as ever pay for them; meanwhile, or if they fail, the body's arms draw (C.arms)
@@ -835,12 +848,14 @@ export class Renderer {
       const gl = this.gl, load = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.blob(); })
         .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
       const S = F.src, mesh = fetch(S.file).then((r) => { if (!r.ok) throw new Error(S.file + ' ' + r.status); return r.arrayBuffer(); });
-      Promise.all([mesh, load(S.albedo), load(S.normal)]).then(([buf, a, n]) => {
+      const map = (u, etc) => (etc ? fetchEtc2(etc).catch(() => load(u)) : load(u));   // (compressed at build time where the device takes it: characters.js etc2; else, or failing that, the WebP)
+      Promise.all([mesh, map(S.albedo, S.albedoEtc), map(S.normal, S.normalEtc)]).then(([buf, a, n]) => {
         if (this.gl !== gl) return;
         const L = F.mkLod({ verts: new Uint8Array(buf, 0, S.vc * 32), idx: S.u32 ? new Uint32Array(buf, S.io, S.count) : new Uint16Array(buf, S.io, S.count), count: S.count, u32: S.u32 });
         F.vao = L.vao; F.mkLod = null;
         const aniso = gl.getExtension('EXT_texture_filter_anisotropic'), an = aniso && Math.min(8, this.anisoLevel || (this._maxAniso ??= gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));   // (the level asked once, not per map: a synchronous call)
         const up = (img, srgb) => {
+          if (img.levels) { const t = this.uploadEtc2(img, srgb); if (an) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, an); return t; }
           const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
           gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -862,6 +877,7 @@ export class Renderer {
     const breath = () => new Promise(requestAnimationFrame);
     const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     const tex = (img, srgb) => {
+      if (img.levels) { const t = this.uploadEtc2(img, srgb); (this.anisoTex ||= []).push(t); return t; }   // (compressed at build time, mips and all: characters.js etc2)
       const t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);

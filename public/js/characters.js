@@ -9,6 +9,7 @@
 //   3. both arms reach the weapon by 2-bone IK (hands match the grip orientation), fingers take the grip clip
 import { mat4 } from '/fieldkit/core/math.js';
 import { faceOf, faceCfg, lookWorld, faceImpulse } from './faces.js';
+import { fetchEtc2 } from './texcompress.js';
 
 // pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing.
 // small: the half-size maps (albedoSmall / normalSmall, 1024: build_characters.py write_small), for phones and tablets,
@@ -20,7 +21,10 @@ import { faceOf, faceCfg, lookWorld, faceImpulse } from './faces.js';
 // the eyes' centres - is taken at load, the arms as a small mesh of their own; the other levels and the clips are
 // copied out, so the file's buffer goes (8.9 MB of its 20.5 for the full levels, and the full levels' as much again on
 // the GPU, where a phone at the low preset never draws them: soldierLod); loadFullLevel brings them when one is wanted
-export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null, lean = false } = {}) {
+// etc2: the half-size maps as the build compressed them (tools/blender/etc2-maps.js: <map>_1k.etc2, ETC2 + EAC with
+// their mips), for a device that takes the format (main.js etc2Maps): uploaded as they are, a quarter of the memory;
+// any that fails to load is the WebP as before
+export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null, lean = false, etc2 = false } = {}) {
   const get = (f, p) => (p || fetch(base + f)).then((r) => { if (!r.ok) throw new Error(f + ' ' + r.status); return r; });
   const [manifest, bin] = await Promise.all([get('characters.json', pre?.json).then((r) => r.json()), get('characters.bin', pre?.bin).then((r) => r.arrayBuffer())]);
   const nb = over ? over.nb : manifest.boneNames.length;
@@ -33,9 +37,11 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
     ? fetch(base + src).then((r) => { if (!r.ok) throw new Error(src + ' ' + r.status); return r.blob(); })
       .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
     : new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = base + src; });
+  const etcOf = (f) => (etc2 && small && f ? base + f.replace(/\.webp$/, '.etc2') : null);
+  const loadMap = (f, small_) => { const e = etcOf(small_); return e ? fetchEtc2(e).catch(() => loadImg(small_)) : loadImg((small && small_) || f); };
   const classes = {};
   for (const [name, c] of Object.entries(manifest.classes)) {
-    const [albedo, normal] = await Promise.all([loadImg((small && c.albedoSmall) || c.albedo), loadImg((small && c.normalSmall) || c.normal)]);
+    const [albedo, normal] = await Promise.all([loadMap(c.albedo, c.albedoSmall), loadMap(c.normal, c.normalSmall)]);
     classes[name] = {
       name, scale: c.scale, albedo, normal, made: !!c.made,   // (made: levels made by hand, their sockets shaded in the bake: SKIN_FS uFaceMade)
       bones: c.bones.map((b) => ({ name: b.name, parent: b.parent, local: new Float32Array(b.local), invBind: new Float32Array(b.invBind) })),
@@ -60,7 +66,8 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
     // watch, on maps of their own, fetched only when that class is first drawn in first person: renderer.fpArms); the
     // cut above draws meanwhile, and for a manifest from before them
     const FP = c.fp && c.fp.file && { file: base + c.fp.file, vc: c.fp.vc, io: c.fp.io, count: c.fp.ic, u32: c.fp.u32, bones: c.fp.bones || [],
-      albedo: base + ((small && c.fp.albedoSmall) || c.fp.albedo), normal: base + ((small && c.fp.normalSmall) || c.fp.normal) };   // (its mesh a file of its own, fetched with the maps)
+      albedo: base + ((small && c.fp.albedoSmall) || c.fp.albedo), normal: base + ((small && c.fp.normalSmall) || c.fp.normal),
+      albedoEtc: etcOf(c.fp.albedoSmall), normalEtc: etcOf(c.fp.normalSmall) };   // (its mesh a file of its own, fetched with the maps; etc2: compressed, renderer.fpArms)
     const baseDef = over && over.classes[c.base || name];
     if (over && !baseDef) throw new Error(`${name}: no class ${c.base || name} to play it as`);
     if (FP) classes[name].fp = FP; else if (baseDef?.fp) classes[name].fp = baseDef.fp;   // (over a base class: its first-person arms)

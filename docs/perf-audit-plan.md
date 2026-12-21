@@ -319,6 +319,7 @@ Done when `npm run test:quick` passes and QA's iPhone `render` is back to ~1.2-1
 | Grass floor | The low preset's light grass, `GRASS_FLOOR`, which relief can't remove |
 | Vehicle detail by size | A vehicle's level follows its size on screen as well as its distance: a third fewer triangles in the moving-objects pass at an HQ at 556x300 |
 | Soldiers lean on phones | Phones and tablets keep no full-detail soldier level (C2's memory half: ~11 MB of the page's, ~7.5 MB of the GPU's); the download is the same |
+| Soldier maps compressed at build time | C1: phones and tablets load ETC2 + EAC maps made by the build (`<map>_1k.etc2`), ~17 MB on the GPU for the twelve body maps against ~67, ~3.5 MB more to download on a fresh load |
 
 **Phase 2: phone hitches (M).** A1 from the shot test's answer, A2, A5. Done when the iPhone shows under 20
 hitches a minute in play and the iPad under 60, with no frame over 100 ms around a shot in `?shottest`.
