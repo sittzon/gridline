@@ -7,7 +7,7 @@ export function deviceProfile({ storage, key = 'quality.profile', id = '' } = {}
   return {
     load() { const all = read(); return all[id] || null; },
     save(state) {
-      const all = read(); all[id] = { fps: Math.round(state.fps), gpu: state.gpu, cpu: state.cpu, at: Date.now() };
+      const all = read(); all[id] = { fps: Math.round(state.fps), gpu: state.gpu, cpu: state.cpu, ...(state.waits && Object.keys(state.waits).length ? { waits: state.waits } : {}), at: Date.now() };
       const ids = Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(0, 8);   // a few devices, the newest
       try { storage?.setItem(key, JSON.stringify(Object.fromEntries(ids.map((k) => [k, all[k]])))); } catch { /* full or blocked */ }
     },

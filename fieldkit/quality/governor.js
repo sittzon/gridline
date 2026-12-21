@@ -29,21 +29,25 @@ import { policyFor } from './policy.js';
 
 export class QualityGovernor {
   constructor({ device = 'desktop', policy = null, cpuLevels = 0, cpuGain = 0.08, maxFps = 60, minFps = 29.5, fractionalCap = false, pins = () => ({}),
-    apply = () => {}, onExternal = null, profile = null, now = () => performance.now(), pacer = null, safe = () => true } = {}) {
+    apply = () => {}, onExternal = null, profile = null, now = () => performance.now(), pacer = null, safe = () => true, gpuFrame = null } = {}) {
     this.P = policy || policyFor(device);
-    Object.assign(this, { device, cpuMax: cpuLevels, cpuGain, pins, apply, onExternal, profile, clock: now, safe });
+    Object.assign(this, { device, cpuMax: cpuLevels, cpuGain, pins, apply, onExternal, profile, clock: now, safe, gpuFrame });
     this.pacer = pacer || new Pacer({ maxFps, minFps, fractionalCap });
     this.meter = new Meter();
     this.k = 0;                  // the tier: index into pacer.tiers()
     this.g = this.P.start ?? 0;  // the GPU step: index into P.steps (0 the best)
     this.c = Math.min(this.cpuMax, device === 'desktop' ? 0 : 2);   // the CPU level (0 full detail)
+    this.wait = {}; this.next = {};
     const saved = profile?.load();
     if (saved) {   // a step below where the last session settled
       this.g = Math.min(this.P.steps.length - 1, (saved.gpu ?? this.g) + 1);
       this.c = Math.min(this.cpuMax, (saved.cpu ?? this.c) + (saved.cpu > 0 ? 1 : 0));
       if (saved.fps) this.k = this.nearestTier(saved.fps);
+      // the waits its trials had earned (a failed one doubles them), at half: a device that can't hold a faster rate had
+      // tried it again every session from 5 s on, each failed trial a second of frames gone late
+      for (const [key, ms] of Object.entries(saved.waits || {})) { this.wait[key] = Math.round(ms / 2); this.next[key] = this.now + this.wait[key]; }
     }
-    this.wait = {}; this.next = {}; this.trial = null; this.probe = null; this.probedAt = -1e9; this.probeWait = 20000;
+    this.trial = null; this.probe = null; this.probedAt = -1e9; this.probeWait = 20000;
     this.settle = 1; this.good = 0; this.blocked = 0; this.held = false; this.heldUntil = 0;
     this.lastMove = null; this.noGain = { cpu: 0, gpu: 0 }; this.lateBy = {}; this.blame = null; this.blameUntil = 0;
     this.changedAt = 0; this.savedAt = 0; this.why = 'starting';
@@ -90,6 +94,7 @@ export class QualityGovernor {
   }
   fail(key) { this.wait[key] = Math.min(180000, (this.wait[key] || 5000) * 2); this.next[key] = this.now + this.wait[key]; }
   can(key) { return this.now >= (this.next[key] || 0); }
+  longWaits() { const o = {}; for (const k in this.wait) if (this.wait[k] >= 20000) o[k] = this.wait[k]; return o; }   // (the waits worth keeping for the next session)
   restart(windows = 1) { this.meter.clear(); this.good = 0; this.settle = windows; }
 
   // every display refresh, before the gate
@@ -117,7 +122,7 @@ export class QualityGovernor {
     if (!w) return;
     if (this.settle > 0) { this.settle--; return; }
     this.decide(w, now);
-    if (!this.trial && !this.probe && now - this.changedAt > 30000 && now - this.savedAt > 30000) { this.savedAt = now; this.profile?.save({ fps: this.fps, gpu: this.g, cpu: this.c }); }
+    if (!this.trial && !this.probe && now - this.changedAt > 30000 && now - this.savedAt > 30000) { this.savedAt = now; this.profile?.save({ fps: this.fps, gpu: this.g, cpu: this.c, waits: this.longWaits() }); }
   }
 
   // the late share this device shows whatever it draws: the least, over the cheaper GPU steps it has been seen at, of
@@ -229,7 +234,12 @@ export class QualityGovernor {
     // a faster rate starts lower down the list, and the climb back up the steps comes first)
     if (this.k > 0 && !pins.fps && this.can('rate') && (!this.P.rateLast || this.g === 0 || pins.gpu != null)) {
       const faster = 1000 / T[this.k - 1], spare = pins.cpu != null ? 0 : this.cpuMax - this.c;
-      if (w.work * (1 - this.cpuGain) ** spare < faster * 0.8) {
+      // the game's measured GPU frame (gpuFrame(): ms, where it has a timer), at a step the trial would keep: one that
+      // can't fit the faster slot is no trial - look again in a while (an Intel laptop at 30-37 ms of GPU a frame had
+      // tried 60 fps again and again, each time a second of late frames)
+      const gm = (this.g >= (this.P.trial ?? 0) || pins.gpu != null) ? this.gpuFrame?.() ?? null : null;
+      if (gm != null && gm > faster * 0.85) this.next.rate = now + 20000;
+      else if (w.work * (1 - this.cpuGain) ** spare < faster * 0.8) {
         return begin('rate', 4, 'headroom for a faster rate', () => {
           this.k--;
           if (pins.gpu == null) this.g = Math.max(this.g, this.P.trial);

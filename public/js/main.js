@@ -7012,21 +7012,117 @@ if (hasDevFlag('shottest')) {
     }).catch((e) => { shotTestBox(`SHOT TEST FAILED: ${e.message}`); console.warn('shot test', e); });
   }, 1000);
 }
+// ---------------- the blast test (BF.blastTest(), or ?blasttest in the address: once, 6 s after deploying) ----------
+// The shot test's counterpart for what an explosion and a building's collapse cost the frame, part by part: in play an
+// iPhone's frames over 100 ms came with explosions, blocks destroyed, a static patch and the shadow re-cast together
+// (893 ms once), while shots alone cost it nothing. Each part's blasts go off 15 m ahead every `every` s for `secs` s,
+// the frames running free: particles (the burst and the blast ring), terrain (the crater's terrain update - over ground
+// left as it is), splat (the scorch on the ground), sound, post (shake, flash, the shockwave, heat haze), destroy (up to
+// six blocks of the buildings near it hidden and shown again - visually only, the map's colliders untouched: the static
+// patch both ways and their debris), shadow (the cached shadow map cast again), all. The scorch it leaves stays.
+const BLAST_PARTS = ['none', 'all', 'particles', 'terrain', 'splat', 'sound', 'post', 'destroy', 'shadow'];
+let blastHidden = null;   // (the blocks the destroy part has hidden: shown again by its next blast, and at the end)
+function blastTestFire(part) {
+  const eye = camEye(), yaw = input.yaw, x = eye[0] - Math.sin(yaw) * 15, z = eye[2] - Math.cos(yaw) * 15, h = map.heightAt(x, z), y = h + 0.3, all = part === 'all';
+  if (all || part === 'particles') { fx.explosion(x, y, z, true); fx.blastRing(x, h, z, 1); }
+  if (all || part === 'terrain') {
+    const c = map.size / map.res, r = Math.ceil(3 / c), i = Math.round((x + map.size / 2) / c), j = Math.round((z + map.size / 2) / c);
+    renderer.updateTerrain([i - r, j - r, i + r, j + r]);
+  }
+  if (all || part === 'splat') { renderer.splat(x, z, 3.5, 3.5, Math.random() * 6, 0, 0.9, 0); renderer.splat(x, z, 2.4, 2.4, 0, 0, 0, 1); }
+  if (all || part === 'sound') audio.explosion([x, y, z], true);
+  if (all || part === 'post') {
+    G.shake = Math.min(1.6, G.shake + 0.9); G.aberr = Math.min(1, G.aberr + 0.4);
+    G.shocks.push({ x, y: y + 1, z, t: 0, k: 1 }); G.heat.push({ x, y: y + 1.5, z, r: 4, t: 0, life: 2.2 });
+  }
+  if (all || part === 'destroy') {
+    if (blastHidden) { for (const id of blastHidden) G.visAlive[id] = 1; blastHidden = null; G.staticDirty = true; }
+    else {
+      const ids = [];
+      for (let id = 0; id < map.boxes.length && ids.length < 6; id++) {
+        const b = map.boxes[id];
+        if (!b || !G.visAlive[id] || !map.alive[id] || (b.kind !== KIND.WALL && b.kind !== KIND.ROOF && b.kind !== KIND.SLAB)) continue;
+        const bx = (b.min[0] + b.max[0]) / 2, by = (b.min[1] + b.max[1]) / 2, bz = (b.min[2] + b.max[2]) / 2;
+        if ((bx - x) ** 2 + (bz - z) ** 2 > 900 || !renderer.sphereVisible(bx, by, bz, 2)) continue;
+        ids.push(id);
+      }
+      for (const id of ids) { G.visAlive[id] = 0; fx.destroyBlock(map.boxes[id]); }
+      if (ids.length) { blastHidden = ids; G.staticDirty = true; audio.crumble([x, y, z]); }
+    }
+  }
+  if (all || part === 'shadow') { renderer.shadowStaticDirty = true; renderer.shadowMoved = true; }
+}
+async function runBlastTest({ secs = 3, warm = 0.5, every = 0.6, rounds = 2, rest = 1.5, progress = null, partial = null } = {}) {
+  if (!G.inGame || !G.alive) throw new Error('deploy first: the blast test sets blasts off in front of the soldier');
+  if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  const got = Object.fromEntries(BLAST_PARTS.map((p) => [p, []])), total = rounds * BLAST_PARTS.length;
+  shotTest = { part: null };
+  const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
+  const r1 = (v) => Math.round(v * 10) / 10, sum = (a) => a.reduce((x, y) => x + y, 0);
+  const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(sum(s) / (s.length || 1)), p95: r1(s[Math.floor(s.length * 0.95)] || 0), max: r1(s[s.length - 1] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
+  const summary = (done) => {
+    const parts = Object.fromEntries(BLAST_PARTS.map((p) => [p, stat(got[p])])), base = parts.none.mean;
+    for (const p of BLAST_PARTS) parts[p].extra = r1(parts[p].mean - base);
+    return { size: `${renderer.w}x${renderer.h}`, preset: renderer.qualityName, relief: renderer.relief || 0, every, secs, done, parts };
+  };
+  let step = 0;
+  try {
+    for (let round = 0; round < rounds; round++) {
+      const order = round % 2 ? [...BLAST_PARTS].reverse() : BLAST_PARTS;
+      for (const part of order) {
+        shotTest.part = part; progress?.(++step, total, part);
+        let last = 0, fired = -1;
+        const t0 = performance.now();
+        await new Promise((res) => {
+          G.benchHook = () => {
+            const t = performance.now(), el = (t - t0) / 1000;
+            if (el > warm && last) got[part].push(t - last);
+            last = t;
+            if (part !== 'none' && el > warm * 0.5 && Math.floor(el / every) !== fired) { fired = Math.floor(el / every); blastTestFire(part); }
+            if (el >= warm + secs) { G.benchHook = null; res(); }
+          };
+        });
+        if (blastHidden) { for (const id of blastHidden) G.visAlive[id] = 1; blastHidden = null; G.staticDirty = true; }   // (the blocks shown again)
+        await wait(rest);   // (the particles, smoke and shake die down before the next part)
+      }
+      if (round < rounds - 1) partial?.(summary(`${round + 1}/${rounds}`));
+    }
+  } finally {
+    G.benchHook = null; shotTest = null;
+    if (blastHidden) { for (const id of blastHidden) G.visAlive[id] = 1; blastHidden = null; G.staticDirty = true; }
+  }
+  return summary('all');
+}
+if (hasDevFlag('blasttest')) {
+  const t = setInterval(() => {
+    if (!G.inGame || !G.alive || G.benchHook || G.time - (G.spawnedAt ?? G.time) < 6) return;
+    clearInterval(t);
+    shotTestBox('BLAST TEST: STAND STILL ABOUT A MINUTE AND A HALF');
+    const send = (r) => telemetry?.bench({ source: 'blasttest', kind: 'blasts', result: r });
+    runBlastTest({ progress: (i, n, part) => shotTestBox(`BLAST TEST ${i}/${n} · ${part} · STAND STILL`), partial: send }).then((r) => {
+      send(r);
+      const worst = Object.entries(r.parts).filter(([p]) => p !== 'none').sort((a, b) => b[1].extra - a[1].extra).slice(0, 3).map(([p, v]) => `${p} +${v.extra} ms`).join(' · ');
+      shotTestBox(`BLAST TEST DONE · ${worst}`);
+      setTimeout(() => shotTestBox(''), 15000);
+      console.log('blast test', r);
+    }).catch((e) => { shotTestBox(`BLAST TEST FAILED: ${e.message}`); console.warn('blast test', e); });
+  }, 1000);
+}
 // ---------------- the pass test (BF.passTestHere(), or ?passtest in the address: once, 6 s after deploying) ----------
 // What each render pass costs at the view in front of the soldier, at the render size and quality the governor has
 // chosen here - what the full Benchmark's 1920x1080 views take an iPhone ten minutes or more to say. The battle held
 // still (G.benchFreeze), each frame drawn four times back to back and waited for once (a phone's GPU clocks down
 // between frames waited for one by one), the passes switched off in turn (measureHere's round-robin). Sent as
-// telemetry (kind 'passes', with blocks: true); the box on screen shows the dearest.
+// telemetry (kind 'passes', with blocks: 'paired' and each pass's spread); the box on screen shows the dearest.
 const PASS_TEST = [...BENCH_PASSES.filter((p) => p !== 'composite2'), 'viewmodel', 'grassNear', 'lights', 'terrainShade', 'staticShade'];
-async function runPassTest({ frames = 8, warm = 4, repeat = 4, blocks = true } = {}) {
+async function runPassTest({ frames = 4, warm = 2, repeat = 4, blocks = 'paired', rounds = 3 } = {}) {
   if (!G.inGame || !G.alive) throw new Error('deploy first: the pass test times the view in front of the soldier');
   if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
   const c = renderer.cam, saved = window.BF.camOverride, frozeWas = G.benchFreeze;
   window.BF.camOverride = c && { pos: [...c.pos], yaw: c.yaw, pitch: c.pitch };
   renderer.benchSync = true; renderer.benchRepeat = repeat; renderer.skip = {}; G.benchFreeze = true;
   try {
-    const row = (await measureHere({ G, renderer, setEnv: () => {} }, { here: null }, PASS_TEST, frames, warm, blocks)).here;   // (blocks: each pass off in a block of its own, measureHere)
+    const row = (await measureHere({ G, renderer, setEnv: () => {} }, { here: null }, PASS_TEST, frames, warm, blocks, rounds)).here;   // (paired blocks: each pass off beside the whole frame, measureHere)
     return { ...row, preset: renderer.qualityName, relief: renderer.relief || 0, step: renderer.stepPreset ?? null, repeat, blocks, view: { x: Math.round(c.pos[0]), y: Math.round(c.pos[1]), z: Math.round(c.pos[2]) } };
   } finally {
     G.benchHook = null; renderer.skip = {}; renderer.benchSync = false; renderer.benchRepeat = 1; G.benchFreeze = frozeWas; window.BF.camOverride = saved;
@@ -7036,7 +7132,7 @@ if (hasDevFlag('passtest')) {
   const t = setInterval(() => {
     if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
     clearInterval(t);
-    shotTestBox('PASS TEST: STAND STILL ABOUT 60 S');
+    shotTestBox('PASS TEST: STAND STILL ABOUT 90 S');
     runPassTest().then((r) => {
       telemetry?.bench({ source: 'passtest', kind: 'passes', result: r });
       const top = Object.entries(r.cost).filter(([p]) => !p.endsWith('Shade')).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([p, v]) => `${p} ${v}`).join(' · ');
@@ -10164,6 +10260,7 @@ function startGovernor() {
   gov = new QualityGovernor({
     device, policy, cpuLevels: 5, maxFps: 60, fractionalCap: device === 'desktop',
     safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
+    gpuFrame: gpuFrameHere,
     pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
     profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps2` }),   // (steps2: the phone list grew to its 1080p ceiling)
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
@@ -10182,10 +10279,23 @@ function startGovernor() {
     },
   });
 }
+// The GPU frame as last measured, with the governor's step it was measured at (gpuFrame: its rate trials ask it). The
+// GPU timer runs while telemetry samples (where the browser has it: not Safari): each pass's smoothed cost, summed - the
+// cached shadow map's re-cast left out, as it runs now and then
+let gpuSeen = null;
+function noteGpuFrame() {
+  const T = renderer?.gpu;
+  if (!gov || !T?.on || !T.ext) return;
+  let ms = 0, n = 0;
+  for (const k in T.ms) if (k !== 'shadowStatic') { ms += T.ms[k]; n++; }
+  if (n >= 4) gpuSeen = { g: gov.g, ms, at: performance.now() };
+}
+function gpuFrameHere() { return gpuSeen && gov && gpuSeen.g === gov.g && performance.now() - gpuSeen.at < 120000 ? gpuSeen.ms : null; }
 // after each drawn frame, in game or on the title screen watching the battle (a live view like any other: the
 // governor adapts it too, so a slow title steps down rather than sitting at its first step)
 function adaptResolution(dt, workMs) {
   frameTimes.push(dt); if (frameTimes.length > 45) frameTimes.shift();
+  noteGpuFrame();
   gov?.frame(dt * 1000, workMs, { hold: !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest });
   // a phone's targets fitted to a step down, once it's safe to allocate (targetScale)
   if (gov && fitTargets() && !renderer.benchSync && !shotTest && renderer.absScale != null && renderer.maxScale > renderer.absScale * 1.001 && (!G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen)) { renderer.maxScale = renderer.absScale; renderer.resize(); }
@@ -11752,6 +11862,8 @@ window.BF = { hdtex, iconSheet, get governor() { return gov; }, get input() { re
   traceTest(opts) { return runTraceTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'trace', result: r }); return r; }); },
   // BF.shotTest(opts): what a burst of others' shots costs here, part by part (runShotTest; sent as telemetry)
   shotTest(opts) { return runShotTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'shots', result: r }); return r; }); },
+  // BF.blastTest(opts): what an explosion and a collapse cost, part by part (runBlastTest; sent as telemetry)
+  blastTest(opts) { return runBlastTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'blasts', result: r }); return r; }); },
   async passTest(passes = ['particles'], frames = 20) {
     const c = renderer.cam, saved = window.BF.camOverride;
     window.BF.camOverride = window.BF.camOverride || (c && { pos: [...c.pos], yaw: c.yaw, pitch: c.pitch });

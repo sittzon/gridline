@@ -301,6 +301,38 @@ test('governor: the settled state is saved and the next session starts a step be
   assert.equal(H.g, Math.min(H.P.steps.length - 1, saved.gpu + 1));
 });
 
+// a device whose GPU can't draw a frame in 60's slot at any step, its own work light (as a phone held by its browser's
+// overhead looks to the page, or a laptop's GPU at 30-37 ms a frame)
+const stuck30 = { cls: 'phone', hz: 60, out: 0.5, cpu: () => 5, gpu: () => 22 };
+test('governor: a failed faster rate\'s wait is kept for the next session, at half', () => {
+  const store = new Map(), storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const profile = deviceProfile({ storage, id: 'phone|stuck' });
+  const G = gov({ device: 'phone', profile });
+  run(stuck30, G, 600);
+  const saved = profile.load();
+  assert.ok(saved?.waits?.rate >= 20000, `the rate trial's wait kept (${JSON.stringify(saved)})`);
+  clock.now = 0;
+  const H = gov({ device: 'phone', profile });
+  assert.equal(H.wait.rate, Math.round(saved.waits.rate / 2));
+  assert.ok(!H.can('rate'), 'no faster rate tried at the start of the next session');
+});
+
+test('governor: a measured GPU frame too long for the faster slot means no trial of it', () => {
+  // its GPU frame by the render scale: 30 fps holds from 0.85 of the budget down (a step the rate trial keeps), 60 never
+  const heavy = { cls: 'phone', hz: 60, out: 0.5, cpu: () => 5, gpu: (s) => 10 + 25 * s * s };
+  const tries = (measure) => {
+    const G = gov({ device: 'phone' }); if (measure) G.gpuFrame = () => heavy.gpu(G.P.steps[G.g][0]);
+    // (counting the trials begun from a step the trial keeps - at or past P.trial - whose GPU frame the measurement is
+    // of; one from a better step moves to a lighter one, which the measurement can't speak for)
+    let n = 0, last = 0, prevG = G.g;
+    run(heavy, G, 300, () => { const e = G.log.at(-1); if (e && e.t !== last) { last = e.t; if (e.what === 'try rate' && prevG >= G.P.trial) n++; } prevG = G.g; });
+    return { n, g: G.g, trial: G.P.trial };
+  };
+  const without = tries(false), measured = tries(true);
+  assert.ok(without.n > 0, `tried 60 without the measurement (${JSON.stringify(without)})`);
+  assert.equal(measured.n, 0, `never tried with the GPU frame known (${JSON.stringify(measured)})`);
+});
+
 test('trace: a recorded session replays to the same decisions', () => {
   const G = gov({ device: 'phone' }), rec = new TraceRecorder();
   rec.start('phone'); clock.now = 0;

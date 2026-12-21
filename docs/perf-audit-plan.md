@@ -298,6 +298,26 @@ Done when `npm run test:quick` passes and QA's iPhone `render` is back to ~1.2-1
 
 `npm run test:quick`: everything passes but `test/train.test.js` "a bot engineer goes up onto the deck to mend a cut in it", which failed 3 of 5 runs. It imports nothing changed here (shared/ and server/ only), so it's a flaky test of its own.
 
+*Later on 2026-12-21:*
+
+**Measured on the devices (QA, 6e512f7 / e9257b2)**
+- **iPhone:** shots cost nothing (every shot-test part within ±0.7 ms).
+- **iPhone:** its GPU frame is ~8 ms of a ~28 ms frame. Safari's per-frame overhead holds it at 30, not shading.
+- **Windows laptop:** the muzzle flash's +3.4 ms and five frames over 50 ms went to 0 with the flash's detail levels (at a smaller render size than the first run).
+- **The 23-35 s box-shader freeze was already fixed** by 89c1c81 (Dec 3): every such stall ran on protocol 118 or older, and since then the first use costs 1.2-3.3 s once, on the title. B1 and B2 are left for that remainder.
+
+**Built**
+
+| Change | What it does |
+|---|---|
+| Lighter muzzle flash | 3 particles from relief 5, the light alone far off or out of view |
+| First-person arms | A depth pre-pass off Apple GPUs |
+| Soldier detail by height | The middle level by height on screen |
+| Governor | Trial waits kept across sessions; no faster rate where the measured GPU frame can't fit |
+| Paired pass test | Each pass off beside the full frame, median of the differences |
+| Blast test | `?blasttest`, an explosion's and a collapse's parts one by one |
+| Grass floor | The low preset's light grass, `GRASS_FLOOR`, which relief can't remove |
+
 **Phase 2: phone hitches (M).** A1 from the shot test's answer, A2, A5. Done when the iPhone shows under 20
 hitches a minute in play and the iPad under 60, with no frame over 100 ms around a shot in `?shottest`.
 

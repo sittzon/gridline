@@ -1958,7 +1958,9 @@ void main(){
   if (fade <= 0.0) { CLUMP_NONE }
   vec2 uv = ((pos + uMapSize * 0.5) / uMapSize * uHeightRes + 0.5) / (uHeightRes + 1.0);
   float h = texture(uHeight, uv).r;
+#ifndef G_LITE
   { float sk = smoothK(pos); if (sk > 0.0) h = groundSmooth(pos, sk).x; }   // (rooted on the smooth patch near the camera)
+#endif
   float hs = 1.0 / (uHeightRes + 1.0);
   vec2 grad = vec2(texture(uHeight, uv + vec2(hs, 0.0)).r - texture(uHeight, uv - vec2(hs, 0.0)).r, texture(uHeight, uv + vec2(0.0, hs)).r - texture(uHeight, uv - vec2(0.0, hs)).r) / (2.0 * uMapSize / uHeightRes);
   vec4 gfx = texture(uGroundFx, (pos + uMapSize * 0.5) / uMapSize);
@@ -1993,12 +1995,17 @@ void main(){
   p.xz = mat2(c, -s, s, c) * p.xz;
   // kinds of grass grow in drifts: one slow noise field puts tall seed grass in some patches, low broad tufts in
   // others, red-tipped grass between; dry ground leans to the tall, damp low ground to the tufts
+  vec4 fld = texture(uFields, fuv);
   { float q = vnoise(pos * 0.035 + 23.0), rk = hash12(cell + 91.7);
-    float dryG = smoothstep(0.5, 0.78, texture(uFields, fuv).g), lowG = 1.0 - smoothstep(1.5, 6.0, h);
+    float dryG = smoothstep(0.5, 0.78, fld.g), lowG = 1.0 - smoothstep(1.5, 6.0, h);
     float tallC = 0.06 + 0.5 * smoothstep(0.58, 0.8, q) + 0.15 * dryG;
+#ifdef G_LITE
+    vKind = wheat ? 4 : rk < tallC ? 1 : 0;   // (the light field: the tall drifts alone - where the cover is thickest - and plain meadow)
+#else
     float broadC = 0.04 + 0.45 * smoothstep(0.38, 0.18, q) + 0.15 * lowG;
     float redC = 0.03 + 0.35 * (1.0 - smoothstep(0.0, 0.08, abs(q - 0.48)));
     vKind = wheat ? 4 : rk < tallC ? 1 : rk < tallC + broadC ? 2 : rk < tallC + broadC + redC ? 3 : 0;
+#endif
     vHue = hash12(cell + 13.1); }
   float kindH = vKind == 1 ? 1.6 : vKind == 2 ? 0.5 : vKind == 3 ? 1.1 : vKind == 4 ? 1.75 : 1.0, kindW = vKind == 1 ? 0.8 : vKind == 2 ? 1.7 : vKind == 4 ? 0.55 : 1.0;
   float sxz = (uNear > 0.5 ? 1.0 : scale) * kindW;
@@ -2020,8 +2027,13 @@ void main(){
   float t = aBlade.y;
   // gusts are patches of noise blown downwind (two scales, so no regular bands); each clump flutters at its own rate
   float ph = uGrassWind.x, ws = uGrassWind.y;
-  float g1 = vnoise(pos * 0.05 - uWind.xy * ph * 0.9), g2 = vnoise(pos * 0.16 + vec2(3.1, 7.7) - uWind.xy * ph * 2.1);
+  float g1 = vnoise(pos * 0.05 - uWind.xy * ph * 0.9);
+#ifdef G_LITE
+  float g2 = 0.5, wave = g1;   // (one scale of gusts)
+#else
+  float g2 = vnoise(pos * 0.16 + vec2(3.1, 7.7) - uWind.xy * ph * 2.1);
   float wave = g1 * 0.7 + g2 * 0.3;
+#endif
   float flut = sin(uTime * (1.7 + r3 * 1.6) + r1 * 40.0 + aPos.x * 30.0);
   float bendAmt = (0.08 + ws * 0.035) * (0.25 + wave * 1.1) + flut * (0.035 + ws * 0.004) * (0.6 + 0.8 * g2);
   vec2 bend = uWind.xy * bendAmt + vec2(-uWind.y, uWind.x) * sin(uTime * (1.1 + r2 * 0.9) + r1 * 23.0) * (0.02 + ws * 0.003);
@@ -2041,12 +2053,17 @@ void main(){
   vH = t; vShade = r2;
   vDry = hash12(cell + aPos.xz * 97.0);
   // regional colour: dry patches and uplands go straw-yellow, the damp low ground lush and dark
-  vec4 fld = texture(uFields, fuv);
   vRegion = vec2(smoothstep(0.5, 0.78, fld.g) * 0.7 + smoothstep(18.0, 30.0, h) * 0.4, 1.0 - smoothstep(1.5, 6.0, h));
   // the ground under the clump as TERRAIN_FS colours a meadow (its palette, the dry and damp patches, the sward) from
   // what this shader has read already: the blades' roots take it, so a tuft stands in the ground it grows from rather
   // than as a dark spike on it. Not its noise, heath, moss, upland or forest floor: every vertex works this out, and
   // with them it cost ~0.34 ms at 1920x1080 (M1 Pro)
+#ifdef G_LITE
+  { vec3 g = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, fld.r));   // (the light field's roots: the meadow's ground, sand or snow over it)
+    if (uSand > 0.0) g = mix(g, uPal[5], uSand * 0.8);
+    if (uSnow > 0.0) g = mix(g, vec3(0.57, 0.59, 0.62), uSnow * 0.7);
+    vRoot = g; }
+#else
   { float green = 1.0 - uSand, canopy = smoothstep(0.15, 0.7, max(veg.r, veg.g));
     vec3 g = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, fld.r));
     g = mix(g, uPal[2], smoothstep(0.5, 0.78, fld.g) * 0.6);
@@ -2064,12 +2081,17 @@ void main(){
       g = mix(g, vec3(0.57, 0.59, 0.62), uSnow * smoothstep(0.42, 0.56, cov));
     }
     vRoot = g; }
+#endif
   // flower tips on some near blades, in the same meadow drifts as the ground's wildflowers (never in the far layer:
   // there they'd alias into bright specks)
   vFlower = -1.0;
   if (uNear > 0.5 && vKind != 4 && smoothstep(0.55, 0.78, vnoise(pos * 0.045 + 7.0)) * (1.0 - vRegion.x) > hash12(cell + aBlade.zw * 31.0) * 2.5) vFlower = hash12(cell + 5.3);   // per blade (aBlade.zw is the blade's own)
   gl_Position = uViewProj * vec4(vWorld, 1.0);
+#ifdef G_LITE
+  vCloud = 1.0;   // (no cloud shadow on the light field's blades)
+#else
   vCloud = cloudShadow(vWorld);
+#endif
 }`;
 
 export const GRASS_FS = /* glsl */ `
@@ -2091,11 +2113,20 @@ float grassTap(highp sampler2DShadow S, mat4 M, vec3 wp){
   vec2 e = abs(p.xy - 0.5) * 2.0;
   return mix(s * 0.25, 1.0, smoothstep(0.85, 1.0, max(e.x, e.y)));
 }
+#ifdef G_LITE
+// the light field (the low preset's floor): one tap of the shadow map
+float grassShadow(vec3 wp){
+  vec3 p = (uShadowMat * vec4(wp + vec3(0.0, 0.12, 0.0), 1.0)).xyz;
+  if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
+  return textureLod(uShadow, vec3(p.xy, p.z - 0.0006), 0.0);
+}
+#else
 float grassShadow(vec3 wp){
   float s = grassTap(uShadow, uShadowMat, wp);
   if (uShadowFade < 1.0) s = mix(grassTap(uShadowPrev, uShadowMatPrev, wp), s, smoothstep(0.0, 1.0, uShadowFade));
   return s * vCloud;
 }
+#endif
 void main(){
   float vHc = clamp(vH, 0.0, 1.0), vUc = clamp(vU, -1.0, 1.0);
   vec3 base = mix(uBlade[0], uBlade[1], vHc);   // (uBlade: the biome's blade colours, root to tip)
@@ -2126,12 +2157,16 @@ void main(){
   // the bottom of a tuft had been near black whatever stood round it: dark spikes on a lawn. (Not wheat: it stands
   // in its field's soil, which vRoot isn't.)
   if (vKind != 4) col = mix(col, vRoot * 0.8 * (uAmbSky + uFlashAmb + uSunColor * max(uSunDir.y, 0.0) * sh), (1.0 - smoothstep(0.0, 0.32, vHc)) * uRoot);
-  col += pointLights(base, n, vWorld);
+#ifndef G_LITE
+  col += pointLights(base, n, vWorld);   // (not in the light field: any lamp code makes Apple's compiler slow the whole program)
   vec3 v = normalize(uCamPos - vWorld);
   col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 8.0) * 0.04 * sh * vHc * near;  // soft waxy sheen
+#endif
   col *= 1.0 - uWet * 0.25;
+#ifndef G_LITE
   // light through the blades when backlit
   col += min(base * uSunColor * pow(max(dot(-v, uSunDir), 0.0), 6.0) * vHc * sh * 0.5, vec3(0.35));
+#endif
   col = min(col, vec3(0.75));   // thin blades flicker in/out of sunlight: never let one spike into bloom
   outColor = vec4(fog(col, vWorld), clamp(vCov, 0.0, 1.0));
 }`;

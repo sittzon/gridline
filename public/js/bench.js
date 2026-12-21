@@ -235,10 +235,34 @@ export const REPORT_ENVS = { day: { time: 12, rain: 0, cloud: 0.2, wet: 0 }, nig
 // again after them - not round-robin: interleaved frame by frame on an iPhone, every pass came out at 2-3 ms, passes that
 // were off too (the grass at the low preset), as a frame after a different one costs more there whatever it draws (the
 // floor tests found the same: FLOOR_CONFIGS)
-export function measureHere({ G, renderer, setEnv }, envs, passes, frames, warm, blocks = false) {
+// blocks 'paired': each pass's block beside one with everything on, which first alternating, over `rounds`; its cost the
+// median of those pairs' differences - a block's drift (a laptop's GPU changing its clock between blocks, ±8 ms at
+// 1344x722 on an Intel laptop) lands on both halves of a pair alike
+export function measureHere({ G, renderer, setEnv }, envs, passes, frames, warm, blocks = false, rounds = 3) {
   const run = async (env) => {
     setEnv(env);
     const configs = [null, ...passes], n = configs.length + (configs.length % 2 ? 0 : 1), samples = configs.map(() => []), cpu = [];
+    if (blocks === 'paired') {
+      const block = (k) => new Promise((resolve) => {
+        let i = -warm; const got = [];
+        renderer.skip = configs[k] ? { [configs[k]]: true } : {};
+        G.benchHook = (ms) => {
+          if (i >= 0) { got.push(ms); if (k === 0) cpu.push(renderer.benchCpuMs); }
+          if (++i >= frames) { G.benchHook = null; resolve(mean80(got)); }
+        };
+      });
+      const diffs = passes.map(() => []), base = [];
+      for (let r = 0; r < rounds; r++) for (let j = 0; j < passes.length; j++) {
+        const t = {};
+        for (const k of (r + j) % 2 ? [j + 1, 0] : [0, j + 1]) t[k] = await block(k);
+        diffs[j].push(t[0] - t[j + 1]); base.push(t[0]);
+      }
+      renderer.skip = {};
+      const med = (a) => { const b = a.slice().sort((x, y) => x - y); return b.length % 2 ? b[b.length >> 1] : (b[b.length / 2 - 1] + b[b.length / 2]) / 2; };
+      const row = { frame: r2(med(base)), cpu: r2(mean80(cpu)), size: `${renderer.w}x${renderer.h}`, lights: renderer.numLights, cost: {}, spread: {} };
+      passes.forEach((p, j) => { row.cost[p] = r2(med(diffs[j])); row.spread[p] = r2(Math.max(...diffs[j]) - Math.min(...diffs[j])); });   // (spread: how far its pairs disagreed - its own noise)
+      return row;
+    }
     if (blocks) {
       for (const k of [0, ...passes.map((_, j) => j + 1), 0]) {
         let i = -warm;

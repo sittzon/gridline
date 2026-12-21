@@ -80,6 +80,11 @@ const SHADOW_FADE = 0.3;       // shortest fade of a re-cast shadow map in over 
 const SHADOW_FADE_MAX = 1.6;   // longest: each fade lasts as long as the sun takes to move on a step, so they run into each other
 const GRASS_TILE = 16;
 const GRASS_NEAR_FULL = 2.5;   // m: near-field tiles starting closer than this get the full 11-strand clumps
+// The floor of grass: where a preset and its relief draw no field (the low preset, relief 7 and on), a light one round
+// the camera - 3-blade clumps of a single segment, ~16 m out (n cells of `spacing` m; thinning from ~8 m), the lite
+// program (G_LITE). Grass hides soldiers lying or crouched in it from bots (shared/grass.js), and on high from players
+// out to ~47 m: on low they had lain in plain sight. Not removed by relief (BF.renderer.grassFloor = 0 to compare)
+const GRASS_FLOOR = { n: 60, spacing: 0.55 };
 const LAMP_PASSES = [[false], [false, true], [true]];   // (renderer.terrainLamps: the terrain's variants to draw with)
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 // the smooth patch of ground round the camera (SMOOTH_GROUND in shaders.js; visual only): its half size in grid
@@ -534,6 +539,7 @@ export const PROGRAMS = {
   treeD: [SH.TREE_VS, SH.TREE_FS, SHADOW],
   treeEq: [SH.TREE_VS, SH.TREE_FS, '#define AFTER_PRE\n'],   // the foliage's shading pass after its depth pre-pass (treeD, uCut 0.35)
   grass: [SH.GRASS_VS, SH.GRASS_FS],
+  grassLite: [SH.GRASS_VS, SH.GRASS_FS, '#define G_LITE\n'],   // the low preset's floor of grass (GRASS_FLOOR): the cover's every rule, fewer looks
   water: [SH.WATER_VS, SH.WATER_FS],
   sky: [SH.SKY_VS, SH.SKY_FS],
   clouds: [SH.FS_TRI_VS, SH.CLOUD_FS],
@@ -1194,6 +1200,8 @@ export class Renderer {
     this.grassNearLo = mkGrass(grassGeometry({ blades: 6, spread: 0.11, wMin: 0.014, wMax: 0.03, segs: 2, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
     // the near field's middle band (beyond GRASS_NEAR_FULL): 8 slightly wider strands per clump instead of 11
     this.grassNearMid = mkGrass(grassGeometry({ blades: 8, spread: 0.11, wMin: 0.008, wMax: 0.018, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
+    // the floor's clump (GRASS_FLOOR): three wide blades of one segment each - 9 vertices against the field's 30
+    this.grassFloorGeo = mkGrass(grassGeometry({ blades: 3, spread: 0.13, wMin: 0.035, wMax: 0.06, segs: 1, hMin: 0.6, hMax: 1.0, lean: [0.05, 0.2], seed: 7 }));
 
     // the water: one plane at the waterline in WATER_TILE squares, row by row; only the tiles where water can show (the
     // ground in them dips below the waterline, or they lie off the map: waterTiles) and in the view are drawn
@@ -3212,6 +3220,32 @@ export class Renderer {
     }
   }
 
+  // a grass program's textures and uniforms for a field of n x n cells of `spacing` m round the camera (the field's and
+  // the floor's alike: a uniform the light program lacks is skipped); returns the field's centre
+  grassSetup(PG, cam, f, n, spacing) {
+    const gl = this.gl;
+    PG.use(); this.setCommon(PG, this.viewProj);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PG.i('uRoad', 5);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); PG.i('uFields', 6);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.vegTex); PG.i('uVeg', 7);
+    this.bindHeightF(PG); PG.v4('uSmooth', this.smoothV);   // (blades rooted on the smooth patch)
+    // anti-aliasing: blades thinner than ~1 px are widened and fade by coverage (alpha-to-coverage under MSAA)
+    const aa = this.samples > 1;
+    PG.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);
+    if (aa) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    PG.i('uHeight', 1).i('uGroundFx', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).i('uGridN', n).f('uSpacing', spacing).f('uNear', 0);
+    const gc = f.grassCenter || cam.pos; PG.v2('uGrassCenter', gc[0], gc[gc.length === 2 ? 1 : 2]);
+    gl.uniform4fv(PG.u('uFlags[0]'), f.flags);
+    gl.uniform4fv(PG.u('uPlots[0]'), this.plotData());
+    gl.uniform3fv(PG.u('uBlade[0]'), this.biomePal().blade);
+    gl.uniform3fv(PG.u('uPal[0]'), this.biomePal().ground); PG.f('uRoot', this.grassRoot ?? 1); PG.f('uGrassDens', this.biomePal().grass).f('uGrassH', this.biomePal().grassH);
+    gl.uniform4fv(PG.u('uBenders[0]'), this.benders);
+    PG.v2('uGrassWind', this.grassPhase, this.windEase);
+    return gc;
+  }
+
   // frustum planes from viewProj (Gribb-Hartmann), normalized
   extractPlanes(m) { extractPlanes(m, this.planes); }
   // Grass grid (n x n cells around the centre) in tiles of GRASS_TILE cells: tiles outside the view frustum or beyond
@@ -3838,27 +3872,9 @@ export class Renderer {
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
 
     this.pmark('grass');
+    const floorN = this.grassFloor ?? GRASS_FLOOR.n;
     if (this.q.grass > 0 && !sk.grass) {
-      const n = this.q.grass;
-      P.grass.use(); this.setCommon(P.grass, this.viewProj);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
-      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); P.grass.i('uRoad', 5);
-      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); P.grass.i('uFields', 6);
-      gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.vegTex); P.grass.i('uVeg', 7);
-      this.bindHeightF(P.grass); P.grass.v4('uSmooth', this.smoothV);   // (blades rooted on the smooth patch)
-      // anti-aliasing: blades thinner than ~1 px are widened and fade by coverage (alpha-to-coverage under MSAA)
-      const aa = this.samples > 1;
-      P.grass.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);
-      if (aa) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-      P.grass.i('uHeight', 1).i('uGroundFx', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).i('uGridN', n).f('uSpacing', 0.5).f('uNear', 0);
-      const gc = f.grassCenter || cam.pos; P.grass.v2('uGrassCenter', gc[0], gc[gc.length === 2 ? 1 : 2]);
-      gl.uniform4fv(P.grass.u('uFlags[0]'), f.flags);
-      gl.uniform4fv(P.grass.u('uPlots[0]'), this.plotData());
-      gl.uniform3fv(P.grass.u('uBlade[0]'), this.biomePal().blade);
-      gl.uniform3fv(P.grass.u('uPal[0]'), this.biomePal().ground); P.grass.f('uRoot', this.grassRoot ?? 1); P.grass.f('uGrassDens', this.biomePal().grass).f('uGrassH', this.biomePal().grassH);
-      gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
-      P.grass.v2('uGrassWind', this.grassPhase, this.windEase);
+      const n = this.q.grass, gc = this.grassSetup(P.grass, cam, f, n, 0.5);
       this.drawGrassLayer(P.grass, this.grass, n, 0.5, gc, this.grassLo, 30);
       const nn = this.q.grassNear;
       if (nn > 0 && !sk.grassNear) {
@@ -3867,6 +3883,10 @@ export class Renderer {
         // full clumps up close, the 10-strand ones to 5.5 m, the sparse ones beyond
         this.drawGrassLayer(P.grass, this.grassNear, nn, 0.17, gc, this.grassNearLo, 5.5, this.grassNearMid, GRASS_NEAR_FULL);
       }
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    } else if (floorN > 0 && !sk.grass && !f.overhead && P.grassLite) {   // the floor of grass (GRASS_FLOOR): where no field is drawn (not from the overview's height)
+      const gc = this.grassSetup(P.grassLite, cam, f, floorN, GRASS_FLOOR.spacing);
+      this.drawGrassLayer(P.grassLite, this.grassFloorGeo, floorN, GRASS_FLOOR.spacing, gc);
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
 
