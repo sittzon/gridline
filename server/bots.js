@@ -1,5 +1,6 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
+import { BARREL } from '../shared/barrels.js';
 import { concealment } from '../shared/grass.js';
 import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE } from '../shared/constants.js';
 import { KIND, WATER_LEVEL } from '../shared/map.js';
@@ -562,6 +563,10 @@ export class BotBrain {
     if (g.wildfire.burning.length && g.tick % 10 === p.id % 10) {
       const f = g.wildfire.nearestBurning(s.x, s.z, 2.5);
       if (f) { this.fleeFireUntil = g.tick + TICK_RATE * 1.4; this.fleeYaw = Math.atan2(-(s.x - f.x), -(s.z - f.z)); }
+    }
+    if (g.barrels.burning.size && g.tick % 10 === p.id % 10) {   // a red barrel alight: about to go up
+      const f = g.barrels.nearest(s.x, s.z, BARREL.flee);
+      if (f && Math.abs(f.y - s.y) < 4) { this.fleeFireUntil = g.tick + TICK_RATE * 0.5; this.fleeYaw = Math.atan2(-(s.x - f.x), -(s.z - f.z)); }
     }
     if (g.tick < (this.fleeFireUntil || 0)) {
       this.yaw += clamp(wrapAngle(this.fleeYaw - this.yaw), -turnRate * 2, turnRate * 2);

@@ -356,6 +356,7 @@ const SHOW_LOOK = [[/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], 
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
   if (look) {
+    if (name === 'barrel') return { col: look.cols[1], mat: look.mat, wear: 77 };   // (the red one, with its warning sign: FUEL_INFO)
     if (name === base) return { col: look.cols[0], mat: look.mat, wear: look.wear || 0 };
     const w = (look.with || []).find(([n]) => n === name);
     if (w) return { col: w[1], mat: w[2], wear: 0 };

@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
+import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
@@ -32,6 +32,7 @@ import { profile as playerProfile, takeCodeFromAddress } from './profile.js';
 import { FriendsUI, takeInviteFromAddress } from './friends.js';
 import { LeadersUI } from './leaders.js';
 import { trainSolid, railCut, railPieceAt, TRAIN } from '/shared/train.js';
+import { BARREL, propSeed, isFuel } from '/shared/barrels.js';
 import { CABLE, PIPE, RAIL, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early.js no longer takes a SyntaxError for a stale cache
@@ -1401,6 +1402,7 @@ const net = new Net({
     for (const f of w.burnt || []) charred(f.kind, f.i);                     // trees and bushes the fire has been through
     for (const f of w.burning || []) catchFire(f.kind, f.i, f.dur, f.age);   // and those burning now
     G.passes = [null, null]; G.passOut = [null, null]; for (const q of w.passes || []) G.passes[q.team] = { tick0: q.tick0 };   // transport planes still on their way (or mustering)
+    for (const f of w.drums || []) igniteDrum(f.id, f.left);   // red barrels alight
     renderer.refreshProps?.();
     w.towers.forEach(({ dir, landed }, i) => {   // masts already down (or coming down) when we arrive
       const t = map.towers[i]; if (!t || dir < 0) return;
@@ -1675,6 +1677,40 @@ function wildfire(eye, dt) {
   }
 }
 
+// ---- red barrels alight (shared/barrels.js, server/barrels.js) ----
+// The server says when one catches and how long it has (E.IGNITE; again, sooner, when a blast reaches it); the client
+// burns it harder and harder until the blast's own event takes it: flames up its side and off its lid, black smoke,
+// its paint charring, a roar in the last second.
+const drums = new Map();   // box id -> { p: its prop, t0, end, crack, puff }
+function igniteDrum(id, left) {
+  const d = drums.get(id);
+  if (d) { d.end = G.time + left; return; }
+  const p = map.props.find((q) => q.t === 'barrel' && q.boxId === id);
+  if (p && map.alive[id]) drums.set(id, { p, t0: G.time - Math.max(0, BARREL.fuse[0] - left) * 0.5, end: G.time + left, crack: 0, puff: 0 });
+}
+function clearDrums() { for (const d of drums.values()) d.p.char = 0; drums.clear(); for (const p of map.props) if (p.char) p.char = 0; }
+const drumHeat = (d) => clamp((G.time - d.t0) / 1.5, 0.35, 1) + clamp(1 - (d.end - G.time) / 1.2, 0, 1) * 0.8;
+function burnDrums(eye, dt) {
+  if (!drums.size) return;
+  let lights = 0, charred = null;
+  for (const d of drums.values()) {
+    const p = d.p, k = drumHeat(d), far = Math.hypot(p.x - eye[0], p.z - eye[2]);
+    const char = Math.round(clamp((G.time - d.t0) / Math.max(1, d.end - d.t0), 0, 1) * 6) / 6 * 0.85;
+    if (char > (p.char || 0)) { p.char = char; (charred ||= []).push(p); }
+    if (far > 300) continue;
+    fx.fire(p.x, p.y + 0.85, p.z, 1.5 * k, dt, far < 90 && lights++ < 3);
+    const a = d.t0 * 7 + 2.1;   // (where it was holed: burning fuel down one side)
+    if (far < 120) fx.fire(p.x + Math.cos(a) * 0.36, p.y + 0.1, p.z + Math.sin(a) * 0.36, 0.7 * k, dt, false);
+    if ((d.puff += dt * 9 * k) >= 1) {
+      d.puff -= 1;
+      fx.spawn({ x: p.x, y: p.y + 1.5, z: p.z, vx: (Math.random() - 0.5) * 0.5, vy: 2.2 + Math.random(), vz: (Math.random() - 0.5) * 0.5, type: 0, s0: 0.9, s1: 3.5 + Math.random() * 2, life: 3.5 + Math.random() * 2,
+        c0: [0.04, 0.038, 0.035], c1: [0.14, 0.135, 0.13], a: 0.85, drag: 0.3, fadeIn: 0.1 });
+    }
+    if (far < 80 && (d.crack -= dt) <= 0) { d.crack = 0.45; audio.fireCrackle([p.x, p.y + 0.6, p.z], Math.min(1, 0.7 * k)); }
+  }
+  if (charred) renderer.patchProps(charred, false);
+}
+
 // ---- screen-space heat shimmer & shockwaves for the composite pass ----
 const heatU = new Float32Array(24), shockU = new Float32Array(12), projTmp = { x: 0, y: 0, d: 0 };
 // the boats afloat, for the foam round their hulls in the water shader (renderer.hulls: [x, z, yaw, speed], 8 at most)
@@ -1699,6 +1735,7 @@ function screenFx(eye, fov, dt) {
   // heat sources: burning plumes, burning vehicles, fresh blasts, running tank engines; nearest few win
   const src = [];
   for (const t of burns) if (t.fire.heat > 0.05) src.push([t.x, t.y + (t.fire.kind === 0 ? t.h * 0.6 : t.h * 0.5), t.z, t.fire.kind === 0 ? 4 : 2.5, t.fire.heat]);
+  for (const d of drums.values()) src.push([d.p.x, d.p.y + 1.5, d.p.z, 1.8, Math.min(1, drumHeat(d))]);
   for (const p of plumes) { const age = G.time - p.t0; const fire = age < 3 ? age / 3 : 1 - clamp((age - p.dur * 0.6) / (p.dur * 0.4), 0, 1); if (fire > 0.05) src.push([p.x, p.y + 2.5, p.z, 3.5 * p.k, fire]); }
   for (const rv of G.vehicles.values()) {
     if (rv.burning && rv.alive) src.push([rv.x, rv.y + 2.6, rv.z, 2.5, 0.8]);
@@ -3120,7 +3157,7 @@ function launchProp(b, vx, vz) {
   const p = map.props.find((q) => (q.t === 'barrel' || q.t === 'hay') && q.boxId === b.id);
   if (!p) return;
   const L = LOOSE[p.t], s = p.s || 1, hay = p.t === 'hay';
-  if (p.h === undefined) p.h = Math.abs(Math.sin(p.x * 12.9898 + p.z * 78.233)) * 43758.5453 % 1;   // same look as the standing one
+  if (p.h === undefined) p.h = propSeed(p);   // same look as the standing one
   const look = PROP_LOOK[p.t], base = look.cols[Math.floor(p.h * look.cols.length)], k = 0.85 + p.h * 0.3;
   const sp = Math.hypot(vx, vz), fx2 = sp > 0.3 ? vx / sp : Math.sin(p.yaw), fz2 = sp > 0.3 ? vz / sp : Math.cos(p.yaw), side = Math.random() * 2 - 1;
   const push = hay ? 1.5 + sp * 0.8 : 2.5 + sp * 0.95, lat = hay ? 0.15 : 0.35;
@@ -3131,6 +3168,7 @@ function launchProp(b, vx, vz) {
     vx: fx2 * push - fz2 * side * sp * lat, vy: hay ? 1.2 + sp * 0.12 : 3 + sp * 0.28 + Math.random() * 1.5, vz: fz2 * push + fx2 * side * sp * lat,
     wy: (Math.random() - 0.5) * (hay ? 1.5 : 6), wp: hay ? push / (L.r * s) : (4 + sp * 0.5) * (Math.random() < 0.5 ? -1 : 1), wr: (Math.random() - 0.5) * (hay ? 1.2 : 5),
     col: [base[0] * k, base[1] * k, base[2] * k], mat: look.mat, t: 0, rest: false, bounced: 0,
+    info: !hay && isFuel(p) ? FUEL_INFO + (p.char || 0) : 0, fire: 0,
   });
   if (flyProps.length > 16) flyProps.shift();
   if (L.sound) audio.impact([p.x, p.y + 0.5, p.z], L.sound);
@@ -3166,6 +3204,7 @@ function updateLooseProps(dt) {
     f.t += dt;
     if (f.t > (hay ? 40 : 26)) { flyProps.splice(i, 1); continue; }
     pushLoose(f, L, hay);
+    if (f.fire > 0) { f.fire -= dt; fx.fire(f.x, f.y, f.z, 0.5 * Math.min(1, f.fire / 2), dt, false); }   // (a red one blown up: burning still)
     if (f.rest) continue;
     f.vy -= 9.8 * dt;
     f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
@@ -3202,7 +3241,7 @@ function drawLooseProps() {
   for (const f of flyProps) {
     const mesh = MESH[f.kind]; if (mesh === undefined) continue;
     mat4.compose(bTmp, f.x, f.y, f.z, f.yaw, f.pitch, f.roll, f.s, f.s, f.s);
-    dyn.box(bTmp, 0, -LOOSE[f.kind].cy, 0, 1, 1, 1, f.col, f.mat, mesh);   // mesh origin is its base
+    dyn.box(bTmp, 0, -LOOSE[f.kind].cy, 0, 1, 1, 1, f.col, f.mat, mesh, 0, 0, f.info);   // mesh origin is its base
   }
 }
 
@@ -3280,6 +3319,7 @@ function resetWorldState() {
   fx.clearDebris();
   G.lampsBroken.clear();
   burns.length = 0;   // (renderer.resetTrees above took the charring off)
+  clearDrums();
   G.staticDirty = true;   // (patched where it can be: updateStatic falls back to a rebuild in full when it can't)
 }
 
@@ -3295,7 +3335,7 @@ function initWorld(level, file = null) {
   if (first) boot('map built');
   G.seed = map.seed;
   furniture = wireSpans = signs = pipeSegs = null; shelvesChecked = false;
-  toppling.clear(); signsFalling.clear(); lampsDown.clear(); G.lampsBroken.clear(); burns.length = 0; birds.flocks.length = 0; instCache.clear(); craterPts.length = 0; beamCache.length = 0;
+  toppling.clear(); signsFalling.clear(); lampsDown.clear(); G.lampsBroken.clear(); burns.length = 0; drums.clear(); birds.flocks.length = 0; instCache.clear(); craterPts.length = 0; beamCache.length = 0;
   $('#sheetName').textContent = `SHEET ${levelLabel(level)}`;
   G.visAlive = map.alive.slice();
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
@@ -6429,6 +6469,7 @@ function onEvents(r) {
         G.events.push({ tick, type, kind: what & 1, i, dur, out: (what >> 1) === 2 });
         break;
       }
+      case E.IGNITE: G.events.push({ tick, type, id: r.u16(), left: r.u8() / 10 }); break;   // a red barrel alight
       case E.LAMP: {   // a lamp's glass shot out: it goes dark, with a tinkle, on the interpolated timeline
         G.events.push({ tick, type, i: r.u16() });
         break;
@@ -6497,7 +6538,7 @@ function onEvents(r) {
       case E.SMOKE: G.events.push({ tick, type, x: r.pos(), y: r.pos(), z: r.pos() }); break;   // a smoke grenade popped (its cloud: smokeScreens)
       case E.RESET: {
         if (map) resetWorldState();
-        G.events.remove((e) => e.type === E.DESTROY || e.type === E.EXPLODE || e.type === E.RESTORE);
+        G.events.remove((e) => e.type === E.DESTROY || e.type === E.EXPLODE || e.type === E.RESTORE || e.type === E.IGNITE);
         break;
       }
       default: console.warn('unknown event', type); return;
@@ -6712,6 +6753,7 @@ function processEvents(renderTick) {
       else {
         fx.explosion(e.x, e.y, e.z, e.t !== BOOM.GRENADE);
         if (e.y - map.heightAt(e.x, e.z) < 2.5) fx.blastRing(e.x, map.heightAt(e.x, e.z), e.z, e.t === BOOM.GRENADE ? 0.7 : 1);
+        if (e.t === BOOM.BARREL) fx.cookOff(e.x, e.y + 0.6, e.z);   // (its fuel: a fireball and burning drops flung out)
         if (e.t === BOOM.VEHICLE) { fx.explosion(e.x, e.y + 1, e.z, true); fx.light(e.x, e.y + 2, e.z, 40, 1, 0.5, 0.2, 60, 0.8); }
       }
       if (e.rect) renderer.updateTerrain(e.rect);
@@ -6734,6 +6776,8 @@ function processEvents(renderTick) {
       }
     } else if (e.type === E.BURN) {
       if (e.out) burnOut(e.kind, e.i); else catchFire(e.kind, e.i, e.dur, 0);
+    } else if (e.type === E.IGNITE) {
+      igniteDrum(e.id, e.left);
     } else if (e.type === E.LAMP) {
       const l = map.lamps[e.i];
       if (!l || G.lampsBroken.has(e.i)) continue;
@@ -6763,7 +6807,7 @@ function processEvents(renderTick) {
       for (const id of e.ids) {
         if (!G.visAlive[id]) continue;
         G.visAlive[id] = 0;
-        const b = map.boxes[id];
+        const b = map.boxes[id], drum = drums.delete(id);   // (drum: a red barrel gone up)
         const bx = (b.min[0] + b.max[0]) / 2, bz = (b.min[2] + b.max[2]) / 2;
         if (b.kind === KIND.TRUNK) {
           // pushed over by a vehicle, or blown away from the last blast
@@ -6781,6 +6825,13 @@ function processEvents(renderTick) {
         if (b.prop === 'tpole') { knockPole(b); continue; }                                                             // telephone pole felled
         if (b.surface === 'pipe') { const veh = [...G.vehicles.values()].find((rv) => VDEF[rv.type].crush >= 2 && Math.hypot(rv.x - bx, rv.z - bz) < 6); pipeBurst(b, veh, !veh && !pipeFire); pipeFire = pipeFire || !veh; continue; }   // a pipe broken: run over, or blown apart (one fire an event)
         if (b.kind === KIND.FENCE) { fenceSmashed(b); G.staticDirty = true; continue; }                                 // driven through
+        if (drum) {   // thrown up by its own blast, black and still burning
+          const a = Math.random() * 6.283;
+          launchProp(b, Math.cos(a) * 2, Math.sin(a) * 2);
+          const f = flyProps[flyProps.length - 1];
+          if (f) { f.vy = 8 + Math.random() * 3; f.fire = 7; f.info = FUEL_INFO + 0.85; }
+          continue;
+        }
         if (b.barrel || b.hay) {   // knocked loose by a vehicle (the nearest moving one), or burst by a blast
           let veh = null, best = 6;
           for (const v of G.vehicles.values()) { const d = Math.hypot(v.x - bx, v.z - bz); if (v.alive && d < best && Math.hypot(v.vx || 0, v.vz || 0) > 1) { best = d; veh = v; } }
@@ -8291,7 +8342,7 @@ function frameBody(now) {
   audio.setWeather(G.env.windSpeed * (snowing() ? 1.25 : sandy() ? 1.15 + G.env.rain * 0.9 : 1), snowing() || sandy() ? 0 : G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP && inVeh.type !== VT.BOAT), G.env.time);   // snow falls silently; the wind carries it
   weatherEffects(eye, dt);
   battleAmbience(eye, dt);
-  wildfire(eye, dt);
+  wildfire(eye, dt); burnDrums(eye, dt);
 
   pm('camera+fx');
   // ---- dynamic instances ----

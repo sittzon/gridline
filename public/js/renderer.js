@@ -9,6 +9,7 @@ import { stampLightGrid } from './lights.js';
 import { fetchEtc2 } from './texcompress.js';
 import { mat4, clamp, lerp, smoothstep } from '/fieldkit/core/math.js';
 import { KIND, bagWallPoint } from '/shared/map.js';
+import { propSeed, isFuel } from '/shared/barrels.js';
 import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
 // the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
 let MAP_SIZE = 400, MAP_RES = 160;
@@ -97,7 +98,10 @@ const ZERO4 = new Float32Array(4);
 // the pad a depot vehicle stands on, by its type (the terrain shader's uPads .w): 0 a large asphalt bay (tank, IFV, AA gun),
 // 1 a small one (jeep, TOW), 2 a helipad (both helicopters)
 export const PAD_KIND = { 0: 0, 1: 1, 2: 2, 5: 0, 6: 0, 7: 2, 9: 1 };
+// a red barrel's vInfo (BOX_FS mat 5): the flammable sign on its side; + 0..0.9 how charred it is, burning
+export const FUEL_INFO = 77;
 export const PROP_LOOK = {
+  // (the second, the red, is the fuel drum with a warning sign: shared/barrels.js BARREL.red, FUEL_INFO)
   barrel: { cols: [[0.22, 0.27, 0.16], [0.36, 0.13, 0.08], [0.13, 0.2, 0.3], [0.3, 0.28, 0.24]], mat: 5 },
   car_wreck: { cols: [[0.42, 0.4, 0.36], [0.4, 0.14, 0.1], [0.18, 0.28, 0.36], [0.26, 0.32, 0.2]], mat: 19 },   // original paint colour (only a ragged band survives)
   hedgehog: { cols: [[0.26, 0.15, 0.09]], mat: 5 },
@@ -2442,7 +2446,7 @@ export class Renderer {
       if (p.broken || (p.boxId >= 0 && !visible[p.boxId] && p.fallYaw === undefined) || (p.support >= 0 && !visible[p.support])) continue;   // broken: smashed into debris
       const look = PROP_LOOK[p.t]; if (!look) continue;
       this.propMatrix(p, m);
-      if (p.h === undefined) p.h = Math.abs(Math.sin(p.x * 12.9898 + p.z * 78.233)) * 43758.5453 % 1;   // fixed per prop, even if it is moved
+      if (p.h === undefined) p.h = propSeed(p);   // fixed per prop, even if it is moved
       const h = p.h, bi = this.propBuilding(p), sl = [];
       this.writePropSlot(p, look, m, p.t, look.cols[Math.floor(h * look.cols.length)], look.mat, bi, sl);
       for (const [name, col, mat] of look.with || []) this.writePropSlot(p, look, m, name, col, mat, bi, sl);
@@ -2478,6 +2482,7 @@ export class Renderer {
     const k = 0.85 + h * 0.3;
     if (mat === 24) set.data[o + 11] = h;   // per-instance seed for the container's markings (vInfo)
     else if (mat === 0) set.data[o + 11] = 1000 + p.y;   // plaster (the lighthouse, the chapel): a kept-up wall whose floor is the prop's foot (vInfo, as BOX_FS reads a building's)
+    else if (p.t === 'barrel') set.data[o + 11] = isFuel(p) ? FUEL_INFO + (p.char || 0) : 0;
     else if (mat === 26) set.data[o + 11] = Math.min(1, (look.wear ?? 0.3) * (0.7 + h * 0.6));   // painted steel's wear (vInfo), a little different per prop
     set.data[o + 16] = col[0] * k; set.data[o + 17] = col[1] * k; set.data[o + 18] = col[2] * k; set.data[o + 19] = mat;
     if (at < 0) { set.n++; sl?.push(name, n, col, mat); }

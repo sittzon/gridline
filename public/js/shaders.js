@@ -1260,6 +1260,23 @@ void main(){
     spec = 0.3; gloss = 42.0;
     alb *= 0.8 + 0.3 * vnoise(q.xy * 25.0 + q.z * 13.0);
     alb += edge * 0.05 * vec3(0.9, 0.85, 0.75);
+    if (vInfo > 76.5 && vInfo < 78.0) {   // a red barrel (FUEL_INFO): the yellow flammable triangle three times round it, between its hoops
+      vec3 b = vLocal - 0.5;
+      float a = atan(b.z, b.x) / 2.0943951;
+      vec2 t = vec2(-(a - floor(a + 0.5)) * 2.0943951 * 0.29, b.y - 0.405);   // metres from the triangle's middle, right and up as seen
+      float px = max(0.5 * (length(dLx) + length(dLy)), 0.0008);
+      float tri = max(max(-t.y, abs(t.x) * 0.866 + t.y * 0.5) - 0.082, length(t) - 0.15);   // < 0 inside, its corners rounded
+      float f = (t.y + 0.048) / 0.115;   // the flame: 0 its foot .. 1 its tip
+      float fw = 0.036 * sqrt(clamp(f * 4.0, 0.0, 1.0)) * pow(clamp(1.0 - f, 0.0, 1.0), 0.8);
+      float flame = max(abs(t.x - 0.012 * sin(f * 5.5) * f) - fw, max(-f, f - 1.0) * 0.115);
+      float g = (t.y + 0.042) / 0.05;    // the light heart of it
+      flame = max(flame, 0.015 * sqrt(clamp(g * 4.0, 0.0, 1.0)) * clamp(1.0 - g, 0.0, 1.0) - abs(t.x + 0.004) - 0.0005);
+      float bar = max(abs(t.x) - 0.05, abs(t.y + 0.058) - 0.0045);
+      float ink = 1.0 - smoothstep(-px, px, min(min(flame, bar), -(tri + 0.013)));
+      float on = (1.0 - smoothstep(-px, px, tri)) * (1.0 - 0.55 * smoothstep(0.78, 0.88, vnoise(q.xy * 45.0 + q.z * 31.0)));   // (scuffed)
+      alb = mix(alb, mix(vec3(0.95, 0.64, 0.03), vec3(0.012), ink) * (0.85 + 0.2 * vnoise(q.xy * 14.0 + q.z * 9.0)), on);
+      alb = mix(alb, vec3(0.02, 0.018, 0.016), clamp(vInfo - 77.0, 0.0, 1.0));   // charred as it burns
+    }
   } else if (mat == 6) { // skin: uneven tone, sweat sheen, dirt smudges
     vec3 q = partCoord();
     alb *= 0.88 + 0.18 * vnoise(q.xy * 18.0 + q.z * 9.0);

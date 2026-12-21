@@ -29,6 +29,8 @@ import { BotBrain } from './bots.js';
 import { runCommand } from './commands.js';
 import { Environment } from './environment.js';
 import { Wildfire, FIRE } from './wildfire.js';
+import { Barrels } from './barrels.js';
+import { BARREL } from '../shared/barrels.js';
 import { BASE_MAPS, levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
 import { MapFiles } from './maps.js';
 import { biome } from '../shared/biomes.js';
@@ -189,6 +191,7 @@ export class Game {
     this.destroyed = []; this.railFix = new Map();   // (railFix: a cut piece of track's id -> how far it's mended, mendRail)
     this.lampsBroken = new Set();   // indices into map.lamps whose glass a shot or a blast broke (dark until the round ends)
     this.wildfire = new Wildfire(this.map);   // trees and bushes lightning set alight, and the fire spreading (server/wildfire.js)
+    this.barrels = new Barrels(this.map);   // the red barrels: fuel drums, and those burning (server/barrels.js)
     this.wildfire.onIgnite = (it) => this.evAll().u8(E.BURN).u8(it.kind | 2).u16(it.i).u8(it.dur);
     this.wildfire.onBurnt = (it) => this.evAll().u8(E.BURN).u8(it.kind | 4).u16(it.i).u8(it.dur);
     this.trains = null; this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map), ...trainSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js; then the armoured train's cars, shared/train.js)
@@ -698,6 +701,9 @@ export class Game {
     const passes = this.passes.filter((q) => this.passFor(q.team) === q);   // the transport planes still on their way (shared/flyover.js)
     w.ensure(1 + passes.length * 5); w.u8(passes.length);
     for (const q of passes) w.u8(q.team).u32(q.tick0);
+    const drums = [...this.barrels.burning.values()].slice(0, 255);
+    w.ensure(1 + drums.length * 3); w.u8(drums.length);
+    for (const q of drums) w.u16(q.id).u8(this.fuseLeft(q));
     ws.send(w.bytes());
     this.sendRoster(p);
     this.sendSquadMarks(p);
@@ -994,6 +1000,7 @@ export class Game {
       this.wildfire.kindle(at.hit);   // and may set it alight
     }
     this.wildfire.update(DT, this.fireEnv());
+    this.updateBarrels();
     this.updateTowers();
     this.findParked();
 
@@ -1027,7 +1034,7 @@ export class Game {
         if (p.wireCut >= 3) { p.wireCut -= 3; this.damage(p, 3, null, KW.WORLD, false); }
       } else p.wireCut = 0;
       // fire burns whoever stands in it or under a burning crown; in 3 hp bites
-      const heat = p.alive && p.s.veh < 0 && this.phase === 0 && this.wildfire.burning.length ? this.wildfire.heatAt(p.s.x, p.s.y, p.s.z) : 0;
+      const heat = p.alive && p.s.veh < 0 && this.phase === 0 && (this.wildfire.burning.length || this.barrels.burning.size) ? Math.max(this.wildfire.heatAt(p.s.x, p.s.y, p.s.z), this.barrels.heatAt(p.s.x, p.s.y, p.s.z)) : 0;
       if (heat > 0) {
         p.burn = (p.burn || 0) + FIRE.dps * heat * DT;
         if (p.burn >= 3) { p.burn -= 3; this.damage(p, 3, null, KW.FIRE, false); }
@@ -1606,7 +1613,7 @@ export class Game {
     this.shootLamps(m, dir, res.t);
     if (res.victim) this.damage(res.victim, weaponDamage({ dmgNear: W.dmg, dmgFar: W.dmg * 0.7, nearRange: 30, farRange: 120, headMul: 1.6 }, res.t, res.head), p, W.kw, res.head);
     else if (res.vehicle) this.damageVehicle(res.vehicle, W.vehDmg * (res.rear ? 1.5 : 1), p, W.kw);
-    else if (res.box && res.box.destructible) { const out = damageBox(this.map, res.box.id, W.blockDmg); if (out.length) this.onDestroyed(out); }
+    else if (res.box && res.box.destructible) this.shootBox(res.box.id, W.blockDmg, p);
     this.evAll().u8(E.VFIRE).u8(v.id).u8(seat).u8(wid).pos(res.x).pos(res.y).pos(res.z).u8(res.kind | (res.surface << 3)).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
   }
 
@@ -1712,7 +1719,7 @@ export class Game {
     this.nearMisses(p, ex, ey, ez, res.x, res.y, res.z);
     if (res.victim) this.damage(res.victim, weaponDamage(W, res.t, res.head), p, kw, res.head);
     else if (res.vehicle) this.damageVehicle(res.vehicle, RIFLE_VS_VEH[res.vehicle.type], p, kw);
-    else if (res.box && res.box.destructible) { const out = damageBox(this.map, res.box.id, W.blockDmg); if (out.length) this.onDestroyed(out); }
+    else if (res.box && res.box.destructible) this.shootBox(res.box.id, W.blockDmg, p);
     this.evAll().u8(E.SHOT).u8(p.id).u8(wi).pos(res.x).pos(res.y).pos(res.z).u8(res.kind | (res.surface << 3)).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
   }
 
@@ -1730,7 +1737,7 @@ export class Game {
       if (k === 0) this.nearMisses(p, o[0], o[1], o[2], res.x, res.y, res.z);
       if (res.victim) { const h = hits.get(res.victim) || { dmg: 0, head: false }; h.dmg += weaponDamage(W, res.t, res.head); h.head ||= res.head; hits.set(res.victim, h); }
       else if (res.vehicle) cars.set(res.vehicle, (cars.get(res.vehicle) || 0) + RIFLE_VS_VEH[res.vehicle.type] * W.vehMul);
-      else if (res.box && res.box.destructible) { const out = damageBox(this.map, res.box.id, W.blockDmg); if (out.length) this.onDestroyed(out); }
+      else if (res.box && res.box.destructible) this.shootBox(res.box.id, W.blockDmg, p);
       this.evAll().u8(E.SHOT).u8(p.id).u8(wi | (k ? 0x80 : 0)).pos(res.x).pos(res.y).pos(res.z).u8(res.kind | (res.surface << 3)).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
     }
     for (const [q, h] of hits) this.damage(q, h.dmg, p, kw, h.head);
@@ -1989,6 +1996,28 @@ export class Game {
     }
   }
 
+  // a round striking a block: a red barrel catches fire, anything else is worn down
+  shootBox(id, dmg, p) {
+    if (this.barrels.fuel.has(id)) return this.lightBarrel(id, p.id);
+    const out = damageBox(this.map, id, dmg);
+    if (out.length) this.onDestroyed(out);
+  }
+  lightBarrel(id, by, blast = false) {
+    const q = this.barrels.light(id, this.tick, by, blast);
+    if (q) this.evAll().u8(E.IGNITE).u16(id).u8(this.fuseLeft(q));
+  }
+  fuseLeft(q) { return clamp(Math.round((q.at - this.tick) / TICK_RATE * 10), 0, 255); }
+  // the red barrels whose fuse is out go up: the kills are whoever lit them's
+  updateBarrels() {
+    if (!this.barrels.burning.size) return;
+    for (const q of this.barrels.due(this.tick)) {
+      const out = [];
+      destroyBox(this.map, q.id, out);   // (first: it would stand in its own blast's way)
+      this.explode(q.x, q.y + 0.5, q.z, BOOM.BARREL, BARREL.radius, BARREL.dmg, BARREL.blockDmg, BARREL.blockRadius, q.by, KW.BARREL, BARREL.crater, BARREL.vehDmg);
+      if (out.length) this.onDestroyed(out);
+    }
+  }
+
   // a shell fired by the armoured train's own guns (pr.veh a car of it): its blast leaves the railway's track alone
   trainShot(pr) {
     const v = pr.veh >= 0 ? this.vehicles[pr.veh] : null;
@@ -2033,7 +2062,9 @@ export class Game {
       if (d < radius * 0.8) this.damageVehicle(v, vehDmg * (1 - d / (radius * 0.8)), owner, weapon);
     }
     this.blastOwner = owner;   // credited if this brings a mast down on someone
-    const out = damageBoxesInRadius(this.map, x, y, z, blockRadius, blockDmg, [], spareTrack ? this.trackIds() : null, weapon === KW.BOMB);
+    const track = spareTrack ? this.trackIds() : null, fuel = this.barrels.fuel;   // (a red barrel isn't broken by it but lit: below)
+    const out = damageBoxesInRadius(this.map, x, y, z, blockRadius, blockDmg, [], { has: (id) => fuel.has(id) || !!track?.has(id) }, weapon === KW.BOMB);
+    for (const [id, p] of fuel) if (Math.hypot(p.x - x, p.y + 0.45 - y, p.z - z) < blockRadius + 0.3) this.lightBarrel(id, ownerId, true);
     if (boom !== BOOM.GRENADE) {
       // big blasts topple nearby trees and lamp posts
       const tr = Math.min(3.2, blockRadius);
@@ -2943,7 +2974,7 @@ export class Game {
     this.events.reset();
     this.destroyed.length = 0; this.railFix.clear();
     this.lampsBroken.clear();
-    this.wildfire.reset(this.map);
+    this.wildfire.reset(this.map); this.barrels.reset(this.map);
     this.cratersSent = 0;
     this.projectiles.length = 0;
     this.smokes.length = 0;
