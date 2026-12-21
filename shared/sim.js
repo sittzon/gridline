@@ -123,8 +123,9 @@ function moveAxis(s, map, axis, delta, h, allowStep) {
 
 // Fences stop soldiers on foot: each is a 3 m run of rails at its real angle (the AABB collider is the vehicles'
 // - for a slanted fence it is a square much bigger than the fence). Pushed back out along the fence's normal, the
-// soldier loses the speed carried into it. It blocks feet below FENCE.clear (step height): a running jump hops it.
-export const FENCE = { half: 1.5, thick: 0.07, clear: 0.55 };
+// soldier loses the speed carried into it. It blocks feet below FENCE.clear (step height); a jump at it vaults it
+// (startClimb, fenceAhead), a hand on its top rail (`top` over its foot).
+export const FENCE = { half: 1.5, thick: 0.07, clear: 0.55, top: 1.0 };
 function fencePush(s, map, h, px, pz) {
   const R = PLAYER.radius + FENCE.thick;
   for (const f of map.fences || []) {
@@ -142,6 +143,23 @@ function fencePush(s, map, h, px, pz) {
     const vn = s.vx * nx + s.vz * nz;
     if (vn < 0) { s.vx -= nx * vn; s.vz -= nz * vn; }
   }
+}
+
+// the fence the line ahead from (x, z) along (fx, fz) meets first within maxD: { t (how far along it), top (its rail's
+// top), f }, or null. Not one run along (the heading within ~20 degrees of its line) nor one broken down.
+export function fenceAhead(map, x, z, fx, fz, maxD) {
+  let best = null;
+  for (const f of map.fences || []) {
+    if (Math.abs(x - f.x) > maxD + 1.6 || Math.abs(z - f.z) > maxD + 1.6 || !map.alive[f.boxId]) continue;
+    const nx = f.uz, nz = -f.ux, den = fx * nx + fz * nz;   // (its normal, and how squarely the heading meets it)
+    if (den < 0.35 && den > -0.35) continue;
+    const t = ((f.x - x) * nx + (f.z - z) * nz) / den;
+    if (t <= 0 || t > maxD || (best && t >= best.t)) continue;
+    const a = (x + fx * t - f.x) * f.ux + (z + fz * t - f.z) * f.uz;
+    if (a > FENCE.half + 0.05 || a < -FENCE.half - 0.05) continue;
+    best = { t, top: f.y + FENCE.top, f };
+  }
+  return best;
 }
 
 // Barbed wire (map.wires: { x, y, z, ux, uz } centre and run direction of a 4 m coil): no collider, but a soldier on
@@ -311,9 +329,22 @@ function beginMove(s, kind, x1, y1, z1, top, dur) {
   s.vx = s.vy = s.vz = 0; s.sprint = 0; s.ads = 0; s.onGround = 0;
   return true;
 }
+// over a fence (fenceAhead): a vault onto the far side of its rail, if there's room over it and to land
+function vaultFence(s, map, fx, fz, fe) {
+  const h = fe.top - s.y;
+  if (h <= PLAYER.stepHeight || h > MOVE.vaultMax) return false;
+  const cx = s.x + fx * fe.t, cz = s.z + fz * fe.t;
+  if (blocked(map, cx, fe.top + EPS, cz, PLAYER.crouchHeight)) return false;   // no room over it
+  const k = PLAYER.radius + FENCE.thick + 0.15, lx = cx + fx * k, lz = cz + fz * k;
+  const ly = groundUnder(map, lx, lz, fe.top - 0.05);
+  if (ly < s.y - MOVE.drop || blocked(map, lx, ly + EPS, lz, PLAYER.height)) return false;
+  return beginMove(s, MOVE.VAULT, lx, ly, lz, fe.top, MOVE.vaultDur);
+}
 function startClimb(s, map) {
   const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw);
+  const fence = fenceAhead(map, s.x, s.z, fx, fz, MOVE.reach[MOVE.reach.length - 1] + PROBE);
   for (const d of MOVE.reach) {
+    if (fence && fence.t <= d + PROBE) return vaultFence(s, map, fx, fz, fence);   // (a fence before any wall)
     const x = s.x + fx * d, z = s.z + fz * d;
     const top = obstacleTop(map, x, z, s.y + PLAYER.stepHeight, s.y + MOVE.mantleMax + 0.4);
     if (top === -Infinity) continue;

@@ -19,6 +19,7 @@ import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
 import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cellContainsInstance, refitCellBounds, cellTake, fitsSlot, shownSize, diameter } from '/fieldkit/gfx/cull.js';
 import { deviceClass, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
+import { leafSprays, SPRAY_STRIDE } from './leafspray.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
@@ -286,41 +287,63 @@ function foliageGeometry(type, seed = 1, lod = 0) {
       v0 += L / 4;
     }
   };
-  // a card with center c, half-axes u (uv.x) and v (uv.y); normals from a lighting center
-  const card = (c, u, v, part, lc, ao, nUp = 0.35) => {
+  // a card with center c, half-axes u (uv.x) and v (uv.y); normals from a lighting center. sel: the leaf atlas's tile
+  // (TREE_FS foliageMask: 0 by the tree's seed, 1 birch, 2 acacia) carried in its u; flip mirrors it
+  const card = (c, u, v, part, lc, ao, nUp = 0.35, sel = 0, flip = false) => {
     const corners = [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]];
     const P = corners.map(([a, b]) => [c[0] + u[0] * a + v[0] * b, c[1] + u[1] * a + v[1] * b, c[2] + u[2] * a + v[2] * b]);
     const N = P.map((p) => norm([p[0] - lc[0], p[1] - lc[1] + nUp, p[2] - lc[2]]));
-    for (const k of [0, 1, 2, 0, 2, 3]) vert(P[k], N[k], corners[k][2], corners[k][3], part, ao);
+    for (const k of [0, 1, 2, 0, 2, 3]) vert(P[k], N[k], (flip ? 1 - corners[k][2] : corners[k][2]) + sel * 2, corners[k][3], part, ao);
   };
   const randDir = () => { const a = rnd() * Math.PI * 2, z = rnd() * 2 - 1, r = Math.sqrt(1 - z * z); return [Math.cos(a) * r, z, Math.sin(a) * r]; };
-  const clumpCards = (cc, cr, n, size, part, canopyC, canopyR) => {
+  const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const lerp3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+  // A leaf card is a spray (the atlas's row 0: a twig and its leaves, the twig's foot at the middle of the card's foot),
+  // so each card is fixed by that foot to its clump's bough - round its end, where a branch divides into twigs - and
+  // reaches out from there every way, more of them out of the crown than into it (up for most, hanging for the birch,
+  // level for the acacia: o.rise), each turned any way about its heading (more of them facing up: o.face). Far off
+  // (lod) fewer, bigger cards over the same places.
+  const clumpCards = (bough, n, size, part, canopyC, canopyR, o, near) => {
+    const [, p1, cc, p3] = bough, inner = lerp3(p1, cc, 0.7);
     for (let k = 0; k < n; k++) {
-      const off = randDir();
-      const c = [cc[0] + off[0] * cr * 0.6, cc[1] + off[1] * cr * 0.45, cc[2] + off[2] * cr * 0.6];
-      const nrm = randDir();
-      const t1 = norm(Math.abs(nrm[1]) < 0.9 ? [nrm[2], 0, -nrm[0]] : [1, 0, 0]);
-      const t2 = [nrm[1] * t1[2] - nrm[2] * t1[1], nrm[2] * t1[0] - nrm[0] * t1[2], nrm[0] * t1[1] - nrm[1] * t1[0]];
-      const sz = size * (0.8 + rnd() * 0.4);
+      const t = (k + 0.2 + rnd() * 0.6) / n;
+      const foot = add(t < 0.5 ? lerp3(inner, cc, t / 0.5) : lerp3(cc, p3, (t - 0.5) / 0.5), randDir(), 0.08);
+      const out = norm([foot[0] - canopyC[0], (foot[1] - canopyC[1]) * 0.6, foot[2] - canopyC[2]]);
+      const v = norm(add(add(randDir(), out, o.out), [0, o.rise, 0]));
+      const f0 = norm(add(randDir(), [0, o.face, 0]));
+      let nrm = add(f0, v, -dot3(f0, v));
+      if (Math.hypot(nrm[0], nrm[1], nrm[2]) < 0.15) nrm = cross3(v, Math.abs(v[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]);
+      nrm = norm(nrm);
+      const u = cross3(v, nrm), sz = size * (0.8 + rnd() * 0.4), reach = lod ? near * (0.8 + rnd() * 0.4) : sz;   // (near: its foot right on the bough)
+      const c = add(foot, v, reach);
       const d = Math.hypot((c[0] - canopyC[0]) / canopyR[0], (c[1] - canopyC[1]) / canopyR[1], (c[2] - canopyC[2]) / canopyR[2]);
       const ao = clamp(0.25 + d * 0.65 + (c[1] - canopyC[1]) / canopyR[1] * 0.2, 0.2, 1);
-      card(c, [t1[0] * sz, t1[1] * sz, t1[2] * sz], [t2[0] * sz, t2[1] * sz, t2[2] * sz], part, canopyC, ao);
+      card(c, [u[0] * sz, u[1] * sz, u[2] * sz], [v[0] * sz, v[1] * sz, v[2] * sz], part, canopyC, ao, 0.35, o.sel, rnd() < 0.5);
     }
   };
-  const canopy = (C, R, clumps, perClump, size, part) => {
+  // root: where a clump's boughs leave from (the trunk, or for a bush the ground at its middle); bark: their part
+  const canopy = (C, R, clumps, perClump, size, part, o = {}) => {
+    o = { sel: 0, out: 0.8, rise: 0.25, face: 0.35, bark: 0, r0: 0.12, ...o };
+    const near = size;   // (how far out along its heading a card's middle stands: the near cards' half size)
     if (lod) { perClump = Math.max(2, Math.round(perClump * 0.3)); size *= 1.75; }
     for (let i = 0; i < clumps; i++) {
       const a = (i / clumps) * Math.PI * 2 + rnd() * 0.6;
       const el = (rnd() - 0.35) * 1.3;
-      const reach = 0.5 + rnd() * 0.3 + 0.18 * Math.cos(a - 0.9);        // crowns are fuller to one side
-      const cc = [C[0] + Math.cos(a) * Math.cos(el) * R[0] * reach, C[1] + Math.sin(el) * R[1] * 0.6, C[2] + Math.sin(a) * Math.cos(el) * R[2] * reach];
-      if (i === clumps - 1) { cc[0] = C[0]; cc[1] = C[1] + R[1] * 0.45; cc[2] = C[2]; }
-      clumpCards(cc, Math.max(R[0], R[2]) * (0.36 + rnd() * 0.16), perClump, size, part, C, R);
-      if (part === 1 && type !== 3 && !lod && i % 2 === 0) {               // a bough from the trunk up into every other clump
-        const y0 = C[1] - R[1] * (0.95 - 0.5 * rnd()), bark = type === 2 ? 3 : 0, r0 = type === 2 ? 0.06 : 0.12;
-        const mid = [cc[0] * 0.45, (y0 + cc[1]) * 0.5 + 0.35, cc[2] * 0.45];
-        limb([[C[0] * 0.5, y0, C[2] * 0.5], mid, [cc[0] * 0.9, cc[1] - 0.15, cc[2] * 0.9]], [r0, r0 * 0.62, r0 * 0.28], bark, 4);
-      }
+      const reach = 0.42 + rnd() * 0.25 + 0.15 * Math.cos(a - 0.9);        // crowns are fuller to one side
+      const cc = [C[0] + Math.cos(a) * Math.cos(el) * R[0] * reach, C[1] + Math.sin(el) * R[1] * 0.55, C[2] + Math.sin(a) * Math.cos(el) * R[2] * reach];
+      if (i === clumps - 1) { cc[0] = C[0]; cc[1] = C[1] + R[1] * 0.4; cc[2] = C[2]; }
+      // the clump's bough: from the trunk (a bush's from the ground at its middle), up through the clump and on out
+      // past it, tapering to a twig's thickness where the outermost sprays leave it
+      const y0 = o.bush ? 0.02 : C[1] - R[1] * (0.95 - 0.5 * rnd());
+      const p0 = o.bush ? [(rnd() - 0.5) * 0.2, y0, (rnd() - 0.5) * 0.2] : [C[0] * 0.5, y0, C[2] * 0.5];
+      const p1 = [lerp(p0[0], cc[0], 0.5), (y0 + cc[1]) * 0.5 + (o.bush ? 0.05 : 0.35), lerp(p0[2], cc[2], 0.5)];
+      const out = norm([cc[0] - p1[0], cc[1] - p1[1], cc[2] - p1[2]]), cr = Math.max(R[0], R[2]) * 0.4;
+      const p3 = add(cc, out, cr * (0.5 + rnd() * 0.3));
+      const bough = [p0, p1, cc, p3];
+      if (!lod) limb(bough, [o.r0, o.r0 * 0.6, o.r0 * 0.32, o.r0 * 0.1], o.bark, o.bush ? 3 : 4);
+      clumpCards(bough, perClump, size, part, C, R, o, near);
     }
   };
   if (type === 0) {
@@ -359,14 +382,14 @@ function foliageGeometry(type, seed = 1, lod = 0) {
   } else if (type === 1) {
     if (lod) cylinder([0, -0.3, 0], [0, 6.2, 0], 0.32, 0.17, 0, 4);
     else limb([[0, -0.3, 0], [0.02, 0.45, 0], [0.16, 2.3, 0.08], [-0.08, 4.3, -0.06], [0.12, 6.2, 0.1]], [0.55, 0.33, 0.27, 0.22, 0.15], 0, 7);
-    canopy([0.2, 6.9, 0.1], [3.0, 2.3, 3.0], 11, 8, 1.3, 1);
+    canopy([0.2, 6.9, 0.1], [3.0, 2.3, 3.0], 11, 8, 1.05, 1);
   } else if (type === 2) {
     if (lod) cylinder([0, -0.3, 0], [0, 8.6, 0], 0.17, 0.05, 3, 4);
     else {
       limb([[0, -0.3, 0], [0.02, 0.4, 0], [0.2, 3.0, 0.06], [0.36, 6.0, -0.04], [0.3, 8.6, 0.05]], [0.24, 0.16, 0.13, 0.085, 0.03], 3, 6);   // slender, leaning
       limb([[0.28, 4.6, 0.0], [-0.1, 5.8, 0.25], [-0.35, 7.4, 0.45]], [0.07, 0.05, 0.02], 3, 4);                                         // the fork
     }
-    canopy([0.25, 6.6, 0.1], [1.75, 2.6, 1.75], 9, 7, 1.0, 1);
+    canopy([0.25, 6.6, 0.1], [1.75, 2.6, 1.75], 9, 7, 0.85, 1, { sel: 1, rise: -0.55, face: 0.3, bark: 3, r0: 0.06 });   // (hanging sprays)
   } else if (type === 4) {
     // palm: a ringed trunk curving up to a crown of long arching fronds (needle-mask cards in a chain along each
     // frond's arc, so the leaflets run out from the rib), a few hanging dead ones under it
@@ -395,10 +418,9 @@ function foliageGeometry(type, seed = 1, lod = 0) {
       limb([[0.18, 2.2, 0.08], [-0.4, 3.6, -0.2], [-1.3, 4.7, -0.5]], [0.11, 0.07, 0.03], 0, 5);
       limb([[0.3, 3.2, 0.15], [0.4, 4.3, -0.7], [0.3, 4.9, -1.4]], [0.07, 0.05, 0.02], 0, 4);
     }
-    canopy([0, 5.0, 0], [3.4, 0.7, 3.4], 10, 7, 1.0, 1);
+    canopy([0, 5.0, 0], [3.4, 0.7, 3.4], 10, 7, 0.9, 1, { sel: 2, rise: -0.15, face: 1.6, r0: 0.08 });   // (the sprays level, facing up)
   } else {
-    canopy([0, 0.75, 0], [1.0, 0.55, 1.0], 6, 6, 0.75, 1);
-    if (!lod) for (let k = 0; k < 4; k++) { const a = k * 1.7 + rnd(); limb([[0, 0, 0], [Math.cos(a) * 0.25, 0.45, Math.sin(a) * 0.25], [Math.cos(a) * 0.6, 0.95, Math.sin(a) * 0.6]], [0.03, 0.02, 0.008], 0, 3); }   // stems
+    canopy([0, 0.75, 0], [1.0, 0.55, 1.0], 6, 6, 0.6, 1, { bush: true, r0: 0.03, rise: 0.4 });   // (a stem from the ground into each clump)
   }
   return new Float32Array(out);
 }
@@ -518,7 +540,8 @@ const SHADOW = '#define SHADOW 1\n';
 export const PROGRAMS = {
   // the bakes first (deleted once used): the Renderer's constructor runs them, so it waits for these alone - a driver
   // that compiles in the order handed over (one at a time) would otherwise make it wait for every program before them
-  leafGen: [SH.FS_TRI_VS, SH.LEAFGEN_FS],
+  leafGen: [SH.LEAFGEN_VS, SH.LEAFGEN_FS],
+  needleGen: [SH.FS_TRI_VS, SH.NEEDLEGEN_FS],
   fieldGen: [SH.FS_TRI_VS, SH.FIELDGEN_FS],
   groundGen: [SH.FS_TRI_VS, SH.GROUNDGEN_FS],
   // terrain variants: full or lite. Depot-pad decals (uPadCount: only the chunks round the bases) and rain puddles
@@ -865,17 +888,20 @@ export class Renderer {
         gl.bindVertexArray(null);
         return { vao, vb, count: l.count, type: l.u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT };
       };
-      const lods = c.lods.map((l) => mkLod(l));
-      const arms = c.arms && c.arms.count ? mkLod(c.arms, lods[0].vb) : null;   // first-person arms share LOD0's vertices
+      const lods = c.lods.map((l) => (l.verts ? mkLod(l) : null));   // (none: a full level not loaded, on a phone or tablet - characters.js lean - and the next one down drawn; addCharLevel)
+      const arms = c.arms && c.arms.count ? mkLod(c.arms, c.arms.verts ? null : lods[0].vb) : null;   // first-person arms share LOD0's vertices (lean: their own)
       const fp = c.fp ? { src: c.fp, mkLod, vao: null, count: c.fp.count, type: c.fp.u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, albedo: null, normal: null, state: 0 } : null;   // (their own mesh, fetched with its maps: fpArms)
       await breath();
       const albedo = tex(c.albedo, true);
       await breath();
-      classes[name] = { lods, arms, fp, albedo, normal: tex(c.normal, false), eyes: c.eyes, made: c.made };   // (eyes: the rest centres, faces in SKIN_FS)
+      classes[name] = { lods, arms, fp, albedo, normal: tex(c.normal, false), eyes: c.eyes, made: c.made, mkLod };   // (eyes: the rest centres, faces in SKIN_FS)
       await breath();
     }
     return classes;
   }
+
+  // a level loaded after the rest (characters.js loadFullLevel: the full level on a phone or tablet, once one is wanted)
+  addCharLevel(name, k, l) { const C = this.chars?.classes[name]; if (C && !C.lods[k] && l?.verts) C.lods[k] = C.mkLod(l); }
 
   async initCharacters(data) {
     const gl = this.gl;
@@ -917,7 +943,9 @@ export class Renderer {
       if (!depth && c.shadowOnly) continue;   // (one's own soldier in first person: his shadow alone, main.js)
       if (!depth && !this.portraitPass && !this.sphereVisible(c.x, c.y + 0.9, c.z, 1.4)) continue;
       const C = this.chars.classes[c.cls]; if (!C) continue;
-      const L = C.lods[sk.charsLow ? C.lods.length - 1 : Math.min(c.lod + (depth ? 1 : 0), C.lods.length - 1)];   // shadows from the next LOD down
+      let li = sk.charsLow ? C.lods.length - 1 : Math.min(c.lod + (depth ? 1 : 0), C.lods.length - 1);   // shadows from the next LOD down
+      while (!C.lods[li] && li < C.lods.length - 1) li++;   // (a full level not loaded yet: the next one down)
+      const L = C.lods[li];
       gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, C.albedo);
       if (!depth) { gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, C.normal); }
       const T = TEAM_KIT[c.team] || TEAM_KIT[0];
@@ -1924,10 +1952,13 @@ export class Renderer {
     return prog;
   }
 
-  // Procedural leaf/needle masks are expensive per pixel; bake them once into a mipmapped atlas.
+  // The leaf atlas (LEAFGEN_VS / LEAFGEN_FS, NEEDLEGEN_FS), baked once into a mipmapped texture: row 0 the broadleaf
+  // sprays (leafspray.js: twigs, stalks and shaped leaves drawn as quads, each laid over what's under it, the coverage
+  // the most of any), row 1 the needle sprays. 512 texels a tile on a desktop (a leaf ~40 across: its teeth and lobes
+  // show at arm's length), 256 on phones and tablets.
   bakeLeafAtlas() {
-    const gl = this.gl, W = 1024, H = 512;
-    const prog = this.bakeProgram('leafGen');
+    const gl = this.gl, W = deviceClass() === 'desktop' ? 2048 : 1024, H = W / 2;
+    const prog = this.bakeProgram('leafGen'), needles = this.bakeProgram('needleGen');
     this.leafTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.leafTex);
     gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(W)) + 1, gl.RGBA8, W, H);
@@ -1935,11 +1966,31 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.leafTex, 0);
     gl.viewport(0, 0, W, H);
-    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-    prog.use();
-    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+    gl.clearColor(0.5, 0.55, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    // the needles over the top half
+    gl.viewport(0, H / 2, W, H / 2);
+    needles.use();
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    // the sprays over the bottom half: colour laid over by coverage, the coverage the most of any
+    gl.viewport(0, 0, W, H);
+    const quads = leafSprays(), n = quads.length / SPRAY_STRIDE;
+    const vao = gl.createVertexArray(), corners = gl.createBuffer(), inst = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, corners); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, inst); gl.bufferData(gl.ARRAY_BUFFER, quads, gl.STATIC_DRAW);
+    for (let k = 0; k < 3; k++) { gl.enableVertexAttribArray(1 + k); gl.vertexAttribPointer(1 + k, 4, gl.FLOAT, false, SPRAY_STRIDE * 4, k * 16); gl.vertexAttribDivisor(1 + k, 1); }
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
+    gl.blendEquationSeparate(gl.FUNC_ADD, gl.MAX);
+    prog.use().f('uTexel', 4 / W);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.deleteVertexArray(vao); gl.deleteBuffer(corners); gl.deleteBuffer(inst);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.deleteFramebuffer(fbo); gl.deleteProgram(prog.p);
+    gl.deleteFramebuffer(fbo); gl.deleteProgram(prog.p); gl.deleteProgram(needles.p);
     gl.bindTexture(gl.TEXTURE_2D, this.leafTex);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);

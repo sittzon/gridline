@@ -1777,20 +1777,24 @@ uniform vec3 uLeafColor;
 uniform vec3 uLeafColor2;
 out vec4 outColor;
 uniform float uCut;        // (SHADOW: the leaf mask's cut, shadow map or depth pre-pass)
-uniform sampler2D uLeafTex; // baked atlas: 4 leaf variants (row 0) + 4 needle variants (row 1); r = mask, g = tint
-float foliageMask(vec2 uv, float row, out float tint){
-  float variant = floor(fract(vSeed * 7.31) * 4.0);
+uniform sampler2D uLeafTex; // baked atlas (renderer.bakeLeafAtlas): 4 sprays (row 0) + 4 needle sprays (row 1); r tint, g shade, b wood, a coverage
+// a card's tile: its u runs over [2 sel, 2 sel + 1] (foliageGeometry) - sel 0 a broadleaf spray by the tree's seed (or
+// any needle spray), 1 the birch's, 2 the acacia's
+float foliageMask(vec2 uv, float row, out float tint, out float shade, out float wood, out float sel){
+  sel = floor(uv.x * 0.5 + 0.25);
+  uv.x -= sel * 2.0;
+  float variant = sel > 0.5 ? sel + 1.0 : floor(fract(vSeed * 7.31) * (row > 0.5 ? 4.0 : 2.0));
   vec2 tuv = (vec2(variant, row) + clamp(uv, 0.004, 0.996)) / vec2(4.0, 2.0);
-  vec2 m = texture(uLeafTex, tuv).rg;
-  tint = m.g;
+  vec4 m = texture(uLeafTex, tuv);
+  tint = m.r; shade = m.g; wood = clamp(m.b / max(m.a, 0.02), 0.0, 1.0);
   // keep coverage when the mask is minified (mip averaging would otherwise thin distant canopies)
-  vec2 px = tuv * vec2(1024.0, 512.0);
+  vec2 px = tuv * vec2(textureSize(uLeafTex, 0));
   float lod = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
-  return m.r * (1.0 + lod * 0.28);
+  return m.a * (1.0 + lod * 0.28);
 }
 void main(){
   vec3 n = normalize(gl_FrontFacing ? vNormal : vNormal);
-  float alpha = 1.0, tint = 0.5;
+  float alpha = 1.0, tint = 0.5, shade = 0.55, wood = 0.0, sel = 0.0;
   vec3 alb;
   float barkH = 0.0, rough = 0.0;
   if (vPart < 0.5) {
@@ -1816,7 +1820,7 @@ void main(){
     barkH = 1.0 - max(max(scar, foot), dash * 0.6);
     rough = 0.6;
   } else {
-    alpha = foliageMask(vUV, vPart < 1.5 ? 0.0 : 1.0, tint);
+    alpha = foliageMask(vUV, vPart < 1.5 ? 0.0 : 1.0, tint, shade, wood, sel);
     // burning away: card by card the leaves wither and drop (a burnt-out tree stands bare)
     if (vBurn > 0.0) {
       float card = fract(sin(dot(floor(vNormal * 5.0), vec3(12.9, 78.2, 37.7)) + vSeed * 17.0) * 43758.5);
@@ -1841,6 +1845,11 @@ void main(){
       alb = mix(alb, vec3(0.34, 0.27, 0.07), step(0.93, cardH) * smoothstep(0.4, 0.8, tint) * 0.6);
       alb *= mix(0.72, 1.0, vAO);
     }
+    alb *= 0.45 + shade;   // the leaf's own light and dark: midrib and veins, the half turned to the light, its edge
+    // the twigs and stalks the leaves hang on: grey-brown bark (the birch's dark and reddish, the palm frond's rib
+    // and the pine twig's straw-brown)
+    vec3 twig = vPart > 1.5 ? vec3(0.17, 0.13, 0.065) : sel > 0.5 && sel < 1.5 ? vec3(0.14, 0.075, 0.05) : vec3(0.16, 0.125, 0.09);
+    alb = mix(alb, twig * (0.55 + 0.9 * shade) * (0.85 + 0.3 * vSeed) * mix(0.75, 1.0, vAO), wood);
   }
 #ifdef SHADOW
   outColor = vec4(1); return;
@@ -1874,8 +1883,8 @@ void main(){
     // translucency: light shining through leaves toward the viewer
     vec3 v = normalize(uCamPos - vWorld);
     float back = pow(max(dot(-v, uSunDir), 0.0), 4.0) * 0.8 + max(dot(-n, uSunDir), 0.0) * 0.25;
-    col += alb * vec3(1.1, 1.25, 0.6) * uSunColor * back * vAO * sh;
-    col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 22.0) * 0.07 * sh * ndl;     // waxy glint
+    col += alb * vec3(1.1, 1.25, 0.6) * uSunColor * back * vAO * sh * (1.0 - wood);   // (not through the twigs)
+    col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 22.0) * 0.07 * sh * ndl * (1.0 - wood);     // waxy glint
   }
   outColor = vec4(fog(lodTint(col), vWorld), clamp((alpha - 0.35) / 0.3, 0.0, 1.0));
 }`;
@@ -2991,35 +3000,87 @@ void main(){
 }`;
 
 // ---------------- Leaf atlas generator (runs once at startup) ----------------
+// The atlas: 4 tiles a row, the broadleaf sprays in row 0 (leafspray.js: twigs, stalks and leaves drawn as quads by
+// LEAFGEN_VS / LEAFGEN_FS) and the needle sprays in row 1 (NEEDLEGEN_FS over that half). Channels: r tint, g shade (the
+// leaf's own light and dark: midrib, veins, the fold, its edge; 0.55 even), b wood (twig, times the coverage) and a the
+// coverage. Both rows lay their colour over a neutral clear (0.5, 0.55, 0) by their coverage, so the mips stay even.
+export const LEAFGEN_VS = /* glsl */ `
+layout(location=0) in vec2 aCorner;   // the quad's corner, -1..1
+layout(location=1) in vec4 iSeg;      // from x y, to x y: in the tile's uv
+layout(location=2) in vec4 iShape;    // a twig's radius at each end | a leaf's half width (share of its length) and bend; kind; species
+layout(location=3) in vec4 iTile;     // column, row, tint, seed
+uniform float uTexel;                 // one texel, in a tile's uv
+out vec2 vLocal; out vec2 vTileUV; flat out vec4 vShape; flat out vec3 vInfo;
+void main(){
+  vec2 p0 = iSeg.xy, d = iSeg.zw - p0;
+  float L = max(length(d), 1e-5);
+  vec2 f = d / L, n = vec2(-f.y, f.x);
+  bool leaf = iShape.z > 1.5;
+  float hw = leaf ? (iShape.x + abs(iShape.y)) * L : max(iShape.x, iShape.y), pad = 2.0 * uTexel;
+  float a0 = leaf ? 0.0 : -hw, a1 = leaf ? L : L + hw;
+  float s = mix(a0 - pad, a1 + pad, aCorner.x * 0.5 + 0.5), t = aCorner.y * (hw + pad);
+  vec2 uv = p0 + f * s + n * t;
+  vLocal = vec2(s, t); vTileUV = uv; vShape = iShape; vInfo = vec3(L, iTile.zw);
+  gl_Position = vec4((iTile.xy + uv) / vec2(4.0, 2.0) * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
 export const LEAFGEN_FS = /* glsl */ `
+in vec2 vLocal; in vec2 vTileUV; flat in vec4 vShape; flat in vec3 vInfo;
+uniform float uTexel;
+out vec4 o;
+// the leaf's half width at s (0 its foot, 1 its tip) as a share of the widest: s^a (1 - s)^b, widest at a / (a + b)
+float outline(float s, float a, float b){
+  float m = pow(a / (a + b), a) * pow(b / (a + b), b);
+  return pow(max(s, 0.0), a) * pow(max(1.0 - s, 0.0), b) / m;
+}
+// teeth pointing to the tip: the edge eases out to each tooth's point and drops back behind it
+float teeth(float s, float n, float depth){ return 1.0 - depth * (1.0 - fract(s * n)) * smoothstep(0.08, 0.3, s) * smoothstep(1.0, 0.85, s); }
+float leafWidth(float s, float sp){
+  if (sp < 0.5) return outline(s, 0.55, 0.9) * teeth(s, 15.0, 0.09);                                   // ovate, drawn-out tip
+  if (sp < 1.5) {                                                                                     // oak: obovate, lobed
+    float lobe = pow(abs(sin(3.14159 * (s * 4.2 + 0.1))), 0.55);
+    return outline(s, 0.9, 0.55) * mix(1.0, 0.5 + 0.5 * lobe, smoothstep(0.1, 0.25, s) * smoothstep(1.0, 0.82, s));
+  }
+  if (sp < 2.5) return outline(s, 0.32, 1.0) * teeth(s, 9.0, 0.11) * teeth(s * 2.0, 9.0, 0.05);       // birch: triangular, doubly toothed
+  return outline(s, 0.6, 0.55);                                                                       // acacia leaflet: oblong
+}
+void main(){
+  if (any(lessThan(vTileUV, vec2(0.003))) || any(greaterThan(vTileUV, vec2(0.997)))) discard;   // (nothing into the next tile)
+  float L = vInfo.x, s = vLocal.x, t = vLocal.y;
+  if (vShape.z < 1.5) {
+    // a twig (or a leaf's stalk): a round-ended stroke tapering from one radius to the other, shaded round
+    float u = clamp(s / L, 0.0, 1.0), r = max(mix(vShape.x, vShape.y, u), 0.6 * uTexel);
+    float dist = length(vec2(s - u * L, t));
+    float cov = clamp(0.5 + (r - dist) / uTexel, 0.0, 1.0);
+    if (cov <= 0.0) discard;
+    float round_ = sqrt(max(0.0, 1.0 - (t / r) * (t / r)));
+    o = vec4(0.5, 0.3 + 0.35 * round_ + 0.08 * sign(t), vShape.z < 0.5 ? 1.0 : 0.3, cov);
+    return;
+  }
+  float sp = vShape.w, u = s / L, w = t / L - vShape.y * u * u;   // (the midrib bends: w across it)
+  float hw = vShape.x * leafWidth(u, sp), aw = abs(w);
+  float d = max((aw - hw) * L, max(-s, s - L));                    // (outside the outline, in the tile's uv)
+  float cov = clamp(0.5 - d / uTexel, 0.0, 1.0);
+  if (cov <= 0.0) discard;
+  float e = aw / max(hw, 1e-4), seed = vInfo.z;
+  float shade = 0.55;
+  shade += 0.16 * (1.0 - smoothstep(0.012, 0.03, aw)) * smoothstep(1.0, 0.55, u) * step(sp, 2.5);   // the midrib (pale)
+  shade += 0.06 * (1.0 - smoothstep(0.03, 0.06, abs(fract((u - aw * 0.95) * 7.0 + seed) - 0.5))) * (1.0 - e) * step(sp, 2.5);   // the veins
+  shade += 0.07 * sign(w) * (seed < 0.5 ? 1.0 : -1.0);              // folded along the midrib: one half to the light
+  shade -= 0.14 * smoothstep(0.55, 1.0, e);                          // darker toward the edge, cupped
+  shade -= 0.1 * (1.0 - smoothstep(0.0, 0.25, u));                   // and at the foot
+  float tint = clamp(vInfo.y + (u - 0.5) * 0.12, 0.0, 1.0);
+  o = vec4(tint, clamp(shade, 0.0, 1.0), 0.0, cov);
+}`;
+
+// conifer branch: dense needle tufts on a tapering, ragged spray (uv.y runs trunk -> tip); drawn over the atlas's
+// second row (its viewport), the twig as wood
+export const NEEDLEGEN_FS = /* glsl */ `
 ${NOISE}
 in vec2 vUV;
 out vec4 o;
 float uSeedV;
-// procedural leaf mask: overlapping rotated ellipse leaves inside an irregular blob silhouette
-float leafMask(vec2 uv, out float tint){
-  vec2 c = uv - 0.5;
-  float edge = (vnoise(uv * 4.0 + uSeedV * 9.0) - 0.5) * 0.3 + (vnoise(uv * 11.0 - uSeedV * 3.0) - 0.5) * 0.12;
-  float card = 1.0 - smoothstep(0.34, 0.48, length(c) + edge);
-  vec2 g = uv * 7.0;
-  vec2 id = floor(g);
-  float best = 0.0; tint = 0.0;
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    vec2 cid = id + vec2(x, y);
-    for (int k = 0; k < 2; k++) {
-      vec2 r = hash22(cid * 1.7 + uSeedV * 13.0 + float(k) * 5.3);
-      vec2 q = g - cid - r;
-      float a = r.x * 6.2831 + float(k) * 1.3;
-      q = mat2(cos(a), -sin(a), sin(a), cos(a)) * q;
-      float d = (q.x * q.x) / 0.36 + (q.y * q.y) / 0.11;
-      float leaf = 1.0 - smoothstep(0.24, 0.3, d);
-      if (leaf > best) { best = leaf; tint = r.y; }
-    }
-  }
-  return best * card;
-}
-// conifer branch: dense needle tufts on a tapering, ragged spray (uv.y runs trunk -> tip)
-float needleMask(vec2 uv, out float tint){
+float needleMask(vec2 uv, out float tint, out float twig){
   float y = uv.y, x = uv.x - 0.5;
   float hw = 0.46 * (1.0 - y * 0.55) * smoothstep(0.0, 0.12, y);
   hw += (vnoise(vec2(y * 9.0, uSeedV * 7.0)) - 0.5) * 0.14;
@@ -3038,16 +3099,18 @@ float needleMask(vec2 uv, out float tint){
     float n = 1.0 - smoothstep(0.55, 0.8, d);
     if (n > best) { best = n; tint = r.y; }
   }
-  float twig = 1.0 - smoothstep(0.012, 0.03, abs(x));
-  return max(best, twig) * card;
+  twig = (1.0 - smoothstep(0.012, 0.03, abs(x))) * card;
+  float m = max(best, twig / max(card, 1e-4)) * card;
+  twig = max(twig - best * card, 0.0);
+  return m;
 }
 void main(){
-  vec2 g = vUV * vec2(4.0, 2.0);
+  vec2 g = vUV * vec2(4.0, 1.0);
   vec2 tile = floor(g); vec2 uv = fract(g);
   uSeedV = 0.13 + tile.x * 0.21;
-  float tint = 0.0;
-  float m = tile.y < 0.5 ? leafMask(uv, tint) : needleMask(uv, tint);
-  o = vec4(m, tint, 0.0, 1.0);
+  float tint = 0.0, twig = 0.0;
+  float m = needleMask(uv, tint, twig);
+  o = vec4(mix(0.5, tint, m), 0.55, twig, m);
 }`;
 
 // ---------------- Ground detail generator (runs once): tileable soil, grit, stones, cracks ----------------

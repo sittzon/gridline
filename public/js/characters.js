@@ -16,12 +16,17 @@ import { faceOf, faceCfg, lookWorld, faceImpulse } from './faces.js';
 // over: the characters already loaded, when this is a pack of further meshes for their classes (the model lab's
 // Original level, /lab/original/<class>/): each of its classes is a mesh on its base class's skeleton (c.base, else
 // its own name), and plays that class's clips (its own tracks and paces too) and first-person arms
-export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null } = {}) {
+// lean: no full-detail level kept (phones and tablets, main.js): what's read from it - the stand-in first-person arms,
+// the eyes' centres - is taken at load, the arms as a small mesh of their own; the other levels and the clips are
+// copied out, so the file's buffer goes (8.9 MB of its 20.5 for the full levels, and the full levels' as much again on
+// the GPU, where a phone at the low preset never draws them: soldierLod); loadFullLevel brings them when one is wanted
+export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null, lean = false } = {}) {
   const get = (f, p) => (p || fetch(base + f)).then((r) => { if (!r.ok) throw new Error(f + ' ' + r.status); return r; });
   const [manifest, bin] = await Promise.all([get('characters.json', pre?.json).then((r) => r.json()), get('characters.bin', pre?.bin).then((r) => r.arrayBuffer())]);
   const nb = over ? over.nb : manifest.boneNames.length;
   const clips = over ? over.clips : {};
-  if (!over) for (const [name, c] of Object.entries(manifest.clips)) clips[name] = { ...c, data: new Float32Array(bin, c.off, c.frames * nb * 7) };
+  const apart = (a) => (lean ? a.slice() : a);   // (lean: a copy of its own, not a view holding the whole file)
+  if (!over) for (const [name, c] of Object.entries(manifest.clips)) clips[name] = { ...c, data: apart(new Float32Array(bin, c.off, c.frames * nb * 7)) };
   // decoded off the main thread (createImageBitmap), so uploading them is a copy rather than a decode that holds up
   // the title screen; no colour conversion - normal maps must arrive as they were authored
   const loadImg = (src) => typeof createImageBitmap === 'function'
@@ -45,6 +50,12 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       if (armBone[dominant(a)] && armBone[dominant(b)] && armBone[dominant(d)]) keep.push(a, b, d);
     }
     classes[name].arms = { idx: L0.u32 ? new Uint32Array(keep) : new Uint16Array(keep), count: keep.length, u32: L0.u32 };
+    if (lean) {   // (their vertices copied out of the full level, which goes: a mesh of their own)
+      const ids = [...new Set(keep)], at = new Map(ids.map((v, j) => [v, j])), verts = new Uint8Array(ids.length * 32);
+      ids.forEach((v, j) => verts.set(V.subarray(v * 32, v * 32 + 32), j * 32));
+      const u32 = ids.length > 65535;
+      classes[name].arms = { verts, idx: (u32 ? Uint32Array : Uint16Array).from(keep, (v) => at.get(v)), count: keep.length, u32 };
+    }
     // the first-person arms' own mesh (build_characters.py 4d: smoothed hands and gloves, a knuckle panel, seams, the
     // watch, on maps of their own, fetched only when that class is first drawn in first person: renderer.fpArms); the
     // cut above draws meanwhile, and for a manifest from before them
@@ -71,6 +82,10 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       eyePts[x > 0 ? 0 : 1].push([x, dv.getFloat32(i * 32 + 4, true), dv.getFloat32(i * 32 + 8, true)]);
     }
     classes[name].eyes = eyePts.map((pts) => new Float32Array(pts.length >= 4 ? fitSphere(pts) : [0, -9, 0]));
+    if (lean) {   // (the full level left for loadFullLevel - where it lies in the file - and the others copied out)
+      const l = c.lods[0];
+      classes[name].lods = classes[name].lods.map((L, k) => (k ? { ...L, verts: L.verts.slice(), idx: L.idx.slice() } : { count: L.count, u32: L.u32, body: L.body, at: { vo: l.vo, vc: l.vc, io: l.io, ic: l.ic } }));
+    }
     // the class's own tracks laid over the shared clips (build_characters.py CLASS_TRACKS: the hips and limbs put on the
     // ground on this class's skeleton), once here; a manifest from before them has none
     classes[name].clips = clips;
@@ -93,7 +108,23 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       classes[name].clips = own;
     }
   }
-  return { boneNames: manifest.boneNames, nb, clips, classes };
+  return { boneNames: manifest.boneNames, nb, clips, classes, lean, base };
+}
+
+// The full-detail level of characters loaded lean: the file fetched again (from the service worker's cache, as a rule)
+// and each class's full level copied out of it. Gives the classes it filled; the renderer uploads them
+// (renderer.addCharLevel)
+export async function loadFullLevel(chars) {
+  const r = await fetch((chars.base || '/models/') + 'characters.bin');
+  if (!r.ok) throw new Error('characters.bin ' + r.status);
+  const bin = await r.arrayBuffer(), done = [];
+  for (const [name, C] of Object.entries(chars.classes)) {
+    const L = C.lods[0]; if (!L?.at) continue;
+    const { vo, vc, io, ic } = L.at;
+    C.lods[0] = { verts: new Uint8Array(bin, vo, vc * 32).slice(), idx: (L.u32 ? new Uint32Array(bin, io, ic) : new Uint16Array(bin, io, ic)).slice(), count: L.count, u32: L.u32, body: L.body };
+    done.push(name);
+  }
+  return done;
 }
 
 // least squares sphere through points: x^2 + y^2 + z^2 = 2ax + 2by + 2cz + d -> its centre [a, b, c]

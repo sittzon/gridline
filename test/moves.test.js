@@ -3,7 +3,7 @@
 // same inputs from the state the server sends agrees with the server to the micrometre.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlayerState, stepPlayer, copyPlayerState, playerHeight } from '../shared/sim.js';
+import { createPlayerState, stepPlayer, copyPlayerState, playerHeight, FENCE } from '../shared/sim.js';
 import { Writer, Reader, writeSelf, readSelf, quantizeInput } from '../shared/protocol.js';
 import { BTN, MOVE, DT, PLAYER } from '../shared/constants.js';
 
@@ -46,6 +46,29 @@ test('vault: a jump at a waist-high wall goes over it and lands on the far side,
   assert.ok(peak > G0 + 1.0, `the feet cleared the top (peak ${peak.toFixed(2)})`);
   assert.ok(s.z < -2.3 - PLAYER.radius, `landed past the wall (z ${s.z.toFixed(2)})`);
   assert.equal(s.mv, 0); assert.ok(Math.abs(s.y - G0) < 1e-6, 'on the ground');
+});
+
+test('vault: a jump at a fence vaults it (its rails are no box) and lands on the far side; not along it or broken down', () => {
+  const fenced = (f, alive = 1) => { const map = flatMap([]); map.alive = [alive]; map.fences = [{ y: G0, boxId: 0, ...f }]; return map; };
+  const map = fenced({ x: 0, z: -2, ux: 1, uz: 0 }), s = soldier();
+  run(s, map, 20, 0);   // walk up to it: the rails stop him
+  assert.ok(s.z > -2 + PLAYER.radius, `stopped at the fence (z ${s.z.toFixed(2)})`);
+  let started = false, peak = -Infinity;
+  for (let i = 0; i < 120 && !(started && !s.mv); i++) {
+    stepPlayer(s, input(started ? 0 : BTN.JUMP), map, DT);
+    if (s.mv === MOVE.VAULT) { started = true; peak = Math.max(peak, s.y); }
+  }
+  assert.ok(started, 'vaulted');
+  assert.ok(peak > G0 + FENCE.top, `the feet cleared the rail (peak ${peak.toFixed(2)})`);
+  assert.ok(s.z < -2 - PLAYER.radius - FENCE.thick, `landed past the fence (z ${s.z.toFixed(2)})`);
+  assert.equal(s.mv, 0); assert.ok(Math.abs(s.y - G0) < 1e-6, 'on the ground');
+  // heading along a fence beside him, or at one a vehicle broke down: a plain jump
+  for (const m of [fenced({ x: 0.45, z: -2, ux: 0, uz: 1 }), fenced({ x: 0, z: -2, ux: 1, uz: 0 }, 0)]) {
+    const t = soldier();
+    run(t, m, 10, 0);
+    const evs = run(t, m, 2, BTN.JUMP);
+    assert.ok(evs.some((e) => e.jumped) && !evs.some((e) => e.climbed) && t.mv === 0, 'jumped, no vault');
+  }
 });
 
 test('mantle: a jump at a chest-high block with room on top climbs onto it', () => {

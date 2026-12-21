@@ -4,7 +4,7 @@ import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
-import { loadCharacters, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
+import { loadCharacters, loadFullLevel, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
@@ -37,7 +37,7 @@ import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/fr
 if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early.js no longer takes a SyntaxError for a stale cache
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
-import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
+import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift, fenceAhead } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
 import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt, bermAt } from '/shared/constants.js';
 import {
@@ -494,7 +494,7 @@ async function streamDetail() {
     if (pack.name === devFlag('meshes')) await new Promise(() => {});   // dev: ?meshes=far stops after that pack (what a slow connection shows meanwhile)
   }, detailFiles.meshes, { onManifest: (m) => { showMeshes.manifest = m; } }).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => firstPack());
   try {
-    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps() })
+    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps(), lean: leanChars() })
       .then((c) => { boot('characters downloaded'); return c; })]);
     await renderer.initCharacters(characters);
     boot('characters installed');
@@ -542,6 +542,19 @@ function loadShowMeshes() {
 }
 // the soldiers' maps at 1024 (phones and tablets) or 2048; ?smallmaps=1 / =0 picks either on any device (to compare)
 function smallMaps() { const q = devFlag('smallmaps'); return q === null ? deviceClass() !== 'desktop' : q !== '0'; }
+// the soldiers without their full-detail level on phones and tablets (characters.js lean): ~19 MB less memory - ~11 MB
+// of the page's (the 20.5 MB file's buffer gone for 9.4 MB of copies) and ~7.5 MB of the GPU's - where a phone at the
+// low preset never draws it; fetched again from the cache if one is ever wanted (wantFullLevel: soldierLod draws the
+// middle level meanwhile). ?l0=1 keeps it on any device, ?l0=0 leaves it out on a desktop too
+function leanChars() { const q = devFlag('l0'); return q === null ? deviceClass() !== 'desktop' : q === '0'; }
+let fullLevel = null;
+function wantFullLevel() {
+  if (fullLevel || !CHARS?.lean) return;
+  fullLevel = loadFullLevel(CHARS).then((names) => {
+    for (const n of names) renderer?.addCharLevel(n, 0, CHARS.classes[n].lods[0]);
+    CHARS.lean = false; boot('characters full level');
+  }).catch((e) => { console.warn('the soldiers\' full level:', e?.message || e); });
+}
 // what a soldier is doing with its hands, besides holding the gun (animate's act): 1 a throw (grenade, smoke, first aid
 // kit: E.THROW), 3 setting something down (a mine, the squad beacon), 2 the knife's stab; u 0..1 through it
 const THROW_SECS = 0.7, PLACE_SECS = 0.9, REVIVE_SECS = 1.6, actOut = { k: 0, u: 0 };
@@ -1001,6 +1014,7 @@ function soldierLod(p, d, key, seen) {
   let lod = dz < reach && fullPick.set.has(key) ? 0 : mid ? 1 : 2;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
   if (p.lod != null) lod = p.lod;   // dev (BF.debugSoldiers): this soldier's level, whatever the distance
+  if (lod === 0 && CHARS?.lean) { wantFullLevel(); lod = 1; }   // (a phone without the full level: the middle one until it's in)
   if (lod === 0) charFrame.full++;
   return lod;
 }
@@ -10978,7 +10992,8 @@ const WOUND_REACH = 45, REVIVE_BLEND = 0.5;   // (m: the wounded's movements dra
 // the first draw (s): the gun coming up, then the rack (the reload's keys from `from` on, the bolt's sound at `sound`)
 const FIRST_DRAW = { up: 0.35, rack: 0.75, from: 0.745, sound: 0.86 };
 // over a wall (vault, mantle) the left hand leaves the handguard and is planted on the top (G.plant: found once as the
-// move starts - the wall's face by a ray ahead at the top's height, the hand a little past its edge, left of the middle),
+// move starts - the wall's face by a ray ahead at the top's height, or a fence's rail (which no ray meets: fenceAhead),
+// the hand a little past its edge, left of the middle),
 // held there while the body goes over, then back to the gun (VAULT_HAND: over the move's share, `on` reaching it, `off`
 // letting go); its turn eased from the grip's to palm down, fingers ahead
 const VAULT_HAND = { on: [0.04, 0.2], off: [0.62, 0.82], past: 0.1, left: 0.17 }, vaultFr = { r: null, l: { y: [0, 0, -1], z: [0, -1, 0] } }, plantW = [0, 0, 0];
@@ -10987,7 +11002,8 @@ function vaultHand(h, s) {
   if (!G.plant) {
     const dx = s.mvX1 - s.mvX0, dz = s.mvZ1 - s.mvZ0, l = Math.hypot(dx, dz) || 1, fx = dx / l, fz = dz / l, top = s.mvTop - MOVE.clear;
     const hit = map.raycast(s.mvX0, top - 0.12, s.mvZ0, fx, 0, fz, MOVE.depth + 0.6, true);
-    const d = (hit && hit.kind ? hit.t : 0.55) + VAULT_HAND.past, rx = -fz, rz = fx;   // (right: forward turned a quarter clockwise, seen from above)
+    const fe = hit && hit.kind ? null : fenceAhead(map, s.mvX0, s.mvZ0, fx, fz, 1.6);
+    const d = (hit && hit.kind ? hit.t + VAULT_HAND.past : fe ? fe.t + 0.02 : 0.55 + VAULT_HAND.past), rx = -fz, rz = fx;   // (right: forward turned a quarter clockwise, seen from above; on a fence's rail, not past it)
     G.plant = { x: s.mvX0 + fx * d - rx * VAULT_HAND.left, y: top, z: s.mvZ0 + fz * d - rz * VAULT_HAND.left, fx, fz, rx, rz };
   }
   const P = G.plant, u = s.mvDur ? s.mvT / s.mvDur : 1, A = VAULT_HAND;
