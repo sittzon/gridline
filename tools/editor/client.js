@@ -5,6 +5,7 @@ import { spline } from '/editor/spline.js';
 import { strokeOn, pins } from '/editor/brush.js';
 import { frameAbout, toWorldX, toWorldZ } from '/shared/frames.js';
 import { towerLay } from '/shared/map.js';
+import { graphicsPanel } from '/editor/graphics.js';
 
 const { PI, sin, cos, abs, hypot, atan2, round } = Math;
 const TYPES = [[0, 'Tank', 3.3, 1.75], [1, 'Jeep', 2.2, 1], [2, 'Helicopter', 4.4, 1.3], [4, 'Boat', 4, 1.3], [5, 'IFV', 3.05, 1.6], [6, 'AA gun', 3.3, 1.75], [7, 'Transport', 5.6, 1.4], [8, 'HMG nest', 1.3, 1.3], [9, 'TOW', 1.0, 1.0], [3, 'Cable car', 1.15, 1.1]];
@@ -56,6 +57,7 @@ const ICON = {   // 24 x 24 line pictograms
   ground: 'M2 19c3.5-6 6.5-10 10-10s6.5 4 10 10 M6.5 19c1.8-3 3.6-5 5.5-5s3.7 2 5.5 5 M10.5 19c.5-1 1-1.5 1.5-1.5s1 .5 1.5 1.5',
   roads: 'M8 21c1-6 2.5-12 3.2-18 M16 21c-1-6-2.5-12-3.2-18 M12 19.5v-2.5 M12 13.5v-2 M12 8v-1.5',
   nature: 'M12 2.5 17.5 11h-3.5l4.5 7h-13l4.5-7H6.5Z M12 18v3.5',
+  graphics: 'M4 7h9 M17 7h3 M15 5v4 M4 12h3 M11 12h9 M9 10v4 M4 17h10 M18 17h2 M16 15v4',
   keys: 'M3 7h18v11H3Z M6.5 10.5h1 M10 10.5h1 M13.5 10.5h1 M17 10.5h1 M8 14.5h8',
   undo: 'M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   redo: 'M15 14l5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
@@ -470,6 +472,10 @@ function showHistory() {
 }
 const keysTab = el('button', { className: 'tab keys', type: 'button', title: 'Mouse and keys', onclick() { this.blur(); help.hidden = !help.hidden; this.classList.toggle('on', !help.hidden); } }, rail);
 icon('keys', keysTab); el('span', { textContent: 'Keys' }, keysTab);
+// the game's graphics settings, as its pause menu has them (tools/graphics.js)
+const gfxTab = el('button', { className: 'tab gfx', type: 'button', title: 'Graphics settings, as in the game’s pause menu' }, rail);
+icon('graphics', gfxTab); el('span', { textContent: 'Graphics' }, gfxTab);
+graphicsPanel(gfxTab, '#fov, #fxDof, #fxDistort');   // (this view's lens is its own, the player camera's set in Battle; nobody aims here, and nothing burns or blows up)
 const help = el('div', { id: 'ed-keys', className: 'reg', hidden: true }, document.body);
 el('h2', { textContent: 'Mouse and keys' }, help);
 for (const [k, v] of [['Click', 'pick anything · Shift-click: several'], ['Drag', 'move it (Shift: fine) · its arrows: one axis'], ['White knob', 'turn (15°, Shift 1°) · R a quarter, Shift R back'],

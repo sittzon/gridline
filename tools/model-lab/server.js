@@ -55,7 +55,8 @@ export async function listOriginals(dir = ORIGINALS) {
   }
   return out;
 }
-const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['fx.js', 'text/javascript; charset=utf-8'], ['parts.js', 'text/javascript; charset=utf-8'], ['reel.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
+const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['fx.js', 'text/javascript; charset=utf-8'], ['parts.js', 'text/javascript; charset=utf-8'], ['reel.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8'], ['graphics.js', 'text/javascript; charset=utf-8'], ['graphics.css', 'text/css; charset=utf-8']]);
+const SHARED = new Set(['graphics.js', 'graphics.css']);   // (the level editor's too: in tools/)
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
 const ID = /^[a-z]+:[\w-]{1,80}$/, SHOT_MAX = 12 << 20, NOTE_MAX = 64 << 10;
 
@@ -264,7 +265,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
         const tag = '<script type="module" src="/js/main.js"></script>', html = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
         if (!html.includes(tag) || !html.includes('</head>')) throw new Error('public/index.html: where the game’s script is added has changed');
         res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        return res.end(html.replace('</head>', '<meta name="gl-music" content="off">\n<meta name="gl-meshes" content="all">\n<link rel="stylesheet" href="/lab/lab.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/lab/lab.js"></script>`));
+        return res.end(html.replace('</head>', '<meta name="gl-music" content="off">\n<meta name="gl-meshes" content="all">\n<link rel="stylesheet" href="/lab/graphics.css">\n<link rel="stylesheet" href="/lab/lab.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/lab/lab.js"></script>`));
       }
       if (path.startsWith('/lab/out/shots/')) {   // a screenshot, to show beside its note
         const f = path.slice(15);
@@ -288,7 +289,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
       }
       if (path.startsWith('/lab/')) {
         const name = path.slice(5);
-        if (PAGE.has(name)) { res.writeHead(200, { ...HEADERS, 'Content-Type': PAGE.get(name), 'Cache-Control': 'no-store' }); return res.end(readFileSync(join(HERE, name))); }
+        if (PAGE.has(name)) { res.writeHead(200, { ...HEADERS, 'Content-Type': PAGE.get(name), 'Cache-Control': 'no-store' }); return res.end(readFileSync(join(HERE, SHARED.has(name) ? '..' : '', name))); }
         res.writeHead(404, HEADERS); return res.end();
       }
       if (path === '/api/status') return sendJson(res, 200, game.info(), HEADERS);   // the game's page asks for it

@@ -1,0 +1,11 @@
+/* The game's graphics settings as a panel in the level editor and the model lab (graphics.js); each tool's own
+   stylesheet says where it stands (--gfx-left). The controls keep the game's #settings styles. */
+#tool-gfx { position: fixed; left: var(--gfx-left, 12px); top: 12px; width: 340px; max-width: calc(100vw - var(--gfx-left, 12px) - 12px); max-height: calc(100% - 24px); overflow-y: auto; z-index: 904; box-sizing: border-box; padding: 12px 16px 16px; background: linear-gradient(var(--panel), var(--panel)), #0b0f0c; color: var(--fg); font: 13px var(--font); }
+#tool-gfx[hidden], #tool-gfx .gfx-off, #tool-gfx #settings > summary { display: none !important; }
+#tool-gfx #settings { border-top: 0; padding-top: 0; }
+#tool-gfx #settings .sect:first-of-type { margin-top: 0; }
+#tool-gfx .close { all: unset; position: absolute; right: 10px; top: 6px; padding: 2px 8px; font-size: 20px; line-height: 1; color: var(--dim); cursor: pointer; }
+#tool-gfx .close:hover { color: var(--fg); }
+#tool-gfx .close:focus-visible { outline: 1px solid var(--accent); }
+#tool-gfx .note { margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--dim); }
+#tool-gfx .note + label, #tool-gfx #hdRemove + label, #tool-gfx .note + button, #tool-gfx #settings .sect + label { margin-top: 12px; }

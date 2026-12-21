@@ -19,6 +19,7 @@ import { SIGNATURE } from '/shared/map.js';
 import { cssSize } from '/js/layout.js';
 import { loadCharacters } from '/js/characters.js';
 import { FX_TAGS, fxOf } from '/lab/fx.js';
+import { graphicsPanel } from '/lab/graphics.js';
 import { E as EV, HIT } from '/shared/protocol.js';
 import { BOOM, SURFACE } from '/shared/constants.js';
 
@@ -722,7 +723,8 @@ card.addEventListener('change', (e) => {   // (a mocap take's `in place`: put on
 const bar = el('div', { id: 'ml-bar' }, document.body);
 const labels = el('div', { id: 'ml-labels' }, document.body);
 
-el('div', { className: 'ml-title', innerHTML: 'MODEL LAB <span>Gridline</span>' }, panel);
+const titleRow = el('div', { className: 'ml-title', innerHTML: 'MODEL LAB <span>Gridline</span>' }, panel);
+graphicsPanel(el('button', { type: 'button', className: 'ml-gfx', textContent: 'Graphics', title: 'graphics settings, as in the game’s pause menu' }, titleRow));
 const tabs = el('div', { className: 'ml-tabs' }, panel);
 const find = el('div', { className: 'ml-find' }, panel);
 const search = el('input', { type: 'search', placeholder: 'Filter…', className: 'ml-search' }, find);
@@ -1039,6 +1041,7 @@ function applyToggles() {
   R.lodView = S.tint;
   R.backFaces = S.backFaces;
   const studio = S.stage === 'studio';
+  document.body.classList.toggle('ml-studio', studio);   // (the graphics panel's scenery choice: on the map only)
   for (const k of STUDIO_SKIP) R.skip[k] = studio;
   if (!studio) { R.skip.grass = !S.grass; R.skip.foliage = !S.trees; }
   if (asset()?.kind === 'fx') { R.skip.particles = false; R.skip.decals = false; }   // (an effect: what's being looked at)

@@ -37,7 +37,8 @@ import { PAINTS } from './paint.js';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url));
 export const TOKEN_HEADER = 'x-gridline-editor', TOKEN = '1';   // a fixed value: the same link works every launch
 const BODY_MAX = 16 * 1024;
-const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['thumbs.js', 'text/javascript; charset=utf-8'], ['spline.js', 'text/javascript; charset=utf-8'], ['brush.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8']]);
+const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['thumbs.js', 'text/javascript; charset=utf-8'], ['spline.js', 'text/javascript; charset=utf-8'], ['brush.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8'], ['graphics.js', 'text/javascript; charset=utf-8'], ['graphics.css', 'text/css; charset=utf-8']]);
+const SHARED = new Set(['graphics.js', 'graphics.css']);   // (the model lab's too: in tools/)
 // a catalogue house's boxes, for its thumbnail on the shelf (the page draws them): [x0, y0, z0, x1, y1, z1, kind], round its middle
 const boxesOf = new Map();
 function houseBoxes(key) {
@@ -189,11 +190,11 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
       if (path === '/' || path === '/index.html') {
         const tag = '<script type="module" src="/js/main.js"></script>', html = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
         if (!html.includes(tag) || !html.includes('</head>')) throw new Error('public/index.html: where the game’s script is added has changed');
-        return page(res, 'text/html; charset=utf-8', html.replace('</head>', '<meta name="gl-music" content="off">\n<link rel="stylesheet" href="/editor/editor.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/editor/client.js"></script>`));
+        return page(res, 'text/html; charset=utf-8', html.replace('</head>', '<meta name="gl-music" content="off">\n<link rel="stylesheet" href="/editor/graphics.css">\n<link rel="stylesheet" href="/editor/editor.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/editor/client.js"></script>`));
       }
       if (path.startsWith('/editor/')) {
         const name = path.slice(8);
-        if (PAGE.has(name)) return page(res, PAGE.get(name), readFileSync(join(HERE, name)));
+        if (PAGE.has(name)) return page(res, PAGE.get(name), readFileSync(join(HERE, SHARED.has(name) ? '..' : '', name)));
         res.writeHead(404, HEADERS); return res.end();
       }
       if (path === '/api/status') return sendJson(res, 200, game.info(), HEADERS);   // the game's page asks for it

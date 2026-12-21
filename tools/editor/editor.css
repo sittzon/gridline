@@ -62,7 +62,7 @@
 #ed-panel .tab[data-tab="roads"] .ico { color: #f4f1e6; } #ed-panel .tab[data-tab="nature"] .ico { color: #93c06c; }
 #ed-panel .tab:not(.on) .ico { opacity: .55; }
 #ed-panel .tab.keys { margin-top: auto; }
-#ed-panel .tab.keys.on { --hue: var(--fg); }
+#ed-panel .tab.keys.on, #ed-panel .tab.gfx.on { --hue: var(--fg); }
 #ed-panel .sheet { flex: 1; min-width: 0; padding: 12px 12px 12px 14px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(233, 236, 228, .22) transparent; display: flex; flex-direction: column; gap: 10px; }
 .ico { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; display: block; }
 
@@ -151,6 +151,7 @@
 /* the keys card */
 #ed-keys { position: fixed; left: 356px; bottom: 12px; width: 330px; z-index: 903; padding: 14px 16px; box-sizing: border-box; }
 #ed-keys[hidden] { display: none; }
+#tool-gfx { --gfx-left: 356px; }
 #ed-keys h2 { margin: 0 0 8px; font: 600 15px var(--font); letter-spacing: .04em; }
 #ed-keys .key { display: grid; grid-template-columns: 92px 1fr; gap: 8px; font-size: 12px; line-height: 1.6; color: var(--dim); }
 #ed-keys .key b { color: var(--fg); font-weight: 600; }
