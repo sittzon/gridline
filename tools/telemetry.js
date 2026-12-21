@@ -126,6 +126,8 @@ const summary = [...groups.values()].map((g) => {
         dead: g.events.filter((e) => e.kind === 'audioDead').length };
     })(),
     // the title that stopped waiting for its shaders (main.js 'titleHold'): which programs the driver never reported compiled
+    // soldiers drawn with their arms broken, posed dead while alive or the firing hand spinning (main.js armTrap)
+    armTraps: g.events.filter((e) => e.kind === 'armTrap'),
     titleHolds: Object.entries(g.events.filter((e) => e.kind === 'titleHold').flatMap((e) => (e.waiting?.length ? e.waiting : [e.roads ? 'roads' : '?'])).reduce((a, k) => ({ ...a, [k]: (a[k] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]),
   };
 }).sort((a, b) => b.playing - a.playing);
@@ -204,6 +206,10 @@ for (const d of summary) {
   for (const st of d.startup) console.log(`  startup      ${st.w} (${st.n}×): ${st.steps.map(([k, ms]) => `${k} ${ms}`).join(' · ')}   (ms since page start, median)`);
   if (d.sound.length) console.log(`  sound        ${d.sound.map(([k, n]) => `${k} ×${n}`).join('  ')}   (page loads: how the audio started; only autoplay plays the title's music unasked)`);
   if (d.audio) { const a = d.audio; console.log(`  audio        ${a.states.map(([k, n]) => `${k} ${n}`).join(', ')} samples · ${a.hint || '?'}${a.base != null ? ` ${a.base} ms` : ''}${a.out ? ` (+${a.out} out)` : ''} · clock behind the wall in ${a.behind} of ${a.windows} windows (median ${a.lagMed != null ? Math.round(a.lagMed * 1000) : '-'} ms, worst ${a.lagMax != null ? Math.round(a.lagMax * 1000) : '-'} ms) · most at once: ${a.voices} sounds, ${a.loops} loops, ${a.amb} background${a.dead ? ` · ${a.dead} context${a.dead > 1 ? 's' : ''} replaced (clock stopped)` : ''}`); }
+  if (d.armTraps.length) {
+    console.log(`  arm traps    ${Object.entries(d.armTraps.reduce((a, e) => ({ ...a, [e.why]: (a[e.why] || 0) + 1 }), {})).map(([k, n]) => `${k} ×${n}`).join('  ')}`);
+    for (const e of d.armTraps.slice(-6)) console.log(`               ${e.why} · ${e.info} · ${e.cls} lod ${e.lod} ${e.dist} m · ${e.how} · weapon ${e.weapon}${e.seat !== null ? ` seat ${e.seat}` : ''}${e.crouch ? ' crouch' : ''}${e.prone ? ' prone' : ''}${e.reload ? ' reload' : ''}${e.mv ? ` move ${e.mv}` : ''}${e.act ? ` act ${e.act}@${e.actU}` : ''} · vy ${e.vy} agl ${e.agl} · C${e.cpu} · ${e.map ?? ''} ${e.pos?.join(',') ?? ''}`);
+  }
   if (d.titleHolds.length) console.log(`  title hold   gave up waiting on: ${d.titleHolds.map(([k, n]) => `${k} ×${n}`).join('  ')}`);
   if (d.events.length) console.log(`  events       ${d.events.map(([k, n]) => `${k} ×${n}`).join('  ')}`);
   for (const b of d.benches) printBench(b);

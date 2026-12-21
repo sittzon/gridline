@@ -638,6 +638,7 @@ function drawSoldier(p, key) {
     const wk = smoothstep(1.1, 2.2, wAge) * clamp(ABILITY.reviveWindow - wAge, 0, 1);
     if (wk > 0.01) woundedLayer(rig, wk, wAge, typeof p.id === 'number' ? p.id : (p.key || '').length);
   }
+  let armHow = dead >= 0.5 ? 'dead' : p.wheel ? 'wheel' : A.swim ? 'swim' : A.chute ? 'chute' : A.freefall ? 'freefall' : p.bare ? 'bare' : 'gun';   // (armTrap's note of what the arms were doing)
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
   else if (A.swim) { swimHands(rig, p, st, animDt); armIK(rig, swimM, swimM, swimR, swimL, SWIM_GRIP); st.armed = false; }
   else if (A.chute) { chuteHands(p, agl); armIK(rig, chuteM, chuteM, chuteR, chuteL, WHEEL_GRIP); st.armed = false; }   // on the toggles
@@ -693,12 +694,54 @@ function drawSoldier(p, key) {
     st.revT += animDt; const u = clamp(st.revT / REVIVE_BLEND, 0, 1);
     blendFromPose(rig, st.lastPose, 1 - u * u * (3 - 2 * u));
   }
+  if (window.BF?.armTrap !== false && dist < ARM_TRAP.reach && !p.portrait && !p.clip && key !== 'self') armTrap(p, st, rig, A, key, dist, lod, armHow, agl);
   { const len = CHARS.nb * 12, pal = st.pal && st.pal.length === len ? st.pal : (st.pal = new Float32Array(len));   // kept for the frames in between
     writePalette(rig, pal, 0); charFrame.palette.set(pal, charFrame.rows * len);
     const at = (st.at ||= [0, 0, 0]); at[0] = p.x; at[1] = p.y; at[2] = p.z; }
   pushSoldierRow(p, def, lod);
 }
 // a frame between full updates: the last skinning palette and weapon frame, moved by how far the soldier has gone
+// The arms trap (a hunt for soldiers drawn with their arms gone or spinning, seen in play 2026-12-21 and never
+// reproduced): after each full pose of a soldier near the camera, the arms are checked, and what's wrong is kept with
+// what the soldier was doing - BF.armLog (the latest 40), a console warning (each soldier's fault at most once every 5 s) and a
+// telemetry event ('armTrap', at most ARM_TRAP.send a page load; npm run telemetry lists them). Faults: 'broken' - an
+// arm bone not a number or torn from the shoulder (the hand over `reach` m from the upper arm's root: the arm stretched
+// out of sight); 'deadPose' - alive but posed as dead (the weapon and the arms on it are left out then); 'spin' - the
+// firing hand turned over (its axis reversed against the chest's) `spins` times within `window` s on consecutive
+// poses. BF.armTrap = false turns it off.
+const ARM_TRAP = { reach: 60, arm: 0.95, spins: 4, window: 1.5, gap: 0.12, send: 10 }, armLog = [];
+let armSent = 0;
+function armTrap(p, st, rig, A, key, dist, lod, how, agl) {
+  const I = rig.index, W = rig.world, ua = W[I.upperarm_l], ub = W[I.upperarm_r], ha = W[I.hand_l], hb = W[I.hand_r], sp = W[I.spine_03];
+  if (!ua || !ub || !ha || !hb || !sp) return;
+  let why = null, info = null;
+  for (const M of [ua, ub, ha, hb, W[I.lowerarm_l], W[I.lowerarm_r]]) { if (!M) continue; for (let k = 0; k < 16; k++) if (!Number.isFinite(M[k])) { why = 'broken'; info = 'not a number'; break; } if (why) break; }
+  if (!why) {
+    const dl = Math.hypot(ha[12] - ua[12], ha[13] - ua[13], ha[14] - ua[14]), dr = Math.hypot(hb[12] - ub[12], hb[13] - ub[13], hb[14] - ub[14]);
+    if (Math.max(dl, dr) > ARM_TRAP.arm) { why = 'broken'; info = `hand ${Math.max(dl, dr).toFixed(2)} m from the shoulder (${dl > dr ? 'left' : 'right'})`; }
+  }
+  if (!why && p.alive !== 0 && p.alive !== false && (p.dead || 0) >= 0.5 && !p.seated) { why = 'deadPose'; info = `dead ${(+p.dead).toFixed(2)} while alive`; }
+  if (!why && how === 'gun') {   // the firing hand's axis in the chest's frame, against the last full pose's
+    const v = st.trapV || (st.trapV = [0, 0, 0, -1]), x = hb[0] * sp[0] + hb[1] * sp[1] + hb[2] * sp[2], y = hb[0] * sp[4] + hb[1] * sp[5] + hb[2] * sp[6], z = hb[0] * sp[8] + hb[1] * sp[9] + hb[2] * sp[10];
+    if (v[3] >= 0 && G.time - v[3] < ARM_TRAP.gap && x * v[0] + y * v[1] + z * v[2] < 0) {
+      const f = st.trapFlips || (st.trapFlips = []); f.push(G.time); while (f.length && G.time - f[0] > ARM_TRAP.window) f.shift();
+      if (f.length >= ARM_TRAP.spins) { why = 'spin'; info = `${f.length} turnovers in ${ARM_TRAP.window} s`; f.length = 0; }
+    }
+    v[0] = x; v[1] = y; v[2] = z; v[3] = G.time;
+  } else if (st.trapV) st.trapV[3] = -1;
+  if (!why) return;
+  if (st.trapWhy === why && G.time - st.trapAt < 5) return;   // (a soldier stuck in one fault: kept once every 5 s)
+  st.trapWhy = why; st.trapAt = G.time;
+  const name = G.roster?.get?.(p.id)?.name;
+  const e = { why, info, t: +G.time.toFixed(2), id: p.id, name, key, cls: rig.def.name, lod, dist: +dist.toFixed(1), how,
+    weapon: p.weapon || 0, prim: p.prim || 0, seat: p.seated ? p.seat ?? -1 : null, veh: p.veh ?? -1, alive: p.alive, dead: +(p.dead || 0).toFixed(2),
+    crouch: !!p.crouch, prone: !!p.prone, ads: !!p.ads, sprint: !!A.sprint, reload: !!p.reload, mv: p.mv || 0, act: A.act, actU: +(A.actU || 0).toFixed(2), working: !!A.working,
+    airborne: !!A.airborne, chute: p.chute || 0, speed: +(p.speed || 0).toFixed(1), vy: +(p.vy || 0).toFixed(1), agl: +agl.toFixed(1), pitch: +(p.pitch || 0).toFixed(2), lean: +(p.lean || 0).toFixed(2),
+    pos: [Math.round(p.x), Math.round(p.y), Math.round(p.z)], cpu: cpu.level, map: map?.name };
+  armLog.push(e); if (armLog.length > 40) armLog.shift();
+  console.warn('armTrap:', why, info, e);
+  if (armSent < ARM_TRAP.send) { armSent++; telemetry?.event('armTrap', e); }
+}
 function carryPose(p, st, rig, def, dist, lod) {
   const dx = p.x - st.at[0], dy = p.y - st.at[1], dz = p.z - st.at[2], len = st.pal.length, o = charFrame.rows * CHARS.nb * 12, out = charFrame.palette;
   out.set(st.pal, o);
@@ -11582,7 +11625,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { hdtex, iconSheet, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
+window.BF = { hdtex, iconSheet, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, armLog, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and
