@@ -22,6 +22,7 @@ import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cellContainsI
 import { deviceClass, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 import { leafSprays, SPRAY_STRIDE } from './leafspray.js';
+import { PassRest, reportUncaught } from './guard.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
@@ -658,8 +659,18 @@ function copy20(dst, d, src, o) {
 }
 const byD2 = (a, b) => a.d2 - b.d2;
 const UP3 = [0, 1, 0];
+// the passes that can be left out of a frame (pmark's names) and the switches that do it: Renderer.draw. Not the setup,
+// the glass over the water or the composite: without those there is no picture
+const SHADOW_OFF = { shadow: true };
+const PASS_OFF = {
+  shadow: SHADOW_OFF, shadowStatic: SHADOW_OFF, shadowDyn: SHADOW_OFF, shadowFoliage: SHADOW_OFF, shadowFade: SHADOW_OFF, clouds: { clouds: true },
+  prepass: { noPrepass: true }, terrain: { terrain: true, terrainShade: false }, skirt: { skirt: true }, static: { static: true, props: true }, dynamic: { dynamic: true }, chars: { chars: true },
+  flagCloths: { flagCloths: true }, decals: { decals: true }, foliage: { foliage: true, foliagePre: true }, grass: { grass: true }, grassNear: { grassNear: true }, ao: { ao: true },
+  sky: { sky: true }, water: { water: true }, particles: { particles: true, rain: true }, viewmodel: { viewmodel: true }, post: { post: true, portrait: true }, rays: { post: true },
+};
 export class Renderer {
   constructor(canvas, map, qualityName = 'high', title = false) {
+    this.passRest = new PassRest(PASS_OFF);
     this.overlay = new Float32Array(4);   // the level editor's terrain overlays (shaders.js editorOverlay)
     this.canvas = canvas;
     const early = takeEarly(canvas);
@@ -716,6 +727,8 @@ export class Renderer {
 
   // pass marker: GPU timer + triangle/draw counts per pass (perf overlay)
   pmark(name) {
+    this.passNow = name;
+    if (name && name === this.trip) throw new Error(`tripped: ${name}`);   // (dev: BF.renderer.trip = 'foliage' makes that pass throw)
     if (this.syncProbe) {   // dev: drain the GPU at every pass boundary (1x1 readback) so the time between marks is that pass
       const gl = this.gl;
       if (!this._probeFbo) { this._probeTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this._probeTex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1); this._probeFbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this._probeFbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this._probeTex, 0); this._probeBuf = new Uint8Array(8); }
@@ -3499,6 +3512,31 @@ export class Renderer {
     }
   }
 
+  // A frame for play (main.js; a benchmark calls render itself): a pass that throws is left out - the frame drawn again at
+  // once without it, and for some seconds after (PassRest, guard.js) - so a missing program or a bad instance costs its
+  // pass, not the picture. Thrown on only where the pass has no switch
+  draw(f) {
+    const now = performance.now(), R = this.passRest;
+    if (R.skip) R.update(now);
+    for (;;) {
+      try { return this.render(f); } catch (e) {
+        const pass = this.passNow;
+        this.afterThrow();
+        if (!R.add(pass, now)) throw e;
+        console.warn(`[render] ${pass} threw: left out for ${R.failed.get(pass).wait / 1000} s`);
+        reportUncaught(e);
+      }
+    }
+  }
+  // the state a pass may have left behind where it threw: what render() counts on at its start
+  afterThrow() {
+    const gl = this.gl;
+    this.gpu.mark(null); this.passNow = null; this.mainPass = false;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo); this.mask(false);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
+    gl.colorMask(true, true, true, true); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.cullFace(gl.BACK); gl.polygonOffset(0, 0);
+    for (const c of [gl.BLEND, gl.POLYGON_OFFSET_FILL, gl.SCISSOR_TEST, gl.SAMPLE_ALPHA_TO_COVERAGE, gl.CULL_FACE]) gl.disable(c);
+  }
   render(f) {
     const gl = this.gl, P = this.programs, benchT0 = this.benchSync ? performance.now() : 0;
     this.stats.draws = 0; this.stats.tris = 0; this.pmark('setup');   // (BF.prof: r.setup - environment, culling, lights, uploads, up to the shadow pass)
@@ -3604,7 +3642,7 @@ export class Renderer {
       const now = performance.now(), dt = Math.min(0.1, ((now - (this._hdT || now)) / 1000)); this._hdT = now;
       const want = this.hd?.on ? 1 : 0; this.hdK = want > (this.hdK || 0) ? Math.min(want, (this.hdK || 0) + dt / 1.5) : Math.max(want, (this.hdK || 0) - dt / 0.5);
     }
-    const sk = this.skip || {};   // BF.bench(): passes switched off to measure what they cost
+    const rest = this.passRest.skip, sk = rest ? { ...this.skip, ...rest } : this.skip || {};   // BF.bench(): passes switched off to measure what they cost (rest: those that threw, draw())
     const every = Math.max(this.nightShadow ? 2 : 1, this.q.shadowEvery || 1);
     const doShadow = (every < 2 || this.frameNo % every === 0 || !this.shadowC) && !(sk.shadow && this.shadowC);
     if (doShadow) {
@@ -3885,7 +3923,7 @@ export class Renderer {
     this.pmark('flagCloths');
     gl.disable(gl.CULL_FACE);
     P.flag.use(); this.setCommon(P.flag, this.viewProj);
-    this.drawFlagCloths(P.flag, f.cloths);
+    if (!sk.flagCloths) this.drawFlagCloths(P.flag, f.cloths);
     // decals on structures (multiplicative, no depth writes)
     this.pmark('decals');
     if (this.decals.count && !sk.decals) {

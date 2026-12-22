@@ -29,6 +29,7 @@ import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { renderProfileCards, openCodeEntry } from './profile-card.js';
+import { FrameGuard } from './guard.js';
 import { profile as playerProfile, takeCodeFromAddress } from './profile.js';
 import { FriendsUI, takeInviteFromAddress } from './friends.js';
 import { LeadersUI } from './leaders.js';
@@ -3605,6 +3606,7 @@ function updateStatic() {
     G.rebuilds[why] = (G.rebuilds[why] || 0) + 1; note('static rebuild: ' + why);
   } else { G.rebuilds.patched = (G.rebuilds.patched || 0) + 1; note('static patch'); }
   G.staticDirty = false; G.staticFull = false;
+  return true;
 }
 // A masonry bridge (map.js: a base map's viaduct marked 'arch', br.stone): round arches between its stout piers and
 // the banks, each a ring of voussoirs with the spandrels filled up to a stone deck, solid parapets; a deck section
@@ -6956,6 +6958,7 @@ function processEvents(renderTick) {
       if (rp && POOL_KW.has(e.w)) bloodPool(rp, quiet);   // (lasting: played even when stale)
     }
   }
+  return true;
 }
 const dirTo = (a, e) => { const dx = e.x - a[0], dy = e.y - a[1], dz = e.z - a[2], l = Math.hypot(dx, dy, dz) || 1; return [dx / l, dy / l, dz / l]; };
 function playNearMiss(p, a, b, radius) {
@@ -7833,6 +7836,7 @@ let lastFrame = performance.now();
 // BF.prof(seconds): where a frame's CPU time goes, by stage (pm marks below) and by render pass (renderer.pmark).
 // Off unless asked for; the marks then cost a clock read (frameStages, below).
 const prof = new FrameProfiler();
+const guard = new FrameGuard();   // (guard.js: a stage of the frame that throws is left out, the picture goes on)
 // Every frame also times its own stages, outside the profiler (a clock read per mark), so a hitch in telemetry's log
 // says where its time went (frameStages, notes()): the profiler runs a few seconds in twenty, and the slowest frames
 // phones sent from a party session - 100-1500 ms of the page's own work - fell outside it with nothing to say.
@@ -7907,9 +7911,26 @@ function frame(now) {
     { const n = frameNotes, c = n.prev; n.prev = n.cur; n.cur = c; if (c.size) c.clear(); }   // (an empty Map isn't cleared: clear() makes it a new table)
     frameStages.seq++; frameStages.t = t0;
   }
-  try { frameBody(now); } finally {
+  drew = false;
+  try { guard.at('frame'); frameBody(now); } catch (e) {   // (thrown outside every stage: the camera's own code, say)
+    guard.fail('frame', e); guard.run('spare frame', spareFrame);
+    input.endFrame();   // (a key's press spent: kept, it could bring on the same error every frame)
+  } finally {
     if (tl) frameEnd(t0, now);
   }
+}
+// The frame when frameBody threw before it drew: the world as it was last written, from the player's own eyes on foot (they
+// still see where they look and walk; no weapon: it was posed for the last frame's camera), else from the last camera
+let drew = false, lastDrawn = null;
+const drawFrame = (f) => { drew = true; renderer.draw(f); };
+function spareFrame() {
+  if (drew || !map || !renderer || !lastDrawn || glLoss.down) return;
+  let cam = lastDrawn.cam;
+  if (G.alive && G.inGame && !(G.pred.veh >= 0)) {
+    cam = { ...cam, pos: infantryEye(), yaw: input.yaw, pitch: input.pitch, roll: 0 };
+    vm.reset(); vmGlass.reset(); vmPartCount = 0; charFrame.vm = null; G.camEye = cam.pos;
+  }
+  drawFrame({ ...lastDrawn, cam, time: G.time, vmParts: { data: VM_PARTS, count: vmPartCount } });
 }
 function frameEnd(t0, now) {   // (telemetry's notes for the frame just drawn, and its own work: only while telemetry gathers)
   if (renderer && renderer.reallocs !== frameNotes.reallocs) { note('render targets reallocated'); frameNotes.reallocs = renderer.reallocs; }
@@ -7948,12 +7969,13 @@ function musicLevel() {
 // had been every device's budget, C3's share being all of it). Smoke screens (keep) have their own room, keepMax.
 const PART_CAP = { phone: 1500, tablet: 2000 };
 const flashSeen = (x, y, z, r) => renderer.sphereVisible(x, y, z, r);   // (fx.flashSeen: the view's frustum, last frame's)
+const stepFx = (dt) => fx.update(dt * fxRate(), renderer.E.wind);
 function frameBody(now) {
   if (glLoss.down) { lastFrame = now; musicLevel(); return; }   // (the context lost: nothing drawn until it's rebuilt; the network goes on underneath)
   if (prof.on) prof.t = performance.now();   // (every frame restarts the profiler's clock, the menu's too: a mark there - the static rebuild's - mustn't count the time since the last game frame; prof.frame() below counts the frame)
   const raw = now - lastFrame;
   if (renderer && !gov) startGovernor();
-  gov?.tick(now);
+  try { gov?.tick(now); } catch (e) { guard.fail('governor', e); }
   // frame pacing: the governor skips refreshes to hold its frame rate (an even divisor of the refresh)
   // dev (the model lab's reel, BF.fixedDt = seconds): every frame is that step of game time, however fast or slowly
   // frames come, and none is paced away - so a recorded scene is the same frames on any machine, in view or not
@@ -8058,7 +8080,7 @@ function frameBody(now) {
   G.time += dt;
   tickSunClock();
   input.adsAmount = G.adsT;
-  if (!spectating) handleUiKeys();
+  if (!spectating) guard.run('keys', handleUiKeys);
   const perfT0 = performance.now();
   prof.frame(perfT0);
 
@@ -8067,24 +8089,24 @@ function frameBody(now) {
   if (net.state === 'open' && !net.loading) {   // (not while the next round's map downloads: the server isn't listening)
     G.acc += dt;
     if (G.acc > 0.25) G.acc = 0.25;
-    while (G.acc >= DT) { G.acc -= DT; clientTick(renderTick); }
+    while (G.acc >= DT) { G.acc -= DT; guard.run('sim', clientTick, renderTick); }
     if (G.outbox.length) { if (!spectating) net.sendInputs(G.outbox); G.outbox.length = 0; }
   }
   pm('sim');
   decayError(G.visOff, Math.exp(-dt * 12)); decayError(G.vehVisOff, Math.exp(-dt * 8)); decayError(G.loadVisOff, Math.exp(-dt * 8));
 
-  updateRemote(renderTick, dt);
-  updateVehiclesRender(renderTick, dt);
-  if (!freeze) processEvents(renderTick);
-  updateLightning(dt);
+  guard.run('remote', updateRemote, renderTick, dt);
+  guard.run('remote vehicles', updateVehiclesRender, renderTick, dt);
+  if (!freeze) for (let k = 0; k < 50 && !guard.run('events', processEvents, renderTick); k++);   // (an event that throws is spent: on with those after it)
+  guard.run('lightning', updateLightning, dt);
   pm('remote+events');
   const night = renderer.E.night;
   const ve = visEnv(), lampsOn = night > 0.35 || ve.cloud > 0.9 && ve.rain > 0.5;
   if (lampsOn !== G.lampsOn) { G.lampsOn = lampsOn; G.staticDirty = true; }
-  if (G.staticDirty && shelvesChecked) checkShelves(false);
-  syncDecals();
+  if (G.staticDirty && shelvesChecked) guard.run('shelves', checkShelves, false);
+  guard.run('decals', syncDecals);
   pm('lamps+decals');
-  if (G.staticDirty) updateStatic();
+  if (G.staticDirty && !guard.run('static', updateStatic)) { G.staticDirty = false; G.staticFull ||= 'after an error'; }   // (left as it stands till the next change, then whole: a failing rebuild every frame would crawl)
 
   const s = G.pred;
   const inVeh = s.veh >= 0 && G.alive && myVehicleRender();
@@ -8412,69 +8434,70 @@ function frameBody(now) {
     G.indoor = up.kind === 'box' && !inVeh;
   }
   audio.setWeather(G.env.windSpeed * (snowing() ? 1.25 : sandy() ? 1.15 + G.env.rain * 0.9 : 1), snowing() || sandy() ? 0 : G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP && inVeh.type !== VT.BOAT), G.env.time);   // snow falls silently; the wind carries it
-  weatherEffects(eye, dt);
-  battleAmbience(eye, dt);
-  wildfire(eye, dt); burnDrums(eye, dt); audio.fires(fireList, G.frame); fireList.length = 0;
+  guard.run('weather', weatherEffects, eye, dt);
+  guard.run('ambience', battleAmbience, eye, dt);
+  guard.run('wildfire', wildfire, eye, dt); guard.run('barrels', burnDrums, eye, dt); audio.fires(fireList, G.frame); fireList.length = 0;
 
   pm('camera+fx');
   // ---- dynamic instances ----
   dyn.reset(); dynShadow.reset(); dynView.reset();
   fullFrame(); charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.fullRate = 0; charFrame.vm = null; G.frameDt = dt;
   lookFrame(G.inGame || window.BF?.debugSoldiers ? eye : null, G.myId);   // (faces.js: the soldiers' eyes may settle on the player close by - or the model lab's camera)
-  kcRecord(eye);
+  guard.run('killcam record', kcRecord, eye);
   const kcPlaying = !G.alive && G.kc && !G.kc.over && G.kc.cam;
-  if (kcPlaying) drawKillcamSoldiers(G.kc, eye);
-  drawChutes(dt);
+  if (kcPlaying) guard.run('killcam', drawKillcamSoldiers, G.kc, eye);
+  guard.run('chutes', drawChutes, dt);
   pm('dyn.setup');
   // the showpieces (their CPU: BF.prof's 'showpieces', one by one with BF.profShow = true - spm; their frame cost one by
   // one: BF.showTest)
-  drawPlanes(eye, dt); spm('Planes');
-  drawCarrier(eye, dt); spm('Carrier');
-  drawDam(eye, dt); spm('Dam');
-  drawPlant(eye, dt); spm('Plant');
-  drawRefinery(eye, dt); spm('Refinery');
-  drawRocket(eye, dt); spm('Rocket');
-  drawWreck(eye, dt); spm('Wreck');
-  drawTurbines(eye, dt); spm('Turbines');
-  drawTelescope(eye); spm('Telescope');
-  drawFreighter(eye, dt); spm('Freighter');
-  drawAirship(eye, dt); spm('Airship');
-  drawRailway(eye); spm('Railway');
-  drawPort(eye); spm('Port');
-  drawSkijump(eye); spm('Skijump');
-  drawSolar(eye); spm('Solar');
-  drawCastle(eye); spm('Castle');
-  drawGliders(eye); spm('Gliders');
-  drawPlumes(eye, dt); spm('Plumes');
-  drawOilrig(eye, dt); spm('Oilrig');
-  drawExcavator(eye, dt); spm('Excavator');
-  drawChairlift(eye); spm('Chairlift');
-  drawRegatta(eye); spm('Regatta');
-  drawWaterfall(eye, dt); spm('Waterfall');
-  drawBalloons(eye); spm('Balloons');
-  drawArtillery(eye); spm('Artillery');
-  drawBattery(eye);
-  drawWarships(eye, dt); spm('Warships');
-  drawAirWar(eye, dt); spm('AirWar');
-  drawFlypast(eye, dt); spm('Flypast');
-  drawNightWar(eye, dt); spm('NightWar');
-  drawFlares(eye, dt); spm('Flares');
-  drawConvoy(eye, dt); spm('Convoy');
-  drawMedevac(eye, dt); spm('Medevac');
-  drawParadrop(eye, dt); spm('Paradrop');
-  drawBombers(eye, dt); spm('Bombers');
-  drawKites(eye, dt); spm('Kites');
-  drawAvalanche(eye, dt); spm('Avalanche');
-  drawVillage(eye, dt); spm('Village');
-  drawClash(eye, dt); spm('Clash');
-  drawDogfight(eye, dt); spm('Dogfight');
-  drawSeaConvoy(eye, dt); spm('SeaConvoy');
-  drawLanding(eye, dt); spm('Landing');
-  drawMlrs(eye, dt); spm('Mlrs');
-  drawSupply(eye, dt); spm('Supply');
+  guard.run('Planes', drawPlanes, eye, dt); spm('Planes');
+  guard.run('Carrier', drawCarrier, eye, dt); spm('Carrier');
+  guard.run('Dam', drawDam, eye, dt); spm('Dam');
+  guard.run('Plant', drawPlant, eye, dt); spm('Plant');
+  guard.run('Refinery', drawRefinery, eye, dt); spm('Refinery');
+  guard.run('Rocket', drawRocket, eye, dt); spm('Rocket');
+  guard.run('Wreck', drawWreck, eye, dt); spm('Wreck');
+  guard.run('Turbines', drawTurbines, eye, dt); spm('Turbines');
+  guard.run('Telescope', drawTelescope, eye); spm('Telescope');
+  guard.run('Freighter', drawFreighter, eye, dt); spm('Freighter');
+  guard.run('Airship', drawAirship, eye, dt); spm('Airship');
+  guard.run('Railway', drawRailway, eye); spm('Railway');
+  guard.run('Port', drawPort, eye); spm('Port');
+  guard.run('Skijump', drawSkijump, eye); spm('Skijump');
+  guard.run('Solar', drawSolar, eye); spm('Solar');
+  guard.run('Castle', drawCastle, eye); spm('Castle');
+  guard.run('Gliders', drawGliders, eye); spm('Gliders');
+  guard.run('Plumes', drawPlumes, eye, dt); spm('Plumes');
+  guard.run('Oilrig', drawOilrig, eye, dt); spm('Oilrig');
+  guard.run('Excavator', drawExcavator, eye, dt); spm('Excavator');
+  guard.run('Chairlift', drawChairlift, eye); spm('Chairlift');
+  guard.run('Regatta', drawRegatta, eye); spm('Regatta');
+  guard.run('Waterfall', drawWaterfall, eye, dt); spm('Waterfall');
+  guard.run('Balloons', drawBalloons, eye); spm('Balloons');
+  guard.run('Artillery', drawArtillery, eye); spm('Artillery');
+  guard.run('Battery', drawBattery, eye);
+  guard.run('Warships', drawWarships, eye, dt); spm('Warships');
+  guard.run('AirWar', drawAirWar, eye, dt); spm('AirWar');
+  guard.run('Flypast', drawFlypast, eye, dt); spm('Flypast');
+  guard.run('NightWar', drawNightWar, eye, dt); spm('NightWar');
+  guard.run('Flares', drawFlares, eye, dt); spm('Flares');
+  guard.run('Convoy', drawConvoy, eye, dt); spm('Convoy');
+  guard.run('Medevac', drawMedevac, eye, dt); spm('Medevac');
+  guard.run('Paradrop', drawParadrop, eye, dt); spm('Paradrop');
+  guard.run('Bombers', drawBombers, eye, dt); spm('Bombers');
+  guard.run('Kites', drawKites, eye, dt); spm('Kites');
+  guard.run('Avalanche', drawAvalanche, eye, dt); spm('Avalanche');
+  guard.run('Village', drawVillage, eye, dt); spm('Village');
+  guard.run('Clash', drawClash, eye, dt); spm('Clash');
+  guard.run('Dogfight', drawDogfight, eye, dt); spm('Dogfight');
+  guard.run('SeaConvoy', drawSeaConvoy, eye, dt); spm('SeaConvoy');
+  guard.run('Landing', drawLanding, eye, dt); spm('Landing');
+  guard.run('Mlrs', drawMlrs, eye, dt); spm('Mlrs');
+  guard.run('Supply', drawSupply, eye, dt); spm('Supply');
   pm('showpieces');
   const others = [];
-  for (const p of G.remote.values()) {
+  for (const p of G.remote.values()) try {   // (one that throws leaves the others)
+    guard.at('soldier');
     if (p.id === G.myId) continue;
     if (kcPlaying) { if (!(p.veh >= 0)) continue; }   // (the replay draws the soldiers on foot as they were; riders stay live)
     const ro = G.roster.get(p.id);
@@ -8504,14 +8527,14 @@ function frameBody(now) {
     const a = soldierArgs.get(p) || (soldierArgs.set(p, {}), soldierArgs.get(p));   // (each player's own: no field carried over from another)
     Object.assign(a, p); a.yaw = p.yawDraw ?? p.yaw; a.pitch = p.pitchDraw ?? p.pitch; a.y = by; a.dead = dead; a.seated = false; a.cls = ro ? ro.cls : 0; a.far = (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2 > 3025;   // (seated: boardingSoldier shares this object, and a ride ended by death, with no climb-out, left it seated)
     drawSoldier(a, p.id);
-  }
+  } catch (e) { guard.fail('soldier', e); }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
   const labT = window.BF?.labTally ? dyn.buckets.map((b) => b.n) : null, labRows = charFrame.list.length;   // (the model lab: what these add, below)
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, d.key || 'dbg' + i));
   // the class picked on the deploy screen: its first-person arms fetched and uploaded now (renderer.fpArms: once a class),
   // not on the first frame of play, in the middle of the drop
   if (!hud.el.deploy.hidden && renderer.chars && CHARS && G.team != null) renderer.fpArms(renderer.chars.classes[classDef(settings.cls ?? 0, G.team).name]);
-  portraitSoldier();   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
+  guard.run('portrait', portraitSoldier);   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = d.forceLod ?? vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
   // dev (the model lab): a strike bunker dressed as drawBunkers does, { b: a map.base.bunkers entry with its cx, y0, cz
   // where it's to stand (o may be fractional: turned) and its side in team, lod }, written every frame
@@ -8533,6 +8556,7 @@ function frameBody(now) {
   // one's own soldier: climbing in or out while the camera makes its move (drawn once the camera is clear of the
   // head), else in the seat; where they stand and sit is kept for the next move
   const CTb = G.camTrans, boarding = CTb && CTb.board && (CTb.kind === 'enter' || CTb.kind === 'exit') && G.alive;
+  try { guard.at('own soldier');
   if (boarding) {
     const me = G.selfBoardArgs || (G.selfBoardArgs = {});
     Object.assign(me, { id: G.myId, board: CTb.board, veh: s.veh, seat: s.seat, x: s.x, y: s.y, z: s.z, yaw: input.yaw, pitch: 0, alive: 1, team: G.team, weapon: s.weapon, reload: 0, ads: false, sprint: false, prone: false });
@@ -8559,24 +8583,25 @@ function frameBody(now) {
     const D = G.death;
     drawSoldier({ id: G.myId, x: D.x, y: D.body ? D.body.y : D.y, z: D.z, yaw: D.kyaw ?? D.yaw0, pitch: 0, crouch: 0, team: G.team, walk: 0, speed: 0, dead: 1, weapon: s.weapon || 0, reload: 0, alive: 0, cls: settings.cls }, 'self');
   }
+  } catch (e) { guard.fail('own soldier', e); }
   pm('soldiers');
   const lights = [];
   if (rocket.light) lights.push(rocket.light);   // (the rocket's flame: drawRocket)
-  writeVehicles(dt, night, lights, inVeh);
+  guard.run('vehicles', writeVehicles, dt, night, lights, inVeh);
   pm('vehicles');
-  writeProjectiles(dt); strikeSiren(); pm('w.projectiles');
-  writeFlags();
-  writeDoors(dt, eye);
-  writeTowers(eye); pm('w.flags+doors+towers');
-  if (cpu.c.dressing) updateBirds(dt, eye);
+  guard.run('projectiles', writeProjectiles, dt); guard.run('siren', strikeSiren); pm('w.projectiles');
+  guard.run('flags', writeFlags);
+  guard.run('doors', writeDoors, dt, eye);
+  guard.run('towers', writeTowers, eye); pm('w.flags+doors+towers');
+  if (cpu.c.dressing) guard.run('birds', updateBirds, dt, eye);
   pm('w.birds');
-  knockSigns(dt); drawFallenLamps(dt);
-  updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); pm('w.wires'); drawPrints(eye); pm('w.prints'); drawOil(eye); pm('w.oil'); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawBunkers(eye); drawTargets(eye); drawSkirtFarms(eye); drawTrack(eye); pm('w.structures');
-  nudgeFurniture(dt, eye); pm('w.furniture');
-  updateBanner(dt);
-  if (cpu.c.dressing) driftLeaves(dt, eye);
-  updateLooseProps(dt); drawLooseProps(); pm('w.leaves+loose');
+  guard.run('signs', knockSigns, dt); guard.run('fallen lamps', drawFallenLamps, dt);
+  guard.run('toppling', updateToppling, dt); guard.run('shoved', updateShoved, dt); pm('w.signs+toppling');
+  guard.run('wires', drawWires, dt, eye); pm('w.wires'); guard.run('prints', drawPrints, eye); pm('w.prints'); guard.run('oil', drawOil, eye); pm('w.oil'); guard.run('radar', drawRadar, eye); guard.run('cablecars', drawCableCars, eye); guard.run('fort', drawFort, eye); guard.run('bunkers', drawBunkers, eye); guard.run('targets', drawTargets, eye); guard.run('skirt farms', drawSkirtFarms, eye); guard.run('track', drawTrack, eye); pm('w.structures');
+  guard.run('furniture', nudgeFurniture, dt, eye); pm('w.furniture');
+  guard.run('banner', updateBanner, dt);
+  if (cpu.c.dressing) guard.run('leaves', driftLeaves, dt, eye);
+  guard.run('loose props', updateLooseProps, dt); guard.run('loose props drawn', drawLooseProps); pm('w.leaves+loose');
   dyn.n = fx.writeDebris(fitBucket(dyn.buckets[0], dyn.n + fx.debris.length).data, dyn.n, dyn.cap);
 
   pm('world');
@@ -8590,6 +8615,7 @@ function frameBody(now) {
   // (dv.at: { eye: [x, y, z], yaw, pitch } - held as at that eye while the camera looks on from elsewhere: the hands on
   // the gun seen from the side or below)
   const dv = window.BF?.camOverride && window.BF?.debugViewModel;
+  try { guard.at('view model');
   if (dv) {
     const vEye = dv.at?.eye || eye, vYaw = dv.at?.yaw ?? yaw, vPitch = dv.at?.pitch ?? pitch;
     const vmIn = { glass: vmGlass, tactical: !!dv.tactical, land: dv.land || 0, lean: dv.lean || 0, wall: dv.wall || 0, camPos: vEye, yaw: vYaw, pitch: vPitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
@@ -8669,6 +8695,7 @@ function frameBody(now) {
       fx.light(m[0], m[1], m[2], 8 * big, 1, 0.65, 0.3, 6, 0.05);
     }
   }
+  } catch (e) { guard.fail('view model', e); vm.reset(); vmGlass.reset(); vmPartCount = 0; charFrame.vm = null; }   // (no gun rather than half of one)
 
   pm('v.rest');
   fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(Math.min(fx.max, PART_CAP[deviceClass()] ?? fx.max) * cpu.c.budget);
@@ -8676,7 +8703,7 @@ function frameBody(now) {
   fx.flashEye = G.camEye || null; fx.flashSeen = renderer?.planes ? flashSeen : null; fx.flashLite = (renderer?.relief || 0) >= 5 || cpu.level >= 3 || viewQuality() === 'low';
   fx.keepMax = deviceClass() === 'desktop' ? 0 : Math.max(330, Math.round(450 * cpu.c.budget));   // (a phone's kept particles: room for ~6 smoke screens at once - smoke hides soldiers from a phone's player as from anyone's)
   fx.sceneMax = deviceClass() === 'desktop' ? 0 : Math.round(500 * cpu.c.budget);   // (the scenery's kept particles - rocket trails, powder - a ceiling of their own, apart from the smoke screens')
-  fx.update(dt * fxRate(), renderer.E.wind);
+  guard.run('particles', stepFx, dt);
   pm('v.particles');
   // falling building blocks that hit the ground
   for (const l of fx.landed.splice(0)) {
@@ -8726,7 +8753,7 @@ function frameBody(now) {
     const want = outside && G.alive && !snowing() && !sandy() ? visEnv().rain * smoothstep(-0.7, 0.15, pitch) : 0;   // (snow doesn't run down the lens)
     G.lensWet = (G.lensWet || 0) + (want - (G.lensWet || 0)) * (1 - Math.exp(-dt * (want > (G.lensWet || 0) ? 1.5 : 0.35)));
   }
-  screenFx(eye, fov, dt);
+  guard.run('screen effects', screenFx, eye, fov, dt);
   if (G.inGame) G.gameCam = { pos: eye.slice(), yaw, pitch, fov };   // (Leave match flies on from this view)
   pm('viewmodel+lights');
   const perfT1 = performance.now();
@@ -8764,8 +8791,10 @@ function frameBody(now) {
   // a benchmark's back-to-back frames (renderer.benchRepeat, bench.js): the same frame drawn that many times in a row
   // and waited for once, so the GPU never idles between them (a phone's GPU clocks down when it does)
   const repeat = G.benchHook ? Math.max(1, renderer.benchRepeat | 0) : 1;
-  waterHulls();
-  for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
+  guard.run('hulls', waterHulls);
+  lastDrawn = frameArgs;
+  if (!G.benchHook) guard.run('render', drawFrame, frameArgs);
+  else for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
   renderer.benchHold = false;
   if (G.captureNext) { const f = G.captureNext; G.captureNext = null; f(); }   // (the frame just drawn, read before it's composited: the lobby's swap)
   // shaders not yet drawn with, drawn once off live play (renderer.prewarm), so play never meets one for the first time
@@ -8790,6 +8819,8 @@ function frameBody(now) {
   }
   if (spectating) { titleLine(dt); adaptResolution(dt, performance.now() - perfT0); input.endFrame(); return; }   // title screen: no HUD
 
+  // the HUD's parts, each its own stage: a line that throws takes neither the map nor the deploy screen with it
+  try { guard.at('hud');
   for (const [id, mark] of G.marks) {
     if (mark.expires <= net.serverTick()) { G.marks.delete(id); continue; }
     if (mark.kind === CALLOUT.BEACON && G.time - (mark.seenAt ?? G.time) > 1.5 && !G.projs.some((q) => q.type === PROJ.BEACON && Math.abs(q.x - mark.x) < 1.5 && Math.abs(q.z - mark.z) < 1.5)) { G.marks.delete(id); continue; }   // (wrecked)
@@ -8819,18 +8850,23 @@ function frameBody(now) {
   const outS = outLeft >= 0 ? Math.ceil(outLeft) : -1;   // the guard's countdown ticks each second (audio.ui)
   if (outS !== G.outTick) { if (outS > 0) audio.ui('tick'); G.outTick = outS; }
   hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped, scopeShift: G.scoped ? scopeShift(s, dt) : null }));
+  } catch (e) { guard.fail('hud', e); }
   const grenades = hudGrenades, vehList = hudVehicles;   // (kept lists, filled again each frame: the HUD only reads them)
   grenades.length = 0; vehList.length = 0;
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   for (const v of G.vehicles.values()) if (!VDEF[v.type].cargo) vehList.push(v);
+  try { guard.at('overlay');
   // the HC-40 pilot's touch FIRE button is the sling's (input.js touchState): HOOK over a vehicle, DROP or UNHOOK
   // with one slung, HOOK dimmed with nothing in reach
   const slingNow = inVeh ? slingSight(inVeh) : null;
   input.slingBtn = !slingNow ? '' : slingNow.carry ? (slingNow.rest ? 'UNHOOK' : 'DROP') : slingNow.ready ? 'HOOK' : 'HOOK-';
   hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null, bombSight: inVeh ? bombSight(inVeh) : null, slingSight: slingNow }), renderer);
-  if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
+  } catch (e) { guard.fail('overlay', e); }
+  try { guard.at('minimap'); if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
+  } catch (e) { guard.fail('minimap', e); }
   // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
-  if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList }));
+  try { guard.at('map'); if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList })); } catch (e) { guard.fail('map', e); }
+  try { guard.at('deploy');
   if (!hud.el.deploy.hidden) {
     $('#requestRevive').hidden = !canRequestRevive();
     if (G.deployRequested && G.phase === 0 && (hud.selectedSpawn !== G.spawnWant || G.dropSent !== G.dropFrac)) deployNow();   // (another point picked while waiting - for a squadmate, the plane: that one instead)
@@ -8839,10 +8875,13 @@ function frameBody(now) {
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
   }
   watchBar();
+  } catch (e) { guard.fail('deploy', e); }
+  try { guard.at('round end');
   if (G.phase === 1) {
     if (G.vote?.open && !G.chatting) for (let i = 0; i < G.vote.options.length; i++) if (input.consume(`Digit${i + 1}`)) castVote(i);   // 1 / 2 / 3 vote on the card
     hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null, G.summary, G.strike, roundXp());
   } else hud.roundEnd(-1);   // (the labels only while the card is up)
+  } catch (e) { guard.fail('round end', e); }
   if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && input.device !== 'pad' && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
@@ -8931,7 +8970,7 @@ function renderMenu(dt) {
   fx.update(dt, renderer.E.wind);
   dyn.n = fx.writeDebris(fitBucket(dyn.buckets[0], dyn.n + fx.debris.length).data, dyn.n, dyn.cap);
   map.flags.forEach((f, i) => { flagUniform.set([f.x, f.z, G.flags[i].owner, G.flags[i].cap], i * 4); });
-  renderer.render({
+  renderer.draw({
     time: G.time, dt, env: G.env, cam: { pos: eye, yaw, pitch, roll: 0, fov: 1.0 },
     dyn, dynView, still: stillFrame, vm: { buckets: [] }, vmParts: { data: VM_PARTS, count: 0 },
     parts: { data: fx.data, count: fx.count }, lights: fx.lights.slice(-12), flags: flagUniform, benders, cloths: flagCloths,
@@ -9619,7 +9658,8 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
   seatOf.clear();
   for (const p of G.remote.values()) if (p.veh >= 0 && !seatOf.has(p.veh * 8 + p.seat)) seatOf.set(p.veh * 8 + p.seat, p);
   if (draw) drawSlings(eye);
-  for (const rv of G.vehicles.values()) {
+  for (const rv of G.vehicles.values()) try {   // (one that throws leaves the others)
+    guard.at('vehicle');
     const D = VDEF[rv.type];
     const keep = rv === occupiedVehicle;
     if (D.cargo) { if (draw && !rv.gone) drawCargo(rv, eye); continue; }
@@ -9776,7 +9816,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
         }
       }
     }
-  }
+  } catch (e) { guard.fail('vehicle', e); }
   audio.skid(skidBest.pos || [0, 0, 0], skidBest.pos ? skidBest.level : 0);
 }
 
@@ -12074,7 +12114,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { hdtex, iconSheet, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, armLog, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
+window.BF = { guard, hdtex, iconSheet, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, armLog, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and
