@@ -642,7 +642,8 @@ void main(){
   col = mix(col, vec3(0.3, 0.25, 0.16) * (0.65 + 0.7 * tone), smoothstep(0.58, 0.8, tone) * (1.0 - bare) * 0.35 * dk);   // straw litter
   col = mix(col, col * vec3(0.62, 0.52, 0.42), smoothstep(0.42, 0.22, tone) * (1.0 - bare) * 0.6 * dk);                 // soil showing through
   vec3 stoneCol = vec3(0.4, 0.38, 0.35) * (0.7 + 0.6 * tone);
-  float stoneAmt = stoneM * (0.25 + 0.75 * bare) * (1.0 - rockAmt * 0.6);
+  stoneCol = mix(stoneCol, dirt * (0.5 + 0.8 * tone), 0.4);   // (dusted with the soil they lie in: in a clean grey they stood out as white dots)
+  float stoneAmt = stoneM * (0.25 + 0.75 * bare) * (1.0 - rockAmt * 0.6) * smoothstep(0.25, 0.7, n2);   // (thick here, few there)
 #ifndef T_LITE
   // wildflowers in open meadow: sparse dots in drifts, only near enough to see (they'd shimmer further out)
   float fz = (1.0 - uSand) * (1.0 - canopy) * (1.0 - bare) * (1.0 - smoothstep(0.5, 0.78, fld.g)) * (1.0 - smoothstep(18.0, 45.0, camD));
@@ -3200,33 +3201,36 @@ float hp(vec2 p, float P){ return hash12(mod(p, P)); }
 float pn(vec2 p, float P){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3. - 2. * f);
   return mix(mix(hp(i, P), hp(i + vec2(1, 0), P), u.x), mix(hp(i + vec2(0, 1), P), hp(i + vec2(1, 1), P), u.x), u.y); }
 float pfbm(vec2 p, float P){ float s = 0., a = .5; for (int i = 0; i < 5; i++){ s += a * pn(p, P); p *= 2.; P *= 2.; a *= .5; } return s / .97; }
-// periodic scattered rounded stones; returns height bump, writes mask
-float stones(vec2 p, float P, float density, out float mask){
-  vec2 i = floor(p), f = fract(p); float best = 0.; mask = 0.;
+// periodic scattered stones, gathered in patches, each its own size (r0 .. r0 + r1 of a cell) and shade: returns the height
+// bump, writes the mask and the stone's shade (0..1)
+float stones(vec2 p, float P, float density, float r0, float r1, out float mask, out float shade){
+  vec2 i = floor(p), f = fract(p); float best = 0.; mask = 0.; shade = 0.5;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     vec2 c = i + vec2(x, y), cm = mod(c, P);
     vec2 r = hash22(cm + 3.1);
-    if (hash12(cm + 9.7) > density) continue;
-    float rad = 0.18 + 0.28 * r.x;
+    if (hash12(cm + 9.7) > density * smoothstep(0.3, 0.7, pn(cm / P * 3. + 0.5, 3.))) continue;
+    float rad = r0 + r1 * r.x * r.x;   // (mostly small ones)
     vec2 d = (f - vec2(x, y) - (0.25 + 0.5 * r)) / rad;
     float a = r.y * 6.28; d = mat2(cos(a), -sin(a), sin(a), cos(a)) * d * vec2(1.0, 1.3);
     float q = 1. - dot(d, d);
-    if (q > best) { best = q; }
+    if (q > best) { best = q; shade = hash12(cm + 21.3); }
   }
-  mask = smoothstep(0.0, 0.15, best);
+  mask = smoothstep(0.0, 0.3, best);
   return sqrt(max(best, 0.));
 }
 float heightAt(vec2 uv, out float stoneMask, out float tone){
-  float sm1, sm2;
+  float sm1, sm2, sh1, sh2;
   float clods = pfbm(uv * 8., 8.);
   float grit = pn(uv * 96., 96.) * 0.5 + pn(uv * 192., 192.) * 0.5;
-  float big = stones(uv * 9., 9., 0.35, sm1);
-  float small = stones(uv * 30., 30., 0.5, sm2);
+  vec2 rag = vec2(pn(uv * 54., 54.), pn(uv * 54. + 0.5, 54.)) - 0.5;   // (their outlines broken: no perfect ovals)
+  float big = stones(uv * 9. + rag * 0.16, 9., 0.3, 0.09, 0.2, sm1, sh1);
+  float small = stones(uv * 30. + rag * 0.3, 30., 0.75, 0.12, 0.26, sm2, sh2);
   float crack = 1. - smoothstep(0.0, 0.035, abs(pfbm(uv * 5. + 3.7, 5.) - 0.5));
+  crack *= smoothstep(0.45, 0.65, pn(uv * 7. + 1.3, 7.));   // (in stretches: whole, they closed into rings)
   stoneMask = max(sm1, sm2 * 0.85);
-  tone = 0.5 + (clods - 0.5) * 0.8 + (grit - 0.5) * 0.25 - crack * 0.35;
-  tone = mix(tone, 0.62 + (pn(uv * 60., 60.) - 0.5) * 0.4, stoneMask);
-  return clods * 0.35 + grit * 0.08 + big * 0.55 + small * 0.25 - crack * 0.12;
+  tone = 0.5 + (clods - 0.5) * 0.8 + (grit - 0.5) * 0.5 - crack * 0.3;
+  tone = mix(tone, 0.32 + 0.4 * (sm1 > sm2 * 0.85 ? sh1 : sh2) + (pn(uv * 60., 60.) - 0.5) * 0.25, stoneMask);
+  return clods * 0.35 + grit * 0.13 + big * 0.4 + small * 0.25 - crack * 0.08;
 }
 void main(){
   float sm, tone, s2, t2;
