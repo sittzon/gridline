@@ -25,7 +25,7 @@ Old telemetry was used only as a pointer. Everything ranked was seen in the curr
 | 2 | Soldier maps: no re-encoding on the main thread | four 133 ms freezes in play, 9-32 s after load (desktop) | those freezes gone; ~1 s of main thread | S-M | low |
 | 3 | Smoke coverage counted correctly | says 67 screens where 0.5 are covered | ~1.0-1.3 ms of GPU on desktop in such views | S | low |
 | 4 | Music and soldier-map copies let go in play | 43.6 MB + 16 MB held on the phone profile | ~60 MB on phones and tablets | S | low |
-| 5 | Moving objects drawn from shared buffers | 2.8 -> 0.9 ms a frame in WebKit's GPU process | ~2 ms a frame in Safari, ~0.6 in Chrome | L | medium |
+| 5 | Moving objects drawn from shared buffers | 2.8 -> 0.9 ms a frame in WebKit's GPU process | ~2 ms a frame in Safari, ~0.6 in Chrome; **measured on the iPhone: 0.5-0.9 ms, dropped** | L | medium |
 | 6 | Terrain shading by distance | 6-10 of 17-19 ms looking at a mountain (desktop high) | 1-4 ms on desktops and laptops | M | visual |
 | 7 | One looping sound per fire | 0.37 of 5.0 ms of page CPU a frame near fires | ~0.3 ms near fires | S | low |
 | 8 | Phones stop downloading the soldiers' full level | 8.9 of 20.5 MB raw, thrown away on arrival | a faster first load on phones | S-M | low |
@@ -90,7 +90,10 @@ Same machine and method as the audit. No iPhone, iPad or Windows laptop has run 
   tree's fire, and every frame after threw); felled trees also stood up again. And every deploy had deleted the HD
   textures' cache, since the service worker cleared all caches but its own two.
 
-## Phase 2: draw submission (item 5)
+## Phase 2: draw submission (item 5) - dropped but for step 2, which is built
+
+**Outcome (2026-12-22):** the iPhone's gain is 0.9 ms a frame at best with frames drawn alone and 0.5 in a row, under the
+1 ms set beforehand, for a large change under nearly everything that moves. Steps 3-5 aren't built; step 2 is (below).
 
 The phone profile makes ~2,060 GL calls a frame. About 1,250 are one pattern: per mesh, a buffer upload, a VAO bind,
 two uniforms and a draw, and two thirds of the moving-object draws are for one or two instances. The same pattern in a
@@ -112,38 +115,60 @@ there is to win.
    page can't time WebGL's own process: one frame at a time (alone), then four in a row waited for once. To pass, a way
    saves at least 1 ms alone **and** isn't slower in a row. If none does: stop, and do only step 2.
 
-   **First run, iPhone 12 mini on QA (`f28df3a`), 2026-12-22: not passed.** The page said "worth building", but its first
-   version judged by the frames alone. Same picture in every way; scripts at normal speed.
+   **The iPhone 12 mini on QA, 2026-12-22: not passed.** Three runs, the same to within 0.06 ms; every way drew the same
+   picture; scripts at normal speed, no error or lost context. The first version of the page judged by the frames alone
+   and said "worth building" of the one texture.
 
    | ms a frame | Alone | Saved | In a row | Saved |
    |---|---|---|---|---|
-   | As now | 5.50 | | 3.90 | |
-   | One float texture | 4.07 | 1.39 (±0.09) | 4.41 | **-0.50** (±0.03) |
-   | The same with `WEBGL_multi_draw` | 4.31 | 1.20 (±0.09) | 4.22 | -0.33 (±0.03) |
+   | As now | 5.54 | | 3.86 | |
+   | One float texture | 4.06 | 1.43 (±0.12) | 4.41 | **-0.52** (±0.04) |
+   | Four textures in turn | 4.68 | 0.92 (±0.09) | 3.34 | 0.54 (±0.02) |
+   | Uniform blocks | 4.60 | 0.91 (±0.06) | 3.32 | 0.54 (±0.05) |
+   | One instance buffer, today's draws | 5.28 | 0.27 (±0.05) | 3.53 | 0.33 (±0.02) |
+   | One texture, `WEBGL_multi_draw` (first version) | 4.31 | 1.26 (±0.09) | 4.21 | -0.34 (±0.01) |
+   | An empty frame | 0.98 | | 0.24 | |
 
-   Likely why: the one texture is written every frame while the GPU may still be reading it, the trap the soldiers' bones
-   were in (`boneTexes`). So the test now has four textures used in turn, one instance buffer with today's draws, and
-   uniform blocks; multi-draw is gone, since it helped nowhere. On this Mac, saved alone / in a row, ms:
+   One texture overwritten every frame was what lost in a row: the same thing with four in turn is 1.07 ms quicker there,
+   but gives up a third of what it saved alone. This Mac was no guide: its WebKit saved 3.4 and 3.9 ms with four textures.
 
-   | | Chromium | WebKit |
-   |---|---|---|
-   | One texture | 0.52 / 0.48 | 3.32 / 2.20 |
-   | Four textures in turn | 0.55 / 0.64 | 3.40 / 3.86 |
-   | One instance buffer | 0.22 / 0.41 | 1.00 / 1.84 |
-   | Uniform blocks | 0.56 / 0.65 | 3.02 / 3.30 |
+   **A lead, not tested:** even the best way leaves ~3.6 ms over an empty frame, with next to no pixels to shade, so most of
+   it is likely the GPU's work on 263k triangles rather than the calls. They're spread over many small meshes (the ten
+   heaviest are half), so it would take fewer pieces or lighter levels on phones all round, not one fix.
 
-   The iPhone has yet to run these.
+2. **Lists made when first used.** Every mesh got seven lists at load: ~8,700 VAOs, ~8,600 buffers and ~70,000
+   attribute calls, most never drawn with. Worth doing whatever the gate says. **Built** (`ShapeLists` in `renderer.js`).
+3. (dropped) **One vertex and one index buffer** for all Blender meshes, one VAO.
+4. (dropped) **One instance upload** a frame, into float textures used in turn or into uniform blocks (WebKit has no
+   base-instance): the two did alike on the iPhone; never one texture overwritten.
+5. (dropped) **A draw is one uniform and one call.** No multi-draw: on the iPhone a little worse alone, a little
+   better in a row, and still slower than today there.
 
-2. **Lists made when first used.** Today every mesh gets seven lists at load: ~8,700 VAOs, ~8,600 buffers and ~70,000
-   attribute calls, most never drawn with. Worth doing whatever the gate says.
-3. **One vertex and one index buffer** for all Blender meshes, one VAO.
-4. **One instance upload** a frame, into float textures used in turn or into uniform blocks (WebKit has no
-   base-instance): whichever the iPhone's second run favours, never one texture overwritten.
-5. **A draw is one uniform and one call.** No multi-draw: it helped nowhere.
+*Done when* (step 2) a load makes only the lists it draws with, the picture is identical, and nothing hitches in play when a
+mesh is first drawn. It helps loading and memory, hardly the frame rate; with only the lists in use made, D8's walk over all of
+them every frame shrinks as well.
 
-Start with the moving objects and their shadows: ~180 of ~218 instanced draws. Keep the old path behind a switch until
-Intel and Android are timed, since reading instances from a texture costs vertex work. This also settles D8.
-*Done when* the calls a frame are under ~900, the picture is identical, and the iPhone's pinned-60 test gains 2 ms.
+**Step 2, built and measured** (this Mac; one run after, two before on the phone profile and one on the desktop's):
+
+| | Before | After |
+|---|---|---|
+| Vertex arrays on the title / after 12 s of play | 9,245 / 9,246 | 781 / 1,000 |
+| Buffers | 9,455 / 9,457 | 3,010 / 3,149 |
+| Attribute calls | 73,704 / 73,709 | 6,016 / 7,762 |
+| Page's thread making lists by the title, phone / desktop | 32-33 / 29 ms | 4 / 4 ms |
+| Graphics process, phone profile, title / play | 473-504 / 505-527 MB | 429 / 454 MB |
+| Graphics process, desktop, title / play | 831 / 1,022 MB | 765 / 1,006 MB |
+| `render()` on the page's thread, median, phone / desktop | 1.0 / 1.3 ms | 0.7 / 1.2 ms |
+
+- **The picture:** ~255,000 draws of the moving objects over two runs, desktop and phone profile, each pass compared with what
+  the old code would have drawn from the same instances: none differed, before or after a lost context.
+- **First draws:** at most 33 lists were made in one frame of play on the phone profile and 60 on the desktop's, in frames whose
+  `render()` took 1.1 and 1.7 ms. On a page of its own, 33 new lists added ~0.4 ms to a frame in WebKit and ~0.5 in Chromium.
+- Not run on an iPhone.
+
+**Found on the way, from Phase 1: a lost context on a desktop could take 26 s to come back.** The new renderer's soldier maps
+waited behind the old one's still being encoded, ~3 s a map, in a browser's first half minute. The old ones are given up now
+(`rebuildGraphics`): back in 2.8 s, 1.2 of them the test's own.
 
 ## Phase 3: terrain on desktops and laptops (item 6)
 

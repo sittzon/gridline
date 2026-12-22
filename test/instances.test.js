@@ -1,5 +1,6 @@
 // What the frame's drawing is counted with: the instance writers (ShapeWriter in public/js/models.js), whose arrays are
-// made as they fill, and how much of the screen the soft smoke covers (softCoverage in public/js/renderer.js), which
+// made as they fill, the GPU's lists they go to (ShapeLists in public/js/renderer.js), each made when a frame first has
+// something for it, and how much of the screen the soft smoke covers (softCoverage in public/js/renderer.js), which
 // decides whether it's drawn at half the resolution.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });   // (the browser's absolute imports)
 globalThis.window ??= globalThis;
-const { ShapeWriter, fitBucket } = await import('../public/js/models.js'), { softCoverage, BOX_STRIDE, PART_STRIDE } = await import('../public/js/renderer.js');
+const { ShapeWriter, fitBucket } = await import('../public/js/models.js'), { softCoverage, ShapeLists, BOX_STRIDE, PART_STRIDE } = await import('../public/js/renderer.js');
 const { mat4 } = await import('../fieldkit/core/math.js');
 
 const I = mat4.identity(mat4.create()), COL = [0.1, 0.2, 0.3];
@@ -38,6 +39,25 @@ const cover = (puffs, cap = 0) => {
   return [...softCoverage(d, puffs.length, V, [0, 0, 0], 1 / Math.tan(FOV / 2), HW, 0.06, cap)];
 };
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} against ${b}`);
+test('shape lists: made when a frame first has something for them, drawn in the shapes\' order, emptied when it has nothing', () => {
+  const made = [], sent = [];
+  const L = new ShapeLists((k, n) => { if (k === 9) return null; made.push([k, n]); return { shape: k, count: 0 }; });
+  const send = (t, data, n) => { sent.push([t.shape, data, n]); t.count = Math.min(n, 3); };
+  const w = (o) => Array.from({ length: 12 }, (_, k) => ({ data: 'd' + k, n: o[k] || 0 }));
+  const on = () => L.on.map((t) => [t.shape, t.count]);
+  L.fill(w({}), send);
+  assert.deepEqual([made, sent, on()], [[], [], []], 'an empty frame makes nothing');
+  L.fill(w({ 7: 2, 1: 5 }), send);
+  assert.deepEqual(made, [[1, 5], [7, 2]]); assert.deepEqual(sent, [[1, 'd1', 5], [7, 'd7', 2]]); assert.deepEqual(on(), [[1, 3], [7, 2]]);
+  L.fill(w({ 7: 1, 4: 1, 9: 1 }), send);   // (9: a shape that isn't here, as after a lost context)
+  assert.deepEqual(made, [[1, 5], [7, 2], [4, 1]], 'a list is made once'); assert.deepEqual(on(), [[4, 1], [7, 1]]);
+  assert.equal(L.at.get(1).count, 0, 'one with nothing this frame is empty');
+  L.fill([undefined, { data: 'x', n: 1 }], send);   // (fewer shapes than before: the writers' buckets grow as they're used)
+  assert.deepEqual(on(), [[1, 1]]); assert.equal(L.at.get(7).count, 0);
+  L.fill(null, send);
+  assert.deepEqual(on(), []); assert.equal(L.at.get(1).count, 0);
+});
+
 test('smoke coverage: a puff counts for the part of it on screen', () => {
   const k = 1 / Math.tan(FOV / 2), r = 1, z = 20, ry = r * k / z;
   const one = cover([[0, 0, -z, r]]);

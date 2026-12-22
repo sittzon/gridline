@@ -273,8 +273,31 @@ export function withRelief(base, level, terrainLite = false) {
   return q;
 }
 
-// the instances a Blender mesh's per-frame lists start with (installMeshes): they grow as needed
+// the instances a Blender mesh's per-frame lists start with (ShapeLists): they grow as a frame needs (uploadInstances, up
+// to `max`). Reserved whole they had held ~145 MB of GPU memory, nearly all of it empty, and an iPhone lost its WebGL
+// context to the total
 const INST_START = 16;
+// The moving objects' instances on the GPU: a list a shape (dynShapes, vmShapes, ...: a vertex array over the shape's
+// mesh and a buffer of instances), each made the first time a frame has something for it. Made for every mesh as it
+// arrived, seven lists each, a load had made ~9,200 vertex arrays, as many buffers and ~74,000 attribute calls, nearly
+// all never drawn with, and every frame walked them all ~10 times. `on`: those with something in them now, by shape.
+export class ShapeLists {
+  constructor(make) { this.make = make; this.at = new Map(); this.on = []; }   // make(shape, n): its list, with room for n if it may hold them (null: no such shape here)
+  // buckets: [{ data, n }] by shape (a ShapeWriter's), or none, which empties every list; upload(list, data, n) sets its count
+  fill(buckets, upload) {
+    for (const t of this.on) t.count = 0;
+    this.on.length = 0;
+    if (!buckets) return;
+    for (let k = 0; k < buckets.length; k++) {
+      const b = buckets[k];
+      if (!b || !b.n) continue;
+      let t = this.at.get(k);
+      if (!t) { t = this.make(k, b.n); if (!t) continue; this.at.set(k, t); }
+      upload(t, b.data, b.n);
+      if (t.count) this.on.push(t);
+    }
+  }
+}
 const SHAPE_GEOS = [cubeGeometry, () => cylGeometry(), () => sphereGeometry(), () => capsuleGeometry(), () => domeGeometry()];
 
 // ---------------- foliage geometry (reference trees in metres) ----------------
@@ -854,9 +877,9 @@ export class Renderer {
       if (!finish) continue;
       C.finish[key] = null;
       let img;
-      try { img = await finish(); } catch (e) { console.warn('soldier maps:', e.message); continue; }
+      try { img = await finish(); } catch (e) { if (this.gone) return; console.warn('soldier maps:', e.message); continue; }
       await new Promise(requestAnimationFrame);
-      if (gl.isContextLost()) return;   // (a new renderer takes them from the start)
+      if (this.gone || gl.isContextLost()) return;   // (a new renderer takes them from the start; gone: it already has, main.js rebuildGraphics)
       const t = this.uploadLevels(img, key === 'albedo');
       if (aniso && this.anisoLevel) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.anisoLevel);
       C[key] = t; this.anisoTex = (this.anisoTex || []).map((x) => (x === old ? t : x));
@@ -1182,17 +1205,27 @@ export class Renderer {
     this.staticBoxes = mkBoxVAO(map.boxes.length + 512);       // every static box (the cached shadow map)
     this.staticBoxesView = mkBoxVAO(map.boxes.length + 512);   // the ones in 32 m cells the view frustum sees (main pass)
     this.staticShadowView = mkBoxVAO(map.boxes.length + 512);  // the cells the shadow camera covers (cached shadow map)
-    this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
-    this.dynShadowShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 2000 : 1000, k));
-    this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : 160, k));
-    this.vmGlassShapes = shapeBufs.map((_, k) => mkBoxVAO(16, k));   // (the first-person optics' glass, f.vmGlass: blended after the weapon)
-    this.portraitShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : 160, k));   // (the deploy screen's soldier's weapon: drawPortrait)
+    // (box, prim: a list of boxes', another primitive's room, made whole; mesh: a Blender mesh's at most, growing to it from `first`)
+    const lists = (box, prim, mesh, first = INST_START, lod = false) => new ShapeLists((k, n) => {
+      if (!shapeBufs[k]) return null;
+      if (k < SHAPE_GEOS.length) return mkBoxVAO(k === 0 ? box : prim, k);
+      let c = first; while (c < n) c *= 2;
+      const t = mkBoxVAO(Math.min(c, mesh), k);
+      t.max = mesh; if (lod) t.lod = this.shapeLod[k];
+      return t;
+    });
+    this.dynShapes = lists(8000, 4000, 512, INST_START, true);
+    this.dynShadowShapes = lists(2000, 1000, 256);
+    this.vmShapes = lists(256, 160, 8, 8);
+    this.vmGlassShapes = lists(16, 16, 1, 1);   // (the first-person optics' glass, f.vmGlass: blended after the weapon)
+    this.portraitShapes = lists(256, 160, 8, 8);   // (the deploy screen's soldier's weapon: drawPortrait)
     // still groups (main.js cachedDraw's still): the instances the view frustum holds, drawn in the main pass only, and
     // all of them, cast into the cached shadow map with the static boxes (uploaded when f.still's version moves)
-    this.viewShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
-    this.stillShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
+    this.viewShapes = lists(8000, 4000, 512, INST_START, true);
+    this.stillShapes = lists(8000, 4000, 512, INST_START, true);
     this.stillVersion = -1;
-    this.dynShapesLow = []; this.dynShadowShapesLow = []; this.stillShapesLow = [];
+    this.shapeLod = [];   // a mesh's own level for the LOD view, by shape id
+    this.shapeFar = [];   // the mesh a full or middle one casts its shadow with, its far one, by shape id (drawShapesLow)
     this.shapeRadius = [];   // a mesh shape's reach from its origin, by shape id (main.js culls still instances with it)
     const pillow = (g) => ({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 });
     this.staticBags = mkBoxVAO(4000, 1, null, pillow(pillowGeometry()));
@@ -1351,18 +1384,6 @@ export class Renderer {
       const id = this.shapeBufs.length;
       this.shapeBufs.push({ vb, ib, count: mesh.idx.length, stride: q ? 12 : 28, quant: q ? q.quant : null });
       this.meshBytes = (this.meshBytes || 0) + (q ? q.data.byteLength : mesh.verts.byteLength);
-      // a prop's middle and far meshes are drawn only from its own prop sets (propLevels): their per-frame lists are
-      // token ones. The others start small and grow as a frame needs (uploadInstances, up to `max`): reserved whole -
-      // ~40 KB of buffer at 512 instances, five lists a mesh, ~1000 meshes - they had held ~145 MB of GPU memory, nearly
-      // all of it empty, and an iPhone lost its WebGL context to the total
-      const cap = (n) => (/_l[12]$/.test(name) && PROP_LOOK[name.slice(0, -3)] ? 1 : n);
-      const grow = (n) => { const set = this.makeBoxSet(Math.min(cap(n), INST_START), id); set.max = cap(n); return set; };
-      this.dynShapes.push(grow(512));
-      this.dynShadowShapes.push(grow(256));
-      this.vmShapes.push(this.makeBoxSet(cap(8), id));
-      this.portraitShapes.push(this.makeBoxSet(cap(8), id));
-      this.viewShapes.push(grow(512));
-      this.stillShapes.push(grow(512));
       this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id; fresh.push(name);
       if (performance.now() - batchStart > 4) {
@@ -1379,14 +1400,12 @@ export class Renderer {
         MESH[n] = id; this.meshRadius[n] = this.shapeRadius[id]; changed.push(n);
       }
       // its own meshes' level for the LOD view: _l1 / _l2, or 0 for a full mesh that has them (none: no levels)
-      for (const [id, lod] of [[full, levels ? 0 : undefined], [l1, 1], [l2, 2]]) if (id !== undefined) for (const set of [this.dynShapes[id], this.viewShapes[id], this.stillShapes[id]]) set.lod = lod;
-      // the far mesh's geometry for its full and middle ones' shadows (drawShapesLow), once both are here
-      if (l2 !== undefined) for (const id of [full, l1]) {
-        if (id === undefined || this.dynShapesLow[id]) continue;
-        this.dynShapesLow[id] = this.makeBoxSet(512, l2, this.dynShapes[id].ib);
-        this.dynShadowShapesLow[id] = this.makeBoxSet(256, l2, this.dynShadowShapes[id].ib);
-        this.stillShapesLow[id] = this.makeBoxSet(512, l2, this.stillShapes[id].ib);
+      for (const [id, lod] of [[full, levels ? 0 : undefined], [l1, 1], [l2, 2]]) if (id !== undefined) {
+        this.shapeLod[id] = lod;
+        for (const L of [this.dynShapes, this.viewShapes, this.stillShapes]) { const t = L.at.get(id); if (t) t.lod = lod; }
       }
+      // the far mesh's geometry for its full and middle ones' shadows (drawShapesLow), once both are here
+      if (l2 !== undefined) for (const id of [full, l1]) if (id !== undefined) this.shapeFar[id] ??= l2;
     }
     // a prop set is bound to its meshes (and its levels' and shadow's): made again at the new ones
     for (const n of changed) delete this.propSets[n.replace(/_l[12]$/, '')];
@@ -3251,7 +3270,7 @@ export class Renderer {
     if (this.cullEyeLive) p.v4('uCullEye', this.mainPass && this.cullEye && target.shape === 0 ? this.cullEye : NO_TINT);
     if (this.lodLive && p === this.programs.box) {
       const hl = this.highlight;
-      if (hl) p.v4('uLodTint', hl.shape === target.shape && (this.dynShapes[target.shape] === target || this.vmShapes?.[target.shape] === target) ? hlPulse() : HL_DIM);
+      if (hl) p.v4('uLodTint', hl.shape === target.shape && (this.dynShapes.at.get(target.shape) === target || this.vmShapes.at.get(target.shape) === target) ? hlPulse() : HL_DIM);
       else if (this.lodView && target === this.staticBoxesView) p.v4('uLodTint', this.lodBoxTint);   // (buildings: by size on screen, BOX_FS)
       else this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, target.count);
     }
@@ -3261,8 +3280,16 @@ export class Renderer {
     gl.drawElementsInstanced(gl.TRIANGLES, target.idxCount, gl.UNSIGNED_SHORT, 0, target.count);
     this.stats.draws++; this.stats.tris += (target.idxCount / 3) * target.count;
   }
-  drawShapes(p, list) { for (const t of list) this.drawBoxes(p, t); }
-  drawShapesLow(p, list, low) { for (let k = 0; k < list.length; k++) { const l = low[k]; if (l) { l.count = list[k].count; this.drawBoxes(p, l); } else this.drawBoxes(p, list[k]); } }
+  drawShapes(p, lists) { for (const t of lists.on) this.drawBoxes(p, t); }
+  // for the shadow map: a full or middle mesh's instances drawn with its far mesh, by a vertex array made at its first cast
+  drawShapesLow(p, lists) {
+    for (const t of lists.on) {
+      const far = this.shapeFar[t.shape];
+      if (far === undefined) { this.drawBoxes(p, t); continue; }
+      const l = t.low || (t.low = this.makeBoxSet(t.capacity, far, t.ib));
+      l.count = t.count; this.drawBoxes(p, l);
+    }
+  }
   // f.cloths: [{ x, y, z (top of flag at pole), dir: [x, z], wind, col, emblem, letter, pulse, phase }]
   // shadow: for the shadow map (only the cloths its area reaches), else the main pass (only those in view). Every cloth
   // on the map - the flags', the radio masts' - had been drawn in every pass, a draw each (seen with the level
@@ -3738,17 +3765,18 @@ export class Renderer {
     }
 
     // f.dyn / f.vm: { buckets: [{ data, n }] } per SHAPE
-    this.dynShapes.forEach((t, k) => { const b = f.dyn.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
-    this.dynShadowShapes.forEach((t, k) => { const b = f.dynShadow && f.dynShadow.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
-    this.viewShapes.forEach((t, k) => { const b = f.dynView && f.dynView.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
+    const send = this._send || (this._send = (t, data, n) => this.uploadInstances(t, data, n));
+    this.dynShapes.fill(f.dyn.buckets, send);
+    this.dynShadowShapes.fill(f.dynShadow?.buckets, send);
+    this.viewShapes.fill(f.dynView?.buckets, send);
     if (f.still && f.still.version !== this.stillVersion) {   // what stands still changed (a cut-off band, a crater under it, a mast down): re-cast at once
       this.stillVersion = f.still.version;
-      this.stillShapes.forEach((t, k) => { const b = f.still.w.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
+      this.stillShapes.fill(f.still.w.buckets, send);
       this.shadowStaticDirty = true; this.shadowMoved = true;
-    } else if (!f.still && this.stillVersion !== -1) { this.stillVersion = -1; for (const t of this.stillShapes) t.count = 0; this.shadowStaticDirty = true; }
-    this.vmShapes.forEach((t, k) => { const b = f.vm.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
-    this.vmGlassShapes.forEach((t, k) => { const b = f.vmGlass?.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
-    const pq = this.portraitReq; if (pq) this.portraitShapes.forEach((t, k) => { const b = pq.shapes.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
+    } else if (!f.still && this.stillVersion !== -1) { this.stillVersion = -1; this.stillShapes.fill(null); this.shadowStaticDirty = true; }
+    this.vmShapes.fill(f.vm.buckets, send);
+    this.vmGlassShapes.fill(f.vmGlass?.buckets, send);
+    if (this.portraitReq) this.portraitShapes.fill(this.portraitReq.shapes.buckets, send);
     this.flushSplats();
     if (f.benders) this.benders.set(f.benders);
     if (!this.skip?.bonesOnce) this.uploadBones(f.chars);   // (BF.bench 'bonesOnce': the soldiers keep the bones already uploaded - what re-uploading them each frame costs)
@@ -3778,7 +3806,7 @@ export class Renderer {
       this.drawBoxes(P.boxD, this.staticShadowView);
       this.drawBoxes(P.boxD, this.staticBagsAll);
       for (const name in this.propSets) { const set = this.propSets[name]; if (set.sh && !NO_SHADOW.has(name)) this.drawBoxes(P.boxD, set.sh); }
-      this.drawShapesLow(P.boxD, this.stillShapes, this.stillShapesLow);
+      this.drawShapesLow(P.boxD, this.stillShapes);
     }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.shadowStaticFbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.shadowFbo);
@@ -3786,8 +3814,8 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
     this.pmark('shadowDyn');
     P.boxD.use().m4('uViewProj', this.lightVP);
-    this.drawShapesLow(P.boxD, this.dynShapes, this.dynShapesLow);
-    this.drawShapesLow(P.boxD, this.dynShadowShapes, this.dynShadowShapesLow);
+    this.drawShapesLow(P.boxD, this.dynShapes);
+    this.drawShapesLow(P.boxD, this.dynShadowShapes);
     this.drawCharacters(f.chars, true);
     gl.disable(gl.CULL_FACE);
     P.flagD.use().m4('uViewProj', this.lightVP);
@@ -3810,8 +3838,8 @@ export class Renderer {
       const VP = this.lightVP; this.lightVP = this.lightVPPrev;
       gl.enable(gl.CULL_FACE);
       P.boxD.use().m4('uViewProj', this.lightVP);
-      this.drawShapesLow(P.boxD, this.dynShapes, this.dynShapesLow);
-      this.drawShapesLow(P.boxD, this.dynShadowShapes, this.dynShadowShapesLow);
+      this.drawShapesLow(P.boxD, this.dynShapes);
+      this.drawShapesLow(P.boxD, this.dynShadowShapes);
       this.drawCharacters(f.chars, true);
       gl.disable(gl.CULL_FACE);
       P.flagD.use().m4('uViewProj', this.lightVP);
@@ -4048,7 +4076,7 @@ export class Renderer {
     gl.depthMask(true);
 
     this.pmark('viewmodel');
-    this.vmDrawn = !sk.viewmodel && (this.vmShapes.some((t) => t.count) || !!(f.chars && f.chars.vm));   // (the depth of field's aim needs the scene's depth cleared under it)
+    this.vmDrawn = !sk.viewmodel && (this.vmShapes.on.length > 0 || !!(f.chars && f.chars.vm));   // (the depth of field's aim needs the scene's depth cleared under it)
     if (this.vmDrawn) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       mat4.perspective(this.vmProj, cam.vmFov || 0.95, aspect, 0.01, 10);
@@ -4097,7 +4125,7 @@ export class Renderer {
         this.stats.draws++; this.stats.tris += AM.count / 3;
         gl.enable(gl.CULL_FACE);
       }
-      if (this.vmGlassShapes.some((t) => t.count)) {   // the optics' glass (MAT.LENS): over the weapon, blended - mostly clear, the
+      if (this.vmGlassShapes.on.length) {   // the optics' glass (MAT.LENS): over the weapon, blended - mostly clear, the
         // coating's tint and the sky's reflection toward a grazing look; alpha kept as the scene's (the open-sky mask)
         gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);   // (BOX_FS writes premultiplied colour)
         gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4);   // (pulled toward the eye: a pane lies just off its optic's body)

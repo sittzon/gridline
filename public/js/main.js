@@ -453,6 +453,9 @@ canvas.addEventListener('webglcontextrestored', () => {
 async function rebuildGraphics() {
   glLoss.rebuilding = true;
   const old = renderer, t0 = performance.now();
+  // the old one's soldier maps still being encoded are given up: the new one's had waited behind them, ~3 s a map, with the
+  // picture gone meanwhile (26 s, a loss in a browser's first half minute), and were uploaded to textures long lost
+  old.gone = true; CHARS?.maps?.stop();
   startShaders(canvas);   // (handed to the driver again, compiling side by side while the rest is made)
   for (const k of Object.keys(MESH)) delete MESH[k];   // (the names point at the old renderer's shape ids)
   // (a renderer given a map stands every tree up, unburnt: those felled, charred or alight are put back as they were -
