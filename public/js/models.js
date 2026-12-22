@@ -74,12 +74,23 @@ const C_TANKWHEEL = [0.15, 0.15, 0.13], C_OLIVE = [0.17, 0.18, 0.14], C_HUB = [0
 
 // Instance writer with one bucket per primitive shape. Bucket 0 (boxes) is also exposed as
 // data / n / cap so code that writes raw box instances (debris) keeps working.
+// A bucket's array is made as it's first written to and doubles as it fills, up to its cap (caps: the primitives', meshCap:
+// a Blender mesh's): given whole to every mesh numbered below the highest one written, the frame's four writers had held
+// ~124 MB for ~2,200 instances. Code that writes into b.data itself asks for the room first (fitBucket).
+const NO_INST = new Float32Array(0), FIRST_ROOM = 8;
+// bucket b's array made big enough for n instances in all (or its cap, if that's fewer); what's in it stays
+export function fitBucket(b, n) {
+  const room = b.data.length / BOX_STRIDE;
+  if (n <= room || room >= b.cap) return b;
+  const d = new Float32Array(Math.min(b.cap, Math.max(n, room * 2, FIRST_ROOM)) * BOX_STRIDE);
+  d.set(b.data); b.data = d;
+  return b;
+}
 export class ShapeWriter {
-  constructor(caps, meshCap = 512) { this.meshCap = meshCap; this.buckets = caps.map((cap) => ({ data: new Float32Array(cap * BOX_STRIDE), n: 0, cap })); }
+  constructor(caps, meshCap = 512) { this.meshCap = meshCap; this.buckets = caps.map((cap) => ({ data: NO_INST, n: 0, cap })); }
   bucket(k) {
-    let b = this.buckets[k];
-    if (!b) { while (this.buckets.length <= k) this.buckets.push({ data: new Float32Array(this.meshCap * BOX_STRIDE), n: 0, cap: this.meshCap }); b = this.buckets[k]; }
-    return b;
+    while (this.buckets.length <= k) this.buckets.push({ data: NO_INST, n: 0, cap: this.meshCap });
+    return this.buckets[k];
   }
   get data() { return this.buckets[0].data; }
   get n() { return this.buckets[0].n; }
@@ -95,7 +106,9 @@ export class ShapeWriter {
     // same sums, in the same order, as composing T (no turn: its zeros add nothing) and the full product, without 6
     // trig calls, 64 multiplies and a copy (thousands a frame: vehicles, wires, weapons, the showpieces). The scale and
     // offset rounded to f32 as T held them
-    const d = b.data, o = b.n * BOX_STRIDE, p = parent, fr = Math.fround;
+    const o = b.n * BOX_STRIDE, p = parent, fr = Math.fround;
+    if (o >= b.data.length) fitBucket(b, b.n + 1);
+    const d = b.data;
     const kx = fr(sx), ky = fr(sy), kz = fr(sz), qx = fr(ox), qy = fr(oy), qz = fr(oz);
     d[o] = p[0] * kx; d[o + 1] = p[1] * kx; d[o + 2] = p[2] * kx; d[o + 3] = tx;
     d[o + 4] = p[4] * ky; d[o + 5] = p[5] * ky; d[o + 6] = p[6] * ky; d[o + 7] = ty;
@@ -115,7 +128,9 @@ export class ShapeWriter {
     if (b.n >= b.cap) return;
     const h2 = dx * dx + dz * dz, h = Math.sqrt(h2), L = Math.sqrt(h2 + dy * dy) || 1e-6;
     const cy = h > 1e-9 ? -dz / h : 1, sy = h > 1e-9 ? -dx / h : 0, cp = h / L, sp = dy / L;
-    const d = b.data, o = b.n * BOX_STRIDE;
+    const o = b.n * BOX_STRIDE;
+    if (o >= b.data.length) fitBucket(b, b.n + 1);
+    const d = b.data;
     d[o] = cy * w; d[o + 1] = 0; d[o + 2] = -sy * w; d[o + 3] = 0;
     d[o + 4] = sy * sp * w; d[o + 5] = cp * w; d[o + 6] = cy * sp * w; d[o + 7] = 0;
     d[o + 8] = sy * cp * L; d[o + 9] = -sp * L; d[o + 10] = cy * cp * L; d[o + 11] = 0;
@@ -127,6 +142,7 @@ export class ShapeWriter {
     const b = this.buckets[shape] || this.bucket(shape);
     if (b.n >= b.cap) return;
     const o = b.n * BOX_STRIDE;
+    if (o >= b.data.length) fitBucket(b, b.n + 1);
     b.data.set(m, o);
     b.data[o + 3] = 0; b.data[o + 7] = 0;
     b.data[o + 16] = col[0]; b.data[o + 17] = col[1]; b.data[o + 18] = col[2]; b.data[o + 19] = mat;
@@ -1510,7 +1526,7 @@ function trackPath(C) {   // C: the circles the track wraps, in order: [z, y, ra
 // runs in the far one), 42 triangles a link; their shadows from tank_link_l2, one box
 function trackLinks(w, parent, TRACK_PATH, x, s, col, mat) {
   let k = 0;
-  const b = w.bucket(MESH.tank_link), d = b.data, p = parent;
+  const b = w.bucket(MESH.tank_link), d = fitBucket(b, b.n + TRACK_PATH.count).data, p = parent;
   const p0 = p[0], p1 = p[1], p2 = p[2], p4 = p[4], p5 = p[5], p6 = p[6], p8 = p[8], p9 = p[9], p10 = p[10];
   const ox = p0 * x + p[12], oy = p1 * x + p[13], oz = p2 * x + p[14];   // (the track's own x carried through once)
   s = ((s % TRACK_PATH.pitch) + TRACK_PATH.pitch) % TRACK_PATH.pitch;

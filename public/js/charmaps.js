@@ -1,0 +1,53 @@
+// The soldiers' maps (a class's albedo and normal map) on their way to the GPU, for a device that has a block format
+// for them and wasn't served them compressed (desktops; phones and tablets load the build's own, characters.js etc2).
+// Fetched, decoded, encoded and kept by a worker (texcompress-worker.js): BC7 where the GPU has it, else ETC2 + EAC, a
+// quarter of RGBA8's memory (12 maps at 2048: ~67 MB against ~270 with mips) and of what the skin shader reads.
+// The first load in a browser draws the maps at half their size while the worker encodes them one after another (~3 s a
+// map); every load after that gets the kept blocks at once. The page's own thread only uploads: reading each map back
+// for the encoder had cost it ~1 s in all, a freeze of ~130 ms a map through the first half minute of play.
+import { deviceClass } from '/fieldkit/gfx/device.js';
+import { devFlag } from './devflags.js';
+
+// the format to encode in on this GPU, or null: as they are. Not on a phone or tablet unless asked for (?texc=etc2):
+// encoding in JS held a fast core at ~90% for a minute or more there (an iPhone 12 mini), and the build's own are
+// there for them. ?texc=0 keeps RGBA8, ?texc=bc7 / etc2 picks one
+export function charMapFormat(gl) {
+  const want = devFlag('texc') || (deviceClass() === 'desktop' ? '' : '0');
+  if (want === '0' || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null;
+  if (want !== 'etc2' && gl.getExtension('EXT_texture_compression_bptc')) return 'bc7';
+  return want !== 'bc7' && gl.getExtension('WEBGL_compressed_texture_etc') ? 'etc2' : null;
+}
+
+const IDLE = 10000;   // ms with nothing asked before the worker goes (its memory with it); another is started when needed
+export class CharMaps {
+  constructor(fmt) { this.fmt = fmt; this.jobs = new Map(); this.id = 0; this.keys = new Set(); this.worker = null; this.stats = { fmt, kept: 0, encoded: 0 }; }
+  ask(op, more) {
+    clearTimeout(this.idle);
+    if (!this.worker) {
+      const w = this.worker = new Worker('/js/texcompress-worker.js', { type: 'module' });
+      w.onmessage = ({ data }) => {
+        const j = this.jobs.get(data.id); this.jobs.delete(data.id);
+        if (!this.jobs.size) this.idle = setTimeout(() => this.stop(), IDLE);
+        if (data.error) j?.reject(new Error(data.error)); else j?.resolve(data);
+      };
+      w.onerror = (e) => { e.preventDefault?.(); this.stop(new Error(e.message || 'the texture worker failed')); };
+    }
+    return new Promise((resolve, reject) => { const id = ++this.id; this.jobs.set(id, { resolve, reject }); this.worker.postMessage({ id, op, fmt: this.fmt, ...more }); });
+  }
+  stop(err) {
+    clearTimeout(this.idle); this.worker?.terminate(); this.worker = null;
+    const left = [...this.jobs.values()]; this.jobs.clear();
+    for (const j of left) j.reject(err || new Error('stopped'));
+  }
+  // a map as renderer.uploadMap takes it ({ width, height, fmt, levels }); with `finish` where these are the half-size
+  // ones to draw with meanwhile: () => the finished map
+  async load(url) {
+    const { img, key } = await this.ask('load', { url });
+    if (key) this.keys.add(key);
+    if (img.fmt === this.fmt) this.stats.kept++;
+    else img.finish = async () => { const r = await this.ask('encode', { url }); this.stats.encoded++; return r.img; };
+    return img;
+  }
+  // everything this session uses is in: what's kept of maps it doesn't (a build's before) goes
+  done() { return this.keys.size ? this.ask('prune', { keys: [...this.keys] }).catch(() => {}) : null; }
+}

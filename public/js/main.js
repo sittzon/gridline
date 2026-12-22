@@ -2,9 +2,10 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, fitBucket, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
 import { loadCharacters, loadFullLevel, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
+import { CharMaps, charMapFormat } from './charmaps.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
@@ -142,6 +143,9 @@ music.off = devFlag('music') === '0' || document.querySelector('meta[name="gl-mu
 // under 25% of its tickets and behind) and the last tickets (either side nearly out) - which also stand in for the
 // score on the deploy screen while that holds (musicLevel). Fetched once the world is up (they aren't on the title).
 const cues = { start: new MusicTrack(), won: new MusicTrack(), lost: new MusicTrack(), losing: new MusicTrack(), last: new MusicTrack() };
+// on a phone or tablet the looping ones let go of their decoded audio (the score's 44 MB, the beds' 25) once they've been
+// silent this long: a life in the field, most of the time; dying sooner than that decodes nothing
+if (deviceClass() !== 'desktop') for (const t of [music, cues.losing, cues.last]) t.release = 45;
 const soundManifest = fetch('/sounds/sounds.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))));
 soundManifest.then((m) => { if (!music.off) music.load(m.music?.battle, '/sounds/', m.formats).then(() => boot('music downloaded')); }, () => {});
 function loadCues() {
@@ -272,7 +276,7 @@ function cachedDraw(id, key, w, fn, still = false) {
     for (let pi = 0; pi < c.parts.length; pi++) {
       const k = c.parts[pi][0], d = c.parts[pi][1], b = w.bucket(k), n = d.length / BOX_STRIDE;
       if (b.n + n > b.cap) continue;
-      b.data.set(d, b.n * BOX_STRIDE); b.n += n;
+      fitBucket(b, b.n + n).data.set(d, b.n * BOX_STRIDE); b.n += n;
     }
     return;
   }
@@ -336,7 +340,7 @@ function copyVisible(c) {
       if (i < n && (all || renderer.sphereVisible(s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3]))) { if (run < 0) run = i; continue; }
       if (run < 0) continue;
       const m = Math.min(i - run, b.cap - b.n);   // (the run up to here, as far as the bucket holds)
-      if (m > 0) { copyF32(b.data, b.n * BOX_STRIDE, d, run * BOX_STRIDE, (run + m) * BOX_STRIDE); b.n += m; }
+      if (m > 0) { copyF32(fitBucket(b, b.n + m).data, b.n * BOX_STRIDE, d, run * BOX_STRIDE, (run + m) * BOX_STRIDE); b.n += m; }
       run = -1;
     }
   }
@@ -356,7 +360,7 @@ function endStill() {
     stillW.reset();
     for (const c of stillCast) for (const [k, d] of c.parts) {
       const b = stillW.bucket(k), n = Math.min(d.length / BOX_STRIDE, b.cap - b.n);
-      if (n > 0) { b.data.set(d.subarray(0, n * BOX_STRIDE), b.n * BOX_STRIDE); b.n += n; }
+      if (n > 0) { fitBucket(b, b.n + n).data.set(d.subarray(0, n * BOX_STRIDE), b.n * BOX_STRIDE); b.n += n; }
     }
     stillFrame.version++;
   }
@@ -449,7 +453,11 @@ async function rebuildGraphics() {
   const old = renderer, t0 = performance.now();
   startShaders(canvas);   // (handed to the driver again, compiling side by side while the rest is made)
   for (const k of Object.keys(MESH)) delete MESH[k];   // (the names point at the old renderer's shape ids)
+  // (a renderer given a map stands every tree up, unburnt: those felled, charred or alight are put back as they were -
+  // with its fire gone and the tree still in burns, wildfire had thrown every frame from then on and the picture stood)
+  const trees = [...map.trees, ...map.bushes].filter((t) => t.fallTarget || t.burn || t.fire).map((t) => [t, { fallTarget: t.fallTarget, fall: t.fallTarget, fallDir: t.fallDir, burn: t.burn, fire: t.fire }]);
   renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto');
+  for (const [t, was] of trees) Object.assign(t, was);
   renderer.titleLight = old.titleLight; renderer.setPostFx(settings.post); renderer.stageMark = pm;
   if (gov) { renderer.maxScale = targetScale(gpuPolicy()); gov.apply(gov.state); } else { renderer.maxScale = old.maxScale; renderer.absScale = old.absScale; }
   renderer.resize(true);
@@ -496,7 +504,7 @@ async function streamDetail() {
     if (pack.name === devFlag('meshes')) await new Promise(() => {});   // dev: ?meshes=far stops after that pack (what a slow connection shows meanwhile)
   }, detailFiles.meshes, { onManifest: (m) => { showMeshes.manifest = m; } }).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => firstPack());
   try {
-    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps(), lean: leanChars(), etc2: etc2Maps() })
+    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps(), lean: leanChars(), etc2: etc2Maps(), maps: charMaps() })
       .then((c) => { boot('characters downloaded'); return c; })]);
     await renderer.initCharacters(characters);
     boot('characters installed');
@@ -555,6 +563,8 @@ function etc2Maps() {
   const q = devFlag('etc2');
   return q !== '0' && smallMaps() && (q === '1' || deviceClass() !== 'desktop') && typeof DecompressionStream === 'function' && !!renderer?.gl?.getExtension('WEBGL_compressed_texture_etc');
 }
+// the soldiers' maps compressed by a worker and kept for the next load, where the device wants that (charmaps.js: desktops)
+function charMaps() { const fmt = !etc2Maps() && renderer && charMapFormat(renderer.gl); return fmt ? new CharMaps(fmt) : null; }
 function leanChars() { const q = devFlag('l0'); return q === null ? deviceClass() !== 'desktop' : q === '0'; }
 let fullLevel = null;
 function wantFullLevel() {
@@ -898,7 +908,7 @@ function instReplay(st, w, p, far, mid, dx, dy, dz) {
   for (let j = 0; j < K.np; j++) {
     const P = K.parts[j], k = P[0], at = P[1], m = P[2], b = w.bucket(k);
     if (b.n + m > b.cap) continue;
-    const d = b.data, src = K.data;
+    const d = fitBucket(b, b.n + m).data, src = K.data;
     let o = b.n * BOX_STRIDE;
     for (let i = at; i < at + m; i++, o += BOX_STRIDE) {
       const s0 = i * BOX_STRIDE;
@@ -980,7 +990,7 @@ function portraitSoldier() {
     const n0 = before[k] ?? 0;
     if (b.n <= n0) return;
     const t = pw.bucket(k), n = Math.min(b.n - n0, t.cap);
-    t.data.set(b.data.subarray(n0 * BOX_STRIDE, (n0 + n) * BOX_STRIDE)); t.n = n; b.n = n0;
+    fitBucket(t, n).data.set(b.data.subarray(n0 * BOX_STRIDE, (n0 + n) * BOX_STRIDE)); t.n = n; b.n = n0;
   });
   const rect = one || line.rect;
   renderer.portraitReq = { rect, shapes: pw, tags: line ? tags : null,
@@ -1632,7 +1642,7 @@ function battleAmbience(eye, dt) {
 // The server says when each catches (E.BURN, with its burn time) and goes out; the client plays the flames, smoke,
 // firelight and crackle from that, chars the ground under it and burns the foliage away (t.burn 0..1: the leaves
 // brown, thin and drop, the bark blackens: renderer.cullFoliage packs it into the instance for TREE_VS).
-const burns = [];   // trees and bushes alight, or gone out and still smoking: each carries .fire = { kind, t0, dur, out, heat, puff, crack }
+const burns = [];   // trees and bushes alight, or gone out and still smoking: each carries .fire = { kind, t0, dur, out, heat, puff }
 const fuelOf = (kind, i) => (kind === 0 ? map.trees : map.bushes)[i];
 // heat 0..1 over a burn's life, as server/wildfire.js has it: catching over the first 15%, full to 60%, dying down
 const fireHeat = (age, dur) => (age < 0 || age >= dur ? 0 : age / dur < 0.15 ? age / dur / 0.15 : age / dur < 0.6 ? 1 : 1 - (age / dur - 0.6) / 0.4);
@@ -1640,7 +1650,7 @@ function scorchUnder(t, kind) { renderer.splat(t.x, t.z, t.r * (kind === 0 ? 1.1
 function catchFire(kind, i, dur, age = 0) {
   const t = fuelOf(kind, i);
   if (!t || t.fire) return;
-  t.fire = { kind, t0: G.time - age, dur, out: 0, heat: 0, puff: 0, crack: Math.random() };
+  t.fire = { kind, t0: G.time - age, dur, out: 0, heat: 0, puff: 0 };
   t.burn = Math.max(t.burn || 0, Math.min(1, age / dur * 1.15));
   burns.push(t);
   scorchUnder(t, kind);
@@ -1657,8 +1667,14 @@ function charred(kind, i) {   // burnt out before we came: black and bare, the g
   t.burn = 1;
   scorchUnder(t, kind);
 }
+// the fires within earshot this frame ({ id, x, y, z, k: how fiercely, 0..1 }), for audio.fires; the records reused
+const fireList = [], firePool = [];
+function hearFire(id, x, y, z, k) {
+  const o = firePool[fireList.length] || (firePool[fireList.length] = {});
+  o.id = id; o.x = x; o.y = y; o.z = z; o.k = k; fireList.push(o);
+}
 function wildfire(eye, dt) {
-  let lights = 0, sounds = 0;
+  let lights = 0;
   for (let n = burns.length - 1; n >= 0; n--) {
     const t = burns[n], f = t.fire, age = G.time - f.t0, tree = f.kind === 0;
     f.heat = f.out ? 0 : fireHeat(age, f.dur);
@@ -1687,8 +1703,7 @@ function wildfire(eye, dt) {
       }
       if (f.heat > 0.4) fx.fire(t.x, t.y + 0.1, t.z, 0.5 * f.heat, dt, false);
     } else fx.fire(t.x, t.y + t.h * 0.25, t.z, 0.6 * f.heat * Math.min(1.3, t.r), dt, light);
-    // crackle and roar: the nearest few, now and then
-    if (d < 70 && sounds < 3 && (f.crack -= dt * (1.5 + 2.5 * f.heat)) <= 0) { f.crack = 0.4 + Math.random() * 0.8; sounds++; audio.fireCrackle([t.x, t.y + (tree ? t.h * 0.5 : 0.5), t.z], f.heat * (tree ? 1 : 0.6)); }
+    if (d < 70) hearFire(t, t.x, t.y + (tree ? t.h * 0.5 : 0.5), t.z, f.heat * (tree ? 1 : 0.6));
   }
 }
 
@@ -1701,7 +1716,7 @@ function igniteDrum(id, left) {
   const d = drums.get(id);
   if (d) { d.end = G.time + left; return; }
   const p = map.props.find((q) => q.t === 'barrel' && q.boxId === id);
-  if (p && map.alive[id]) drums.set(id, { p, t0: G.time - Math.max(0, BARREL.fuse[0] - left) * 0.5, end: G.time + left, crack: 0, puff: 0 });
+  if (p && map.alive[id]) drums.set(id, { p, t0: G.time - Math.max(0, BARREL.fuse[0] - left) * 0.5, end: G.time + left, puff: 0 });
 }
 function clearDrums() { for (const d of drums.values()) d.p.char = 0; drums.clear(); for (const p of map.props) if (p.char) p.char = 0; }
 const drumHeat = (d) => clamp((G.time - d.t0) / 1.5, 0.35, 1) + clamp(1 - (d.end - G.time) / 1.2, 0, 1) * 0.8;
@@ -1721,7 +1736,7 @@ function burnDrums(eye, dt) {
       fx.spawn({ x: p.x, y: p.y + 1.5, z: p.z, vx: (Math.random() - 0.5) * 0.5, vy: 2.2 + Math.random(), vz: (Math.random() - 0.5) * 0.5, type: 0, s0: 0.9, s1: 3.5 + Math.random() * 2, life: 3.5 + Math.random() * 2,
         c0: [0.04, 0.038, 0.035], c1: [0.14, 0.135, 0.13], a: 0.85, drag: 0.3, fadeIn: 0.1 });
     }
-    if (far < 80 && (d.crack -= dt) <= 0) { d.crack = 0.45; audio.fireCrackle([p.x, p.y + 0.6, p.z], Math.min(1, 0.7 * k)); }
+    if (far < 80) hearFire(d, p.x, p.y + 0.6, p.z, 0.25 + 0.25 * k);
   }
   if (charred) renderer.patchProps(charred, false);
 }
@@ -8399,7 +8414,7 @@ function frameBody(now) {
   audio.setWeather(G.env.windSpeed * (snowing() ? 1.25 : sandy() ? 1.15 + G.env.rain * 0.9 : 1), snowing() || sandy() ? 0 : G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP && inVeh.type !== VT.BOAT), G.env.time);   // snow falls silently; the wind carries it
   weatherEffects(eye, dt);
   battleAmbience(eye, dt);
-  wildfire(eye, dt); burnDrums(eye, dt);
+  wildfire(eye, dt); burnDrums(eye, dt); audio.fires(fireList, G.frame); fireList.length = 0;
 
   pm('camera+fx');
   // ---- dynamic instances ----
@@ -8562,7 +8577,7 @@ function frameBody(now) {
   updateBanner(dt);
   if (cpu.c.dressing) driftLeaves(dt, eye);
   updateLooseProps(dt); drawLooseProps(); pm('w.leaves+loose');
-  dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);
+  dyn.n = fx.writeDebris(fitBucket(dyn.buckets[0], dyn.n + fx.debris.length).data, dyn.n, dyn.cap);
 
   pm('world');
   // ---- viewmodel ----
@@ -8914,7 +8929,7 @@ function renderMenu(dt) {
     renderer.splat(x, z, 4, 4, 0, 0, 0.8, 0.6);
   }
   fx.update(dt, renderer.E.wind);
-  dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);
+  dyn.n = fx.writeDebris(fitBucket(dyn.buckets[0], dyn.n + fx.debris.length).data, dyn.n, dyn.cap);
   map.flags.forEach((f, i) => { flagUniform.set([f.x, f.z, G.flags[i].owner, G.flags[i].cap], i * 4); });
   renderer.render({
     time: G.time, dt, env: G.env, cam: { pos: eye, yaw, pitch, roll: 0, fov: 1.0 },

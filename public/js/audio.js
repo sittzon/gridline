@@ -6,6 +6,9 @@ import { AudioCore } from '/fieldkit/audio/core.js';
 // the distant one-shots' budget: perMin a minute on average, up to burst at once; near: metres under which one counts half
 const FAR_BOOMS = { perMin: 36, burst: 6, near: 700 };
 const ROCKETS = 6;   // rockets in flight heard at once (rocketFlight)
+const FIRES = 3;   // fires with a voice of their own (fires)
+// its layers' levels, with the recorded fire and without (fitted, band by band, to the bursts it was before)
+const FIRE_MIX = { recorded: { roar: 0.058, hiss: 0.028, pops: 0.72, rec: 0.57 }, synth: { roar: 0.19, hiss: 0.043, pops: 0.64 } };
 const IMPACTS = ['impact_dirt', 'impact_wood', 'impact_stone', 'impact_metal', 'impact_glass'];
 
 // the least time between two of one interface sound (Audio.ui), by kind
@@ -19,7 +22,7 @@ export class Audio extends AudioCore {
   // the buffers made from the synthesis (_pulses, _squeal...) play in any context and are kept
   forget() {
     this._uiBus = null; this.weatherGain = this.wind = this.rainNode = this.leaves = this.amb = null;
-    this.engines = null; this.planes = null; this.rockets = null; this.skidNode = null; this._skidQuiet = false;
+    this.engines = null; this.planes = null; this.rockets = null; this.burning = null; this.skidNode = null; this._skidQuiet = false;
     this._wxWind = this._wxRain = this._wxIn = undefined; this.isUnder = false;
     this.lastLoud = 0; this._farT = undefined; this._far = undefined; this._ambT = undefined; this._uiLast = null;
   }
@@ -480,32 +483,83 @@ export class Audio extends AudioCore {
       this._metal(o, w, [f * 1.6, f * 2.35], 0.04, 0.035);
     }
   }
-  // a burning tree or bush (k: how fiercely, 0..1), played every half second or so while it's near: a breath of
-  // low roar under a scatter of dry pops and sap spits. Background (amb): it never takes a voice from the fighting.
-  fireCrackle(pos, k = 1) {
-    const c = this._chain(pos, 0.35 + 0.35 * k, 90, 0, true);
-    if (!c) return;
-    const o = c.out, t = c.when;
-    // the recorded fire (fire_burn): a second or so of it from a point of its own, faded in and out - the calls come
-    // every half second to a second, so they run into each other as one fire; the synth's pops thinned out over it
-    if (this._hasSample('fire_burn')) {
-      const g = this.ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.6 * (0.5 + 0.5 * k), t + 0.25); g.gain.setValueAtTime(0.6 * (0.5 + 0.5 * k), t + 0.85); g.gain.linearRampToValueAtTime(0, t + 1.2);
-      g.connect(o);
-      const src = this.samples.play(this.ctx, g, t, 'fire_burn', { loop: true, rate: 0.95 + Math.random() * 0.1 });
-      if (src) { src.stop(t + 1.25); src.onended = () => g.disconnect(); k *= 0.4; }
-      else g.disconnect();
+  // the fires within earshot (main.js wildfire, burnDrums; every frame, [] when there are none): list of { id, x, y, z,
+  // k: how fiercely, 0..1 }. The FIRES nearest each have a looping voice of their own - a breath of low roar, a hiss and
+  // the recorded fire (fire_burn) under a scatter of dry pops and sap spits (_popsBuffer) - and the nearest carries the
+  // rest of a burning wood, a little louder for it. Their loudness follows the fire a few times a second; nothing is
+  // made while they burn. (A burst of a dozen nodes per fire every quarter second had been a fourteenth of a frame's
+  // CPU near a wood alight, for every tree of it.) Background: they never take a voice from the fighting (loopLoad)
+  fires(list, frame) {
+    if (!this._live() || !this.brown || (!list.length && !this.burning?.size)) return;
+    const ctx = this.ctx, t = ctx.currentTime, L = this.listener, V = this.burning ||= new Map();
+    let all = 0, near = 0;
+    for (const f of list) {
+      f.d = Math.sqrt((f.x - L.x) ** 2 + (f.y - L.y) ** 2 + (f.z - L.z) ** 2);
+      f.rank = f.d * (V.has(f.id) ? 0.8 : 1);   // (one with a voice keeps it against one hardly nearer)
+      all += (f.k / Math.max(4, f.d)) ** 2;
     }
-    this._noise(o, t, 0.9, { type: 'lowpass', freq: 260 + 160 * k, gain: 0.5 * k, attack: 0.25, decay: 0.9, buffer: this.brown });
-    this._noise(o, t, 0.8, { freq: 900, q: 0.5, gain: 0.08 * k, attack: 0.3, decay: 0.8 });
-    const pops = 2 + Math.floor(Math.random() * 6 * k);
-    for (let i = 0; i < pops; i++) {
-      const w = t + Math.random() * 0.8, d = 0.006 + Math.random() * 0.02;
-      this._noise(o, w, d, { freq: 1200 + Math.random() * 3800, q: 1.5 + Math.random() * 3, gain: 0.35 + Math.random() * 0.5, attack: 0.0005, decay: d });
+    list.sort((a, b) => a.rank - b.rank);
+    const n = Math.min(FIRES, list.length);
+    for (let i = 0; i < n; i++) near += (list[i].k / Math.max(4, list[i].d)) ** 2;
+    const swell = near > 0 ? Math.min(1.6, Math.sqrt(1 + (all - near) / near)) : 1;
+    for (let i = 0; i < n; i++) {
+      const f = list[i];
+      let e = V.get(f.id);
+      if (!e) {
+        const { out, pan } = this._voiceOut(4); pan.rolloffFactor = 1.1;
+        const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.Q.value = 0.5; air.connect(out);
+        const via = (gain, type, freq, q) => {
+          const g = ctx.createGain(); g.gain.value = gain; g.connect(air);
+          if (!type) return g;
+          const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = freq; b.Q.value = q; b.connect(g);
+          return b;
+        };
+        const M = this._hasSample('fire_burn') ? FIRE_MIX.recorded : FIRE_MIX.synth;
+        const far = ctx.createGain(); far.gain.value = 0; out.connect(far).connect(this.reverb);   // (the land's answer to it, which doesn't fall away with distance as the fire itself does: _chain's send)
+        e = { out, pan, air, far, at: -1, fresh: true, sources: [this._loop(this.brown, via(M.roar, 'lowpass', 330, 0.8)), this._loop(this.noise, via(M.hiss, 'bandpass', 900, 0.5)), this._loop(this._popsBuffer(), via(M.pops))] };
+        for (let k = 0; M.rec && k < 2; k++) {   // (both its takes at once: one alone, as loud as the two, snapped harder)
+          const rec = this.samples.play(ctx, via(M.rec), t, 'fire_burn', { loop: true, pick: k, rate: 0.95 + Math.random() * 0.1 });
+          if (rec) e.sources.push(rec);
+        }
+        V.set(f.id, e);
+      }
+      e.frame = frame; e.end = undefined;   // (back in reach while it was dying away)
+      if (t - e.at < 0.15 && t >= e.at) continue;
+      e.at = t;
+      const pan = e.pan, set = (p, v, tau) => { if (e.fresh) p.setValueAtTime(v, t); else p.setTargetAtTime(v, t, tau); };
+      if (pan.positionX) { set(pan.positionX, f.x, 0.05); set(pan.positionY, f.y, 0.05); set(pan.positionZ, f.z, 0.05); } else pan.setPosition(f.x, f.y, f.z);
+      set(e.air.frequency, Math.max(700, 18000 * Math.exp(-f.d / 70)), 0.1);
+      set(e.far.gain, Math.min(0.9, 0.15 + f.d / 120), 0.1);
+      e.fresh = false;
+      const g = e.out.gain;   // (and it dies away by itself if the frames stop, as a rocket's does)
+      g.cancelScheduledValues(t); g.setTargetAtTime(Math.max(0.08, f.k) * (i === 0 ? swell : 1), t, 0.25); g.setTargetAtTime(0, t + 0.8, 0.2);
     }
-    if (Math.random() < 0.25 * k) {   // a knot bursting
-      const w = t + Math.random() * 0.6;
-      this._noise(o, w, 0.04, { freq: 600 + Math.random() * 500, q: 1, gain: 0.7, attack: 0.0005, decay: 0.04 });
+    for (const [id, e] of V) {   // burnt out, or out of reach: a second's fade, then gone
+      if (e.frame === frame) continue;
+      if (e.end === undefined) { e.end = t + 1.2; e.out.gain.cancelScheduledValues(t); e.out.gain.setTargetAtTime(0, t, 0.25); }
+      if (t < e.end) continue;
+      for (const s of e.sources) { try { s.stop(); } catch { /* already stopped */ } }
+      e.out.disconnect(); e.pan.disconnect(); e.far.disconnect(); V.delete(id);
     }
+  }
+  // seven seconds of a fire's pops, made once: dry ticks and sap spits (noise through a resonance of its own, gone in
+  // 5-25 ms) in flurries and lulls, and now and then a knot bursting, lower and longer
+  _popsBuffer() {
+    const sr = this.ctx.sampleRate;
+    if (this._pops?.sampleRate === sr) return this._pops;
+    const len = Math.round(sr * 7), buf = this.ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
+    const pop = (at, dur, freq, q, gain) => {   // (a two-pole band-pass as the synth's _noise has it, straight into the samples)
+      const w = 2 * Math.PI * freq / sr, al = Math.sin(w) / (2 * q), a0 = 1 + al, b0 = al / a0, a1 = -2 * Math.cos(w) / a0, a2 = (1 - al) / a0, n = Math.round(dur * sr), s = Math.round(at * sr);
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < n; i++) { const x = Math.random() * 2 - 1, y = b0 * (x - x2) - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; d[(s + i) % len] += y * gain * Math.exp(-7 * i / n); }   // (round its end: the loop has no seam)
+    };
+    for (let t = 0; t < 7;) {
+      const busy = 0.5 + 0.5 * Math.sin(t * 2 * Math.PI * 3 / 7) * Math.sin(t * 2 * Math.PI * 5 / 7 + 1);
+      pop(t, 0.006 + Math.random() * 0.02, 1200 + Math.random() * 3800, 1.5 + Math.random() * 3, 0.35 + Math.random() * 0.5);
+      if (Math.random() < 0.04) pop(t + 0.02, 0.04, 600 + Math.random() * 500, 1, 0.7);
+      t += -Math.log(1 - Math.random()) / (6 + 26 * busy);
+    }
+    return (this._pops = buf);
   }
   // kill confirmed: a short, soft low whoosh - a breath out, felt more than heard; a streak makes it a little
   // longer and fuller, a headshot a little airier

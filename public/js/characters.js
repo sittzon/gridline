@@ -24,7 +24,11 @@ import { fetchEtc2 } from './texcompress.js';
 // etc2: the half-size maps as the build compressed them (tools/blender/etc2-maps.js: <map>_1k.etc2, ETC2 + EAC with
 // their mips), for a device that takes the format (main.js etc2Maps): uploaded as they are, a quarter of the memory;
 // any that fails to load is the WebP as before
-export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null, lean = false, etc2 = false } = {}) {
+// maps: the maps by way of its worker (charmaps.js: compressed there, and kept for the next load); failing that the WebP
+// Each class's albedo and normal are { take() }: the map loaded here, given to whoever uploads it and then let go of
+// (the build's compressed ones had stayed in the page's memory after going to the GPU, 16 MB on a phone, and decoded
+// pictures 16 MB each on a desktop); taken again - a lost context rebuilt - it's loaded again, from the browser's cache
+export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null, lean = false, etc2 = false, maps = null } = {}) {
   const get = (f, p) => (p || fetch(base + f)).then((r) => { if (!r.ok) throw new Error(f + ' ' + r.status); return r; });
   const [manifest, bin] = await Promise.all([get('characters.json', pre?.json).then((r) => r.json()), get('characters.bin', pre?.bin).then((r) => r.arrayBuffer())]);
   const nb = over ? over.nb : manifest.boneNames.length;
@@ -38,10 +42,15 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
     : new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = base + src; });
   const etcOf = (f) => (etc2 && small && f ? base + f.replace(/\.webp$/, '.etc2') : null);
-  const loadMap = (f, small_) => { const e = etcOf(small_); return e ? fetchEtc2(e).catch(() => loadImg(small_)) : loadImg((small && small_) || f); };
+  const loadMap = (f, small_) => {
+    const e = etcOf(small_), src = (small && small_) || f;
+    if (e) return fetchEtc2(e).catch(() => loadImg(small_));
+    return maps ? maps.load(base + src).catch((err) => { console.warn('soldier maps:', err.message); return loadImg(src); }) : loadImg(src);
+  };
+  const mapOf = async (f, small_) => { let img = await loadMap(f, small_); return { take: async () => { const m = img || await loadMap(f, small_); img = null; return m; } }; };
   const classes = {};
   for (const [name, c] of Object.entries(manifest.classes)) {
-    const [albedo, normal] = await Promise.all([loadMap(c.albedo, c.albedoSmall), loadMap(c.normal, c.normalSmall)]);
+    const [albedo, normal] = await Promise.all([mapOf(c.albedo, c.albedoSmall), mapOf(c.normal, c.normalSmall)]);
     classes[name] = {
       name, scale: c.scale, albedo, normal, made: !!c.made,   // (made: levels made by hand, their sockets shaded in the bake: SKIN_FS uFaceMade)
       bones: c.bones.map((b) => ({ name: b.name, parent: b.parent, local: new Float32Array(b.local), invBind: new Float32Array(b.invBind) })),
@@ -115,7 +124,7 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       classes[name].clips = own;
     }
   }
-  return { boneNames: manifest.boneNames, nb, clips, classes, lean, base };
+  return { boneNames: manifest.boneNames, nb, clips, classes, lean, base, maps };
 }
 
 // The full-detail level of characters loaded lean: the file fetched again (from the service worker's cache, as a rule)

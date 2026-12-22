@@ -164,8 +164,7 @@ async function loadOriginal(n) {
     const c = (await loadCharacters(`/lab/original/${n}/`, null, { small, over: CH })).classes[n];
     c.name = `orig:${n}`; c.made = true;   // (its sockets shaded in its own maps, as the made levels')
     const up = await R.uploadCharClasses({ classes: { [c.name]: c } });   // (its maps not compressed for the GPU: minutes of work at this size)
-    for (const t of [up[c.name].albedo, up[c.name].normal]) R.charImgs?.delete(t);
-    c.albedo.close?.(); c.normal.close?.(); R.setAniso();
+    R.setAniso();
     Object.assign(R.chars.classes, up); CH.classes[c.name] = c;
     origState[n] = 'ready';
   } catch (e) { origState[n] = e instanceof Error ? e : new Error(String(e)); console.warn('model lab: original', n, e); }

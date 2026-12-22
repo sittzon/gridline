@@ -1,5 +1,5 @@
-// GPU texture compression, done on the client (texcompress-worker.js): the soldiers' maps arrive as WebP (small to
-// download) and were uploaded as RGBA8 - 16 MB a 2048 map before its mips, 12 of them. Encoded here into a block
+// GPU texture compression, done on the client (texcompress-worker.js, charmaps.js): the soldiers' maps arrive as WebP
+// (small to download) and were uploaded as RGBA8 - 16 MB a 2048 map before its mips, 12 of them. Encoded here into a block
 // format the GPU samples directly, they take a byte a texel: a quarter of the memory and of the bandwidth the skin
 // shader reads. Two formats, so every WebGL2 device has one:
 //   BC7 (EXT_texture_compression_bptc: desktops, Macs) - mode 6 alone: one RGBA line per 4x4 block, 7-bit endpoints
@@ -9,6 +9,10 @@
 // The alpha is data (the albedo's: 27% of it is 0 over colour still read), so nothing here premultiplies, and the
 // mips are plain 2x2 boxes of the stored values, as before.
 // Not a best-quality encoder: a fast one (a soldier's six maps at 2048 in a few seconds of a worker).
+
+// raise it when what the encoder below gives changes: the blocks a browser kept from before (texcompress-worker.js) are
+// then made again
+export const ENCODER = 1;
 
 // the mip chain of an RGBA8 image (w, h powers of two or not: each level halves, rounding down, to 1x1)
 export function mipChain(data, w, h) {

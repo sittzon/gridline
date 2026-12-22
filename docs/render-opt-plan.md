@@ -191,6 +191,9 @@ shader past some distance).
 
 ### 5. Compressed GPU textures - kept
 
+(Since 2026-12-22 the worker does the reading back too and keeps the result between loads: `charmaps.js`,
+`client-perf-plan.md` item 2. What follows is how it was first built.)
+
 `texcompress.js` (encoders), `texcompress-worker.js`, `compressCharacters` in `renderer.js`. The download is
 unchanged (the WebP maps): once a class's maps are up as RGBA8, each is read back (from a plain RGBA8 copy, so an
 sRGB readback can't change it), its mips built (2x2 boxes of the stored values: the albedo's alpha is data) and

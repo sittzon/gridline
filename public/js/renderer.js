@@ -52,6 +52,31 @@ export const PART_STRIDE = 16;
 // The soft puffs go to the half-resolution target once they'd cover this many screens between them (overdraw):
 // below it the half path's fixed cost (a depth copy, its downsample, the composite) isn't paid back
 export const HALF_COVER = 3;   // (M1 Pro, 1080p: it pays from ~3 screens - 14 m from a smoke cloud - and costs ~0.1 ms below 1.5)
+// How much of the screen the soft puffs cover between them (screens of overdraw: each one's disc, clipped to the screen)
+// and the box round them, in NDC: [cover, x0, y0, x1, y1] (kept: read it before the next call). d: n particles
+// (PART_STRIDE), V: the view-projection, k: half-heights a 1 m radius takes at 1 m, hw: height over width, cap: relief's
+// size cap (uPartCap), as PART_VS applies it. A puff is a quad facing the camera, so all of it is at one depth: nearer
+// than the near plane none of it is drawn, else its size on screen is exact. (One whose depth was less than its radius
+// had counted as the whole screen however far to the side it was: a plume 300 m off kept the half path on, screen-wide,
+// in views with next to no smoke in them - 1-1.3 ms a frame at 1080p on an M1 Pro.)
+const COVER = [0, 0, 0, 0, 0];
+export function softCoverage(d, n, V, eye, k, hw, near, cap = 0) {
+  let cover = 0, x0 = 1, y0 = 1, x1 = -1, y1 = -1;
+  for (let i = 0, o = 0; i < n; i++, o += PART_STRIDE) {
+    if (d[o + 12] > 0.5 || d[o + 15] > 0.5 || d[o + 11] > 0) continue;   // (type, additive, streak: the full pass's)
+    const x = d[o], y = d[o + 1], z = d[o + 2], cw = V[3] * x + V[7] * y + V[11] * z + V[15];   // clip w: the distance along the view
+    if (cw <= near) continue;
+    let r = d[o + 3];
+    if (cap > 0 && d[o + 11] === 0) r = Math.min(r, cap * Math.sqrt((x - eye[0]) ** 2 + (y - eye[1]) ** 2 + (z - eye[2]) ** 2));
+    const ry = r * k / cw, rx = ry * hw, cx = (V[0] * x + V[4] * y + V[8] * z + V[12]) / cw, cy = (V[1] * x + V[5] * y + V[9] * z + V[13]) / cw;
+    const l = Math.max(-1, cx - rx), a = Math.min(1, cx + rx), b = Math.max(-1, cy - ry), t = Math.min(1, cy + ry);
+    if (l >= a || b >= t) continue;
+    cover += (a - l) * (t - b) * (Math.PI / 16);   // (a disc's share of its box, of the screen's 2 x 2)
+    if (l < x0) x0 = l; if (a > x1) x1 = a; if (b < y0) y0 = b; if (t > y1) y1 = t;
+  }
+  COVER[0] = cover; COVER[1] = x0; COVER[2] = y0; COVER[3] = x1; COVER[4] = y1;
+  return COVER;
+}
 const CLOTH_SIZE = [2.6, 1.6], PASSES3 = [0, 1, 2], PASSES2 = [0, 1];
 export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27, POLISH: 28, GUNSTEEL: 29, POLY: 30, ANOD: 31, LENS: 32, BRASS: 33 };   // PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info). POLISH: a glossy floor mirroring the sky (dev: the model lab's studio plate)
 // the looks of a strike round's base (shared/gen/base.js), by its blocks' surface: colour and material
@@ -777,68 +802,54 @@ export class Renderer {
   }
 
   // ---- skinned soldiers ----
-  // The soldiers' maps compressed (texcompress.js, in a worker) and swapped in for the RGBA8 ones as each is done: a
-  // quarter of the memory (12 maps at 2048: ~270 MB with mips down to ~67 MB; at 1024 on phones ~67 down to ~17) and
-  // of what the skin shader reads. BC7 where the GPU has it (desktops), else ETC2 + EAC (phones); none: as they are.
-  // Each map is read back from a plain RGBA8 copy (an sRGB texture's readback might be converted), so what's encoded
-  // is the file's own values. ?texc=0 keeps RGBA8; ?texc=bc7 / etc2 picks the format.
-  // Not on a phone or tablet unless asked for (?texc=etc2): encoding in JS there kept a fast core at ~90% for a minute
-  // or more at every page load (an iPhone 12 mini's Web Inspector recording: the worker at 83-95% throughout), which
-  // the game's own thread and the phone's heat paid for; they keep the half-size RGBA8 maps (smallMaps).
-  async compressCharacters(classes) {
-    const gl = this.gl, asked = devFlag('texc') || '';
-    const want = asked || (deviceClass() === 'desktop' ? '' : '0');
-    const bptc = gl.getExtension('EXT_texture_compression_bptc'), etc = gl.getExtension('WEBGL_compressed_texture_etc');
-    const fmt = want === '0' ? null : want === 'etc2' ? (etc && 'etc2') : want === 'bc7' ? (bptc && 'bc7') : bptc ? 'bc7' : etc ? 'etc2' : null;
-    this.charImgs ||= new Map();
-    if (!fmt || typeof Worker === 'undefined') { this.charImgs.clear(); return; }
-    const formats = { bc7: [bptc?.COMPRESSED_RGBA_BPTC_UNORM_EXT, bptc?.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT], etc2: [etc?.COMPRESSED_RGBA8_ETC2_EAC, etc?.COMPRESSED_SRGB8_ALPHA8_ETC2_EAC] }[fmt];
-    let worker;
-    try { worker = new Worker('/js/texcompress-worker.js', { type: 'module' }); } catch { this.charImgs.clear(); return; }
-    const t0 = performance.now(), jobs = new Map(); let n = 0;
-    worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); j?.(data); };
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-    let before = 0, after = 0;
-    for (const C of Object.values(classes)) for (const key of ['albedo', 'normal']) {
-      const old = C[key], src = this.charImgs.get(old);
-      if (!src) continue;
-      const { img, srgb } = src, w = img.width, h = img.height;
-      // the file's texels: a plain RGBA8 copy, read back
-      const tmp = gl.createTexture(), fbo = gl.createFramebuffer();
-      gl.bindTexture(gl.TEXTURE_2D, tmp); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tmp, 0);
-      const texels = new Uint8Array(w * h * 4);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, texels);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fbo); gl.deleteTexture(tmp);
-      const id = ++n;
-      const res = await new Promise((resolve) => { jobs.set(id, resolve); worker.postMessage({ id, fmt, w, h, texels: texels.buffer }, [texels.buffer]); });
-      if (res.error || this.gl !== gl || C[key] !== old) { if (res.error) console.warn('texture compression:', res.error); continue; }
-      const t = gl.createTexture(), f = formats[srgb ? 1 : 0];
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texStorage2D(gl.TEXTURE_2D, res.levels.length, f, w, h);
-      res.levels.forEach((l, i) => gl.compressedTexSubImage2D(gl.TEXTURE_2D, i, 0, 0, l.w, l.h, f, l.data));
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      if (aniso && this.anisoLevel) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.anisoLevel);
-      C[key] = t; this.anisoTex = (this.anisoTex || []).map((x) => (x === old ? t : x));
-      gl.deleteTexture(old); this.charImgs.delete(old);
-      before += w * h * 4 * 4 / 3; after += res.levels.reduce((a, l) => a + l.data.byteLength, 0);
-      await new Promise(requestAnimationFrame);
-    }
-    worker.terminate();
-    this.charTexStats = { fmt, ms: Math.round(performance.now() - t0), beforeMB: +(before / 1048576).toFixed(1), afterMB: +(after / 1048576).toFixed(1) };
-  }
-  // a map compressed at build time (tools/blender/etc2-maps.js, texcompress.js fetchEtc2: { width, height, levels }) -
-  // ETC2 + EAC, sRGB for an albedo - uploaded level by level as it is: a quarter of an RGBA8 map's memory, no encoding
-  uploadEtc2(img, srgb) {
-    const gl = this.gl, ext = gl.getExtension('WEBGL_compressed_texture_etc'), f = srgb ? ext.COMPRESSED_SRGB8_ALPHA8_ETC2_EAC : ext.COMPRESSED_RGBA8_ETC2_EAC;
-    const t = gl.createTexture();
+  // a map that comes as its levels ({ width, height, levels, fmt }) uploaded one by one as they are: ETC2 + EAC from the
+  // build (tools/blender/etc2-maps.js, texcompress.js fetchEtc2), the worker's BC7 or ETC2, or its RGBA8 stand-in
+  // (charmaps.js); sRGB for an albedo
+  uploadLevels(img, srgb) {
+    const gl = this.gl, fmt = img.fmt || 'etc2', t = gl.createTexture();
+    const etc = fmt === 'etc2' && gl.getExtension('WEBGL_compressed_texture_etc'), bc = fmt === 'bc7' && gl.getExtension('EXT_texture_compression_bptc');
+    const f = etc ? (srgb ? etc.COMPRESSED_SRGB8_ALPHA8_ETC2_EAC : etc.COMPRESSED_RGBA8_ETC2_EAC)
+      : bc ? (srgb ? bc.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT : bc.COMPRESSED_RGBA_BPTC_UNORM_EXT) : srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8;
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texStorage2D(gl.TEXTURE_2D, img.levels.length, f, img.width, img.height);
-    img.levels.forEach((l, i) => gl.compressedTexSubImage2D(gl.TEXTURE_2D, i, 0, 0, l.w, l.h, f, l.data));
+    img.levels.forEach((l, i) => {
+      if (etc || bc) gl.compressedTexSubImage2D(gl.TEXTURE_2D, i, 0, 0, l.w, l.h, f, l.data);
+      else gl.texSubImage2D(gl.TEXTURE_2D, i, 0, 0, l.w, l.h, gl.RGBA, gl.UNSIGNED_BYTE, l.data);
+    });
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     return t;
+  }
+  // any map: its levels as above, else a decoded picture as RGBA8 with its mips made here, and let go of
+  uploadMap(img, srgb) {
+    if (img.levels) return this.uploadLevels(img, srgb);
+    const gl = this.gl, t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    img.close?.();
+    return t;
+  }
+  // the maps drawn at half size so far (charmaps.js: a browser's first load), each finished by the worker and swapped
+  // in, one asked for at a time; a map that can't be is drawn as it is
+  async finishCharMaps(classes, maps) {
+    const gl = this.gl, aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    for (const C of Object.values(classes)) for (const key of ['albedo', 'normal']) {
+      const finish = C.finish?.[key], old = C[key];
+      if (!finish) continue;
+      C.finish[key] = null;
+      let img;
+      try { img = await finish(); } catch (e) { console.warn('soldier maps:', e.message); continue; }
+      await new Promise(requestAnimationFrame);
+      if (gl.isContextLost()) return;   // (a new renderer takes them from the start)
+      const t = this.uploadLevels(img, key === 'albedo');
+      if (aniso && this.anisoLevel) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.anisoLevel);
+      C[key] = t; this.anisoTex = (this.anisoTex || []).map((x) => (x === old ? t : x));
+      gl.deleteTexture(old);
+    }
+    maps?.done();
   }
   // a class's first-person arms, ready to draw (their mesh and maps), or null: the first time a class is asked for its
   // maps are fetched and decoded off the thread, then uploaded (sRGB albedo, linear normal, mipmapped, anisotropic) -
@@ -859,12 +870,9 @@ export class Renderer {
         F.vao = L.vao; F.mkLod = null;
         const aniso = gl.getExtension('EXT_texture_filter_anisotropic'), an = aniso && Math.min(8, this.anisoLevel || (this._maxAniso ??= gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));   // (the level asked once, not per map: a synchronous call)
         const up = (img, srgb) => {
-          if (img.levels) { const t = this.uploadEtc2(img, srgb); if (an) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, an); return t; }
-          const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
-          gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          const t = this.uploadMap(img, srgb);
           if (an) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, an);
-          img.close?.(); return t;
+          return t;
         };
         // a map a frame (each with its mipmaps is tens of ms on a phone): the albedo, then the normal map the next frame
         F.albedo = up(a, true);
@@ -879,19 +887,7 @@ export class Renderer {
   async uploadCharClasses(data) {
     const gl = this.gl;
     const breath = () => new Promise(requestAnimationFrame);
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-    const tex = (img, srgb) => {
-      if (img.levels) { const t = this.uploadEtc2(img, srgb); (this.anisoTex ||= []).push(t); return t; }   // (compressed at build time, mips and all: characters.js etc2)
-      const t = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      (this.charImgs ||= new Map()).set(t, { img, srgb });   // (compressCharacters' source)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      (this.anisoTex ||= []).push(t);
-      return t;
-    };
+    const tex = (img, srgb) => { const t = this.uploadMap(img, srgb); (this.anisoTex ||= []).push(t); return t; };
     const classes = {};
     for (const [name, c] of Object.entries(data.classes)) {
       const mkLod = (l, vbShared = null) => {
@@ -912,9 +908,10 @@ export class Renderer {
       const arms = c.arms && c.arms.count ? mkLod(c.arms, c.arms.verts ? null : lods[0].vb) : null;   // first-person arms share LOD0's vertices (lean: their own)
       const fp = c.fp ? { src: c.fp, mkLod, vao: null, count: c.fp.count, type: c.fp.u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, albedo: null, normal: null, state: 0 } : null;   // (their own mesh, fetched with its maps: fpArms)
       await breath();
-      const albedo = tex(c.albedo, true);
+      const a = await c.albedo.take(), albedo = tex(a, true);
       await breath();
-      classes[name] = { lods, arms, fp, albedo, normal: tex(c.normal, false), eyes: c.eyes, made: c.made, mkLod };   // (eyes: the rest centres, faces in SKIN_FS)
+      const n = await c.normal.take(), normal = tex(n, false);
+      classes[name] = { lods, arms, fp, albedo, normal, finish: { albedo: a.finish, normal: n.finish }, eyes: c.eyes, made: c.made, mkLod };   // (eyes: the rest centres, faces in SKIN_FS)
       await breath();
     }
     return classes;
@@ -931,7 +928,7 @@ export class Renderer {
     this.programs.skin.name ||= 'skin'; this.programs.skinD.name ||= 'skinD';
     const classes = await this.uploadCharClasses(data);
     this.setAniso();
-    this.compressCharacters(classes);   // (not waited for: the RGBA8 maps draw meanwhile)
+    this.finishCharMaps(classes, data.maps);   // (not waited for: they draw meanwhile)
     this.chars = { classes, nb: data.nb, rows: 64 };
     // the skinning palettes: three textures used in turn, one per frame. Overwriting the one the GPU may still be
     // drawing the last frame with made Safari (ANGLE/Metal) wait for that frame to finish: on an iPhone the full
@@ -3136,33 +3133,15 @@ export class Renderer {
     gl.bindVertexArray(this.parts.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, pc);
     this.stats.draws += 4;
   }
-  // How much of the screen the soft puffs cover (each its disc's area on screen, summed: overdraw, in screens) and
-  // the box round them in pixels; null when it's too little to be worth the half path (halfCover screens).
+  // The box round the soft puffs in pixels, or null when they cover too little of the screen to be worth the half path
+  // (halfCover screens; a fifth less once on it, so a cloud at the limit doesn't go to and fro)
   softCover(d, n, cam) {
-    const S = PART_STRIDE, V = this.viewProj, w = this.w, h = this.h;
-    const k = 1 / Math.tan(cam.fov / 2);   // a 1 m radius at 1 m: k half-heights
-    let cover = 0, x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-    for (let i = 0, o = 0; i < n; i++, o += S) {
-      if (d[o + 12] > 0.5 || d[o + 15] > 0.5 || d[o + 11] > 0) continue;   // (type, additive, streak: the full pass's)
-      const x = d[o], y = d[o + 1], z = d[o + 2], r = d[o + 3];
-      const cw = V[3] * x + V[7] * y + V[11] * z + V[15];   // clip w: the distance along the view
-      if (cw < -r) continue;   // behind the camera
-      if (cw < r) {   // round the camera: the whole screen
-        cover += 1; x0 = 0; y0 = 0; x1 = w; y1 = h; continue;
-      }
-      const ry = r * k / cw;   // its radius in half-heights (NDC)
-      cover += Math.PI * ry * ry * (h / w) / 4;   // its share of the screen ((2 x 2 NDC) = 4, the x radius ry * h / w)
-      const cx = (V[0] * x + V[4] * y + V[8] * z + V[12]) / cw, cy = (V[1] * x + V[5] * y + V[9] * z + V[13]) / cw;
-      const rx = ry * h / w;
-      if (cx + rx < -1 || cx - rx > 1 || cy + ry < -1 || cy - ry > 1) continue;
-      x0 = Math.min(x0, (cx - rx + 1) * 0.5 * w); x1 = Math.max(x1, (cx + rx + 1) * 0.5 * w);
-      y0 = Math.min(y0, (cy - ry + 1) * 0.5 * h); y1 = Math.max(y1, (cy + ry + 1) * 0.5 * h);
-    }
-    this.softCoverLast = cover;
-    if (cover < (this.halfCover ?? HALF_COVER)) return null;
+    const w = this.w, h = this.h, c = softCoverage(d, n, this.viewProj, this.camPos, 1 / Math.tan(cam.fov / 2), h / w, this.nearFar[0], this.q.partCap || 0);
+    this.softCoverLast = c[0];
+    if (c[0] < (this.halfCover ?? HALF_COVER) * (this.halfUsed ? 0.8 : 1)) return null;
     const b = this.halfBox || (this.halfBox = [0, 0, 0, 0]);
-    b[0] = Math.max(0, Math.floor(x0 / 2) * 2 - 2); b[1] = Math.max(0, Math.floor(y0 / 2) * 2 - 2);
-    b[2] = Math.min(w + (w & 1), Math.ceil(x1 / 2) * 2 + 2); b[3] = Math.min(h + (h & 1), Math.ceil(y1 / 2) * 2 + 2);
+    b[0] = Math.max(0, Math.floor((c[1] + 1) * 0.25 * w) * 2 - 2); b[1] = Math.max(0, Math.floor((c[2] + 1) * 0.25 * h) * 2 - 2);
+    b[2] = Math.min(w + (w & 1), Math.ceil((c[3] + 1) * 0.25 * w) * 2 + 2); b[3] = Math.min(h + (h & 1), Math.ceil((c[4] + 1) * 0.25 * h) * 2 + 2);
     return b[2] > b[0] && b[3] > b[1] ? b : null;
   }
 
