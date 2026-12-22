@@ -80,7 +80,8 @@ regression over 0.5 ms on the M1 and none on the Intel laptop.
 ## Stage 4: The first ten minutes - M
 
 1. **The first view.** The spawn stood against a parked helicopter, facing its hull. HQ spawns look at the front, with
-   a clear few metres ahead. (S)
+   a clear few metres ahead. (S) **Done 12-22** (`shared/lookout.js`): at every base nobody deploys in or against a
+   parked vehicle, and a player looks toward the nearest flag to take, from a spot where that view is open.
 2. **Marker clutter.** Flags, vehicles and names stack on each other and on the centre prompt, and show through walls
    at full strength. Merge what overlaps, fade what's far or behind walls, keep a clear zone round the crosshair. (M)
 3. **Proving ground** (`polish-plan.md` 4f): a private match with harmless bots and a short guided run, offered once to

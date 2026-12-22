@@ -30,6 +30,7 @@ import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { renderProfileCards, openCodeEntry } from './profile-card.js';
 import { FrameGuard } from './guard.js';
+import { around, frontYaw, lookOut } from '/shared/lookout.js';
 import { profile as playerProfile, takeCodeFromAddress } from './profile.js';
 import { FriendsUI, takeInviteFromAddress } from './friends.js';
 import { LeadersUI } from './leaders.js';
@@ -4187,6 +4188,14 @@ function syncPredLoad(seat) {
   return fresh;
 }
 
+// The way a fresh soldier looks: from a base, a squadmate or a beacon toward the front, past what's parked in the way
+// (shared/lookout.js, which the server picked the spot by); out of a plane or into a vehicle, toward the enemy's half
+function firstLook(s) {
+  if (G.revived || s.chute || s.veh >= 0) return G.team === 0 ? -Math.PI / 2 : Math.PI / 2;
+  const front = frontYaw(map, G.flags.map((f) => f.owner), G.team, s.x, s.z);
+  return lookOut(map, around(map, [...G.vehicles.values()], s.x, s.z), s.x, s.y, s.z, front).yaw;
+}
+
 function reconcile(ack) {
   const s = G.server, p = G.pred;
   G.pending.ack(ack);
@@ -4198,7 +4207,7 @@ function reconcile(ack) {
   }
   if (!p.alive) {
     copyPlayerState(p, s); copyPlayerState(G.prev, s);
-    input.yaw = G.team === 0 ? -Math.PI / 2 : Math.PI / 2; input.pitch = 0;
+    input.yaw = firstLook(s); input.pitch = 0;
     G.visOff = [0, 0, 0];
     // a fresh soldier stands up, hip-firing, rifle in hand: no stance, run or aim toggle carried over from the last life,
     // and no weapon choice either (the server deployed it with the rifle; the old choice would switch straight back).

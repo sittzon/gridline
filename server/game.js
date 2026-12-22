@@ -23,6 +23,7 @@ import { attackerFor, placeholderTargets, integrityOf, bombPoint, stickPoints, b
 import { trainStart, trainStep, trainPlace, trainSolid, railCut, TRAIN_CARS, TRAIN } from '../shared/train.js';
 import { SLING, liftY, stepFall, containerUnder } from '../shared/sling.js';
 import { toLocalX, toLocalZ } from '../shared/frames.js';
+import { around, clearOfVehicles, frontYaw, lookOut } from '../shared/lookout.js';
 import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr, writePlacement } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32, rayAABB } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
@@ -49,7 +50,7 @@ const HELI_CRASH = { hurt: 6, wreck: 14 };   // m/s into the ground (or water), 
 const VOTE = { options: 3, closeAt: 5 };   // the next-map vote: up to this many maps, closed this many seconds before the round-end card ends   // a player offered match command has this long to answer
 // spawning: keep this far from enemies (m) and out of sight of those within `seen`; a squadmate is only spawnable
 // with no enemy within mateNear and none within mateSeen able to see them
-const SPAWN_SAFE = { near: 25, seen: 110, mateNear: 20, mateSeen: 60 };   // title-screen viewers watching the battle
+const SPAWN_SAFE = { near: 25, seen: 110, mateNear: 20, mateSeen: 60, view: 120, views: 12 };   // (view: what an open view is worth to a player, in metres from the nearest enemy; one enemy who sees the spot costs 100)
 const NEUTRAL_INPUT = { seq: 0, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 0, renderTick: 0 };
 export const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 'Echo', 'Talon', 'Mako', 'Brick', 'Saber',
   'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Lynx', 'Vega', 'Wolf', 'Zulu', 'Rex',
@@ -2783,15 +2784,18 @@ export class Game {
       const want = choice < this.map.flags.length ? this.map.flags[choice] : choice >= SQUAD_SPAWN ? this.players.get(choice - SQUAD_SPAWN)?.s : null;
       pt = want ? pts.reduce((a, q) => (Math.hypot(q.x - want.x, q.z - want.z) < Math.hypot(a.x - want.x, a.z - want.z) ? q : a)) : pts[0];
     }
-    const [x, z] = this.spawnSpot(p, pt);
-    this.deployAt(p, x, this.map.heightAt(x, z), z, p.team === 0 ? -Math.PI / 2 : Math.PI / 2);
+    const [x, z, yaw = p.team === 0 ? -Math.PI / 2 : Math.PI / 2] = this.spawnSpot(p, pt);
+    this.deployAt(p, x, this.map.heightAt(x, z), z, yaw);
   }
 
   // Where around a base to drop in: clear ground, preferably well away from every enemy (SPAWN_SAFE.near) and out of
   // the sight of any within SPAWN_SAFE.seen - behind a house, over a rise. Failing that, as far from them as it gets.
+  // Never in or against a parked vehicle where there's anywhere else; and a player, among spots as safe as each other,
+  // where the view toward the front is open (shared/lookout.js; the client turns the view the same way). -> [x, z, yaw]
   spawnSpot(p, pt) {
     const hq = pt.id === 255, enemies = [...this.players.values()].filter((q) => q.alive && q.team !== p.team);
-    let best = null, bestScore = -Infinity;
+    const A = around(this.map, this.vehicles, pt.x, pt.z), owners = this.flags.map((f) => f.owner);
+    const spots = [];
     for (let i = 0; i < 36; i++) {
       const a = Math.random() * Math.PI * 2, r = (hq ? 3 : 5) + Math.random() * (hq ? 11 : 15);
       const x = pt.x + Math.cos(a) * r, z = pt.z + Math.sin(a) * r, y = this.map.heightAt(x, z);
@@ -2802,8 +2806,14 @@ export class Game {
         near = Math.min(near, d);
         if (d < SPAWN_SAFE.seen && this.map.visible(x, y + 1.5, z, s.x, s.y + eyeHeight(s), s.z)) seen++;
       }
-      const score = (near >= SPAWN_SAFE.near ? 1000 : 0) - seen * 100 + Math.min(near, 200) + Math.random();
-      if (score > bestScore) { bestScore = score; best = [x, z]; }
+      spots.push({ x, y, z, score: (near >= SPAWN_SAFE.near ? 1000 : 0) - (clearOfVehicles(A, x, y, z) ? 0 : 500) - seen * 100 + Math.min(near, 200) + Math.random() });
+    }
+    spots.sort((a, b) => b.score - a.score);
+    let best = spots.length ? [spots[0].x, spots[0].z] : null, bestScore = -Infinity;
+    // (a view is 21 rays: only the safest few are looked from, and no further once the rest could hardly be better)
+    if (!p.bot) for (let i = 0; i < Math.min(spots.length, SPAWN_SAFE.views) && bestScore < spots[i].score + SPAWN_SAFE.view * 0.93; i++) {
+      const q = spots[i], view = lookOut(this.map, A, q.x, q.y, q.z, frontYaw(this.map, owners, p.team, q.x, q.z)), score = q.score + view.score * SPAWN_SAFE.view;
+      if (score > bestScore) { bestScore = score; best = [q.x, q.z, view.yaw]; }
     }
     return best || [pt.x, pt.z];
   }

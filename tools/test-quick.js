@@ -27,11 +27,11 @@ const FILES = [
   // the battle: sim and bots, movement, hits, vehicles
   'sim', 'moves', 'hitbox', 'frames', 'bounds', 'skirt', 'vehicles2', 'sling', 'helicrash', 'heliride', 'bot-rockets', 'botcover', 'wildfire', 'barrels',
   // soldiers and squads
-  'classes', 'gadgets', 'squad', 'loadouts', 'medals', 'bonus', 'hold', 'chars-lean', 'etc2-maps',
+  'classes', 'gadgets', 'squad', 'lookout', 'loadouts', 'medals', 'bonus', 'hold', 'chars-lean', 'etc2-maps',
   // modes and what's being worked on
   'strike', 'train',
   // players, the commanders, the client's pure parts
-  'profiles', 'ranks', 'history', 'admin-web', 'telemetry', 'discovery', 'build-info', 'detail', 'quality-steps', 'lights', 'ragdoll', 'momentum', 'instances', 'drawtest',
+  'profiles', 'ranks', 'history', 'admin-web', 'telemetry', 'discovery', 'build-info', 'detail', 'quality-steps', 'lights', 'ragdoll', 'momentum', 'instances', 'drawtest', 'guard',
 ].map((f) => `test/${f}.test.js`);
 
 // single tests left out of the quick run (exhaustive rechecks): a test name matching any of these is skipped
