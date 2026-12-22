@@ -142,6 +142,11 @@ function printBench(b) {
     console.log(`  draw calls   ${b.at?.slice(0, 16).replace('T', ' ')} · saves ${s.by} ms ±${s.spread} a frame alone, ${d.ways[d.best]?.savesRow?.by} in a row, with ${d.best}: ${d.verdict}${d.slow ? ' (scripts slow here: the page\'s own share left out)' : ''} · ${d.fps} Hz · cpuProbe ${d.probe?.join(' / ')}\n    ms a frame ${w}`);
     return;
   }
+  if (b.kind === 'gpu' && b.gpu?.ways) {   // the WebGPU test (/gputest.html)
+    const d = b.gpu, w = (re) => Object.entries(d.ways).filter(([k]) => re.test(k)).map(([k, v]) => `${k} ${v.net ?? v.one} / ${v.netRow ?? v.row}${v.saves ? ` (saves ${v.saves.by} ±${v.saves.spread} / ${v.savesRow.by} ±${v.savesRow.spread})` : ''}`).join('  ');
+    console.log(`  WebGPU test  ${b.at?.slice(0, 16).replace('T', ' ')} · ms a frame alone / in a row, an empty frame taken off · ${d.fps} fps · ${d.has?.join(', ') || 'no extras'}\n    verdict    ${d.verdict?.lead} ms quicker than the best WebGL with ${d.verdict?.best}: ${d.verdict?.calls || d.verdict?.compile ? 'could be worth a port' : 'not worth a port'}\n    calls      ${w(/^(?!.*(px|empty))/)}\n    pixels     ${w(/px/)} at ${d.size?.join('x')}\n    a big shader compiled in ${Math.round(d.compile?.gl)} ms by WebGL, ${Math.round(d.compile?.gpu)} by WebGPU${d.gpuMs ? ` · the calls' own GPU time ${d.gpuMs} ms` : ''}`);
+    return;
+  }
   console.log(`  benchmark    ${b.at?.slice(0, 16).replace('T', ' ')} · ${b.source}${b.kind ? ` ${b.kind}` : ''}${b.repeat > 1 ? ` · back to back ×${b.repeat}` : ' · one frame at a time'}${b.frozen ? ' · battle frozen' : ''}${b.secs ? ` · took ${Math.round(b.secs / 6) / 10} min` : ''} · ${b.where ?? ''} ${b.level ?? ''} · ${b.quality ?? ''}${b.power ? ` · ${pw(b.power)}` : ''}`);
   const views = b.views || [], sizes = [...new Set(views.map((v) => v.size))];
   for (const z of sizes) console.log(`    ${z.padEnd(10)} ${views.filter((v) => v.size === z).map((v) => `${v.view} ${v.frame} ms${Object.keys(v.cost || {}).length ? ` (${Object.entries(v.cost).filter(([k]) => !SUB.includes(k)).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, ms]) => `${k} ${ms}`).join(', ')})` : ''}`).join('  ')}`);

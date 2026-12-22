@@ -23,7 +23,7 @@ triangle culling, mesh LODs.
 | 8 | Terrain LOD (CDLOD) | 1 km maps (`aaa-plan.md` Stage 6) | M-L | cracks, morph |
 | 9 | Vertex animation textures for far soldiers | CPU animation past 34 m | M | clip blending |
 | 10 | Renderer in a worker (OffscreenCanvas) | main-thread CPU on phones | L | big refactor |
-| 11 | WebGPU backend | GPU-driven culling, cheaper draws | XL | two backends |
+| 11 | WebGPU backend (measured: `webgpu-plan.md`, not now) | GPU-driven culling, cheaper draws | XL | two backends |
 
 Left out on purpose: deferred / visibility buffer (forward + light grid + pre-pass already gets most
 of it), mesh shaders and variable-rate shading (not on the web), more interest management (measured:

@@ -38,7 +38,7 @@ const DRAWS = `
 const TURNS = 4, BLOCK_N = 200;   // (as many textures as frames in a row; instances a uniform block holds: 16 KB, what WebGL promises)
 
 export const GATE = { save: 1, slowProbe: 4 };   // ms a frame it must save to be worth building; a cpuProbe over this: scripts run unusually slowly here
-const median = (a) => { const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length ? (s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2) : NaN; };
+export const median = (a) => { const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length ? (s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2) : NaN; };
 // the middle of a set of differences and half the range its middle half covers
 export function paired(a, b) {
   const d = a.map((v, i) => v - b[i]).sort((x, y) => x - y), at = (p) => d[Math.min(d.length - 1, Math.max(0, Math.round(p * (d.length - 1))))];
@@ -97,25 +97,9 @@ void main() { int k = gl_InstanceID * ${TEXELS}; put(uI[k], uI[k + 1], uI[k + 2]
 const FS = `#version 300 es
 precision mediump float; in vec4 vC; out vec4 o; void main() { o = vC; }`;
 
-// the scene and its ways of being drawn: { ways: { name: draw }, gl, clear, wait, diff }
-function build(canvas) {
-  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
-  if (!gl) throw new Error('no WebGL 2 here');
-  const W = 512, H = 256;
+// the recorded frame as data, for whichever API draws it: { lists, draws, meshes, first (a list's first instance), total, insts }
+export function recorded() {
   const lists = LISTS.trim().split(/\s+/).map((l) => l.split(',').map(Number)), draws = DRAWS.trim().split(/\s+/).map(Number);
-  const program = (vs) => {
-    const p = gl.createProgram();
-    for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, FS]]) { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); }
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('shader: ' + (gl.getProgramInfoLog(p) || gl.getAttachedShaders(p).map((s) => gl.getShaderInfoLog(s)).join(' ')));
-    return p;
-  };
-  const buffer = (target, data, use) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, use); return b; };
-  // a target of its own, colour and depth, as the game's scene has
-  const rb = (fmt, at) => { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorage(gl.RENDERBUFFER, fmt, W, H); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, r); };
-  gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer()); rb(gl.RGBA8, gl.COLOR_ATTACHMENT0); rb(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT);
-  gl.viewport(0, 0, W, H); gl.enable(gl.DEPTH_TEST); gl.clearColor(0.04, 0.06, 0.05, 1);
-
   // the meshes: a ribbon wound round a ball, 12 bytes a vertex as the game's (int16 position, int8 normal and occlusion)
   const meshes = lists.map(([nv, ni], l) => {
     const data = new ArrayBuffer(nv * 12), P = new Int16Array(data), N = new Int8Array(data), idx = new Uint16Array(ni), tris = ni / 3;
@@ -137,6 +121,28 @@ function build(canvas) {
     }
     total += n; return a;
   });
+  return { lists, draws, meshes, first, total, insts };
+}
+
+// the scene and its ways of being drawn: { ways: { name: draw }, gl, clear, wait, diff }
+export function build(canvas) {
+  const { lists, draws, meshes, first, total, insts } = recorded();
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
+  if (!gl) throw new Error('no WebGL 2 here');
+  const W = 512, H = 256;
+  const program = (vs) => {
+    const p = gl.createProgram();
+    for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, FS]]) { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('shader: ' + (gl.getProgramInfoLog(p) || gl.getAttachedShaders(p).map((s) => gl.getShaderInfoLog(s)).join(' ')));
+    return p;
+  };
+  const buffer = (target, data, use) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, use); return b; };
+  // a target of its own, colour and depth, as the game's scene has
+  const rb = (fmt, at) => { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorage(gl.RENDERBUFFER, fmt, W, H); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, r); };
+  gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer()); rb(gl.RGBA8, gl.COLOR_ATTACHMENT0); rb(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT);
+  gl.viewport(0, 0, W, H); gl.enable(gl.DEPTH_TEST); gl.clearColor(0.04, 0.06, 0.05, 1);
+
   const layout = () => { gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.SHORT, true, 12, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.BYTE, true, 12, 8); };
 
   // now
@@ -248,9 +254,9 @@ function block(S, draw, ms, row) {
   return { ms: (t - t0) / n, page: page / n };
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const inView = async () => { while (document.hidden) await sleep(200); };
-async function refresh() {   // the display's callbacks a second (a phone saving power gives 30)
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const inView = async () => { while (document.hidden) await sleep(200); };
+export async function refresh() {   // the display's callbacks a second (a phone saving power gives 30)
   const iv = []; let last = 0;
   await new Promise((done) => requestAnimationFrame(function f(t) { if (last) iv.push(t - last); last = t; if (iv.length < 40) requestAnimationFrame(f); else done(); }));
   return Math.round(1000 / median(iv));
@@ -286,12 +292,12 @@ export async function run(canvas, { rounds = 12, ms = 320, progress = () => {} }
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const round = (o) => (typeof o === 'number' ? r2(o) : Array.isArray(o) ? o.map(round) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, round(v)])) : o);
-async function sendResult(r) {
+export async function sendResult(r, kind = 'draws') {
   if (!telemetryWanted()) return 'Telemetry is off on this device, so nothing was sent.';
   const device = { ...deviceFacts({ gpuName: () => r.gpu }), css: [innerWidth, innerHeight], cores: navigator.hardwareConcurrency ?? null, memory: null };
   const session = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
   try {
-    const res = await fetch('/api/telemetry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session, kind: 'bench', t: Math.round(performance.now() / 1000), device, bench: { source: 'drawtest', kind: 'draws', draws: round(r) } }) });
+    const res = await fetch('/api/telemetry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session, kind: 'bench', t: Math.round(performance.now() / 1000), device, bench: { source: kind === 'draws' ? 'drawtest' : 'gputest', kind, [kind]: round(r) } }) });
     return res.ok ? 'Sent to the server.' : `Not sent: the server answered ${res.status}. Take a screenshot instead.`;
   } catch { return 'Not sent: no answer from the server. Take a screenshot instead.'; }
 }
@@ -314,7 +320,7 @@ export function show(el, r) {
     ${notes.map((n) => `<p class="note">${n}</p>`).join('')}`;
 }
 
-if (typeof document !== 'undefined' && document.getElementById('go')) {
+if (typeof document !== 'undefined' && document.getElementById('go') && !document.getElementById('gputest')) {
   const $ = (id) => document.getElementById(id), go = $('go');
   go.onclick = async () => {
     go.disabled = true; go.textContent = 'Running'; $('out').innerHTML = ''; $('sent').textContent = ''; $('bar').hidden = false;
