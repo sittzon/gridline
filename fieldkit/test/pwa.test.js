@@ -87,13 +87,14 @@ test('service worker: lazy files live in their own cache, kept across versions w
     const listeners = {};
     const ctx = {
       self: { addEventListener: (t, f) => { listeners[t] = f; }, skipWaiting: () => {}, clients: { claim: async () => {} } },
-      caches: { open: async (n) => { opened.push(n); return store(n); }, keys: async () => [...stores.keys(), 'toy-old'], delete: async (k) => { deleted.push(k); } },
+      caches: { open: async (n) => { opened.push(n); return store(n); }, keys: async () => [...stores.keys(), 'toy-old', 'page-own'], delete: async (k) => { deleted.push(k); } },
       location: { origin: 'https://game.test' }, URL, Request: class { constructor(u, o) { this.url = u; this.cache = o?.cache; } }, Response: class { constructor(b, o) { this.status = o?.status; } },
       fetch: async () => ({ ok: true, status: 200, clone() { return this; } }),
     };
     vm.runInNewContext(make().body.toString(), ctx);
     let p; listeners.activate({ waitUntil: (x) => { p = x; } }); await p;
     assert.ok(deleted.includes('toy-old') && !deleted.includes('toy-lazy'), 'old versions go, the lazy cache stays');
+    assert.ok(!deleted.includes('page-own'), 'a cache the page keeps for itself is left alone');
     assert.equal(store('toy-lazy').entries.size, 0, 'a lazy file no longer named is pruned');
     listeners.fetch({ request: { method: 'GET', url: 'https://game.test/big/blob.bin', mode: 'cors' }, respondWith: (x) => { p = x; } }); await p;
     const tag = conf(make()).tags['/big/blob.bin'];

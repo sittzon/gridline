@@ -24,7 +24,8 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k !== CACHE && k !== LAZY_CACHE) await caches.delete(k);
+    // (this worker's own older ones: a cache the page keeps for itself, under another name, is the page's to clear)
+    for (const k of await caches.keys()) if (k.startsWith(`${NAME}-`) && k !== CACHE && k !== LAZY_CACHE) await caches.delete(k);
     // the lazy cache keeps only the files this version names, at their current tags
     const lazy = await caches.open(LAZY_CACHE), want = new Set(Object.keys(TAGS).map(lazyKey));
     for (const req of await lazy.keys()) { const u = new URL(req.url); if (!want.has(u.pathname + u.search)) await lazy.delete(req); }

@@ -10,6 +10,9 @@
 // A cue played once (loop: false in its def, no loop points): music.play(v) starts it from the top at level v (over
 // again if it's playing); level() never starts one, and it stops itself at its end (playing goes false).
 //
+// release (seconds, 0 never): a looping track silent that long lets go of its decoded buffer - two minutes of stereo are
+// ~44 MB - and level() brings it back when it's wanted, fetched and decoded again (from the browser's cache, as a rule)
+//
 // samples: the file's length in samples at 48 kHz as encoded. A decoder that keeps the encoder's priming at the start
 // gives a longer buffer: the loop points move by the difference (at the context's rate), so the seam stays put.
 export class MusicTrack {
@@ -18,6 +21,7 @@ export class MusicTrack {
     this.ctx = null; this.buffer = null; this.out = null; this.src = null;
     this.target = 0;
     this.off = false;            // true: never plays
+    this.release = 0;            // seconds of silence before the decoded buffer goes (0: kept)
     this.startAt = 0;            // seconds into the track the next start begins at (once): resume() sets it
   }
   // where the track is now, in seconds of the file (0 when not playing): give it to resume() on a page that takes over
@@ -45,6 +49,7 @@ export class MusicTrack {
     this.ctx = ctx;
     this.out = ctx.createGain(); this.out.gain.value = 0; this.out.connect(dst);
     if (this.buffer) { if (this.target > 0 && this.def?.loop !== false) this.level(this.target, 1); }   // (decoded already: a context made again, detach())
+    else if (this._released) this._again();
     else if (this._loading) this._loading.then(() => this._decode());
   }
   // off the context it was attached to (one being replaced): stopped, its place kept for the next attach() to go on
@@ -74,13 +79,20 @@ export class MusicTrack {
   retry() {
     if (!this.failed || !this.ctx || this._decoding) return;
     this.failed = false;
-    this._loading = this._fetch(0).then((b) => { this.bytes = b; return this._decode(); });
+    this._again(true);
+  }
+  // fetched and decoded again, if it's wanted (or always)
+  _again(always = false) {
+    if (!always && (this.target <= 0 || this.off)) return;
+    this._released = false;
+    this._loading = this._fetch(0).then((b) => { this.bytes = b; if (this.ctx) return this._decode(); });
   }
   get playing() { return !!this.src; }
   // fade toward v (linear gain, times the manifest's gain) with time constant tau seconds
   level(v, tau = 1) {
     this.target = v;
     const ctx = this.ctx;
+    if (ctx && this._released) this._again();
     if (!ctx || !this.buffer) return;
     if (this.off) v = 0;
     const t = ctx.currentTime;
@@ -89,6 +101,8 @@ export class MusicTrack {
     this.out.gain.setTargetAtTime(v * (this.def.gain ?? 1), t, tau);
     // a track faded out is stopped once it's inaudible (and starts from its intro when wanted again)
     if (v <= 0 && this.src) { const src = this.src; setTimeout(() => { if (this.src === src && (this.off || this.target <= 0)) { src.stop(); this.src = null; } }, tau * 6000 + 100); }
+    clearTimeout(this._letGo);
+    if (v <= 0 && this.release > 0 && this.def.loop !== false) this._letGo = setTimeout(() => { if (this.buffer && !this.src && (this.off || this.target <= 0)) { this.buffer = null; this._released = true; } }, Math.max(this.release, tau * 6 + 1) * 1000);
   }
   // a cue (loop: false): from the top at level v, once; one already playing starts over. false: not ready (or off)
   play(v = 1) {
