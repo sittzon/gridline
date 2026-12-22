@@ -106,8 +106,16 @@ Why it counts on an iPhone: earlier traces showed one frame in flight, so the pa
 add up. **It won't reach 60 fps alone.** The December 9 trace put WebGL's thread at 3-5 ms a frame, so ~2 ms is what
 there is to win.
 
-1. **Gate, on the iPhone first:** put that test page behind a device flag (`?drawtest`) and run it. Under 1 ms saved
-   there: stop, and do only step 2.
+1. **Gate, on the iPhone first:** open `/drawtest.html` on it (built 2026-12-22, `public/js/drawtest.js`; ~45 s, says
+   what it comes to and sends it as telemetry). Under 1 ms saved there: stop, and do only step 2. It draws a frame
+   recorded from a 32-bot battle at a phone's settings (147 lists, 245 draws, 2,887 instances, 263k triangles) in all
+   three ways, each timed whole to a readback, since a page can't time WebGL's own process. On this Mac:
+
+   | Saved a frame, one at a time | Chromium | WebKit |
+   |---|---|---|
+   | Shared buffers | 0.57 ms (±0.08) | 2.77 ms (±0.23) |
+   | With `WEBGL_multi_draw` | 0.55 ms (±0.06) | 2.95 ms (±0.25) |
+
 2. **Lists made when first used.** Today every mesh gets seven lists at load: ~8,700 VAOs, ~8,600 buffers and ~70,000
    attribute calls, most never drawn with. Worth doing whatever the gate says.
 3. **One vertex and one index buffer** for all Blender meshes, one VAO.

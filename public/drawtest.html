@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Draw-call test</title>
+<!-- The draw-call test (js/drawtest.js; docs/client-perf-plan.md, Phase 2): opened on the device to be measured. -->
+<style>
+  :root { color-scheme: dark; --ink: #0b0f0d; --fg: #e9ece4; --dim: rgba(233,236,228,.7); --line: rgba(233,236,228,.16); --accent: #f2c14e; --good: #8fd28a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ink); color: var(--fg); font: 17px/1.45 "Bahnschrift", "DIN Alternate", "Roboto Condensed", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+  main { max-width: 34rem; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 1.5rem) calc(env(safe-area-inset-right) + 1.25rem) calc(env(safe-area-inset-bottom) + 2rem) calc(env(safe-area-inset-left) + 1.25rem); }
+  h1 { font-size: 1.6rem; line-height: 1.15; margin: 0 0 .5rem; }
+  p { margin: .6rem 0; } .dim, .save span, thead { color: var(--dim); }
+  button { display: block; width: 100%; min-height: 3.25rem; margin: 1.25rem 0 1rem; border: 0; background: var(--accent); color: var(--ink); font: inherit; font-size: 1.15rem; font-weight: 700; touch-action: manipulation; }
+  button:disabled { opacity: .35; } button:focus-visible { outline: 3px solid var(--fg); outline-offset: 3px; }
+  #bar { height: 6px; background: var(--line); overflow: hidden; } #fill { height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); }
+  h2 { font-size: 1.45rem; line-height: 1.2; margin: 1.25rem 0 .25rem; } h2.yes { color: var(--good); } h2.close { color: var(--accent); }
+  .save b { font-size: 1.3rem; } .note { border-top: 1px solid var(--line); padding-top: .6rem; color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-variant-numeric: tabular-nums; font-size: .95rem; }
+  th, td { padding: .4rem 0; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; vertical-align: bottom; } th { text-align: left; } td { padding-left: .6rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Draw-call test</h1>
+  <p>Times a faster way for Gridline to draw vehicles, weapons and other moving things on this device. It takes about a minute.</p>
+  <p class="dim">Turn off Low Power Mode, close other tabs and leave the screen on. Touch it now and then so it doesn't lock.</p>
+  <button id="go">Start the test</button>
+  <div id="bar" hidden><div id="fill"></div></div>
+  <p id="step" class="dim" role="status"></p>
+  <div id="out" aria-live="polite"></div>
+  <p id="sent" class="dim"></p>
+</main>
+<script type="module" src="/js/drawtest.js"></script>
+</body>
+</html>

@@ -38,6 +38,18 @@ export function deviceFacts({ gpuName, deviceClass }) {
   };
 }
 
+// a fixed piece of arithmetic timed (ms, best of three): how fast this device runs scripts just now (also drawtest.js)
+export function cpuProbe() {
+  let best = Infinity, x = 1;
+  for (let k = 0; k < 3; k++) {
+    const t = performance.now();
+    for (let i = 0; i < 400000; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0;
+    best = Math.min(best, performance.now() - t);
+    if (best > 5) break;   // (a slow device: once is enough - three runs cost a phone ~40 ms in one frame)
+  }
+  return x === 0.5 ? -1 : Math.round(best * 100) / 100;   // (x read, so the loop isn't dropped)
+}
+
 export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3, onLive = () => {} } = {}) {
   const session = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const t0 = performance.now();
@@ -95,16 +107,6 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3, o
   const batteryWhy = !isSecureContext ? 'insecure' : !navigator.getBattery ? 'unsupported' : null;
   if (!batteryWhy) navigator.getBattery().then((b) => { battery = b; }, () => {});
   const power = () => (battery ? { charging: battery.charging, level: Math.round(battery.level * 100) } : { none: batteryWhy || 'unavailable' });
-  const cpuProbe = () => {
-    let best = Infinity, x = 1;
-    for (let k = 0; k < 3; k++) {
-      const t = performance.now();
-      for (let i = 0; i < 400000; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0;
-      best = Math.min(best, performance.now() - t);
-      if (best > 5) break;   // (a slow device: once is enough - three runs cost a phone ~40 ms in one frame)
-    }
-    return x === 0.5 ? -1 : Math.round(best * 100) / 100;   // (x read, so the loop isn't dropped)
-  };
   const device = () => ({
     ...deviceFacts(ctx), css: [innerWidth, innerHeight], cores: navigator.hardwareConcurrency ?? null, memory: navigator.deviceMemory ?? null,
     refreshMs: Math.round((ctx.gov()?.pacer?.vsync || 0) * 100) / 100, protocol: ctx.protocol, power: power(),
