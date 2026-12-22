@@ -1,24 +1,42 @@
 // The HD texture pack (Settings > Graphics > HD textures): photographed ground, rock, sand, snow, roads, setts and
 // walls (public/textures/hd/, built by tools/textures/build.js from Poly Haven's CC0 scans) laid under the game's own
-// drawn surfaces (HD_GLSL in shaders.js). Opt-in: nothing is fetched until the player picks it. Then the files come
+// drawn surfaces (HD_GLSL in shaders.js). Under Auto (the default) a desktop that holds the full terrain shading at
+// high gets the 1K size by itself (autoOk in main.js, AutoWait below: never in a session's first minute of play);
+// everything else draws without until the player picks a size. Then the files come
 // down in the background - on the title, the deploy screen or in play (one at a time in play, low priority) - into a
 // cache of their own (`gl-hdtex`, the Cache API: the next session finds them there; over plain http on a LAN, where
 // there's no Cache API, the browser's HTTP cache serves them again), and only when every one is in are they decoded
 // and compressed for the GPU in workers (hdtex-worker.js: BC7 or ETC2 as the soldiers' maps are) and switched on,
 // eased in over a second and a half. Off keeps the files (on again is quick); Remove deletes them.
-// gl.hdtex: '' off, '2k' or '1k' (the size of each picture: 2K ~57 MB to download and ~200 MB of GPU memory
-// compressed, 1K a quarter of both; a phone or tablet is offered 1K first).
+// gl.hdtex: absent Auto, 'off', '2k' or '1k' (the size of each picture: 2K ~57 MB to download and ~200 MB of GPU memory
+// compressed, 1K a quarter of both). gl.hdtex.auto: '1' once Auto has switched them on here, so the next session has
+// them from the start instead of easing them in again.
 import { HD_LAYERS } from './shaders.js';
 
-const KEY = 'gl.hdtex', CACHE = 'gl-hdtex', BASE = '/textures/hd/';
+const KEY = 'gl.hdtex', AUTO_KEY = 'gl.hdtex.auto', AUTO_RES = '1k', CACHE = 'gl-hdtex', BASE = '/textures/hd/';
 const MB = (n) => `${Math.round(n / 1048576)} MB`;
 
+// When Auto switches the pack on: asked once a second with whether this device is up to it now (`ok`) and whether a
+// soldier is being played (`live`). The device must have been up to it `steady` seconds in a row - the governor needs
+// that long to find a slow one's step - unless Auto had them on here before (`known`), and a player's first `play`
+// seconds in the field are left alone: the decoding and the uploads aren't free.
+export const AUTO_WAIT = { steady: 30, play: 60 };
+export class AutoWait {
+  constructor(known = false) { this.run = known ? AUTO_WAIT.steady : 0; this.played = 0; }
+  tick(ok, live) {
+    if (live) this.played++;
+    this.run = ok ? this.run + 1 : 0;
+    return this.run > AUTO_WAIT.steady && (!live || this.played > AUTO_WAIT.play);
+  }
+}
+
 export class HdTextures {
-  constructor({ touch = false } = {}) {
+  constructor() {
     const v = localStorage.getItem(KEY);
-    this.res = v === '2k' || v === '1k' ? v : '';
-    this.defaultRes = touch ? '1k' : '2k';
+    this.choice = v === '2k' || v === '1k' || v === 'off' ? v : 'auto';   // what's picked in the settings
+    this.res = v === '2k' || v === '1k' ? v : '';   // the size in use (Auto's '' until it switches on)
     this.state = { phase: this.res ? 'checking' : 'off' };
+    this.autoOk = () => false;   // main.js: whether Auto wants the pack on this device as it runs now
     this.manifest = null;
     this.renderer = null;
     this.prepared = null;   // { res, fmt, size, layers: [{ a: levels, n: levels }], info } once encoded
@@ -63,24 +81,42 @@ export class HdTextures {
   }
   totalBytes(res) { return this.manifest?.bytes?.[res] || 0; }
 
-  // the player's choice: '' off (the files kept), '2k' / '1k' on (downloaded first if they aren't)
-  async choose(res) {
-    this.res = res;
-    if (res) localStorage.setItem(KEY, res); else localStorage.removeItem(KEY);
-    const run = ++this.run;
+  // the player's choice: 'auto', 'off' (the files kept), '2k' / '1k' on (downloaded first if they aren't)
+  async choose(choice) {
+    this.choice = choice;
+    if (choice === 'auto') localStorage.removeItem(KEY); else localStorage.setItem(KEY, choice);
+    if (choice === 'auto' && this.res === AUTO_RES) { this.onChange(this.state); return; }   // (Auto's own size is on already, or on its way: it stays)
+    const res = this.res = choice === '2k' || choice === '1k' ? choice : '', run = ++this.run;
+    this.watchAuto();
     if (!res) { this.dropGpu(); this.set('off'); await this.survey(); this.onChange(this.state); return; }
     await this.start(run);
   }
   // delete the downloaded files (and switch off)
   async remove() {
-    this.res = ''; localStorage.removeItem(KEY); this.run++;
+    this.choice = 'off'; this.res = ''; localStorage.setItem(KEY, 'off'); localStorage.removeItem(AUTO_KEY); this.run++;   // (off, not Auto: that would fetch them again)
+    this.watchAuto();
     this.dropGpu(); this.prepared = null;
     if (typeof caches !== 'undefined') await caches.delete(CACHE).catch(() => {});
     this.cachedBytes = { '2k': 0, '1k': 0 };
     this.set('off');
   }
   // page load: carry on with what the player chose last time
-  resume() { if (this.res) this.start(++this.run); else this.survey().then(() => this.onChange(this.state)); }
+  resume() {
+    if (this.res) this.start(++this.run); else this.survey().then(() => this.onChange(this.state));
+    this.watchAuto();
+  }
+  // Auto: once a second until the pack is wanted here (AutoWait), then on for the rest of the session
+  watchAuto() {
+    clearInterval(this.autoTimer); this.autoTimer = 0;
+    if (this.choice !== 'auto' || this.res) return;
+    const wait = new AutoWait(localStorage.getItem(AUTO_KEY) === '1');
+    this.autoTimer = setInterval(() => {
+      if (document.hidden || !this.renderer || !wait.tick(this.autoOk(), this.busy())) return;
+      clearInterval(this.autoTimer); this.autoTimer = 0;
+      this.res = AUTO_RES;
+      this.start(++this.run);
+    }, 1000);
+  }
 
   async start(run) {
     const res = this.res;
@@ -180,6 +216,7 @@ export class HdTextures {
     }
     if (run !== this.run || R !== this.renderer) return;
     R.hdOn(P.info);
+    if (this.choice === 'auto') localStorage.setItem(AUTO_KEY, '1');
     this.set('on', { res: P.res, fmt: P.fmt, gpuMB: Math.round(gpu / 1048576) });
   }
   dropGpu() { this.renderer?.hdOff(); }
@@ -187,6 +224,7 @@ export class HdTextures {
   // the settings' note under the choice
   note() {
     const s = this.state, m = this.manifest;
+    if (this.choice === 'auto' && s.phase === 'off') return 'Photographed ground, rock, snow, roads and walls. Auto adds the 1K set by itself on a computer that runs the High preset with room to spare.';
     switch (s.phase) {
       case 'off': {
         const have = Object.entries(this.cachedBytes).filter(([r, b]) => b && b >= this.totalBytes(r)).map(([r]) => r.toUpperCase());

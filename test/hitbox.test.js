@@ -2,7 +2,7 @@
 // shared/vehicles.js; the server keeps the tilt in its lag-compensation history).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { VT, VDEF, rayVehicle, distToVehicle, hullBoxes } from '../shared/vehicles.js';
+import { VT, VDEF, createVehicle, seatMuzzle, rayVehicle, distToVehicle, hullBoxes } from '../shared/vehicles.js';
 
 const D = VDEF[VT.TANK];
 
@@ -60,4 +60,13 @@ test('both helicopters\u2019 meshes sit inside their hitboxes give or take a lit
     assert.ok(Math.abs(m.min[2] - lo[2]) < 0.2, `${p}: nose ${m.min[2]} vs ${lo[2]}`);
     assert.ok(hi[2] - m.max[2] > 0 && hi[2] - m.max[2] < 0.4, `${p}: tail ${m.max[2]} vs ${hi[2]}`);
   }
+});
+
+test('every armed seat has a muzzle on a vehicle without its weapon state yet (just got into: only the snapshot\'s pose)', () => {
+  for (const [type, D] of Object.entries(VDEF)) D.seats.forEach((q, seat) => {
+    if (q.w < 0) return;
+    const v = createVehicle(1, Number(type), 0, 10, 20, 30, 0.5), full = seatMuzzle(v, seat, 0.3, 0.1);
+    delete v.w;   // (the attack helicopter's pods read which side fires next from it: it threw in the frame loop)
+    assert.deepEqual(seatMuzzle(v, seat, 0.3, 0.1), full, `${D.name} seat ${seat}`);
+  });
 });

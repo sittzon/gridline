@@ -3927,7 +3927,7 @@ export class Renderer {
     // taps, the lights, fog) - an Intel laptop's dearest pass in a forest. Not on Apple GPUs (vmPrepass: they skip
     // hidden pixels themselves; there the pre-pass cost ~0.7 ms more in the forest, M1 Pro 1080p). BF.bench
     // 'foliagePre' draws it without (its cost: what the pre-pass saves).
-    const pre = this.vmPrepass && !sk.foliagePre;
+    const pre = this.vmPrepass && !sk.foliagePre && !!P.treeEq;   // (treeEq: not compiled on an Apple GPU, even with vmPrepass switched on by hand)
     if (!sk.foliage && pre) {
       gl.colorMask(false, false, false, false);
       P.treeD.use(); this.setCommon(P.treeD, this.viewProj); P.treeD.f('uCut', 0.35);   // (the shadow program: depth alone, cut where the shading pass discards)

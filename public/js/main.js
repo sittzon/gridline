@@ -1244,12 +1244,20 @@ function applySettings(changed = null) {
   else if (gov && changed) gov.apply(gov.state);
 }
 for (const id of Object.keys(SAVE)) $('#' + id).addEventListener('change', () => applySettings(id));
-// HD textures (hdtex.js): opt-in; downloaded in the background, switched on when complete
-const hdtex = new HdTextures({ touch: input.isTouch });
+// HD textures (hdtex.js): downloaded in the background, switched on when complete. Auto takes the 1K set on a desktop
+// at the high preset while the governor's step draws the terrain in full (from the lite terrain down the photos are
+// one tap a pixel for a picture already cut back, on a GPU with nothing to spare), where the GPU has a compressed
+// format for it (uncompressed they're four times the memory) and the browser isn't saving data. Not on the tools'
+// pages: the lab and the reel compare frames
+const HD_AUTO = document.querySelector('meta[name="gl-music"]')?.content !== 'off';
+const hdtex = new HdTextures();
+hdtex.autoOk = () => HD_AUTO && deviceClass() === 'desktop' && settings.quality === 'high' && !!gov && !G.benching && !G.benchHook
+  && (renderer.stepPreset || settings.quality) === 'high' && (renderer.relief || 0) < 5 && !renderer.stepTerrainLite
+  && renderer.hdFormat() !== null && renderer.hdFormat() !== 'rgba8' && !navigator.connection?.saveData;
 function hdUi() {
   const sel = $('#hdTex'), m = hdtex.manifest;
-  if (m) for (const o of sel.options) if (o.value) o.textContent = `On · ${o.value.toUpperCase()}${o.value === '1k' ? ' (lighter)' : ''} · ${Math.round(m.bytes[o.value] / 1048576)} MB`;
-  sel.value = hdtex.res;
+  if (m) for (const o of sel.options) if (m.bytes[o.value]) o.textContent = `On · ${o.value.toUpperCase()}${o.value === '1k' ? ' (lighter)' : ''} · ${Math.round(m.bytes[o.value] / 1048576)} MB`;
+  sel.value = hdtex.choice;
   $('#hdNote').textContent = hdtex.note();
   $('#hdRemove').hidden = hdtex.state.phase === 'downloading' || !(hdtex.cachedBytes['2k'] || hdtex.cachedBytes['1k']);
 }
@@ -8378,7 +8386,7 @@ function frameBody(now) {
     }
   }
   G.camYawPrev = yaw; G.camPitchPrev = pitch;   // (what a transition starts from)
-  if (window.BF?.camOverride) ({ pos: eye, yaw, pitch } = { ...window.BF.camOverride });
+  if (window.BF?.camOverride?.pos) ({ pos: eye, yaw = 0, pitch = 0 } = window.BF.camOverride);   // (dev; one without a place is no camera)
   G.camEye = eye;
   audio.setListener(eye[0], eye[1], eye[2], yaw);
 

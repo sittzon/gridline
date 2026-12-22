@@ -324,10 +324,18 @@ vec4 hdTap(int L, vec2 uv, vec2 gx, vec2 gy, out vec3 nb) {
 #ifdef T_LITE
   vec3 a = textureGrad(uHdA, vec3(uv, l), gx, gy).rgb, b = textureGrad(uHdN, vec3(uv, l), gx, gy).rgb;
 #else
-  vec3 a1 = textureGrad(uHdA, vec3(uv + gHdOa, l), gx, gy).rgb, a2 = textureGrad(uHdA, vec3(uv + gHdOb, l), gx, gy).rgb;
-  vec3 b1 = textureGrad(uHdN, vec3(uv + gHdOa, l), gx, gy).rgb, b2 = textureGrad(uHdN, vec3(uv + gHdOb, l), gx, gy).rgb;
-  float t = smoothstep(0.2, 0.8, gHdF - 0.1 * dot(a1 - a2, vec3(1.0)));
-  vec3 a = mix(a1, a2, t), b = mix(b1, b2, t);
+  // two pictures only in the band where one gives way to the other; on the rest of the ground the nearer one alone (the
+  // band's edges are where the blend, with the most the colours can shift it, is all one or all the other)
+  vec3 a, b;
+  if (gHdF < 0.3 || gHdF > 0.7) {
+    vec3 at = vec3(uv + (gHdF < 0.5 ? gHdOa : gHdOb), l);
+    a = textureGrad(uHdA, at, gx, gy).rgb; b = textureGrad(uHdN, at, gx, gy).rgb;
+  } else {
+    vec3 a1 = textureGrad(uHdA, vec3(uv + gHdOa, l), gx, gy).rgb, a2 = textureGrad(uHdA, vec3(uv + gHdOb, l), gx, gy).rgb;
+    vec3 b1 = textureGrad(uHdN, vec3(uv + gHdOa, l), gx, gy).rgb, b2 = textureGrad(uHdN, vec3(uv + gHdOb, l), gx, gy).rgb;
+    float t = smoothstep(0.35, 0.65, gHdF - clamp(0.1 * dot(a1 - a2, vec3(1.0)), -0.05, 0.05));
+    a = mix(a1, a2, t); b = mix(b1, b2, t);
+  }
 #endif
   nb = vec3(b.xy * 2.0 - 1.0, b.z);
   return vec4(a / max(uHdL[L].rgb, vec3(0.004)), b.z);

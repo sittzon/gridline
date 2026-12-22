@@ -1,0 +1,140 @@
+# Finish plan: from feature-complete to AAA
+
+Written 2026-12-22 at `12f4dea`. It takes over the open items of `aaa-plan.md`, `polish-plan.md` and
+`perf-audit-plan.md`; what those say is done isn't repeated.
+
+**The short of it.** The features are there. What separates the game from a big studio's is now: the surfaces nearest
+the player, hitches on phones and tablets, the first ten minutes, options every shooter has, and maps finished by hand.
+So: **a feature freeze**, and every stage below ends on something that can be checked.
+
+## What this rests on
+
+- The three plans, checked against the code: a feature called missing here has no trace in `public/js`, `server` or
+  `shared`.
+- A look at the game on Opus Crossing, 11:00, clear: title, lobby, deploy, first person, a flag, a house, the town.
+  Stills in a throttled preview pane at high, so it says nothing about motion, sound or frame rate.
+- The field telemetry in `perf-audit-plan.md` (to 2026-12-21), this checkout's own error reports, and the sound and
+  model labs' notes.
+- **Not looked at:** the production server's play history. This checkout's is development sessions, so nothing here
+  knows how long real players stay or where they leave. Stage 0 fixes that.
+
+What looks finished and should be left alone: the title, lobby and deploy screens, the grass and town at high, gunplay
+and netcode, the vehicles' sounds, the score.
+
+---
+
+## Stage 0: Know what players do - S
+
+1. Read production's history and telemetry (`/api/history`, `npm run telemetry`): how many come back, how long the
+   first session is, the last thing before leaving, by device.
+2. Two or three playtests with people who have never seen the game, watched without helping. Write down each place
+   they stop, ask or die confused.
+
+**Done when** the stages below have been re-ordered by what this shows. If it contradicts this plan, it wins.
+
+## Stage 1: Never break - S, then M
+
+| Step | Why | Work |
+|---|---|---|
+| 1a. The attack helicopter's crash | `seatMuzzle` in `shared/vehicles.js:433` reads `v.w[0].alt`; just after getting in or resuming, `v.w` can be missing. It threw in the frame loop on 2026-12-21. The turret branch above it was guarded on 12-10, this one wasn't. **Done 12-22**, with a test over every armed seat | S |
+| 1b. Three more client errors from 12-20 and 12-21 | The M map drawing a canvas of size 0 (`hud.js:904`), a program missing in `render` (`renderer.js:3834`), an undefined read on the title (`main.js:7967`); line numbers as of the report. Reproduce each or show it's fixed. **Done 12-22:** the map's was fixed minutes after its report (`W < 8`); the other two came from the console (the foliage pre-pass forced on an Apple GPU, a debug camera without a place) and no longer stop the frame | S |
+| 1c. A frame that throws doesn't stop the picture | One exception in `frameBody` freezes the view while the game runs on. Catch per stage, report once, carry on | S-M |
+| 1d. iPad and iPhone hitches | iPad ~190-270 a minute with stalls to 31 s, iPhone 12 mini ~50-75. `perf-audit-plan.md` A2, A5, A6 | M |
+| 1e. Context losses on iOS | 25 on the production iPhone. They recover in place now; find the cause (C3) | M |
+| 1f. The release sweep, written down | Five biomes, three device classes, walked before qa goes to main. Include the model lab's 6 assets with warnings and the train test that failed 3 of 5 runs on 12-21 | S |
+
+**Done when** a week of telemetry has no repeated error, the iPhone is under 20 hitches a minute and the iPad under 60
+(the audit's own targets), and `npm test` passes five times running.
+
+## Stage 2: The nearest ten metres - M
+
+The largest visual gap, and the cheapest part of it is already built.
+
+| Step | What was seen | Work |
+|---|---|---|
+| 2a. **HD textures on by default on desktop high** | Decided on 12-13, never switched on. Off: bare ground is white dots, plaster a blur, the well's stones cartoon blocks. On at 1K: all three are gone. ~15 MB to download, ~48 MB of graphics memory (BC7). Fetch in the background, ease in, never during the first minute of play. **Done 12-22** as the setting's Auto. It costs more than hoped: 4-16% of the frame at 1920x993 on a busy M1 Pro, the ground views ~15% before the second picture was sampled only where the two blend and 7-8% after; the town's figure swung too much between runs to say. Still to measure: a quiet machine, and a Windows laptop | S |
+| 2b. The drawn ground without them | Phones and laptops keep the dots at every flag. Break up the pebble pattern in `TERRAIN_FS`: smaller, fewer, uneven, less contrast | S |
+| 2c. Rooms | A house at noon is flat grey: no light from the windows, pale square flecks on the tiles. Window light on the floor, a warmer bounce, then the tiles | M |
+| 2d. Cliffs near the camera | The rock's facets read as camouflage patches within ~10 m. Soften their colour steps close by, keep the shapes | S |
+| 2e. Vehicles (`polish-plan.md` 3c) | A helicopter's flank fills a third of the first view as one flat green. Numbers, panel lines, wear, then dust and mud. The tank first, then the helicopter | M-L |
+| 2f. TAA as the desktop default? | Built and masked; needs motion vectors for soldiers and vehicles to be safe. Decide by eye, in motion | M |
+
+**Done when** the same six stills, on Opus Crossing and one other biome, need no excuse, and `BF.bench` shows no
+regression over 0.5 ms on the M1 and none on the Intel laptop.
+
+## Stage 3: The feel of a fight - M
+
+1. **Sound, by the listener's own notes.** Re-rate first: the ratings are from 11-24 to 12-01 and several sounds have
+   changed. Then bring up what is still 3 or under, by how often it's heard: our own rifle ("Redo"), others' rifles by
+   range, impacts, hit markers, hurt, grenade, vehicle explosion, crumble, the knife. (M)
+2. **Bodies make sound:** cloth and kit by gait, effort on a vault or landing, breath after a sprint, a voice when hit
+   and when dying. (M)
+3. **The effects pass** in the lab's Effects tab, in order of use: muzzle flash, impacts by surface (the chips are
+   plain cubes), blasts in stages, collapse dust, vehicle fires (`wreckFire` is defined twice in `particles.js`; the
+   weaker one runs). (M)
+4. **Rumble** on gamepads. (S)
+5. **A mix pass** on a laptop's and a phone's speakers: own weapon and near threats over everything. (S)
+
+**Done when** no sound heard every minute rates under 4, and every effect in the lab has a rating.
+
+## Stage 4: The first ten minutes - M
+
+1. **The first view.** The spawn stood against a parked helicopter, facing its hull. HQ spawns look at the front, with
+   a clear few metres ahead. (S)
+2. **Marker clutter.** Flags, vehicles and names stack on each other and on the centre prompt, and show through walls
+   at full strength. Merge what overlaps, fade what's far or behind walls, keep a clear zone round the crosshair. (M)
+3. **Proving ground** (`polish-plan.md` 4f): a private match with harmless bots and a short guided run, offered once to
+   a new profile. (M)
+4. **A round that opens** (4b): four seconds over the map, the flags named, one radio line. Skippable. (S-M)
+5. **Weapon bars** on the deploy screen wrap mid-line and are hard to read: one row each. (S)
+
+**Done when** a new player in a playtest captures a flag and enters a vehicle in their first ten minutes, unhelped.
+
+## Stage 5: Options people expect - M
+
+None of these exist yet: key and button remapping, sensitivity per zoom, stick curve and dead zone, crosshair colour
+and size, colour-blind team colours, subtitles for callouts, HUD scale, one reduce-motion switch for shake, bob and
+blur. (`CONTROLS` in `input.js` already generates the controls sheet, so remapping starts there.) The settings panel is
+one long list; split it into tabs while adding them.
+
+**Done when** the game can be played left-handed, on a pad with changed buttons, and with red and green told apart.
+
+## Stage 6: One more round - M
+
+1. **Play of the round** before the round-end card, from what the killcam already records. (M; a protocol change)
+2. **An announcer per faction** for the round's turns: flag lost, tickets low, transport inbound. (S-M)
+3. **Show the soldiers:** all six classes are hand-made now. When you're happy with them, turn on the round-end line-up
+   and the deploy portrait. (S)
+
+## Stage 7: The map set - L
+
+Three of the ten curated maps are saved (Opus Crossing, Hillside, Coast) and only Opus Crossing is in the default
+rotation; the other four slots are still generated. Finish Hillside and Coast into the rotation first, then one map at
+a time to your brief: dressing at the flags, a signature view, an hour and weather that suit it, balance by parameters.
+Runs alongside the other stages, since much of it is yours in the editor.
+
+## Stage 8: The box - S-M
+
+A 30-second trailer (needs a free camera / photo mode, `polish-plan.md` 4g), the desktop app's icons, and the nudge to
+keep your profile code (`profile-plan.md`).
+
+---
+
+## Order
+
+**0 → 1 → 2a, 2b → 4 → 3 → 5 → rest of 2 → 6 → 8**, with 7 alongside. Stability first because it undoes everything
+else; 2a and 2b next because they are the most visible change for the least work; then the first ten minutes, because
+nobody sees the rest without them.
+
+## Left out on purpose
+
+New modes, vehicles, weapons, showpieces and war scenery; a transport other than WebSocket; bigger maps. Each makes
+more to polish. `showpieces-review.md` already found the scenery past what players notice.
+
+## Decisions for you
+
+1. **The freeze:** no new features until Stage 5 is done? *Recommended.*
+2. **HD textures:** 1K by default, 2K as the choice? *Recommended:* a quarter of the download and memory, and it
+   already fixes what was seen.
+3. **The soldiers:** are they good enough to show (6.3)?
+4. **TAA** as the desktop default (2f), once it has motion vectors?

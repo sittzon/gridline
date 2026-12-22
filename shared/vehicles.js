@@ -430,7 +430,7 @@ export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
     return out;
   }
   if (v.type === VT.HELI && seat === 0) {
-    const side = v.w[0].alt ? 1.35 : -1.35;
+    const side = v.w?.[0]?.alt ? 1.35 : -1.35;   // (v.w: a vehicle just got into or resumed into may not carry it yet, as above)
     return toWorld(v.x, v.y, v.z, v.yaw, side, 0.9 + v.pitch * 0.5, 0.6, out);   // from the bottom of the pods (a little ahead: down as the nose dips)
   }
   if (VDEF[v.type].rail && seat === 1) {   // from the wagon's machine gun on its ring
