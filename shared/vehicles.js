@@ -6,7 +6,10 @@ import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } f
 import { trainPlace, wagonGunMasked } from './train.js';
 import { SLING, stepSling, slungMass, loadedFly } from './sling.js';
 
-export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11, BOMBER: 12, FLAKPIT: 13, HFLAK: 14 };
+export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11, BOMBER: 12, FLAKPIT: 13, HFLAK: 14, CONTAINER: 15 };
+// a container on a sling, or falling off one, is a load with an id from here up (the server's this.cargo, never in
+// this.vehicles; 255 is none), sent among the snapshot's vehicles; standing on the ground it is a box of the map
+export const CARGO_ID = 240;
 export const SEATS_MAX = 6;   // (the snapshot's occupancy bits: 0-3 and 5-6)
 export const isHeli = (type) => !!VDEF[type]?.heli;   // (the attack helicopter and the transport fly alike: stepHeli)
 export const isPlane = (type) => !!VDEF[type]?.plane;   // (a strike round's bomber: stepPlane)
@@ -241,10 +244,15 @@ export const VDEF = [
     turret: { seat: 0, pivot: [0, 1.3, 0.25], barrel: 5.6, rate: 0.75, pitchRate: 0.6, minPitch: 0.04, maxPitch: 1.45 },
     seats: [{ w: 8, pos: [1.6, -3.25, 0], exposed: true, stand: true, cam: 'flak' }],
   },
+  {
+    // 15: a shipping container while an HC-40 carries it or it falls (shared/sling.js; CARGO_ID): no crew, nothing hurts it
+    name: 'CONTAINER', hp: 100, cargo: true, ground: false, invulnerable: true, len: 6.1, circles: [-1.83, -0.61, 0.61, 1.83], radius: 1.22, half: [1.22, 1.295, 3.05], cy: 1.295, enterR: 0, respawn: 0,
+    seats: [],
+  },
 ];
 // what a transport can carry on its sling (shared/sling.js), and its mass against the helicopter (1: as heavy as it
 // gets: half the climb, a big swing). Gameplay before realism: a real heavy-lift helicopter lifts ~12 t, a tank ~60.
-for (const [t, mass] of [[VT.JEEP, 0.25], [VT.BOAT, 0.3], [VT.APC, 0.6], [VT.AA, 0.9], [VT.TANK, 1.0]]) VDEF[t].sling = { mass };
+for (const [t, mass] of [[VT.JEEP, 0.25], [VT.BOAT, 0.3], [VT.APC, 0.6], [VT.AA, 0.9], [VT.TANK, 1.0], [VT.CONTAINER, 0.4]]) VDEF[t].sling = { mass };
 // where a soldier takes a vehicle's seat from (and a bot walks to): its middle, or - a remote gun's (VDEF.remote) - its
 // gunner's post, seat 0
 export const entryOf = (v, out = [0, 0, 0]) => VDEF[v.type].remote ? seatWorld(v, 0, out) : (out[0] = v.x, out[1] = v.y, out[2] = v.z, out);

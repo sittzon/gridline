@@ -289,3 +289,158 @@ test('a bot in a jeep the enemy lifts bails out once it is high enough for its p
   for (let t = 0; t < 12 * TICK_RATE && out < 0; t++) { press(pilot, BTN.JUMP); game.update(); if (foe.s.veh < 0) out = jeep.y - game.map.heightAt(jeep.x, jeep.z); }
   assert.ok(out > 14, `out at ${out.toFixed(1)} m`); assert.ok(foe.s.chute >= 1);
 });
+
+// ---- containers: boxes of the map that the HC-40 lifts, carries and sets down ----
+import { CARGO_ID } from '../shared/vehicles.js';
+import { E, S, readPlacement } from '../shared/protocol.js';
+import { createMap, resetMap, destroyBox, KIND } from '../shared/map.js';
+import { MapFiles } from '../server/maps.js';
+const boxMaps = new MapFiles();
+// a battle with the first side's transport hovering over a container, and everything sent to all kept in `sent`
+function overBox(over = 10) {
+  const game = new Game({ seed: 1337, bots: 2, log: () => {}, weather: 'clear', maps: boxMaps });
+  seconds(game, 0.5);
+  const ps = [...game.players.values()];
+  for (const p of ps) { p.bot = null; if (!p.alive) game.spawn(p, 255); }
+  const pilot = ps.find((p) => p.team === 0), foe = ps.find((p) => p.team === 1);
+  const heli = game.vehicles.find((v) => v.type === VT.TRANSPORT && v.team === 0), box = game.map.loose[0];
+  board(game, pilot, heli);
+  heli.x = (box.min[0] + box.max[0]) / 2; heli.z = (box.min[2] + box.max[2]) / 2; heli.y = box.max[1] + over - SLING.hook;
+  heli.onGround = 0; heli.vx = heli.vy = heli.vz = 0; heli.yaw = 0;
+  return { game, pilot, foe, heli, box };
+}
+const loadOf = (game, heli) => game.loadOf(heli.load);
+// carry the load hanging still h m over (x, z)'s ground, then let go
+function letGoAt(game, pilot, heli, x, z, h, ground = game.map.solidAt(x, z)) {
+  const L = loadOf(game, heli);
+  L.x = heli.x = x; L.z = heli.z = z; L.y = ground + h; heli.y = L.y + liftY(VDEF[VT.CONTAINER]) + SLING.len - SLING.hook;
+  L.vx = L.vy = L.vz = heli.vx = heli.vy = heli.vz = 0; L.onGround = 0;
+  game.releaseLoad(heli, 0, pilot);
+}
+// somewhere open and level, 9 m clear all round
+function openSpot(map) {
+  for (let x = -150; x < 150; x += 7) for (let z = -150; z < 150; z += 7) {
+    const h = map.heightAt(x, z);
+    if (h > 1 && !map.queryBoxes(x - 9, h - 3, z - 9, x + 9, h + 40, z + 9, []).length && [[-4, 0], [4, 0], [0, -4], [0, 4]].every(([a, b]) => Math.abs(map.heightAt(x + a, z + b) - h) < 0.25)) return [x, z];
+  }
+  assert.fail('no open spot');
+}
+
+test('the pilot hooks a container, carries it, and it stands where it is set down, turned as it hung', () => {
+  const { game, pilot, heli, box } = overBox();
+  const at = [(box.min[0] + box.max[0]) / 2, (box.min[2] + box.max[2]) / 2], y = box.min[1] + 1, home = [box.min.slice(), box.max.slice()], prop = { ...box.propObj };
+  const inside = () => game.map.queryBoxes(at[0] - 0.2, y, at[1] - 0.2, at[0] + 0.2, y + 0.4, at[1] + 0.2, []).includes(box);
+  assert.ok(inside());
+  hook(game, pilot);
+  assert.ok(heli.load >= CARGO_ID, 'hooked'); assert.ok(!inside(), 'no longer in the way where it stood');
+  const L = loadOf(game, heli), y0 = L.y;
+  seconds(game, 4, () => press(pilot, BTN.JUMP));
+  assert.ok(L.y > y0 + 6, `lifted ${(L.y - y0).toFixed(1)} m`);
+  const [x, z] = openSpot(game.map);
+  L.yaw = heli.yaw = 0.6;
+  letGoAt(game, pilot, heli, x, z, 0.5);
+  seconds(game, 1);
+  assert.equal(game.cargo.length, 0); assert.equal(heli.load, -1); assert.ok(game.map.alive[box.id]);
+  const f = game.map.frames[box.fr];
+  assert.ok(Math.hypot(f.ox - x, f.oz - z) < 0.05 && Math.abs(box.min[1] - game.map.heightAt(x, z)) < 0.4, 'standing there');
+  // its long side along the helicopter's nose: solid 2.9 m ahead, not 2.9 m to the side
+  const hit = (a) => game.map.queryBoxes(x - Math.sin(a) * 2.9 - 0.05, box.min[1] + 1, z - Math.cos(a) * 2.9 - 0.05, x - Math.sin(a) * 2.9 + 0.05, box.min[1] + 1.2, z - Math.cos(a) * 2.9 + 0.05, []).includes(box);
+  assert.ok(hit(0.6) && !hit(0.6 + Math.PI / 2));
+  // and up again from there
+  heli.x = x; heli.z = z; heli.y = box.max[1] + 8; heli.vx = heli.vy = heli.vz = 0;
+  hook(game, pilot);
+  assert.ok(heli.load >= CARGO_ID, 'hooked again');
+  letGoAt(game, pilot, heli, x + 1, z, 0.5); seconds(game, 1);
+  resetMap(game.map);   // a new round: back where the map has it
+  assert.deepEqual([box.min, box.max], home); assert.equal(box.fr, undefined); assert.ok(inside());
+  assert.deepEqual([box.propObj.x, box.propObj.z, box.propObj.yaw], [prop.x, prop.z, prop.yaw]);
+});
+
+test('a client puts a container set down in exactly the server\'s place, from the event and from the welcome', () => {
+  const { game, pilot, heli, box } = overBox();
+  hook(game, pilot);
+  const [x, z] = openSpot(game.map);
+  const L = loadOf(game, heli); L.yaw = heli.yaw = -2.1;
+  letGoAt(game, pilot, heli, x, z, 0.3);
+  let ev = null;
+  for (let i = 0; i < 60 && !ev; i++) {
+    const n = game.events.bytes().length, had = game.cargo.length;
+    game.updateCargo();
+    if (had && !game.cargo.length) ev = game.events.bytes().slice(n);
+  }
+  const r = new Reader(ev.buffer.slice(ev.byteOffset, ev.byteOffset + ev.byteLength));
+  assert.equal(r.u8(), E.CARGO); assert.equal(r.u8(), 1); r.u8(); assert.equal(r.u16(), box.id);
+  const at = readPlacement(r), m = createMap(1337), b = m.boxes[box.id];
+  m.placeBox(box.id, ...at);
+  assert.deepEqual([b.min, b.max, b.lmin, b.lmax], [box.min, box.max, box.lmin, box.lmax]);
+  const f = m.frames[b.fr], g = game.map.frames[box.fr];
+  assert.deepEqual([f.ox, f.oz, f.c, f.s], [g.ox, g.oz, g.c, g.s]);
+  void S;
+});
+
+test('the load of a transport crosses the wire as a container, for its pilot and in the snapshot\'s ids', () => {
+  const { game, pilot, heli } = overBox();
+  hook(game, pilot);
+  const w = new Writer(512); writeVehFull(w, heli, game.slungOf(heli));
+  const v = readVehFull(new Reader(w.bytes().slice().buffer), {});
+  assert.equal(v.load, heli.load); assert.equal(v.loadV.type, VT.CONTAINER);
+  assert.ok(Math.abs(v.loadV.y - loadOf(game, heli).y) < 1e-4);
+});
+
+test('a container dropped on someone crushes them, and wrecks a jeep; set down gently it moves them aside', () => {
+  const { game, pilot, foe, heli, box } = overBox();
+  hook(game, pilot);
+  const [x, z] = openSpot(game.map), jeep = game.vehicles.find((v) => v.type === VT.JEEP && v.team === 1);
+  const stand = () => { foe.s.x = x + 0.5; foe.s.z = z + 0.3; foe.s.y = game.map.heightAt(x, z); foe.s.vx = foe.s.vz = 0; };
+  stand();
+  letGoAt(game, pilot, heli, x, z, 0.4); seconds(game, 1);
+  assert.ok(foe.alive, 'moved, not hurt');
+  assert.ok(!game.map.queryBoxes(foe.s.x - 0.2, foe.s.y + 0.5, foe.s.z - 0.2, foe.s.x + 0.2, foe.s.y + 1, foe.s.z + 0.2, []).includes(box), 'out from inside it');
+  heli.x = x; heli.z = z; heli.y = box.max[1] + 8; heli.vx = heli.vy = heli.vz = 0;
+  hook(game, pilot);
+  stand(); jeep.x = x; jeep.z = z; jeep.y = game.map.heightAt(x, z); jeep.vx = jeep.vz = 0;
+  letGoAt(game, pilot, heli, x, z, 25);
+  seconds(game, 3);
+  assert.ok(!foe.alive, 'crushed'); assert.ok(!jeep.alive, 'the jeep wrecked');
+  assert.ok(game.map.alive[box.id] && !game.cargo.length, 'the container none the worse');
+});
+
+test('containers stack; the one below lifted away, or the roof under it gone, the other comes down', () => {
+  const { game, pilot, heli, box } = overBox();
+  const other = game.map.loose[1];
+  assert.ok(other, 'two containers on the map');
+  hook(game, pilot);
+  const top = other.max[1], cx = (other.min[0] + other.max[0]) / 2, cz = (other.min[2] + other.max[2]) / 2;
+  letGoAt(game, pilot, heli, cx, cz, 1, top); seconds(game, 1);
+  assert.ok(Math.abs(box.min[1] - top) < 0.05, `on top of it (${(box.min[1] - top).toFixed(2)})`);
+  seconds(game, 2); assert.ok(box.placed && game.map.alive[box.id] && !game.cargo.length, 'and it stays there');
+  assert.equal(game.slingTarget(Object.assign(heli, { x: cx, z: cz, y: box.max[1] + 5, vx: 0, vy: 0, vz: 0 })), box, 'the top one is the one hooked');
+  const out = []; destroyBox(game.map, other.id, out); game.map.alive[other.id] = 0; game.looseCheck = true;   // (what stood under it, gone)
+  seconds(game, 2);
+  assert.ok(box.min[1] < top - 2, 'down on the ground'); assert.equal(game.cargo.length, 0);
+});
+
+test('a container aloft stops a bullet, and comes down if its transport is lost', () => {
+  const { game, pilot, foe, heli, box } = overBox();
+  hook(game, pilot);
+  seconds(game, 3, () => press(pilot, BTN.JUMP));
+  const L = loadOf(game, heli), res = game.traceShot(foe, [L.x + 20, L.y + 1.3, L.z], [-1, 0, 0], 60, game.tick);
+  assert.ok(res.t < 20 && res.t > 15 && !res.vehicle && !res.victim, `stopped at ${res.t.toFixed(1)} m`);
+  game.destroyVehicle(heli, null);
+  seconds(game, 5);
+  assert.equal(game.cargo.length, 0); assert.ok(game.map.alive[box.id]);
+});
+
+test('a container dropped on a tree fells it and comes down to the ground', () => {
+  const { game, pilot, heli, box } = overBox();
+  hook(game, pilot);
+  const m = game.map, clear = (b) => m.queryBoxes(b.min[0] - 4, b.min[1] + 0.5, b.min[2] - 4, b.max[0] + 4, b.max[1] + 3, b.max[2] + 4, []).every((o) => o.kind === KIND.TRUNK);
+  const tree = m.boxes.find((b) => b.kind === KIND.TRUNK && m.alive[b.id] && b.max[1] - b.min[1] > 5 && clear(b));
+  assert.ok(tree, 'a tree with room round it');
+  const x = (tree.min[0] + tree.max[0]) / 2, z = (tree.min[2] + tree.max[2]) / 2;
+  letGoAt(game, pilot, heli, x, z, 2, tree.max[1]);
+  seconds(game, 4);
+  assert.equal(m.alive[tree.id], 0, 'felled');
+  assert.ok(!game.cargo.length && m.alive[box.id], 'landed');
+  assert.ok(box.min[1] < m.heightAt(x, z) + 1.5, `on the ground (${(box.min[1] - m.heightAt(x, z)).toFixed(1)} m over it)`);
+});

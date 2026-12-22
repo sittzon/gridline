@@ -4452,7 +4452,7 @@ export const landmarks = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 export function liveMap(data) {
   const { dormant, bridges, heights, iceY } = data;
   let boxes = data.boxes;
-  const frames = data.frames || NO_FRAMES;   // buildings turned to any angle (shared/frames.js); generated maps have none
+  let frames = data.frames || NO_FRAMES;   // (placeBox adds to it) buildings turned to any angle (shared/frames.js); generated maps have none
   const HALF = data.half, HASH_DIM = Math.ceil(data.size / HASH_CELL);
   const iceHoles = [];   // (deformCrater adds to it: blasts on frozen water open it)
   const { heightAt, solidAt, normalAt } = groundOf(heights, data.size, data.res, iceY, iceHoles, data.skirt || null);
@@ -4521,6 +4521,44 @@ export function liveMap(data) {
     b.min = [x0, y0, z0]; b.max = [x0 + sx, y0 + sy, z0 + sz];
     for (let gz = cellOf(b.min[2]); gz <= cellOf(b.max[2]); gz++) for (let gx = cellOf(b.min[0]); gx <= cellOf(b.max[0]); gx++) grid[gz * HASH_DIM + gx].push(id);
     if (b.propObj) { b.propObj.x = x0 + sx / 2; b.propObj.z = z0 + sz / 2; b.propObj.y = y0 - (b.propBase || 0); }
+  }
+  // a container set down off a transport's sling (shared/sling.js), turned any way: its foot's middle at (cx, y0, cz), its
+  // long side along the frame's x (c, s: cos and -sin of its yaw, the server's own numbers). It gets a frame of its own;
+  // b.orig keeps how the map had it (homeBox, resetMap), b.placed says it stands where a pilot left it
+  const hashBox = (b, add) => {
+    for (let gz = cellOf(b.min[2]); gz <= cellOf(b.max[2]); gz++) for (let gx = cellOf(b.min[0]); gx <= cellOf(b.max[0]); gx++) {
+      const cell = grid[gz * HASH_DIM + gx];
+      if (add) cell.push(b.id); else { const k = cell.indexOf(b.id); if (k >= 0) cell.splice(k, 1); }
+    }
+  };
+  function placeBox(id, cx, y0, cz, c, s) {
+    const b = boxes[id], p = b.propObj;
+    if (!b.orig) {
+      if (b.home) moveBox(id, b.home[0], b.home[1], b.home[2]);
+      b.orig = { min: b.min, max: b.max, fr: b.fr, lmin: b.lmin, lmax: b.lmax, prop: p ? [p.x, p.y, p.z, p.yaw] : null };
+    }
+    const O = b.orig, lo = O.lmin || O.min, hi = O.lmax || O.max, dx = (hi[0] - lo[0]) / 2, dz = (hi[2] - lo[2]) / 2;
+    const long = Math.max(dx, dz), short = Math.min(dx, dz), h = hi[1] - lo[1];
+    hashBox(b, false);
+    if (b.ownFr === undefined) {
+      if (frames === NO_FRAMES) frames = live.frames = [];
+      b.ownFr = frames.length; frames.push({ ox: 0, oz: 0, c: 1, s: 0, yaw: 0 });
+    }
+    const f = frames[b.ownFr];
+    f.ox = cx; f.oz = cz; f.c = c; f.s = s; f.yaw = Math.atan2(-s, c);   // (yaw: for drawing alone)
+    b.fr = b.ownFr; b.lmin = [-long, y0, -short]; b.lmax = [long, y0 + h, short];
+    [b.min, b.max] = worldBounds(f, b.lmin, b.lmax);
+    b.placed = true;
+    hashBox(b, true);
+    if (p) { p.x = cx; p.y = y0 - (b.propBase || 0); p.z = cz; p.yaw = f.yaw; }
+  }
+  function homeBox(id) {   // back as the map had it
+    const b = boxes[id], O = b.orig, p = b.propObj;
+    if (!O) return;
+    hashBox(b, false);
+    b.min = O.min; b.max = O.max; b.fr = O.fr; b.lmin = O.lmin; b.lmax = O.lmax; b.orig = null; b.placed = false;
+    hashBox(b, true);
+    if (p && O.prop) [p.x, p.y, p.z, p.yaw] = O.prop;
   }
   const stamp = new Uint32Array(boxes.length);
   let stampId = 1;
@@ -4635,13 +4673,14 @@ export function liveMap(data) {
 
   // one literal, every field named: an object put together key by key is slower to read in the sim's hot loops
   // (a new field of generateMap's goes here too: test/maps.test.js)
-  return {
+  const live = {
     level: data.level, name: data.name, seed: data.seed, biome: data.biome, snowDepth: data.snowDepth, roadDist: roadDistIn(roadGrid), routeVersion: 0, size: data.size, res: data.res, cell: data.cell, half: HALF, playBound: data.playBound, heights, origHeights: heights.slice(), heightAt, normalAt,
     skirt: data.skirt || null, hardBound: hardBound(data),   // (the land beyond the combat area and the hard limit out in it: shared/skirt.js)
     doors: data.doors,
     wires: data.wires,
     plots: data.plots, farms: data.farms,
-    moveBox, cableLines: data.cableLines, ...(data.railways ? { railways: data.railways } : {}), ...(data.coast ? { coast: data.coast } : {}), ...(data.battery ? { battery: data.battery } : {}), pistes: data.pistes, iceY, iceHoles, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
+    moveBox, placeBox, homeBox, loose: boxes.filter((b) => b.shove),   // (loose: the containers, which blasts shove and an HC-40 lifts)
+    cableLines: data.cableLines, ...(data.railways ? { railways: data.railways } : {}), ...(data.coast ? { coast: data.coast } : {}), ...(data.battery ? { battery: data.battery } : {}), pistes: data.pistes, iceY, iceHoles, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
     // the landmarks as lists, which is how everything reads them (landmarks(): the data's field is one or a list)
     oils: landmarks(data.oil), forts: landmarks(data.fort), radars: landmarks(data.radar),
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
@@ -4650,6 +4689,7 @@ export function liveMap(data) {
     roadPts: data.roadPts,
     base: data.base || null,   // (a strike round's defenders' base: shared/gen/base.js, laid out on the server)
   };
+  return live;
 }
 
 // Apply destruction to boxes; returns list of destroyed ids (incl. collapsed roofs).
@@ -4886,7 +4926,7 @@ export function resetMap(map) {
   map.alive.fill(1);
   for (const id of map.dormant) map.alive[id] = 0;
   for (const t of map.towers) { t.dir = -1; t.landed = false; t.firstLost = -1; }
-  for (const b of map.boxes) { b.hp = b.maxHp; if (b.home) map.moveBox(b.id, b.home[0], b.home[1], b.home[2]); }   // shoved containers back where they stood
+  for (const b of map.boxes) { b.hp = b.maxHp; if (b.orig) map.homeBox(b.id); else if (b.home) map.moveBox(b.id, b.home[0], b.home[1], b.home[2]); }   // shoved and carried containers back where they stood
   for (const b of map.buildings) b.collapsed = false;
   for (const d of map.doors || []) d.open = false;
 }

@@ -582,6 +582,17 @@ export class Audio extends AudioCore {
       this._noise(o, t + 0.03, 0.35, { freq: 2400, q: 0.8, gain: 0.25, attack: 0.02, decay: 0.3, sweepTo: 900 });
     }
   }
+  // a container coming down (main.js cargoShown), k 0.08 set down gently .. 1 dropped from high up: the hollow steel box's
+  // boom, its panels ringing, and the ground's thud under it
+  cargoLand(pos, k) {
+    const c = this._chain(pos, 0.5 + 0.9 * k);
+    if (!c) return;
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.12 + 0.2 * k, { type: 'lowpass', freq: 420 + 500 * k, gain: 0.9, decay: 0.12 + 0.25 * k, buffer: this.brown });
+    this._tone(o, t, 0.25 + 0.4 * k, 105, 62, 0.3 + 0.3 * k);
+    this._metal(o, t + 0.005, [310, 520, 870, 1390], 0.16 + 0.2 * k, 0.35 + 0.7 * k);
+    this._noise(o, t + 0.01, 0.1, { freq: 1500, q: 0.9, gain: 0.3 + 0.4 * k, decay: 0.09 });
+  }
   // the tank gun loaded: the breech block slamming shut - a heavy clank with weight under it and low, dense steel
   // ringing briefly
   breechReady() {

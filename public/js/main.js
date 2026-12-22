@@ -39,14 +39,15 @@ if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift, fenceAhead } from '/shared/sim.js';
-import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
+import { readSelf, readEnv, readRosterEntry, readPlacement, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
 import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt, bermAt } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
   entryOf,
+  CARGO_ID,
 } from '/shared/vehicles.js';
-import { SLING as CARGO, liftY } from '/shared/sling.js';
+import { SLING as CARGO, liftY, containerUnder } from '/shared/sling.js';
 import { writeTarget, writeRadarHead, targetSig, floorOf } from './targets.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
@@ -232,7 +233,7 @@ const G = {
   flags: [], holds: [], tickets: [START_TICKETS, START_TICKETS], startTickets: START_TICKETS, phase: 0, roundSeq: 1, stingRound: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], strike: null, matchWon: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
   roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
-  visAlive: null, staticDirty: true, movedBoxes: new Set(), lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps; movedBoxes: shoved containers, for the next static patch)
+  visAlive: null, staticDirty: true, movedBoxes: new Set(), cargo: new Map(), lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps; movedBoxes: shoved containers, for the next static patch)
   shake: 0, flash: 0, damageFx: 0, aberr: 0, lightning: 0, flickers: [],
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
   time: 0, deathCam: 0, spawnT: 99, killer: -1, streak: 0, lastKillT: -99, multi: 0, revived: false, suppress: 0, shocks: [], heat: [], inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
@@ -1397,7 +1398,13 @@ const net = new Net({
       if (tp) { tp.fallYaw = (id * 2.399) % 6.283; tp.tilt = -Math.PI / 2 + 0.06; }
     }
     for (const raw of w.openDoors || []) { const d = map.doors[raw & 0x7fff]; if (d) { setDoor(map, d, true, raw & 0x8000 ? -1 : 1); d.ang = 1; } }   // (bit 15: swung out of the house)
+    for (const { propObj: p } of map.loose) if (p) p.h ??= propSeed(p);   // (its colour goes by where the map had it: before any is moved)
     for (const [id, x0, y0, z0] of w.shoved || []) if (map.boxes[id]) { map.moveBox(id, x0, y0, z0); G.movedBoxes.add(id); }   // containers blasts have moved
+    G.cargo.clear();   // containers transports have moved: aloft now, or standing where they were set down
+    for (const c of w.cargo || []) {
+      if (!map.boxes[c.box]) continue;
+      if (c.at) { map.placeBox(c.box, ...c.at); G.movedBoxes.add(c.box); } else { map.alive[c.box] = 0; G.visAlive[c.box] = 0; G.cargo.set(c.id, c.box); }
+    }
     G.lampsBroken.clear(); for (const i of w.brokenLamps || []) if (map.lamps[i]) { G.lampsBroken.add(i); extras.redo.add(i); }   // lamps already shot out
     for (const f of w.burnt || []) charred(f.kind, f.i);                     // trees and bushes the fire has been through
     for (const f of w.burning || []) catchFire(f.kind, f.i, f.dur, f.age);   // and those burning now
@@ -3115,18 +3122,52 @@ function knockSigns(dt) {
 }
 // ---- containers shoved by blasts: the collider moves at once (map.moveBox), the prop skids there, rocking ----
 const shoved = [];
-function shoveProp(id, x0, y0, z0) {
+function shoveProp(id, move) {   // move: puts its collider in its new place (map.moveBox, or placeBox)
   const b = map.boxes[id], p = b.propObj;
   const from = p ? [p.x, p.y, p.z] : null;   // where it's drawn now (mid-slide, if it was already moving)
-  map.moveBox(id, x0, y0, z0);
+  move();
   G.movedBoxes.add(id); G.staticDirty = true;   // (patched in place: renderer.patchStatic's `moved`; a full rebuild cost 6-25 ms)
   if (!p) return;
   const to = [p.x, p.y, p.z], dist = Math.hypot(to[0] - from[0], to[2] - from[2]);
-  const prev = shoved.findIndex((sv) => sv.p === p); if (prev >= 0) shoved.splice(prev, 1);
+  stopSlide(p);
   p.x = from[0]; p.y = from[1]; p.z = from[2];
   shoved.push({ p, from, to, t: 0, dur: 0.35 + dist * 0.12, yaw0: p.yaw, kick: (Math.random() - 0.5) * 0.12 * Math.min(1, dist / 3) });
   audio.impact([from[0], from[1] + 1.2, from[2]], 3);
   fx.impact(from[0], from[1] + 0.3, from[2], 0, 1, 0, 3, [0.36, 0.32, 0.26]);
+}
+function stopSlide(p) { const i = shoved.findIndex((sv) => sv.p === p); if (i >= 0) shoved.splice(i, 1); }
+// ---- containers on a transport's sling (shared/sling.js; E.CARGO) ----
+// The colliders follow the events as they arrive (cargoEvent), as the pilot's predicted load does; what's seen follows the
+// interpolated timeline (cargoShown): lifted, the prop stands there until its load is first drawn (G.cargo: load id ->
+// box, updateVehiclesRender), and set down it's shown again as the load goes, easing onto the ground over a moment
+function cargoEvent(kind, box, at) {
+  const b = map?.boxes[box];
+  if (!b) return;
+  if (kind === 2) { shoveProp(box, () => map.placeBox(box, ...at)); return; }
+  if (b.propObj) stopSlide(b.propObj);
+  if (kind === 0) { map.alive[box] = 0; return; }
+  map.placeBox(box, ...at); map.alive[box] = 1;
+}
+function cargoShown(e, quiet) {
+  const b = map.boxes[e.box], rv = G.vehicles.get(e.id);
+  if (!b) return;
+  if (e.kind === 0) { G.cargo.set(e.id, e.box); if (rv) rv.gone = false; return; }
+  if (G.cargo.get(e.id) === e.box) G.cargo.delete(e.id);
+  G.visAlive[e.box] = 1; G.movedBoxes.add(e.box); G.staticDirty = true;
+  if (rv) rv.gone = true;
+  const p = b.propObj, [x, y, z] = e.at;
+  if (rv && p && map.alive[e.box] && !quiet && Math.hypot(rv.x - x, rv.y - y, rv.z - z) < 4) {
+    const to = [p.x, p.y, p.z];
+    stopSlide(p);
+    p.x = rv.x; p.y = rv.y; p.z = rv.z;
+    shoved.push({ p, from: [rv.x, rv.y, rv.z], to, t: 0, dur: 0.18, yaw0: p.yaw, kick: 0, still: true });
+  }
+  if (quiet) return;
+  const k = clamp(e.speed / 20, 0.08, 1), wet = y < WATER_LEVEL - 0.3 && !(map.iceY != null && y >= map.iceY - 0.3);
+  audio.cargoLand([x, y + 1, z], k);
+  if (wet) { fx.splashExplosion(x, z, false); return; }
+  for (let i = 0; i < 6; i++) { const a = i * 1.05; fx.impact(x + Math.cos(a) * 2.4, y + 0.15, z + Math.sin(a) * 2.4, 0, 1, 0, 1 + 3 * k, [0.36, 0.32, 0.26]); }
+  if (k > 0.3) G.shake = Math.min(1.2, (G.shake || 0) + 0.6 * k * Math.max(0, 1 - Math.hypot(x - G.pred.x, z - G.pred.z) / 40));
 }
 function updateShoved(dt) {
   if (!shoved.length) return;
@@ -3137,9 +3178,9 @@ function updateShoved(dt) {
     sv.t += dt;
     const u = Math.min(1, sv.t / sv.dur), e = 1 - (1 - u) * (1 - u);   // fast off the mark, grinding to a stop
     p.x = sv.from[0] + (sv.to[0] - sv.from[0]) * e; p.z = sv.from[2] + (sv.to[2] - sv.from[2]) * e;
-    p.y = sv.from[1] + (sv.to[1] - sv.from[1]) * e + Math.sin(u * Math.PI) * 0.12;
+    p.y = sv.from[1] + (sv.to[1] - sv.from[1]) * e + (sv.still ? 0 : Math.sin(u * Math.PI) * 0.12);
     p.yaw = sv.yaw0 + sv.kick * e;
-    if (Math.random() < dt * 14 && u < 0.9) fx.impact(p.x, p.y + 0.1, p.z, 0, 1, 0, 1, [0.36, 0.32, 0.26]);   // dust along the drag
+    if (!sv.still && Math.random() < dt * 14 && u < 0.9) fx.impact(p.x, p.y + 0.1, p.z, 0, 1, 0, 1, [0.36, 0.32, 0.26]);   // dust along the drag
     if (u >= 1) { shoved.splice(i, 1); renderer.shadowStaticDirty = true; }   // (where it came to rest: the cached shadow map re-cast)
   }
   renderer.patchProps(moved);
@@ -3304,6 +3345,7 @@ function driftLeaves(dt, eye) {
 // deploy screen's hitch (68 ms of the page's own work on an M1, up to 435). So what a patch can't see is handed to it:
 // the shoved containers resetMap puts back, and the lamps it mends (their sources drawn again).
 function resetWorldState() {
+  for (const b of map.loose) if (b.orig) G.movedBoxes.add(b.id);   // (carried off by a transport)
   for (const b of map.boxes) if (b.home && (b.min[0] !== b.home[0] || b.min[1] !== b.home[1] || b.min[2] !== b.home[2])) G.movedBoxes.add(b.id);
   for (const i of G.lampsBroken) extras.redo.add(i);
   resetMap(map);
@@ -6476,7 +6518,13 @@ function onEvents(r) {
       }
       case E.SHOVE: {   // a container a blast moved: its collider at once, the prop slides there over half a second
         const id = r.u16(), x0 = r.pos(), y0 = r.pos(), z0 = r.pos();
-        if (map && map.boxes[id]) shoveProp(id, x0, y0, z0);
+        if (map && map.boxes[id]) shoveProp(id, () => map.moveBox(id, x0, y0, z0));
+        break;
+      }
+      case E.CARGO: {   // a container lifted, set down or shoved: its collider at once, the rest on the timeline
+        const kind = r.u8(), id = r.u8(), box = r.u16(), at = kind ? readPlacement(r) : null, speed = kind ? r.u8() / 8 : 0;
+        cargoEvent(kind, box, at);
+        if (kind !== 2) G.events.push({ tick, type, kind, id, box, at, speed });
         break;
       }
       case E.TOPPLE: {   // collision follows at once; the fall itself plays on the interpolated timeline
@@ -6538,7 +6586,7 @@ function onEvents(r) {
       case E.SMOKE: G.events.push({ tick, type, x: r.pos(), y: r.pos(), z: r.pos() }); break;   // a smoke grenade popped (its cloud: smokeScreens)
       case E.RESET: {
         if (map) resetWorldState();
-        G.events.remove((e) => e.type === E.DESTROY || e.type === E.EXPLODE || e.type === E.RESTORE || e.type === E.IGNITE);
+        G.events.remove((e) => e.type === E.DESTROY || e.type === E.EXPLODE || e.type === E.RESTORE || e.type === E.IGNITE || e.type === E.CARGO);
         break;
       }
       default: console.warn('unknown event', type); return;
@@ -6789,12 +6837,13 @@ function processEvents(renderTick) {
         audio.lampBreak([h[0], h[1] + g, h[2]]);
       }
     } else if (e.type === E.SLING) {   // a load hooked (1), let go (0) or lost (2) under an HC-40 (shared/sling.js)
-      const H = G.vehicles.get(e.heli), L = G.vehicles.get(e.load), name = VDEF[L?.type]?.name?.toUpperCase() ?? 'LOAD';
+      const H = G.vehicles.get(e.heli), L = G.vehicles.get(e.load), name = VDEF[L?.type ?? (e.load >= CARGO_ID ? VT.CONTAINER : -1)]?.name?.toUpperCase() ?? 'LOAD';
       if (!quiet && H) audio.sling([H.x, H.y, H.z], e.kind);
       const mine = G.pred.veh === e.heli && G.pred.seat === 0, inLoad = G.pred.veh === e.load && G.alive;
       if (mine) hud.notice(e.kind === 1 ? `${name} HOOKED` : e.kind === 0 ? (L?.onGround ? `${name} SET DOWN` : `${name} DROPPED`) : `${name} LOST`, e.kind === 2 ? '#ff9271' : '#f2c14e', 2.2, 2);
       else if (inLoad && e.kind === 1) hud.notice(H && H.team !== G.team ? 'LIFTED BY AN ENEMY TRANSPORT · BAIL OUT' : 'IN THE SLING', H && H.team !== G.team ? '#ff6b5b' : '#f2c14e', 3.5, 2);
       else if (inLoad && !L?.onGround) hud.notice('DROPPED', '#ff9271', 2, 2);
+    } else if (e.type === E.CARGO) { if (map) cargoShown(e, quiet);
     } else if (e.type === E.RESTORE) {   // the mended track shown whole (drawTrack keys on visAlive), a last knock on it
       G.visAlive[e.id] = 1;
       const b = map.boxes[e.id], at = railPieceAt(map, e.id) || (b && [(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]);
@@ -8750,7 +8799,7 @@ function frameBody(now) {
   const grenades = hudGrenades, vehList = hudVehicles;   // (kept lists, filled again each frame: the HUD only reads them)
   grenades.length = 0; vehList.length = 0;
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
-  for (const v of G.vehicles.values()) vehList.push(v);
+  for (const v of G.vehicles.values()) if (!VDEF[v.type].cargo) vehList.push(v);
   // the HC-40 pilot's touch FIRE button is the sling's (input.js touchState): HOOK over a vehicle, DROP or UNHOOK
   // with one slung, HOOK dimmed with nothing in reach
   const slingNow = inVeh ? slingSight(inVeh) : null;
@@ -9014,6 +9063,8 @@ function updateVehiclesRender(renderTick, dt) {
       rv.yaw = lerpAngle(P.yaw, Q.yaw, al); rv.vx = Q.vx; rv.vy = Q.vy; rv.vz = Q.vz;
       rv.pitchS = lerp(P.pitch, Q.pitch, al); rv.rollS = lerp(P.roll, Q.roll, al); rv.onGround = Q.onGround; rv.slung = G.pred.veh;
     }
+    const cargo = VDEF[rv.type].cargo;   // (a container aloft: the box it was is out of sight from its first frame on)
+    if (cargo) { const bx = G.cargo.get(id); if (bx !== undefined && G.visAlive[bx]) { G.visAlive[bx] = 0; G.staticDirty = true; } }
     const hung = rv.slung >= 0;   // (slung: its lean is the sim's, not the ground's)
     if (hung && !rv.slingT) { rv.slingT = G.time; rv.slungBy = rv.slung; }   // (hooked: the cables pay out, drawSlings)
     else if (!hung && rv.slingT) {   // let go: its carrier reels the cables back in
@@ -9022,7 +9073,7 @@ function updateVehiclesRender(renderTick, dt) {
       rv.slingT = 0; rv.slungBy = -1;
     }
     rv.steer += (clamp(wrapAngle(rv.yaw - prevYaw) / Math.max(dt, 1e-3) * 0.5, -0.5, 0.5) - rv.steer) * Math.min(1, dt * 8);
-    if (hung || isHeli(rv.type) || VDEF[rv.type].plane || rv.type === VT.GONDOLA || VDEF[rv.type].rail) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
+    if (hung || cargo || isHeli(rv.type) || VDEF[rv.type].plane || rv.type === VT.GONDOLA || VDEF[rv.type].rail) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
     else if (rv.type === VT.BOAT) {   // afloat: its own trim from the sim, plus a little swell (visual only, calmer under way)
       const sw = rv.onGround ? 0 : (0.35 + G.env.windSpeed * 0.06) * (1 - 0.6 * Math.min(1, Math.hypot(rv.vx, rv.vz) / 10)), t = G.time + id * 1.7;
       rv.pitch = rv.pitchS + Math.sin(t * 1.1) * 0.025 * sw; rv.roll = rv.rollS + Math.sin(t * 0.83 + 1) * 0.04 * sw;
@@ -9038,7 +9089,7 @@ function updateVehiclesRender(renderTick, dt) {
     }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
     rv.speed = Math.hypot(rv.vx, rv.vz);
-    if (!hung && !isHeli(rv.type) && !VDEF[rv.type].plane && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed && !VDEF[rv.type].rail) updateSuspension(rv, fwdSpeed, dt);
+    if (!hung && !cargo && !isHeli(rv.type) && !VDEF[rv.type].plane && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed && !VDEF[rv.type].rail) updateSuspension(rv, fwdSpeed, dt);
     const spin = fwdSpeed * dt / (VDEF[rv.type].tracked ? 0.3 : 0.42) * -1;
     rv.wheel += spin;
     // jeep handbrake locks the rear wheels dead (our own Space as driver; other jeeps when they slide hard)
@@ -9466,6 +9517,19 @@ function drawSlings(eye) {
   for (const d of window.BF?.debugSling || []) drawSling(eye, d.heli, d.load, d.at ?? -1e9);
   reelSlings();
 }
+// a container on the sling or falling: its prop's own mesh, colour and markings, turned as the box it was (make: the end ahead)
+const cgoM = mat4.create(), cgoT = mat4.create();
+function drawCargo(rv, eye) {
+  const w = writerFor(rv.x, rv.y + 1.3, rv.z, 4), p = map.boxes[G.cargo.get(rv.id)]?.propObj;
+  if (!w) return;
+  const look = PROP_LOOK.container, h = p ? (p.h ??= propSeed(p)) : 0, c = look.cols[Math.floor(h * look.cols.length)], k = 0.85 + h * 0.3;
+  mat4.compose(cgoM, rv.x, rv.y, rv.z, rv.yaw, rv.pitch, rv.roll, 1, 1, 1);
+  mat4.compose(cgoT, 0, 0, 0, (rv.make ? -1 : 1) * Math.PI / 2, 0, 0, 1, 1, 1);
+  mat4.multiply(cgoM, cgoM, cgoT);
+  const col = [c[0] * k, c[1] * k, c[2] * k], mesh = sm('container', vehLod(Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2])));
+  if (mesh === undefined) w.box(cgoM, 0, 1.295, 0, 6.1, 2.59, 2.44, col, look.mat, undefined, 0, 0, h);
+  else w.box(cgoM, 0, 0, 0, 1, 1, 1, col, look.mat, mesh, 0, 0, h);
+}
 function drawSling(eye, H, L, at) {
   const D = VDEF[L.type];
   if (!D || Math.hypot(L.x - eye[0], L.y - eye[1], L.z - eye[2]) > 900) return;
@@ -9535,6 +9599,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
   for (const rv of G.vehicles.values()) {
     const D = VDEF[rv.type];
     const keep = rv === occupiedVehicle;
+    if (D.cargo) { if (draw && !rv.gone) drawCargo(rv, eye); continue; }
     if (D.cable) { drawCabin(rv, eye, night, lights, keep, draw ? dyn : null); continue; }
     if (D.rail) {   // (a wagon's machine gun laid where its gunner aims: seatAim keeps it off the locomotive)
       if (rv.type === VT.TRAIN_CAR) {
@@ -9772,7 +9837,7 @@ function slingSight(rv) {
     }
     const speed = L.onGround ? 0 : Math.max(0, -vy), S = CARGO.drop;
     const k = speed <= S.safe ? 0 : Math.min(1, (speed - S.safe) / (S.wreck - S.safe));
-    return { carry: true, name: D.name.toUpperCase(), x, y: floor, z, k, rest: !!L.onGround, hold: G.slingHold / CARGO.release, r: Math.max(2, (D.half ? Math.max(D.half[0], D.half[2]) : 2)) };
+    return { carry: true, cargo: !!D.cargo, name: D.name.toUpperCase(), x, y: floor, z, k, rest: !!L.onGround, hold: G.slingHold / CARGO.release, r: Math.max(2, (D.half ? Math.max(D.half[0], D.half[2]) : 2)) };
   }
   const hy = rv.y + CARGO.hook, fast = Math.hypot(v.vx, v.vy, v.vz) > W.speed;
   let best = null, bd = SL_SEEK;
@@ -9782,6 +9847,8 @@ function slingSight(rv) {
     const d = Math.hypot(o.x - rv.x, o.z - rv.z), below = hy - (o.y + liftY(D));
     if (d < bd && below > -4 && below < 60) { bd = d; best = { o, d, below }; }
   }
+  const bx = containerUnder(map, rv.x, hy, rv.z, bd, -4, 60);   // (a container: a box of the map)
+  if (bx) { const x = (bx.min[0] + bx.max[0]) / 2, z = (bx.min[2] + bx.max[2]) / 2; best = { o: { type: VT.CONTAINER, team: G.team, x, y: bx.min[1], z }, d: Math.hypot(x - rv.x, z - rv.z), below: hy - bx.max[1] }; }
   if (!best) return null;
   const { o, d, below } = best, D = VDEF[o.type];
   const cue = d > W.r ? `${Math.ceil(d - W.r * 0.5)} m OFF` : below > W.hi ? `LOWER ${Math.ceil(below - W.hi + 1)} m` : below < W.lo ? `CLIMB ${Math.ceil(W.lo - below + 1)} m` : fast ? 'SLOW DOWN' : '';
@@ -10299,7 +10366,7 @@ function ownRepair(s, inVeh, dt) {
   if (G.mend && G.time - G.mend.t < 0.5) return { name: map.base ? 'BASE' : 'RAILWAY', hp: G.mend.k };   // (a cut in the railway: E.MEND)
   let best = null, bd = ABILITY.repairReach + 0.6;
   for (const rv of G.vehicles.values()) {
-    if (!rv.alive || rv.team !== G.team) continue;
+    if (!rv.alive || rv.team !== G.team || VDEF[rv.type].cargo) continue;
     const d = distToVehicle(rv, s.x, s.y + 1, s.z);
     if (d < bd) { bd = d; best = rv; }
   }
@@ -10668,7 +10735,7 @@ function spotTarget() {
     bd = c; best = { id: o.id, veh };
   };
   for (const p of G.remote.values()) if (p.alive && p.team !== G.team && p.veh < 0) consider(p, p.y + 1.1, false);
-  for (const v of G.vehicles.values()) if (v.alive && v.team !== G.team && VDEF[v.type].hp && !VDEF[v.type].cable) consider(v, v.y + VDEF[v.type].cy, true);
+  for (const v of G.vehicles.values()) if (v.alive && v.team !== G.team && VDEF[v.type].hp && !VDEF[v.type].cable && !VDEF[v.type].cargo) consider(v, v.y + VDEF[v.type].cy, true);
   return best;
 }
 // where the crosshair meets the world (within 165 m), on the map

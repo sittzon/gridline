@@ -316,6 +316,24 @@ model. `npm test`: 605 of 605.
 
 ---
 
+## Phase 7: containers - done (protocol 147)
+
+The shipping containers on the map are hooked, carried, set down and dropped with the same controls and sight as a
+vehicle. They are boxes of the map, not vehicles, so one becomes a load for as long as it is off the ground
+(`VT.CONTAINER`, ids from `CARGO_ID`, `game.cargo`) and a map box again where it lands, at the angle it hung at.
+
+- **Turning:** its long side comes round to the helicopter's nose the short way and follows its heading; let go, it
+  keeps the angle it had.
+- **Landing:** on the ground (as low as its lowest corner, at most 1 m into a slope), a roof, a deck or another
+  container. Trees and telephone poles in its way are felled: it had come to rest on a trunk's top, 9 m up.
+- **Damage:** over 6 m/s it crushes anyone under it, and a vehicle loses `SLING.crush` hp for each m/s over
+  `SLING.drop.safe`; gentler, they are moved aside. The container itself can't be destroyed.
+- **Support:** one whose support goes (the wall or the container under it) falls (`dropLoose`).
+
+Bots don't carry containers. Not yet judged in play: the feel, and the sound of one landing.
+
+---
+
 ## Open questions (my recommendation first)
 
 1. **Can it lift a tank?** A real Chinook lifts ~12 t, and a main battle tank weighs ~60 t. *Recommend yes, for the

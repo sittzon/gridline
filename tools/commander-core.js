@@ -96,7 +96,7 @@ export function readMessage(st, r, { takeMap }) {
       const id = r.u8(), b = r.u8();
       const v = { id, type: b & 3, team: (b >> 2) & 1, alive: (b >> 3) & 1, burning: (b >> 4) & 1, x: r.pos(), y: r.pos(), z: r.pos() };
       v.yaw = r.u16() / 65535 * Math.PI * 2 - Math.PI; r.i8(); r.i8(); r.u16(); r.i16(); v.hp = r.u8() / 255; v.occ = r.u8(); v.type |= (((v.occ >> 4) & 1) << 2) | (((v.occ >> 7) & 1) << 3); v.occ = (v.occ & 15) | (((v.occ >> 5) & 3) << 4); r.i8(); r.i16(); r.i16(); r.i16(); { const c = r.u8(); v.slung = c === 255 ? -1 : c; }
-      st.vehicles.push(v);
+      if (v.type !== 15) st.vehicles.push(v);   // (15: a container on a transport's sling, no vehicle)
     }
     const npr = r.u8(); st.projs = [];
     for (let i = 0; i < npr; i++) { r.u16(); const t = r.u8() & 0x7f; st.projs.push({ type: t, x: r.pos(), y: r.pos(), z: r.pos() }); r.i16(); r.i16(); r.i16(); }

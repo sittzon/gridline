@@ -236,9 +236,9 @@ export class Effects {
     if (y - g < 1.5) this.crater(x, z, big ? 4.2 : 3.2);
   }
 
-  splashExplosion(x, z) {
+  splashExplosion(x, z, flash = true) {   // (flash false: something heavy dropped in, no blast)
     for (let i = 0; i < 40; i++) this.spawn({ x: x + rnd(-1, 1), y: 0.1, z: z + rnd(-1, 1), vx: rnd(-3, 3), vy: rnd(6, 16), vz: rnd(-3, 3), type: P_TYPE.SMOKE, s0: 0.3, s1: 1.2, life: rnd(0.9, 1.8), c0: [0.85, 0.9, 0.95], a: 0.65, grav: -15, drag: 0.4 });
-    this.light(x, 1, z, 20, 1, 0.6, 0.3, 15, 0.3);
+    if (flash) this.light(x, 1, z, 20, 1, 0.6, 0.3, 15, 0.3);
   }
 
   // A radio mast hitting the ground. pts: [x, groundY, z, halfWidth] along the fallen lattice, dir: [dx, dz] it fell

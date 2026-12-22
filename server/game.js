@@ -14,15 +14,16 @@ import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift,
 } from '../shared/sim.js';
 import {
-  VT, VW, VDEF, SEATS_MAX, isHeli, isPlane, isAir, PLANE, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
+  VT, VW, VDEF, SEATS_MAX, CARGO_ID, isHeli, isPlane, isAir, PLANE, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
   entryOf,
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
 import { attackerFor, placeholderTargets, integrityOf, bombPoint, stickPoints, boxVolume, strikeLevel } from './strike.js';
 import { trainStart, trainStep, trainPlace, trainSolid, railCut, TRAIN_CARS, TRAIN } from '../shared/train.js';
-import { SLING, liftY } from '../shared/sling.js';
-import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
+import { SLING, liftY, stepFall, containerUnder } from '../shared/sling.js';
+import { toLocalX, toLocalZ } from '../shared/frames.js';
+import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr, writePlacement } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32, rayAABB } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
 import { BotBrain } from './bots.js';
@@ -53,7 +54,7 @@ const NEUTRAL_INPUT = { seq: 0, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weap
 export const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 'Echo', 'Talon', 'Mako', 'Brick', 'Saber',
   'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Lynx', 'Vega', 'Wolf', 'Zulu', 'Rex',
   'Kilo', 'Ozzy', 'Pike', 'Quill', 'Shade', 'Torch'];
-const RIFLE_VS_VEH = [0.5, 6, 4, 0, 4, 1, 0.6, 4, 5, 5, 0, 0, 2, 0.6, 0.3]; // rifle bullet damage per vehicle type (VT order; a type missing here had made a hit's damage NaN: test/strike.test.js checks every type has one)
+const RIFLE_VS_VEH = [0.5, 6, 4, 0, 4, 1, 0.6, 4, 5, 5, 0, 0, 2, 0.6, 0.3, 0]; // rifle bullet damage per vehicle type (VT order; a type missing here had made a hit's damage NaN: test/strike.test.js checks every type has one)
 const VHIST = 8; // tick, x, y, z, yaw, turret, pitch, roll (the hull's tilt: hullTilt)
 const lsTmp = [0, 0, 0], NO_LEAN = [0, 0, 0], eyeTmp = [0, 0, 0], pelletTmp = [0, 0, 0], guideM = [0, 0, 0], guideA = [0, 0, 0];
 const PHIST = 8; // a soldier's: tick, x, y, z, stance, alive, lean, yaw
@@ -100,7 +101,7 @@ function trainSpawns(map) {
   return out;
 }
 const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type, name.toLowerCase()]));   // a vehicle type's name in levels.js
-const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50, 50, 50, 8, 50, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
+const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50, 50, 50, 8, 50, 50, 3];   // relative mass for shoving, by VT (an emplacement doesn't shift)
 
 const AWAY_GRACE = 30000;   // ms a human whose connection dropped keeps their place for (a reload resumes it)
 // ms a socket that has the map may go without a message of the game's own (its client pings every second and
@@ -194,6 +195,7 @@ export class Game {
     this.barrels = new Barrels(this.map);   // the red barrels: fuel drums, and those burning (server/barrels.js)
     this.wildfire.onIgnite = (it) => this.evAll().u8(E.BURN).u8(it.kind | 2).u16(it.i).u8(it.dur);
     this.wildfire.onBurnt = (it) => this.evAll().u8(E.BURN).u8(it.kind | 4).u16(it.i).u8(it.dur);
+    this.cargo = []; this.looseCheck = false;   // (the containers aloft: liftBox)
     this.trains = null; this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map), ...trainSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js; then the armoured train's cars, shared/train.js)
     this.events = new EventQueue(1024);   // events for everyone
     this.passes = [];   // the transport planes' passes under way or mustering (startPasses, callPass): { team, tick0, path, next }
@@ -688,9 +690,12 @@ export class Game {
     const open = this.map.doors.filter((d) => d.open);
     w.ensure(2 + open.length * 2); w.u16(open.length);
     for (const d of open) w.u16(d.id | (d.swing < 0 ? 0x8000 : 0));   // (bit 15: it swung out of the house)
-    const shoved = this.map.boxes.filter((b) => b.home);
+    const shoved = this.map.boxes.filter((b) => b.home && !b.placed);
     w.ensure(2 + shoved.length * 8); w.u16(shoved.length);
     for (const b of shoved) w.u16(b.id).pos(b.min[0]).pos(b.min[1]).pos(b.min[2]);
+    const aloft = new Map(this.cargo.map((c) => [c.box, c.id])), moved = this.map.loose.filter((b) => b.placed || aloft.has(b.id));
+    w.ensure(2 + moved.length * 17); w.u16(moved.length);   // the containers an HC-40 has moved
+    for (const b of moved) { const id = aloft.get(b.id) ?? 255; w.u16(b.id).u8(id); if (id === 255) writePlacement(w, this.placementOf(b)); }
     w.ensure(2 + this.lampsBroken.size * 2); w.u16(this.lampsBroken.size);
     for (const i of this.lampsBroken) w.u16(i);
     const { burning, burnt } = this.wildfire.state();
@@ -1048,6 +1053,7 @@ export class Game {
 
     this.updateHandover();
     this.updateVehicles();
+    this.updateCargo();
     this.updateGuard();
     this.updateAbilities();
     if (this.tick % 6 === 0) this.botDoors();
@@ -1247,13 +1253,15 @@ export class Game {
   }
 
   // ---- sling loads (shared/sling.js; docs/sling-plan.md): the HC-40 carries a ground vehicle on a cable ----
+  // a load by its id: a vehicle, or a container aloft (CARGO_ID up)
+  loadOf(id) { return id >= CARGO_ID ? this.cargo.find((c) => c.id === id) : this.vehicles[id]; }
   // the vehicle a transport carries, if it still does (alive, and still on its cable); else null
   slungOf(v) {
     if (!(v.load >= 0)) return null;
-    const L = this.vehicles[v.load];
+    const L = this.loadOf(v.load);
     return L && L.alive && L.slung === v.id ? L : null;
   }
-  // the liftable vehicle under a transport's hook, nearest it: alive, carried by nobody, not carrying anything, its
+  // the liftable vehicle (or container: its box) under a transport's hook, nearest it: alive, carried by nobody, not carrying anything, its
   // lift point within SLING.window (sideways and below), the helicopter near a hover - any side's, crewed or not
   slingTarget(v) {
     const W = SLING.window, hy = v.y + SLING.hook;
@@ -1266,7 +1274,8 @@ export class Game {
       if (below < W.lo || below > W.hi || d > W.r) continue;
       if (d < bd) { bd = d; best = o; }
     }
-    return best;
+    const b = containerUnder(this.map, v.x, hy, v.z, Math.min(W.r, bd), W.lo, W.hi);
+    return b && this.cargo.length < 255 - CARGO_ID ? b : best;
   }
   // the pilot's FIRE: a press with nothing slung hooks what's under it; with a load, held SLING.release s lets it go
   // (a press, while it rests on something); a press that hooked must be let up before it can count toward letting go
@@ -1274,7 +1283,7 @@ export class Game {
     const fire = (inp.buttons & BTN.FIRE) !== 0;
     if (!fire) { v.slingHold = 0; v.slingArmed = true; }
     if (!this.slungOf(v)) {
-      if (edge & BTN.FIRE) { const o = this.slingTarget(v); if (o) this.hookLoad(v, o, p); }
+      if (edge & BTN.FIRE) { let o = this.slingTarget(v); if (o?.shove) o = this.liftBox(o, v.yaw, p.team); if (o) this.hookLoad(v, o, p); }
       return;
     }
     const L = this.slungOf(v);
@@ -1291,7 +1300,7 @@ export class Game {
   }
   // kind: 0 let go, 2 lost (the helicopter wrecked or left, the load wrecked). by: whose drop it is (the pilot's)
   releaseLoad(v, kind = 0, by = null) {
-    const L = this.vehicles[v.load];
+    const L = this.loadOf(v.load);
     v.load = -1; v.slingHold = 0;
     if (!L || L.slung !== v.id) return;
     L.slung = -1; L.falling = 1; L.fallVy = L.vy;
@@ -1299,6 +1308,118 @@ export class Game {
     L.dropBy = pilot ? pilot.id : -1;
     L.stepTick = this.tick;
     this.evAll().u8(E.SLING).u8(v.id).u8(L.id).u8(kind);
+  }
+  // ---- containers (VT.CONTAINER): boxes of the map, but for while they hang on a sling or fall ----
+  // box b off the ground: no more a box anything meets, a load with an id of its own (this.cargo). Its long side comes
+  // round to the helicopter's nose the short way (make: which end leads)
+  liftBox(b, yaw, team) {
+    let id = CARGO_ID;
+    while (this.cargo.some((c) => c.id === id)) id++;
+    const turn = b.propObj?.yaw ?? 0, flip = Math.cos(turn - Math.PI / 2 - yaw) < 0 ? 1 : 0;
+    const c = createVehicle(id, VT.CONTAINER, team, (b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2, wrapAngle(turn + (flip ? 1 : -1) * Math.PI / 2));
+    Object.assign(c, { box: b.id, make: flip, occ: Array(SEATS_MAX).fill(-1), hist: new Float32Array(HISTORY_TICKS * VHIST), tilt: [0, 0], onGround: 0, dropBy: -1 });
+    this.map.alive[b.id] = 0;
+    this.cargo.push(c);
+    this.looseCheck = true;   // (one standing on it comes down)
+    this.evAll().u8(E.CARGO).u8(0).u8(id).u16(b.id);
+    return c;
+  }
+  placementOf(b) { const f = this.map.frames[b.fr]; return [f.ox, b.lmin[1], f.oz, f.c, f.s]; }
+  // box b to stand at (x, y, z) turned by its frame's cos / -sin c, s: quantized to what the wire carries first, so every
+  // client has it in exactly the same place. kind: E.CARGO's (1 set down, 2 shoved)
+  standBox(b, x, y, z, c, s, kind, id = 255, speed = 0) {
+    const q = (v) => Math.round(v * 64) / 64;
+    this.map.placeBox(b.id, q(x), q(y), q(z), Math.fround(c), Math.fround(s));
+    const w = this.evAll().u8(E.CARGO).u8(kind).u8(id).u16(b.id);
+    writePlacement(w, this.placementOf(b)).u8(Math.min(255, Math.round(speed * 8)));
+  }
+  updateCargo() {
+    if (this.looseCheck) { this.looseCheck = false; this.dropLoose(); }
+    for (const c of this.cargo.slice()) {
+      const by = c.slung >= 0 ? this.vehicles[c.slung] : null;
+      if (c.slung >= 0 && !(by && by.alive && by.load === c.id)) { c.slung = -1; c.dropBy = -1; }
+      if (c.slung < 0) {
+        const speed = Math.max(0, -c.vy);
+        this.fellUnder(c);
+        stepFall(c, this.map, DT, newVehEvent(), VDEF[c.type]);
+        if (c.onGround) { this.landBox(c, speed); continue; }
+      }
+      c.tilt[0] = c.pitch; c.tilt[1] = c.roll;
+      const h = (this.tick % HISTORY_TICKS) * VHIST;
+      c.hist[h] = this.tick; c.hist[h + 1] = c.x; c.hist[h + 2] = c.y; c.hist[h + 3] = c.z; c.hist[h + 4] = c.yaw; c.hist[h + 5] = c.yaw; c.hist[h + 6] = c.pitch; c.hist[h + 7] = c.roll;
+    }
+  }
+  // the trees and telephone poles in a falling container's way come down, as under a tank (it had come to rest on a
+  // trunk's top, 9 m up)
+  fellUnder(c) {
+    const map = this.map, [hx, hy, hz] = VDEF[c.type].half, r = hx + hz, fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw), out = [];
+    for (const b of map.queryBoxes(c.x - r, c.y - 1, c.z - r, c.x + r, c.y + 2 * hy, c.z + r, []).slice()) {
+      if (!map.alive[b.id] || (b.kind !== KIND.TRUNK && b.prop !== 'tpole')) continue;
+      const x = (b.min[0] + b.max[0]) / 2 - c.x, z = (b.min[2] + b.max[2]) / 2 - c.z, w = (b.max[0] - b.min[0]) / 2 + 0.3;
+      if (Math.abs(x * fx + z * fz) < hz + w && Math.abs(x * fz - z * fx) < hx + w) destroyBox(map, b.id, out);
+    }
+    if (out.length) { settleStructures(map, out); this.onDestroyed(out); }
+  }
+  // down: a box of the map again where it came to rest. On the land, level, as low as its lowest corner's ground (at most
+  // 1 m into a slope); on a deck, a roof or another container, on it. Who's under it is crushed, or moved out of the way
+  // if it was set down gently (under 6 m/s: a metre's drop); a vehicle hurt by the speed over SLING.drop.safe
+  landBox(c, speed) {
+    this.cargo.splice(this.cargo.indexOf(c), 1);
+    const map = this.map, b = map.boxes[c.box], yaw = c.yaw + (c.make ? -1 : 1) * Math.PI / 2, co = Math.cos(yaw), si = -Math.sin(yaw);
+    let y = c.y;
+    if (y - map.solidAt(c.x, c.z) < 0.1) {
+      for (const [lx, lz] of [[-2.4, -1], [-2.4, 1], [2.4, -1], [2.4, 1]]) y = Math.min(y, map.solidAt(c.x + co * lx - si * lz, c.z + si * lx + co * lz));
+      y = Math.max(y, c.y - 1) - 0.03;
+    }
+    map.alive[c.box] = 1;
+    this.standBox(b, c.x, y, c.z, co, si, 1, c.id, speed);
+    const by = c.dropBy >= 0 ? this.players.get(c.dropBy) || null : null, f = map.frames[b.fr], y0 = b.min[1], y1 = b.max[1];
+    // how far (x, z) must go, and which way, for a circle of r m there to be clear of it (null: it is)
+    const out = (pts, r) => {
+      let need = null;
+      for (const [x, z] of pts) {
+        const lx = toLocalX(f, x, z), lz = toLocalZ(f, x, z), ex = b.lmax[0] + r, ez = b.lmax[2] + r;
+        if (Math.abs(lx) >= ex || Math.abs(lz) >= ez) continue;
+        need ||= [0, 0, 0, 0];
+        need[0] = Math.max(need[0], ex - lx); need[1] = Math.max(need[1], ex + lx); need[2] = Math.max(need[2], ez - lz); need[3] = Math.max(need[3], ez + lz);
+      }
+      if (!need) return null;
+      const k = need.indexOf(Math.min(...need)), d = need[k] + 0.02, lx = k === 0 ? d : k === 1 ? -d : 0, lz = k === 2 ? d : k === 3 ? -d : 0;
+      return [f.c * lx - f.s * lz, f.s * lx + f.c * lz];
+    };
+    for (const p of this.players.values()) {
+      const s = p.s;
+      if (!p.alive || s.veh >= 0 || s.y > y1 - 0.4 || s.y + PLAYER.height < y0) continue;
+      const o = out([[s.x, s.z]], PLAYER.radius);
+      if (!o) continue;
+      if (speed > 6) this.damage(p, 300, by && by.team !== p.team ? by : null, KW.DROP, false);
+      else { s.x += o[0]; s.z += o[1]; }
+    }
+    for (const v of this.vehicles) {
+      const D = VDEF[v.type];
+      if (!v.alive || v.hidden || D.cable || D.rail || D.plane || D.airproof || v.slung >= 0 || v.y > y1 - 0.4 || v.y + 2 < y0) continue;
+      const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
+      const o = out((D.circles || [0]).map((k) => [v.x + fx * k, v.z + fz * k]), D.radius);
+      if (!o) continue;
+      if (!D.fixed) { v.x += o[0]; v.z += o[1]; }
+      const foe = by && by.team !== v.team ? by : null;
+      if (speed > SLING.drop.safe) this.damageVehicle(v, (speed - SLING.drop.safe) * SLING.crush, foe, KW.DROP, !foe);
+    }
+  }
+  // the containers pilots have set down, once something went (a wall, a crater, one lifted from under another): any with
+  // nothing under it any more falls
+  dropLoose() {
+    const map = this.map, tmp = [];
+    for (const b of map.loose) {
+      if (!b.placed || !map.alive[b.id] || this.cargo.length >= 255 - CARGO_ID) continue;
+      const f = map.frames[b.fr], y = b.min[1];
+      let held = false;
+      for (const [lx, lz] of [[0, 0], [-2.4, -1], [-2.4, 1], [2.4, -1], [2.4, 1], [-1.2, 0], [1.2, 0]]) {
+        const x = f.ox + f.c * lx - f.s * lz, z = f.oz + f.s * lx + f.c * lz;
+        if (map.groundAt(x, z, y + 0.5) > y - 0.4 || map.queryBoxes(x - 0.2, y - 0.3, z - 0.2, x + 0.2, y + 0.1, z + 0.2, tmp).some((o) => o !== b)) { held = true; break; }
+      }
+      if (!held) this.liftBox(b, (b.propObj?.yaw ?? 0) - Math.PI / 2, 0);
+    }
   }
   // a dropped load coming down (afterVehicleStep): its speed when it lands is its drop - nothing up to SLING.drop.safe,
   // then damage rising to wrecked at .wreck, its crew hurt in proportion and anyone on foot under it crushed; the
@@ -1659,6 +1780,10 @@ export class Game {
       const hit = rayVehicle(o[0], o[1], o[2], dir[0], dir[1], dir[2], best, h.x, h.y, h.z, h.yaw, v.type, h.tilt[0], h.tilt[1]);
       if (hit && hit.t < best) { best = hit.t; vehicle = v; rear = hit.rear; victim = null; }
     }
+    for (const c of this.cargo) {   // (a container aloft: stopped by it, as by a carrier's side)
+      const h = this.vehicleAt(c, rt), hit = rayVehicle(o[0], o[1], o[2], dir[0], dir[1], dir[2], best, h.x, h.y, h.z, h.yaw, c.type, h.tilt[0], h.tilt[1]);
+      if (hit && hit.t < best) { best = hit.t; victim = vehicle = null; carrier = true; shotN[0] = -dir[0]; shotN[1] = -dir[1]; shotN[2] = -dir[2]; }
+    }
     let kind = world.kind === 'box' ? HIT.BOX : world.kind === 'terrain' ? HIT.TERRAIN : HIT.NONE;
     const x = o[0] + dir[0] * best, y = o[1] + dir[1] * best, z = o[2] + dir[2] * best;
     if (victim) kind = HIT.PLAYER;
@@ -1918,6 +2043,10 @@ export class Game {
           const r = rayVehicle(pr.x, pr.y, pr.z, dx, dy, dz, Math.min(L, t), v.x, v.y, v.z, v.yaw, v.type, v.tilt[0], v.tilt[1]);
           if (r && r.t < t) { t = r.t; hv = v; rear = r.rear; }
         }
+        for (const c of this.cargo) {   // a container aloft: it bursts on it
+          const r = rayVehicle(pr.x, pr.y, pr.z, dx, dy, dz, Math.min(L, t), c.x, c.y, c.z, c.yaw, c.type, c.tilt[0], c.tilt[1]);
+          if (r && r.t < t) { t = r.t; hv = null; }
+        }
         { const ct = this.rayCarrier(pr.x, pr.y, pr.z, dx, dy, dz, Math.min(L, t)); if (ct < t) { t = ct; hv = null; } }   // (a carrier's hull: it bursts there)
         if (t <= L || pr.life <= 0 || pr.y < -3) {
           const tt = Number.isFinite(t) ? Math.max(0, t - 0.15) : L;
@@ -2061,6 +2190,7 @@ export class Game {
       const d = distToVehicle(v, x, y, z, v.tilt[0], v.tilt[1]);
       if (d < radius * 0.8) this.damageVehicle(v, vehDmg * (1 - d / (radius * 0.8)), owner, weapon);
     }
+    if (cr) this.looseCheck = true;
     this.blastOwner = owner;   // credited if this brings a mast down on someone
     const track = spareTrack ? this.trackIds() : null, fuel = this.barrels.fuel;   // (a red barrel isn't broken by it but lit: below)
     const out = damageBoxesInRadius(this.map, x, y, z, blockRadius, blockDmg, [], { has: (id) => fuel.has(id) || !!track?.has(id) }, weapon === KW.BOMB);
@@ -2092,6 +2222,7 @@ export class Game {
     const hx = (b.max[0] - b.min[0]) / 2, hz = (b.max[2] - b.min[2]) / 2, cx = b.min[0] + hx, cz = b.min[2] + hz;
     const d = Math.hypot(clamp(x, b.min[0], b.max[0]) - x, clamp(z, b.min[2], b.max[2]) - z);
     if (d >= R) return;
+    if (b.placed && b.min[1] > this.map.heightAt(cx, cz) + 1) return;   // (set down on a roof, a deck or another: it stays there)
     let dx = cx - x, dz = cz - z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
     const want = maxPush * Math.pow(1 - d / R, 0.8), tmp = [];
     let moved = 0;
@@ -2106,6 +2237,8 @@ export class Game {
     const q = (v) => Math.round(v * 64) / 64;
     const nx = cx + dx * moved, nz = cz + dz * moved;
     const x0 = q(nx - hx), z0 = q(nz - hz), y0 = q(Math.min(this.map.heightAt(nx - hx * 0.8, nz - hz * 0.8), this.map.heightAt(nx + hx * 0.8, nz + hz * 0.8), this.map.heightAt(nx, nz)) - 0.03);
+    this.looseCheck = true;
+    if (b.placed) { const f = this.map.frames[b.fr]; this.standBox(b, nx, y0, nz, f.c, f.s, 2); return; }   // (carried by an HC-40 before: turned any way)
     this.map.moveBox(b.id, x0, y0, z0);
     this.evAll().u8(E.SHOVE).u16(b.id).pos(x0).pos(y0).pos(z0);
   }
@@ -2113,6 +2246,7 @@ export class Game {
   // ids may carry ids.fell (blocks that lost structural support): sent with bit 15 set so clients animate the fall
   onDestroyed(ids) {
     for (const id of ids) this.destroyed.push(id);
+    this.looseCheck = true;
     const w = this.evAll().u8(E.DESTROY).u16(ids.length);
     for (const id of ids) w.u16(id | (ids.fell && ids.fell.has(id) ? 0x8000 : 0));
     this.checkTowers(ids);
@@ -2989,6 +3123,7 @@ export class Game {
       p.inputs.length = 0; p.lastInput = { ...NEUTRAL_INPUT }; p.prevButtons = 0; p.hist.fill(0);
       p.events.reset();
     }
+    this.cargo = []; this.looseCheck = false;   // (the containers aloft: liftBox)
     this.trains = null; this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map), ...trainSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js; then the armoured train's cars, shared/train.js)
     this.botTarget = this.levelBots(); this.balanceBots();   // (each level its own number of bots)
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
@@ -3061,6 +3196,7 @@ export class Game {
       c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1) | ((p.repairing >= 0 ? 1 : 0) << 2) | ((s.mv & 3) << 3) | ((s.chute === 2 ? 1 : 0) << 5)).i8(Math.round(s.lean * 127)).u8(s.att);   // (bit 2: an engineer at work; bits 3-4: a move under way, MOVE); then the lean, the primary's attachments (attByte)
     }
     const vis = this.vehicles.filter((v) => !v.hidden);
+    if (this.cargo.length) vis.push(...this.cargo);
     c.u8(vis.length);
     for (const v of vis) {
       const D = VDEF[v.type];

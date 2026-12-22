@@ -532,7 +532,7 @@ export class Hud {
     }
     ctx.strokeStyle = col; ctx.lineWidth = 2.5;
     if (ring.length > 12) { ctx.beginPath(); ring.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); }
-    const word = S.rest ? `${S.name} SET DOWN` : S.k <= 0 ? 'SAFE DROP' : S.k >= 1 ? `DROP WRECKS THE ${S.name}` : `DROP DAMAGES THE ${S.name}`;
+    const word = S.rest ? `${S.name} SET DOWN` : S.k <= 0 ? 'SAFE DROP' : S.cargo ? 'DROP CRUSHES WHAT IS UNDER IT' : S.k >= 1 ? `DROP WRECKS THE ${S.name}` : `DROP DAMAGES THE ${S.name}`;
     const seen = renderer.project(S.x, S.y + 0.3, S.z, pt) && pt.x > 0 && pt.x < innerWidth && pt.y > 0 && pt.y < innerHeight;
     const x = seen ? pt.x : innerWidth / 2, y = seen ? pt.y + 34 : innerHeight / 2 + 48;
     txt(word, x, y, col);
