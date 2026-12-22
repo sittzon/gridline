@@ -26,8 +26,11 @@ test('the draw-call test: where scripts run slowly the page\'s own share is left
   assert.equal(slow.slow, true); assert.equal(slow.verdict, 'no'); assert.ok(slow.ways.shared.saves.by < 1);
 });
 
-test('the draw-call test: multi-draw is only the best way when it beats the simpler one by more than the noise', () => {
-  assert.equal(judge(rounds({ empty: [0.5, 0, 0.2], now: [5, 1, 4], shared: [2.6, 0.5, 2.2], multi: [2.58, 0.1, 2.2] }), 1).best, 'shared');
-  assert.equal(judge(rounds({ empty: [0.5, 0, 0.2], now: [5, 1, 4], shared: [2.6, 0.5, 2.2], multi: [1.4, 0.1, 1.1] }), 1).best, 'multi');
+test('the draw-call test: a way that is faster alone and slower in a row is no plain yes, and the best is the one whose worse case is best', () => {
+  // an iPhone 12 mini, 2026-12-22: the first version of the test looked at the one alone and said yes
+  const phone = { empty: [0.99, 0.01, 0.25], now: [5.5, 0.36, 3.9], shared: [4.07, 0.17, 4.41] };
+  assert.equal(judge(rounds(phone), 0).verdict, 'mixed');
+  const better = judge(rounds({ ...phone, turns: [4.2, 0.17, 3.4] }), 0);
+  assert.equal(better.best, 'turns'); assert.equal(better.verdict, 'yes');
   assert.deepEqual(paired([3, 4, 5], [1, 2, 3]), { by: 2, spread: 0 });
 });

@@ -106,21 +106,40 @@ Why it counts on an iPhone: earlier traces showed one frame in flight, so the pa
 add up. **It won't reach 60 fps alone.** The December 9 trace put WebGL's thread at 3-5 ms a frame, so ~2 ms is what
 there is to win.
 
-1. **Gate, on the iPhone first:** open `/drawtest.html` on it (built 2026-12-22, `public/js/drawtest.js`; ~45 s, says
-   what it comes to and sends it as telemetry). Under 1 ms saved there: stop, and do only step 2. It draws a frame
-   recorded from a 32-bot battle at a phone's settings (147 lists, 245 draws, 2,887 instances, 263k triangles) in all
-   three ways, each timed whole to a readback, since a page can't time WebGL's own process. On this Mac:
+1. **Gate, on the iPhone first:** open `/drawtest.html` on it (`public/js/drawtest.js`; ~50 s, says what it comes to and
+   sends it as telemetry). It draws a frame recorded from a 32-bot battle at a phone's settings (147 lists, 245 draws,
+   2,887 instances, 263k triangles) as the renderer does and in the ways below, each timed whole to a readback, since a
+   page can't time WebGL's own process: one frame at a time (alone), then four in a row waited for once. To pass, a way
+   saves at least 1 ms alone **and** isn't slower in a row. If none does: stop, and do only step 2.
 
-   | Saved a frame, one at a time | Chromium | WebKit |
+   **First run, iPhone 12 mini on QA (`f28df3a`), 2026-12-22: not passed.** The page said "worth building", but its first
+   version judged by the frames alone. Same picture in every way; scripts at normal speed.
+
+   | ms a frame | Alone | Saved | In a row | Saved |
+   |---|---|---|---|---|
+   | As now | 5.50 | | 3.90 | |
+   | One float texture | 4.07 | 1.39 (±0.09) | 4.41 | **-0.50** (±0.03) |
+   | The same with `WEBGL_multi_draw` | 4.31 | 1.20 (±0.09) | 4.22 | -0.33 (±0.03) |
+
+   Likely why: the one texture is written every frame while the GPU may still be reading it, the trap the soldiers' bones
+   were in (`boneTexes`). So the test now has four textures used in turn, one instance buffer with today's draws, and
+   uniform blocks; multi-draw is gone, since it helped nowhere. On this Mac, saved alone / in a row, ms:
+
+   | | Chromium | WebKit |
    |---|---|---|
-   | Shared buffers | 0.57 ms (±0.08) | 2.77 ms (±0.23) |
-   | With `WEBGL_multi_draw` | 0.55 ms (±0.06) | 2.95 ms (±0.25) |
+   | One texture | 0.52 / 0.48 | 3.32 / 2.20 |
+   | Four textures in turn | 0.55 / 0.64 | 3.40 / 3.86 |
+   | One instance buffer | 0.22 / 0.41 | 1.00 / 1.84 |
+   | Uniform blocks | 0.56 / 0.65 | 3.02 / 3.30 |
+
+   The iPhone has yet to run these.
 
 2. **Lists made when first used.** Today every mesh gets seven lists at load: ~8,700 VAOs, ~8,600 buffers and ~70,000
    attribute calls, most never drawn with. Worth doing whatever the gate says.
 3. **One vertex and one index buffer** for all Blender meshes, one VAO.
-4. **One instance upload** a frame, into a float texture read by instance number (WebKit has no base-instance).
-5. **A draw is one uniform and one call.** Multi-draw only if step 1 shows it helps: it barely does here.
+4. **One instance upload** a frame, into float textures used in turn or into uniform blocks (WebKit has no
+   base-instance): whichever the iPhone's second run favours, never one texture overwritten.
+5. **A draw is one uniform and one call.** No multi-draw: it helped nowhere.
 
 Start with the moving objects and their shadows: ~180 of ~218 instanced draws. Keep the old path behind a switch until
 Intel and Android are timed, since reading instances from a texture costs vertex work. This also settles D8.

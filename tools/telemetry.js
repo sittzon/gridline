@@ -138,8 +138,8 @@ const pw = (p) => (!p ? '' : p.none ? `power ? (${p.none})` : `${p.charging ? 'c
 // a benchmark's results (the title's Benchmark button, or BF.bench / benchSteps / report from the console)
 function printBench(b) {
   if (b.kind === 'draws' && b.draws?.ways) {   // the draw-call test (/drawtest.html)
-    const d = b.draws, s = d.ways[d.best]?.saves || {}, w = Object.entries(d.ways).map(([k, v]) => `${k} ${v.one} (page ${v.page}, in a row ${v.row})`).join('  ');
-    console.log(`  draw calls   ${b.at?.slice(0, 16).replace('T', ' ')} · saves ${s.by} ms ±${s.spread} a frame with ${d.best}: ${d.verdict}${d.slow ? ' (scripts slow here: the page\'s own share left out)' : ''} · ${d.fps} Hz · cpuProbe ${d.probe?.join(' / ')}\n    ms a frame ${w}`);
+    const d = b.draws, s = d.ways[d.best]?.saves || {}, w = Object.entries(d.ways).map(([k, v]) => `${k} ${v.one} (page ${v.page}, in a row ${v.row}${v.saves ? `; saves ${v.saves.by} / ${v.savesRow.by}` : ''})`).join('  ');
+    console.log(`  draw calls   ${b.at?.slice(0, 16).replace('T', ' ')} · saves ${s.by} ms ±${s.spread} a frame alone, ${d.ways[d.best]?.savesRow?.by} in a row, with ${d.best}: ${d.verdict}${d.slow ? ' (scripts slow here: the page\'s own share left out)' : ''} · ${d.fps} Hz · cpuProbe ${d.probe?.join(' / ')}\n    ms a frame ${w}`);
     return;
   }
   console.log(`  benchmark    ${b.at?.slice(0, 16).replace('T', ' ')} · ${b.source}${b.kind ? ` ${b.kind}` : ''}${b.repeat > 1 ? ` · back to back ×${b.repeat}` : ' · one frame at a time'}${b.frozen ? ' · battle frozen' : ''}${b.secs ? ` · took ${Math.round(b.secs / 6) / 10} min` : ''} · ${b.where ?? ''} ${b.level ?? ''} · ${b.quality ?? ''}${b.power ? ` · ${pw(b.power)}` : ''}`);
