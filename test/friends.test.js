@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { stopServer } from './stop-server.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -24,7 +25,6 @@ function startServer(env) {
     proc.on('exit', (c) => rej(new Error('server exited ' + c)));
   });
 }
-const stop = (proc) => new Promise((res) => { proc.on('exit', res); proc.kill('SIGTERM'); });
 
 // a client with a profile: a player (or a title-screen viewer), its friends as the server last sent them, its document
 function client(port, key, { name = 'Ada', viewer = false, withPid = '', doc = null } = {}) {
@@ -107,17 +107,17 @@ test('friends: request, accept, presence, by tag, invite, a friend’s squad, of
     // another server: Ada and Bo bring their documents, and are friends there too
     const docA = a.doc, docB = b.doc;
     for (const c of all) try { c.ws.close(); } catch { /* gone */ }
-    await stop(srv.proc);
+    await stopServer(srv.proc);
     const dir2 = mkdtempSync(join(tmpdir(), 'gl-friends-'));
     srv = await startServer({ PROFILES_DIR: join(dir2, 'profiles'), HISTORY_DIR: join(dir2, 'history') });
     try {
       const a2 = open(ka, { name: 'Ada', doc: docA }), b2 = open(kb, { name: 'Bo', doc: docB });
       await a2.until((c) => c.friends?.friends.find((f) => f.pid === kb.pid && f.here));
       await b2.until((c) => c.friends?.friends.find((f) => f.pid === ka.pid && f.here));
-    } finally { rmSync(dir2, { recursive: true, force: true }); }
+    } finally { await stopServer(srv.proc); rmSync(dir2, { recursive: true, force: true }); }
   } finally {
     for (const c of all) try { c.ws.close(); } catch { /* gone */ }
-    await stop(srv.proc); rmSync(dir, { recursive: true, force: true });
+    await stopServer(srv.proc); rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -179,7 +179,7 @@ test('a party: invited and accepted on the title; its leader goes into a match a
     await ap.until((c) => c.friends && !c.friends.party);
   } finally {
     for (const c of all) try { c.ws.close(); } catch { /* gone */ }
-    await stop(srv.proc); rmSync(dir, { recursive: true, force: true });
+    await stopServer(srv.proc); rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -231,6 +231,6 @@ test('presence for the desktop app: a signed request sees its friends on this se
     assert.deepEqual((await ask(kb)).body.friends, []);
   } finally {
     for (const c of all) try { c.ws.close(); } catch { /* gone */ }
-    await stop(srv.proc); rmSync(dir, { recursive: true, force: true });
+    await stopServer(srv.proc); rmSync(dir, { recursive: true, force: true });
   }
 });

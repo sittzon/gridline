@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { C, S, Writer, Reader, readMapOffer, mapReady } from '../shared/protocol.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
 import { sessionFor } from '../server/admin-web.js';
+import { stopServer } from './stop-server.js';
 import { newState, parseCommand, complete, commandBody } from '../tools/commander-core.js';
 
 const PORT = 19000 + Math.floor(Math.random() * 500), ADMIN = PORT + 500;
@@ -28,7 +29,7 @@ before(async () => {
     proc.on('exit', (c) => rej(new Error('server exited ' + c)));
   });
 });
-after(() => { proc.kill('SIGTERM'); rmSync(HISTORY_DIR, { recursive: true, force: true }); });
+after(async () => { await stopServer(proc); rmSync(HISTORY_DIR, { recursive: true, force: true }); });
 
 // an upgrade to /ws on the admin port: its status (101 when let in)
 function upgrade(headers) {

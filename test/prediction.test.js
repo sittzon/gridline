@@ -4,6 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { stopServer } from './stop-server.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveLevel } from '../tools/save-map.js';
@@ -28,7 +29,7 @@ before(async () => {
     return new Promise((res, rej) => { proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }); proc.on('exit', (c) => rej(new Error(`server exited ${c}`))); });
   }));
 });
-after(() => { for (const proc of procs) proc.kill('SIGTERM'); rmSync(dir, { recursive: true, force: true }); });
+after(async () => { await Promise.all(procs.map(stopServer)); rmSync(dir, { recursive: true, force: true }); });
 
 for (const [n, { what, env }] of SERVERS.entries()) test(`prediction + reconciliation converges to server state on ${what}`, async () => {
   const PORT = BASE + n;

@@ -3,6 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, truncateSync, readdirSync } from 'node:fs';
+import { stopServer } from './stop-server.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveLevel } from '../tools/save-map.js';
@@ -216,7 +217,7 @@ test('the commander picks any saved map, as it is on disk now', async () => {
     assert.equal((await stats()).nextLevel, 'map:late-arrival');
     const next = await admin({ cmd: 'map', level: 'next' });   // never read as a saved map called next
     assert.equal(next.ok, true, next.error);
-  } finally { proc.kill('SIGTERM'); }
+  } finally { await stopServer(proc); }
 });
 
 test('a saved map saved again is played as it is now, even on itself', () => {
@@ -246,5 +247,5 @@ test('the commander’s reset reads the saved map being played again', async () 
     writeFileSync(join(maps, 'edited.glmap'), Buffer.from('not a map'));
     const bad = await admin({ cmd: 'reset' });
     assert.equal(bad.ok, false, 'a broken file is refused and the round goes on');
-  } finally { proc.kill('SIGTERM'); }
+  } finally { await stopServer(proc); }
 });
