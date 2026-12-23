@@ -19,6 +19,8 @@ import { Program, glContext, makePrograms, startPrograms, takeEarly, programsRea
 import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
 import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cellContainsInstance, refitCellBounds, cellTake, fitsSlot, shownSize, diameter } from '/fieldkit/gfx/cull.js';
+import { quantizeMesh } from '/fieldkit/assets/meshpack.js';
+import { loadArmsMesh } from './characters.js';
 import { deviceClass, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 import { leafSprays, SPRAY_STRIDE } from './leafspray.js';
@@ -26,29 +28,10 @@ import { PassRest, reportUncaught } from './guard.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
-// Blender meshes on the GPU: [pos int16 x3, unused int16, normal int8 x3, ao int8] - 12 bytes a vertex against the
-// file's 28 (f32 pos3 normal3 ao1) - the positions normalized over the mesh's own box, so a 1 m weapon keeps ~0.03 mm
-// and a 300 m hull ~5 mm; BOX_VS scales them back (uQuantO, uQuantS). ?vq=0 uploads the floats as before.
-const QUANT_MESHES = devFlag('vq') !== '0';
+// Blender meshes on the GPU: 12 bytes a vertex (fieldkit quantizeMesh; as they come in a pack), scaled back by BOX_VS
+// (uQuantO, uQuantS). ?vq=0 loads and uploads the plain files' floats.
+export const QUANT_MESHES = devFlag('vq') !== '0';
 const NO_QUANT = [new Float32Array([0, 0, 0]), new Float32Array([1, 1, 1])];
-export function quantizeMesh(mesh) {
-  const v = mesh.verts, n = v.length / 7, buf = new ArrayBuffer(n * 12), I = new Int16Array(buf), B = new Int8Array(buf);
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const x = v[i * 7 + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
-  if (!n) return null;
-  const o = new Float32Array(3), sc = new Float32Array(3);
-  for (let k = 0; k < 3; k++) { o[k] = (lo[k] + hi[k]) / 2; sc[k] = Math.max((hi[k] - lo[k]) / 2, 1e-6); }
-  const sn = (x) => Math.max(-127, Math.min(127, Math.round(x * 127)));
-  for (let i = 0; i < n; i++) {
-    const a = i * 7;
-    for (let k = 0; k < 3; k++) I[i * 6 + k] = Math.max(-32767, Math.min(32767, Math.round((v[a + k] - o[k]) / sc[k] * 32767)));
-    // a normal's largest component to 127 first, so the bytes keep its direction (BOX_VS normalizes it again)
-    const nx = v[a + 3], ny = v[a + 4], nz = v[a + 5], m = Math.max(Math.abs(nx), Math.abs(ny), Math.abs(nz)) || 1;
-    B[i * 12 + 8] = sn(nx / m); B[i * 12 + 9] = sn(ny / m); B[i * 12 + 10] = sn(nz / m);
-    B[i * 12 + 11] = sn(Math.max(0, Math.min(1, v[a + 6])));
-  }
-  return { data: buf, quant: [o, sc] };
-}
 export const PART_STRIDE = 16;
 // The soft puffs go to the half-resolution target once they'd cover this many screens between them (overdraw):
 // below it the half path's fixed cost (a depth copy, its downsample, the composite) isn't paid back
@@ -898,11 +881,11 @@ export class Renderer {
       F.state = 1;
       const gl = this.gl, load = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.blob(); })
         .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
-      const S = F.src, mesh = fetch(S.file).then((r) => { if (!r.ok) throw new Error(S.file + ' ' + r.status); return r.arrayBuffer(); });
+      const S = F.src, mesh = loadArmsMesh(S);
       const map = (u, etc) => (etc ? fetchEtc2(etc).catch(() => load(u)) : load(u));   // (compressed at build time where the device takes it: characters.js etc2; else, or failing that, the WebP)
-      Promise.all([mesh, map(S.albedo, S.albedoEtc), map(S.normal, S.normalEtc)]).then(([buf, a, n]) => {
+      Promise.all([mesh, map(S.albedo, S.albedoEtc), map(S.normal, S.normalEtc)]).then(([M, a, n]) => {
         if (this.gl !== gl) return;
-        const L = F.mkLod({ verts: new Uint8Array(buf, 0, S.vc * 32), idx: S.u32 ? new Uint32Array(buf, S.io, S.count) : new Uint16Array(buf, S.io, S.count), count: S.count, u32: S.u32 });
+        const L = F.mkLod(M);
         F.vao = L.vao; F.mkLod = null;
         const aniso = gl.getExtension('EXT_texture_filter_anisotropic'), an = aniso && Math.min(8, this.anisoLevel || (this._maxAniso ??= gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));   // (the level asked once, not per map: a synchronous call)
         const up = (img, srgb) => {
@@ -1378,11 +1361,11 @@ export class Renderer {
     const fresh = [];
     for (const [name, mesh] of Object.entries(meshes)) {
       gl.bindVertexArray(null);
-      const vb = gl.createBuffer(), ib = gl.createBuffer(), q = QUANT_MESHES ? quantizeMesh(mesh) : null;
+      const vb = gl.createBuffer(), ib = gl.createBuffer(), q = mesh.gpu ? mesh.gpu() : QUANT_MESHES ? quantizeMesh(mesh) : null, idx = mesh.idx;   // (gpu: from a pack, decoded now)
       gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, q ? q.data : mesh.verts, gl.STATIC_DRAW);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.idx, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
       const id = this.shapeBufs.length;
-      this.shapeBufs.push({ vb, ib, count: mesh.idx.length, stride: q ? 12 : 28, quant: q ? q.quant : null });
+      this.shapeBufs.push({ vb, ib, count: idx.length, stride: q ? 12 : 28, quant: q ? q.quant : null });
       this.meshBytes = (this.meshBytes || 0) + (q ? q.data.byteLength : mesh.verts.byteLength);
       this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id; fresh.push(name);

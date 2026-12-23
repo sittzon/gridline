@@ -10,6 +10,8 @@
 import { mat4 } from '/fieldkit/core/math.js';
 import { faceOf, faceCfg, lookWorld, faceImpulse } from './faces.js';
 import { fetchEtc2 } from './texcompress.js';
+import { openPack } from '/fieldkit/assets/meshpack.js';
+import { armCut, apartMesh, eyeCentres, skinVerts } from '/shared/charpack.js';
 
 // pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing.
 // small: the half-size maps (albedoSmall / normalSmall, 1024: build_characters.py write_small), for phones and tablets,
@@ -17,10 +19,14 @@ import { fetchEtc2 } from './texcompress.js';
 // over: the characters already loaded, when this is a pack of further meshes for their classes (the model lab's
 // Original level, /lab/original/<class>/): each of its classes is a mesh on its base class's skeleton (c.base, else
 // its own name), and plays that class's clips (its own tracks and paces too) and first-person arms
-// lean: no full-detail level kept (phones and tablets, main.js): what's read from it - the stand-in first-person arms,
-// the eyes' centres - is taken at load, the arms as a small mesh of their own; the other levels and the clips are
-// copied out, so the file's buffer goes (8.9 MB of its 20.5 for the full levels, and the full levels' as much again on
-// the GPU, where a phone at the low preset never draws them: soldierLod); loadFullLevel brings them when one is wanted
+// packed: the soldiers as the server packs them (shared/charpack.js): characters-core.pk, which has everything but the
+// full-detail level; that one is left for loadFullLevel (`at` marks it), which a desktop asks for as soon as the
+// soldiers are in and a phone or tablet only if one is wanted (main.js wantFullLevel): most of the download, where a
+// phone at the low preset never draws it. pre.core: that request, already made. Where there's no pack (a server or a
+// folder without them) the plain characters.bin, full level and all
+// lean: no full-detail level kept from a plain file either: what's read from it - the stand-in first-person arms, the
+// eyes' centres - is taken at load, the arms as a small mesh of their own; the other levels and the clips are copied
+// out, so the file's buffer goes; loadFullLevel brings the full levels when one is wanted
 // etc2: the half-size maps as the build compressed them (tools/blender/etc2-maps.js: <map>_1k.etc2, ETC2 + EAC with
 // their mips), for a device that takes the format (main.js etc2Maps): uploaded as they are, a quarter of the memory;
 // any that fails to load is the WebP as before
@@ -28,13 +34,22 @@ import { fetchEtc2 } from './texcompress.js';
 // Each class's albedo and normal are { take() }: the map loaded here, given to whoever uploads it and then let go of
 // (the build's compressed ones had stayed in the page's memory after going to the GPU, 16 MB on a phone, and decoded
 // pictures 16 MB each on a desktop); taken again - a lost context rebuilt - it's loaded again, from the browser's cache
-export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null, lean = false, etc2 = false, maps = null } = {}) {
+export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null, packed = false, lean = false, etc2 = false, maps = null } = {}) {
   const get = (f, p) => (p || fetch(base + f)).then((r) => { if (!r.ok) throw new Error(f + ' ' + r.status); return r; });
-  const [manifest, bin] = await Promise.all([get('characters.json', pre?.json).then((r) => r.json()), get('characters.bin', pre?.bin).then((r) => r.arrayBuffer())]);
+  const core = packed ? get('characters-core.pk', pre?.core).then((r) => r.arrayBuffer()).then(openPack).catch((e) => { console.warn('packed soldiers:', e.message, '- the plain file'); return null; }) : null;
+  const [manifest, pack] = await Promise.all([get('characters.json', pre?.json).then((r) => r.json()), core]);
+  const bin = pack ? null : await get('characters.bin', pre?.bin).then((r) => r.arrayBuffer());
+  const floats = (off, n) => (pack ? new Float32Array(pack.raw.buffer, pack.raw.byteOffset + pack.head.at[off], n) : new Float32Array(bin, off, n));   // (a clip's or a track's, by its place in the plain file)
+  const level = (name, l, k) => {
+    const more = { count: l.ic, u32: l.u32, body: !!l.body };   // body: skinned to the body bones alone (Rig.body)
+    if (!pack) return { verts: new Uint8Array(bin, l.vo, l.vc * 32), idx: l.u32 ? new Uint32Array(bin, l.io, l.ic) : new Uint16Array(bin, l.io, l.ic), ...more };
+    const m = pack.meshes[`${name}:${k}`];
+    return m ? { verts: skinVerts(m), idx: m.idx(), ...more } : { ...more, at: { packed: true } };
+  };
   const nb = over ? over.nb : manifest.boneNames.length;
   const clips = over ? over.clips : {};
-  const apart = (a) => (lean ? a.slice() : a);   // (lean: a copy of its own, not a view holding the whole file)
-  if (!over) for (const [name, c] of Object.entries(manifest.clips)) clips[name] = { ...c, data: apart(new Float32Array(bin, c.off, c.frames * nb * 7)) };
+  const apart = (a) => (lean || pack ? a.slice() : a);   // (lean: a copy of its own, not a view holding the whole file)
+  if (!over) for (const [name, c] of Object.entries(manifest.clips)) clips[name] = { ...c, data: apart(floats(c.off, c.frames * nb * 7)) };
   // decoded off the main thread (createImageBitmap), so uploading them is a copy rather than a decode that holds up
   // the title screen; no colour conversion - normal maps must arrive as they were authored
   const loadImg = (src) => typeof createImageBitmap === 'function'
@@ -54,29 +69,21 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
     classes[name] = {
       name, scale: c.scale, albedo, normal, made: !!c.made,   // (made: levels made by hand, their sockets shaded in the bake: SKIN_FS uFaceMade)
       bones: c.bones.map((b) => ({ name: b.name, parent: b.parent, local: new Float32Array(b.local), invBind: new Float32Array(b.invBind) })),
-      lods: c.lods.map((l) => ({ verts: new Uint8Array(bin, l.vo, l.vc * 32), idx: l.u32 ? new Uint32Array(bin, l.io, l.ic) : new Uint16Array(bin, l.io, l.ic), count: l.ic, u32: l.u32, body: !!l.body })),   // body: skinned to the body bones alone (Rig.body)
+      lods: c.lods.map((l, k) => level(name, l, k)),
     };
-    // first-person arms: the LOD0 triangles that hang off the arm bones (sleeves, gloves or hands, cuffs)
-    const armBone = c.bones.map((b) => /^(upperarm|lowerarm|hand|index|middle|ring|pinky|thumb)_/.test(b.name));   // whole arms: no open sleeve ends in view
-    const L0 = classes[name].lods[0], V = L0.verts, dominant = (i) => { const o = i * 32; let best = 0; for (let k = 1; k < 4; k++) if (V[o + 28 + k] > V[o + 28 + best]) best = k; return V[o + 24 + best]; };
-    const keep = [];
-    for (let t = 0; t < L0.count; t += 3) {
-      const a = L0.idx[t], b = L0.idx[t + 1], d = L0.idx[t + 2];
-      if (armBone[dominant(a)] && armBone[dominant(b)] && armBone[dominant(d)]) keep.push(a, b, d);
-    }
-    classes[name].arms = { idx: L0.u32 ? new Uint32Array(keep) : new Uint16Array(keep), count: keep.length, u32: L0.u32 };
-    if (lean) {   // (their vertices copied out of the full level, which goes: a mesh of their own)
-      const ids = [...new Set(keep)], at = new Map(ids.map((v, j) => [v, j])), verts = new Uint8Array(ids.length * 32);
-      ids.forEach((v, j) => verts.set(V.subarray(v * 32, v * 32 + 32), j * 32));
-      const u32 = ids.length > 65535;
-      classes[name].arms = { verts, idx: (u32 ? Uint32Array : Uint16Array).from(keep, (v) => at.get(v)), count: keep.length, u32 };
-    }
+    // first-person arms: the full level's triangles that hang off the arm bones; from a pack, the middle level's, on
+    // vertices of their own (the arms' own mesh, below, takes over as soon as it's in)
+    const packArms = pack?.meshes[`${name}:arms`], from = pack ? 1 : 0, L = classes[name].lods[from];
+    const cut = packArms ? { keep: null, used: [] } : armCut(c.bones, L.verts, L.idx), info = pack?.head.classes[name];
+    classes[name].arms = packArms ? { verts: skinVerts(packArms), idx: packArms.idx(), count: packArms.ic, u32: !!packArms.u32 }
+      : lean || pack ? apartMesh(L.verts, cut.keep)
+        : { idx: L.u32 ? new Uint32Array(cut.keep) : new Uint16Array(cut.keep), count: cut.keep.length, u32: L.u32 };
     // the first-person arms' own mesh (build_characters.py 4d: smoothed hands and gloves, a knuckle panel, seams, the
     // watch, on maps of their own, fetched only when that class is first drawn in first person: renderer.fpArms); the
     // cut above draws meanwhile, and for a manifest from before them
     const FP = c.fp && c.fp.file && { file: base + c.fp.file, vc: c.fp.vc, io: c.fp.io, count: c.fp.ic, u32: c.fp.u32, bones: c.fp.bones || [],
       albedo: base + ((small && c.fp.albedoSmall) || c.fp.albedo), normal: base + ((small && c.fp.normalSmall) || c.fp.normal),
-      albedoEtc: etcOf(c.fp.albedoSmall), normalEtc: etcOf(c.fp.normalSmall) };   // (its mesh a file of its own, fetched with the maps; etc2: compressed, renderer.fpArms)
+      albedoEtc: etcOf(c.fp.albedoSmall), normalEtc: etcOf(c.fp.normalSmall), packed: !!pack };   // (its mesh a file of its own, fetched with the maps; etc2: compressed, renderer.fpArms)
     const baseDef = over && over.classes[c.base || name];
     if (over && !baseDef) throw new Error(`${name}: no class ${c.base || name} to play it as`);
     if (FP) classes[name].fp = FP; else if (baseDef?.fp) classes[name].fp = baseDef.fp;   // (over a base class: its first-person arms)
@@ -84,21 +91,14 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
     // down from the root): the first-person arms are animated on these alone (animate's p.arms), ~half the skeleton -
     // legs, neck, head and face had been posed every frame for a mesh that never reads them
     const used = new Uint8Array(c.bones.length);
-    for (const v of keep) for (let k = 0; k < 4; k++) if (V[v * 32 + 28 + k] > 0) used[V[v * 32 + 24 + k]] = 1;
+    for (const j of cut.used) used[j] = 1;
+    for (const j of info?.used || []) used[j] = 1;
     for (const j of classes[name].fp?.bones || []) used[j] = 1;   // (and the first-person mesh's, from the manifest)
     for (let i = c.bones.length - 1; i >= 0; i--) if (used[i]) for (let j = c.bones[i].parent; j >= 0 && !used[j]; j = c.bones[j].parent) used[j] = 1;
     classes[name].armBones = Int16Array.from(c.bones.flatMap((b, i) => (used[i] ? [i] : [])));
-    // the eyeballs' centres in the rest pose (a sphere fitted to each eye's vertices, material 5: their mean sits
-    // well forward, the hidden back of the ball having been culled): the skin shader places the face's shading and
-    // paint round them (SKIN_FS uEyeL / uEyeR)
-    const eyePts = [[], []], dv = new DataView(V.buffer, V.byteOffset, V.byteLength);
-    for (let i = 0, n = V.byteLength / 32; i < n; i++) {
-      if (dv.getInt8(i * 32 + 15) !== 5) continue;
-      const x = dv.getFloat32(i * 32, true);
-      eyePts[x > 0 ? 0 : 1].push([x, dv.getFloat32(i * 32 + 4, true), dv.getFloat32(i * 32 + 8, true)]);
-    }
-    classes[name].eyes = eyePts.map((pts) => new Float32Array(pts.length >= 4 ? fitSphere(pts) : [0, -9, 0]));
-    if (lean) {   // (the full level left for loadFullLevel - where it lies in the file - and the others copied out)
+    // the eyeballs' centres in the rest pose, for the skin shader (shared/charpack.js eyeCentres)
+    classes[name].eyes = (info ? info.eyes : eyeCentres(L.verts)).map((e) => new Float32Array(e));
+    if (lean && !pack) {   // (the full level left for loadFullLevel - where it lies in the file - and the others copied out)
       const l = c.lods[0];
       classes[name].lods = classes[name].lods.map((L, k) => (k ? { ...L, verts: L.verts.slice(), idx: L.idx.slice() } : { count: L.count, u32: L.u32, body: L.body, at: { vo: l.vo, vc: l.vc, io: l.io, ic: l.ic } }));
     }
@@ -110,7 +110,7 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       const own = { ...clips };
       for (const [cn, t] of Object.entries(c.clips)) {
         const g = clips[cn]; if (!g || g.frames !== t.frames) continue;
-        const d = g.data.slice(), nt = t.bones.length, src = new Float32Array(bin, t.off, t.frames * nt * 7);
+        const d = g.data.slice(), nt = t.bones.length, src = floats(t.off, t.frames * nt * 7);
         for (let f = 0; f < t.frames; f++) for (let k = 0; k < nt; k++) d.set(src.subarray((f * nt + k) * 7, (f * nt + k) * 7 + 7), (f * nb + t.bones[k]) * 7);
         own[cn] = { ...g, data: d };
       }
@@ -124,37 +124,36 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       classes[name].clips = own;
     }
   }
-  return { boneNames: manifest.boneNames, nb, clips, classes, lean, base, maps };
+  return { boneNames: manifest.boneNames, nb, clips, classes, lean: lean || !!pack, base, maps };
 }
 
-// The full-detail level of characters loaded lean: the file fetched again (from the service worker's cache, as a rule)
-// and each class's full level copied out of it. Gives the classes it filled; the renderer uploads them
-// (renderer.addCharLevel)
-export async function loadFullLevel(chars) {
-  const r = await fetch((chars.base || '/models/') + 'characters.bin');
-  if (!r.ok) throw new Error('characters.bin ' + r.status);
-  const bin = await r.arrayBuffer(), done = [];
-  for (const [name, C] of Object.entries(chars.classes)) {
-    const L = C.lods[0]; if (!L?.at) continue;
-    const { vo, vc, io, ic } = L.at;
-    C.lods[0] = { verts: new Uint8Array(bin, vo, vc * 32).slice(), idx: (L.u32 ? new Uint32Array(bin, io, ic) : new Uint16Array(bin, io, ic)).slice(), count: L.count, u32: L.u32, body: L.body };
+// The full-detail level of characters loaded without it (from a pack, or lean): characters-full.pk, or the plain file
+// again. onClass(name) as each class's is in (awaited: the renderer uploads one a frame). Gives the classes it filled
+export async function loadFullLevel(chars, onClass = null) {
+  const want = Object.entries(chars.classes).filter(([, C]) => C.lods[0]?.at && !C.lods[0].verts), done = [];
+  if (!want.length) return done;
+  const packed = !!want[0][1].lods[0].at.packed, file = packed ? 'characters-full.pk' : 'characters.bin';
+  const r = await fetch((chars.base || '/models/') + file);
+  if (!r.ok) throw new Error(`${file} ${r.status}`);
+  const bin = await r.arrayBuffer(), P = packed ? openPack(bin) : null;
+  for (const [name, C] of want) {
+    const L = C.lods[0], { vo, vc, io, ic } = L.at, m = P?.meshes[`${name}:0`], rest = { count: L.count, u32: L.u32, body: L.body };
+    if (P && !m) continue;
+    C.lods[0] = P ? { verts: skinVerts(m), idx: m.idx(), ...rest }
+      : { verts: new Uint8Array(bin, vo, vc * 32).slice(), idx: (L.u32 ? new Uint32Array(bin, io, ic) : new Uint16Array(bin, io, ic)).slice(), ...rest };
     done.push(name);
+    if (onClass) await onClass(name);
   }
   return done;
 }
-
-// least squares sphere through points: x^2 + y^2 + z^2 = 2ax + 2by + 2cz + d -> its centre [a, b, c]
-function fitSphere(pts) {
-  const A = [0, 1, 2, 3].map(() => [0, 0, 0, 0]), B = [0, 0, 0, 0];
-  for (const [x, y, z] of pts) { const r = [2 * x, 2 * y, 2 * z, 1], t = x * x + y * y + z * z; for (let i = 0; i < 4; i++) { B[i] += r[i] * t; for (let k = 0; k < 4; k++) A[i][k] += r[i] * r[k]; } }
-  for (let i = 0; i < 4; i++) {   // (Gaussian elimination, partial pivoting)
-    let p = i; for (let k = i + 1; k < 4; k++) if (Math.abs(A[k][i]) > Math.abs(A[p][i])) p = k;
-    [A[i], A[p]] = [A[p], A[i]]; [B[i], B[p]] = [B[p], B[i]];
-    for (let k = i + 1; k < 4; k++) { const f = A[k][i] / A[i][i]; for (let m = i; m < 4; m++) A[k][m] -= f * A[i][m]; B[k] -= f * B[i]; }
+// a class's first-person arms' own mesh (fp: classes[c].fp) -> { verts, idx, count, u32 }
+export async function loadArmsMesh(fp) {
+  const get = async (f) => { const r = await fetch(f); if (!r.ok) throw new Error(f + ' ' + r.status); return r.arrayBuffer(); }, rest = { count: fp.count, u32: fp.u32 };
+  if (fp.packed) {
+    try { const m = openPack(await get(fp.file.replace(/\.bin$/, '.pk'))).meshes.fp; return { verts: skinVerts(m), idx: m.idx(), ...rest }; } catch (e) { console.warn('packed arms:', e.message, '- the plain file'); }
   }
-  const s = [0, 0, 0, 0];
-  for (let i = 3; i >= 0; i--) { let v = B[i]; for (let k = i + 1; k < 4; k++) v -= A[i][k] * s[k]; s[i] = v / A[i][i]; }
-  return [s[0], s[1], s[2]];
+  const buf = await get(fp.file);
+  return { verts: new Uint8Array(buf, 0, fp.vc * 32), idx: fp.u32 ? new Uint32Array(buf, fp.io, fp.count) : new Uint16Array(buf, fp.io, fp.count), ...rest };
 }
 
 // ---------------------------------------------------------------- small math (column-major 4x4, quats [x,y,z,w])

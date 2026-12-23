@@ -177,8 +177,8 @@ function stopLocal() { server?.kill(); }
 async function startHome() {
   const { pathToFileURL } = require('node:url');
   const { createStaticHost } = await import(pathToFileURL(path.join(ROOT, 'fieldkit', 'server', 'static.js')).href);
-  const { STATIC_MOUNTS } = await import(pathToFileURL(path.join(ROOT, 'server', 'static-files.js')).href);
-  const statics = createStaticHost({ mounts: STATIC_MOUNTS, dev: true, log: () => {} });
+  const { STATIC_MOUNTS, STATIC_DERIVE } = await import(pathToFileURL(path.join(ROOT, 'server', 'static-files.js')).href);
+  const statics = createStaticHost({ mounts: STATIC_MOUNTS, derive: STATIC_DERIVE, dev: true, log: () => {} });
   const port = await freePort(47081);
   const host = http.createServer((req, res) => {
     let p;

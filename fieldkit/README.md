@@ -47,7 +47,7 @@ relative imports resolve the same in Node and the browser. Serve everything exce
   - `session.js`: `EventQueue`, `SnapshotSession` (per connection: events, then the snapshot as a delta against the newest one the client confirmed; backpressure: skips snapshots, then cuts), `createNetStats`.
   - `loop.js`: `startLoop({ rate, step, bytes, log })`: fixed steps, catch-up, timing; `stop()`.
   - `interest.js` (opt-in): `Interest` (distance tiers: refresh every n snapshots), `RecordFrame` (the snapshot's entity records, written once and stamped with the tick their content last changed), `RecordView` (per client: fresh records where due, the confirmed snapshot's bytes elsewhere, so held entities cost nothing in the delta).
-  - `static.js`: `createStaticHost({ mounts, dev, sw, headers, log })`: brotli / gzip, ETags, a dev mode that reads from disk, and the generated service worker (`sw: { name, path, template, lazy, bypass, shell }`).
+  - `static.js`: `createStaticHost({ mounts, dev, sw, headers, log, derive })`: brotli / gzip, ETags, files made from others as the host starts (`derive`), a dev mode that reads from disk, and the generated service worker (`sw: { name, path, template, lazy, bypass, shell }`).
   - `http.js`: `sendJson`, `requestPath` (null for a target that doesn't parse: answer 400), `clientAddress(req, { header, trustProxy })` (the client's address behind a proxy: a header it sets, e.g. `cf-connecting-ip`, or X-Forwarded-For's first entry; only an IP address, else the socket's), `fromLoopback`, `fromLocalTool(req, { header, token })` (loopback, no Origin, and the secret: loopback alone is anyone behind a proxy on the same machine), `adminRoute(req, res, { header, token, handle })` (admin commands; refuses everything without a token), `lanAddresses`.
 - `pwa/sw.js`: the service-worker template the host fills in (cache name, version = hash of every asset, the asset
   list, `lazy` prefixes cached on first use, `bypass` prefixes left to the network, the navigation `shell`).
@@ -69,7 +69,8 @@ relative imports resolve the same in Node and the browser. Serve everything exce
   per device, `gpuName`), `trace.js` (`TraceRecorder`, `replay`), `sim.js` (a modelled device for tests and benches).
   Use: `tick(now)` every rAF, `if (!shouldDraw(now)) return`, then `frame(dt, work, { hold })` after the frame.
   Both games run on it (the older `gfx/adaptive.js` `AdaptiveQuality` is gone).
-- `assets/meshes.js`: `loadMeshes`, a mesh pack (manifest + one binary; detail levels as `_l1` / `_l2`); `streamMeshes` pack by pack, skipping packs marked `lazy`, which `loadPack` fetches on request.
+- `assets/meshes.js`: `loadMeshes`, a mesh pack (manifest + one binary; detail levels as `_l1` / `_l2`); `streamMeshes` pack by pack, skipping packs marked `lazy`, which `loadPack` fetches on request; with `packed: true` each as `<file>.pk`, falling back to the plain file.
+- `assets/meshpack.js`: packed meshes, about a third of the download: `encodePack` / `openPack` (byte planes of differences, each mesh decoded when read) and `quantizeMesh`, a static mesh's 12-byte GPU vertices. Made by the host (`derive`) from the plain binaries.
 - `devtools/profiler.js`: `FrameProfiler` (ms per frame by stage, free while off), `BootLog`.
 
 ## Writing a game on it

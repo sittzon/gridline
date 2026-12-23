@@ -17,7 +17,7 @@ import { BASE_MAPS } from '../shared/levels.js';
 import { loadSavedMaps, readSavedMap, savedMapsIn, MAPS_DIR } from './library.js';
 import { createTelemetry } from './telemetry.js';
 import { DEFAULT_ROTATION } from './rotation.js';   // (server/rotation.js: which maps, and why)
-import { STATIC_MOUNTS, STATIC_SW, staticCacheDir } from './static-files.js';
+import { STATIC_MOUNTS, STATIC_SW, STATIC_DERIVE, staticCacheDir } from './static-files.js';
 import { startDiscovery, DISCOVERY_PORT } from './discovery.js';
 import { startAdminWeb } from './admin-web.js';
 import { createHistory } from './history.js';
@@ -110,7 +110,7 @@ const SECURITY_HEADERS = {
 };
 
 // ---------------- static files ----------------
-const statics = createStaticHost({ mounts: STATIC_MOUNTS, sw: STATIC_SW, dev: DEV, headers: SECURITY_HEADERS, log, cacheDir: staticCacheDir(env) });
+const statics = createStaticHost({ mounts: STATIC_MOUNTS, sw: STATIC_SW, derive: STATIC_DERIVE, dev: DEV, headers: SECURITY_HEADERS, log, cacheDir: staticCacheDir(env) });
 
 // performance samples and benchmark results from players' devices (public/js/telemetry.js), outside the game protocol:
 // one JSON line per batch in telemetry/<day>.jsonl (TELEMETRY=0 turns it off, TELEMETRY_DIR moves it; npm run telemetry)

@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
+import { Renderer, QUANT_MESHES, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, fitBucket, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
@@ -473,7 +473,7 @@ async function rebuildGraphics() {
   // the meshes: every pack again, the scenery's for this biome after the far levels (loadShowMeshes)
   showMeshes.asked.clear(); showMeshes.far = false;
   installing = Promise.resolve();
-  const packs = streamMeshes(undefined, async (meshes, pack, k) => { await installPack(meshes); if (k === 0) { showMeshes.far = true; loadShowMeshes(); } }, undefined, { onManifest: (m) => { showMeshes.manifest = m; } });
+  const packs = streamMeshes(undefined, async (meshes, pack, k) => { await installPack(meshes); if (k === 0) { showMeshes.far = true; loadShowMeshes(); } }, undefined, { packed: QUANT_MESHES, onManifest: (m) => { showMeshes.manifest = m; } });
   if (CHARS) await renderer.initCharacters(CHARS);
   glLoss.down = false; glLoss.rebuilding = false;   // (drawing again: what's still streaming in draws as it arrives, as at a page load)
   hud.setConn('');
@@ -486,7 +486,8 @@ async function rebuildGraphics() {
 // the far levels and small meshes first - the whole battlefield at the title's distances - then the held weapons, the
 // middle levels and the rest at full detail, one after another; each is drawn with as it arrives
 const prefetch = (f) => { const p = fetch('/models/' + f); p.catch(() => {}); return p; };
-const detailFiles = { meshes: { json: prefetch('models.json'), packs: { 'models-far.bin': prefetch('models-far.bin') } }, chars: { json: prefetch('characters.json'), bin: prefetch('characters.bin') } };
+const FAR_PACK = QUANT_MESHES ? 'models-far.pk' : 'models-far.bin';   // (packed: fieldkit meshpack.js, server/packs.js)
+const detailFiles = { meshes: { json: prefetch('models.json'), packs: { [FAR_PACK]: prefetch(FAR_PACK) } }, chars: { json: prefetch('characters.json'), core: prefetch('characters-core.pk') } };
 let CHARS = null;
 const charFrame = { list: [], rows: 0, palette: null };
 // CPU detail (detail.js): C0 on a desktop, C3 on a phone or tablet; BF.cpu(level) sets it by hand (the governor of a
@@ -507,14 +508,15 @@ async function streamDetail() {
     boot(`meshes ${pack.name} installed`);
     if (k === 0) { firstPack(); showMeshes.far = true; loadShowMeshes(); }   // (the biome's scenery after the far levels: the battlefield first)
     if (pack.name === devFlag('meshes')) await new Promise(() => {});   // dev: ?meshes=far stops after that pack (what a slow connection shows meanwhile)
-  }, detailFiles.meshes, { onManifest: (m) => { showMeshes.manifest = m; } }).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => firstPack());
+  }, detailFiles.meshes, { packed: QUANT_MESHES, onManifest: (m) => { showMeshes.manifest = m; } }).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => firstPack());
   try {
-    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps(), lean: leanChars(), etc2: etc2Maps(), maps: charMaps() })
+    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { packed: true, small: smallMaps(), lean: leanChars(), etc2: etc2Maps(), maps: charMaps() })
       .then((c) => { boot('characters downloaded'); return c; })]);
     await renderer.initCharacters(characters);
     boot('characters installed');
     charFrame.palette = new Float32Array(64 * characters.nb * 12);
     CHARS = characters;
+    if (!leanChars()) wantFullLevel();   // (a desktop: the full level now, behind everything else)
   } catch (error) { console.warn('Optional battlefield models unavailable', error); }
   // the startup timeline, once a page load (npm run telemetry prints it as 'startup', per device; warm = from the
   // service worker's cache)
@@ -552,15 +554,15 @@ function loadShowMeshes() {
     const name = 'show-' + g;
     if (showMeshes.asked.has(name) || !M.packs?.some((p) => p.name === name)) continue;
     showMeshes.asked.add(name);
-    loadPack(undefined, M, name).then((meshes) => meshes && installPack(meshes)).then(() => boot(`meshes ${name} installed`), (e) => { showMeshes.asked.delete(name); console.warn('scenery meshes unavailable:', e?.message || e); });
+    loadPack(undefined, M, name, { packed: QUANT_MESHES }).then((meshes) => meshes && installPack(meshes)).then(() => boot(`meshes ${name} installed`), (e) => { showMeshes.asked.delete(name); console.warn('scenery meshes unavailable:', e?.message || e); });
   }
 }
 // the soldiers' maps at 1024 (phones and tablets) or 2048; ?smallmaps=1 / =0 picks either on any device (to compare)
 function smallMaps() { const q = devFlag('smallmaps'); return q === null ? deviceClass() !== 'desktop' : q !== '0'; }
-// the soldiers without their full-detail level on phones and tablets (characters.js lean): ~19 MB less memory - ~11 MB
-// of the page's (the 20.5 MB file's buffer gone for 9.4 MB of copies) and ~7.5 MB of the GPU's - where a phone at the
-// low preset never draws it; fetched again from the cache if one is ever wanted (wantFullLevel: soldierLod draws the
-// middle level meanwhile). ?l0=1 keeps it on any device, ?l0=0 leaves it out on a desktop too
+// the soldiers without their full-detail level on phones and tablets: 4 MB less to download and ~19 MB less memory,
+// where a phone at the low preset never draws it; fetched if one is ever wanted (wantFullLevel: soldierLod draws the
+// middle level meanwhile). A desktop fetches it as soon as the rest is in. ?l0=1 has it on any device, ?l0=0 leaves it
+// out on a desktop too
 // the half-size maps compressed at build time (characters.js etc2: ETC2 + EAC, ~17 MB for the twelve body maps
 // against ~67 as RGBA8) where they're used (phones and tablets: smallMaps) and the GPU takes them; ?etc2=0 keeps the
 // WebPs, ?etc2=1 takes them on a desktop too (with ?smallmaps=1, where the GPU has ETC2: Apple's)
@@ -574,8 +576,10 @@ function leanChars() { const q = devFlag('l0'); return q === null ? deviceClass(
 let fullLevel = null;
 function wantFullLevel() {
   if (fullLevel || !CHARS?.lean) return;
-  fullLevel = loadFullLevel(CHARS).then((names) => {
-    for (const n of names) renderer?.addCharLevel(n, 0, CHARS.classes[n].lods[0]);
+  fullLevel = loadFullLevel(CHARS, async (n) => {   // (a class a frame)
+    renderer?.addCharLevel(n, 0, CHARS.classes[n].lods[0]);
+    await new Promise(requestAnimationFrame);
+  }).then(() => {
     CHARS.lean = false; boot('characters full level');
   }).catch((e) => { console.warn('the soldiers\' full level:', e?.message || e); });
 }

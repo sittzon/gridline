@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStaticHost } from '../../fieldkit/server/static.js';
+import { modelPacks } from '../../server/packs.js';
 import { attachWebSockets } from '../../fieldkit/server/sockets.js';
 import { startLoop } from '../../fieldkit/server/loop.js';
 import { requestPath, sendJson, fromLoopback } from '../../fieldkit/server/http.js';
@@ -87,6 +88,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
 
   const statics = createStaticHost({
     mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx', 'quality'].map((d) => [`/fieldkit/${d}/`, join(ROOT, 'fieldkit', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
+    derive: modelPacks(join(ROOT, 'public', 'models')),
     dev: true, headers: HEADERS, log: () => {},   // no service worker: it would serve yesterday's editor
   });
   let hosts, origins;

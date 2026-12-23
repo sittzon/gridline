@@ -33,7 +33,10 @@ const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '
 // cacheDir: where production keeps its compressed copies (<content sha1>.<quality>.br / .gz), read back on the next
 //   start; copies no file uses any more are removed. Unwritable (a read-only image): what is there is used, the rest
 //   compressed in memory as without it.
-export function createStaticHost({ mounts, dev = false, sw = null, headers = {}, log = console.log, cacheDir = null }) {
+// derive: files made from others, [{ url, from: [paths], replaces: [urls], make: () => bytes }]: served at `url` (always
+//   compressed), made when the host starts (dev: when asked for, and again when one of `from` changes). `replaces` are
+//   the URLs clients no longer need: still served, but not compressed. One that can't be made is left out.
+export function createStaticHost({ mounts, dev = false, sw = null, headers = {}, log = console.log, cacheDir = null, derive = [] }) {
   const swPath = sw?.path || '/sw.js';
   const swConf = sw && { template: SW_TEMPLATE, lazy: [], bypass: ['/ws', '/api', '/healthz'], shell: '/index.html', ...sw };
   const cache = new Map(), devCache = new Map();
@@ -52,12 +55,12 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     }
     return out;
   }
-  function loadFile(abs, compress = true) {
-    const body = readFileSync(abs);
-    const ext = extname(abs);
+  const derived = new Map(derive.map((d) => [d.url, d])), stamp = (d) => Math.max(...d.from.map((f) => statSync(f).mtimeMs));
+  const loadFile = (abs, compress = true) => entryOf(readFileSync(abs), extname(abs), compress && COMPRESSIBLE.has(extname(abs)));
+  function entryOf(body, ext, compress) {
     const sha = createHash('sha1').update(body);
     const entry = { body, type: MIME[ext] || 'application/octet-stream', etag: `"${sha.copy().digest('base64url').slice(0, 16)}"` };
-    if (compress && COMPRESSIBLE.has(ext) && body.length > 512) {
+    if (compress && body.length > 512) {
       // dev uses fast settings (the loop shares this thread); production compresses once (cacheDir: once per content)
       const hex = sha.digest('hex'), gzl = dev ? 5 : 9, brq = dev ? 5 : 11;
       entry.gz = cached(`${hex}.${gzl}.gz`, () => gzipSync(body, { level: gzl }));
@@ -69,16 +72,27 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     if (!cacheDir || !cacheWritable || !existsSync(cacheDir)) return;
     for (const f of readdirSync(cacheDir)) if (!cacheUse.has(f)) { try { unlinkSync(join(cacheDir, f)); } catch { cacheWritable = false; return; } }
   }
+  // dev: a large file's compressed copies made in the background (zlib's thread pool)
+  function squeezeLater(key, entry) {
+    const here = () => devCache.get(key)?.entry === entry;
+    gzipAsync(entry.body, { level: 5 }, (e, gz) => { if (!e && here()) entry.gz = gz; });
+    brotliAsync(entry.body, { params: { [zc.BROTLI_PARAM_QUALITY]: 5 } }, (e, br) => { if (!e && here()) entry.br = br; });
+  }
+  function devDerived(d) {
+    const mtimeMs = stamp(d), hit = devCache.get(d.url);
+    if (hit && hit.mtimeMs === mtimeMs) return hit.entry;
+    const entry = entryOf(Buffer.from(d.make()), extname(d.url), false);
+    devCache.set(d.url, { mtimeMs, entry });
+    squeezeLater(d.url, entry);
+    return entry;
+  }
   function devFile(abs) {
     const st = statSync(abs), hit = devCache.get(abs);
     if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.entry;
     const ext = extname(abs), big = st.size > 1e6 && COMPRESSIBLE.has(ext);
     const entry = big ? loadFile(abs, false) : loadFile(abs);
     devCache.set(abs, { mtimeMs: st.mtimeMs, size: st.size, entry });
-    if (big) {
-      gzipAsync(entry.body, { level: 5 }, (e, gz) => { if (!e && devCache.get(abs)?.entry === entry) entry.gz = gz; });
-      brotliAsync(entry.body, { params: { [zc.BROTLI_PARAM_QUALITY]: 5 } }, (e, br) => { if (!e && devCache.get(abs)?.entry === entry) entry.br = br; });
-    }
+    if (big) squeezeLater(abs, entry);
     return entry;
   }
   function walk(dir, base, out) {
@@ -91,23 +105,30 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
   const files = new Map();
   for (const [prefix, dir] of mounts) if (existsSync(dir)) walk(dir, prefix, files);
 
+  const assetUrls = () => [...files.keys(), ...derived.keys()], mtimeOf = (u) => (derived.has(u) ? stamp(derived.get(u)) : statSync(files.get(u)).mtimeMs);
+
   // The large model blobs take most of a minute at max quality, so say what is happening: a live progress line in a
   // terminal, a line per large file in a log.
   function preload() {
+    const plain = new Set();   // (what a derived file stands in for)
+    for (const [url, d] of derived) {
+      try { const e = entryOf(Buffer.from(d.make()), extname(url), true); if (e.br && e.gz) { e.body = null; e.make = d.make; } cache.set(url, e); for (const r of d.replaces || []) plain.add(r); }
+      catch (e) { derived.delete(url); log(`[http] ${url} not made: ${e.message}`); }
+    }
     const list = [...files], sizes = list.map(([, abs]) => statSync(abs).size), total = sizes.reduce((a, b) => a + b, 0);
-    const big = sizes.filter((s, i) => s > 1e6 && COMPRESSIBLE.has(extname(list[i][1]))).reduce((a, b) => a + b, 0);
+    const big = sizes.filter((s, i) => s > 1e6 && !plain.has(list[i][0]) && COMPRESSIBLE.has(extname(list[i][1]))).reduce((a, b) => a + b, 0);
     const mb = (n) => `${(n / 1048576).toFixed(1)} MB`, tty = process.stdout.isTTY, t0 = performance.now();
     if (cacheDir && existsSync(cacheDir)) log(`[http] preparing ${files.size} static files (${mb(total)}), compressed copies from ${cacheDir} where they match`);
     else log(`[http] preparing ${files.size} static files (${mb(total)}): compressing at max quality, ${big > 4e6 ? `about ${Math.round(big / 4e5)} s for the large model files — ` : ''}the server listens when done`);
     let done = 0;
     list.forEach(([url, abs], i) => {
-      const size = sizes[i], slow = size > 1e6 && COMPRESSIBLE.has(extname(abs)), t = performance.now();
+      const size = sizes[i], squeeze = !plain.has(url) && COMPRESSIBLE.has(extname(abs)), slow = size > 1e6 && squeeze, t = performance.now();
       if (tty) process.stdout.write(`\r\x1b[2K[http] ${String(i + 1).padStart(String(list.length).length)}/${list.length}  ${Math.round(done / total * 100)}%  ${url} (${mb(size)})${slow ? ' — compressing…' : ''}`);
-      const hits = cacheHits, entry = loadFile(abs);
+      const hits = cacheHits, entry = loadFile(abs, squeeze);
       // a file kept compressed both ways is kept only so: a client that takes neither (rare: tools, old proxies) is
       // sent it from disk (the uncompressed copies were ~31 MB of a game's resident memory)
       // (likewise a large file that doesn't compress: pictures, opt-in downloads)
-      if (entry.body.length > 64 * 1024 && ((entry.br && entry.gz) || !COMPRESSIBLE.has(extname(abs)))) { entry.path = abs; entry.size = entry.body.length; entry.body = null; }
+      if (entry.body.length > 64 * 1024 && ((entry.br && entry.gz) || !squeeze)) { entry.path = abs; entry.size = entry.body.length; entry.body = null; }
       cache.set(url, entry);
       done += size;
       if (slow && !tty && cacheHits === hits) log(`[http] compressed ${url} (${mb(size)} → br ${mb(entry.br.length)}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
@@ -123,16 +144,16 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
   // new worker and a fresh cache (the template wasn't in it: a fixed worker kept the old one's version and ETag, and a
   // proxy revalidating it kept serving the old worker's body)
   function buildServiceWorker() {
-    const assets = [...files.keys()].filter((u) => u !== swPath).sort();
+    const assets = assetUrls().filter((u) => u !== swPath).sort();
     const template = readFileSync(swConf.template, 'utf8');
     const h = createHash('sha1').update(template);
-    for (const u of assets) h.update(u + (dev ? statSync(files.get(u)).mtimeMs : cache.get(u).etag));
+    for (const u of assets) h.update(u + (dev ? mtimeOf(u) : cache.get(u).etag));
     const version = h.digest('hex').slice(0, 12);
     const { name, lazy, bypass, shell } = swConf;
     // the lazy files' own tags: they live in a cache that outlives the version, so a deploy re-downloads only the
     // big files that changed, not every one of them
     const tags = {};
-    for (const u of assets) if (lazy.some((p) => u.startsWith(p))) tags[u] = createHash('sha1').update(String(dev ? statSync(files.get(u)).mtimeMs : cache.get(u).etag)).digest('hex').slice(0, 12);
+    for (const u of assets) if (lazy.some((p) => u.startsWith(p))) tags[u] = createHash('sha1').update(String(dev ? mtimeOf(u) : cache.get(u).etag)).digest('hex').slice(0, 12);
     const config = JSON.stringify({ name, version, assets: ['/', ...assets], lazy, bypass, shell, tags });
     const src = template.replace('__CONFIG__', () => config);
     const body = Buffer.from(src);
@@ -144,6 +165,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     if (sw && pathname === swPath) return dev ? buildServiceWorker() : swEntry;
     if (pathname.endsWith('/')) pathname += 'index.html';
     if (!dev) return cache.get(pathname) || null;
+    if (derived.has(pathname)) return devDerived(derived.get(pathname));
     for (const [prefix, dir] of mounts) {
       if (!pathname.startsWith(prefix)) continue;
       const abs = resolve(dir, '.' + pathname.slice(prefix.length - 1));
@@ -170,6 +192,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     let body = f.body;
     if (f.br && /\bbr\b/.test(ae)) { body = f.br; h['Content-Encoding'] = 'br'; }
     else if (f.gz && /\bgzip\b/.test(ae)) { body = f.gz; h['Content-Encoding'] = 'gzip'; }
+    if (!body && f.make) body = f.make();   // (a derived file, kept compressed only: made again)
     if (!body) {   // (kept compressed only: from disk)
       h['Content-Length'] = f.size;
       res.writeHead(200, h);
