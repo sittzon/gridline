@@ -307,7 +307,13 @@ export const FACE_TONE = { brow: 0.0007, mouth: 0.0005, cheek: 0.0005, lip: 0.00
 export const MOUTH_REST = { jaw: 0.065, lipY: -0.0014, lipZ: -0.0028, lidOpen: 0.2 };
 // a face sculpted with its mouth shut and its lids where they belong keeps them so: its class's own rest in place of
 // MOUTH_REST (closed as the built heads' are, its lower lip was crushed under the upper; its lids raised, it stared)
-export const FACE_REST = { rifleman_k: { jaw: 0.012, lipY: -0.0002, lipZ: 0, lidOpen: 0.03 } };
+export const FACE_REST = {
+  rifleman_k: { jaw: 0.012, lipY: -0.0002, lipZ: 0, lidOpen: 0.03 },
+  medic: { jaw: 0.024, lipY: -0.0005, lipZ: 0, lidOpen: 0.05 },
+  medic_k: { jaw: 0.012, lipY: -0.0002, lipZ: 0, lidOpen: 0.05 },
+  engineer_k: { jaw: 0.012, lipY: -0.0002, lipZ: 0, lidOpen: 0.03 },
+  engineer: { jaw: 0.012, lipY: -0.0002, lipZ: 0, lidOpen: 0.05 },
+};
 function animateFace(rig, p, st, dt) {
   const key = p.faceId ?? p.id, look = faceOf(key ?? 0), me = key != null && key === lookWorld.me, L0 = look;
   const F = (st.face ||= { blinkIn: 1 + Math.random() * 3, blink: 0, gx: 0, gy: 0, tx: 0, ty: 0, look: 0.5, exert: 0, breath: Math.random() * 6, mx: 0, my: 0, micro: 0 });
