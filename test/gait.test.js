@@ -36,8 +36,16 @@ test('gaits: each class\'s own paces are in the manifest and are what its feet m
     assert.ok(kept && kept.run > 0 && kept.sprint > 0, `${cls}: speeds in characters.json`);
     for (const n of PATHED) assert.ok(Math.abs((kept[n] ?? 0) - (sp[cls][n] ?? -1)) < 0.002, `${cls} ${n}: kept ${kept[n]}, measured ${sp[cls][n]} (run the build's gait.js --write)`);
   }
-  // shorter legs, a slower pace for the same clip: the medic takes quicker steps
-  assert.ok(chars.man.classes.medic.speeds.run < chars.man.classes.rifleman.speeds.run);
+});
+
+test('every class stands on the rifleman\'s skeleton and plays the shared clips as they are', () => {
+  const R = chars.man.classes.rifleman;
+  for (const cls of classes.filter((c) => c !== 'rifleman')) {
+    const M = chars.man.classes[cls];
+    assert.equal(M.skeleton, 'rifleman'); assert.equal(M.clips, undefined, `${cls}: no clips of its own`);
+    assert.equal(M.scale, R.scale); assert.equal(M.height, R.height); assert.deepEqual(M.bones, R.bones);
+    for (const n of PATHED) assert.ok(Math.abs(M.speeds[n] - R.speeds[n]) < 0.002, `${cls} ${n}`);
+  }
 });
 
 test('gaits: the walk lands on its heel - the ball still in the air as the stance begins, then flat down', () => {

@@ -4673,6 +4673,7 @@ def write_clips_only():
     clips = every if pick is None else {n: c for n, c in every.items() if n in pick}
     for cls in CLASSES:
         if ONLY and cls not in ONLY: continue
+        if man['classes'][cls].get('skeleton'): continue   # (on another class's skeleton: it plays that one's clips, install_levels.py --skeleton)
         _, rig, _, _ = build_class(cls)
         sampled = author_actions(rig, clips, Ground(rig, far_from_bin(old, man['classes'][cls], rig)))
         bones = [b.name for b in rig.data.bones]

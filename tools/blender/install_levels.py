@@ -11,11 +11,16 @@
 # a class alone. With --fp the .blend holds one mesh, FP: the class's first-person arms (build_characters.py 4d) in the
 # same rest pose, on a sheet of their own; written as <class>_fp.bin and its maps, characters.bin not touched.
 # A whole build (or one with --only <class>) makes its own levels again: run this after it.
+#   ... --skeleton <other class>: the levels are on that class's skeleton, and this one takes it: its bones, scale and
+# height, and the clips it plays (none of its own: 'skeleton' in the entry, which --stage clips keeps to). Every
+# class stands on the rifleman's so.
 import bpy, os, sys, json, struct, subprocess, tempfile, shutil
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[sys.argv.index('--') + 1:]
+share = None
+if '--skeleton' in args: i = args.index('--skeleton'); share = args[i + 1]; del args[i:i + 2]
 arms = args[0] == '--fp'
 if arms: args = args[1:]
 src, cls, albedo, normal = os.path.abspath(args[0]), args[1], os.path.abspath(args[2]), os.path.abspath(args[3])
@@ -30,6 +35,12 @@ exec(compile(code[:code.rindex('\nmain()')], path, 'exec'), B)
 
 man = json.load(open(os.path.join(out, 'characters.json'))); old = open(os.path.join(out, 'characters.bin'), 'rb').read()
 entry = man['classes'][cls]
+if share:
+    if arms: raise SystemExit('--skeleton goes with the levels: install those first, then --fp')
+    of = man['classes'][share]
+    if 'clips' in of or 'skeleton' in of or share == cls: raise SystemExit(f'{share} has clips of its own: only the class the shared clips are solved on can be shared')
+    for k in ('scale', 'height', 'bones'): entry[k] = of[k]
+    entry.pop('clips', None); entry['skeleton'] = share; entry['speeds'] = dict(of['speeds'])
 bpy.ops.wm.open_mainfile(filepath=src); B['SCENE'] = bpy.context.scene
 lods = [bpy.data.objects[n] for n in (('FP',) if arms else ('LOD0', 'LOD1', 'LOD2'))]
 rig = next(m.object for m in lods[0].modifiers if m.type == 'ARMATURE')
