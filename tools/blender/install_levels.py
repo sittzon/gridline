@@ -87,7 +87,7 @@ try:
     webps(cls, tmp)
     B['write_small'](cls, tmp)
     for f in os.listdir(tmp):
-        if f.endswith('.webp'): shutil.copyfile(os.path.join(tmp, f), os.path.join(out, f))
+        if f.endswith(('.webp', '.etc2')): shutil.copyfile(os.path.join(tmp, f), os.path.join(out, f))
     open(os.path.join(out, 'characters.bin'), 'wb').write(blob)
     json.dump(man, open(os.path.join(out, 'characters.json'), 'w'), separators=(',', ':'))
 finally:

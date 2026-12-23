@@ -305,6 +305,9 @@ function lookAt(F, p, st, key, me, social) {
 // rad of the jaw's give with the breath; the tension a fight sets (brow, lips pressed); rate of the drifts
 export const FACE_TONE = { brow: 0.0007, mouth: 0.0005, cheek: 0.0005, lip: 0.0003, breath: 0.012, tenseBrow: 0.45, tensePress: 1, rate: 1 };
 export const MOUTH_REST = { jaw: 0.065, lipY: -0.0014, lipZ: -0.0028, lidOpen: 0.2 };
+// a face sculpted with its mouth shut and its lids where they belong keeps them so: its class's own rest in place of
+// MOUTH_REST (closed as the built heads' are, its lower lip was crushed under the upper; its lids raised, it stared)
+export const FACE_REST = { rifleman_k: { jaw: 0.012, lipY: -0.0002, lipZ: 0, lidOpen: 0.03 } };
 function animateFace(rig, p, st, dt) {
   const key = p.faceId ?? p.id, look = faceOf(key ?? 0), me = key != null && key === lookWorld.me, L0 = look;
   const F = (st.face ||= { blinkIn: 1 + Math.random() * 3, blink: 0, gx: 0, gy: 0, tx: 0, ty: 0, look: 0.5, exert: 0, breath: Math.random() * 6, mx: 0, my: 0, micro: 0 });
@@ -375,6 +378,7 @@ function animateFace(rig, p, st, dt) {
   const gx = o.gazeX ?? F.gx, gy = o.gazeY ?? (F.gy + dead * 0.25);
   const brow = o.brow ?? (aim * 0.8 + F.exert * 0.4 - (1 - aim) * Math.max(0, F.gy) * 2.5 * alive + wince * 1.1 + startle * 0.7 + fire * 0.35 - lift * 0.9 - talk * 0.25);
   const snarl = o.snarl ?? (aim * 0.25 + pant * 0.35 + wince * 0.9 + fire * 0.3 + sniff * 0.6 + talk * 0.15 - press * 0.45);
+  const MR = FACE_REST[rig.def.name] || MOUTH_REST;
   // this soldier's own face at rest (millimetres; faces.js): fading with death's slack
   const L = look, k0 = alive * 0.6 + 0.4;
   for (let k = 0; k < 2; k++) {   // (the bones' names from a table: no strings put together per soldier per frame)
@@ -384,7 +388,7 @@ function animateFace(rig, p, st, dt) {
     // eye: yaw about up, then pitch about right (small angles: compose as one axis-angle)
     const ay = -gx, ap = gy, an = Math.hypot(ay, ap);
     if (an > 1e-4) rig.faceRot(N.eye, ap / an, ay / an, 0, an);
-    rig.faceRot(N.lidUp, 1, 0, 0, -(cl * 0.52 - gy * 0.5) + MOUTH_REST.lidOpen * (1 - cl));
+    rig.faceRot(N.lidUp, 1, 0, 0, -(cl * 0.52 - gy * 0.5) + MR.lidOpen * (1 - cl));
     rig.faceRot(N.lidLo, 1, 0, 0, cl * 0.16 + sq * 0.1);
     const bw = (L.brow + (left ? 1 : -1) * L.browTilt * 0.4) * 0.004 * k0;
     const sd = left ? 0 : 2.4;   // (each side its own phase)
@@ -392,7 +396,6 @@ function animateFace(rig, p, st, dt) {
     rig.faceMove(N.mouth, (left ? -1 : 1) * snarl * 0.002, snarl * 0.003 - jaw * 0.004 + L.mouth * 0.0025 * k0 + drift(0.29, sd + 1.1) * tone.mouth - tensePress * 0.0008, 0);
     rig.faceMove(N.cheek, 0, (snarl * 0.5 + sq) * 0.003 + L.cheek * 0.003 * k0 + drift(0.23, sd + 3.3) * tone.cheek, L.cheek * 0.002 * k0);
   }
-  const MR = MOUTH_REST;
   rig.faceRot('jaw', 1, 0, 0, -jaw * 0.42 + MR.jaw - breathJaw + tensePress * 0.02);
   rig.faceMove('jaw', 0, -Math.max(0, L.chin) * 0.0035 * k0, L.chin * 0.0045 * k0);
   rig.faceMove('lip_up', 0, snarl * 0.0022 + L.lipUp * 0.001 * k0 + MR.lipY + drift(0.31, 5.2) * tone.lip - tensePress * 0.0006, MR.lipZ);
