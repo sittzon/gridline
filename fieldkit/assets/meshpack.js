@@ -15,24 +15,27 @@ const zig = (d) => (d << 1) ^ (d >> 31), zag = (z) => (z >>> 1) ^ -(z & 1);
 // A static mesh's vertices on the GPU: [pos int16 x3, unused int16, normal int8 x3, ao int8] - 12 bytes a vertex against
 // the file's 28 (f32 pos3 normal3 ao1) - the positions normalized over the mesh's own box, so a 1 m weapon keeps
 // ~0.03 mm and a 300 m hull ~5 mm; the vertex shader scales them back: quant = [offset, scale].
+// A mesh with a texture sheet (nine floats a vertex, mesh.floats) has uint16 x2 after those, its place on it: 16 bytes.
 export const STATIC_LAYOUT = { stride: 12, words: [0, 2, 4], skip: [6, 7] };
+export const SHEET_LAYOUT = { stride: 16, words: [0, 2, 4, 12, 14], skip: [6, 7] };
 export function quantizeMesh(mesh) {
-  const v = mesh.verts, n = v.length / 7, buf = new ArrayBuffer(n * 12), I = new Int16Array(buf), B = new Int8Array(buf);
+  const S = mesh.floats || 7, T = S === 9 ? 16 : 12, v = mesh.verts, n = v.length / S, buf = new ArrayBuffer(n * T), I = new Int16Array(buf), B = new Int8Array(buf), U = new Uint16Array(buf);
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const x = v[i * 7 + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const x = v[i * S + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
   if (!n) return null;
   const o = new Float32Array(3), sc = new Float32Array(3);
   for (let k = 0; k < 3; k++) { o[k] = (lo[k] + hi[k]) / 2; sc[k] = Math.max((hi[k] - lo[k]) / 2, 1e-6); }
   const sn = (x) => Math.max(-127, Math.min(127, Math.round(x * 127)));
   for (let i = 0; i < n; i++) {
-    const a = i * 7;
-    for (let k = 0; k < 3; k++) I[i * 6 + k] = Math.max(-32767, Math.min(32767, Math.round((v[a + k] - o[k]) / sc[k] * 32767)));
+    const a = i * S;
+    for (let k = 0; k < 3; k++) I[i * T / 2 + k] = Math.max(-32767, Math.min(32767, Math.round((v[a + k] - o[k]) / sc[k] * 32767)));
     // a normal's largest component to 127 first, so the bytes keep its direction (the shader normalizes it again)
     const nx = v[a + 3], ny = v[a + 4], nz = v[a + 5], m = Math.max(Math.abs(nx), Math.abs(ny), Math.abs(nz)) || 1;
-    B[i * 12 + 8] = sn(nx / m); B[i * 12 + 9] = sn(ny / m); B[i * 12 + 10] = sn(nz / m);
-    B[i * 12 + 11] = sn(Math.max(0, Math.min(1, v[a + 6])));
+    B[i * T + 8] = sn(nx / m); B[i * T + 9] = sn(ny / m); B[i * T + 10] = sn(nz / m);
+    B[i * T + 11] = sn(Math.max(0, Math.min(1, v[a + 6])));
+    if (T === 16) for (let k = 0; k < 2; k++) U[i * 8 + 6 + k] = Math.round(Math.max(0, Math.min(1, v[a + 7 + k])) * 65535);
   }
-  return { data: buf, quant: [o, sc] };
+  return { data: buf, quant: [o, sc], stride: T };
 }
 
 // the planes of a layout, in the order they're written: [byte offset, 16-bit?]

@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { encodePack, quantizeMesh, STATIC_LAYOUT } from '../fieldkit/assets/meshpack.js';
+import { encodePack, quantizeMesh, STATIC_LAYOUT, SHEET_LAYOUT } from '../fieldkit/assets/meshpack.js';
 import { packCore, packFull, packArms } from '../shared/charpack.js';
 
 const json = (f) => JSON.parse(readFileSync(f, 'utf8'));
@@ -17,13 +17,16 @@ const bytes = (f) => { const b = readFileSync(f), u = new Uint8Array(b.byteLengt
 
 export function packModels(manifest, k, bin) {
   const meshes = [];
+  let floats = 7;   // (a pack's meshes are all of one kind: model-packs.js)
   for (const [name, m] of Object.entries(manifest.meshes)) {
     if ((m.p ?? 0) !== k) continue;
-    const q = quantizeMesh({ verts: new Float32Array(bin.buffer, m.vo, m.vc * 7) });
+    if (meshes.length && floats !== (m.s || 7)) throw new Error(`${name}: ${m.s || 7} floats a vertex in a pack of ${floats}`);
+    floats = m.s || 7;
+    const q = quantizeMesh({ floats, verts: new Float32Array(bin.buffer, m.vo, m.vc * floats) });
     if (!q) throw new Error(`${name}: no vertices`);
     meshes.push({ name, verts: new Uint8Array(q.data), idx: new Uint16Array(bin.buffer, m.io, m.ic), o: [...q.quant[0]], s: [...q.quant[1]] });
   }
-  return encodePack(meshes, STATIC_LAYOUT);
+  return encodePack(meshes, floats === 9 ? SHEET_LAYOUT : STATIC_LAYOUT);
 }
 
 // -> the static host's `derive` list for a models directory served at `url`

@@ -20,10 +20,12 @@ import { mipChain, encodeLevel, writeEtc2File, readEtc2File } from '../../public
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-// the half-size maps characters.json names in dir
+// the half-size maps characters.json names in dir, and the vehicles' texture sheets'
 export function smallMaps(dir) {
   const man = JSON.parse(readFileSync(join(dir, 'characters.json'), 'utf8')), out = [];
   for (const c of Object.values(man.classes)) for (const m of [c, c.fp || {}]) for (const k of ['albedoSmall', 'normalSmall']) if (m[k]) out.push(join(dir, m[k]));
+  const models = join(dir, 'models.json');   // (and the vehicles' texture sheets', models.json `sheets`)
+  if (existsSync(models)) for (const s of Object.values(JSON.parse(readFileSync(models, 'utf8')).sheets || {})) out.push(join(dir, s.albedoSmall), join(dir, s.normalSmall));
   return [...new Set(out)];
 }
 export const etc2Of = (webp) => webp.replace(/\.webp$/, '.etc2');

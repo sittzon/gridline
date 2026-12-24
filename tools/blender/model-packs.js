@@ -6,9 +6,12 @@
 // so the order is what's needed first (PACKS):
 //   far   every mesh's far level (_l2), and the small meshes that have no levels: the whole battlefield at the title's
 //         distances (~2.4 MB of the 15)
+//   sheets-far   the middle and far levels of the vehicles drawn with a texture sheet (an entry's `sheet`; two floats
+//         more a vertex, its place on the sheet: `s` 9, tools/blender/vehicles/)
 //   arms  the held weapons at full detail (first person, the moment one deploys)
 //   mid   the middle levels (_l1)
 //   near  every other full mesh (vehicles, structures and props up close)
+//   sheets   the sheet vehicles at full detail
 // Until a mesh's own level has arrived the game draws the best one it has (renderer.installMeshes).
 // After them, the scenery past the edge in packs of its own, every level of a mesh together, fetched only for the
 // biome being played (lazy: streamMeshes skips them; main.js loadShowMeshes asks for its biome's, SHOW_PACKS):
@@ -20,7 +23,7 @@
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const PACKS = ['far', 'arms', 'mid', 'near'];
+export const PACKS = ['far', 'sheets-far', 'arms', 'mid', 'near', 'sheets'];
 // a scenery mesh's pack group, by its name's prefix (each listed group a pack 'show-<group>'); the game's SHOW_PACKS in
 // main.js names which a biome loads
 export const SHOW_GROUPS = { all: ['wt', 'bb'], land: ['as', 'vd', 'tr', 'hz', 'kb'], countryside: ['ca'], desert: ['cs', 'bx'], alpine: ['rt', 'sj', 'hb'],
@@ -28,17 +31,20 @@ export const SHOW_GROUPS = { all: ['wt', 'bb'], land: ['as', 'vd', 'tr', 'hz', '
 const GROUP_OF = new Map(Object.entries(SHOW_GROUPS).flatMap(([g, l]) => l.map((pre) => [pre, g])));
 export const groupOf = (name) => GROUP_OF.get(name.split('_')[0]) ?? null;
 const ARMS = /^(rifle|mag|gun_|att_|launcher|rocket|knife|grenade|hand_)/;
-export function packOf(name, names) {
+// a mesh's pack among PACKS (its name; names: every mesh's; e: its entry)
+export function packOf(name, names, e = null) {
   const base = name.replace(/_l[12]$/, ''), levels = names.has(base + '_l1') || names.has(base + '_l2');
-  if (/_l2$/.test(name)) return 0;
+  if (e?.sheet) return /_l[12]$/.test(name) ? 'sheets-far' : 'sheets';
+  if (/_l2$/.test(name)) return 'far';
   // a mesh with no levels goes with the far levels (it's all there is of it at any distance) - but not a held weapon's
   // markings (<gun>_marks / _stamps: drawn at full detail only, in first person), which go with the arms: they had been
   // 745 KB of the pack every page prefetches at load
-  if (!levels) return ARMS.test(base) && /_(marks|stamps)$/.test(base) ? 1 : 0;
-  if (/_l1$/.test(name)) return 2;
-  return ARMS.test(base) ? 1 : 3;
+  if (!levels) return ARMS.test(base) && /_(marks|stamps)$/.test(base) ? 'arms' : 'far';
+  if (/_l1$/.test(name)) return 'mid';
+  return ARMS.test(base) ? 'arms' : 'near';
 }
-const bytesOf = (e) => ({ v: e.vc * 28, i: e.ic * (e.u32 ? 4 : 2) });   // pos3 normal3 ao1 f32; u16 (or u32) indices
+export const floatsOf = (e) => e.s || 7;   // floats a vertex: pos3 normal3 ao1, and uv2 for a sheet's
+const bytesOf = (e) => ({ v: e.vc * floatsOf(e) * 4, i: e.ic * (e.u32 ? 4 : 2) });   // pos3 normal3 ao1 f32; u16 (or u32) indices
 
 // { meshes: { name: entry (no offsets) }, data(name) -> { v: Buffer, i: Buffer } } from a directory in either layout
 export function readModels(dir) {
@@ -61,7 +67,7 @@ export function writeModels(dir, list, extra = {}) {
   const names = new Set(list.map(([n]) => n)), groups = Object.keys(SHOW_GROUPS), all = [...PACKS, ...groups.map((g) => 'show-' + g)];
   const parts = all.map(() => []), len = all.map(() => 0), meshes = {};
   for (const [name, e, d] of list) {
-    const g = groupOf(name), p = g ? PACKS.length + groups.indexOf(g) : packOf(name, names), add = (buf) => { const at = len[p]; parts[p].push(buf); len[p] += buf.length; const pad = (4 - (len[p] % 4)) % 4; if (pad) { parts[p].push(Buffer.alloc(pad)); len[p] += pad; } return at; };
+    const g = groupOf(name), p = g ? PACKS.length + groups.indexOf(g) : PACKS.indexOf(packOf(name, names, e)), add = (buf) => { const at = len[p]; parts[p].push(buf); len[p] += buf.length; const pad = (4 - (len[p] % 4)) % 4; if (pad) { parts[p].push(Buffer.alloc(pad)); len[p] += pad; } return at; };
     const { p: _p, vo: _v, io: _i, ...rest } = e;
     const vo = add(d.v), io = add(d.i);
     meshes[name] = { ...rest, p, vo, io };

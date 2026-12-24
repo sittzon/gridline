@@ -23,7 +23,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LOD_SUF = ['', '_l1', '_l2'];
 // grouping: an asset is a set of meshes; these prefixes make one asset each (longest first wins)
 const GROUPS = [
-  ['veh', 'tank', 'Tank (Vael)', /^tank_/], ['veh', 'tankb', 'Tank (Kessar)', /^tankb_/],
+  ['veh', 'tank', 'Tank (Vael)', /^mbt_/], ['veh', 'tankb', 'Tank (Kessar)', /^tankb_/],
   ['veh', 'jeep', 'Jeep (Vael)', /^jeep_/], ['veh', 'jeepb', 'Jeep (Kessar)', /^jeepb_/],
   ['veh', 'heli', 'Helicopter (Vael)', /^heli_/], ['veh', 'helib', 'Helicopter (Kessar)', /^helib_/],
   ['veh', 'boat', 'Patrol boat', /^boat_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
@@ -53,11 +53,11 @@ const NO_LODS_OVER = 1500;   // a mesh this heavy with no _l1 / _l2 is drawn who
 const r2 = (v) => Math.round(v * 100) / 100, pct = (v) => `${Math.round(v * 100)}%`;
 
 function meshStats(name, m, bin) {
-  const V = new Float32Array(bin.buffer, bin.byteOffset + m.vo, m.vc * 7);
+  const S = m.s || 7, V = new Float32Array(bin.buffer, bin.byteOffset + m.vo, m.vc * S);   // (floats a vertex: 9 with a texture sheet)
   const I = m.u32 ? new Uint32Array(bin.buffer, bin.byteOffset + m.io, m.ic) : new Uint16Array(bin.buffer, bin.byteOffset + m.io, m.ic);
   let degen = 0, outOfRange = 0, nonFinite = 0, badNormal = 0, area = 0;
   for (let i = 0; i < m.vc; i++) {
-    const o = i * 7;
+    const o = i * S;
     for (let k = 0; k < 7; k++) if (!Number.isFinite(V[o + k])) { nonFinite++; break; }
     const nl = Math.hypot(V[o + 3], V[o + 4], V[o + 5]);
     if (Math.abs(nl - 1) > 0.1) badNormal++;
@@ -67,8 +67,8 @@ function meshStats(name, m, bin) {
     const a = I[t], b = I[t + 1], c = I[t + 2];
     if (a >= m.vc || b >= m.vc || c >= m.vc) { outOfRange++; continue; }
     used[a] = used[b] = used[c] = 1;
-    const ax = V[a * 7], ay = V[a * 7 + 1], az = V[a * 7 + 2];
-    const ux = V[b * 7] - ax, uy = V[b * 7 + 1] - ay, uz = V[b * 7 + 2] - az, vx = V[c * 7] - ax, vy = V[c * 7 + 1] - ay, vz = V[c * 7 + 2] - az;
+    const ax = V[a * S], ay = V[a * S + 1], az = V[a * S + 2];
+    const ux = V[b * S] - ax, uy = V[b * S + 1] - ay, uz = V[b * S + 2] - az, vx = V[c * S] - ax, vy = V[c * S + 1] - ay, vz = V[c * S + 2] - az;
     const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx, A = Math.hypot(cx, cy, cz) / 2;
     if (a === b || b === c || a === c || A < 1e-10) degen++;
     area += A;
@@ -82,6 +82,8 @@ function meshStats(name, m, bin) {
 // links in the near and middle bands, plain runs in the far one: trackLinks in models.js), so a far level that drops
 // detail is the point
 const SHADOW_ONLY = new Set(['tank_link']);
+// (its levels leave out the guide horns, which run hidden between the road wheels' discs)
+const HIDDEN_LOSS = new Set(['mbt_link']);
 // how far a level's box strays from the full mesh's, as a share of the full mesh's diagonal (pieces dropped or grown).
 // With `cover` (the box of the other meshes drawn in its frame, at that level), a side where the level shrinks counts
 // only as far as it shrinks past what they still fill: a chapel's far stone dropping its window rim, a boat's kit its
@@ -96,8 +98,9 @@ const boxStray = (a, b, cover = null) => Math.max(...[0, 1, 2].flatMap((k) => {
 // meshes drawn together in one frame (models.js), whose boxes cover each other's: every prop's meshes (one origin on
 // the ground), and these of a vehicle's (the frame's key from the name)
 const FRAMES = [
-  [/^(tankb?|apcb?)_(hull|hull_gear|hull_stow|lamps|tail)$/, '$1 hull'],
-  [/^(tankb?|apcb?|aab?)_(turret|turret_gear|stow|cans)$/, '$1 turret'],
+  [/^(tankb?|mbt|apcb?)_(hull|hull_gear|hull_stow|lamps|tail)$/, '$1 hull'],
+  [/^(tankb?|mbt|apcb?|aab?)_(turret|turret_gear|stow|cans)$/, '$1 turret'],
+  [/^(mbt)_(gun|barrel)$/, '$1 gun'],   // (the barrel slides in the mantlet's own frame)
   [/^(jeepb?)_(body|chassis|seats|glass|kit|lamps|tail)$/, '$1 body'],
   [/^(helib?|thelib?)_(body|gear|glass|cabin)$/, '$1 body'],
   [/^boat_(hull|collar|deck|console|glass|kit)$/, 'boat hull'],
@@ -159,7 +162,7 @@ export function checkMeshes(root = ROOT) {
         for (const [k, l, tol] of [[1, l1, 0.03], [2, l2, 0.08]]) {
           if (!l) continue;
           const s = boxStray(l0, l, coverOf(n, k));
-          if (s > tol) F.push({ sev: s > tol * 2.5 ? 'warn' : 'note', mesh: n + LOD_SUF[k], text: `its box strays ${pct(s)} of the mesh's size from the full mesh's: pieces dropped or swollen (popping at the switch)` });
+          if (s > tol && !HIDDEN_LOSS.has(n)) F.push({ sev: s > tol * 2.5 ? 'warn' : 'note', mesh: n + LOD_SUF[k], text: `its box strays ${pct(s)} of the mesh's size from the full mesh's: pieces dropped or swollen (popping at the switch)` });
           if (l.area < l0.area * 0.6 && l0.tris > 100) F.push({ sev: 'note', mesh: n + LOD_SUF[k], text: `only ${pct(l.area / l0.area)} of the full mesh's surface area: holes or dropped pieces likely` });
         }
       } else if (l0.tris > NO_LODS_OVER) F.push({ sev: 'note', mesh: n, text: `${l0.tris} triangles and no _l1 / _l2: drawn whole at any distance` });

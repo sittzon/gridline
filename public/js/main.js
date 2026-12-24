@@ -6,6 +6,7 @@ import { RELOAD_KEYS, ShapeWriter, fitBucket, takePennants, writeSoldier, writeV
 import { Ragdoll, ragPoints } from './ragdoll.js';
 import { loadCharacters, loadFullLevel, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
 import { CharMaps, charMapFormat } from './charmaps.js';
+import { Sheets } from './sheets.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
@@ -246,10 +247,10 @@ const G = {
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
   passes: [null, null], passOut: [null, null], airdrop: null, dropFrac: Math.min(1, Math.max(0, Number(localStorage.getItem('gl.dropAt') ?? PASS.jumpAt) || 0)),   // (dropFrac: where along the drop zone we jump, 0 its start - 1 its end: jumpTime)   // the transport planes' passes ({ tick0 }; drawPlanes; a side's last one still climbing out as the next musters) and our side's jump (airdropState)
 };
-const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8), vmGlass = new ShapeWriter([16, 16, 16, 16, 16], 1);   // (vmGlass: the first-person optics' glass, blended after the weapon)
+const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 4096), vm = new ShapeWriter([256, 160, 160, 160, 160], 8), vmGlass = new ShapeWriter([16, 16, 16, 16, 16], 1);   // (vmGlass: the first-person optics' glass, blended after the weapon)
 // objects outside the view frustum are written here instead: drawn into the shadow map only (their shadows can still
 // fall into view), never in the main pass. Beyond the shadow range they are skipped altogether.
-const dynShadow = new ShapeWriter([2000, 1000, 1000, 1000, 1000], 256);
+const dynShadow = new ShapeWriter([2000, 1000, 1000, 1000, 1000], 2048);   // (a mesh's most: a tank has ~180 track links, and at 512 the third near one had lost most of its tracks)
 function writerFor(x, y, z, r) {
   if (!renderer || !renderer.planes || renderer.sphereVisible(x, y, z, r + 1.5)) return dyn;   // +1.5 m: the frustum is last frame's
   const e = G.camEye || [x, y, z];
@@ -267,7 +268,7 @@ function writerFor(x, y, z, r) {
 // frame and again in each fade. Drawn every frame, an Intel laptop on Copper Pines (fort, oil field, radar) spent 3-5 ms
 // a frame on the dynamic pass and ~2 more on its shadows.
 const instCache = new Map();
-const dynView = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), stillW = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512);
+const dynView = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 4096), stillW = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512);
 const stillFrame = { w: stillW, version: 0 };
 let stillSeen = [], stillLast = [], stillCast = [];
 const PRIM_R = 0.87, FROB = [0, 1, 2, 4, 5, 6, 8, 9, 10];   // the unit primitives' reach from their origin; the basis entries of an instance
@@ -473,7 +474,7 @@ async function rebuildGraphics() {
   // the meshes: every pack again, the scenery's for this biome after the far levels (loadShowMeshes)
   showMeshes.asked.clear(); showMeshes.far = false;
   installing = Promise.resolve();
-  const packs = streamMeshes(undefined, async (meshes, pack, k) => { await installPack(meshes); if (k === 0) { showMeshes.far = true; loadShowMeshes(); } }, undefined, { packed: QUANT_MESHES, onManifest: (m) => { showMeshes.manifest = m; } });
+  const packs = streamMeshes(undefined, async (meshes, pack, k) => { await installPack(meshes); if (k === 0) { showMeshes.far = true; loadShowMeshes(); loadSheets(); } }, undefined, { packed: QUANT_MESHES, onManifest: (m) => { showMeshes.manifest = m; } });
   if (CHARS) await renderer.initCharacters(CHARS);
   glLoss.down = false; glLoss.rebuilding = false;   // (drawing again: what's still streaming in draws as it arrives, as at a page load)
   hud.setConn('');
@@ -506,11 +507,11 @@ async function streamDetail() {
     boot(`meshes ${pack.name} downloaded`);
     await installPack(meshes);
     boot(`meshes ${pack.name} installed`);
-    if (k === 0) { firstPack(); showMeshes.far = true; loadShowMeshes(); }   // (the biome's scenery after the far levels: the battlefield first)
+    if (k === 0) { firstPack(); showMeshes.far = true; loadShowMeshes(); loadSheets(); }   // (the biome's scenery and the vehicles' sheets after the far levels: the battlefield first)
     if (pack.name === devFlag('meshes')) await new Promise(() => {});   // dev: ?meshes=far stops after that pack (what a slow connection shows meanwhile)
   }, detailFiles.meshes, { packed: QUANT_MESHES, onManifest: (m) => { showMeshes.manifest = m; } }).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => { firstPack(); bigMaps.meshes(); });
   try {
-    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { packed: true, small: smallMaps(), lean: leanChars(), etc2: etc2Maps(), maps: charMaps(), due: smallMaps() || TOOL_PAGE ? null : bigMaps.due })
+    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { packed: true, small: smallMaps(), lean: leanChars(), etc2: etc2Maps(), maps: texMaps(), due: smallMaps() || TOOL_PAGE ? null : bigMaps.due })
       .then((c) => { boot('characters downloaded'); return c; })]);
     await renderer.initCharacters(characters);
     boot('characters installed');
@@ -574,13 +575,25 @@ function etc2Maps() {
 }
 // the soldiers' maps compressed by a worker and kept for the next load, where the device wants that (charmaps.js: desktops)
 function charMaps() { const fmt = !etc2Maps() && renderer && charMapFormat(renderer.gl); return fmt ? new CharMaps(fmt) : null; }
+let texMaps_;
+function texMaps() { return texMaps_ === undefined ? (texMaps_ = charMaps()) : texMaps_; }   // (one worker, one store: the soldiers' and the vehicles')
+// the vehicles' texture sheets (sheets.js), asked for once the far levels are in; again after a lost context
+let sheets = null;
+function loadSheets() {
+  const list = showMeshes.manifest?.sheets;
+  if (!list || !renderer) return;
+  sheets ||= new Sheets({ small: smallMaps(), etc2: etc2Maps(), maps: texMaps(), due: TOOL_PAGE ? bigMapsOn.level : bigMaps.due });   // (the tools' pages: once the soldiers are in, who share the worker)
+  const p = sheets.load(renderer, list).then(() => boot('vehicle sheets in'));
+  texMaps()?.waits.push(p);
+}
 function leanChars() { const q = devFlag('l0'); return q === null ? deviceClass() !== 'desktop' : q === '0'; }
 // the soldiers' full-size maps on a desktop, the largest download left (9 MB): not before the player is in a match - the
 // title's view never shows a soldier big enough to tell, and someone who only looks in never pays for them - and the
 // meshes and the soldiers' full level are down (or failed): characters.js due
 const TOOL_PAGE = document.querySelector('meta[name="gl-music"]')?.content === 'off';   // (the level editor's and the model lab's: at once)
 const bigMaps = {};
-bigMaps.due = Promise.all(['joined', 'meshes', 'level'].map((k) => new Promise((r) => { bigMaps[k] = r; })));
+const bigMapsOn = Object.fromEntries(['joined', 'meshes', 'level'].map((k) => [k, new Promise((r) => { bigMaps[k] = r; })]));
+bigMaps.due = Promise.all(Object.values(bigMapsOn));
 let fullLevel = null;
 function wantFullLevel() {
   if (fullLevel || !CHARS?.lean) return;
@@ -1071,6 +1084,7 @@ const viewQuality = () => (G.inGame || settings.gfx !== 'auto' ? renderer?.stepP
 // middle level: ~120k of the moving-objects pass's ~150k triangles); aimed through a scope it counts as near
 // (lookNear). BF.vehPx = false: by distance alone, as before
 const VEH_REF_H = 1080, VEH_REF_T = Math.tan((78 * Math.PI) / 360);
+const vehClose = (d) => lookNear(d) < 9 && viewQuality() === 'high';   // right beside it: a sheet vehicle's track links in full (models.js writeSheetTank)
 const vehLod = (d) => {
   const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK, c = renderer?.cam;
   const px = window.BF?.vehPx !== false && c?.fov && renderer.h ? d * (VEH_REF_H / renderer.h) * (Math.tan(c.fov / 2) / VEH_REF_T) : 0;
@@ -1788,7 +1802,7 @@ function screenFx(eye, fov, dt) {
   for (const p of plumes) { const age = G.time - p.t0; const fire = age < 3 ? age / 3 : 1 - clamp((age - p.dur * 0.6) / (p.dur * 0.4), 0, 1); if (fire > 0.05) src.push([p.x, p.y + 2.5, p.z, 3.5 * p.k, fire]); }
   for (const rv of G.vehicles.values()) {
     if (rv.burning && rv.alive) src.push([rv.x, rv.y + 2.6, rv.z, 2.5, 0.8]);
-    else if (rv.alive && VDEF[rv.type].tracked && (rv.occ & 1)) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.2, -2.6, [0, 0, 0]); src.push([p[0], p[1], p[2], 1.8, 0.62]); }   // engine deck haze
+    else if (rv.alive && VDEF[rv.type].tracked && (rv.occ & 1)) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.2, -2.6, [0, 0, 0]); src.push([p[0], p[1], p[2], 1.8, 0.62, 0.55]); }   // engine deck haze (light, however near: grown as a fire's, it bent the whole turret in its driver's own view)
   }
   for (let i = G.heat.length - 1; i >= 0; i--) { const h = G.heat[i]; h.t += dt * fxRate(); if (h.t > h.life) { G.heat.splice(i, 1); continue; } src.push([h.x, h.y, h.z, h.r, 1 - h.t / h.life]); }
   let n = 0;
@@ -1797,7 +1811,7 @@ function screenFx(eye, fov, dt) {
   src.map((q) => [q, Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2])]).filter(([, d]) => d < 140).sort((a, b) => a[1] - b[1]).slice(0, 6 - n).forEach(([q, d]) => {
     const p = toScreen(q[0], q[1], q[2]); if (!p) return;
     // stronger the closer you are: full at 25 m, still building as you walk up to it (~3.5x within a few metres)
-    heatU.set([p[0], p[1], q[3] / (d * tf), q[4] * Math.min(3.5, Math.pow(25 / Math.max(d, 1), 0.85))], n++ * 4);
+    heatU.set([p[0], p[1], q[3] / (d * tf), q[4] * Math.min(q[5] || 3.5, Math.pow(25 / Math.max(d, 1), 0.85))], n++ * 4);
   });
   // shockwaves expand at ~340 m/s for a third of a second
   let m = 0;
@@ -8564,7 +8578,7 @@ function frameBody(now) {
   // not on the first frame of play, in the middle of the drop
   if (!hud.el.deploy.hidden && renderer.chars && CHARS && G.team != null) renderer.fpArms(renderer.chars.classes[classDef(settings.cls ?? 0, G.team).name]);
   guard.run('portrait', portraitSoldier);   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
-  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = d.forceLod ?? vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
+  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { const D = Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2]); d.lod = d.forceLod ?? vehLod(D); d.close = d.lod === 0 && vehClose(D); writeVehicle(dyn, d); }
   // dev (the model lab): a strike bunker dressed as drawBunkers does, { b: a map.base.bunkers entry with its cx, y0, cz
   // where it's to stand (o may be fractional: turned) and its side in team, lod }, written every frame
   if (window.BF?.debugBunkers) for (const d of window.BF.debugBunkers) writeBunker(dyn, d.b, d.lod ?? 0, renderer.E.night > 0.5 ? 1 : 0);
@@ -9725,7 +9739,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     }
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
-    { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; }
+    { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; rv.close = rv.lod === 0 && vehClose(d); }
     const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, VDEF[rv.type].plane ? 18 : isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 14 : 8) : 4.5);
     // an empty vehicle standing still, past full detail (the aerials' pennants are only gathered there), is the same
     // instances frame after frame: kept and copied while nothing that draws it changes (vehicleKey). On an iPhone the

@@ -770,7 +770,7 @@ mask holds the weapon and arms (23% of a portrait view) and the smoke on the hor
 for soldiers and vehicles (the mask trades their anti-aliasing for no smear), and the decision to make it the default
 on desktop high - it changes the look, so the user's call.
 
-**3c.** Per make and type: tactical numbers and each nation's marking (a decal sheet, as 2a's); panel lines and
+**3c.** (Since 12-24 done as real models with a baked sheet each, `docs/finish-plan.md` 2e: the Vael tank first.) Per make and type: tactical numbers and each nation's marking (a decal sheet, as 2a's); panel lines and
 weld seams in a detail normal; stowage that looks used; then the world on the vehicle - dust that builds with
 distance driven in the desert, mud up the sides after wet ground, rain sheen, snow on the decks. Tracks and wheels
 throw what they're driving on. At night: instrument glow in the open cabs, headlamp cones. **The tank first**: gun

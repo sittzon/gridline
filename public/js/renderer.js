@@ -598,6 +598,7 @@ export const PROGRAMS = {
   terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
   box: [SH.BOX_VS, SH.BOX_FS],
   boxD: [SH.BOX_VS, SH.DEPTH_FS],
+  sheet: [SH.BOX_VS, SH.SHEET_FS, '#define SHEET\n'],   // vehicles with a texture sheet (drawSheets)
   tree: [SH.TREE_VS, SH.TREE_FS],
   treeD: [SH.TREE_VS, SH.TREE_FS, SHADOW],
   treeEq: [SH.TREE_VS, SH.TREE_FS, '#define AFTER_PRE\n'],   // the foliage's shading pass after its depth pre-pass (treeD, uCut 0.35)
@@ -1178,10 +1179,11 @@ export class Renderer {
       const vao = mkVAO();
       gl.bindBuffer(gl.ARRAY_BUFFER, sb.vb);
       if (sb.quant) {   // (a quantized Blender mesh: quantizeMesh)
-        for (const [loc, n, type, off] of [[0, 3, gl.SHORT, 0], [1, 3, gl.BYTE, 8], [7, 1, gl.BYTE, 11]]) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, true, 12, off); gl.vertexAttribDivisor(loc, 0); }
+        for (const [loc, n, type, off] of [[0, 3, gl.SHORT, 0], [1, 3, gl.BYTE, 8], [7, 1, gl.BYTE, 11], [8, 2, gl.UNSIGNED_SHORT, 12]]) { if (off >= sb.stride) continue; gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, true, sb.stride, off); gl.vertexAttribDivisor(loc, 0); }   // (8: its place on its texture sheet, if it has one)
       } else {
         attr(0, 3, sb.stride, 0); attr(1, 3, sb.stride, 12);
-        if (sb.stride === 28) attr(7, 1, 28, 24); else gl.disableVertexAttribArray(7);
+        if (sb.stride >= 28) attr(7, 1, sb.stride, 24); else gl.disableVertexAttribArray(7);
+        if (sb.stride === 36) attr(8, 2, 36, 28);
       }
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sb.ib);
       let ib = shareIb;
@@ -1189,9 +1191,10 @@ export class Renderer {
       for (let i = 0; i < 4; i++) attr(2 + i, 4, BOX_STRIDE * 4, i * 16, 1);
       attr(6, 4, BOX_STRIDE * 4, 64, 1);
       gl.bindVertexArray(null);
-      return { vao, ib, capacity, count: 0, shape, idxCount: sb.count, quant: sb.quant || NO_QUANT };
+      return { vao, ib, capacity, count: 0, shape, idxCount: sb.count, quant: sb.quant || NO_QUANT, sheet: sb.sheet || null };
     };
     this.shapeBufs = shapeBufs;
+    this.sheets = new Map();   // the vehicles' texture sheets by name: { albedo, normal } (setSheet)
     this.makeBoxSet = mkBoxVAO;
     this.staticBoxes = mkBoxVAO(map.boxes.length + 512);       // every static box (the cached shadow map)
     this.staticBoxesView = mkBoxVAO(map.boxes.length + 512);   // the ones in 32 m cells the view frustum sees (main pass)
@@ -1205,14 +1208,14 @@ export class Renderer {
       t.max = mesh; if (lod) t.lod = this.shapeLod[k];
       return t;
     });
-    this.dynShapes = lists(8000, 4000, 512, INST_START, true);
-    this.dynShadowShapes = lists(2000, 1000, 256);
+    this.dynShapes = lists(8000, 4000, 4096, INST_START, true);   // (a mesh's most as main.js's writers')
+    this.dynShadowShapes = lists(2000, 1000, 2048);
     this.vmShapes = lists(256, 160, 8, 8);
     this.vmGlassShapes = lists(16, 16, 1, 1);   // (the first-person optics' glass, f.vmGlass: blended after the weapon)
     this.portraitShapes = lists(256, 160, 8, 8);   // (the deploy screen's soldier's weapon: drawPortrait)
     // still groups (main.js cachedDraw's still): the instances the view frustum holds, drawn in the main pass only, and
     // all of them, cast into the cached shadow map with the static boxes (uploaded when f.still's version moves)
-    this.viewShapes = lists(8000, 4000, 512, INST_START, true);
+    this.viewShapes = lists(8000, 4000, 4096, INST_START, true);
     this.stillShapes = lists(8000, 4000, 512, INST_START, true);
     this.stillVersion = -1;
     this.shapeLod = [];   // a mesh's own level for the LOD view, by shape id
@@ -1373,7 +1376,7 @@ export class Renderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, q ? q.data : mesh.verts, gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
       const id = this.shapeBufs.length;
-      this.shapeBufs.push({ vb, ib, count: idx.length, stride: q ? 12 : 28, quant: q ? q.quant : null });
+      this.shapeBufs.push({ vb, ib, count: idx.length, stride: q ? (mesh.sheet ? 16 : 12) : mesh.sheet ? 36 : 28, quant: q ? q.quant : null, sheet: mesh.sheet });   // (sheet: the texture sheet it's drawn with, drawSheets; its place on it four bytes more a vertex)
       this.meshBytes = (this.meshBytes || 0) + (q ? q.data.byteLength : mesh.verts.byteLength);
       this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id; fresh.push(name);
@@ -3352,7 +3355,7 @@ export class Renderer {
     // the level editor's player camera: box faces turned away from its eye culled as its GPU would (uCullEye in
     // BOX_VS), main pass only; once it has been on, every draw sets it, so the shadow pass never keeps it
     if (this.cullEyeLive) p.v4('uCullEye', this.mainPass && this.cullEye && target.shape === 0 ? this.cullEye : NO_TINT);
-    if (this.lodLive && p === this.programs.box) {
+    if (this.lodLive && (p === this.programs.box || p === this.programs.sheet)) {
       const hl = this.highlight;
       if (hl) p.v4('uLodTint', hl.shape === target.shape && (this.dynShapes.at.get(target.shape) === target || this.vmShapes.at.get(target.shape) === target) ? hlPulse() : HL_DIM);
       else if (this.lodView && target === this.staticBoxesView) p.v4('uLodTint', this.lodBoxTint);   // (buildings: by size on screen, BOX_FS)
@@ -3364,7 +3367,40 @@ export class Renderer {
     gl.drawElementsInstanced(gl.TRIANGLES, target.idxCount, gl.UNSIGNED_SHORT, 0, target.count);
     this.stats.draws++; this.stats.tris += (target.idxCount / 3) * target.count;
   }
-  drawShapes(p, lists) { for (const t of lists.on) this.drawBoxes(p, t); }
+  drawShapes(p, lists) { const shade = p === this.programs.box; for (const t of lists.on) if (!(shade && t.sheet)) this.drawBoxes(p, t); }
+  // the meshes with a texture sheet (the vehicles modelled in full, tools/blender/vehicles/), which drawShapes leaves out
+  // of the shaded pass: their own program (SHEET_FS), sheet by sheet. mask: TAA's reactive mask for them
+  drawSheets(lists, mask) {
+    const gl = this.gl, P = this.programs.sheet;
+    let on = null;
+    for (const t of lists.on) {
+      if (!t.sheet) continue;
+      if (!on) { P.use(); this.setCommon(P, this.viewProj); P.i('uSheetA', 7).i('uSheetN', 8).v2('uMask', mask, 0).f('uBackFaces', this.backFaces ? 1 : 0); }
+      if (t.sheet !== on) {
+        const S = this.sheets.get(t.sheet) || this.sheetBlank(); on = t.sheet;
+        gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, S.albedo); gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, S.normal); gl.activeTexture(gl.TEXTURE0);
+      }
+      this.drawBoxes(P, t);
+    }
+    if (on) this.programs.box.use();
+  }
+  // plain painted steel, till a sheet's maps are in: all paint, flat, a little dull
+  sheetBlank() {
+    if (this._sheetBlank) return this._sheetBlank;
+    const gl = this.gl, one = (px) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(px));
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return t;
+    };
+    return (this._sheetBlank = { albedo: one([0, 0, 0, 182]), normal: one([128, 128, 165, 255]) });
+  }
+  // a sheet's map (kind: 'albedo', 'normal') as sheets.js loaded it, in place of the one there (the half-size one)
+  setSheet(name, kind, img) {
+    const gl = this.gl, S = this.sheets.get(name) || { ...this.sheetBlank() }, old = S[kind];
+    S[kind] = this.uploadMap(img, kind === 'albedo');
+    (this.anisoTex ||= []).push(S[kind]); this.setAniso();
+    if (old !== this.sheetBlank()[kind]) { this.anisoTex = this.anisoTex.filter((t) => t !== old); gl.deleteTexture(old); }
+    this.sheets.set(name, S);
+  }
   // for the shadow map: a full or middle mesh's instances drawn with its far mesh, by a vertex array made at its first cast
   drawShapesLow(p, lists) {
     for (const t of lists.on) {
@@ -4025,8 +4061,8 @@ export class Renderer {
     this.pmark('dynamic');
     if (!sk.dynamic) {
       if (this.backFaces) { gl.disable(gl.CULL_FACE); P.box.f('uBackFaces', 1); }   // (the model lab: back faces shown, in magenta)
-      this.mask(true); P.box.v2('uMask', 0.5, 0); this.drawShapes(P.box, this.dynShapes); this.mask(false);   // (what moves on its own: TAA's reactive mask)
-      this.drawShapes(P.box, this.viewShapes);
+      this.mask(true); P.box.v2('uMask', 0.5, 0); this.drawShapes(P.box, this.dynShapes); this.drawSheets(this.dynShapes, 0.5); this.mask(false);   // (what moves on its own: TAA's reactive mask)
+      this.drawShapes(P.box, this.viewShapes); this.drawSheets(this.viewShapes, 0);
       if (this.backFaces) { gl.enable(gl.CULL_FACE); P.box.f('uBackFaces', 0); }
     }
     this.pmark('chars');

@@ -1191,7 +1191,7 @@ async function swapMeshes(names) {
   const want = names.filter((n) => man.meshes[n]), bins = {};
   for (const p of new Set(want.map((n) => man.meshes[n].p ?? 0))) bins[p] = await (await fetch(`/models/${packs[p].file}`, { cache: 'no-store' })).arrayBuffer();
   const meshes = {};
-  for (const n of want) { const m = man.meshes[n], bin = bins[m.p ?? 0]; meshes[n] = { verts: new Float32Array(bin, m.vo, m.vc * 7), idx: new Uint16Array(bin, m.io, m.ic), min: m.min, max: m.max }; }
+  for (const n of want) { const m = man.meshes[n], bin = bins[m.p ?? 0]; meshes[n] = { verts: new Float32Array(bin, m.vo, m.vc * (m.s || 7)), idx: new Uint16Array(bin, m.io, m.ic), min: m.min, max: m.max, ...(m.s ? { floats: m.s, sheet: m.sheet } : {}) }; }
   await BF.installMeshes(meshes);
   const c = await (await fetch('/lab/api/catalogue', { cache: 'no-store' })).json();
   S.assets = withMocap(c.assets); drawTabs(); drawList(); drawCard();

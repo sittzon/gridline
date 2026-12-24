@@ -1009,6 +1009,10 @@ uniform vec3 uQuantO; uniform vec3 uQuantS;   // the mesh's box: middle and half
 layout(location=2) in vec4 iM0; layout(location=3) in vec4 iM1; layout(location=4) in vec4 iM2; layout(location=5) in vec4 iM3;
 layout(location=6) in vec4 iColor;
 layout(location=7) in float aAO;   // baked per-vertex ambient occlusion (Blender meshes: a byte; 1 for primitives)
+#ifdef SHEET
+layout(location=8) in vec2 aUV;    // a sheet mesh's place on its texture sheet (SHEET_FS)
+out vec2 vUV;
+#endif
 uniform mat4 uViewProj;
 uniform float uSway;   // > 0: plants (ferns) bend in the wind, by height and reach from the root
 uniform float uTime;
@@ -1046,6 +1050,9 @@ void main(){
   vLocal = aPos + 0.5;
   vAO = aAO;
   vColor = iColor;
+#ifdef SHEET
+  vUV = aUV;
+#endif
   gl_Position = uCullEye.w > 0.0 && dot(wn, uCullEye.xyz - wp.xyz) < 0.0 ? vec4(0.0, 0.0, 2.0, 1.0) : uViewProj * wp;
 }`;
 
@@ -1846,6 +1853,80 @@ void main(){
   // ship 400-700 m off still reads as one; everything else the whole of it
   vec3 base = lodTintBy(outC, lt);
   outColor = vec4(mix(base, fog(base, wp), vInfo < -0.5 ? 0.5 : 1.0) * outA, outA);
+}`;
+
+// ---------------- Vehicles drawn with a texture sheet ----------------
+// A vehicle modelled in full and baked onto one sheet for its three levels (tools/blender/vehicles/): drawn with BOX_VS
+// (SHEET defined: each vertex's place on the sheet) and this. The sheet:
+//   uSheetA  rgb what isn't the vehicle's own paint (steel, rubber, canvas, dirt, lettering), a how much of that paint
+//            shows, / 1.4: the camouflage is laid there, so one sheet does every biome's and either side's colours
+//   uSheetN  rg the normal in the sheet's own frame, b the roughness, a the occlusion
+// The frame the normal is in comes from the screen's derivatives of the place in the world and on the sheet, taken at
+// the top (a gradient op under a branch flattens it on Direct3D), so no tangents are sent and a side that shares the
+// other's texels, mirrored, comes out right.
+export const SHEET_FS = /* glsl */ `
+${COMMON}
+in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale; in float vAO; in float vInfo; in vec2 vUV;
+uniform sampler2D uSheetA, uSheetN;
+uniform float uBackFaces;   // (the model lab's, as BOX_FS)
+layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 oMask;
+uniform vec2 uMask;
+void main(){
+  oMask = vec4(uMask, 0.0, 1.0);
+  vec3 wp = vWorld, n0 = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
+  vec3 dx = dFdx(wp), dy = dFdy(wp); vec2 ux = dFdx(vUV), uy = dFdy(vUV);
+  vec4 A = texture(uSheetA, vUV), N = texture(uSheetN, vUV);
+  vec3 px = cross(dy, n0), py = cross(n0, dx), T = px * ux.x + py * uy.x, B = px * ux.y + py * uy.y;
+  float s = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-24));
+  vec2 b = (N.rg - 128.0 / 255.0) * (255.0 / 127.0);
+  vec3 n = normalize((T * b.x + B * b.y) * s + n0 * sqrt(max(1.0 - dot(b, b), 0.02)));
+  float sun = shadowAt(wp, n0), rough = N.b, ao = N.a * vAO, up = smoothstep(0.35, 0.95, n.y);
+  vec3 q = vLocal - 0.5, alb = A.rgb;
+  float paint = A.a * 1.4; vec3 glow = vec3(0.0);
+  if (vColor.a > 9.5) {   // knocked out (MAT.WRECK): soot, burnt through to dark rust in blotches, ash lying on top
+    float big = fbm2(q.xz * 1.9 + q.y * vec2(1.6, 2.3) + 3.0), mid = vnoise(q.xy * 6.0 + q.z * 4.7), fine = vnoise(q.zy * 27.0 + q.x * 19.0);
+    float rust = smoothstep(0.46, 0.7, big + (mid - 0.5) * 0.3 + (fine - 0.5) * 0.16) * (1.0 - 0.6 * up) * 0.85;
+    vec3 c = mix(vec3(0.026, 0.024, 0.023) * (0.7 + 0.6 * fine), mix(vec3(0.062, 0.034, 0.024), vec3(0.15, 0.08, 0.047), mid) * (0.7 + 0.5 * fine), rust);
+    c = mix(c, vec3(0.24, 0.23, 0.215) * (0.65 + 0.5 * mid), up * smoothstep(0.4, 0.75, fbm2(q.xz * 1.3 + 11.0)) * 0.6);
+    alb = c * (0.5 + 0.5 * smoothstep(0.0, 0.12, dot(alb, vec3(0.33)) + paint * 0.1));   // (what was dark - grilles, rubber - darker still)
+    glow = vec3(1.5, 0.3, 0.045) * smoothstep(0.87, 0.97, vnoise(q.xz * 2.4 + vec2(q.y * 3.0, uTime * 0.2))) * (1.0 - ao) * (1.0 - ao) * 0.8;   // embers down in the gaps
+    rough = 0.8 + 0.15 * fine; ao *= ao;
+  } else if (paint > 0.0) {
+    // the camouflage: three tones of the side's paint in broad hard-edged patches, laid in the part's own space (so it
+    // sits still on it) and shifted by the vehicle (vInfo), warped so no edge runs straight
+    vec3 c = vColor.rgb, k = q * 1.0 + vec3(vInfo * 7.3, 0.0, vInfo * 4.1);
+    vec2 w = vec2(vnoise(k.zy * 1.9 + 3.1), vnoise(k.xz * 1.9 + 8.7)) - 0.5;
+    float g1 = vnoise(vec2(k.z * 0.85 + k.x * 0.42, k.y * 0.95 - k.x * 0.62) + w * 0.75);
+    float g2 = vnoise(vec2(k.z * 0.8 - k.x * 0.5 + 17.0, k.y * 0.9 + k.x * 0.55 + 5.0) + w.yx * 0.75);
+    float e = 0.012 + (length(dx) + length(dy)) * 0.6;   // (an edge a pixel wide at least)
+    vec3 camo = mix(c * vec3(0.92, 0.9, 0.78), c * vec3(0.37, 0.4, 0.33), smoothstep(0.6 - e, 0.6 + e, g1));
+    camo = mix(camo, c * vec3(0.78, 0.5, 0.42), smoothstep(0.64 - e, 0.64 + e, g2));
+    if (uSnow > 0.0) {   // whitewash brushed over it for the winter, worn off along the edges and where the crew climb
+      float wash = smoothstep(0.36, 0.5, vnoise(k.zy * 1.4 + k.x * 1.1 + 21.0) * 0.6 + vnoise(k.xz * 5.0 + k.y * 6.0) * 0.4) * smoothstep(0.55, 0.85, paint * ao);
+      camo = mix(camo, vec3(0.5, 0.51, 0.51), wash * 0.82 * uSnow);
+    }
+    alb += camo * paint;
+  }
+  // the land on it: dust thick in the desert, on what faces up and thinning up the sides; mud dark in the wet
+  float low = smoothstep(1.3, 0.2, q.y);
+  float dust = uSand * clamp(up * 0.4 + low * 0.25 + 0.06, 0.0, 0.6) * (0.55 + 0.6 * vnoise(q.xz * 3.0 + q.y * 2.0)) * (1.0 - uWet);
+  if (vColor.a > 9.5) dust *= 0.3;   // (just burnt out: its coat went with the paint)
+  alb = mix(alb, vec3(0.5, 0.39, 0.25), dust); rough = mix(rough, 0.95, dust);
+  float glass = 1.0 - smoothstep(0.1, 0.3, rough);   // (the optics' and lamps' panes: nothing else is so smooth)
+  float r2 = max(rough * rough, 0.05), gloss = clamp(2.0 / (r2 * r2) - 2.0, 4.0, 220.0), spec = 0.035 * (gloss + 8.0) / 8.0;
+  spec = min(spec, 0.9) * ao;
+  wetten(alb, spec, gloss, uWet * 0.8 * (0.4 + 0.6 * up) * (1.0 - glass));
+  vec3 col = shadeSh(alb * (0.7 + 0.3 * ao), n, wp, spec, gloss, ao, sun) + glow;
+  // the sky in what's smooth: glass, worn steel, wet paint (its two colours: skyColor is in fog already, and Direct3D inlines each)
+  vec3 v = normalize(uCamPos - wp), r = reflect(-v, n);
+  float sm = 1.0 - rough; sm = max(sm * sm, uWet * 0.45 * up);
+  float fr = 0.04 + 0.18 * glass + 0.78 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  col = mix(col, mix(uAmbGnd, mix(uSkyHor, uSkyZen, clamp(r.y, 0.0, 1.0)), smoothstep(-0.15, 0.1, r.y)) * (0.45 + 0.55 * sun), fr * sm * ao);
+  vec4 lt = uLodTint;
+  if (uBackFaces > 0.0 && !gl_FrontFacing) { col = vec3(1.0, 0.05, 0.75) * (0.35 + 0.65 * abs(dot(n0, v))); lt = vec4(0.0); }
+  vec3 base = lodTintBy(col, lt);
+  outColor = vec4(fog(base, wp), 1.0);
 }`;
 
 // ---------------- Foliage: trees & bushes with procedural leaf cards ----------------

@@ -329,7 +329,7 @@ async function main() {
       if (only && !only.test(name)) continue;
       const m = pk.meshes[name], d = pk.data(name);
       const V = new Float32Array(d.v.buffer.slice(d.v.byteOffset, d.v.byteOffset + d.v.length));
-      const pos = new Float32Array(m.vc * 3); for (let i = 0; i < m.vc; i++) for (let j = 0; j < 3; j++) pos[i * 3 + j] = V[i * 7 + j];
+      const pos = new Float32Array(m.vc * 3); for (let i = 0; i < m.vc; i++) for (let j = 0; j < 3; j++) pos[i * 3 + j] = V[i * (m.s || 7) + j];
       const idx = m.u32 ? new Uint32Array(d.i.buffer.slice(d.i.byteOffset, d.i.byteOffset + d.i.length)) : new Uint16Array(d.i.buffer.slice(d.i.byteOffset, d.i.byteOffset + d.i.length));
       const h = await hiddenParallel(pos, idx, { rays, nudge });
       rows.push({ name, tris: m.ic / 3, hidden: h.reduce((s, v) => s + (v ? 1 : 0), 0), deep: h.reduce((s, v) => s + (v === 1 ? 1 : 0), 0) });

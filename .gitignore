@@ -37,3 +37,4 @@ tools/blender/cache/
 # the code index (tools/code-index.js: symbols, sections and the code map)
 .code-index/
 tools/splash/links.html
+__pycache__/

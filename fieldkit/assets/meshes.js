@@ -1,5 +1,6 @@
 // Loads a mesh pack: a manifest (models.json) and its binaries of interleaved f32 [pos3 normal3 ao1] vertices and u16
-// indices, at the manifest's byte offsets and counts. Detail levels are separate meshes by naming convention (`name`,
+// indices, at the manifest's byte offsets and counts. A mesh drawn with a texture sheet has its place on it after those
+// (uv2: nine floats a vertex, `s` 9 in its entry) and names the sheet (`sheet`, any name the game gives a meaning to). Detail levels are separate meshes by naming convention (`name`,
 // `name_l1`, `name_l2`), picked by the game.
 //   one binary   { meshes: { name: { vo, vc, io, ic, min, max } } } + models.bin
 //   packs        { packs: [{ name, file }], meshes: { name: { p, vo, vc, io, ic, min, max } } }: one binary a pack, in
@@ -17,7 +18,7 @@ const meshesOf = (manifest, bin, p) => {
   const out = {};
   for (const [name, m] of Object.entries(manifest.meshes)) {
     if ((m.p ?? 0) !== p) continue;
-    out[name] = { verts: new Float32Array(bin, m.vo, m.vc * 7), idx: new Uint16Array(bin, m.io, m.ic), min: m.min, max: m.max };
+    out[name] = { verts: new Float32Array(bin, m.vo, m.vc * (m.s || 7)), idx: new Uint16Array(bin, m.io, m.ic), min: m.min, max: m.max, ...(m.s ? { floats: m.s, sheet: m.sheet } : {}) };
   }
   return out;
 };
@@ -27,7 +28,7 @@ const packedOf = (manifest, pk, p) => {
     if ((m.p ?? 0) !== p) continue;
     const e = pk.meshes[name];
     if (!e) throw new Error(`no ${name} in its pack`);
-    out[name] = { gpu: () => ({ data: e.verts(), quant: [new Float32Array(e.o), new Float32Array(e.s)] }), get idx() { return e.idx(); }, min: m.min, max: m.max };
+    out[name] = { gpu: () => ({ data: e.verts(), quant: [new Float32Array(e.o), new Float32Array(e.s)] }), get idx() { return e.idx(); }, min: m.min, max: m.max, ...(m.s ? { floats: m.s, sheet: m.sheet } : {}) };
   }
   return out;
 };

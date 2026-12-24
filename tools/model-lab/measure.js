@@ -38,7 +38,8 @@ export function assemble(pk, names, level = 0) {
     const j = partAt(base) || [0, 0, 0, 0, 0, 0], s = PART_SCALE[base] || [1, 1, 1], M = mat4.create(), p = [0, 0, 0];
     mat4.compose(M, j[0], j[1], j[2], j[3], j[4], j[5], s[0], s[1], s[2]);
     const pos = new Float64Array(e.vc * 3);
-    for (let i = 0; i < e.vc; i++) { mat4.transformPoint(M, V[i * 7], V[i * 7 + 1], V[i * 7 + 2], p); pos.set(p, i * 3); }
+    const S = e.s || 7;   // (floats a vertex: 9 with a texture sheet)
+    for (let i = 0; i < e.vc; i++) { mat4.transformPoint(M, V[i * S], V[i * S + 1], V[i * S + 2], p); pos.set(p, i * 3); }
     parts.push({ name: base, mesh: name, pos, idx: I });
   }
   return parts;

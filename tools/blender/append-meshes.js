@@ -18,18 +18,21 @@
 // `writeNewVehicle`), and only for a detail with levels (one without is drawn full beside a shell's far level). The
 // entry keeps `cullBy` (each blocker's hash); a blocker rebuilt later leaves holes it can't see, so that refuses to
 // write until the detail is rebuilt with it (`npm run model -- build <shell> <detail>`).
-import { readModels, writeModels } from './model-packs.js';
+import { readModels, writeModels, floatsOf } from './model-packs.js';
 import { hiddenParallel } from '../model-lab/hidden.js';
 import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { etc2Of, encodeMap, upToDate } from './etc2-maps.js';
 
 // glass and lamp lenses (drawn see-through: what's behind a pane of the same mesh shows), the fern (decimated whole,
 // leaves back to back), the transport plane's hold (its lining is seen from inside, through the ramp)
 const NO_CULL = /(glass|lamps|lens)(_l[12])?$|^fern|^plane_bay/;   // (plane_bay: the transport plane's hold, seen from inside through its open ramp)
 async function cull(name, e, d) {
   if (e.cull || NO_CULL.test(name)) return [e, d];
-  const V = new Float32Array(d.v.buffer.slice(d.v.byteOffset, d.v.byteOffset + d.v.length));
+  const S = floatsOf(e), V = new Float32Array(d.v.buffer.slice(d.v.byteOffset, d.v.byteOffset + d.v.length));
   const I = e.u32 ? new Uint32Array(d.i.buffer.slice(d.i.byteOffset, d.i.byteOffset + d.i.length)) : new Uint16Array(d.i.buffer.slice(d.i.byteOffset, d.i.byteOffset + d.i.length));
-  const pos = new Float32Array(e.vc * 3); for (let k = 0; k < e.vc; k++) for (let j = 0; j < 3; j++) pos[k * 3 + j] = V[k * 7 + j];
+  const pos = new Float32Array(e.vc * 3); for (let k = 0; k < e.vc; k++) for (let j = 0; j < 3; j++) pos[k * 3 + j] = V[k * S + j];
   const hid = await hiddenParallel(pos, I);
   // (a full-detail mesh, seen close, keeps what's hidden only by a part pressed on it: a seam's hairline crevices; its
   // levels, 20 m off and more, lose those too)
@@ -38,9 +41,9 @@ async function cull(name, e, d) {
   if (!keep.length) return [{ ...e, cull: 1 }, d];   // (nothing seen at all: leave it, something is odd)
   const remap = new Int32Array(e.vc).fill(-1), verts = [];
   for (const k of keep) if (remap[k] < 0) { remap[k] = verts.length; verts.push(k); }
-  const nv = new Float32Array(verts.length * 7); verts.forEach((k, n) => nv.set(V.subarray(k * 7, k * 7 + 7), n * 7));
+  const nv = new Float32Array(verts.length * S); verts.forEach((k, n) => nv.set(V.subarray(k * S, k * S + S), n * S));
   const ni = (e.u32 ? Uint32Array : Uint16Array).from(keep, (k) => remap[k]);
-  const min = [0, 1, 2].map((j) => +Math.min(...verts.map((k) => V[k * 7 + j])).toFixed(4)), max = [0, 1, 2].map((j) => +Math.max(...verts.map((k) => V[k * 7 + j])).toFixed(4));
+  const min = [0, 1, 2].map((j) => +Math.min(...verts.map((k) => V[k * S + j])).toFixed(4)), max = [0, 1, 2].map((j) => +Math.max(...verts.map((k) => V[k * S + j])).toFixed(4));
   culled.push([name, e.ic / 3 - keep.length / 3]);
   return [{ ...e, vc: verts.length, ic: keep.length, min, max, cull: 1 }, { v: Buffer.from(nv.buffer), i: Buffer.from(ni.buffer) }];
 }
@@ -122,7 +125,15 @@ if (stale.length) {
   console.error(`not written: these were cut against meshes since rebuilt, so they may now have holes; rebuild them with those:\n  ${stale.join('\n  ')}`);
   process.exit(1);
 }
-const packs = writeModels(into, list, A.manifest);
+// a build's texture sheets (tools/blender/vehicles/sheet.py): the maps copied in, the full ones' hashes noted for the
+// browsers that keep them prepared (public/js/charmaps.js), the half-size ones compressed for phones (etc2-maps.js)
+const sheets = { ...A.manifest.sheets };
+for (const [name, S] of Object.entries(B.manifest.sheets || {})) {
+  if (resolve(into) !== resolve(from)) for (const f of ['albedo', 'normal', 'albedoSmall', 'normalSmall'].map((k) => S[k])) if (existsSync(join(from, f))) copyFileSync(join(from, f), join(into, f));
+  sheets[name] = { ...S, hash: Object.fromEntries(['albedo', 'normal'].map((k) => [k, createHash('sha256').update(readFileSync(join(into, S[k]))).digest('hex')])) };
+  for (const k of ['albedoSmall', 'normalSmall']) if (!upToDate(join(into, S[k]))) { encodeMap(join(into, S[k])); console.log(`${etc2Of(S[k])} written`); }
+}
+const packs = writeModels(into, list, { ...A.manifest, ...(Object.keys(sheets).length ? { sheets } : {}) });
 console.log(`packs: ${packs.map((p) => `${p.name} ${(p.bytes / 1e6).toFixed(2)} MB`).join(', ')}`);
 console.log(`${added.length} meshes added${added.length ? `: ${added.join(' ')}` : ''}`);
 if (culled.length) console.log(`${culled.length} meshes culled: ${culled.reduce((s, [, n]) => s + n, 0)} hidden triangles out`);
