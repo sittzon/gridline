@@ -19,33 +19,6 @@ BODY = Skin([(-3.715, 0.012, 0.012, 1.05, 2.0), (-3.70, 0.062, 0.058, 1.05, 2.0)
 DECK = Skin([(-0.86, 0.06, 0.03, 2.60, 2.4), (-0.75, 0.2, 0.12, 2.62, 2.8), (-0.5, 0.42, 0.3, 2.62, 3.0), (1.0, 0.44, 0.32, 2.62, 3.0), (1.5, 0.3, 0.22, 2.62, 2.8), (2.0, 0.13, 0.1, 2.6, 2.4), (2.14, 0.04, 0.03, 2.58, 2.0)])
 NAC = Skin([(-0.36, 0.232, 0.232, 2.5, 2.05), (-0.2, 0.298, 0.288, 2.5, 2.5), (1.0, 0.308, 0.3, 2.5, 2.6), (1.5, 0.24, 0.24, 2.5, 2.3), (1.62, 0.212, 0.212, 2.505, 2.0)], 0.52)
 
-def lay(p, x, y):
-    """a frame at p: x along, y up it, z off"""
-    x, y = Vector(x).normalized(), Vector(y).normalized(); return at(p) @ Matrix((x, y, x.cross(y))).transposed().to_4x4()
-def tri(v, f, n, mat, M=None):   # faces turned to look along n
-    a, b, c = (Vector(v[i]) for i in f[0][:3]); put(mat, v, f if (b - a).cross(c - a).dot(Vector(n)) > 0 else [q[::-1] for q in f], M)
-def turnbuckle(p, n, r=0.0085, mat='paint'):   # a quarter-turn fastener: a dished head with its slot
-    def make(): lathe('m', [(1.0, -0.2), (1.0, 0.1), (0.85, 0.22), (0.3, 0.12), (0, 0.1)], None, 16); box('dark', (0, 0, 0.17), (1.1, 0.2, 0.12), 0.0)
-    if hi(): stamp('turn', make, along(p, n, R.random() * 6.28) @ Matrix.Scale(r, 4), {'m': mat})
-def rrect(w, h, r, x=0.0, y=0.0, k=6): return [(x + sx * (w / 2 - r) + math.cos(a) * r, y + sy * (h / 2 - r) + math.sin(a) * r) for q, (sx, sy) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))) for a in [(q + i / k) * math.pi / 2 for i in range(k + 1)]]
-def hatch(sk, z0, z1, a, b, r=0.03, out=0.0018, fast=0.11, hinged=None, mat='paint', latches=0):
-    """an access door lying on the skin: its fasteners round it, or a hinge along one edge (t, b, f, r) and latches facing it"""
-    sk.patch(mat, z0, z1, a, b, out, 0.0, 0.005, 0.0018, 0.04, r)
-    if not hi(): return
-    P, N = sk.way(z0, z1, a, b, r, out=out, inset=0.013); a, b = sk.edge(a), sk.edge(b)
-    if fast:
-        L = 0.0; last = -1.0
-        for i, (p, n) in enumerate(zip(P, N)):
-            L += (p - P[i - 1]).length if i else 0
-            if L - last >= fast * 0.92 or not i: turnbuckle(p, n); last = L
-    if hinged:
-        z = {'f': z0, 'r': z1}.get(hinged)
-        if z is None: q = a if hinged == 't' else b; p0, p1 = sk(q(z0 + r), z0 + r, 0.004), sk(q(z1 - r), z1 - r, 0.004)
-        else: p0, p1 = sk(a(z) + r / sk.round(z), z, 0.004), sk(b(z) - r / sk.round(z), z, 0.004)
-        hinge(p0, p1, sk.n((a(z0) + b(z0)) / 2, (z0 + z1) / 2), 0.0055, max(5, round((p1 - p0).length / 0.03)))
-    for i in range(latches):
-        t = (i + 1) / (latches + 1); zz = z0 + (z1 - z0) * t; u, w = (b, 1) if hinged == 't' else (a, -1); u = u(zz) - w * 0.03 / sk.round(zz); p, n = sk(u, zz, out), sk.n(u, zz); d = sk(u + w * 0.02, zz) - sk(u - w * 0.02, zz); latch(p, n, d, 0.8)
-
 # ---- the fuselage ---------------------------------------------------------------------------------------------------
 Y = lambda y: ('y', y)
 BAYS = [(-3.5, -3.02, [0, 0.33, 0.62, 1]), (-3.02, -2.4, [0, 0.42, 0.68, 1]), (-2.4, -1.72, [0, 0.36, 0.55, 0.74, 1]), (-1.72, -1.02, [0, 0.34, Y(1.36), Y(0.92), 1]), (-1.02, -0.42, [0, Y(2.2), Y(1.36), Y(0.92), 1]), (-0.42, 1.06, [0, Y(2.2), Y(1.045), Y(0.84), 1]),
@@ -102,9 +75,6 @@ def windows():
             if hi():
                 for z in (0.12, 0.48): tube('gear', [(0.80, 0.86, z), (0.92, 0.752, z), (1.07, 0.752, z)], 0.012, 0.04, 12); bolts([(1.0, 0.788, z), (0.94, 0.788, z)], UP, 0.0055, 'gear')
                 sweep('gear', fillet([(0.89, 0.775, 0.05), (1.086, 0.775, 0.05), (1.086, 0.775, 0.55), (0.89, 0.775, 0.55)], 0.03), circ(0.009, 10))
-def ring_pts(P, pitch):   # evenly round a closed outline
-    P = [Vector((*p, 0)) for p in P]; return [(p.x, p.y) for p in resample(P, pitch, True)]
-
 # ---- the cockpits' canopy ---------------------------------------------------------------------------------------------
 CST = [(-3.08, 0.3, 0.1, 1.32, 1.42), (-2.55, 0.54, 0.3, 1.3, 1.96), (-1.8, 0.62, 0.36, 1.4, 2.08), (-1.72, 0.64, 0.38, 1.42, 2.27), (-0.95, 0.7, 0.42, 1.55, 2.44), (-0.45, 0.66, 0.38, 1.7, 2.42)]
 def can(q, z):
@@ -311,12 +281,6 @@ def mast():
         for i in range(3): a = i / 3 * math.tau + 0.5; c, q = math.cos(a), math.sin(a); cyl('gear', (c * 0.2, 2.96, 0.2 + q * 0.2), (c * 0.19, 3.02, 0.2 + q * 0.19), 0.02, None, 20, 0.003); cyl('steel', (c * 0.19, 3.01, 0.2 + q * 0.19), (c * 0.188, 3.05, 0.2 + q * 0.188), 0.011, None, 16, 0.002)
         [bolt((math.cos(a) * 0.206, 3.078, 0.2 + math.sin(a) * 0.206), UP, 0.0055, 'gear', False) for a in [i / 18 * math.tau for i in range(18)]]
 
-def copies(key, make, places):
-    """the same thing at each place: on the levels all of them take the first one's place on the sheet"""
-    for M in places:
-        if hi():
-            with frame(M): make()
-        else: stamp(key, make, M)
 # ---- the rotors -----------------------------------------------------------------------------------------------------------
 def hub():
     """the rotor's head, turning about y at its joint: two star plates, the blades' grips on their bearings, pitch links, dampers"""
@@ -533,7 +497,6 @@ def marks():
         with frame(lay((w * 0.9479, 1.47, 0.42), (0, 0, -w), UP)): text('yellow', 'EMERGENCY EXIT', at((0, 0, 0)), 0.05); text('stencil', 'PULL HANDLE TO OPEN', at((0, -0.055, 0)), 0.03)
 
 # ---- the game's levels: what the kit can't thin out by itself -----------------------------------------------------------------
-def L(*v): return v[kit.Q]   # (near, middle, far)
 MARKS = [(-2.9, -2.54, 1.0, 1.23), (4.8, 5.26, 1.96, 2.24), (-1.52, -1.2, 1.255, 1.335), (5.98, 6.44, 2.05, 2.28)]   # the lettering on the skin
 def skin_low():
     # (the near one's lines are where the skin bends: it lies within 9 mm of the original's. Further off, the bake's rays started beyond the door's rail and painted that on the hull)
@@ -606,41 +569,10 @@ def parts():
     gun(); hub(); blade(); trotor()
 def build(): parts(); return kit.finish()
 
-# ---- its paint, over the tanks' ------------------------------------------------------------------------------------------------
-def dress(P, give=None):
-    """paint.py's materials for an aircraft: panels each a shade of their own, less mud, no rust, soot behind the exhausts"""
-    if not hasattr(P, 'ground'):
-        P.ground = P.surface; P.LIFT.update(body=0.0, hub=3.32, blade=3.32, trotor=3.0, gun=0.8)
-        def surface(t, n):
-            if n == 'paint':
-                k, r, h = P.base_paint(t); k = t.mul(k, t.add(0.95, t.mul(t.geo('Random Per Island'), 0.1))); col, paint, rough, metal, h = P.weather(t, (0, 0, 0), k, t.add(r, -0.04), 0.0, h, wear=0.62, dust=0.34, streaks=0.8, rust=0.0, ao_d=0.03)
-                x, y, z = t.xyz(t.pos()); q = t.mul(t.mul(t.step(y, -1.7, -2.6), t.step(y, -5.6, -3.0)), t.mul(t.step(z, 1.95, 2.35), t.step(t.noise(2.2, 5, 0.65, t.pos((1, 0.25, 1))), 0.3, 0.72))); q = t.mul(q, 0.62)
-                return t.mix(q, col, (0.018, 0.016, 0.014)), t.mul(paint, t.inv(q)), t.lerp(q, rough, 0.85), metal, h
-            if n == 'gear': f = t.noise(60, 4, 0.6); return P.weather(t, t.mix(f, (0.034, 0.034, 0.033), (0.055, 0.054, 0.05)), None, t.add(0.44, t.mul(f, 0.16)), 0.25, t.mul(f, 0.08), wear=0.8, primer=(0.08, 0.078, 0.072), streaks=0.2, rust=0.0, dust=0.4, ao_d=0.03)
-            if n == 'steel': f = t.noise(24, 6, 0.7); g = t.noise(120, 3, 0.6); return P.weather(t, t.mix(f, (0.36, 0.355, 0.345), (0.25, 0.24, 0.225)), None, t.add(0.24, t.mul(g, 0.22)), 0.95, t.mul(g, 0.1), wear=0.0, streaks=0.0, rust=0.0, dust=0.25, ao_d=0.03)
-            if n == 'stencil': c, r, h = P.base_paint(t); k = t.step(t.add(t.noise(38, 6, 0.75), t.mul(t.noise(6, 3, 0.6), 0.3)), 0.82, 0.88); return P.weather(t, t.mix(k, (0.56, 0.55, 0.49), (0, 0, 0)), t.mul(c, k), 0.68, 0.0, 0.0, wear=0.0, dust=0.4)
-            if n == 'burnt': f = t.noise(7, 5, 0.65); g = t.noise(40, 4, 0.7); return t.mix(t.step(f, 0.35, 0.7), (0.112, 0.1, 0.09), (0.05, 0.046, 0.044)), 0.0, t.add(0.38, t.mul(g, 0.3)), 0.8, t.mul(g, 0.3)
-            if n == 'blade': f = t.noise(30, 5, 0.65); return P.weather(t, t.mix(f, (0.026, 0.027, 0.026), (0.042, 0.042, 0.039)), None, 0.62, 0.0, 0.0, wear=0.5, primer=(0.09, 0.085, 0.075), streaks=0.0, rust=0.0, dust=0.4)
-            if n == 'yellow': return P.weather(t, (0.62, 0.38, 0.03), None, 0.55, 0.0, 0.0, wear=0.5, streaks=0.3, rust=0.0, dust=0.3)
-            if n == 'white': return P.weather(t, (0.62, 0.62, 0.58), None, 0.5, 0.0, 0.0, wear=0.5, streaks=0.3, rust=0.0, dust=0.3)
-            if n == 'brown': return P.weather(t, (0.12, 0.055, 0.025), None, 0.55, 0.0, 0.0, wear=0.4, streaks=0.0, rust=0.0, dust=0.3)
-            return P.ground(t, 'glass' if n == 'pane' else n)
-        P.surface = surface
-    P.dress(give)
-def assemble(by, B, turn=0.42, aim=-0.12):
-    """the parts at their joints, for a picture (B: the game's axes to Blender's)"""
-    import bpy
-    def place(j, M, first):
-        for o in by[j]:
-            c = o if first else o.copy()
-            if not first: bpy.context.scene.collection.objects.link(c)
-            c.matrix_world = B @ M @ B.inverted()
-    place('hub', at(HUB) @ ry(turn), True); place('trotor', at(TAIL) @ rx(0.4), True); place('gun', at(GUN) @ rx(aim), True)
-    for k in range(BLADES): place('blade', at(HUB) @ ry(turn + k / BLADES * math.tau) @ rx(0.03), k == 0)
+# ---- its paint and its pictures ------------------------------------------------------------------------------------------------
+LIFT = dict(body=0.0, hub=3.32, blade=3.32, trotor=3.0, gun=0.8)
+def soot(t): x, y, z = t.xyz(t.pos()); q = t.mul(t.mul(t.step(y, -1.7, -2.6), t.step(y, -5.6, -3.0)), t.mul(t.step(z, 1.95, 2.35), t.step(t.noise(2.2, 5, 0.65, t.pos((1, 0.25, 1))), 0.3, 0.72))); return t.mul(q, 0.62)   # behind the exhausts
+def dress(P, give=None): wear(P, give, LIFT, soot)
+def assemble(by, B, turn=0.42, aim=-0.12): mount(by, B, (HUB, TAIL, GUN, BLADES), turn, aim)
 
-if __name__ == '__main__':
-    import bpy, time
-    bpy.ops.wm.read_factory_settings(use_empty=True); t = time.time(); obs = build(); tot = {}
-    for o in obs: n = sum(len(p.vertices) - 2 for p in o.data.polygons); tot[o['joint']] = tot.get(o['joint'], 0) + n
-    print('TRIS', tot, sum(tot.values()), f'{time.time() - t:.1f} s', flush=True)
-    out = sys.argv[sys.argv.index('--') + 1]; os.makedirs(os.path.dirname(out), exist_ok=True); bpy.ops.wm.save_as_mainfile(filepath=out)
+if __name__ == '__main__': save(build)

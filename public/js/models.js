@@ -1926,7 +1926,7 @@ function writeBoat(w, v, paint, A, band, dead) {
 // (sheet: the mesh prefix of the one modelled in full and drawn with its own texture sheet, as the tanks' (writeSheetTank):
 // a mesh a joint - body, gun, hub, blade, tail rotor - with everything on it but the windows. BF.oldHeli = true: the one
 // before, to compare)
-const HELIS = [{ p: 'heli', sheet: 'ah', blades: 4, stripe: 0.952 }, { p: 'helib', blades: 5, stripe: 0.9 }];
+const HELIS = [{ p: 'heli', sheet: 'ah', blades: 4, stripe: 0.952 }, { p: 'helib', sheet: 'ahb', blades: 5, stripe: 0.9 }];
 function writeHeliMesh(w, v, paint, A, band, dead) {
   const R = vRoot, K = variant(HELIS, v), S = K.sheet && MESH[kn(K.sheet, '_body')] !== undefined && MESH[kn(K.sheet, '_trotor')] !== undefined && !globalThis.BF?.oldHeli;
   const M = (n) => lm(kn(S ? K.sheet : K.p, n)), metal = S || dead ? A : MAT.METAL, dark = S ? paint : DARK, info = S ? ((+v.id || 0) * 0.37) % 1 : 0;   // (info: shifts the camouflage from one to the next)
