@@ -52,9 +52,12 @@ for b, e in zip(rig.data.bones, entry['bones']):   # (the clips are solved on th
     if max(abs(x - y) for x, y in zip(inv, e['invBind'])) > 1e-4: raise SystemExit(f'{cls}: {b.name} rests elsewhere')
 for l in lods[1:]: B['bake_body'](l)
 
-def webps(stem, where):   # (the small copies for phones made from them: write_small)
-    for png, kind, q in ((albedo, 'albedo', 92), (normal, 'normal', 94)):
-        subprocess.run(['cwebp', '-quiet', '-exact', '-sharp_yuv', '-q', str(q), '-alpha_q', '100', png, '-o', os.path.join(where, f'{stem}_{kind}.webp')], check=True)
+# the body's full-size maps: a third off the download (13.2 -> 9.0 MB for the six) with hardly a difference 40 cm from a
+# face; at 85 the stubble softens, at 80 the skin smooths. The first-person arms, always near the eye, keep 92 / 94
+BODY_Q = 88
+def webps(stem, where, qa=92, qn=94, more=()):   # (the small copies for phones made from them: write_small)
+    for png, kind, q in ((albedo, 'albedo', qa), (normal, 'normal', qn)):
+        subprocess.run(['cwebp', '-quiet', '-exact', '-sharp_yuv', *more, '-q', str(q), '-alpha_q', '100', png, '-o', os.path.join(where, f'{stem}_{kind}.webp')], check=True)
 if arms:
     verts, index, nv = B['mesh_arrays'](lods[0], bones, entry['scale'])
     wide = nv > 65535; data = bytearray(verts); io = len(data); data += struct.pack(f'<{len(index)}{"I" if wide else "H"}', *index)   # (a vertex is 32 bytes: the indices start aligned)
@@ -97,6 +100,7 @@ try:
         if 'clips' in e: e['clips'] = {n: B['copy_clip'](old, k, len(k['bones']), blob) for n, k in e['clips'].items()}
     webps(cls, tmp)
     B['write_small'](cls, tmp)
+    webps(cls, tmp, BODY_Q, BODY_Q, ('-m', '6'))   # (after the small copies: theirs come from the better ones)
     for f in os.listdir(tmp):
         if f.endswith(('.webp', '.etc2')): shutil.copyfile(os.path.join(tmp, f), os.path.join(out, f))
     open(os.path.join(out, 'characters.bin'), 'wb').write(blob)
