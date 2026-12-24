@@ -84,7 +84,7 @@ const levelOf = (bin, l) => {
 };
 const packed = (name, { verts, idx }) => ({ name, idx, ...quantSkin(verts) });
 
-export function packCore(manifest, bin) {
+export function packCore(manifest, bin, maps = null) {
   const meshes = [], cls = {}, parts = [], at = {}, nb = manifest.boneNames.length;
   let raw = 0;
   const keepRaw = (off, bytes) => { if (off in at) return; at[off] = raw; parts.push(bin.subarray(off, off + bytes)); raw += bytes; };   // (whole floats: 4-aligned)
@@ -98,7 +98,7 @@ export function packCore(manifest, bin) {
   }
   const R = new Uint8Array(raw);
   let o = 0; for (const p of parts) { R.set(p, o); o += p.length; }
-  return encodePack(meshes, SKIN_LAYOUT, { raw: R, at, classes: cls });
+  return encodePack(meshes, SKIN_LAYOUT, { raw: R, at, classes: cls, ...(maps ? { maps } : {}) });
 }
 export const packFull = (manifest, bin) => encodePack(Object.entries(manifest.classes).map(([name, c]) => packed(`${name}:0`, levelOf(bin, c.lods[0]))), SKIN_LAYOUT);
 export const packArms = (fp, bin) => encodePack([packed('fp', levelOf(bin, { vo: 0, vc: fp.vc, io: fp.io, ic: fp.ic, u32: fp.u32 }))], SKIN_LAYOUT);

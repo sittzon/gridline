@@ -31,10 +31,13 @@ import { armCut, apartMesh, eyeCentres, skinVerts } from '/shared/charpack.js';
 // their mips), for a device that takes the format (main.js etc2Maps): uploaded as they are, a quarter of the memory;
 // any that fails to load is the WebP as before
 // maps: the maps by way of its worker (charmaps.js: compressed there, and kept for the next load); failing that the WebP
+// due: a promise: the soldiers come in on the half-size maps (3.6 MB), and the full-size ones (9 MB) are fetched only
+// once it resolves (main.js bigMapsDue: in a match, everything else down), each swapped in as it's ready (img.finish,
+// renderer.finishCharMaps). Those the browser keeps from an earlier load are used at once, nothing fetched for them
 // Each class's albedo and normal are { take() }: the map loaded here, given to whoever uploads it and then let go of
 // (the build's compressed ones had stayed in the page's memory after going to the GPU, 16 MB on a phone, and decoded
 // pictures 16 MB each on a desktop); taken again - a lost context rebuilt - it's loaded again, from the browser's cache
-export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null, packed = false, lean = false, etc2 = false, maps = null } = {}) {
+export async function loadCharacters(base = '/models/', pre = null, { small = false, over = null, packed = false, lean = false, etc2 = false, maps = null, due = null } = {}) {
   const get = (f, p) => (p || fetch(base + f)).then((r) => { if (!r.ok) throw new Error(f + ' ' + r.status); return r; });
   const core = packed ? get('characters-core.pk', pre?.core).then((r) => r.arrayBuffer()).then(openPack).catch((e) => { console.warn('packed soldiers:', e.message, '- the plain file'); return null; }) : null;
   const [manifest, pack] = await Promise.all([get('characters.json', pre?.json).then((r) => r.json()), core]);
@@ -60,7 +63,9 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
   const loadMap = (f, small_) => {
     const e = etcOf(small_), src = (small && small_) || f;
     if (e) return fetchEtc2(e).catch(() => loadImg(small_));
-    return maps ? maps.load(base + src).catch((err) => { console.warn('soldier maps:', err.message); return loadImg(src); }) : loadImg(src);
+    const half = due && small_ && src !== small_ ? small_ : null;   // (drawn with until `due`)
+    if (maps) return maps.load(base + src, { small: half && base + half, hash: pack?.head.maps?.[src] }).catch((err) => { console.warn('soldier maps:', err.message); return loadImg(src); });
+    return half ? loadImg(half).then((img) => Object.assign(img, { finish: () => loadImg(src) }), () => loadImg(src)) : loadImg(src);
   };
   const mapOf = async (f, small_) => { let img = await loadMap(f, small_); return { take: async () => { const m = img || await loadMap(f, small_); img = null; return m; } }; };
   const classes = {};
@@ -124,7 +129,7 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       classes[name].clips = own;
     }
   }
-  return { boneNames: manifest.boneNames, nb, clips, classes, lean: lean || !!pack, base, maps };
+  return { boneNames: manifest.boneNames, nb, clips, classes, lean: lean || !!pack, base, maps, due };
 }
 
 // The full-detail level of characters loaded without it (from a pack, or lean): characters-full.pk, or the plain file

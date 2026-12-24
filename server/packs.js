@@ -4,6 +4,9 @@
 //   /models/models-<pack>.pk     a mesh pack: its vertices as the GPU gets them
 //   /models/characters-core.pk   the soldiers but for their full-detail level; characters-full.pk that level
 //   /models/<class>_fp.pk        a class's first-person arms
+// The core also carries the SHA-256 of every class's full-size maps ({ file: hex }): a browser that keeps them prepared
+// (public/js/charmaps.js, by that hash) knows from it which it has, without fetching any.
+import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { encodePack, quantizeMesh, STATIC_LAYOUT } from '../fieldkit/assets/meshpack.js';
@@ -26,11 +29,12 @@ export function packModels(manifest, k, bin) {
 // -> the static host's `derive` list for a models directory served at `url`
 export function modelPacks(dir, url = '/models/') {
   const M = join(dir, 'models.json'), C = join(dir, 'characters.json'), out = [];
-  const add = (name, src, man, make) => out.push({ url: url + name, from: [man, join(dir, src)], replaces: [url + src], make });
+  const add = (name, src, man, make, more = []) => out.push({ url: url + name, from: [man, join(dir, src), ...more], replaces: [url + src], make });
   if (existsSync(M)) (json(M).packs || []).forEach((p) => add(p.file.replace(/\.bin$/, '.pk'), p.file, M, () => { const m = json(M); return packModels(m, m.packs.findIndex((q) => q.file === p.file), bytes(join(dir, p.file))); }));
   if (existsSync(C)) {
     const bin = join(dir, 'characters.bin');
-    add('characters-core.pk', 'characters.bin', C, () => packCore(json(C), bytes(bin)));
+    const maps = (man) => Object.values(man.classes).flatMap((c) => [c.albedo, c.normal]).filter((f) => f && existsSync(join(dir, f)));
+    add('characters-core.pk', 'characters.bin', C, () => { const man = json(C); return packCore(man, bytes(bin), Object.fromEntries(maps(man).map((f) => [f, createHash('sha256').update(readFileSync(join(dir, f))).digest('hex')]))); }, maps(json(C)).map((f) => join(dir, f)));
     add('characters-full.pk', 'characters.bin', C, () => packFull(json(C), bytes(bin)));
     for (const [name, c] of Object.entries(json(C).classes)) if (c.fp?.file) add(c.fp.file.replace(/\.bin$/, '.pk'), c.fp.file, C, () => packArms(json(C).classes[name].fp, bytes(join(dir, c.fp.file))));
   }

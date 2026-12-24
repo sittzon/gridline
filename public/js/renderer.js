@@ -851,9 +851,12 @@ export class Renderer {
     img.close?.();
     return t;
   }
-  // the maps drawn at half size so far (charmaps.js: a browser's first load), each finished by the worker and swapped
-  // in, one asked for at a time; a map that can't be is drawn as it is
-  async finishCharMaps(classes, maps) {
+  // the maps drawn at half size so far (a browser's first load: characters.js due, charmaps.js), each fetched at full
+  // size, made ready by the worker and swapped in, one asked for at a time, none before `due`; a map that can't be is
+  // drawn as it is
+  async finishCharMaps(classes, maps, due) {
+    if (Object.values(classes).some((C) => C.finish?.albedo || C.finish?.normal)) await due;
+    if (this.gone) return;
     const gl = this.gl, aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     for (const C of Object.values(classes)) for (const key of ['albedo', 'normal']) {
       const finish = C.finish?.[key], old = C[key];
@@ -863,7 +866,7 @@ export class Renderer {
       try { img = await finish(); } catch (e) { if (this.gone) return; console.warn('soldier maps:', e.message); continue; }
       await new Promise(requestAnimationFrame);
       if (this.gone || gl.isContextLost()) return;   // (a new renderer takes them from the start; gone: it already has, main.js rebuildGraphics)
-      const t = this.uploadLevels(img, key === 'albedo');
+      const t = this.uploadMap(img, key === 'albedo');
       if (aniso && this.anisoLevel) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.anisoLevel);
       C[key] = t; this.anisoTex = (this.anisoTex || []).map((x) => (x === old ? t : x));
       gl.deleteTexture(old);
@@ -947,7 +950,7 @@ export class Renderer {
     this.programs.skin.name ||= 'skin'; this.programs.skinD.name ||= 'skinD';
     const classes = await this.uploadCharClasses(data);
     this.setAniso();
-    this.finishCharMaps(classes, data.maps);   // (not waited for: they draw meanwhile)
+    this.finishing = this.finishCharMaps(classes, data.maps, data.due);   // (not waited for: they draw meanwhile)
     this.chars = { classes, nb: data.nb, rows: 64 };
     // the skinning palettes: three textures used in turn, one per frame. Overwriting the one the GPU may still be
     // drawing the last frame with made Safari (ANGLE/Metal) wait for that frame to finish: on an iPhone the full

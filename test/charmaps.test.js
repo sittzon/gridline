@@ -1,0 +1,108 @@
+// The soldiers' full-size maps on a desktop, fetched last (characters.js due, charmaps.js, texcompress-worker.js,
+// server/packs.js): the soldiers come in on the half-size files alone, the full ones only after `due`, and maps the
+// browser keeps from an earlier load are used by the hash the server sends, nothing fetched for them.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { registerHooks } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { modelPacks } from '../server/packs.js';
+import { openPack } from '../fieldkit/assets/meshpack.js';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), models = root + '/public/models';
+registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });   // (the browser's absolute imports)
+globalThis.window ??= globalThis;
+const packs = new Map(modelPacks(models).map((d) => [d.url, d]));
+const core = Buffer.from(packs.get('/models/characters-core.pk').make());
+const man = JSON.parse(readFileSync(models + '/characters.json', 'utf8')), classes = Object.values(man.classes);
+const FULL = classes.flatMap((c) => [c.albedo, c.normal]), HALF = classes.flatMap((c) => [c.albedoSmall, c.normalSmall]);
+const sha = (f) => createHash('sha256').update(readFileSync(`${models}/${f}`)).digest('hex');
+
+let asked = [];
+const served = (u) => (u === '/models/characters-core.pk' ? core : packs.has(u) ? Buffer.from(packs.get(u).make()) : readFileSync(root + '/public' + u));
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (u) => {
+  asked.push(u);
+  const b = served(u);
+  return { ok: true, status: 200, json: async () => JSON.parse(b), blob: async () => new Blob([b]), arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) };
+};
+test.after(() => { globalThis.fetch = realFetch; });
+const maps = () => asked.filter((u) => /\.webp$/.test(u)).map((u) => u.replace('/models/', '')).sort();
+
+test('the server sends every full-size map\'s hash with the soldiers, and makes them again when a map changes', async () => {
+  const { maps: sent } = openPack(core.buffer.slice(core.byteOffset, core.byteOffset + core.byteLength)).head;
+  assert.deepEqual(Object.keys(sent).sort(), [...FULL].sort());
+  for (const f of FULL) assert.equal(sent[f], sha(f), f);
+  for (const f of FULL) assert.ok(packs.get('/models/characters-core.pk').from.includes(`${models}/${f}`), `${f}: watched`);
+});
+
+test('with `due` the soldiers load on the half-size maps alone; each full one is fetched as it is finished', async () => {
+  globalThis.createImageBitmap = async (b) => ({ bytes: b.size, close() {} });
+  const C = await import('../public/js/characters.js');
+  // no worker (a device without a compressed format)
+  asked = [];
+  const due = Promise.resolve(), P = await C.loadCharacters('/models/', null, { packed: true, due });
+  assert.equal(P.due, due);
+  assert.deepEqual(maps(), [...HALF].sort(), 'the half-size files, nothing else');
+  asked = [];
+  const a = await P.classes.medic.albedo.take(), big = await a.finish();
+  assert.deepEqual(maps(), [man.classes.medic.albedo]);
+  assert.equal(big.bytes, readFileSync(`${models}/${man.classes.medic.albedo}`).length);
+  assert.equal(big.finish, undefined, 'finished once');
+  // by way of the worker: the half-size file and the hash go with it
+  const calls = [];
+  await C.loadCharacters('/models/', null, { packed: true, due, maps: { load: async (url, o) => { calls.push([url, o]); return {}; } } });
+  assert.equal(calls.length, 12);
+  for (const [url, { small, hash }] of calls) { const f = url.replace('/models/', ''); assert.equal(small, '/models/' + HALF[FULL.indexOf(f)]); assert.equal(hash, sha(f)); }
+  // without `due`, and on a phone (small): as they were
+  asked = []; await C.loadCharacters('/models/', null, { packed: true });
+  assert.deepEqual(maps(), [...FULL].sort());
+  asked = []; const S = await C.loadCharacters('/models/', null, { packed: true, small: true, due });
+  assert.deepEqual(maps(), [...HALF].sort());
+  assert.equal((await S.classes.medic.albedo.take()).finish, undefined, 'nothing more to fetch');
+});
+
+test('the worker: kept maps are known by their hash and nothing is fetched; the rest draw half-size until encoded', async () => {
+  // a picture is as many texels a side as its file's name says; read back as a flat grey
+  const kept = new Map(), replies = new Map();
+  globalThis.caches = { open: async () => ({ match: async (k) => kept.get(k)?.clone(), put: async (k, r) => void kept.set(k, r), delete: async (k) => kept.delete(k.url ? new URL(k.url).pathname : k), keys: async () => [...kept.keys()].map((k) => ({ url: 'http://x' + k })) }) };
+  globalThis.self = { crypto: globalThis.crypto, postMessage: (m) => replies.get(m.id)(m) };
+  const files = { '/a.webp': 'full 16', '/a_1k.webp': 'half 8', '/b.webp': 'full b 16', '/b_1k.webp': 'half b 8' };
+  let got = [];
+  const was = globalThis.fetch;
+  globalThis.fetch = async (u, o) => { got.push([u, o?.priority]); return files[u] ? new Response(files[u]) : { ok: false, status: 404 }; };
+  globalThis.createImageBitmap = async (b) => { const n = Number((await b.text()).match(/\d+$/)[0]); return { width: n, height: n, close() {} }; };
+  const gl = new Proxy({ readPixels: (x, y, w, h, f, t, out) => out.fill(128), isContextLost: () => false, getError: () => 0 }, { get: (o, k) => o[k] ?? (() => ({})) });
+  globalThis.OffscreenCanvas = class { getContext() { return gl; } };
+  await import('../public/js/texcompress-worker.js');
+  let id = 0;
+  const ask = (m) => new Promise((r) => { replies.set(++id, r); globalThis.self.onmessage({ data: { id, fmt: 'bc7', ...m } }); });
+  const hex = (s) => createHash('sha256').update(s).digest('hex'), A = { op: 'load', url: '/a.webp', small: '/a_1k.webp', hash: hex(files['/a.webp']) };
+  try {
+    const first = await ask(A);
+    assert.deepEqual(got.map(([u]) => u), ['/a_1k.webp'], 'only the half-size file');
+    assert.deepEqual([first.img.fmt, first.img.width, first.img.levels.length], ['rgba', 8, 4], 'at its own size, with its mips');
+    got = [];
+    const enc = await ask({ op: 'encode', url: '/a.webp' });
+    assert.deepEqual(got, [['/a.webp', 'low']]);
+    assert.equal(enc.key, first.key, 'kept under the hash the server sent');
+    assert.deepEqual([enc.img.fmt, enc.img.width], ['bc7', 16]);
+    got = [];
+    const again = await ask(A);
+    assert.deepEqual(got, [], 'nothing fetched');
+    assert.deepEqual([again.img.fmt, again.img.width, again.key], ['bc7', 16, first.key]);
+    assert.deepEqual([...again.img.levels[0].data], [...enc.img.levels[0].data]);
+    // no hash (a server without packs): the full file tells, and is halved itself
+    const none = await ask({ op: 'load', url: '/b.webp', small: '/b_1k.webp' });
+    assert.deepEqual(got.map(([u]) => u), ['/b.webp']);
+    assert.deepEqual([none.img.fmt, none.img.width], ['rgba', 8]);
+    // a map since replaced: not the kept one
+    got = [];
+    assert.equal((await ask({ ...A, hash: hex('another') })).img.fmt, 'rgba');
+    assert.deepEqual(got.map(([u]) => u), ['/a_1k.webp']);
+    // a half-size file that isn't there: an error, and the page takes the picture itself
+    assert.match((await ask({ op: 'load', url: '/a.webp', small: '/gone.webp', hash: hex('x') })).error, /gone\.webp 404/);
+  } finally { globalThis.fetch = was; }
+});

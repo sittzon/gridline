@@ -508,15 +508,17 @@ async function streamDetail() {
     boot(`meshes ${pack.name} installed`);
     if (k === 0) { firstPack(); showMeshes.far = true; loadShowMeshes(); }   // (the biome's scenery after the far levels: the battlefield first)
     if (pack.name === devFlag('meshes')) await new Promise(() => {});   // dev: ?meshes=far stops after that pack (what a slow connection shows meanwhile)
-  }, detailFiles.meshes, { packed: QUANT_MESHES, onManifest: (m) => { showMeshes.manifest = m; } }).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => firstPack());
+  }, detailFiles.meshes, { packed: QUANT_MESHES, onManifest: (m) => { showMeshes.manifest = m; } }).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => { firstPack(); bigMaps.meshes(); });
   try {
-    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { packed: true, small: smallMaps(), lean: leanChars(), etc2: etc2Maps(), maps: charMaps() })
+    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { packed: true, small: smallMaps(), lean: leanChars(), etc2: etc2Maps(), maps: charMaps(), due: smallMaps() || TOOL_PAGE ? null : bigMaps.due })
       .then((c) => { boot('characters downloaded'); return c; })]);
     await renderer.initCharacters(characters);
     boot('characters installed');
     charFrame.palette = new Float32Array(64 * characters.nb * 12);
     CHARS = characters;
     if (!leanChars()) wantFullLevel();   // (a desktop: the full level now, behind everything else)
+    Promise.resolve(fullLevel).then(bigMaps.level);
+    renderer.finishing.then(() => boot('soldiers\' maps full size'));
   } catch (error) { console.warn('Optional battlefield models unavailable', error); }
   // the startup timeline, once a page load (npm run telemetry prints it as 'startup', per device; warm = from the
   // service worker's cache)
@@ -573,6 +575,12 @@ function etc2Maps() {
 // the soldiers' maps compressed by a worker and kept for the next load, where the device wants that (charmaps.js: desktops)
 function charMaps() { const fmt = !etc2Maps() && renderer && charMapFormat(renderer.gl); return fmt ? new CharMaps(fmt) : null; }
 function leanChars() { const q = devFlag('l0'); return q === null ? deviceClass() !== 'desktop' : q === '0'; }
+// the soldiers' full-size maps on a desktop, the largest download left (9 MB): not before the player is in a match - the
+// title's view never shows a soldier big enough to tell, and someone who only looks in never pays for them - and the
+// meshes and the soldiers' full level are down (or failed): characters.js due
+const TOOL_PAGE = document.querySelector('meta[name="gl-music"]')?.content === 'off';   // (the level editor's and the model lab's: at once)
+const bigMaps = {};
+bigMaps.due = Promise.all(['joined', 'meshes', 'level'].map((k) => new Promise((r) => { bigMaps[k] = r; })));
 let fullLevel = null;
 function wantFullLevel() {
   if (fullLevel || !CHARS?.lean) return;
@@ -1268,7 +1276,7 @@ for (const id of Object.keys(SAVE)) $('#' + id).addEventListener('change', () =>
 // one tap a pixel for a picture already cut back, on a GPU with nothing to spare), where the GPU has a compressed
 // format for it (uncompressed they're four times the memory) and the browser isn't saving data. Not on the tools'
 // pages: the lab and the reel compare frames
-const HD_AUTO = document.querySelector('meta[name="gl-music"]')?.content !== 'off';
+const HD_AUTO = !TOOL_PAGE;
 const hdtex = new HdTextures();
 hdtex.autoOk = () => HD_AUTO && deviceClass() === 'desktop' && settings.quality === 'high' && !!gov && !G.benching && !G.benchHook
   && (renderer.stepPreset || settings.quality) === 'high' && (renderer.relief || 0) < 5 && !renderer.stepTerrainLite
@@ -1454,7 +1462,7 @@ const net = new Net({
     if (!w.spectate) { G.welcomeFrame = G.frame; G.welcomes = (G.welcomes || 0) + 1; }   // (the match lobby's push waits for it too)
     if (w.spectate) { G.spectating = true; G.spec = newRound ? null : keepSpec; G.viewerBack = !!G.holdView; G.welcomeFrame = G.frame; G.welcomes = (G.welcomes || 0) + 1; return; }   // title screen: watch, stay on the menu
     G.spectating = false; G.holdView = 0;
-    G.inGame = true;
+    G.inGame = true; bigMaps.joined();
     // from the title's view of the battle: fly up from its last shot to the overview, then the deploy screen
     const tc = G.titleCam; G.titleCam = null;
     // (not from the lobby: its camera is at the overview already, and the flight - made for a shot near the ground -

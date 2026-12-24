@@ -2,8 +2,9 @@
 // for them and wasn't served them compressed (desktops; phones and tablets load the build's own, characters.js etc2).
 // Fetched, decoded, encoded and kept by a worker (texcompress-worker.js): BC7 where the GPU has it, else ETC2 + EAC, a
 // quarter of RGBA8's memory (12 maps at 2048: ~67 MB against ~270 with mips) and of what the skin shader reads.
-// The first load in a browser draws the maps at half their size while the worker encodes them one after another (~3 s a
-// map); every load after that gets the kept blocks at once. The page's own thread only uploads: reading each map back
+// The first load in a browser draws the half-size maps while the worker fetches the full ones - in play, once the rest
+// is down (characters.js due) - and encodes them one after another (~3 s a map); every load after that gets the kept
+// blocks at once, known by the hash the server sends with the soldiers (server/packs.js), with no map fetched at all. The page's own thread only uploads: reading each map back
 // for the encoder had cost it ~1 s in all, a freeze of ~130 ms a map through the first half minute of play.
 import { deviceClass } from '/fieldkit/gfx/device.js';
 import { devFlag } from './devflags.js';
@@ -41,11 +42,13 @@ export class CharMaps {
   }
   // a map as renderer.uploadMap takes it ({ width, height, fmt, levels }); with `finish` where these are the half-size
   // ones to draw with meanwhile: () => the finished map
-  async load(url) {
-    const { img, key } = await this.ask('load', { url });
+  // small: the half-size file to draw with (without it the full one is fetched now and halved); hash: the full file's
+  // SHA-256 in hex, if known (without it the full one is fetched to tell whether it's kept)
+  async load(url, { small = null, hash = null } = {}) {
+    const { img, key } = await this.ask('load', { url, small, hash });
     if (key) this.keys.add(key);
     if (img.fmt === this.fmt) this.stats.kept++;
-    else img.finish = async () => { const r = await this.ask('encode', { url }); this.stats.encoded++; return r.img; };
+    else img.finish = async () => { const r = await this.ask('encode', { url }); if (r.key) this.keys.add(r.key); this.stats.encoded++; return r.img; };
     return img;
   }
   // everything this session uses is in: what's kept of maps it doesn't (a build's before) goes
