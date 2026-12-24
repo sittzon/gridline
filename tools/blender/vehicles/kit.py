@@ -30,9 +30,10 @@ def small(size, thick=None):
     if Q is None: return False
     e = sorted(abs(x) for x in size)
     return e[-1] < DROP[Q] or e[1] < LINE[Q] * 1.6 or (not STAND[-1] and (e[0] if thick is None else thick) < THIN[Q])
+ROUND = 1.0   # the full level's sides, times this (a vehicle's own: ROUND in its script)
 def sides(r, n):
     if Q is None: return n
-    return max((5, 4, 3)[Q], min(n, round((9 + r * 56, 6 + r * 30, 4 + r * 14)[Q])))
+    return max((5, 4, 3)[Q], min(n, round((9 + r * 56, 6 + r * 30, 4 + r * 14)[Q] * (ROUND if Q == 0 else 1.0))))
 def rdp(P, tol):   # a line with the points it can do without taken out
     if len(P) < 3: return list(P)
     a, b = Vector(P[0]), Vector(P[-1]); d = b - a; L = d.length; k, m = 0, -1.0

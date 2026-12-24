@@ -1923,12 +1923,15 @@ function writeBoat(w, v, paint, A, band, dead) {
   if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, lm('jeep_mgbox'));
 }
 
-const HELIS = [{ p: 'heli', blades: 4, stripe: 0.952 }, { p: 'helib', blades: 5, stripe: 0.9 }];
+// (sheet: the mesh prefix of the one modelled in full and drawn with its own texture sheet, as the tanks' (writeSheetTank):
+// a mesh a joint - body, gun, hub, blade, tail rotor - with everything on it but the windows. BF.oldHeli = true: the one
+// before, to compare)
+const HELIS = [{ p: 'heli', sheet: 'ah', blades: 4, stripe: 0.952 }, { p: 'helib', blades: 5, stripe: 0.9 }];
 function writeHeliMesh(w, v, paint, A, band, dead) {
-  const R = vRoot, K = variant(HELIS, v), M = (n) => lm(kn(K.p, n));
-  const metal = dead ? A : MAT.METAL;
-  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'));
-  w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, M('_gear'));
+  const R = vRoot, K = variant(HELIS, v), S = K.sheet && MESH[kn(K.sheet, '_body')] !== undefined && MESH[kn(K.sheet, '_trotor')] !== undefined && !globalThis.BF?.oldHeli;
+  const M = (n) => lm(kn(S ? K.sheet : K.p, n)), metal = S || dead ? A : MAT.METAL, dark = S ? paint : DARK, info = S ? ((+v.id || 0) * 0.37) % 1 : 0;   // (info: shifts the camouflage from one to the next)
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'), 0, 0, info);
+  if (!S) w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, M('_gear'));
   w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, M('_glass'));
   for (const sx of SIDES) w.box(R, sx * K.stripe, 1.25, 0.3, 0.012, 0.1, 0.9, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the cabin door
   if (!dead) {
@@ -1939,17 +1942,17 @@ function writeHeliMesh(w, v, paint, A, band, dead) {
     }
   }
   joint(vMg, R, 0, 0.8, -3.2, (v.mgYaw ?? v.yaw) - v.yaw, (v.mgPitch ?? -0.2) - v.pitch, 0);
-  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, M('_gun'));
+  w.box(vMg, 0, 0, 0, 1, 1, 1, S ? paint : GUN, S ? A : MAT.METAL, M('_gun'), 0, 0, info);
   joint(vPart, R, 0, 3.32, 0.2, v.rotor, 0, 0);
-  w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, M('_hub'));
+  w.box(vPart, 0, 0, 0, 1, 1, 1, dark, metal, M('_hub'), 0, 0, info);
   joint(vPart, R, 0, 3.32, 0.2, 0, 0, 0);
   const blades = dead ? 2 : K.blades;
   for (let b = 0; b < blades; b++) {
     joint(vMg, vPart, 0, 0, 0, v.rotor + (b / K.blades) * Math.PI * 2, dead ? -0.3 : 0.03, 0);
-    w.box(vMg, 0, 0, 0, 1, 1, 1, DARK, metal, lm('heli_blade'));
+    w.box(vMg, 0, 0, 0, 1, 1, 1, dark, metal, S ? M('_blade') : lm('heli_blade'), 0, 0, info);
   }
   joint(vPart, R, 0.25, 3.0, 6.3, 0, v.rotor * 1.7, 0);
-  w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, M('_trotor'));
+  w.box(vPart, 0, 0, 0, 1, 1, 1, dark, metal, M('_trotor'), 0, 0, info);
 }
 
 // The transport plane of a round start's pass (shared/flyover.js; build_plane in build_models.py, whose PLANE_PROPS,

@@ -12,7 +12,8 @@ from mathutils.bvhtree import BVHTree
 args = sys.argv[sys.argv.index('--') + 1:]
 def opt(n, v): return type(v)(args[args.index(n) + 1]) if n in args else v
 SIZE, SCALE, ANGLE, PAD = opt('--size', 2048), (1.0, 0.36, 0.14), 50, 2   # (PAD: texels round an island)
-LIT = {'lamp': 'lamps', 'redlens': 'tail'}
+LIT = {'lamp': 'lamps', 'redlens': 'tail'}   # what isn't on the sheet, by material: its mesh (a vehicle's own: LIT in its script, as DENS and MAIN)
+MAIN = 'hull'   # the joint that stands on the ground
 DENS = {'dark': 0.25, 'wheel': 1.15, 'sprocket': 1.0, 'link': 1.35, 'barrel': 0.85}   # how fine on the sheet, against the rest
 
 def level(T, q):
@@ -79,7 +80,7 @@ def cull(P, q):
     """the faces no way leads out of go, whole parts with them: they'd only take room on the sheet"""
     gone = 0
     for j in dict.fromkeys(p['joint'] for p in P):
-        idx = [i for i, p in enumerate(P) if p['joint'] == j]; ob, base = mesh('_', P, idx); o = openness(ob, 0.0 if j == 'hull' else None, -0.03 if j == 'turret' else None)
+        idx = [i for i, p in enumerate(P) if p['joint'] == j]; ob, base = mesh('_', P, idx); o = openness(ob, 0.0 if j == MAIN else None, -0.03 if j == 'turret' else None)
         for k in seen(ob, [k for k in range(len(o)) if o[k] <= 0.0 and ob.data.polygons[k].area > 4e-3]): o[k] = 0.01
         bpy.data.meshes.remove(ob.data)
         for i in idx:
@@ -187,7 +188,8 @@ def select(obs):
     bpy.context.view_layer.objects.active = obs[0]
 
 def main():
-    T = importlib.import_module(opt('--module', 'tank')); bpy.ops.wm.read_factory_settings(use_empty=True); t0 = time.time(); obs, info, uvs, whole = [], {}, {}, {}
+    global LIT, MAIN
+    T = importlib.import_module(opt('--module', 'tank')); LIT, MAIN = getattr(T, 'LIT', LIT), getattr(T, 'MAIN', MAIN); DENS.update(getattr(T, 'DENS', {})); kit.ROUND = getattr(T, 'ROUND', 1.0); bpy.ops.wm.read_factory_settings(use_empty=True); t0 = time.time(); obs, info, uvs, whole = [], {}, {}, {}
     for q in (0, 1, 2):
         P = level(T, q); gone = cull(P, q); print(f'L{q}: {gone} faces nobody sees left out', flush=True)
         for j in dict.fromkeys(p['joint'] for p in P):
@@ -253,10 +255,10 @@ def main():
     for ob in obs:   # (in triangles from here on: the bake and the game then see the very same surface)
         ob.data.uv_layers['sheet'].data.foreach_set('uv', uvs[ob.name].astype(np.float32).ravel()); bm = bmesh.new(); bm.from_mesh(ob.data); bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method='BEAUTY', ngon_method='BEAUTY'); bm.to_mesh(ob.data); bm.free()
     # how much of the sheet is used, and how fine it is
-    o = next(o for o in obs if o.name == 'L0.hull'); me = o.data; uv = np.empty(len(me.loops) * 2, np.float32); me.uv_layers['sheet'].data.foreach_get('uv', uv); uv = uv.reshape(-1, 2); a = b = 0
+    o = next(o for o in obs if o.name == 'L0.' + MAIN); me = o.data; uv = np.empty(len(me.loops) * 2, np.float32); me.uv_layers['sheet'].data.foreach_get('uv', uv); uv = uv.reshape(-1, 2); a = b = 0
     for p in me.polygons: q = uv[list(p.loop_indices)]; a += p.area; b += abs(np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1])) / 2
     for q in (0, 1, 2): L_ = {k[3:]: v for k, v in tot.items() if k[1] == str(q)}; print(f'L{q}', L_, sum(L_.values()), flush=True)
     used = sum(abs(np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1])) / 2 for ob in obs for uv in [np.array([l.uv for l in ob.data.uv_layers['sheet'].data])] for p, t in zip(ob.data.polygons, ob.data.attributes['twin'].data) if not t.value for q in [uv[list(p.loop_indices)]])
-    print(f'SHEET {SIZE}, {used * 100:.0f}% used: {math.sqrt(b / a) * SIZE:.0f} texels a metre on the hull, {k * 0.1:.0f} in the open, {len(isles)} islands, {time.time() - t0:.1f} s', flush=True)
+    print(f'SHEET {SIZE}, {used * 100:.0f}% used: {math.sqrt(b / a) * SIZE:.0f} texels a metre on the {MAIN}, {k * 0.1:.0f} in the open, {len(isles)} islands, {time.time() - t0:.1f} s', flush=True)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(args[0]))
 if __name__ == '__main__': main()

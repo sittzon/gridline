@@ -25,7 +25,7 @@ const LOD_SUF = ['', '_l1', '_l2'];
 const GROUPS = [
   ['veh', 'tank', 'Tank (Vael)', /^mbt_/], ['veh', 'tankb', 'Tank (Kessar)', /^mbtb_/],
   ['veh', 'jeep', 'Jeep (Vael)', /^jeep_/], ['veh', 'jeepb', 'Jeep (Kessar)', /^jeepb_/],
-  ['veh', 'heli', 'Helicopter (Vael)', /^heli_/], ['veh', 'helib', 'Helicopter (Kessar)', /^helib_/],
+  ['veh', 'heli', 'Helicopter (Vael)', /^ah_/], ['veh', 'helib', 'Helicopter (Kessar)', /^helib_/],
   ['veh', 'boat', 'Patrol boat', /^boat_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
   // the newer vehicles (writeNewVehicle in models.js): the AA gun's chassis is the tank's (tank_*, counted there); the
   // sandbags are the HMG nest's (the TOW stands on its own tripod)
@@ -102,7 +102,7 @@ const FRAMES = [
   [/^(tankb?|mbtb?|apcb?|aab?)_(turret|turret_gear|stow|cans)$/, '$1 turret'],
   [/^(mbtb?)_(gun|barrel)$/, '$1 gun'],   // (the barrel slides in the mantlet's own frame)
   [/^(jeepb?)_(body|chassis|seats|glass|kit|lamps|tail)$/, '$1 body'],
-  [/^(helib?|thelib?)_(body|gear|glass|cabin)$/, '$1 body'],
+  [/^(helib?|thelib?|ahb?)_(body|gear|glass|cabin)$/, '$1 body'],
   [/^boat_(hull|collar|deck|console|glass|kit)$/, 'boat hull'],
 ];
 const frameOf = (a, n) => { if (a.kind === 'prop') return a.id; for (const [re, k] of FRAMES) if (re.test(n)) return n.replace(re, k); return null; };

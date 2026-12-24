@@ -1,10 +1,10 @@
-"""A vehicle's sheet, baked from the original onto the levels' layout: blender -b --factory-startup --python bake.py -- <original .blend> <low .blend> <out dir> [--size 4096] [--only normal,colour,rest]
+"""A vehicle's sheet, baked from the original onto the levels' layout: blender -b --factory-startup --python bake.py -- <original .blend> <low .blend> <out dir> [--size 4096] [--only normal,colour,rest] [--module heli]: the vehicle's script, where it has materials of its own (dress)
 Every joint stands 20 m from the next, so what the game moves apart neither shades nor hides the rest; the three levels
 are baked at once, lying in each other (rays meet the original alone). How far off a face its rays start is worked out
 face by face (reach): the least from which they meet the original's outside - further, and they'd meet a neighbour's.
 Written as <out>/<pass>.npy: colour (rgb, linear), rest (paint / PAINT_MAX + 2 where the outside was met, roughness, ao),
 normal (tangent space). One sample a texel: bake at twice the sheet's size, sheet.py halves it."""
-import bpy, bmesh, sys, os, time, math
+import bpy, bmesh, sys, os, time, math, importlib
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paint, kit
@@ -12,7 +12,8 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 args = sys.argv[sys.argv.index('--') + 1:]; src, low, out = (os.path.abspath(a) for a in args[:3]); os.makedirs(out, exist_ok=True); t0 = time.time()
 def opt(n, v): return type(v)(args[args.index(n) + 1]) if n in args else v
-N = opt('--size', 4096); only = opt('--only', 'normal,colour,rest').split(',')
+N = opt('--size', 4096); only = opt('--only', 'normal,colour,rest').split(','); own = opt('--module', ''); V_ = importlib.import_module(own) if own else None
+def dress(k): V_.dress(paint, k) if V_ else paint.dress(k)
 STEPS = {0: (0.0073, 0.0157, 0.0263, 0.043, 0.073), 1: (0.0134, 0.0277, 0.0463, 0.083, 0.124), 2: (0.031, 0.062, 0.103, 0.18, 0.3)}; DEEP = {0: 0.09, 1: 0.14, 2: 0.4}
 bpy.ops.wm.open_mainfile(filepath=src); SC = bpy.context.scene; high = [o for o in SC.objects if o.type == 'MESH' and 'mat' in o]
 with bpy.data.libraries.load(low) as (a, b): b.objects = [n for n in a.objects if n.startswith('L')]
@@ -58,7 +59,7 @@ SC.render.engine = 'CYCLES'; cy = SC.cycles; cy.use_denoising = False; print('ON
 if SC.world is None: SC.world = bpy.data.worlds.new('w')
 B = SC.render.bake; B.use_selected_to_active = True; B.use_cage = True; B.cage_object = cage; B.cage_extrusion = 0.0; B.max_ray_distance = 0.0; B.margin = 0
 for k in only:
-    t1 = time.time(); paint.dress(k); buf = np.zeros(N * N * 4, np.float32); img.pixels.foreach_set(buf); cy.samples = opt('--samples', 1)
+    t1 = time.time(); dress(k); buf = np.zeros(N * N * 4, np.float32); img.pixels.foreach_set(buf); cy.samples = opt('--samples', 1)
     lo.hide_render = False; bpy.ops.object.select_all(action='DESELECT'); [h.select_set(True) for h in high]; lo.select_set(True); bpy.context.view_layer.objects.active = lo
     bpy.ops.object.bake(type='NORMAL' if k == 'normal' else 'EMIT', use_clear=False, margin=0, use_selected_to_active=True, use_cage=True, cage_object='cage'); lo.hide_render = True
     img.pixels.foreach_get(buf); np.save(os.path.join(out, f'{k}.npy'), buf.reshape(N, N, 4)[..., :3].astype(np.float16)); print(f'BAKED {k} {time.time() - t1:.0f} s', flush=True)
