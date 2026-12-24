@@ -400,6 +400,17 @@ test('mocap: a knee bends one way', () => {
   assert.ok(kneeWrong(J, 27, forward, sides) > 0);
 });
 
+test('mocap: every certificate it makes is one a phone can be served with', async () => {
+  // (a serial starting with a zero byte is padded DER, which OpenSSL refuses: one in 256, and the phone page didn't open)
+  const { makeCert } = await import('../tools/mocap/cert.js'), { X509Certificate } = await import('node:crypto');
+  for (let i = 0; i < 300; i++) {
+    const serial = new X509Certificate(makeCert(['192.168.1.20']).cert).serialNumber;
+    assert.equal(serial.length, 24, serial);
+    const first = parseInt(serial.slice(0, 2), 16);
+    assert.ok(first >= 0x40 && first < 0x80, serial);
+  }
+});
+
 test('mocap: the desk and phone pages get every module they import', async () => {
   // (the desk page failed whole - no QR code, no cameras - when a module it imports wasn't on the server's list)
   const { readFile: rf } = await import('node:fs/promises');

@@ -29,7 +29,7 @@ export function makeCert(ips = []) {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const ecdsaSha256 = seq(oid('1.2.840.10045.4.3.2'));
   const name = seq(set(seq(oid('2.5.4.3'), tlv(0x0c, Buffer.from('Gridline mocap (local)')))));
-  const serial = randomBytes(12); serial[0] &= 0x7f;
+  const serial = randomBytes(12); serial[0] = serial[0] & 0x7f | 0x40;   // positive, and never a leading zero: DER forbids the padding, and OpenSSL refused one certificate in 256
   const now = Date.now();
   const san = seq(
     tlv(0x82, Buffer.from('localhost')),
