@@ -4172,7 +4172,9 @@ void main(){
     float lm = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = max(mix(vec3(lm), c, uMood.x), 0.0);
     c *= mix(uMoodLo, uMoodHi, smoothstep(0.04, 0.6, lm));
-    c = clamp((c - 0.5) * (1.0 + uMood.y) + 0.5, 0.0, 1.0);
+    // (firmer contrast eases off toward black: this is linear light, where the same step off everything cut all under
+    // 42-54 of 255 on screen to black - the shade in a wood, and whoever stood in it. Softer contrast lifts the darks whole)
+    c = clamp(c + (c - 0.5) * uMood.y * (uMood.y > 0.0 ? c / (c + uMood.y) : vec3(1.0)), 0.0, 1.0);
     c += uMood.z * (1.0 - smoothstep(0.0, 0.3, lm)) * normalize(uMoodNight) * (1.0 - lampLit);
   }
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
