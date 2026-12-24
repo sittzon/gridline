@@ -806,6 +806,18 @@ tufts 6 (8). ~0.3 ms cheaper at 1920x1080 and at least as full. Drawing the tile
 M1 (its GPU hides covered pixels whatever the order; it might on Intel / NVIDIA, unmeasured). Still open: trampling,
 tyre marks.
 
+*3d, second pass (2026-12-24): the grass out to ~108 m for less than it cost to 47.* The field was two layers, a dense one
+that thinned eightfold ~8 m out - the edge one saw - and a sparse one to 47 m, and every vertex of every blade worked its
+clump out again each frame (~25 texture reads, a dozen noises). Now a clump is worked out once, on the GPU, into a
+texture of 16-byte clumps that wraps round as the player moves (`GRASS_BAKE_FS`, `TileWindow`), and four rings (0.17,
+0.34, 0.72, 1.5 m between clumps) hand over to each other. The first pass had tried a pre-pass and found it slower: that
+was three RGBA32F reads a vertex, made again every frame; this is one RGBA32UI read, made when a tile comes in. M1 Pro,
+the machine otherwise idle, ms a frame over the same view with no grass, before -> now: at 1920x1080 meadow 0.90 -> 0.67,
+field 1.05 -> 0.95, town 0.52 -> 0.43; medium 0.35 -> 0.33; at 1056x567 1.20 -> 0.88. The gust map had to be drawn a
+frame ahead: read by the vertices of the frame that drew it, it cost ~1 ms on its own. Soldiers standing, crouched and
+lying 10-80 m off show as before (`tall` keeps the outer blades low; the one loss, a man lying 10 m off, ~20% less of
+him), and a step of half a metre changes 1.6-2.6% of the picture (1.3-2.3% before), spread out instead of at one edge.
+
 **3e.** The moiré fix from Stage 0; foam where waves meet a shore and round hulls and bridge piers; rain rings;
 a wet band on sand and rock above the waterline; shallow-water caustics on the islands.
 

@@ -9,6 +9,7 @@ import { stampLightGrid } from './lights.js';
 import { fetchEtc2 } from './texcompress.js';
 import { mat4, clamp, lerp, smoothstep } from '/fieldkit/core/math.js';
 import { KIND, bagWallPoint } from '/shared/map.js';
+import { GrassField, FLOOR } from './grass.js';
 import { propSeed, isFuel } from '/shared/barrels.js';
 import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
 // the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
@@ -92,13 +93,6 @@ let FX_SIZE = 1024;
 export const fxBase = () => (deviceClass() === 'desktop' ? 2048 : 1024);   // (main.js asks a road texture of this base: roadtex.js roadTexSize)
 const SHADOW_FADE = 0.3;       // shortest fade of a re-cast shadow map in over the previous one (s): low sun, re-casting often
 const SHADOW_FADE_MAX = 1.6;   // longest: each fade lasts as long as the sun takes to move on a step, so they run into each other
-const GRASS_TILE = 16;
-const GRASS_NEAR_FULL = 2.5;   // m: near-field tiles starting closer than this get the full 11-strand clumps
-// The floor of grass: where a preset and its relief draw no field (the low preset, relief 7 and on), a light one round
-// the camera - 3-blade clumps of a single segment, ~16 m out (n cells of `spacing` m; thinning from ~8 m), the lite
-// program (G_LITE). Grass hides soldiers lying or crouched in it from bots (shared/grass.js), and on high from players
-// out to ~47 m: on low they had lain in plain sight. Not removed by relief (BF.renderer.grassFloor = 0 to compare)
-const GRASS_FLOOR = { n: 60, spacing: 0.55 };
 const LAMP_PASSES = [[false], [false, true], [true]];   // (renderer.terrainLamps: the terrain's variants to draw with)
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 // the smooth patch of ground round the camera (SMOOTH_GROUND in shaders.js; visual only): its half size in grid
@@ -200,8 +194,8 @@ const RANK = { low: 0, medium: 1, high: 2 };
 export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
   low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512, lights: 6 },   // lights: point and spot lights at once (each pixel near them looks them up: the night's dearest work on a phone)
-  medium: { scale: 0.85, msaa: 2, ao: true, beams: 10, beamDiv: 2, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
-  high: { scale: 1.0, msaa: 4, ao: true, beams: 16, beamDiv: 2, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // beams: the sun beams' steps a pixel, at 1 / beamDiv of the render size a side (beams.js: desktops alone). smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
+  medium: { scale: 0.85, msaa: 2, ao: true, beams: 10, beamDiv: 2, shadow: 2048, softShadow: true, grass: 104, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
+  high: { scale: 1.0, msaa: 4, ao: true, beams: 16, beamDiv: 2, shadow: 2048, softShadow: true, grass: 144, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // beams: the sun beams' steps a pixel, at 1 / beamDiv of the render size a side (beams.js: desktops alone). smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
 };
 // TAA's reactive mask (maskTex): the scene's draw buffers with it written or not (constants of WebGL2's, 0x8CE0 = COLOR_ATTACHMENT0)
 const MASK_ON = [0x8CE0, 0x8CE1], MASK_OFF = [0x8CE0, 0];
@@ -465,32 +459,6 @@ function foliageGeometry(type, seed = 1, lod = 0) {
   return new Float32Array(out);
 }
 
-// grass clump: curved, tapering blades. vertex = pos3 + (u across blade -1..1, t along blade 0..1, side dir xz) + half-width
-function grassGeometry({ blades = 4, spread = 0.09, wMin = 0.03, wMax = 0.05, segs = 2, hMin = 0.75, hMax = 1.0, lean = [0.04, 0.12], seed = 3 } = {}) {
-  let s = seed * 9301 + 49297;
-  const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
-  const v = [];
-  for (let b = 0; b < blades; b++) {
-    const r = Math.sqrt(rnd()) * spread, oa = rnd() * Math.PI * 2;
-    const ox = Math.cos(oa) * r, oz = Math.sin(oa) * r;
-    const a = rnd() * Math.PI, sx = Math.cos(a), sz = Math.sin(a);          // width direction
-    const lx = -sz, lz = sx, ln = (lean[0] + rnd() * (lean[1] - lean[0])) * (rnd() < 0.5 ? -1 : 1);
-    const h = hMin + rnd() * (hMax - hMin), w = wMin + rnd() * (wMax - wMin);
-    const row = (t) => {
-      const cx = ox + lx * ln * t * t * h, cz = oz + lz * ln * t * t * h, hw = w * (1 - t * 0.8);
-      return [[cx - sx * hw, t * h, cz - sz * hw, -1, t, sx, sz, hw], [cx + sx * hw, t * h, cz + sz * hw, 1, t, sx, sz, hw]];
-    };
-    const tip = [ox + lx * ln * h, h, oz + lz * ln * h, 0, 1, sx, sz, 0];
-    for (let k = 0; k < segs; k++) {
-      const [a0, a1] = row(k / segs);
-      if (k === segs - 1) { v.push(...a0, ...a1, ...tip); continue; }
-      const [b0, b1] = row((k + 1) / segs);
-      v.push(...a0, ...a1, ...b0, ...a1, ...b1, ...b0);
-    }
-  }
-  return new Float32Array(v);
-}
-
 // ---------------- the grade's mood ----------------
 // Each biome's mood over the gritty (or vivid) grade, by day (docs/polish-plan.md 3g): sat (saturation), con (contrast
 // about mid-grey over the grade's own, `contrast` in TONE_GLSL), lo / hi (tints of the shadows and the lights) and night (the moonlit blue). The golden hour warms the
@@ -603,7 +571,9 @@ export const PROGRAMS = {
   treeD: [SH.TREE_VS, SH.TREE_FS, SHADOW],
   treeEq: [SH.TREE_VS, SH.TREE_FS, '#define AFTER_PRE\n'],   // the foliage's shading pass after its depth pre-pass (treeD, uCut 0.35)
   grass: [SH.GRASS_VS, SH.GRASS_FS],
-  grassLite: [SH.GRASS_VS, SH.GRASS_FS, '#define G_LITE\n'],   // the low preset's floor of grass (GRASS_FLOOR): the cover's every rule, fewer looks
+  grassBake: [SH.FS_TRI_VS, SH.GRASS_BAKE_FS],   // (the clumps, worked out once each: grass.js)
+  grassGust: [SH.FS_TRI_VS, SH.GRASS_GUST_FS],
+  grassLite: [SH.GRASS_VS, SH.GRASS_FS, '#define G_LITE\n'],   // the low preset's floor of grass (grass.js FLOOR): the cover's every rule, fewer looks
   water: [SH.WATER_VS, SH.WATER_FS],
   sky: [SH.SKY_VS, SH.SKY_FS],
   clouds: [SH.FS_TRI_VS, SH.CLOUD_FS],
@@ -1131,7 +1101,7 @@ export class Renderer {
     if (!name) return null;
     const p = this.programs[name];
     const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, name === 'grassBake' ? this.grassField.warmFbo() : this.samples > 1 ? this.msFbo : this.sceneFbo);   // (the clumps' program writes integers)
     gl.viewport(0, 0, 1, 1);
     p.use();   // (Program.check: links it; marks it used)
     // every sampler on a unit of its own, nothing bound there (samplers of two kinds on one unit - all start on 0 - is
@@ -1168,6 +1138,7 @@ export class Renderer {
   // ---------------- geometry ----------------
   buildGeometry() {
     const gl = this.gl, map = this.map;
+    this.grassField = new GrassField(gl);
     const mkVAO = () => { const v = gl.createVertexArray(); gl.bindVertexArray(v); return v; };
     const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
     const attr = (loc, size, stride, off, div = 0) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(loc, div); };
@@ -1260,34 +1231,6 @@ export class Renderer {
     });
     this.falling = new Set();
     this.setFoliage();
-
-    // far field: tufts of 6 thin blades every 0.5 m (4 broad ones had read as dark spikes on a lawn from 10 to 40 m out);
-    // near field: dense clumps of 11 thin strands every 0.17 m. A blade seen edge on turns part of its width across the
-    // view (GRASS_VS), so fewer blades fill as much: 8 and 14 without it, ~0.3 ms dearer at 1920x1080 (M1 Pro)
-    // indexed: the triangle list's shared corners become one vertex each (a quad shades 4 vertices, not 6)
-    const mkGrass = (geo) => {
-      const seen = new Map(), verts = [], idx = [];
-      for (let i = 0; i < geo.length; i += 8) {
-        const key = Array.prototype.join.call(geo.subarray(i, i + 8), ',');
-        let k = seen.get(key);
-        if (k === undefined) { k = verts.length / 8; seen.set(key, k); for (let j = 0; j < 8; j++) verts.push(geo[i + j]); }
-        idx.push(k);
-      }
-      const o = { vao: mkVAO(), count: idx.length };
-      buf(new Float32Array(verts)); attr(0, 3, 32, 0); attr(1, 4, 32, 12); attr(2, 1, 32, 28);
-      buf(new Uint16Array(idx), gl.ELEMENT_ARRAY_BUFFER);
-      gl.bindVertexArray(null); return o;
-    };
-    this.makeGrass = (opts) => mkGrass(grassGeometry(opts));   // (dev: a layer's clump remade from the console, BF.renderer.grassNearMid = BF.renderer.makeGrass({...}))
-    this.grass = mkGrass(grassGeometry({ blades: 6, spread: 0.17, wMin: 0.016, wMax: 0.028, segs: 2, hMin: 0.6, hMax: 1.0, lean: [0.05, 0.22], seed: 5 }));
-    this.grassNear = mkGrass(grassGeometry({ blades: 11, spread: 0.11, wMin: 0.007, wMax: 0.016, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
-    // sparser stand-ins for the outer tiles of each layer: fewer, wider blades with fewer segments (same coverage)
-    this.grassLo = mkGrass(grassGeometry({ blades: 2, spread: 0.1, wMin: 0.06, wMax: 0.085, segs: 1 }));
-    this.grassNearLo = mkGrass(grassGeometry({ blades: 6, spread: 0.11, wMin: 0.014, wMax: 0.03, segs: 2, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
-    // the near field's middle band (beyond GRASS_NEAR_FULL): 8 slightly wider strands per clump instead of 11
-    this.grassNearMid = mkGrass(grassGeometry({ blades: 8, spread: 0.11, wMin: 0.008, wMax: 0.018, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
-    // the floor's clump (GRASS_FLOOR): three wide blades of one segment each - 9 vertices against the field's 30
-    this.grassFloorGeo = mkGrass(grassGeometry({ blades: 3, spread: 0.13, wMin: 0.035, wMax: 0.06, segs: 1, hMin: 0.6, hMax: 1.0, lean: [0.05, 0.2], seed: 7 }));
 
     // the water: one plane at the waterline in WATER_TILE squares, row by row; only the tiles where water can show (the
     // ground in them dips below the waterline, or they lie off the map: waterTiles) and in the view are drawn
@@ -1475,7 +1418,7 @@ export class Renderer {
       }
     }
     this.falling.clear();
-    this.bakeVegetation();
+    this.bakeVegetation(); this.grassField?.dirty();
   }
 
   // Where the vegetation stands, over the whole map (512^2, ~0.8 m a texel): r conifer canopy, g broadleaf canopy
@@ -1908,6 +1851,7 @@ export class Renderer {
   updateTerrain(rect) {
     this.shadowStaticDirty = true;
     if (this.water) this.waterTiles(rect);
+    if (rect) { const c = MAP_SIZE / MAP_RES, o = MAP_SIZE / 2; this.grassField?.dirty((rect[0] - 3) * c - o, (rect[1] - 3) * c - o, (rect[2] + 3) * c - o, (rect[3] + 3) * c - o); } else this.grassField?.dirty();
     const gl = this.gl, N = MAP_RES + 1;
     const i0 = Math.max(0, (rect ? rect[0] : 0) - 1), j0 = Math.max(0, (rect ? rect[1] : 0) - 1);
     const i1 = Math.min(MAP_RES, (rect ? rect[2] : MAP_RES) + 1), j1 = Math.min(MAP_RES, (rect ? rect[3] : MAP_RES) + 1);
@@ -2169,6 +2113,7 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     if (prev) gl.bindTexture(gl.TEXTURE_2D, prev);
+    this.grassField?.dirty();
   }
 
   createGroundFx() {
@@ -2190,11 +2135,12 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fxFbo);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.splatCount = 0;
+    this.splatCount = 0; this.grassField?.dirty();
   }
   // r: ruts, g: scorch, b: churn; angle = rotation (rad)
   splat(x, z, halfW, halfL, angle, r, g, b) {
     if (this.splatCount >= 4096) return;
+    { const m = Math.hypot(halfW, halfL) * 1.1 + 0.5; this.grassField?.dirty(x - m, z - m, x + m, z + m); }
     this.splats.set([x, z, halfW, halfL, r, g, b, angle], this.splatCount * 8);
     this.splatCount++;
   }
@@ -3475,81 +3421,40 @@ export class Renderer {
     }
   }
 
-  // a grass program's textures and uniforms for a field of n x n cells of `spacing` m round the camera (the field's and
-  // the floor's alike: a uniform the light program lacks is skipped); returns the field's centre
-  grassSetup(PG, cam, f, n, spacing) {
+  // a grass program's uniforms (the field's and the floor's alike: one the light program lacks is skipped)
+  grassSetup(PG, cam) {
     const gl = this.gl;
     PG.use(); this.setCommon(PG, this.viewProj);
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
+    PG.v4('uSmooth', this.smoothV);   // (blades rooted on the smooth patch)
+    // anti-aliasing: blades thinner than ~1 px are widened and fade by coverage (alpha-to-coverage under MSAA)
+    const aa = this.samples > 1, c = this.grassField.c;
+    PG.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);
+    if (aa) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    PG.v2('uGrassCenter', c[0], c[1]);
+    gl.uniform3fv(PG.u('uBlade[0]'), this.biomePal().blade);
+    PG.f('uRoot', this.grassRoot ?? 1).f('uFarRoot', this.grassFarRoot ?? 0.55).f('uGrassH', this.biomePal().grassH);
+    gl.uniform4fv(PG.u('uBenders[0]'), this.benders);
+    PG.v2('uGrassWind', this.grassPhase, this.windEase);
+  }
+  // the program that works the clumps out (grass.js): the ground's textures and the map's flags, fields and palette
+  grassBakeSetup(PG) {
+    const gl = this.gl, pal = this.biomePal();
+    PG.use();
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PG.i('uRoad', 5);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); PG.i('uFields', 6);
     gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.vegTex); PG.i('uVeg', 7);
-    this.bindHeightF(PG); PG.v4('uSmooth', this.smoothV);   // (blades rooted on the smooth patch)
-    // anti-aliasing: blades thinner than ~1 px are widened and fade by coverage (alpha-to-coverage under MSAA)
-    const aa = this.samples > 1;
-    PG.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);
-    if (aa) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-    PG.i('uHeight', 1).i('uGroundFx', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).i('uGridN', n).f('uSpacing', spacing).f('uNear', 0);
-    const gc = f.grassCenter || cam.pos; PG.v2('uGrassCenter', gc[0], gc[gc.length === 2 ? 1 : 2]);
-    gl.uniform4fv(PG.u('uFlags[0]'), f.flags);
+    this.bindHeightF(PG);
+    PG.i('uGroundFx', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uGrassDens', pal.grass).f('uSand', pal.sand).f('uSnow', pal.snow);
+    gl.uniform4fv(PG.u('uFlags[0]'), this.grassFlags);
     gl.uniform4fv(PG.u('uPlots[0]'), this.plotData());
-    gl.uniform3fv(PG.u('uBlade[0]'), this.biomePal().blade);
-    gl.uniform3fv(PG.u('uPal[0]'), this.biomePal().ground); PG.f('uRoot', this.grassRoot ?? 1); PG.f('uGrassDens', this.biomePal().grass).f('uGrassH', this.biomePal().grassH);
-    gl.uniform4fv(PG.u('uBenders[0]'), this.benders);
-    PG.v2('uGrassWind', this.grassPhase, this.windEase);
-    return gc;
+    gl.uniform3fv(PG.u('uPal[0]'), pal.ground);
   }
+  // what the clumps are made from besides the ground's textures, as one string: they're all worked out again when it changes
+  grassKey() { const F = this.grassFlags; let k = this.map.biome + this.map.seed + '|' + (this.map.plots?.length || 0); for (let i = 0; i < F.length; i += 4) k += ',' + F[i] + ',' + F[i + 1]; return k; }
 
   // frustum planes from viewProj (Gribb-Hartmann), normalized
   extractPlanes(m) { extractPlanes(m, this.planes); }
-  // Grass grid (n x n cells around the centre) in tiles of GRASS_TILE cells: tiles outside the view frustum or beyond
-  // the fade radius are skipped, and each row's visible run of tiles goes out as one instanced draw (uRect).
-  // tiers by a tile's nearest distance: `layer` within midDist (or loDist without `mid`), `mid` to loDist, `lo` beyond
-  drawGrassLayer(p, layer, n, spacing, gc, lo = null, loDist = 1e9, mid = null, midDist = 0) {
-    const gl = this.gl, T = GRASS_TILE, tiles = Math.ceil(n / T);
-    const cx = gc[0], cz = gc[gc.length === 2 ? 1 : 2];
-    const bx = Math.floor(cx / spacing) * spacing - n * 0.5 * spacing, bz = Math.floor(cz / spacing) * spacing - n * 0.5 * spacing;
-    const reach = n * spacing * 0.5, half = T * spacing * 0.5;
-    const loc = p.u('uRect');
-    // tiles are drawn in horizontal runs of the same geometry: the full layer near the centre, the sparse one beyond loDist
-    for (let tz = 0; tz < tiles; tz++) {
-      let run0 = -1, runK = 0;
-      const z0 = tz * T, h = Math.min(T, n - z0);
-      for (let tx = 0; tx <= tiles; tx++) {
-        let k = 0;
-        if (tx < tiles) {
-          const mx = bx + (tx * T + T * 0.5) * spacing, mz = bz + (z0 + h * 0.5) * spacing, dc = Math.sqrt((mx - cx) * (mx - cx) + (mz - cz) * (mz - cz));
-          let vis = false;
-          if (dc - half * 1.42 < reach) {
-            if (dc < half * 1.45) vis = true;   // the tile under the viewer is always drawn (no edge case right under the camera)
-            else {
-              // conservative bound: the tile's real height range (centre + corners) plus blade height, so tiles on
-              // slopes never pop in and out at the screen edges
-              const hm = this.map.heightAt(mx, mz);
-              let lo_ = hm, hi = hm;
-              for (let c = 0; c < 4; c++) { const y = this.map.heightAt(mx + (c & 1 ? half : -half), mz + (c & 2 ? half : -half)); if (y < lo_) lo_ = y; if (y > hi) hi = y; }   // (the corners, no arrays: ~1000 tiles a frame)
-              const vy = (hi - lo_) * 0.5 + 0.7;
-              vis = this.sphereVisible(mx, (lo_ + hi) * 0.5 + 0.5, mz, Math.sqrt(half * half * 2.0164 + vy * vy) + 0.5);
-            }
-          }
-          if (vis) k = lo && dc - half > loDist ? 2 : mid && dc - half > midDist ? 3 : 1;
-        }
-        if (k !== runK) {
-          if (runK) {
-            const L = runK === 2 ? lo : runK === 3 ? mid : layer;
-            const x0 = run0 * T, w = Math.min(tx * T, n) - x0;
-            gl.bindVertexArray(L.vao);
-            gl.uniform4i(loc, x0, z0, w, h);
-            gl.drawElementsInstanced(gl.TRIANGLES, L.count, gl.UNSIGNED_SHORT, 0, w * h);
-            this.stats.draws++; this.stats.tris += (L.count / 3) * w * h;
-          }
-          run0 = tx; runK = k;
-        }
-      }
-    }
-  }
-
   // decal instances: Float32Array of count * 12 (pos.xyz, size, normal.xyz, kind, seed, fade, 0, 0)
   setDecals(data, count) {
     const gl = this.gl;
@@ -4020,6 +3925,10 @@ export class Renderer {
     // write the multisampled scene out and read it back in
     this.pmark('clouds');
     this.drawCloudDome(sk.clouds);
+    // the grass's clumps that came into its rings, and the wind over it (grass.js)
+    { const gc = f.grassCenter || cam.pos, x = gc[0], z = gc[gc.length === 2 ? 1 : 2]; this.grassFlags = f.flags;
+      this.pmark('grassBake');
+      if (!sk.grass) this.grassField.prepare(this, [x, z], { high: cam.pos[1] - this.map.heightAt(cam.pos[0], cam.pos[2]), near: sk.grassNear ? 0 : this.q.grassNear, n: this.q.grass, floor: f.overhead ? 0 : this.grassFloor ?? FLOOR.n }); }
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
 
     // ---- main pass ----
@@ -4153,21 +4062,10 @@ export class Renderer {
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
 
     this.pmark('grass');
-    const floorN = this.grassFloor ?? GRASS_FLOOR.n;
-    if (this.q.grass > 0 && !sk.grass) {
-      const n = this.q.grass, gc = this.grassSetup(P.grass, cam, f, n, 0.5);
-      this.drawGrassLayer(P.grass, this.grass, n, 0.5, gc, this.grassLo, 30);
-      const nn = this.q.grassNear;
-      if (nn > 0 && !sk.grassNear) {
-        P.grass.i('uGridN', nn).f('uSpacing', 0.17).f('uNear', 1);
-        this.pmark('grassNear');
-        // full clumps up close, the 10-strand ones to 5.5 m, the sparse ones beyond
-        this.drawGrassLayer(P.grass, this.grassNear, nn, 0.17, gc, this.grassNearLo, 5.5, this.grassNearMid, GRASS_NEAR_FULL);
-      }
-      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-    } else if (floorN > 0 && !sk.grass && !f.overhead && P.grassLite) {   // the floor of grass (GRASS_FLOOR): where no field is drawn (not from the overview's height)
-      const gc = this.grassSetup(P.grassLite, cam, f, floorN, GRASS_FLOOR.spacing);
-      this.drawGrassLayer(P.grassLite, this.grassFloorGeo, floorN, GRASS_FLOOR.spacing, gc);
+    if (this.grassField.active && !sk.grass) {
+      const p = this.grassField.lite ? P.grassLite : P.grass;
+      this.grassSetup(p, cam);
+      this.grassField.draw(this, p, (m) => this.pmark(m));
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
 

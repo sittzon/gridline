@@ -2137,39 +2137,29 @@ void main(){
 }`;
 
 // ---------------- Grass (procedural instanced field around camera) ----------------
-export const GRASS_VS = /* glsl */ `
-layout(location=0) in vec3 aPos;
-layout(location=1) in vec4 aBlade;  // u across blade, t along blade, width direction xz
-layout(location=2) in float aHW;    // blade half-width at this vertex (m)
-uniform float uPxScale;  // world size of one pixel per metre of distance
-uniform float uAAWiden;  // 1 = widen sub-pixel blades and output coverage as alpha
-uniform mat4 uViewProj;
-uniform vec3 uCamPos;
-uniform float uTime;
-uniform sampler2D uHeight;
-uniform sampler2D uGroundFx;
-uniform float uMapSize;
-uniform float uHeightRes;
-uniform int uGridN;
-uniform ivec4 uRect;      // visible block of grid cells drawn by this call: x0, z0, width, height
+// What each clump of grass is, worked out once into its ring's texture (grass.js): a texel a cell of the map's own grid,
+// where it stands, how tall, its kind and the ground's colour under it, in 16 bytes. x: the ground's height (the
+// coarse mesh's own triangles), a float's bits. y: two of its random numbers, then a third and how far the smooth
+// patch lifts the ground there - or for the wide rings the ground's slope. z: the ground's colour (square roots) and
+// where in a ring's edge it drops out. w: its size (0: nothing grows here), kind, hue, the land's dryness and
+// lushness, flowers.
+export const GRASS_BAKE_FS = /* glsl */ `
+uniform ivec2 uOrigin;    // the window's first cell
+uniform int uGridN;       // its cells a side (the texture's)
 uniform float uSpacing;
-uniform float uNear;      // 1 = dense near-field layer
-uniform vec2 uGrassCenter; // grid centre: the camera on foot, the vehicle when riding
+uniform float uNear;      // 1 = the dense ring round the player
+uniform float uWide;      // 1 = clumps wide enough to need the ground's slope
+uniform float uMapSize, uHeightRes;
+uniform sampler2D uGroundFx;
 uniform sampler2D uRoad;
 uniform sampler2D uFields;   // baked noise fields (terrain): .g dry patches
 uniform sampler2D uVeg;      // vegetation map (terrain): r/g canopy
 uniform vec4 uFlags[6];   // capture zones (x, z, owner, capture): maps have 4-6; unused slots sit far off the map
-uniform vec4 uWind;
-uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
 uniform float uGrassDens;  // the biome's grass density (1 the countryside)
-uniform float uGrassH;     // the biome's blade height (1 the countryside; winter: short straw through the snow)
-uniform vec2 uGrassWind;  // wave phase (integrated on the CPU, so a change of wind speed never jumps it), smoothed wind speed
-uniform vec3 uSunDir;
-uniform float uNight, uCloud;
-uniform vec4 uDrift;
-uniform vec3 uPal[8];     // the biome's ground palette (TERRAIN_FS's): the ground under a clump, vRoot
+uniform vec3 uPal[8];     // the biome's ground palette (TERRAIN_FS's): the ground under a clump
 uniform float uSand, uSnow;
 uniform vec4 uPlots[12];   // farm fields: (x, z, ux, uz along the long side), (half length, half width, crop, seed); half length 0 ends the list
+out highp uvec4 oClump;
 // the field at p: (along, across, crop + seed * 0.5, metres inside its edge: < 0 outside) and its long axis
 vec4 plotAt(vec2 p, out vec2 dir) {
   dir = vec2(1.0, 0.0);
@@ -2183,50 +2173,26 @@ vec4 plotAt(vec2 p, out vec2 dir) {
   return vec4(0.0, 0.0, -1.0, -9.0);
 }
 ${SMOOTH_GROUND}
-// centroid: with MSAA, sub-pixel blades would otherwise extrapolate these far outside the triangle
-centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry; centroid out float vCov; out vec2 vRegion;
-flat out int vKind; out float vHue;   // the clump's kind of grass (0 meadow, 1 tall seed grass, 2 low broad tufts, 3 red-tipped) and its own green
-#define CLUMP_NONE vCloud = 1.0; vRoot = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0); vKind = 0; vHue = 0.5; return;
-// the drifting clouds' shadow at the blade's vertex: a pattern ~200 m across, so a vertex's is as good as a pixel's,
-// and its three noise lookups a pixel had been ~0.3 of the grass's ~1.6 ms at 1920x1080 (M1 Pro, the field view)
-out float vCloud;
-flat out vec3 vRoot;   // the ground's colour under the clump, as the terrain draws it: its blades grow out of it
 ${NOISE}
-float cloudShadow(vec3 wp){
-${CLOUD_SHADOW}
+uint pack8(vec4 v){ uvec4 u = uvec4(clamp(v, 0.0, 1.0) * 255.0 + 0.5); return u.x | u.y << 8 | u.z << 16 | u.w << 24; }
 void main(){
-  int id = gl_InstanceID;
-  int gx = uRect.x + id % uRect.z, gz = uRect.y + id / uRect.z;
-  vec2 base = floor(uGrassCenter / uSpacing) * uSpacing;
-  vec2 cell = base + (vec2(gx, gz) - float(uGridN) * 0.5) * uSpacing;
+  oClump = uvec4(0u);
+  ivec2 g = uOrigin + (ivec2(gl_FragCoord.xy) - uOrigin + uGridN * 4096) % uGridN;   // (the window wraps round: a cell always has the same texel)
+  vec2 cell = vec2(g) * uSpacing;
   float r1 = hash12(cell + uNear * 71.3), r2 = hash12(cell + 17.3), r3 = hash12(cell + 41.7);
   vec2 pos = cell + vec2(r1, r2) * uSpacing;
-  float dist = distance(pos, uGrassCenter);
-  float range = float(uGridN) * uSpacing;
-  // edge of the layer: clumps drop out one by one over a wide band (a falling density, no line), each growing up out of
-  // the ground over a fifth of that band as the camera nears it rather than appearing whole (its threshold kept above
-  // the ramp's width, so every clump near the camera stands full size)
-  float ft = smoothstep(range * 0.24, range * 0.5, dist), th = 0.2 + hash12(cell + 63.1) * 0.799;
-  float fade = (1.0 - ft * 0.4) * smoothstep(0.0, 0.2, th - ft);
+  if (max(abs(pos.x), abs(pos.y)) > uMapSize * 0.5) return;
   // the biome's grass: the share of clumps that grow at all, gathered into patches (winter: a little dead straw through
   // the snow; the desert: tufts here and there). 1 in the countryside
-  if (uGrassDens < 0.999) fade *= step(hash12(cell + 91.7), uGrassDens * (0.25 + 1.5 * smoothstep(0.35, 0.75, vnoise(pos * 0.11 + 13.0))));
-  // a clump these leave out does none of the work below: no texture is read (half the near layer's clumps - its outer
-  // half thins out to nothing - and nine in ten on a winter map)
-  if (fade <= 0.0) { CLUMP_NONE }
-  vec2 uv = ((pos + uMapSize * 0.5) / uMapSize * uHeightRes + 0.5) / (uHeightRes + 1.0);
-  float h = texture(uHeight, uv).r;
-#ifndef G_LITE
-  { float sk = smoothK(pos); if (sk > 0.0) h = groundSmooth(pos, sk).x; }   // (rooted on the smooth patch near the camera)
-#endif
-  float hs = 1.0 / (uHeightRes + 1.0);
-  vec2 grad = vec2(texture(uHeight, uv + vec2(hs, 0.0)).r - texture(uHeight, uv - vec2(hs, 0.0)).r, texture(uHeight, uv + vec2(0.0, hs)).r - texture(uHeight, uv - vec2(0.0, hs)).r) / (2.0 * uMapSize / uHeightRes);
-  vec4 gfx = texture(uGroundFx, (pos + uMapSize * 0.5) / uMapSize);
+  if (uGrassDens < 0.999 && hash12(cell + 91.7) > uGrassDens * (0.25 + 1.5 * smoothstep(0.35, 0.75, vnoise(pos * 0.11 + 13.0)))) return;
+  vec3 gr = groundSmooth(pos, 0.0); float h = gr.x, lift = groundSmooth(pos, 1.0).x - h;
+  vec2 grad = gr.yz, fuv = (pos + uMapSize * 0.5) / uMapSize;
+  vec4 gfx = texture(uGroundFx, fuv);
+  float churn = max(max(gfx.r, gfx.g), gfx.b);
   float meadow = smoothstep(0.30, 0.55, vnoise(pos * 0.07)) * 0.85 + 0.15;
-  float dens = meadow * smoothstep(0.6, 1.2, h) * (1.0 - max(max(gfx.r, gfx.g), gfx.b));
+  float dens = meadow * smoothstep(0.6, 1.2, h) * (1.0 - churn);
   dens *= 1.0 - smoothstep(0.55, 0.9, length(grad));   // none on the rock of steep slopes (tan 30-42 deg)
   for (int i = 0; i < 6; i++) dens *= smoothstep(24.0, 31.0, distance(pos, uFlags[i].xy));
-  vec2 fuv = (pos + uMapSize * 0.5) / uMapSize;
   vec4 veg = texture(uVeg, fuv);
   dens *= 1.0 - smoothstep(0.3, 0.8, max(veg.r, veg.g)) * 0.85;   // little grass under a canopy: the forest floor shows
   // farm fields: no meadow grass on the plough, the rows or the stubble; standing wheat is grown here, dense, but
@@ -2237,118 +2203,178 @@ void main(){
   bool wheat = crop > 2.5 && infield > 0.5 && smoothstep(3.5, 6.0, pl.w) > hash12(cell + 7.7) * 0.9;
   if (wheat) dens = abs(abs(fract(pl.y / 12.0 + fract(pl.z) * 2.0) - 0.5) * 12.0 - 0.9) < 0.35 ? 0.0 : 1.0;
   else dens *= 1.0 - infield;
-  float scale = (0.45 + r3 * 0.65) * fade * step(r3 * 0.6 + 0.2, dens + 0.3) * (0.7 + meadow * 0.5);
+  float scale = (0.45 + r3 * 0.65) * step(r3 * 0.6 + 0.2, dens + 0.3) * (0.7 + meadow * 0.5);
   if (uNear > 0.5) scale *= 0.85 + 0.3 * vnoise(pos * 1.7);
-  scale *= 1.0 - smoothstep(0.45, 0.65, max(max(gfx.r, gfx.g), gfx.b));   // bare ground on churned earth, ruts, craters, crate pads
-  { vec2 rs = texture(uRoad, (pos + uMapSize * 0.5) / uMapSize).rg; float rd = (1.0 - rs.r) * 4.0;   // roads: bare tracks, short grass on the crown
+  scale *= 1.0 - smoothstep(0.45, 0.65, churn);   // bare ground on churned earth, ruts, craters, crate pads
+  { vec2 rs = texture(uRoad, fuv).rg; float rd = (1.0 - rs.r) * 4.0;   // roads: bare tracks, short grass on the crown
     scale *= max(smoothstep(1.4, 2.3, rd), (1.0 - smoothstep(0.2, 0.42, rd)) * 0.45);
     scale *= smoothstep(2.0, 2.6, (1.0 - rs.g) * 4.0); }   // none on the paving
   if (wheat) scale *= dens > 0.5 ? 1.0 : 0.0;
   else scale *= 1.0 - infield;   // (density alone still lets a few sparse clumps through)
+  if (uWide > 0.5) scale *= smoothstep(0.02, 0.15, dens);   // (but not further out: strays on a bare bank stood there like posts)
   scale *= 1.0 - smoothstep(uMapSize * 0.5 - 6.0, uMapSize * 0.5, max(abs(pos.x), abs(pos.y)));   // none past the map's square (the skirt beyond it is seen from afar)
-  if (scale < 0.01) { CLUMP_NONE }   // bare cell (road, flag square, crater, too sparse here): skip the blade work, nothing is drawn
-  float ang = r1 * 6.2831;
-  float c = cos(ang), s = sin(ang);
-  vec3 p = aPos;
-  p.xz = mat2(c, -s, s, c) * p.xz;
+  uint size = uint(clamp(scale / 1.6, 0.0, 1.0) * 1023.0 + 0.5);
+  if (scale < 0.01 || size == 0u) return;
   // kinds of grass grow in drifts: one slow noise field puts tall seed grass in some patches, low broad tufts in
   // others, red-tipped grass between; dry ground leans to the tall, damp low ground to the tufts
   vec4 fld = texture(uFields, fuv);
+  uint kind;
   { float q = vnoise(pos * 0.035 + 23.0), rk = hash12(cell + 91.7);
     float dryG = smoothstep(0.5, 0.78, fld.g), lowG = 1.0 - smoothstep(1.5, 6.0, h);
     float tallC = 0.06 + 0.5 * smoothstep(0.58, 0.8, q) + 0.15 * dryG;
-#ifdef G_LITE
-    vKind = wheat ? 4 : rk < tallC ? 1 : 0;   // (the light field: the tall drifts alone - where the cover is thickest - and plain meadow)
-#else
     float broadC = 0.04 + 0.45 * smoothstep(0.38, 0.18, q) + 0.15 * lowG;
     float redC = 0.03 + 0.35 * (1.0 - smoothstep(0.0, 0.08, abs(q - 0.48)));
-    vKind = wheat ? 4 : rk < tallC ? 1 : rk < tallC + broadC ? 2 : rk < tallC + broadC + redC ? 3 : 0;
-#endif
-    vHue = hash12(cell + 13.1); }
+    kind = wheat ? 4u : rk < tallC ? 1u : rk < tallC + broadC ? 2u : rk < tallC + broadC + redC ? 3u : 0u; }
+  // regional colour: dry patches and uplands go straw-yellow, the damp low ground lush and dark
+  vec2 region = vec2(smoothstep(0.5, 0.78, fld.g) * 0.7 + smoothstep(18.0, 30.0, h) * 0.4, 1.0 - smoothstep(1.5, 6.0, h));
+  // the ground under the clump as TERRAIN_FS colours a meadow (its palette, the dry and damp patches, the sward): the
+  // blades' roots take it, so a tuft stands in the ground it grows from rather than as a dark spike on it
+  float green = 1.0 - uSand, canopy = smoothstep(0.15, 0.7, max(veg.r, veg.g));
+  vec3 root = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, fld.r));
+  root = mix(root, uPal[2], smoothstep(0.5, 0.78, fld.g) * 0.6);
+  root = mix(root, vec3(0.07, 0.12, 0.045), region.y * 0.45 * green);
+  float sw = meadow * smoothstep(0.6, 1.2, h) * (1.0 - churn) * (1.0 - canopy * 0.85);
+  root = mix(root, mix(uPal[6], uPal[7], region.x), smoothstep(0.2, 0.7, sw) * 0.6);
+  // what lies over it: the desert's drifted sand (thinning to the hardpan in broad patches) and winter's snow (deep in
+  // the drifts, thin where it's scoured) - TERRAIN_FS's amounts on level ground, without their fine noise
+  if (uSand > 0.0) {
+    float pan = smoothstep(0.55, 0.78, vnoise(pos * 0.017 + 21.0) + 0.06);
+    root = mix(root, uPal[5], uSand * clamp(1.0 - pan * 0.7 - canopy * 0.3, 0.0, 1.0));
+  }
+  if (uSnow > 0.0) {
+    float cov = 0.72 + 0.55 * vnoise(pos * 0.035 + 11.0) - canopy * 0.3;
+    root = mix(root, vec3(0.57, 0.59, 0.62), uSnow * smoothstep(0.42, 0.56, cov));
+  }
+  // flowers, in the same meadow drifts as the ground's wildflowers
+  float flowers = smoothstep(0.55, 0.78, vnoise(pos * 0.045 + 7.0)) * (1.0 - region.x);
+  oClump = uvec4(floatBitsToUint(h),
+    pack8(vec4(r1, r3, uWide > 0.5 ? grad * 0.5 + 0.5 : vec2(r2, lift * 4.0 + 0.5))),
+    pack8(vec4(sqrt(root), hash12(cell + 63.1))),
+    size | kind << 10 | uint(hash12(cell + 13.1) * 15.0 + 0.5) << 13 | uint(clamp(region.x / 1.1, 0.0, 1.0) * 63.0 + 0.5) << 17 | uint(region.y * 31.0 + 0.5) << 23 | uint(flowers * 15.0 + 0.5) << 28);
+}`;
+
+// The gusts and the clouds' shadow round the player (grass.js: 2 m a texel): rg patches of noise blown downwind, at two
+// scales, b the clouds' shadow on the ground at the field's own height. The same for a whole clump, so not worked out
+// again at each of its blades' vertices
+export const GRASS_GUST_FS = /* glsl */ `
+${COMMON}
+in vec2 vUV;
+uniform vec4 uGustO;      // the map's middle (x, z), 1 / its side, the ground's height there
+uniform vec2 uGrassWind;  // wave phase (integrated on the CPU, so a change of wind speed never jumps it), smoothed wind speed
+out vec4 outColor;
+void main(){
+  vec2 p = uGustO.xy + (vUV - 0.5) / uGustO.z;
+  outColor = vec4(vnoise(p * 0.05 - uWind.xy * uGrassWind.x * 0.9), vnoise(p * 0.16 + vec2(3.1, 7.7) - uWind.xy * uGrassWind.x * 2.1), cloudShadow(vec3(p.x, uGustO.w, p.y)), 1.0);
+}`;
+
+export const GRASS_VS = /* glsl */ `
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aBlade;  // u across blade, t along blade, width direction xz
+layout(location=2) in float aHW;    // blade half-width at this vertex (m)
+uniform float uPxScale;  // world size of one pixel per metre of distance
+uniform float uAAWiden;  // 1 = widen sub-pixel blades and output coverage as alpha
+uniform mat4 uViewProj;
+uniform vec3 uCamPos;
+uniform float uTime;
+uniform highp usampler2D uClumps;   // the ring's clumps (GRASS_BAKE_FS)
+uniform int uGridN;       // the texture's cells a side
+uniform ivec4 uRect;      // the run of cells drawn by this call: first x, z on the map's grid, width, height
+uniform float uSpacing;
+uniform float uNear, uWide;   // 1 = the dense ring round the player; clumps on the ground's slope
+uniform float uTall;      // the ring's blade height
+uniform vec4 uBand;       // the ring grows in from x to y m out and thins out from z to w
+uniform vec2 uGrassCenter; // the field's centre: the camera on foot, the vehicle when riding
+uniform sampler2D uGust;  // GRASS_GUST_FS
+uniform vec4 uGustO;
+uniform vec4 uSmooth;     // the smooth patch of ground near the camera (SMOOTH_GROUND)
+uniform vec4 uWind;
+uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
+uniform float uGrassH;     // the biome's blade height (1 the countryside; winter: short straw through the snow)
+uniform vec2 uGrassWind;  // wave phase, smoothed wind speed
+uniform vec3 uSunDir;
+// centroid: with MSAA, sub-pixel blades would otherwise extrapolate these far outside the triangle
+centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry; centroid out float vCov; out vec2 vRegion;
+flat out int vKind; out float vHue;   // the clump's kind of grass (0 meadow, 1 tall seed grass, 2 low broad tufts, 3 red-tipped, 4 wheat) and its own green
+out float vCloud;      // the clouds' shadow
+flat out vec3 vRoot;   // the ground's colour under the clump, as the terrain draws it: its blades grow out of it
+#define CLUMP_NONE vCloud = 1.0; vRoot = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0); vKind = 0; vHue = 0.0; return;
+float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+vec4 unpack8(uint v){ return vec4(v & 255u, v >> 8 & 255u, v >> 16 & 255u, v >> 24) / 255.0; }
+void main(){
+  int id = gl_InstanceID;
+  ivec2 g = uRect.xy + ivec2(id % uRect.z, id / uRect.z);
+  uvec4 k = texelFetch(uClumps, (g + uGridN * 4096) % uGridN, 0);
+  float scale = float(k.w & 1023u) * (1.6 / 1023.0);
+  if (scale < 0.01) { CLUMP_NONE }   // a bare cell (road, flag square, crater, too sparse here)
+  vec2 cell = vec2(g) * uSpacing;
+  vec4 a = unpack8(k.y), rt = unpack8(k.z);
+  float r1 = a.x, r3 = a.y, r2 = uWide > 0.5 ? fract(r1 * 37.7 + r3 * 11.3) : a.z;
+  vec2 pos = cell + vec2(r1, r2) * uSpacing;
+  float dist = distance(pos, uGrassCenter);
+  // the ring's edges: clumps drop out one by one over a wide band (a falling density, no line), each growing up out of
+  // the ground over a fifth of that band as the camera nears it rather than appearing whole (its threshold kept above
+  // the ramp's width, so every clump inside stands full size); toward the middle they make way for the ring inside it
+  float ft = smoothstep(uBand.z, uBand.w, dist), th = 0.2 + rt.w * 0.799;
+  scale *= (1.0 - ft * 0.4) * smoothstep(0.0, 0.2, th - ft);
+  if (uBand.y > 0.0) scale *= smoothstep(0.0, 0.2, smoothstep(uBand.x, uBand.y, dist) * 1.2 - 1.0 + th);
+  if (scale < 0.01) { CLUMP_NONE }
+  float h = uintBitsToFloat(k.x);
+  if (uWide < 0.5 && uSmooth.z > 0.0) { vec2 d = uSmooth.z - abs(pos - uSmooth.xy); h += (a.w - 0.502) * 0.25 * smoothstep(0.0, uSmooth.w, min(d.x, d.y)); }   // (rooted on the smooth patch near the camera)
+  float ang = r1 * 6.2831;
+  float c = cos(ang), s = sin(ang);
+  mat2 turn = mat2(c, -s, s, c);
+  vec3 p = aPos;
+  p.xz = turn * p.xz;
+  vKind = int(k.w >> 10 & 7u); vHue = float(k.w >> 13 & 15u) / 15.0;
   float kindH = vKind == 1 ? 1.6 : vKind == 2 ? 0.5 : vKind == 3 ? 1.1 : vKind == 4 ? 1.75 : 1.0, kindW = vKind == 1 ? 0.8 : vKind == 2 ? 1.7 : vKind == 4 ? 0.55 : 1.0;
   float sxz = (uNear > 0.5 ? 1.0 : scale) * kindW;
-  p *= vec3(1.0, 0.8 * (0.6 + r2 * 0.8), 1.0) * vec3(sxz, scale * kindH * uGrassH, sxz);
+  p *= vec3(1.0, 0.8 * (0.6 + r2 * 0.8), 1.0) * vec3(sxz, scale * kindH * uGrassH * uTall, sxz);
+  if (uWide > 0.5) h += dot(a.zw * 2.0 - 1.0, p.xz);   // (each blade of a wide clump on the slope's own height)
   // keep every blade at least ~1.1 px wide; the extra width is faded out via alpha-to-coverage
   float hwW = aHW * sxz;
   float px = distance(vec3(pos.x, h + p.y, pos.y), uCamPos) * uPxScale;
   float widen = uAAWiden > 0.5 && hwW > 0.0 ? clamp(0.55 * px / hwW, 1.0, 6.0) : 1.0;
-  vec2 sideR = mat2(c, -s, s, c) * aBlade.zw;
+  vec2 sideR = turn * aBlade.zw;
   p.xz += sideR * aBlade.x * hwW * (widen - 1.0);
   // a blade seen edge on covers almost nothing: part of its width is turned across the view (Ghost of Tsushima's
-  // grass), so every blade a clump draws fills some of the picture and a clump needs fewer (renderer: 11 and 6, were
-  // 14 and 8). It follows where the camera stands, not where it looks, so turning the view doesn't swim it
+  // grass), so every blade a clump draws fills some of the picture and a clump needs fewer. It follows where the camera
+  // stands, not where it looks, so turning the view doesn't swim it
   { vec2 vd = uCamPos.xz - pos; vd /= max(length(vd), 1e-3);
     float e = abs(dot(sideR, vd));
     p.xz += vec2(-vd.y, vd.x) * aBlade.x * hwW * widen * 0.8 * smoothstep(0.5, 1.0, e); }
   vCov = 1.0 / widen;
-  // wind bends blades downwind with rolling gust waves
-  float t = aBlade.y;
-  // gusts are patches of noise blown downwind (two scales, so no regular bands); each clump flutters at its own rate
-  float ph = uGrassWind.x, ws = uGrassWind.y;
-  float g1 = vnoise(pos * 0.05 - uWind.xy * ph * 0.9);
-#ifdef G_LITE
-  float g2 = 0.5, wave = g1;   // (one scale of gusts)
-#else
-  float g2 = vnoise(pos * 0.16 + vec2(3.1, 7.7) - uWind.xy * ph * 2.1);
-  float wave = g1 * 0.7 + g2 * 0.3;
-#endif
+  // wind bends blades downwind with rolling gust waves; each clump flutters at its own rate
+  float t = aBlade.y, ws = uGrassWind.y;
+  vec2 gust = textureLod(uGust, (pos - uGustO.xy) * uGustO.z + 0.5, 0.0).rg;
+  float wave = gust.x * 0.7 + gust.y * 0.3;
   float flut = sin(uTime * (1.7 + r3 * 1.6) + r1 * 40.0 + aPos.x * 30.0);
-  float bendAmt = (0.08 + ws * 0.035) * (0.25 + wave * 1.1) + flut * (0.035 + ws * 0.004) * (0.6 + 0.8 * g2);
+  float bendAmt = (0.08 + ws * 0.035) * (0.25 + wave * 1.1) + flut * (0.035 + ws * 0.004) * (0.6 + 0.8 * gust.y);
   vec2 bend = uWind.xy * bendAmt + vec2(-uWind.y, uWind.x) * sin(uTime * (1.1 + r2 * 0.9) + r1 * 23.0) * (0.02 + ws * 0.003);
   for (int i = 0; i < 4; i++) {
     vec2 d = pos - uBenders[i].xy; float l = length(d);
-    float k = uBenders[i].w * smoothstep(uBenders[i].z, 0.0, l);
-    bend += (d / max(l, 0.01)) * k * (0.6 + 0.4 * sin(uTime * 25.0 + l));
+    float q = uBenders[i].w * smoothstep(uBenders[i].z, 0.0, l);
+    bend += (d / max(l, 0.01)) * q * (0.6 + 0.4 * sin(uTime * 25.0 + l));
   }
   float hh = p.y;
   p.xz += bend * t * t * hh;
   p.y *= 1.0 - min(0.6, length(bend) * 0.5 * t);
   vWorld = vec3(pos.x + p.x, h + p.y - 0.03, pos.y + p.z);
-  vec2 side = mat2(c, -s, s, c) * aBlade.zw;
-  vSide = vec3(side.x, 0.0, side.y);
-  vN = normalize(vec3(-side.y, 0.0, side.x) + vec3(bend.x, 0.45, bend.y) * (0.4 + t));
+  vSide = vec3(sideR.x, 0.0, sideR.y);
+  vN = normalize(vec3(-sideR.y, 0.0, sideR.x) + vec3(bend.x, 0.45, bend.y) * (0.4 + t));
   vU = aBlade.x;
   vH = t; vShade = r2;
   vDry = hash12(cell + aPos.xz * 97.0);
-  // regional colour: dry patches and uplands go straw-yellow, the damp low ground lush and dark
-  vRegion = vec2(smoothstep(0.5, 0.78, fld.g) * 0.7 + smoothstep(18.0, 30.0, h) * 0.4, 1.0 - smoothstep(1.5, 6.0, h));
-  // the ground under the clump as TERRAIN_FS colours a meadow (its palette, the dry and damp patches, the sward) from
-  // what this shader has read already: the blades' roots take it, so a tuft stands in the ground it grows from rather
-  // than as a dark spike on it. Not its noise, heath, moss, upland or forest floor: every vertex works this out, and
-  // with them it cost ~0.34 ms at 1920x1080 (M1 Pro)
-#ifdef G_LITE
-  { vec3 g = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, fld.r));   // (the light field's roots: the meadow's ground, sand or snow over it)
-    if (uSand > 0.0) g = mix(g, uPal[5], uSand * 0.8);
-    if (uSnow > 0.0) g = mix(g, vec3(0.57, 0.59, 0.62), uSnow * 0.7);
-    vRoot = g; }
-#else
-  { float green = 1.0 - uSand, canopy = smoothstep(0.15, 0.7, max(veg.r, veg.g));
-    vec3 g = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, fld.r));
-    g = mix(g, uPal[2], smoothstep(0.5, 0.78, fld.g) * 0.6);
-    g = mix(g, vec3(0.07, 0.12, 0.045), vRegion.y * 0.45 * green);
-    float sw = meadow * smoothstep(0.6, 1.2, h) * (1.0 - max(max(gfx.r, gfx.g), gfx.b)) * (1.0 - canopy * 0.85);
-    g = mix(g, mix(uPal[6], uPal[7], vRegion.x), smoothstep(0.2, 0.7, sw) * 0.6);
-    // what lies over it: the desert's drifted sand (thinning to the hardpan in broad patches) and winter's snow (deep in
-    // the drifts, thin where it's scoured) - TERRAIN_FS's amounts on level ground, without their fine noise
-    if (uSand > 0.0) {
-      float pan = smoothstep(0.55, 0.78, vnoise(pos * 0.017 + 21.0) + 0.06);
-      g = mix(g, uPal[5], uSand * clamp(1.0 - pan * 0.7 - canopy * 0.3, 0.0, 1.0));
-    }
-    if (uSnow > 0.0) {
-      float cov = 0.72 + 0.55 * vnoise(pos * 0.035 + 11.0) - canopy * 0.3;
-      g = mix(g, vec3(0.57, 0.59, 0.62), uSnow * smoothstep(0.42, 0.56, cov));
-    }
-    vRoot = g; }
-#endif
-  // flower tips on some near blades, in the same meadow drifts as the ground's wildflowers (never in the far layer:
-  // there they'd alias into bright specks)
+  vRegion = vec2(float(k.w >> 17 & 63u) * (1.1 / 63.0), float(k.w >> 23 & 31u) / 31.0);
+  vRoot = rt.rgb * rt.rgb;
+  // flower tips on some near blades (never further out: there they'd alias into bright specks)
   vFlower = -1.0;
-  if (uNear > 0.5 && vKind != 4 && smoothstep(0.55, 0.78, vnoise(pos * 0.045 + 7.0)) * (1.0 - vRegion.x) > hash12(cell + aBlade.zw * 31.0) * 2.5) vFlower = hash12(cell + 5.3);   // per blade (aBlade.zw is the blade's own)
+  if (uNear > 0.5 && vKind != 4 && float(k.w >> 28) / 15.0 > hash12(cell + aBlade.zw * 31.0) * 2.5) vFlower = hash12(cell + 5.3);   // per blade (aBlade.zw is the blade's own)
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 #ifdef G_LITE
   vCloud = 1.0;   // (no cloud shadow on the light field's blades)
 #else
-  vCloud = cloudShadow(vWorld);
+  // (the map's shadow is the one at the field's height: up or down the slope from there it falls further along the sun's way)
+  vCloud = uSunDir.y > 0.02 ? textureLod(uGust, (pos - uSunDir.xz / uSunDir.y * (h - uGustO.w) - uGustO.xy) * uGustO.z + 0.5, 0.0).b : 1.0;
 #endif
 }`;
 
@@ -2358,6 +2384,7 @@ centroid in vec3 vWorld; centroid in float vH; in float vShade; in float vFlower
 flat in int vKind; in float vHue; in float vCloud; flat in vec3 vRoot;
 uniform vec3 uBlade[2];
 uniform float uRoot;   // 1: the roots take the ground's colour (BF.renderer.grassRoot = 0 to compare)
+uniform float uFarRoot;   // how much of it the far blades take whole
 out vec4 outColor;
 // the sun's shadow on a blade: four taps of the shadow map, each filtered by the hardware, in place of shadowTap's 16
 // (the soft preset's): a blade is a pixel or two across and sways, so the wider kernel showed nowhere on it (~0.1 ms
@@ -2414,7 +2441,8 @@ void main(){
   // shade darker down in the clump; the blade's green and its own light come in up its lower third. Lit as a blade,
   // the bottom of a tuft had been near black whatever stood round it: dark spikes on a lawn. (Not wheat: it stands
   // in its field's soil, which vRoot isn't.)
-  if (vKind != 4) col = mix(col, vRoot * 0.8 * (uAmbSky + uFlashAmb + uSunColor * max(uSunDir.y, 0.0) * sh), (1.0 - smoothstep(0.0, 0.32, vHc)) * uRoot);
+  // (further out the whole blade leans to it: seen from there a meadow is one colour, not dark tufts on a lawn)
+  if (vKind != 4) col = mix(col, vRoot * mix(0.8, 1.0, vHc) * (uAmbSky + uFlashAmb + uSunColor * max(uSunDir.y, 0.0) * sh), max(1.0 - smoothstep(0.0, 0.32, vHc), smoothstep(8.0, 60.0, camD) * uFarRoot) * uRoot);
 #ifndef G_LITE
   col += pointLights(base, n, vWorld);   // (not in the light field: any lamp code makes Apple's compiler slow the whole program)
   vec3 v = normalize(uCamPos - vWorld);
