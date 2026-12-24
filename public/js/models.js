@@ -1726,13 +1726,15 @@ export function tankMg(a, out = [0, 0, 0]) {
   out[0] = TANK_HATCH[0] + ox * c + oz * s; out[1] = TANK_MG[1]; out[2] = TANK_HATCH[2] - ox * s + oz * c;
   return out;
 }
-const mgAt = [0, 0, 0], A_WRECK = MAT.WRECK, AMMOC = [0.1, 0.108, 0.07];
+const mgAt = [0, 0, 0], A_WRECK = MAT.WRECK, AMMOC = [0.1, 0.108, 0.07], LIDC = [0.145, 0.16, 0.105];
 
 // The two sides field different machines on the same mechanicals (same seats, weapons and handling): each entry
 // names the meshes and the few layout numbers that differ. Team 0 gets the first, team 1 the second.
-// (sheet: the mesh prefix of the one modelled in full and drawn with its own texture sheet, once that's here: writeSheetTank)
+// (sheet: the mesh prefix of the one modelled in full and drawn with its own texture sheet, once that's here: writeSheetTank;
+// posts: how high the aerials' mounts stand, from and to, where the mesh leaves a gap in them (the original's springs) or
+// has none (the middle level); lid: the middle of the loader's open hatch lid, which the far mesh is without)
 const TANKS = [
-  { p: 'tank', sheet: 'mbt', wheels: 7, w0: -2.45, dw: 0.82, wy: 0.38, wd: 0.66, idler: [-3.0, 0.66, 0.6], sprocket: [3.0, 0.7, 0.68], mg: 'jeep', stripe: [1.4, 0.36, 0.5], whips: [[0.95, 1.6, 1.45, 1.4], [-0.95, 1.4, 1.7, 1.0]],
+  { p: 'tank', sheet: 'mbt', wheels: 7, w0: -2.45, dw: 0.82, wy: 0.38, wd: 0.66, idler: [-3.0, 0.66, 0.6], sprocket: [3.0, 0.7, 0.68], mg: 'jeep', stripe: [1.4, 0.36, 0.5], whips: [[0.95, 1.6, 1.59, 1.4], [-0.95, 1.4, 1.7, 1.0]], posts: [0.74, 0.93], lid: [-0.62, 1.134, 0.8155],
     path: trackPath([[-2.45, 0.38, 0.36], [2.47, 0.38, 0.36], [3.0, 0.7, 0.37], [-3.0, 0.66, 0.33]]) },
   { p: 'tankb', sheet: 'mbtb', wheels: 6, w0: -2.35, dw: 0.92, wy: 0.42, wd: 0.78, idler: [-3.0, 0.72, 0.6], sprocket: [3.0, 0.74, 0.68], mg: 'jeepb', stripe: [1.5, 0.2, 0.2], whips: [[0.8, 1.4, 1.3, 1.4], [-0.8, 1.2, 1.3, 1.0]],
     path: trackPath([[-2.35, 0.42, 0.42], [2.25, 0.42, 0.42], [3.0, 0.74, 0.37], [-3.0, 0.72, 0.33]]) },
@@ -1772,14 +1774,24 @@ function writeSheetTank(w, v, K, paint, A, band, dead) {
   tankTurretAt(v, dead);
   w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret'), 0, 0, info);
   if (!FAR) {
-    for (const a of K.whips) w.box(vTur, a[0], a[1], a[2], 0.022, a[3], 0.022, DARK, MAT.METAL, CYL);
+    for (const a of K.whips) {
+      w.box(vTur, a[0], a[1], a[2], 0.022, a[3], 0.022, DARK, MAT.METAL, CYL);
+      if (K.posts) w.box(vTur, a[0], (K.posts[0] + K.posts[1]) / 2, a[2], 0.044, K.posts[1] - K.posts[0], 0.044, DARK, metal);
+    }
     if (!dead) pennant(vTur, K.whips[0][0], K.whips[0][1] + K.whips[0][3] * 0.5 - 0.02, K.whips[0][2], v);
   }
   for (const sx of SIDES) w.box(vTur, sx * K.stripe[0], K.stripe[1], K.stripe[2], 0.012, 0.1, 0.4, dead ? DARK : band, dead ? A : MAT.CLOTH);
   joint(vGun, vTur, 0, 0.4, -1.6, 0, dead ? -0.12 : v.gun, 0);
   w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, M('_gun'), 0, 0, info);
   w.box(vGun, 0, 0, v.recoil * 0.45, 1, 1, 1, paint, A, M('_barrel'), 0, 0, info);
+  // the loader's lid, standing open behind him: thin inside the mesh's own where it has one, so the shadow (always the far
+  // mesh's) has it too
+  if (K.lid) { joint(vSub, vTur, K.lid[0], K.lid[1], K.lid[2], 0, 0.12, 0); const d = FAR ? 0.63 : 0.54; w.box(vSub, 0, 0, 0, d, d, FAR ? 0.04 : 0.012, dead ? DARK : LIDC, A, CYL); }
   tankRoofGun(w, v, K, dead);
+  // the roof gun's arm off its ring, going round with it: the mesh's own points ahead, and the far one has none (inside
+  // the mesh's while the gun is ahead too)
+  joint(vSub, vTur, mgAt[0], mgAt[1], mgAt[2], (v.mgYaw ?? v.turret) - v.turret, 0, 0);
+  w.box(vSub, 0, -0.144, 0.155, 0.07, 0.03, 0.33, DARK, metal);
 }
 function writeTankMesh(w, v, paint, A, band, dead) {
   const K = variant(TANKS, v);
