@@ -402,6 +402,18 @@ def ammo(M, w=0.155, h=0.19, l=0.28, mat='olive', label='7.62 MM\n200 CTG'):
         for sx in (-1, 1): text('stencil', label, Matrix.Translation((sx * (w / 2 + 0.0035), h * 0.42, 0)) @ ry(sx * math.pi / 2), 0.036)
     stamp(('ammo', w, h, l, label), make, M, {'m': mat})
 
+def gpu(scene):
+    """Cycles on whatever graphics card there is (Metal on a Mac, CUDA on an NVIDIA one, ...), or on the processor: what it found"""
+    p = bpy.context.preferences.addons['cycles'].preferences
+    for t in ('METAL', 'CUDA', 'HIP', 'ONEAPI'):
+        try: p.compute_device_type = t
+        except TypeError: continue   # (a kind this Blender wasn't built with)
+        p.get_devices()
+        if not any(d.type == t for d in p.devices): continue
+        for d in p.devices: d.use = d.type == t
+        scene.cycles.device = 'GPU'; return t
+    scene.cycles.device = 'CPU'; return 'CPU'
+
 def finish(coll=None, smooth=32):
     """every joint's materials as objects, in Blender's axes, each about its joint's own origin"""
     out = []; coll = coll or bpy.context.scene.collection

@@ -1,11 +1,13 @@
 """Pictures of a vehicle's original: blender -b <original.blend> --python shots.py -- <out dir> [view,view] [--clay] [--size 1600] [--samples 64]
-or of one of the game's levels under its baked sheet: blender -b <low.blend> --python shots.py -- <out dir> [views] --level 0 [--maps <bake dir>] (none: plain grey)"""
-import bpy, math, sys, os
+or of one of the game's levels under its baked sheet: blender -b <low.blend> --python shots.py -- <out dir> [views] --level 0 [--maps <bake dir>] (none: plain grey)
+--module tankb: another vehicle's than the Vael tank's; --camo <name>: painted otherwise than its own (paint.py CAMO)"""
+import bpy, math, sys, os, importlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mathutils import Matrix, Vector
-import tank as T
+import kit
 args = sys.argv[sys.argv.index('--') + 1:]
 def opt(n, v): return type(v)(args[args.index(n) + 1]) if n in args else v
+T = importlib.import_module(opt('--module', 'tank'))
 out = args[0]; os.makedirs(out, exist_ok=True); want = args[1].split(',') if len(args) > 1 and not args[1].startswith('--') else None
 SC = bpy.context.scene; B = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))   # the game's axes to Blender's
 def b(p): return Vector((p[0], -p[2], p[1]))
@@ -27,10 +29,10 @@ def assemble():
     for sx in (-1, 1):
         S = Matrix.Translation((sx * 1.45, 0, 0)) @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix())
         for i, (y, z) in enumerate(T.WHEELS): place('wheel', Matrix.Translation((sx * 1.45, y, z)) @ Matrix.Rotation(i * 1.3, 4, 'X') @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix()))
-        place('wheel', Matrix.Translation((sx * 1.45, *T.IDLER)) @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix()) @ Matrix.Diagonal((1, 0.6 / 0.66, 0.6 / 0.66, 1)))
+        place('wheel', Matrix.Translation((sx * 1.45, *T.IDLER)) @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix()) @ Matrix.Diagonal((1, 0.6 / T.WHEEL_D, 0.6 / T.WHEEL_D, 1)))
         place('sprocket', Matrix.Translation((sx * 1.45, *T.SPROCKET)) @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix()))
         # the track, as trackPath / trackLinks in public/js/models.js lay it
-        C = [(-2.45, 0.38, 0.36), (2.47, 0.38, 0.36), (3.0, 0.7, 0.37), (-3.0, 0.66, 0.33)]; psi = []; segs = []; L = 0
+        C = T.PATH; psi = []; segs = []; L = 0
         for i in range(4):
             a, c = C[i], C[(i + 1) % 4]; dz, dy = c[0] - a[0], c[1] - a[1]; p = math.atan2(dy, dz) + math.asin((a[2] - c[2]) / math.hypot(dz, dy))
             while i and p < psi[-1]: p += math.tau
@@ -86,22 +88,21 @@ def world():
     s = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN')); s.data.energy = 4.2; s.data.angle = 0.02; s.data.color = (1, 0.93, 0.83); s.rotation_euler = (math.radians(48), math.radians(6), math.radians(opt('--sun', 215.0))); SC.collection.objects.link(s)
     bpy.ops.mesh.primitive_plane_add(size=80, location=(0, 0, -0.035)); m = bpy.data.materials.new('floor'); m.use_nodes = True; m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.3, 0.29, 0.27, 1); m.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.95; bpy.context.object.data.materials.append(m)
 
-VIEWS = dict(lid=((-0.4, 2.9, -1.6), (-0.62, 2.55, 0.6), 45), front=((5.6, 3.0, -8.4), (0, 1.0, -0.6), 35), rear=((-5.8, 3.4, 8.0), (0, 1.05, 0.3), 35), side=((11.5, 1.8, 0), (0, 1.15, -0.55), 38), top=((3.6, 7.6, 2.6), (0, 1.3, -0.3), 40),
+VIEWS = dict(lid=((-0.4, 2.9, -1.6), (-0.62, 2.55, 0.6), 45), front=((5.6, 3.0, -8.4), (0, 1.0, -0.6), 35), rear=((-5.8, 3.4, 8.0), (0, 1.05, 0.3), 35), side=((11.5, 1.8, 0), (0, 1.15, -0.55), 38), left=((-5.6, 2.6, -8.4), (0, 1.0, -0.6), 35), top=((3.6, 7.6, 2.6), (0, 1.3, -0.3), 40),
     bow=((2.6, 2.3, -5.6), (0.55, 1.0, -2.6), 45), roof=((-2.6, 3.9, 2.9), (0.0, 2.25, 0.3), 45), bustle=((2.4, 3.4, 5.0), (0.2, 2.0, 2.0), 45), stern=((-2.2, 2.0, 6.2), (0.15, 1.1, 3.0), 45),
     wheels=((-4.4, 1.0, 3.6), (-1.6, 0.65, 1.7), 42), cheek=((3.6, 2.3, -3.6), (0.95, 1.85, -1.3), 50), fender=((-3.4, 2.9, 1.6), (-1.4, 1.5, 0.4), 45), deck=((0.6, 4.2, 3.9), (0.1, 1.5, 1.9), 45), muzzle=((1.0, 2.25, -7.2), (0, 1.95, -6.1), 50), hatch=((-0.2, 2.9, -1.4), (-0.55, 2.3, 0.35), 45))
 def shoot():
     cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); SC.collection.objects.link(cam); SC.camera = cam; n = opt('--size', 1600)
-    SC.render.engine = 'CYCLES'; cy = SC.cycles; cy.samples = opt('--samples', 48); cy.use_denoising = True; cy.device = 'GPU'
-    p = bpy.context.preferences.addons['cycles'].preferences; p.compute_device_type = 'METAL'; p.get_devices()
-    for d in p.devices: d.use = d.type == 'METAL'
+    SC.render.engine = 'CYCLES'; cy = SC.cycles; cy.samples = opt('--samples', 48); cy.use_denoising = True; print('ON', kit.gpu(SC), flush=True)
     SC.render.resolution_x = n; SC.render.resolution_y = round(n * 0.66); SC.view_settings.view_transform = 'AgX'; SC.view_settings.look = 'AgX - Medium High Contrast'; SC.view_settings.exposure = opt('--ev', 0.35)
     SC.render.use_persistent_data = True; SC.render.image_settings.file_format = 'JPEG'; SC.render.image_settings.quality = 93
     for k in (want or VIEWS):
         e, t, l = VIEWS[k]; e, t = b(e), b(t); cam.location = e; cam.rotation_euler = (t - e).to_track_quat('-Z', 'Y').to_euler(); cam.data.lens = l; SC.render.filepath = os.path.join(out, k + '.jpg'); bpy.ops.render.render(write_still=True)
 
 if __name__ == '__main__':
+    import paint; paint.LOOK = opt('--camo', T.CAMO)
     if LEVEL >= 0: sheet(opt('--maps', '')); plain()
     elif '--clay' in args: plain()
     else:
-        import paint; paint.dress()
+        paint.dress()
     assemble(); world(); shoot()

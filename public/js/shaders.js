@@ -1871,6 +1871,7 @@ ${COMMON}
 in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale; in float vAO; in float vInfo; in vec2 vUV;
 uniform sampler2D uSheetA, uSheetN;
 uniform float uBackFaces;   // (the model lab's, as BOX_FS)
+uniform float uStripe;      // 1: this sheet's vehicles wear tiger stripe, 0: the three-tone patches (renderer.js STRIPED)
 layout(location=0) out vec4 outColor;
 layout(location=1) out vec4 oMask;
 uniform vec2 uMask;
@@ -1895,15 +1896,23 @@ void main(){
     glow = vec3(1.5, 0.3, 0.045) * smoothstep(0.87, 0.97, vnoise(q.xz * 2.4 + vec2(q.y * 3.0, uTime * 0.2))) * (1.0 - ao) * (1.0 - ao) * 0.8;   // embers down in the gaps
     rough = 0.8 + 0.15 * fine; ao *= ao;
   } else if (paint > 0.0) {
-    // the camouflage: three tones of the side's paint in broad hard-edged patches, laid in the part's own space (so it
-    // sits still on it) and shifted by the vehicle (vInfo), warped so no edge runs straight
-    vec3 c = vColor.rgb, k = q * 1.0 + vec3(vInfo * 7.3, 0.0, vInfo * 4.1);
-    vec2 w = vec2(vnoise(k.zy * 1.9 + 3.1), vnoise(k.xz * 1.9 + 8.7)) - 0.5;
-    float g1 = vnoise(vec2(k.z * 0.85 + k.x * 0.42, k.y * 0.95 - k.x * 0.62) + w * 0.75);
-    float g2 = vnoise(vec2(k.z * 0.8 - k.x * 0.5 + 17.0, k.y * 0.9 + k.x * 0.55 + 5.0) + w.yx * 0.75);
+    // the camouflage: three tones of the side's paint, laid in the part's own space (so it sits still on it) and shifted
+    // by the vehicle (vInfo): broad hard-edged patches, warped so no edge runs straight, or stripes
+    vec3 c = vColor.rgb, k = q * 1.0 + vec3(vInfo * 7.3, 0.0, vInfo * 4.1), camo;
     float e = 0.012 + (length(dx) + length(dy)) * 0.6;   // (an edge a pixel wide at least)
-    vec3 camo = mix(c * vec3(0.92, 0.9, 0.78), c * vec3(0.37, 0.4, 0.33), smoothstep(0.6 - e, 0.6 + e, g1));
-    camo = mix(camo, c * vec3(0.78, 0.5, 0.42), smoothstep(0.64 - e, 0.64 + e, g2));
+    if (uStripe > 0.5) {   // tiger stripe, as the Kessar soldiers wear (SKIN_FS): dark strokes running round the vehicle, each broken into lengths of a ragged width, over a ground in two tones
+      float b = k.y * 2.0 - k.z * 4.6 + (vnoise(vec2(k.x - k.z * 0.5, k.y * 1.3 + k.z * 0.6) * 1.15 + 3.1) - 0.5) * 4.6 + (vnoise(vec2(k.x + k.z * 0.8, k.y - k.z * 0.7) * 3.4 + 8.7) - 0.5) * 2.1;
+      float row = floor(b), st = abs(b - row - 0.5) * 2.0, u = k.x - k.y, es = min(e * 6.0, 0.5);
+      float run = vnoise(vec2(u * 2.1 + row * 3.1, row * 1.7 + 0.5)), wide = 0.2 + 0.58 * vnoise(vec2(u * 4.6 + row * 3.1, row * 1.7 + 20.5));
+      camo = mix(c * vec3(0.92, 0.9, 0.78), c * vec3(0.5, 0.54, 0.4), smoothstep(0.56 - e, 0.56 + e, vnoise(vec2(k.z * 1.7 + k.x * 0.9, k.y * 1.9 - k.x * 1.3) + 17.0)));
+      camo = mix(camo, c * vec3(0.148, 0.153, 0.144), smoothstep(-es, es, wide * smoothstep(0.3, 0.46, run) - st - 0.04));
+    } else {
+      vec2 w = vec2(vnoise(k.zy * 1.9 + 3.1), vnoise(k.xz * 1.9 + 8.7)) - 0.5;
+      float g1 = vnoise(vec2(k.z * 0.85 + k.x * 0.42, k.y * 0.95 - k.x * 0.62) + w * 0.75);
+      float g2 = vnoise(vec2(k.z * 0.8 - k.x * 0.5 + 17.0, k.y * 0.9 + k.x * 0.55 + 5.0) + w.yx * 0.75);
+      camo = mix(c * vec3(0.92, 0.9, 0.78), c * vec3(0.37, 0.4, 0.33), smoothstep(0.6 - e, 0.6 + e, g1));
+      camo = mix(camo, c * vec3(0.78, 0.5, 0.42), smoothstep(0.64 - e, 0.64 + e, g2));
+    }
     if (uSnow > 0.0) {   // whitewash brushed over it for the winter, worn off along the edges and where the crew climb
       float wash = smoothstep(0.36, 0.5, vnoise(k.zy * 1.4 + k.x * 1.1 + 21.0) * 0.6 + vnoise(k.xz * 5.0 + k.y * 6.0) * 0.4) * smoothstep(0.55, 0.85, paint * ao);
       camo = mix(camo, vec3(0.5, 0.51, 0.51), wash * 0.82 * uSnow);

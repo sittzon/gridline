@@ -4,7 +4,7 @@ _l2, nine floats a vertex (pos3 normal3 ao1 uv2: `s` 9, `sheet` the prefix); the
 Maps: veh_<prefix>_albedo.webp and _normal.webp, and _1k of each. Albedo: what isn't paint in rgb (sRGB), how much of the
 vehicle's paint shows in a (/ PAINT_MAX: the game lays its camouflage there, colour = rgb + a * PAINT_MAX * paint).
 Normal: the tangent normal in rg, the roughness in b, the occlusion in a. The first row is v = 0."""
-import bpy, sys, os, json, subprocess, math, time
+import bpy, sys, os, json, subprocess, math, time, zlib, struct
 import numpy as np
 args = sys.argv[sys.argv.index('--') + 1:]; low, bake, out, pre = os.path.abspath(args[0]), args[1], args[2], args[3]; os.makedirs(out, exist_ok=True); t0 = time.time()
 def opt(n, v): return type(v)(args[args.index(n) + 1]) if n in args else v
@@ -34,6 +34,10 @@ def fill(a, w):
     """what no ray found takes its neighbours' (each mip level's gaps from the level below it): no dark seams, at any distance"""
     if a.shape[0] == 1: return a
     b = fill(*halve(a, w)); return np.where(w[..., None] > 0, a, b.repeat(2, 0).repeat(2, 1))
+def png(path, px):
+    """RGBA bytes as a PNG (cwebp on Windows reads no PAM)"""
+    h, w = px.shape[:2]; part = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d)); rows = np.concatenate([np.zeros((h, 1), np.uint8), px.reshape(h, w * 4)], 1).tobytes()
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + part(b'IDAT', zlib.compress(rows, 1)) + part(b'IEND', b''))
 def maps():
     L = {k: np.load(os.path.join(bake, k + '.npy')).astype(np.float32) for k in ('colour', 'rest', 'normal')}; r = L['rest']; w = (r[..., 0] > 1.5).astype(np.float32); n = L['normal'] * 2 - 1
     paint = np.clip(r[..., :1] - 2, 0, 1); a = np.concatenate([np.clip(L['colour'], 0, 1), paint, n, r[..., 1:3]], 2); del L
@@ -44,8 +48,8 @@ def maps():
         rough = np.clip(np.sqrt(m[..., 7:8] ** 2 + np.clip(1 - l, 0, 0.35) * 0.5), 0.04, 1)   # (what's too fine for a texel makes it rougher)
         lin = m[..., :3]; srgb = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(np.maximum(lin, 1e-8), 1 / 2.4) - 0.055)
         for kind, px, aq in (('albedo', np.concatenate([srgb, m[..., 3:4]], 2), opt('--aq', 60)), ('normal', np.concatenate([N[..., :2] * 0.5 + 0.5, rough, m[..., 8:9]], 2), opt('--aq', 60))):
-            f = os.path.join(out, f'veh_{pre}_{kind}{tail}'); open(f + '.pam', 'wb').write(f'P7\nWIDTH {size}\nHEIGHT {size}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n'.encode() + np.round(np.clip(px, 0, 1) * 255).astype(np.uint8).tobytes())
-            subprocess.run(['cwebp', '-quiet', '-exact', '-m', '6', '-sharp_yuv', '-q', str(q), '-alpha_q', str(aq), f + '.pam', '-o', f + '.webp'], check=True); os.remove(f + '.pam'); print(f'{os.path.basename(f)}.webp {os.path.getsize(f + ".webp") / 1e6:.2f} MB', flush=True)
+            f = os.path.join(out, f'veh_{pre}_{kind}{tail}'); png(f + '.png', np.round(np.clip(px, 0, 1) * 255).astype(np.uint8))
+            subprocess.run(['cwebp', '-quiet', '-exact', '-m', '6', '-sharp_yuv', '-q', str(q), '-alpha_q', str(aq), f + '.png', '-o', f + '.webp'], check=True); os.remove(f + '.png'); print(f'{os.path.basename(f)}.webp {os.path.getsize(f + ".webp") / 1e6:.2f} MB', flush=True)
     print(f'MAPS {had * 100:.0f}% of the texels baked, {time.time() - t0:.0f} s', flush=True)
 if '--maps' not in args: meshes()
 if '--meshes' not in args: maps()

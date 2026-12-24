@@ -1734,7 +1734,7 @@ const mgAt = [0, 0, 0], A_WRECK = MAT.WRECK, AMMOC = [0.1, 0.108, 0.07];
 const TANKS = [
   { p: 'tank', sheet: 'mbt', wheels: 7, w0: -2.45, dw: 0.82, wy: 0.38, wd: 0.66, idler: [-3.0, 0.66, 0.6], sprocket: [3.0, 0.7, 0.68], mg: 'jeep', stripe: [1.4, 0.36, 0.5], whips: [[0.95, 1.6, 1.45, 1.4], [-0.95, 1.4, 1.7, 1.0]],
     path: trackPath([[-2.45, 0.38, 0.36], [2.47, 0.38, 0.36], [3.0, 0.7, 0.37], [-3.0, 0.66, 0.33]]) },
-  { p: 'tankb', wheels: 6, w0: -2.35, dw: 0.92, wy: 0.42, wd: 0.78, idler: [-3.0, 0.72, 0.6], sprocket: [3.0, 0.74, 0.68], mg: 'jeepb', stripe: [1.5, 0.2, 0.2], whips: [[0.8, 1.4, 1.3, 1.4], [-0.8, 1.2, 1.3, 1.0]],
+  { p: 'tankb', sheet: 'mbtb', wheels: 6, w0: -2.35, dw: 0.92, wy: 0.42, wd: 0.78, idler: [-3.0, 0.72, 0.6], sprocket: [3.0, 0.74, 0.68], mg: 'jeepb', stripe: [1.5, 0.2, 0.2], whips: [[0.8, 1.4, 1.3, 1.4], [-0.8, 1.2, 1.3, 1.0]],
     path: trackPath([[-2.35, 0.42, 0.42], [2.25, 0.42, 0.42], [3.0, 0.74, 0.37], [-3.0, 0.72, 0.33]]) },
 ];
 const variant = (list, v) => ((v.make ?? v.team) === 1 && MESH[list[1].p + (list === JEEPS ? '_body' : list === TANKS ? '_hull' : '_body')] !== undefined ? list[1] : list[0]);
