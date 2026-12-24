@@ -484,7 +484,8 @@ vec4 hdGround(int L, vec2 p) {   // a flat layer on the ground (u along x, v alo
 // on steep ground, laid on from the three axes (only those the face turns to: one tap on most of the ground)
 vec4 hdTri(int L, vec3 wp, vec3 ng) {
   float s = uHdL[L].w;
-  vec3 w = pow(abs(ng), vec3(4.0)); w /= w.x + w.y + w.z;
+  // (never from an axis the face itself lies along, whatever its smoothed normal says: drawn out, the photograph was lines)
+  vec3 fn = abs(cross(gWdx, gWdy)), w = pow(abs(ng), vec3(4.0)) * smoothstep(0.12, 0.45, fn / max(length(fn), 1e-12)) + 1e-5; w /= w.x + w.y + w.z;
   vec4 c = vec4(0.0); vec3 q = vec3(0.0), nb; float sum = 0.0;
   if (w.x > 0.02) { c += hdTap(L, vec2(wp.z, -wp.y) * s, vec2(gWdx.z, -gWdx.y) * s, vec2(gWdy.z, -gWdy.y) * s, nb) * w.x; q += vec3(0.0, -nb.y, nb.x) * w.x; sum += w.x; }
   if (w.y > 0.02) { c += hdTap(L, wp.xz * s, gWdx.xz * s, gWdy.xz * s, nb) * w.y; q += vec3(nb.x, 0.0, nb.y) * w.y; sum += w.y; }
@@ -543,12 +544,14 @@ vec4 vnoise3D(vec3 q){
 const mat3 ROCK_R = mat3(0.7834, 0.2392, 0.5736, -0.2924, 0.9563, 0.0, -0.5485, -0.1677, 0.8192);
 // broken rock: noise that is flat within each of the space's tetrahedra (four corners, no easing), so a face is cut into
 // planes meeting at hard edges. x: the value, yzw: d/dq, one slope a plane. (The grid is slanted, as simplex noise's is: a
-// face square to an upright one showed its cells as rows of squares)
-vec4 rockFacet(vec3 q){
+// face square to an upright one showed its cells as rows of squares). w: how far inside its plane, 0 at an edge
+vec4 rockFacet(vec3 q, out float w){
   q += (q.x + q.y + q.z) / 3.0;
   vec3 i = floor(q), f = q - i, g = step(f.yzx, f), l = (1.0 - g).zxy, i1 = min(g, l), i2 = max(g, l);
   float a = hash13(i), b = hash13(i + i1), c = hash13(i + i2), d = hash13(i + 1.0);
   vec3 s = i1 * (b - a) + (i2 - i1) * (c - b) + (1.0 - i2) * (d - c);
+  float hi = max(f.x, max(f.y, f.z)), lo = min(f.x, min(f.y, f.z)), mid = f.x + f.y + f.z - hi - lo;
+  w = min(min(1.0 - hi, hi - mid), min(mid - lo, lo));
   return vec4(a + dot(s, f), s + (d - a) / 3.0);
 }
 void main(){
@@ -568,7 +571,7 @@ void main(){
   float steep = 1.0 - vNormal.y;   // 0.13 ~ 30 deg, 0.26 ~ 42 deg
   float flatK = 1.0 - smoothstep(0.12, 0.3, steep);   // (the detail laid over the plan gives way on steep ground: it smears there)
   vec2 dn = ((d1.rg - 0.5) * 0.6 + (d2.rg - 0.5) * 0.55) * 2.0 * pk * flatK;
-  float tone = mix(0.5, d1.b * 0.55 + d2.b * 0.45, dk * pk);
+  float tone = mix(0.5, d1.b * 0.55 + d2.b * 0.45, dk * pk * mix(0.15, 1.0, flatK));
   float stoneM = max(d1.a, d2.a * 0.8) * dk * pk * flatK;
   vec2 guv = (p + uMapSize * 0.5) / uMapSize;
   vec4 gfx = texture(uGroundFx, guv);
@@ -584,44 +587,70 @@ void main(){
   vec3 n = normalize(vNormal + vec3(-hg.x, 0.0, -hg.y) * 0.9 + vec3(gx, 0.0, gz) * 3.0 + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
 #endif
   // steep ground is rock, in relief at every size alike, as broken rock is: buttresses and gullies (~14 m, drawn out down
-  // the face), crags (~6 m, upright), blocks (~2 m), and near, knobs (~1 m) and the baked detail laid on from the sides.
-  // Each is noise in space, bent by another size, so nothing repeats and nothing lines up
+  // the face), crags (~6 m, upright), blocks (~2 m), and near, weathered lumps and creases and the baked
+  // detail laid on from the sides. Each is noise in space, bent by another size, so nothing repeats and nothing lines up.
+  // Far off the planes carry their own shades, which model the mountain; near, flat shades with hard edges read as
+  // camouflage, so there the shades close up (off), the edges round off and the creases take over
   float rk = smoothstep(0.09, 0.24, steep), rkMass = 0.5, rkTone = 1.0, rkBed = 0.5, rkMoss = 0.0;
   if (rk > 0.0) {
     rkMass = vnoise(p * 0.019 + 3.7) * 0.7 + vnoise(p * 0.047 + wp.y * 0.02) * 0.3;   // what differs from one mountainside to the next (~50 m)
     vec3 q = ROCK_R * wp;
     vec4 a = vnoise3D(wp * vec3(0.085, 0.032, 0.085) + rkMass * 2.0), e = vec4(0.5, 0.0, 0.0, 0.0);
     vec3 g = a.yzw * vec3(0.45, 0.17, 0.45);
-    float fk = mix(0.4, 1.0, smoothstep(3.0, 30.0, camD));   // (the planes softer close to: their edges are drawn, not modelled)
+    float off = smoothstep(15.0, 160.0, camD), by = smoothstep(2.0, 16.0, camD), fk = mix(0.3, 0.75, by) + 0.25 * off, grain = 0.0, sharp = 1.0, we, wc;
 #ifndef T_LITE   // (their edges ragged: the space they're cut from bent by a finer noise, whose own relief shows near)
     vec4 h = vnoise3D(q.yzx * 0.85 + a.x * 5.0);
+    sharp = mix(0.25, 1.0, smoothstep(3.0, 11.0, camD));   // (its planes' edges rounded close by, over a broad band: a narrow one further off, and the lite variant's straight ones, showed as stars of lines)
     q += h.wyz * 0.3 + (h.x - 0.5) * 0.45;
     g += (h.wyz * ROCK_R) * 0.22 * (1.0 - smoothstep(60.0, 160.0, camD)) * pk;
+    grain = (h.x - 0.5) * 0.4 * dk * pk;
 #endif
+    if (dk > 0.0) {   // (the ground's own detail, from the side the face turns to: two taps at sizes that don't fit each other, the lite variant the nearer side's alone. Not its stones: on a face they were pocks)
+      vec3 an = abs(cross(gWdx, gWdy)); float ax = smoothstep(0.35, 0.65, an.x / max(an.x + an.z, 1e-9));   // (the face's own way, not the smoothed normal's: where they differ the detail was drawn out into lines)
+#ifdef T_LITE
+      ax = step(0.5, ax);
+      vec2 tu = ax > 0.5 ? wp.zy * 0.23 : wp.xy * 0.19 + 0.4, tdx = ax > 0.5 ? gWdx.zy * 0.23 : gWdx.xy * 0.19, tdy = ax > 0.5 ? gWdy.zy * 0.23 : gWdy.xy * 0.19;
+      vec4 t = textureGrad(uDetail, tu, tdx, tdy);
+#else
+      vec4 tx = textureGrad(uDetail, wp.zy * 0.23, gWdx.zy * 0.23, gWdy.zy * 0.23), tz = textureGrad(uDetail, wp.xy * 0.19 + 0.4, gWdx.xy * 0.19, gWdy.xy * 0.19);
+      vec4 t = mix(tz, tx, ax);
+#endif
+      t.rgb = mix(t.rgb, vec3(0.5), t.a * 0.8); vec2 tn = (t.rg - 0.5) * 0.9 * dk * pk;
+      g += vec3(tn.x * (1.0 - ax), tn.y, tn.x * ax);
+      grain += (t.b - 0.5) * 0.8 * dk * pk;
+    }
+    float up = -g.y;   // (how far the smooth relief turns the face up)
     float nk = 1.0 - smoothstep(140.0, 320.0, camD);
     if (nk > 0.0) {
-      e = rockFacet(q.zxy * vec3(0.52, 0.45, 0.4) + a.zwy * 0.9);
+      e = rockFacet(q.zxy * vec3(0.52, 0.45, 0.4) + a.zwy * 0.9, we);
       e = vec4(0.5 + (e.x - 0.5) * nk, e.yzw * nk);
-      g += (e.zwy * ROCK_R) * 0.42 * fk * mix(0.6, 1.0, pk);
+      g += (e.zwy * ROCK_R) * 0.42 * fk * mix(0.6, 1.0, pk) * mix(smoothstep(-0.02, 0.2, we), 1.0, sharp);
     }
-    vec4 c = rockFacet(q * vec3(0.2, 0.115, 0.17) + a.yzw * 0.5 + e.yzw * 0.16);   // (its edges broken by the blocks)
-    g += c.yzw * ROCK_R * vec3(0.5, 0.36, 0.5) * fk;
-    rkTone = mix(0.7, 1.18, a.x) * mix(0.74, 1.18, c.x) * mix(1.0, mix(0.72, 1.24, e.x), pk * fk);
-    float b = q.y + rkMass * 30.0 + c.x * 1.6 + e.x * 0.7;   // the height in the beds, folded with the massif and broken at the blocks
-    rkBed = vnoise(vec2(b * 0.3, q.x * 0.025)) * 0.6 + vnoise(vec2(b * 0.95, q.z * 0.05 + 9.0)) * 0.4;   // beds of uneven thickness, each dying out along its length
+    vec4 c = rockFacet(q * vec3(0.2, 0.115, 0.17) + a.yzw * 0.5 + (e.x - 0.5) * vec3(0.4, 0.3, 0.45), wc);   // (its edges broken by the blocks)
+    g += c.yzw * ROCK_R * vec3(0.5, 0.36, 0.5) * fk * mix(smoothstep(-0.01, 0.1, wc), 1.0, sharp);
 #ifndef T_LITE
-    if (dk > 0.0) {   // (the ground's own detail, from the side the face turns to: two taps at sizes that don't fit each other)
-      vec3 an = abs(vNormal); float ax = smoothstep(0.35, 0.65, an.x / max(an.x + an.z, 1e-3));
-      vec4 tx = textureGrad(uDetail, wp.zy * 0.23, gWdx.zy * 0.23, gWdy.zy * 0.23), tz = textureGrad(uDetail, wp.xy * 0.19 + 0.4, gWdx.xy * 0.19, gWdy.xy * 0.19);
-      vec4 t = mix(tz, tx, ax); vec2 tn = (t.rg - 0.5) * 0.9 * dk * pk;
-      g += vec3(tn.x * (1.0 - ax), tn.y, tn.x * ax);
-      rkTone *= 1.0 + ((h.x - 0.5) * 0.4 + (t.b - 0.5) * 0.7) * dk * pk;
+    float ck = (1.0 - smoothstep(9.0, 36.0, camD)) * mix(0.5, 1.0, pk);
+    if (ck > 0.0) {   // weathered lumps with creases between them, ~1 m and ~0.35 m, drawn out along the beds and broken at the blocks' edges: smooth noise folded at its middle
+      vec3 qb = ROCK_R * wp + (h.x - 0.5) * 0.5 + e.zwy * 0.32 + c.yzw * 0.25;   // (not q: bent by the finer noise's slope, the creases curled)
+      vec4 d = vnoise3D(qb * vec3(0.95, 1.6, 1.15) + 17.0); float s = d.x * 2.0 - 1.0;   // (s: which side of the crease, turning over it and not at a stroke)
+      g += (vec3(d.y, d.z * 1.6, d.w) * ROCK_R) * clamp(s * 14.0, -1.0, 1.0) * 0.27 * ck;
+      float cg = smoothstep(0.25, 0.65, h.x);   // (dark in them here and there: whole, in the shade where only that shows them, they were worms)
+      grain += ((smoothstep(0.0, 0.14, abs(s)) - 0.9) * 0.45 * cg + (abs(s) - 0.35) * 0.3) * ck;
+      ck *= 1.0 - smoothstep(5.0, 15.0, camD);
+      if (ck > 0.0 && uHd < 0.5) {   // (the photographs have the small ones)
+        d = vnoise3D(qb.zyx * vec3(2.9, 4.4, 3.3) + d.x * 0.8); s = d.x * 2.0 - 1.0;
+        g += (vec3(d.w, d.z, d.y) * ROCK_R) * clamp(s * 14.0, -1.0, 1.0) * 0.27 * ck;
+        grain += ((smoothstep(0.0, 0.16, abs(s)) - 0.9) * 0.35 * (1.0 - cg * 0.6) + (abs(s) - 0.35) * 0.25) * ck;
+      }
     }
 #endif
+    rkTone = mix(0.7, 1.18, a.x) * mix(1.0, mix(0.74, 1.18, c.x), mix(0.45, 1.0, off)) * mix(1.0, mix(0.72, 1.24, e.x), pk * mix(0.35, 1.0, off)) * (1.0 + grain);
+    float b = q.y + rkMass * 30.0 + c.x * 1.6 + e.x * 0.7;   // the height in the beds, folded with the massif and broken at the blocks
+    rkBed = vnoise(vec2(b * 0.3, q.x * 0.025)) * 0.6 + vnoise(vec2(b * 0.95, q.z * 0.05 + 9.0)) * 0.4;   // beds of uneven thickness, each dying out along its length
     g -= vNormal * dot(g, vNormal);
     n = normalize(n - g * rk);
-    // moss and lichen: in patches, the more where the relief turns the face up
-    rkMoss = smoothstep(0.5, 0.95, vnoise(p * 0.11 + wp.y * 0.13 + 13.0) + (n.y - vNormal.y) * 1.1 + (e.x - 0.5) * 0.3 + (0.5 - rkMass) * 0.4) * (1.0 - uSand);
+    // moss and lichen: in patches with ragged edges, the more where the relief turns the face up
+    rkMoss = smoothstep(0.5, 0.95, vnoise(p * 0.11 + wp.y * 0.13 + 13.0) + mix(up * 0.9, (n.y - vNormal.y) * 0.8, off * 0.5) + grain * 0.9 + (0.5 - rkMass) * 0.4) * (1.0 - uSand);
   }
   float n1 = fld.r, n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
   vec3 grass = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, n1)) * (0.8 + 0.35 * n2);   // (uPal: the biome's palette)
