@@ -81,3 +81,17 @@ test('steps a device measured no cheaper are left out, over its views and runs',
   assert.deepEqual(uselessSteps([table([10, 30, 30, 30, 30, 30, 30, 30, 30, 30])]), defs.slice(1));
   assert.deepEqual(uselessSteps([]), []);
 });
+
+test('a quality step leaves the frame just drawn alone: its size follows as the next one starts', async () => {
+  // (the governor steps after a frame; resized there, the player saw that frame at the new step's scale for a refresh)
+  const { registerHooks } = await import('node:module'), root = new URL('..', import.meta.url);
+  const hooks = registerHooks({ resolve: (q, c, next) => next(/^\/(fieldkit|shared)\//.test(q) ? new URL('.' + q, root).href : q, c) });   // (the browser's absolute imports)
+  const { Renderer } = await import('../public/js/renderer.js').finally(() => hooks.deregister());
+  const r = Object.assign(Object.create(Renderer.prototype), { qualityName: 'high', postFx: { aa: 'both' }, withPost: (q) => q, createShadowMap() {} });
+  let resized = 0; r.resize = () => { resized++; };
+  assert.ok(r.setStep('high', 0)); const full = r.q.msaa;
+  assert.ok(r.setStep('high', 4)); assert.notEqual(r.q.msaa, full, 'a step that switches MSAA');
+  assert.equal(resized, 0);
+  const src = fs.readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');
+  assert.match(src, /this\.usePresetFor\([^\n]*\);\n\s*this\.resize\(\);/, 'render() sizes its targets itself, after the preset is settled');
+});

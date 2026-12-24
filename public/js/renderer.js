@@ -1049,7 +1049,8 @@ export class Renderer {
     const prev = this.q;
     this.q = this.withPost({ ...withRelief(QUALITY[this.viewPreset || this.stepPreset || this.qualityName], this.relief || 0, this.stepTerrainLite), bags: QUALITY[this.qualityName].bags });
     if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
-    if (!prev || prev.msaa !== this.q.msaa || !!this.taaHist !== !!this.taa || (this.taa && this.up !== this.upscale)) this.resize();
+    // (the targets follow at the next frame's own resize(), before it's drawn: the governor steps right after a frame, and
+    // resized there, that frame was shown at the new step's scale - stretched, or small in a corner of a black screen)
   }
   // a level that changes nothing on this preset (the low one has no MSAA or dense grass to give up) is passed over
   // in the direction of travel: false when there's nothing to change that way

@@ -10658,7 +10658,7 @@ function adaptResolution(dt, workMs) {
   noteGpuFrame();
   gov?.frame(dt * 1000, workMs, { hold: !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest });
   // a phone's targets fitted to a step down, once it's safe to allocate (targetScale)
-  if (gov && fitTargets() && !renderer.benchSync && !shotTest && renderer.absScale != null && renderer.maxScale > renderer.absScale * 1.001 && (!G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen)) { renderer.maxScale = renderer.absScale; renderer.resize(); }
+  if (gov && fitTargets() && !renderer.benchSync && !shotTest && renderer.absScale != null && renderer.maxScale > renderer.absScale * 1.001 && (!G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen)) renderer.maxScale = renderer.absScale;   // (allocated as the next frame starts: here it had cleared the one just drawn)
 }
 // what Auto chose, for the settings panel: "60 fps · 1412×653 · limited by the GPU"
 function autoSummary() {
