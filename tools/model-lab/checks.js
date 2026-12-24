@@ -23,7 +23,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LOD_SUF = ['', '_l1', '_l2'];
 // grouping: an asset is a set of meshes; these prefixes make one asset each (longest first wins)
 const GROUPS = [
-  ['veh', 'tank', 'Tank (Vael)', /^mbt_/], ['veh', 'tankb', 'Tank (Kessar)', /^tankb_/],
+  ['veh', 'tank', 'Tank (Vael)', /^mbt_/], ['veh', 'tankb', 'Tank (Kessar)', /^mbtb_/],
   ['veh', 'jeep', 'Jeep (Vael)', /^jeep_/], ['veh', 'jeepb', 'Jeep (Kessar)', /^jeepb_/],
   ['veh', 'heli', 'Helicopter (Vael)', /^heli_/], ['veh', 'helib', 'Helicopter (Kessar)', /^helib_/],
   ['veh', 'boat', 'Patrol boat', /^boat_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
@@ -83,7 +83,7 @@ function meshStats(name, m, bin) {
 // detail is the point
 const SHADOW_ONLY = new Set(['tank_link']);
 // (its levels leave out the guide horns, which run hidden between the road wheels' discs)
-const HIDDEN_LOSS = new Set(['mbt_link']);
+const HIDDEN_LOSS = new Set(['mbt_link', 'mbtb_link']);
 // how far a level's box strays from the full mesh's, as a share of the full mesh's diagonal (pieces dropped or grown).
 // With `cover` (the box of the other meshes drawn in its frame, at that level), a side where the level shrinks counts
 // only as far as it shrinks past what they still fill: a chapel's far stone dropping its window rim, a boat's kit its
@@ -98,9 +98,9 @@ const boxStray = (a, b, cover = null) => Math.max(...[0, 1, 2].flatMap((k) => {
 // meshes drawn together in one frame (models.js), whose boxes cover each other's: every prop's meshes (one origin on
 // the ground), and these of a vehicle's (the frame's key from the name)
 const FRAMES = [
-  [/^(tankb?|mbt|apcb?)_(hull|hull_gear|hull_stow|lamps|tail)$/, '$1 hull'],
-  [/^(tankb?|mbt|apcb?|aab?)_(turret|turret_gear|stow|cans)$/, '$1 turret'],
-  [/^(mbt)_(gun|barrel)$/, '$1 gun'],   // (the barrel slides in the mantlet's own frame)
+  [/^(tankb?|mbtb?|apcb?)_(hull|hull_gear|hull_stow|lamps|tail)$/, '$1 hull'],
+  [/^(tankb?|mbtb?|apcb?|aab?)_(turret|turret_gear|stow|cans)$/, '$1 turret'],
+  [/^(mbtb?)_(gun|barrel)$/, '$1 gun'],   // (the barrel slides in the mantlet's own frame)
   [/^(jeepb?)_(body|chassis|seats|glass|kit|lamps|tail)$/, '$1 body'],
   [/^(helib?|thelib?)_(body|gear|glass|cabin)$/, '$1 body'],
   [/^boat_(hull|collar|deck|console|glass|kit)$/, 'boat hull'],

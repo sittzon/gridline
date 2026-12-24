@@ -7,6 +7,10 @@ the paint / PAINT_MAX, and 2 more where a ray found the original's outside, gree
 import bpy, math
 PAINT_MAX = 1.4
 VAEL = ((0.155, 0.165, 0.098), (0.06, 0.072, 0.042), (0.125, 0.085, 0.05))   # the pictures' camouflage: green, dark green, brown
+KESSAR = ((0.386, 0.324, 0.195), (0.155, 0.144, 0.083), (0.328, 0.18, 0.105))   # (SHEET_FS' three tones of TEAM_PAINT[1])
+TIGER = ((0.386, 0.324, 0.195), (0.21, 0.195, 0.1), (0.062, 0.055, 0.036))   # khaki, olive patches, black-brown strokes: the soldiers' (the skin shader)
+LOOK = 'vael'   # which of CAMO the pictures wear
+BAKING = False   # (dress: for the sheet)
 
 class Net:
     def __init__(s, m): m.use_nodes = True; s.nt = m.node_tree; s.nt.nodes.clear(); s._c = None
@@ -99,15 +103,27 @@ def base_paint(t):
     big = t.noise(2.4, 4, 0.6); f = t.noise(130, 3, 0.7); u = t.step(t.up(), 0.2, 1.0)
     k = t.add(t.add(0.84, t.mul(big, 0.2)), t.add(t.mul(t.m('SUBTRACT', f, 0.5), 0.12), t.mul(u, 0.09)))
     return k, t.add(0.6, t.mul(t.m('SUBTRACT', big, 0.5), 0.2)), t.mul(f, 0.12)
-def camouflage(t):
-    g = t.noise(0.62, 2, 0.45, warp=0.5); g2 = t.noise(0.7, 2, 0.45, t.pos((1, 1, 1), (9, 4, 2)), 0.5)
-    return t.mix(t.step(g2, 0.575, 0.59), t.mix(t.step(g, 0.545, 0.56), VAEL[0], VAEL[1]), VAEL[2])
+def blotches(c):
+    def lay(t):
+        g = t.noise(0.62, 2, 0.45, warp=0.5); g2 = t.noise(0.7, 2, 0.45, t.pos((1, 1, 1), (9, 4, 2)), 0.5)
+        return t.mix(t.step(g2, 0.575, 0.59), t.mix(t.step(g, 0.545, 0.56), c[0], c[1]), c[2])
+    return lay
+def tiger(t):
+    """brush strokes running round the hull, each broken into lengths of a ragged width, over a ground in two tones"""
+    x, y, z = t.xyz(t.pos()); b = t.add(t.add(t.mul(y, 4.6), t.mul(z, 2.0)), t.add(t.mul(t.m('SUBTRACT', t.noise(0.85, 2, 0.5), 0.5), 9.0), t.mul(t.m('SUBTRACT', t.noise(3.2, 2, 0.5), 0.5), 1.7)))
+    row = t.m('FLOOR', b); st = t.mul(t.m('ABSOLUTE', t.m('SUBTRACT', t.m('FRACT', b), 0.5)), 2.0)
+    def along(k, off): v = t.n('CombineXYZ'); t.set(v.inputs[0], t.add(t.mul(t.m('SUBTRACT', x, z), k), t.mul(row, 3.1))); t.set(v.inputs[1], t.add(t.mul(row, 1.7), off)); return v.outputs[0]
+    run = t.noise(1.0, 1, 0.5, along(1.5, 0.0)); w = t.add(0.12, t.mul(t.noise(1.0, 2, 0.6, along(4.2, 20.0)), 0.52))
+    edge = t.step(t.m('SUBTRACT', w, st), -0.02, 0.05); dark = t.mul(edge, t.step(run, 0.38, 0.44))
+    return t.mix(dark, t.mix(t.step(t.noise(1.5, 2, 0.5, t.pos((1, 1, 1), (3, 8, 1)), 0.4), 0.54, 0.57), TIGER[0], TIGER[1]), TIGER[2])
+CAMO = {'vael': blotches(VAEL), 'kessar': blotches(KESSAR), 'tiger': tiger}
+def camouflage(t): return CAMO[LOOK](t)
 
 def cloth(t, a, b, seed=0.0, crease=0.9):
     big = t.noise(5, 5, 0.6, t.pos((1, 1, 1), (seed, seed, 0))); f = t.noise(240, 2, 0.6); ao = t.ao(0.05); weave = t.mul(t.add(t.m('SINE', t.mul(t.xyz(t.pos())[0], 1500)), t.m('SINE', t.mul(t.xyz(t.pos())[2], 1500))), 0.5)
     col = t.mix(t.step(big, 0.3, 0.7), a, b); col = t.mix(t.mul(t.edge(0.02), 0.45 * crease), col, tuple(min(1, x * 1.8) for x in b)); col = t.mix(t.mul(t.step(ao, 0.95, 0.4), 0.75), col, tuple(x * 0.25 for x in a))
     col = t.mix(t.mul(t.step(t.noise(11, 5, 0.7, t.pos((1, 1, 1), (2, seed, 5))), 0.55, 0.75), 0.4), col, DIRT); d = t.mul(t.step(t.up(), 0.4, 1.0), 0.28); col = t.mix(d, col, DUST)
-    return col, 0.0, 0.94, 0.0, t.add(t.mul(f, 0.35), t.mul(weave, 0.12))
+    return col, 0.0, 0.94, 0.0, t.add(t.mul(f, 0.35), t.mul(weave, 0.0 if BAKING else 0.12))   # (the weave is finer than the sheet's texels: baked, it came out as a grid of dots)
 
 def surface(t, n):
     """(colour, paint, roughness, metal, height) of the kit's material n"""
@@ -145,13 +161,14 @@ def surface(t, n):
 
 LIFT = {'hull': 0.0, 'turret': 1.48, 'gun': 1.88, 'barrel': 1.88, 'wheel': 0.45, 'sprocket': 0.5, 'link': 0.1}
 def dress(give=None, relief=0.0016):
+    global BAKING; BAKING = give is not None
     for o in bpy.context.scene.objects:
         if o.type != 'MESH' or 'mat' not in o: continue
         o['lift'] = LIFT.get(o['joint'], 0.0); name = o['mat'] + (f'.{give}' if give else ''); m = bpy.data.materials.get(name)
         if not m:
             m = bpy.data.materials.new(name); t = Net(m); col, paint, rough, metal, h = surface(t, o['mat']); out = t.n('OutputMaterial')
             if give in ('colour', 'rest'):
-                e = t.n('Emission')
+                e = t.n('Emission'); m.cycles.emission_sampling = 'NONE'   # (light to read off, not to light with: as lamps, every triangle was sorted into Cycles' light tree again for each object baked from)
                 if give == 'colour': t.set(e.inputs['Color'], col)
                 else: c = t.n('CombineColor'); t.set(c.inputs[0], t.add(t.mul(paint, 1 / PAINT_MAX), t.mul(t.m('SUBTRACT', 1.0, t.geo('Backfacing')), 2.0))); t.set(c.inputs[1], rough); t.set(c.inputs[2], t.ao(0.7, 16)); t.set(e.inputs['Color'], c.outputs[0])
                 t.set(out.inputs[0], e.outputs[0])

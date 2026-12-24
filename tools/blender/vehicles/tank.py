@@ -11,6 +11,8 @@ import kit
 TURRET, GUN = (0, 1.48, -0.1), (0, 1.88, -1.7)
 JOINTS = {'hull': (0, 0, 0), 'turret': TURRET, 'gun': GUN, 'barrel': GUN}
 WHEELS = [(0.38, -2.45 + k * 0.82) for k in range(7)]; IDLER, SPROCKET = (0.66, -3.0), (0.7, 3.0)
+WHEEL_D, CAMO = 0.66, 'vael'
+PATH = [(-2.45, 0.38, 0.36), (2.47, 0.38, 0.36), (3.0, 0.7, 0.37), (-3.0, 0.66, 0.33)]   # the track's circles, TANKS' in public/js/models.js
 UP = (0, 1, 0)
 
 def on(p, n, back=(0, 0, 1)):

@@ -7,7 +7,7 @@ normal (tangent space). One sample a texel: bake at twice the sheet's size, shee
 import bpy, bmesh, sys, os, time, math
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import paint
+import paint, kit
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 args = sys.argv[sys.argv.index('--') + 1:]; src, low, out = (os.path.abspath(a) for a in args[:3]); os.makedirs(out, exist_ok=True); t0 = time.time()
@@ -27,12 +27,14 @@ T = {j: tree(j) for j in J}; pick = np.random.default_rng(3)
 BC = [(1 / 3, 1 / 3)] + [(0.05 + 0.9 * u, 0.05 + 0.9 * v) if u + v < 1 else (0.95 - 0.9 * u, 0.95 - 0.9 * v) for u, v in pick.random((3000, 2))]
 def reach(T, P, NN, q):
     """how far off this triangle its rays start"""
-    area = (P[1] - P[0]).cross(P[2] - P[0]).length / 2; n = max(6, min(3000, int(area / (0.02 + 0.03 * q) ** 2))); got = np.zeros((n, len(STEPS[q])), bool)
+    area = (P[1] - P[0]).cross(P[2] - P[0]).length / 2; n = max((6, 24, 100)[q], min(3000, int(area / (0.02 + 0.03 * q) ** 2))); got = np.zeros((n, len(STEPS[q])), bool); air = got.copy()
     for i in range(n):
         u, v = BC[i]; w = 1 - u - v; p = P[0] * w + P[1] * u + P[2] * v; d = (NN[0] * w + NN[1] * u + NN[2] * v).normalized()
         for k, e in enumerate(STEPS[q]):
             got[i, k] = all(h[0] is not None and h[1].dot(d) > 0.05 for h in (T.ray_cast(p + d * a, -d, a + DEEP[q]) for a in (e, e * 0.86)))   # (not a start that lies on a face)
-    can = got.any(1); 
+            if got[i, k]: h = T.ray_cast(p + d * e, d, 0.35); air[i, k] = h[0] is None or h[1].dot(d) < 0.05   # (nor one inside a part, under whose skin the ray would meet what the part covers: a wheel's disc under its hub came out black)
+    if air.any(): got = air
+    can = got.any(1);
     if not can.any(): return STEPS[q][1]
     s = got[can].mean(0); return STEPS[q][int(np.argmax(s >= min(0.995, s.max() - 0.002)))]
 parts, cages, stat = [], [], {}
@@ -52,8 +54,7 @@ print(f'REACH {time.time() - t0:.0f} s', stat, flush=True)
 img = bpy.data.images.new('bake', N, N, float_buffer=True, alpha=True); img.colorspace_settings.name = 'Non-Color'
 m = bpy.data.materials.new('target'); m.use_nodes = True; tn = m.node_tree.nodes.new('ShaderNodeTexImage'); tn.image = img; m.node_tree.nodes.active = tn; me.materials.append(m)
 for o in high: o.location.x = at[o['joint']]
-SC.render.engine = 'CYCLES'; cy = SC.cycles; cy.device = 'GPU'; cy.use_denoising = False; p = bpy.context.preferences.addons['cycles'].preferences; p.compute_device_type = 'METAL'; p.get_devices()
-for d in p.devices: d.use = d.type == 'METAL'
+SC.render.engine = 'CYCLES'; cy = SC.cycles; cy.use_denoising = False; print('ON', kit.gpu(SC), flush=True)
 if SC.world is None: SC.world = bpy.data.worlds.new('w')
 B = SC.render.bake; B.use_selected_to_active = True; B.use_cage = True; B.cage_object = cage; B.cage_extrusion = 0.0; B.max_ray_distance = 0.0; B.margin = 0
 for k in only:
