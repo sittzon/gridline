@@ -24,7 +24,7 @@ const LOD_SUF = ['', '_l1', '_l2'];
 // grouping: an asset is a set of meshes; these prefixes make one asset each (longest first wins)
 const GROUPS = [
   ['veh', 'tank', 'Tank (Vael)', /^mbt_/], ['veh', 'tankb', 'Tank (Kessar)', /^mbtb_/],
-  ['veh', 'jeep', 'Jeep (Vael)', /^jeep_/], ['veh', 'jeepb', 'Jeep (Kessar)', /^jeepb_/],
+  ['veh', 'jeep', 'Jeep (Vael)', /^jp_/], ['veh', 'jeepb', 'Jeep (Kessar)', /^jpb_/],
   ['veh', 'heli', 'Helicopter (Vael)', /^ah_/], ['veh', 'helib', 'Helicopter (Kessar)', /^ahb_/],
   ['veh', 'boat', 'Patrol boat', /^boat_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
   // the newer vehicles (writeNewVehicle in models.js): the AA gun's chassis is the tank's (tank_*, counted there); the
@@ -101,7 +101,7 @@ const FRAMES = [
   [/^(tankb?|mbtb?|apcb?)_(hull|hull_gear|hull_stow|lamps|tail)$/, '$1 hull'],
   [/^(tankb?|mbtb?|apcb?|aab?)_(turret|turret_gear|stow|cans)$/, '$1 turret'],
   [/^(mbtb?)_(gun|barrel)$/, '$1 gun'],   // (the barrel slides in the mantlet's own frame)
-  [/^(jeepb?)_(body|chassis|seats|glass|kit|lamps|tail)$/, '$1 body'],
+  [/^(jeepb?|jpb?)_(body|chassis|seats|glass|kit|lamps|tail)$/, '$1 body'],
   [/^(helib?|thelib?|ahb?)_(body|gear|glass|cabin)$/, '$1 body'],
   [/^boat_(hull|collar|deck|console|glass|kit)$/, 'boat hull'],
 ];

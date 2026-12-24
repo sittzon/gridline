@@ -1856,13 +1856,41 @@ function tankRoofGun(w, v, K, dead) {   // (on the turret as just laid, vTur)
 // where the jeep's pintle gun pivots and its steering wheel sits, in body space (main.js puts the crew's hands there)
 export const JEEP_MG = [0, 2.3, 0.25], JEEP_WHEEL = [-0.45, 1.55, -0.45, -0.9];
 
+// (sheet: the mesh prefix of the one modelled in full, writeSheetJeep; lay: how its spare wheel lies on the carrier - x, y, z,
+// yaw, pitch, roll; band: its team stripe - x, y, z, height, length, how far the plate under it leans in)
 const JEEPS = [
-  { p: 'jeep', shield: true, spare: [0, 1.45, 2.22, 0], aerial: [0.86, 2.62, 1.75], stripe: [0.912, 1.33, 0.95, 0.08, 0.5] },
-  { p: 'jeepb', shield: false, spare: [0, 1.4, -1.5, HALF_PI - 0.25], aerial: [-0.86, 2.5, 1.75], stripe: [0.92, 1.36, -0.05, 0.05, 0.7] },
+  { p: 'jeep', sheet: 'jp', shield: true, spare: [0, 1.45, 2.22, 0], aerial: [0.86, 2.62, 1.75], stripe: [0.912, 1.33, 0.95, 0.08, 0.5], lay: [0, 1.45, 2.22, -HALF_PI, 0, 0], band: [0.904, 1.33, 0.95, 0.08, 0.5, 0] },
+  { p: 'jeepb', sheet: 'jpb', shield: false, spare: [0, 1.4, -1.5, HALF_PI - 0.25], aerial: [-0.86, 2.5, 1.75], stripe: [0.92, 1.36, -0.05, 0.05, 0.7], lay: [0, 1.44, -1.57, 0, -0.2493, HALF_PI], band: [0.813, 1.36, -0.05, 0.05, 0.7, 0.3367] },
 ];
+const AXLES = [[-1, -1.38], [1, -1.38], [-1, 1.35], [1, 1.35]];
+// A jeep modelled in full, a mesh a joint (tools/blender/vehicles/, as the tanks: writeSheetTank): the body with all it
+// carries, the gun with its box and shield, and what both makes share - the wheel, its outer face +X, and the steering wheel
+function writeSheetJeep(w, v, K, paint, A, band, dead) {
+  const R = vBody, M = (n) => lm(kn(K.sheet, n)), info = ((+v.id || 0) * 0.37) % 1, wheel = lm('jp_wheel'), L = K.lay, B = K.band;
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'), 0, 0, info);
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, M('_glass'));
+  if (!FAR) {
+    if (!dead && v.lights) w.box(R, 0, 0, 0, 1, 1, 1, LAMP, MAT.EMISSIVE, M('_lamps'));
+    else w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : LENS, dead ? A : MAT.GLASS, M('_lamps'));
+    joint(vPart, R, JEEP_WHEEL[0], JEEP_WHEEL[1], JEEP_WHEEL[2], 0, JEEP_WHEEL[3], -(v.steer || 0) * 1.4);
+    w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, lm('jp_swheel'), 0, 0, info);
+    w.box(R, K.aerial[0], K.aerial[1], K.aerial[2], 0.014, 1.25, 0.014, DARK, dead ? A : MAT.METAL, CYL);
+    if (!dead) pennant(R, K.aerial[0], K.aerial[1] + 0.6, K.aerial[2], v);
+  }
+  if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, M('_tail'));
+  for (const sx of SIDES) { joint(vPart, R, sx * B[0], B[1], B[2], 0, 0, sx * B[5]); w.box(vPart, 0, 0, 0, 0.012, B[3], B[4], dead ? DARK : band, dead ? A : MAT.CLOTH); }
+  joint(vPart, R, L[0], L[1], L[2], L[3], L[4], L[5]); w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, wheel, 0, 0, info);   // the spare
+  for (const [sx, sz] of AXLES) {
+    joint(vPart, vRoot, sx * 0.98, 0.43, sz, (sx > 0 ? 0 : Math.PI) + (sz < 0 ? v.steer || 0 : 0), (sz > 0 ? v.wheelRear ?? v.wheel : v.wheel) * sx, 0);   // rear axle locks on the handbrake
+    w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, wheel, 0, 0, info);
+  }
+  joint(vMg, R, JEEP_MG[0], JEEP_MG[1], JEEP_MG[2], (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
+  w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, M('_gun'), 0, 0, info);
+}
 function writeJeepMesh(w, v, paint, A, band, dead) {
   const R = vBody;   // everything but the wheels rides the springs
   const K = variant(JEEPS, v), M = (n) => lm(kn(K.p, n));
+  if (MESH[kn(K.sheet, '_body')] !== undefined && MESH.jp_wheel !== undefined && !globalThis.BF?.oldJeep) { writeSheetJeep(w, v, K, paint, A, band, dead); return; }   // (BF.oldJeep = true: the one before, to compare)
   const tyre = dead ? DARK : RUBBER, tyreM = dead ? A : MAT.RUBBER, metal = dead ? A : MAT.METAL, cloth = dead ? A : MAT.CLOTH;
   w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'));
   w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, M('_chassis'));

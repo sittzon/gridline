@@ -151,7 +151,7 @@ export const PROP_LOOK = {
 const ZERO24 = new Float32Array(24), ZERO12 = new Float32Array(12);
 // prop draw distances (m): small furniture inside houses fades first, landmarks last
 // props too small or flat to cast a shadow worth its triangles (ferns alone are ~600k)
-const STRIPED = new Set(['mbtb', 'ahb']);   // the texture sheets whose vehicles wear tiger stripe (SHEET_FS uStripe): the Kessar Republic's
+const STRIPED = new Set(['mbtb', 'ahb', 'jpb']);   // the sheet vehicles (their meshes' prefix) that wear tiger stripe (SHEET_FS uStripe): the Kessar Republic's
 const NO_SHADOW = new Set(['fern', 'rug', 'rug_border', 'picture', 'picture_frame', 'books', 'well_water', 'trough_water', 'shrine_icon', 'chapel_dark']);
 const PROP_DIST = { fern: 40, log: 160, stump: 110, table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, stove: 70, stove_brass: 40, dresser: 70, dresser_ware: 45, wardrobe: 80, sofa: 70, armchair: 65, rug: 50, rug_border: 40, crate: 90, sacks: 70, workbench: 70, workbench_iron: 40, picture: 45, picture_frame: 50, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260,
   lighthouse: 600, lighthouse_band: 600, lighthouse_metal: 400, lighthouse_glass: 400, windmill: 600, windmill_trim: 200, windmill_cap: 600, windmill_sails: 500, windmill_canvas: 500,
@@ -1164,7 +1164,7 @@ export class Renderer {
       for (let i = 0; i < 4; i++) attr(2 + i, 4, BOX_STRIDE * 4, i * 16, 1);
       attr(6, 4, BOX_STRIDE * 4, 64, 1);
       gl.bindVertexArray(null);
-      return { vao, ib, capacity, count: 0, shape, idxCount: sb.count, quant: sb.quant || NO_QUANT, sheet: sb.sheet || null };
+      return { vao, ib, capacity, count: 0, shape, idxCount: sb.count, quant: sb.quant || NO_QUANT, sheet: sb.sheet || null, stripe: sb.stripe || 0 };
     };
     this.shapeBufs = shapeBufs;
     this.sheets = new Map();   // the vehicles' texture sheets by name: { albedo, normal } (setSheet)
@@ -1321,7 +1321,7 @@ export class Renderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, q ? q.data : mesh.verts, gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
       const id = this.shapeBufs.length;
-      this.shapeBufs.push({ vb, ib, count: idx.length, stride: q ? (mesh.sheet ? 16 : 12) : mesh.sheet ? 36 : 28, quant: q ? q.quant : null, sheet: mesh.sheet });   // (sheet: the texture sheet it's drawn with, drawSheets; its place on it four bytes more a vertex)
+      this.shapeBufs.push({ vb, ib, count: idx.length, stride: q ? (mesh.sheet ? 16 : 12) : mesh.sheet ? 36 : 28, quant: q ? q.quant : null, sheet: mesh.sheet, stripe: mesh.sheet && STRIPED.has(name.split('_')[0]) ? 1 : 0 });   // (sheet: the texture sheet it's drawn with, drawSheets; its place on it four bytes more a vertex)
       this.meshBytes = (this.meshBytes || 0) + (q ? q.data.byteLength : mesh.verts.byteLength);
       this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id; fresh.push(name);
@@ -3363,14 +3363,15 @@ export class Renderer {
   // of the shaded pass: their own program (SHEET_FS), sheet by sheet. mask: TAA's reactive mask for them
   drawSheets(lists, mask) {
     const gl = this.gl, P = this.programs.sheet;
-    let on = null;
+    let on = null, stripe = -1;   // (stripe: by the mesh, as both makes' jeeps share a sheet)
     for (const t of lists.on) {
       if (!t.sheet) continue;
       if (!on) { P.use(); this.setCommon(P, this.viewProj); P.i('uSheetA', 7).i('uSheetN', 8).v2('uMask', mask, 0).f('uBackFaces', this.backFaces ? 1 : 0); }
       if (t.sheet !== on) {
-        const S = this.sheets.get(t.sheet) || this.sheetBlank(); on = t.sheet; P.f('uStripe', STRIPED.has(on) ? 1 : 0);
+        const S = this.sheets.get(t.sheet) || this.sheetBlank(); on = t.sheet;
         gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, S.albedo); gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, S.normal); gl.activeTexture(gl.TEXTURE0);
       }
+      if (t.stripe !== stripe) P.f('uStripe', stripe = t.stripe);
       this.drawBoxes(P, t);
     }
     if (on) this.programs.box.use();
