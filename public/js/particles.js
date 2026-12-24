@@ -545,8 +545,8 @@ export class Effects {
   // again every frame; tracerRound: an anti-aircraft round, a glowing streak arcing up and falling away
   beam(x, y, z, dx, dy, dz, len, life, k = 1) {
     const h = len / 2, cx = x + dx * h, cy = y + dy * h, cz = z + dz * h;
-    this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.BEAM, add: 1, s0: 10, s1: 10, stretch: h, life, c0: [0.3 * k, 0.3 * k, 0.27 * k], a: 1 });
-    this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.BEAM, add: 1, s0: 45, s1: 45, stretch: h, life, c0: [0.16 * k, 0.16 * k, 0.15 * k], a: 1 });
+    this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.BEAM, add: 1, s0: len / 70, s1: len / 70, stretch: h, life, c0: [0.3 * k, 0.3 * k, 0.27 * k], a: 1 });
+    this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.BEAM, add: 1, s0: len / 15.5, s1: len / 15.5, stretch: h, life, c0: [0.16 * k, 0.16 * k, 0.15 * k], a: 1 });
   }
   // an illumination flare (main.js drawFlares), laid again each frame (life: a frame's): its hard white core and the
   // glow round it in the night air (k: how bright); flareSmoke: the trail it leaves hanging over it

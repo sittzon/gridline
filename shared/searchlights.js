@@ -10,7 +10,7 @@ import { drawnGround } from './skirt.js';
 // beam's reach (m); sweep: how far either side of straight at the enemy a light swings (radians) and how long a swing
 // takes (s), each side's swings that times as long (sideK); elev: its elevation's range (radians); burst: a gun's rounds a burst, `rate` apart (s), `every` s between
 // bursts (from the seed, per gun); speed (m/s): a tracer round's
-export const NIGHT = { out: 45, lights: [-130, -15, 110], guns: [-70, 60], len: 700, sweep: 0.9, swing: [38, 61, 47], sideK: [1, 1.17], elev: [0.45, 1.3],
+export const NIGHT = { out: 45, lights: [-130, -15, 110], guns: [-70, 60], len: 800, sweep: 0.9, swing: [38, 61, 47], sideK: [1, 1.17], elev: [0.45, 1.3],
   burst: 9, rate: 0.09, every: [5, 11], speed: 260, colors: [[12, 5, 1.4], [3, 11, 3.5]] };
 
 // -> null (no HQs), or [team 0's posts, team 1's], each { team, side, lights: [{ x, y, z }], guns: [{ x, y, z }] }

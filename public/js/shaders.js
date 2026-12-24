@@ -2894,7 +2894,7 @@ void main(){
     a = pow(max(1.0 - r, 0.0), 1.6);
   } else if (type == 6) {   // a beam: brightest down its middle, fading away along it to nothing at its end
     float u = clamp(vUV.y * 0.5 + 0.5, 0.0, 1.0), x = min(abs(vUV.x / max(vTumble, 1e-3)), 1.0);   // (clamped: pow of a hair below 0 at its end is NaN, drawn as a black dashed line over a beam behind it)
-    a = smoothstep(1.0, 0.55, x) * (0.55 + 0.45 * (1.0 - x)) * pow(1.0 - u, 0.6) * smoothstep(0.0, 0.02, u);   // (a fairly flat shaft with a clear edge: a soft one read as a band, its spread lost)
+    a = smoothstep(1.0, 0.55, x) * (0.55 + 0.45 * (1.0 - x)) * pow(1.0 - u, 0.6) * smoothstep(1.0, 0.55, u) * smoothstep(0.0, 0.02, u);   // (a fairly flat shaft with a clear edge: a soft one read as a band, its spread lost. Its far half eases out: with the power alone, steepest at the very end, a beam whose end was in view stopped dead in the sky)
   } else if (type == 2) {
     float ang = atan(vUV.y, vUV.x);
     float star = 0.55 + 0.45 * pow(abs(cos(ang * 3.0 + vParam.z * 6.0)), 6.0);
