@@ -31,7 +31,7 @@ const FILES = [
   // modes and what's being worked on
   'strike', 'train',
   // players, the commanders, the client's pure parts
-  'profiles', 'ranks', 'history', 'admin-web', 'telemetry', 'discovery', 'build-info', 'detail', 'quality-steps', 'lights', 'ragdoll', 'momentum', 'instances', 'roomlight', 'drawtest', 'gputest', 'guard',
+  'profiles', 'ranks', 'history', 'admin-web', 'telemetry', 'discovery', 'build-info', 'detail', 'quality-steps', 'lights', 'ragdoll', 'momentum', 'instances', 'roomlight', 'beams', 'drawtest', 'gputest', 'guard',
 ].map((f) => `test/${f}.test.js`);
 
 // single tests left out of the quick run (exhaustive rechecks): a test name matching any of these is skipped

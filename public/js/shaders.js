@@ -3020,6 +3020,93 @@ void main(){
   float ao = wsum > 1e-4 ? sum / wsum : 1.0;
   outColor = vec4(vec3(ao), 1.0);
 }`;
+// ---------------- Sun beams (renderer.drawBeams; beams.js) ----------------
+// The sunlight scattered by the air between the eye and what each pixel shows: uSteps points along the way there (at
+// most uReach m of it, closer together near the eye), each lit or not by the shadow map, a house's dusty air counted
+// for more than the open's (the daylight maps' index says whose room a point is in: ROOM_GLSL). At a half or a quarter
+// of the render size, each pixel of a 4 x 4 block starting its steps a sixteenth further on, which BEAMS_APPLY_FS's
+// 4 x 4 blur puts together. r: how much is scattered this way, g: the pixel's distance, for the blur.
+export const BEAMS_FS = /* glsl */ `
+precision highp usampler2D;
+uniform highp sampler2D uDepth;   // the scene's depth, full size (a frame fills its lower-left part)
+uniform ivec2 uMax;               // the full-size frame's last pixel
+uniform int uDiv, uSteps;         // full-size pixels a side to a pixel here; steps
+uniform vec4 uProj;               // the projection: P[0], P[5], P[8], P[9]
+uniform vec2 uZ;                  // P[10], P[14]: view z from depth
+uniform mat4 uView;
+uniform vec3 uSunDir, uCamPos;
+uniform highp sampler2DShadow uShadow;
+uniform mat4 uShadowMat;
+uniform vec2 uAir;                // what a metre scatters: the open air, a house's
+uniform float uReach;
+uniform highp usampler2D uRoomIx;
+uniform highp sampler2D uRoomTx;
+uniform vec4 uRoomO;
+out vec4 outColor;
+float indoors(vec3 q){   // 1 inside a house (roomLight's test, its walls' inner faces the edge)
+  ivec2 ic = ivec2(floor((q.xz + uRoomO.x) * uRoomO.y));
+  if (uRoomO.w <= 0.0 || ic.x < 0 || ic.y < 0 || float(ic.x) >= uRoomO.x * 2.0 * uRoomO.y || float(ic.y) >= uRoomO.x * 2.0 * uRoomO.y) return 0.0;
+  int id = int(texelFetch(uRoomIx, ic, 0).r);
+  if (id == 0) return 0.0;
+  int k = (id - 1) * 4; ivec2 at = ivec2(k & 255, k >> 8);
+  vec4 A = texelFetch(uRoomTx, at, 0), B = texelFetch(uRoomTx, at + ivec2(1, 0), 0), C = texelFetch(uRoomTx, at + ivec2(2, 0), 0);
+  vec2 d = vec2((q.x - A.x) - A.y, (q.z - A.z) - A.w), e = abs(vec2(B.x * d.x + B.y * d.y, B.x * d.y - B.y * d.x)) - B.zw;
+  float h = (q.y - C.x) - C.y;
+  return max(e.x, e.y) < 0.1 && h > -0.2 && h < C.z * 3.2 ? 1.0 : 0.0;
+}
+void main(){
+  ivec2 c = ivec2(gl_FragCoord.xy), p = min(c * uDiv, uMax);
+  float d = texelFetch(uDepth, p, 0).r;
+  vec2 ndc = (vec2(p) + 0.5) / vec2(uMax + 1) * 2.0 - 1.0;
+  float z = -uZ.y / (d * 2.0 - 1.0 + uZ.x);
+  if (d >= 0.99999) z = -1000.0;
+  vec3 V = vec3((ndc.x + uProj.z) * -z / uProj.x, (ndc.y + uProj.w) * -z / uProj.y, z);
+  float dist = length(V), D = min(dist, uReach);
+  vec3 dir = (V / dist) * mat3(uView);
+  // an ordered 4 x 4 pattern: every block of 16 pixels has each sixteenth of a step once
+  int x = c.x, y = c.y, xy = x ^ y;
+  float n = (float(((xy & 1) << 3) | ((y & 1) << 2) | (xy & 2) | ((y >> 1) & 1)) + 0.5) / 16.0;
+  // forward scattering: brighter looking toward the sun; dust in a room shows from the side too
+  float g = dot(dir, uSunDir), hg = 0.75 / pow(1.25 - g, 1.5);
+  vec2 air = uAir * vec2(hg, 0.55 + 0.25 * hg);
+  float sum = 0.0, N = float(uSteps);
+  for (int i = 0; i < 16; i++) {
+    if (i >= uSteps) break;
+    float u = (float(i) + n) / N;
+    vec3 q = uCamPos + dir * (D * u * (0.4 + 0.6 * u));
+    vec4 sc = uShadowMat * vec4(q, 1.0);
+    if (sc.x <= 0.0 || sc.x >= 1.0 || sc.y <= 0.0 || sc.y >= 1.0 || sc.z >= 1.0) continue;   // (past the shadow map: nothing known, nothing added)
+    float lit = textureLod(uShadow, sc.xyz, 0.0);
+    if (lit <= 0.0) continue;
+    sum += lit * (0.4 + 1.2 * u) * (uAir.y > 0.0 ? mix(air.x, air.y, indoors(q)) : air.x);
+  }
+  outColor = vec4(sum * D / N, dist, 0.0, 1.0);
+}`;
+// the beams added to the scene: the 4 x 4 of them round each pixel, weighed by distance as the occlusion's blur is;
+// never more than uCap of the sun's colour (beams.js: they mustn't hide anyone)
+export const BEAMS_APPLY_FS = /* glsl */ `
+precision highp float;
+uniform highp sampler2D uDepth;
+uniform highp sampler2D uBeams;
+uniform ivec2 uMaxB;
+uniform int uDiv;
+uniform vec2 uNearFar;
+uniform vec3 uCol;
+uniform float uCap;
+out vec4 outColor;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float d = texelFetch(uDepth, p, 0).r, n = uNearFar.x, f = uNearFar.y;
+  float z = d >= 0.99999 ? 1000.0 : n * f / (f - d * (f - n)), k = 1.0 / (0.12 * z + 0.05);
+  ivec2 h = (p + uDiv / 2) / uDiv - 2;
+  float sum = 0.0, w = 1e-4;
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+    vec2 b = texelFetch(uBeams, clamp(h + ivec2(i, j), ivec2(0), uMaxB), 0).rg;
+    float t = exp(-abs(b.g - z) * k) + 1e-3;
+    sum += b.r * t; w += t;
+  }
+  outColor = vec4(uCol * uCap * (1.0 - exp(-sum / (w * uCap))), 0.0);
+}`;
 // The deploy screen's soldier (renderer.drawPortrait): drawn at twice the size into a target of its own under a studio
 // light, laid over the canvas here - each pixel the average of its 2 x 2 (one bilinear tap at their middle: edges
 // anti-aliased, coverage in alpha), toned as the composite tones the scene (exposure, ACES, the gritty grade's

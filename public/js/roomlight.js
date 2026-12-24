@@ -69,6 +69,7 @@ export class RoomLight {
   // where building k stands: its interior's middle, turn, half sizes, floor, storeys and its light map's place
   stand(h, k) {
     const f = h.fr, mx = (h.x0 + h.x1) / 2, mz = (h.z0 + h.z1) / 2, x = f ? toWorldX(f, mx, mz) : mx, z = f ? toWorldZ(f, mx, mz) : mz;
+    h.cx = x; h.cz = z; h.r = Math.hypot(h.x1 - h.x0, h.z1 - h.z0) / 2;   // (beams.js: how near the camera is)
     const v = [...split(x), ...split(z), f ? f.c : 1, f ? f.s : 0, (h.x1 - h.x0) / 2, (h.z1 - h.z0) / 2, ...split(h.y), h.floors, 0, h.u, h.v, h.nx, h.nz];
     for (let i = 0; i < 16; i++) this.data[k * PER * 4 + i] = half(v[i]);
   }

@@ -26,6 +26,7 @@ import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 import { leafSprays, SPRAY_STRIDE } from './leafspray.js';
 import { PassRest, reportUncaught } from './guard.js';
 import { RoomLight, STEP as ROOM_STEP, W as ROOM_W } from './roomlight.js';
+import { BEAMS, beamSteps, beamSun, openAir, houseNear, beamPlan } from './beams.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
@@ -199,14 +200,14 @@ const RANK = { low: 0, medium: 1, high: 2 };
 export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
   low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512, lights: 6 },   // lights: point and spot lights at once (each pixel near them looks them up: the night's dearest work on a phone)
-  medium: { scale: 0.85, msaa: 2, ao: true, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
-  high: { scale: 1.0, msaa: 4, ao: true, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
+  medium: { scale: 0.85, msaa: 2, ao: true, beams: 10, beamDiv: 2, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
+  high: { scale: 1.0, msaa: 4, ao: true, beams: 16, beamDiv: 2, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // beams: the sun beams' steps a pixel, at 1 / beamDiv of the render size a side (beams.js: desktops alone). smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
 };
 // TAA's reactive mask (maskTex): the scene's draw buffers with it written or not (constants of WebGL2's, 0x8CE0 = COLOR_ATTACHMENT0)
 const MASK_ON = [0x8CE0, 0x8CE1], MASK_OFF = [0x8CE0, 0];
 const NO_MARKS = new Float32Array(16);   // a soldier with no hit marks (SKIN_FS uMarks)
 const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', ao: true, motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
+export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', ao: true, beams: true, motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
 const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLevels));
 
 // Relief: with auto resolution, when even the lowest render scale can't hold the frame rate (or lowering it didn't
@@ -214,8 +215,8 @@ const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLe
 // and come back when there's room again (dynRes in main.js). Each level adds to the ones before it.
 export const RELIEF = [
   null,                                                                         // 0: the preset as chosen
-  { rays: 0, bloomDrop: 1 },                                                    // 1: no light shafts, one bloom level less
-  { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65 },                             // 2: 2x MSAA, shadows every other frame, a smaller dense grass field
+  { rays: 0, bloomDrop: 1, beamsMax: 8 },                                       // 1: no light shafts, one bloom level less, the sun beams at a quarter size with half the steps
+  { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65, beamsMax: 0 },                // 2: no sun beams, 2x MSAA, shadows every other frame, a smaller dense grass field
   { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3, ao: false },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke, no ambient occlusion
   { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75, shortFade: true, smoothGround: false },   // 4: cheaper shadows (and short re-cast fades), nearer grass and trees, the coarse ground all the way in
   // Further reductions to terrain and weather effects, including on the low preset.
@@ -251,6 +252,7 @@ export function withRelief(base, level, terrainLite = false) {
     if (r.scaleFloor) q.scaleFloor = r.scaleFloor;
     if (r.partCap) q.partCap = r.partCap;
     if (r.ao === false) q.ao = false;
+    if (r.beamsMax !== undefined && q.beams) { q.beams = Math.min(q.beams, r.beamsMax); q.beamDiv = 4; }
     if (r.smokeK) q.smokeK = r.smokeK;
     if (r.smoothGround === false) q.smoothGround = false;
   }
@@ -611,6 +613,8 @@ export const PROGRAMS = {
   portrait: [SH.FS_TRI_VS, SH.PORTRAIT_FS],    // the deploy screen's soldier laid over the canvas (renderer.drawPortrait)
   ao: [SH.FS_TRI_VS, SH.AO_FS],                // ambient occlusion from the depth buffer (renderer.drawAO)
   aoApply: [SH.FS_TRI_VS, SH.AO_APPLY_FS],     // and its blur by depth over the scene's colour
+  beams: [SH.FS_TRI_VS, SH.BEAMS_FS],          // the sunlight in the air (renderer.drawBeams)
+  beamsApply: [SH.FS_TRI_VS, SH.BEAMS_APPLY_FS],   // and its blur by depth, added to the scene
   taa: [SH.FS_TRI_VS, SH.TAA_FS],              // temporal anti-aliasing and upscaling (renderer.taa)
   splat: [SH.SPLAT_VS, SH.SPLAT_FS],
   decal: [SH.DECAL_VS, SH.DECAL_FS],
@@ -672,7 +676,7 @@ const SHADOW_OFF = { shadow: true };
 const PASS_OFF = {
   shadow: SHADOW_OFF, shadowStatic: SHADOW_OFF, shadowDyn: SHADOW_OFF, shadowFoliage: SHADOW_OFF, shadowFade: SHADOW_OFF, clouds: { clouds: true },
   prepass: { noPrepass: true }, terrain: { terrain: true, terrainShade: false }, skirt: { skirt: true }, static: { static: true, props: true }, dynamic: { dynamic: true }, chars: { chars: true },
-  flagCloths: { flagCloths: true }, decals: { decals: true }, foliage: { foliage: true, foliagePre: true }, grass: { grass: true }, grassNear: { grassNear: true }, ao: { ao: true },
+  flagCloths: { flagCloths: true }, decals: { decals: true }, foliage: { foliage: true, foliagePre: true }, grass: { grass: true }, grassNear: { grassNear: true }, ao: { ao: true }, beams: { beams: true },
   sky: { sky: true }, water: { water: true }, particles: { particles: true, rain: true }, viewmodel: { viewmodel: true }, post: { post: true, portrait: true }, rays: { post: true },
 };
 export class Renderer {
@@ -3074,17 +3078,18 @@ export class Renderer {
   }
   // TAA's reactive mask written (MASK_ON) or not by what's drawn next; the scene's framebuffer bound. Nothing without TAA
   mask(on) { if (this.maskTex) this.gl.drawBuffers(on ? MASK_ON : MASK_OFF); }
-  drawAO() {
+  drawAO(ao = true, beams = null) {   // (beams: the frame's sun beams, marched while the scene's target is left anyway; ao false: them alone)
     const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h, E = this.E;
     if (!H || !this.aoT) return;
-    this.pmark('ao');
+    if (ao) this.pmark('ao'); else this.pmark('beams');
     const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1), scene = this.samples > 1 ? this.msFbo : this.sceneFbo;
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, H.copyFbo);
-    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-    this.aoCopied = true;   // (the particle pass's copy of the depth is this one too, until the weapon clears it)
+    this.copyDepth();
     const Pr = this.proj;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.aoT.fbo); gl.viewport(0, 0, hw, hh);
     gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
+    if (beams) this.marchBeams(beams);
+    if (!ao) { gl.bindFramebuffer(gl.FRAMEBUFFER, scene); gl.viewport(0, 0, w, h); gl.enable(gl.DEPTH_TEST); return; }
+    this.pmark('ao');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.aoT.fbo); gl.viewport(0, 0, hw, hh);
     gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
     P.ao.use().i('uDepth', 12).i2('uMax', w - 1, h - 1).v4('uProj', [Pr[0], Pr[5], Pr[8], Pr[9]]).v2('uZ', Pr[10], Pr[14])
       .f('uPxR', Pr[5] * h * 0.5).f('uRadius', this.aoRadius ?? 1.0).f('uStrength', this.aoStrength ?? 4.0)
@@ -3098,6 +3103,55 @@ export class Renderer {
     P.aoApply.use().i('uDepth', 12).i('uAO', 13).i2('uHalfMax', hw - 1, hh - 1).v2('uNearFar', this.nearFar[0], this.nearFar[1]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST);
+  }
+  // Sun beams (beams.js, BEAMS_FS / BEAMS_APPLY_FS): planBeams says whether the frame has any, marchBeams works them out
+  // into the half-size particles' target (free until the particles) while the scene's target is already left for the
+  // occlusion - leaving it and coming back is a good part of what a pass costs, with MSAA most of all - and applyBeams
+  // adds them to the scene, after the water and before the glass and the smoke, so the smoke covers them. Switches:
+  // Settings > Post effects (postFx.beams), BF.bench pass 'beams'
+  planBeams(f, cam, sk) {
+    const now = performance.now(), dt = Math.min(0.1, (now - (this._beamT || now)) / 1000), E = this.E; this._beamT = now;
+    const steps = (this.postFx || POST_DEFAULTS).beams === false ? 0 : beamSteps(this.q, this.beamDevice || deviceClass()), c = this.camPos;
+    const S = this.beams ||= {};
+    if (!steps && !(S.k > 0)) return null;
+    const plan = beamPlan(S, { steps, div: this.q.beamDiv || 2, sun: beamSun(E), open: openAir(E, this.map ? this.biomePal().sand : 0), fov: cam.fov,
+      room: this.rooms?.map === this.map && this.roomTex ? houseNear(this.rooms.houses, c[0], c[2]) : 0,
+      off: !!f.overhead || !!this.under || !this.hdr || !this.halfPart }, dt);
+    return sk.beams ? null : plan;
+  }
+  copyDepth() {   // the scene's depth copied out (a multisampled one resolved to one sample of each pixel)
+    const gl = this.gl, w = this.w, h = this.h;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.halfPart.copyFbo);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+  }
+  marchBeams(plan) {   // (the depth copied, depth test and writes and blending off; leaves its own target bound)
+    const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h, Pr = this.proj, tx = this.roomTex, rooms = plan.room > 0 && tx;
+    this.pmark('beams');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, H.fbo); gl.viewport(0, 0, Math.ceil(w / plan.div), Math.ceil(h / plan.div));
+    P.beams.use().i('uDepth', 12).i2('uMax', w - 1, h - 1).i('uDiv', plan.div).i('uSteps', plan.steps).v4('uProj', [Pr[0], Pr[5], Pr[8], Pr[9]]).v2('uZ', Pr[10], Pr[14])
+      .m4('uView', this.view).v3('uSunDir', this.E.light).v3('uCamPos', this.camPos).m4('uShadowMat', this.shadowMat).i('uShadow', 0)
+      .v2('uAir', plan.open, rooms ? plan.room : 0).f('uReach', plan.reach).i('uRoomIx', 13).i('uRoomTx', 14)
+      .v4('uRoomO', rooms ? [this.map.size / 2, 1 / ROOM_STEP, 1 / this.rooms.h, 1] : [0, 0, 0, 0]);
+    const t = tx || this.roomBlank || (this.roomBlank = this.makeRoomTex(null));
+    gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
+    gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, t.ix);
+    gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, t.tx);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.stats.draws++;
+  }
+  applyBeams(plan) {
+    const gl = this.gl, P = this.programs, H = this.halfPart, E = this.E, d = plan.div;
+    this.pmark('beams');
+    gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE); gl.disable(gl.DEPTH_TEST);   // (light added; alpha, the open-sky mask, as it was)
+    gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
+    gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, H.tex);
+    P.beamsApply.use().i('uDepth', 12).i('uBeams', 13).i2('uMaxB', Math.ceil(this.w / d) - 1, Math.ceil(this.h / d) - 1).i('uDiv', d).v2('uNearFar', this.nearFar[0], this.nearFar[1])
+      .v3('uCol', [E.sunColor[0], E.sunColor[1] * 0.96, E.sunColor[2] * 0.88]).f('uCap', BEAMS.cap);
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.DEPTH_TEST); gl.activeTexture(gl.TEXTURE0);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.stats.draws++;
   }
   drawParticles(parts, cam) {
     const gl = this.gl, P = this.programs, sk = this.skip || {};
@@ -4037,7 +4091,8 @@ export class Renderer {
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
 
-    if (this.q.ao && (this.postFx || POST_DEFAULTS).ao !== false && !sk.ao && !f.overhead) this.drawAO();
+    const aoOn = this.q.ao && (this.postFx || POST_DEFAULTS).ao !== false && !sk.ao && !f.overhead, beams = this.planBeams(f, cam, sk);
+    if (aoOn || beams) this.drawAO(aoOn, beams);
     this.pmark('sky');
     P.sky.use(); this.setCommon(P.sky, this.viewProj); P.sky.m4('uInvViewProj', this.invViewProj).v3('uMoonDir', E.moon);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.cloudDome.tex); P.sky.i('uClouds', 3);
@@ -4074,6 +4129,8 @@ export class Renderer {
       if (!same) { gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, T.idx, 0, n); T.last.set(T.idx.subarray(0, n)); T.n = n; }
       if (n) { gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, 0); this.stats.draws++; this.stats.tris += n / 3; }
     }
+
+    if (beams) this.applyBeams(beams);
 
     // window glass: see-through, premultiplied blend, no depth writes
     if (this.glassView.count) {
