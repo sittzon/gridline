@@ -173,9 +173,12 @@ float caustics(vec3 wp){
 // once, or on more than one branch, looks it up once. Direct3D's compiler (ANGLE on Windows) inlines every call and
 // unrolls every shadow tap, so each shadowAt in a shader is ~50 shadow samples more for it to compile: BOX_FS with
 // six of them took over a minute to compile there.
+// Indoors (ROOM_GLSL's roomLight sets them, in the shaders that have it): what the open air's ambient light is worth
+// here, and the light the sun's patches on the floor throw back
+vec3 gAmbK = vec3(1.0), gAmbAdd = vec3(0.0);
 vec3 sunLit(vec3 albedo, vec3 n, vec3 wp, float spec, float gloss, float ao, float sh){   // shadeSh without the point lights
   float ndl = max(dot(n, uSunDir), 0.0);
-  vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * ao;
+  vec3 amb = ((mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * gAmbK + gAmbAdd) * ao;
   if (wp.y < WATER_Y + 0.02) {   // submerged: light fades with depth and is focused into caustics
     float d = max(0.0, WATER_Y - wp.y);
     float k = exp(-d * 0.45);
@@ -235,6 +238,44 @@ void wetten(inout vec3 alb, inout float spec, inout float gloss, float amount){
   alb *= 1.0 - amount * 0.38;
   spec = mix(spec, 0.9, amount * 0.8);
   gloss = mix(gloss, 90.0, amount);
+}
+`;
+
+// Daylight in the houses (public/js/roomlight.js works it out from each room's openings): roomLight(wp, n) before the
+// lighting sets gAmbK / gAmbAdd (COMMON) from the light map of the building this point is in, if any. Returns the way
+// the daylight comes from (xz, in the world) and how much of it there is, for the sheen a window leaves on a floor.
+// Every fetch is at a given level (no gradient ops: it's called where branches differ).
+const ROOM_GLSL = /* glsl */ `
+uniform highp usampler2D uRoomIx;
+uniform highp sampler2D uRoomTx;
+uniform vec4 uRoomO;   // the map's half, index squares a metre, 1 / the light maps' rows, how much of it all (0 off)
+vec3 roomLight(vec3 wp, vec3 n){
+  if (uRoomO.w <= 0.0) return vec3(0.0);
+  vec3 q = wp + n * 0.2;   // (off the face: into the room it looks on, not the wall it's on)
+  ivec2 ic = ivec2(floor((q.xz + uRoomO.x) * uRoomO.y));
+  if (ic.x < 0 || ic.y < 0 || float(ic.x) >= uRoomO.x * 2.0 * uRoomO.y || float(ic.y) >= uRoomO.x * 2.0 * uRoomO.y) return vec3(0.0);
+  int id = int(texelFetch(uRoomIx, ic, 0).r);
+  if (id == 0) return vec3(0.0);
+  int k = (id - 1) * 4; ivec2 at = ivec2(k & 255, k >> 8);
+  vec4 A = texelFetch(uRoomTx, at, 0), B = texelFetch(uRoomTx, at + ivec2(1, 0), 0), C = texelFetch(uRoomTx, at + ivec2(2, 0), 0), T = texelFetch(uRoomTx, at + ivec2(3, 0), 0);
+  vec2 d = vec2((q.x - A.x) - A.y, (q.z - A.z) - A.w), l = vec2(B.x * d.x + B.y * d.y, B.x * d.y - B.y * d.x);
+  vec2 e = abs(l) - B.zw;
+  float h = (q.y - C.x) - C.y;
+  float k1 = (1.0 - smoothstep(0.0, 0.4, max(e.x, e.y))) * step(-0.2, h) * step(h, C.z * 3.2) * uRoomO.w;   // (easing out through a window's or a door's reveal)
+  if (k1 <= 0.0) return vec3(0.0);
+  float f = clamp(floor((h - 0.125) / 3.2), 0.0, C.z - 1.0), hf = h - f * 3.2;
+  vec2 uv = clamp(l / B.zw * 0.5 + 0.5, 0.0, 1.0) * (T.zw - 1.0) + 0.5 + T.xy, s = vec2(1.0 / 256.0, uRoomO.z);
+  uv.y += f * 2.0 * T.w;
+  vec4 a = mix(textureLod(uRoomTx, uv * s, 0.0), textureLod(uRoomTx, (uv + vec2(0.0, T.w)) * s, 0.0), clamp((hf - 0.3) / 1.8, 0.0, 1.0));
+  vec2 w = vec2(B.x * a.y - B.y * a.z, B.y * a.y + B.x * a.z);   // the way it comes from, back in the world
+  // what this face gets of it: all of it facing the window, a share edge on, little with its back to it; a floor sees
+  // the window well, a ceiling only what the ground outside sends up
+  float g = max(a.x * mix(0.42, n.y > 0.0 ? 0.75 : 0.3, abs(n.y)) + dot(n.xz, w) * 0.58, 0.0);
+  float day = 0.6 + min(7.0 * pow(g, 0.62), 2.9);   // (the power: light thrown on from wall to wall, and an eye used to the room; the darkest corner keeps 0.6 of the open air's)
+  vec3 tint = mix(vec3(1.1, 1.0, 0.86), vec3(0.98, 1.0, 1.04), clamp(g * 9.0, 0.0, 1.0));   // off the boards and plaster deep in the room; the sky's own by the window
+  gAmbK = mix(vec3(1.0), day * tint, k1);
+  gAmbAdd = uSunColor * vec3(1.0, 0.86, 0.66) * a.w * (0.75 - 0.35 * n.y) * k1;   // (thrown up off the floor: a ceiling gets the most of it)
+  return vec3(w, a.x) * k1;
 }
 `;
 
@@ -1065,6 +1106,7 @@ vec3 bump(vec3 n, vec3 an, float h0, float hu, float hv, float e, float k){
   return normalize(n - (T * (hu - h0) + B * (hv - h0)) / e * k);
 }
 ${HD_GLSL}
+${ROOM_GLSL}
 void main(){
   oMask = vec4(uMask, 0.0, 1.0);
   vec3 n = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
@@ -1691,6 +1733,7 @@ void main(){
         vec2 t = u / 0.33; vec2 tid = floor(t), tf = fract(t);
         float grout = 1.0 - smoothstep(0.0, 0.04, min(min(tf.x, tf.y), min(1.0 - tf.x, 1.0 - tf.y)));
         alb *= 0.8 + 0.3 * hash12(tid) + 0.1 * vnoise(u * 9.0);
+        alb = mix(alb, alb * vec3(0.92, 1.06, 1.16), hash12(tid + 8.3) * 0.7);   // fired clay: some redder, some buff
         alb = mix(alb, alb * 0.45, grout);
         alb = mix(alb, alb * 0.5, (1.0 - smoothstep(0.0, 0.015, abs(vnoise(u * 2.5 + tid) - 0.5))) * step(0.7, hash12(tid + 1.7)));   // cracks
         n = bump(n, an, 1.0 - grout, 1.0 - grout, 1.0 - grout, 0.02, 0.0);
@@ -1708,8 +1751,18 @@ void main(){
         spec = 0.05; gloss = 14.0;
       }
       alb = mix(alb, vec3(0.32, 0.29, 0.24), smoothstep(0.55, 0.85, vnoise(u * 1.3 + 4.0)) * 0.45);   // plaster dust
-      float debris = step(0.92, hash12(floor(u * 18.0))) * smoothstep(0.4, 0.8, vnoise(u * 0.8 + 9.0));
-      alb = mix(alb, vec3(0.45, 0.42, 0.37), debris);
+      // crumbs of plaster fallen off the walls: chips of 4-20 mm, each its own shape and turn, thick along the walls and
+      // in drifts, gone where they'd be under a pixel (they had been white 6 cm squares on a grid)
+      float px = max(length(fdx), length(fdy)), near = 1.0 - smoothstep(0.004, 0.011, px);
+      if (near > 0.0) {
+        float lie = smoothstep(0.42, 0.8, vnoise(u * 0.8 + 9.0)) * 0.22 + smoothstep(0.4, 0.0, min(ed.x, ed.y)) * 0.22;
+        vec2 g = u * 14.0, id = floor(g); vec2 h2 = hash22(id + 3.1);
+        float on = step(1.0 - lie, hash12(id + 17.0)), sz = 0.06 + 0.22 * h2.x * h2.x;   // (in squares of 7 cm)
+        vec2 q = fract(g) - 0.5 - (h2 - 0.5) * 0.5; float t = h2.y * 6.2832; q = vec2(cos(t) * q.x + sin(t) * q.y, cos(t) * q.y - sin(t) * q.x);
+        float dd = max(max(abs(q.x) * 0.8, abs(q.y) * (1.1 + h2.x)), abs(q.x + q.y) * 0.75) - sz, w = max(px * 14.0, 0.01);
+        alb *= 1.0 - on * near * 0.45 * (1.0 - smoothstep(0.0, 0.05 + w, dd));   // the shadow it sits in
+        alb = mix(alb, vec3(0.42, 0.38, 0.32) * (0.6 + 0.5 * hash12(id + 5.0)), on * near * (1.0 - smoothstep(-w, 0.0, dd)));
+      }
       ao = mix(0.65, 1.0, smoothstep(0.0, 0.5, min(ed.x, ed.y)));    // darker along the walls
     } else { alb *= 0.35; }
   } else if (mat == 11) { // charred wreck
@@ -1761,7 +1814,13 @@ void main(){
   if (mat == 18 && !(vInfo > 2.5 && vInfo < 3.5)) { spec = min(spec, 0.1); gloss = min(gloss, 16.0); }   // bark and weathered wood: a damp sheen at most (bridge timber may stay slick)
   // baked occlusion: full on ambient, partial cavity darkening on everything
   if (mat != 11) { ao *= vAO; alb *= 0.6 + 0.4 * vAO; spec *= vAO; }
+  vec3 day = roomLight(wp, n);
   vec3 col = shadeSh(alb, n, wp, spec, gloss, ao, sun) + emit;
+  if (mat == 16 && day.z > 0.0 && n.y > 0.5) {   // a window's light lying along the floor toward whoever looks at it
+    vec3 v = normalize(uCamPos - wp); vec2 r = -v.xz, dw = day.xy / max(length(day.xy), 1e-4);
+    float al = max(dot(r / max(length(r), 1e-3), dw), 0.0);
+    col += uAmbSky * al * al * al * pow(1.0 - max(dot(n, v), 0.0), 3.0) * sqrt(day.z) * (vInfo > 0.5 ? 2.2 : 1.5) * ao;
+  }
   if (mat == 33) {   // brass mirrors the sky and the sun in its own colour: a tumbling case flashes as a face turns to them
     vec3 v = normalize(uCamPos - wp), r = reflect(-v, n);
     col = col * 0.45 + alb * (mix(uSkyHor, uSkyZen, clamp(r.y, 0.0, 1.0)) * (0.3 + 0.5 * sun) + uSunColor * pow(max(dot(r, uSunDir), 0.0), 40.0) * 6.0 * sun);
@@ -3074,6 +3133,7 @@ void main(){
   if (vVal.g > 0.0 || vVal.b > 0.0) m = smoothstep(1.0, 0.3, length(vUV) + (h(floor(gl_FragCoord.xy * 0.5)) - 0.5) * 0.25);
   // tread pattern
   if (vVal.r > 0.0 && vVal.g == 0.0) m *= 0.75 + 0.25 * step(0.5, fract(vUV.y * 6.0));
+  if (vVal.r > 1.0) { m = smoothstep(1.0, 0.94, max(abs(vUV.x), abs(vUV.y))); o = vec4((vVal.r - 1.0) * m, 0.0, 0.0, 1.0); return; }   // a floor's footprint, full to its edge
   o = vec4(vVal * m, 1.0);
 }`;
 
@@ -4007,6 +4067,7 @@ uniform vec4 uMarks[4];
 layout(location=0) out vec4 outColor;
 layout(location=1) out vec4 oMask;   // TAA's reactive mask (renderer.maskTex): r moving, g held to the camera; drawn only where the pass turns it on
 uniform vec2 uMask;
+${ROOM_GLSL}
 void main(){
   oMask = vec4(uMask, 0.0, 1.0);
   vec4 A = texture(uAlbedo, vUV);
@@ -4232,7 +4293,8 @@ void main(){
   // light that comes through an ear. One lookup: ANGLE compiles every call inline)
   float sh = shadowAt(wp + uSunDir * (mat == 0 ? 0.22 * clamp(0.2 - dot(n, uSunDir), 0.0, 1.0) : 0.0), n);
   float ndl = dot(n, uSunDir);
-  vec3 amb = mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb;
+  roomLight(wp, n);
+  vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * gAmbK + gAmbAdd;
   vec3 dif = vec3(max(ndl, 0.0));
   if (mat == 0) {            // subsurface: red light travels furthest round the terminator
     vec3 wrap = vec3(0.38, 0.16, 0.09);

@@ -1562,7 +1562,9 @@ function depotPads() {
   // no grass growing up through building floors (rectangular rut-channel splat covers the footprint)
   for (const b of map.buildings) if (b.floorId !== undefined) {
     const f = b.fr === undefined ? null : map.frames[b.fr], cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;   // (a turned house: its floor turned with it)
-    renderer.splat(f ? toWorldX(f, cx, cz) : cx, f ? toWorldZ(f, cx, cz) : cz, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, f ? Math.atan2(f.s, f.c) : 0, 0.85, 0, 0);
+    const X = f ? toWorldX(f, cx, cz) : cx, Z = f ? toWorldZ(f, cx, cz) : cz, A = f ? Math.atan2(f.s, f.c) : 0;
+    renderer.splat(X, Z, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, A, 0.85, 0, 0);
+    renderer.splat(X, Z, (b.x1 - b.x0) / 2 + 0.2, (b.z1 - b.z0) / 2 + 0.2, A, 1.85, 0, 0);   // (and the floor itself to its edges, 1 + how much: the soft one fades before the walls, and grass stood along them indoors)
   }
   for (const b of map.base?.bunkers || []) {   // nor through a strike round's bunkers' floors and pits (squares, so turned or not)
     const S = BUNKER[b.kind || 'box'], round = b.kind === 'round';
@@ -3612,6 +3614,8 @@ const extraGroups = () => extras.srcs.map((s) => s.items.length);
 // After a destruction the renderer patches its static instances in place (renderer.patchStatic: the boxes that went or
 // came back and the extra sources run again); a rebuild in full (the sort into cells: 30-50 ms a destruction on an
 // iPhone) only when it can't, or when G.staticFull says so (a new map or round, the looks changed, a box moved).
+// the daylight in the houses, kept up with what stands and which doors are open (public/js/roomlight.js)
+function updateRooms() { renderer.updateRooms(G.visAlive); pm('rooms'); }
 function updateStatic() {
   const ch = buildExtraStatic(); pm('static.extra');
   const patched = !G.staticFull && !ch.full && renderer.patchStatic(G.visAlive, ch.boxes, ch.srcs.map((g) => ({ g, items: extras.srcs[g].items })), G.movedBoxes);
@@ -8119,6 +8123,7 @@ function frameBody(now) {
   pm('sim');
   decayError(G.visOff, Math.exp(-dt * 12)); decayError(G.vehVisOff, Math.exp(-dt * 8)); decayError(G.loadVisOff, Math.exp(-dt * 8));
 
+  guard.run('rooms', updateRooms);
   guard.run('remote', updateRemote, renderTick, dt);
   guard.run('remote vehicles', updateVehiclesRender, renderTick, dt);
   if (!freeze) for (let k = 0; k < 50 && !guard.run('events', processEvents, renderTick); k++);   // (an event that throws is spent: on with those after it)

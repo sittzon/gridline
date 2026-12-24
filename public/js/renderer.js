@@ -25,6 +25,7 @@ import { deviceClass, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/de
 import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 import { leafSprays, SPRAY_STRIDE } from './leafspray.js';
 import { PassRest, reportUncaught } from './guard.js';
+import { RoomLight, STEP as ROOM_STEP, W as ROOM_W } from './roomlight.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
@@ -2425,7 +2426,7 @@ export class Renderer {
       else if (b.kind === KIND.BRIDGE) { data[o] = 0.3; data[o + 1] = 0.22; data[o + 2] = 0.15; data[o + 3] = MAT.TIMBER; }   // pier
       else if (b.kind === KIND.AMMO) { data[o] = 0.21; data[o + 1] = 0.24; data[o + 2] = 0.15; data[o + 3] = MAT.AMMO; }
       else if (b.kind === KIND.SLAB || (b.kind === KIND.FLOOR && b.min[1] > bld?.y0)) { data[o] = 0.34; data[o + 1] = 0.25; data[o + 2] = 0.16; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = 2; }   // upper floor & stairs: timber
-      else if (b.kind === KIND.FLOOR) { const tiles = bld?.tiles ?? (!bld?.barn && (b.building * 7919 % 3) === 0); data[o] = tiles ? 0.42 : 0.36; data[o + 1] = tiles ? 0.4 : 0.27; data[o + 2] = tiles ? 0.36 : 0.18; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = tiles ? 1 : 0; }
+      else if (b.kind === KIND.FLOOR) { const tiles = bld?.tiles ?? (!bld?.barn && (b.building * 7919 % 3) === 0); data[o] = tiles ? 0.46 : 0.36; data[o + 1] = tiles ? 0.34 : 0.27; data[o + 2] = tiles ? 0.24 : 0.18; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = tiles ? 1 : 0; }
       else { data[o] = 0.56; data[o + 1] = 0.5; data[o + 2] = 0.35; data[o + 3] = MAT.SANDBAG; }
       if (f) data[o + 3] += turnCode(f);   // (its patterns along its own walls: BOX_FS)
     }
@@ -3190,6 +3191,43 @@ export class Renderer {
     D.full = false;
   }
 
+  // ---------------- daylight in the houses (roomlight.js) ----------------
+  // the two textures for this map's light maps (blank 1x1 ones with none: a sampler must have one bound)
+  makeRoomTex(m) {
+    const gl = this.gl, tex = (ifmt, w, h, fmt, type, data, filter) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, data); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+    gl.activeTexture(gl.TEXTURE13);
+    const ix = tex(gl.R8UI, m ? m.n : 1, m ? m.n : 1, gl.RED_INTEGER, gl.UNSIGNED_BYTE, m ? m.index : new Uint8Array(1), gl.NEAREST);
+    const tx = tex(gl.RGBA16F, m ? ROOM_W : 1, m ? m.h : 1, gl.RGBA, gl.HALF_FLOAT, m ? m.data : new Uint16Array(4), gl.LINEAR);
+    return { ix, tx };
+  }
+  // a frame's share of working them out, and what changed sent to the GPU; every house at once on a new map
+  updateRooms(alive) {
+    if (!this.map?.buildings || !alive) return;
+    const gl = this.gl;
+    if (this.rooms?.map !== this.map) {
+      this.rooms = new RoomLight(this.map);
+      if (this.roomTex) { gl.deleteTexture(this.roomTex.ix); gl.deleteTexture(this.roomTex.tx); this.roomTex = null; }
+    }
+    const m = this.rooms, c = this.camPos, sun = this.E?.sun;
+    if (!m.houses.length) return;
+    const each = (h) => {
+      if (!this.roomTex) return;   // (made whole below)
+      const rows = h.nz * h.floors * 2, u = this.roomUp?.length >= h.nx * rows * 4 ? this.roomUp : (this.roomUp = new Uint16Array(h.nx * rows * 4));
+      for (let j = 0; j < rows; j++) { const o = ((h.v + j) * ROOM_W + h.u) * 4; u.set(m.data.subarray(o, o + h.nx * 4), j * h.nx * 4); }
+      gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, this.roomTex.tx);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, h.u, h.v, h.nx, rows, gl.RGBA, gl.HALF_FLOAT, u, 0);
+      gl.activeTexture(gl.TEXTURE0);
+    };
+    m.step(alive, sun && sun[1] > 0 ? sun : null, this.roomTex ? 1 : 3, each, c ? m.at(c[0], c[2]) : -1);
+    if (!this.roomTex && !m.houses.some((h) => h.dirty === 2)) this.roomTex = this.makeRoomTex(m);
+  }
+
   // ---------------- per-frame ----------------
   // The uniforms every world shader shares. They hold for the whole frame, and uniforms are the program's own state,
   // so a program already given them this frame for this view keeps them: only uViewProj goes again (a pass may
@@ -3216,6 +3254,12 @@ export class Renderer {
       p.i('uHdA', 11).i('uHdN', 12).f('uHd', this.hd?.tex ? this.hdK || 0 : 0);
       if (this.hd?.info) gl.uniform4fv(p.u('uHdL[0]'), this.hd.info);
     }
+    }
+    if (p.u('uRoomTx')) {   // (daylight in the houses, roomlight.js: units 13 and 14, bound again each time - the post passes use them too)
+      const t = this.roomTex || this.roomBlank || (this.roomBlank = this.makeRoomTex(null)), O = this.roomO || (this.roomO = [0, 0, 0, 0]);
+      O[3] = 0; if (this.roomTex && !this.roomsOff && !this.skip?.rooms) { O[0] = this.map.size / 2; O[1] = 1 / ROOM_STEP; O[2] = 1 / this.rooms.h; O[3] = 1; }
+      p.i('uRoomIx', 13).i('uRoomTx', 14).v4('uRoomO', O);
+      gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, t.ix); gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, t.tx);
     }
     if (p.u('uHdA')) {
       const a = this.hd?.tex || this.hdBlank();
