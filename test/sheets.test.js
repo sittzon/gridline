@@ -66,6 +66,17 @@ test('no part is baked over another\'s place on the sheet', () => {
   }
 });
 
+test('every mesh a sheeted vehicle\'s drawing asks for is there', () => {   // (one that isn't is drawn as a box: a jeep's tail lamps, a red block under it)
+  const src = readFileSync(new URL('../public/js/models.js', import.meta.url), 'utf8');
+  for (const [fn, sheets] of [['writeSheetTank', ['mbt', 'mbtb']], ['writeSheetJeep', ['jp', 'jpb']]]) {
+    const a = src.indexOf(`function ${fn}(`), body = src.slice(a, src.search(new RegExp(`(?<=function ${fn}\\([^]*?)\\n}`)));
+    assert.ok(a > 0 && body.length > 500, fn);
+    const own = [...body.matchAll(/(?:M\(|K\.sheet, )'(_\w+)'/g)].map((m) => m[1]), shared = [...body.matchAll(/lm\('(\w+)'\)/g)].map((m) => m[1]);
+    assert.ok(own.length > 4, fn);
+    for (const n of new Set([...shared, ...sheets.flatMap((s) => own.map((o) => s + o))])) assert.ok(man.meshes[n], `${fn}: ${n}`);
+  }
+});
+
 test('a phone gets the half-size maps the build compressed; a desktop the half-size first and the full ones when due', async () => {
   const S = { t: { albedo: 'a.webp', albedoSmall: 'a_1k.webp', normal: 'n.webp', normalSmall: 'n_1k.webp', hash: { albedo: 'x', normal: 'y' } } };
   const asked = [], real = [globalThis.fetch, globalThis.createImageBitmap, globalThis.requestAnimationFrame];

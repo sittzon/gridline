@@ -8,7 +8,7 @@ import bpy, sys, os, json, subprocess, math, time, zlib, struct
 import numpy as np
 args = sys.argv[sys.argv.index('--') + 1:]; low, bake, out, pre = os.path.abspath(args[0]), args[1], args[2], args[3]; os.makedirs(out, exist_ok=True); t0 = time.time()
 def opt(n, v): return type(v)(args[args.index(n) + 1]) if n in args else v
-SIZE = opt('--size', 2048)
+SIZE, SECOND = opt('--size', 2048), opt('--second', '')   # (--second b_: the joints so named are the other make's, on the same sheet: <prefix>b_<joint>)
 
 def meshes():
     bpy.ops.wm.open_mainfile(filepath=low); blob = bytearray(); man = {}
@@ -23,7 +23,7 @@ def meshes():
         for i, a in enumerate(inv):
             if order[a] < 0: order[a] = k; k += 1
             idx[i] = order[a]
-        vs = np.empty((k, V.shape[1]), np.float32); vs[order] = V[first]; q, j = o.name[1], o.name[3:]; name = f'{pre}_{j}' + ('' if q == '0' else f'_l{q}')
+        vs = np.empty((k, V.shape[1]), np.float32); vs[order] = V[first]; q, j = o.name[1], o.name[3:]; two = SECOND and j.startswith(SECOND); name = f"{pre}{'b' if two else ''}_{j[len(SECOND):] if two else j}" + ('' if q == '0' else f'_l{q}')
         vo = len(blob); blob += vs.tobytes(); io = len(blob); blob += idx.astype(np.uint16).tobytes(); blob += b'\0' * (-len(blob) % 4); assert k < 65536
         man[name] = dict(vo=vo, vc=k, io=io, ic=len(idx), min=[round(float(x), 4) for x in vs[:, :3].min(0)], max=[round(float(x), 4) for x in vs[:, :3].max(0)], cull=1, **(dict(s=9, sheet=pre) if sheet else {}))
     open(os.path.join(out, 'models.bin'), 'wb').write(blob); json.dump(dict(meshes=man, sheets={pre: {k + s: f'veh_{pre}_{k}{t}.webp' for k in ('albedo', 'normal') for s, t in (('', ''), ('Small', '_1k'))}}), open(os.path.join(out, 'models.json'), 'w')); print(f'MESHES {len(man)}, {len(blob) / 1e6:.2f} MB', flush=True)
