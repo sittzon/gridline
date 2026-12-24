@@ -1171,6 +1171,14 @@ export class Audio extends AudioCore {
     if (!this._live() || !this.engines) return;
     const ctx = this.ctx, t = ctx.currentTime;
     let e = this.engines.get(id);
+    // a new map's vehicles take the last one's numbers: the voice under this one may be another kind's, with other parts
+    // (a jeep heard through a helicopter's threw every frame, and never fell silent long enough to be given up)
+    if (e && e.type !== type) {
+      e.out.gain.cancelScheduledValues(t); e.out.gain.setTargetAtTime(0, t, 0.04);
+      for (const s of e.sources) { try { s.stop(t + 0.25); } catch { /* already stopped */ } }
+      const out = e.out; e.sources[0].onended = () => out.disconnect();
+      this.engines.delete(id); e = null;
+    }
     if (!e) {
       if (this.engines.size >= 8 || (!this._warmed && !this.offline)) return;   // (its buffers not made yet: _warmBuffers)
       e = type === 2 || type === 7 ? this._makeHeli(type === 7) : this._makeEngine(type);   // (7: the HC-40's two rotors)
