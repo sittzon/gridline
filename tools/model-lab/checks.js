@@ -25,7 +25,7 @@ const LOD_SUF = ['', '_l1', '_l2'];
 const GROUPS = [
   ['veh', 'tank', 'Tank (Vael)', /^mbt_/], ['veh', 'tankb', 'Tank (Kessar)', /^mbtb_/],
   ['veh', 'jeep', 'Jeep (Vael)', /^jeep_/], ['veh', 'jeepb', 'Jeep (Kessar)', /^jeepb_/],
-  ['veh', 'heli', 'Helicopter (Vael)', /^ah_/], ['veh', 'helib', 'Helicopter (Kessar)', /^helib_/],
+  ['veh', 'heli', 'Helicopter (Vael)', /^ah_/], ['veh', 'helib', 'Helicopter (Kessar)', /^ahb_/],
   ['veh', 'boat', 'Patrol boat', /^boat_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
   // the newer vehicles (writeNewVehicle in models.js): the AA gun's chassis is the tank's (tank_*, counted there); the
   // sandbags are the HMG nest's (the TOW stands on its own tripod)

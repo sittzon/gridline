@@ -58,8 +58,8 @@ class Skin:
         z0, z1 = s.z0 if z0 is None else z0, s.z1 if z1 is None else z1; n = max(3, math.ceil((z1 - z0) / step)); zs = [z0 + (z1 - z0) * i / n for i in range(n + 1)]; v = [s(-1 + 2 * j / m, z, out)[:] for z in zs for j in range(m)]
         f = [(i * m + j, (i + 1) * m + j, (i + 1) * m + (j + 1) % m, i * m + (j + 1) % m) for i in range(n) for j in range(m)] + [tuple(range(m)), tuple(range(n * m, n * m + m))]
         bm = bmesh.new(); vs = [bm.verts.new(p) for p in v]; [bm.faces.new([vs[i] for i in q]) for q in f]; bmesh.ops.recalc_face_normals(bm, faces=bm.faces); put_bm(mat, bm)
-    def low(s, mat, zs, us, whole=False, marks=()):
-        """a level's skin on one grid, its right half (or all round), both ends closed. The cells that a mark (z0, z1, y0, y1)
+    def low(s, mat, zs, us, whole=False, marks=(), ends=(1, 1)):
+        """a level's skin on one grid, its right half (or all round), its ends closed (ends: ahead, behind). The cells that a mark (z0, z1, y0, y1)
         touches - lettering - have a place of their own on the sheet, left and right"""
         us = list(us); us = [-u for u in us[:0:-1]] + us[:-1] if whole else us; m, e = len(us), len(zs) - 1; v, rows, plain, own_ = [], [], [], []
         for i, z in enumerate(zs):
@@ -73,7 +73,7 @@ class Skin:
                 k = (j + 1) % m; q = [rows[i][j], rows[i][k], rows[i + 1][k], rows[i + 1][j]]; y = [v[a][1] for a in q]; c = sum((Vector(v[a]) for a in q), Vector()) / 4
                 on = any(zs[i] < b and zs[i + 1] > a and min(y) < d and max(y) > c_ for a, b, c_, d in marks); add(q, c - Vector((s.x0, s.at((zs[i] + zs[i + 1]) / 2)[2], c.z)), own_ if on else plain)
         for i, w in ((0, -1), (e, 1)):
-            if rows[i][0] == rows[i][-1]: continue
+            if rows[i][0] == rows[i][-1] or not ends[i > 0]: continue
             v.append((s.x0, float(s.at(zs[i])[2]), zs[i])); [add([len(v) - 1, rows[i][j], rows[i][(j + 1) % m]], Vector((0, 0, w)), plain) for j in range(m if whole else m - 1)]
         for f, ctx in ((plain, None), (own_, own())):
             if not f: continue
@@ -194,3 +194,79 @@ def decal(skin, txt, side_, y, z, size, mat='stencil', out=0.0012, lean=0.0, pol
     for a, b in v: zz = z - side_ * a; P.append(skin(side_ * skin.by(y + b + lean * a, zz), zz, out)[:])   # (level, whatever the skin does)
     if f: q = f[0]; A, B, C = (Vector(P[i]) for i in q[:3]); f = f if (B - A).cross(C - A).dot(skin.n(side_ * u0, z)) > 0 else [g[::-1] for g in f]
     put(mat, P, f)
+
+# ---- fittings, and what the scripts share ------------------------------------------------------------------------------
+def L(*v): return v[kit.Q]   # (near, middle, far)
+def lay(p, x, y):
+    """a frame at p: x along, y up it, z off"""
+    x, y = Vector(x).normalized(), Vector(y).normalized(); return at(p) @ Matrix((x, y, x.cross(y))).transposed().to_4x4()
+def tri(v, f, n, mat, M=None):   # faces turned to look along n
+    a, b, c = (Vector(v[i]) for i in f[0][:3]); put(mat, v, f if (b - a).cross(c - a).dot(Vector(n)) > 0 else [q[::-1] for q in f], M)
+def turnbuckle(p, n, r=0.0085, mat='paint'):   # a quarter-turn fastener: a dished head with its slot
+    def make(): lathe('m', [(1.0, -0.2), (1.0, 0.1), (0.85, 0.22), (0.3, 0.12), (0, 0.1)], None, 16); box('dark', (0, 0, 0.17), (1.1, 0.2, 0.12), 0.0)
+    if hi(): stamp('turn', make, along(p, n, R.random() * 6.28) @ Matrix.Scale(r, 4), {'m': mat})
+def rrect(w, h, r, x=0.0, y=0.0, k=6): return [(x + sx * (w / 2 - r) + math.cos(a) * r, y + sy * (h / 2 - r) + math.sin(a) * r) for q, (sx, sy) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))) for a in [(q + i / k) * math.pi / 2 for i in range(k + 1)]]
+def hatch(sk, z0, z1, a, b, r=0.03, out=0.0018, fast=0.11, hinged=None, mat='paint', latches=0):
+    """an access door lying on the skin: its fasteners round it, or a hinge along one edge (t, b, f, r) and latches facing it"""
+    sk.patch(mat, z0, z1, a, b, out, 0.0, 0.005, 0.0018, 0.04, r)
+    if not hi(): return
+    P, N = sk.way(z0, z1, a, b, r, out=out, inset=0.013); a, b = sk.edge(a), sk.edge(b)
+    if fast:
+        L = 0.0; last = -1.0
+        for i, (p, n) in enumerate(zip(P, N)):
+            L += (p - P[i - 1]).length if i else 0
+            if L - last >= fast * 0.92 or not i: turnbuckle(p, n); last = L
+    if hinged:
+        z = {'f': z0, 'r': z1}.get(hinged)
+        if z is None: q = a if hinged == 't' else b; p0, p1 = sk(q(z0 + r), z0 + r, 0.004), sk(q(z1 - r), z1 - r, 0.004)
+        else: p0, p1 = sk(a(z) + r / sk.round(z), z, 0.004), sk(b(z) - r / sk.round(z), z, 0.004)
+        hinge(p0, p1, sk.n((a(z0) + b(z0)) / 2, (z0 + z1) / 2), 0.0055, max(5, round((p1 - p0).length / 0.03)))
+    for i in range(latches):
+        t = (i + 1) / (latches + 1); zz = z0 + (z1 - z0) * t; u, w = (b, 1) if hinged == 't' else (a, -1); u = u(zz) - w * 0.03 / sk.round(zz); p, n = sk(u, zz, out), sk.n(u, zz); d = sk(u + w * 0.02, zz) - sk(u - w * 0.02, zz); latch(p, n, d, 0.8)
+def ring_pts(P, pitch):   # evenly round a closed outline
+    P = [Vector((*p, 0)) for p in P]; return [(p.x, p.y) for p in resample(P, pitch, True)]
+def copies(key, make, places):
+    """the same thing at each place: on the levels all of them take the first one's place on the sheet"""
+    for M in places:
+        if hi():
+            with frame(M): make()
+        else: stamp(key, make, M)
+
+# ---- its paint, over the tanks' ------------------------------------------------------------------------------------------
+def wear(P, give, lift, soot):
+    """paint.py's materials for an aircraft: panels each a shade of their own, less mud, no rust, soot where soot(t) says"""
+    if not hasattr(P, 'ground'):
+        P.ground = P.surface; P.LIFT.update(lift)
+        def surface(t, n):
+            if n == 'paint':
+                k, r, h = P.base_paint(t); k = t.mul(k, t.add(0.95, t.mul(t.geo('Random Per Island'), 0.1))); col, paint, rough, metal, h = P.weather(t, (0, 0, 0), k, t.add(r, -0.04), 0.0, h, wear=0.62, dust=0.34, streaks=0.8, rust=0.0, ao_d=0.03)
+                q = soot(t)
+                return t.mix(q, col, (0.018, 0.016, 0.014)), t.mul(paint, t.inv(q)), t.lerp(q, rough, 0.85), metal, h
+            if n == 'gear': f = t.noise(60, 4, 0.6); return P.weather(t, t.mix(f, (0.034, 0.034, 0.033), (0.055, 0.054, 0.05)), None, t.add(0.44, t.mul(f, 0.16)), 0.25, t.mul(f, 0.08), wear=0.8, primer=(0.08, 0.078, 0.072), streaks=0.2, rust=0.0, dust=0.4, ao_d=0.03)
+            if n == 'steel': f = t.noise(24, 6, 0.7); g = t.noise(120, 3, 0.6); return P.weather(t, t.mix(f, (0.36, 0.355, 0.345), (0.25, 0.24, 0.225)), None, t.add(0.24, t.mul(g, 0.22)), 0.95, t.mul(g, 0.1), wear=0.0, streaks=0.0, rust=0.0, dust=0.25, ao_d=0.03)
+            if n == 'stencil': c, r, h = P.base_paint(t); k = t.step(t.add(t.noise(38, 6, 0.75), t.mul(t.noise(6, 3, 0.6), 0.3)), 0.82, 0.88); return P.weather(t, t.mix(k, (0.56, 0.55, 0.49), (0, 0, 0)), t.mul(c, k), 0.68, 0.0, 0.0, wear=0.0, dust=0.4)
+            if n == 'burnt': f = t.noise(7, 5, 0.65); g = t.noise(40, 4, 0.7); return t.mix(t.step(f, 0.35, 0.7), (0.112, 0.1, 0.09), (0.05, 0.046, 0.044)), 0.0, t.add(0.38, t.mul(g, 0.3)), 0.8, t.mul(g, 0.3)
+            if n == 'blade': f = t.noise(30, 5, 0.65); return P.weather(t, t.mix(f, (0.026, 0.027, 0.026), (0.042, 0.042, 0.039)), None, 0.62, 0.0, 0.0, wear=0.5, primer=(0.09, 0.085, 0.075), streaks=0.0, rust=0.0, dust=0.4)
+            if n == 'yellow': return P.weather(t, (0.62, 0.38, 0.03), None, 0.55, 0.0, 0.0, wear=0.5, streaks=0.3, rust=0.0, dust=0.3)
+            if n == 'white': return P.weather(t, (0.62, 0.62, 0.58), None, 0.5, 0.0, 0.0, wear=0.5, streaks=0.3, rust=0.0, dust=0.3)
+            if n == 'brown': return P.weather(t, (0.12, 0.055, 0.025), None, 0.55, 0.0, 0.0, wear=0.4, streaks=0.0, rust=0.0, dust=0.3)
+            return P.ground(t, 'glass' if n == 'pane' else n)
+        P.surface = surface
+    P.dress(give)
+def mount(by, B, V, turn, aim):
+    """a helicopter's parts at their joints (V: hub, tail rotor, gun, how many blades), for a picture (B: the game's axes to Blender's)"""
+    HUB, TAIL, GUN, BLADES = V
+    def place(j, M, first):
+        for o in by[j]:
+            c = o if first else o.copy()
+            if not first: bpy.context.scene.collection.objects.link(c)
+            c.matrix_world = B @ M @ B.inverted()
+    place('hub', at(HUB) @ ry(turn), True); place('trotor', at(TAIL) @ rx(0.4), True); place('gun', at(GUN) @ rx(aim), True)
+    for k in range(BLADES): place('blade', at(HUB) @ ry(turn + k / BLADES * math.tau) @ rx(0.03), k == 0)
+def save(build):
+    """the original, counted and saved: -- <out .blend>"""
+    import sys, os, time
+    bpy.ops.wm.read_factory_settings(use_empty=True); t = time.time(); obs = build(); tot = {}
+    for o in obs: n = sum(len(p.vertices) - 2 for p in o.data.polygons); tot[o['joint']] = tot.get(o['joint'], 0) + n
+    print('TRIS', tot, sum(tot.values()), f'{time.time() - t:.1f} s', flush=True)
+    out = sys.argv[sys.argv.index('--') + 1]; os.makedirs(os.path.dirname(out), exist_ok=True); bpy.ops.wm.save_as_mainfile(filepath=out)
