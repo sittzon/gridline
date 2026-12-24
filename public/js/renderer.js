@@ -26,7 +26,7 @@ import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 import { leafSprays, SPRAY_STRIDE } from './leafspray.js';
 import { PassRest, reportUncaught } from './guard.js';
 import { RoomLight, STEP as ROOM_STEP, W as ROOM_W } from './roomlight.js';
-import { BEAMS, beamSteps, beamSun, openAir, houseNear, beamPlan } from './beams.js';
+import { BEAMS, CONES, beamSteps, beamSun, openAir, houseNear, beamPlan, coneAir, conePlan, coneRect } from './beams.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
@@ -615,7 +615,8 @@ export const PROGRAMS = {
   ao: [SH.FS_TRI_VS, SH.AO_FS],                // ambient occlusion from the depth buffer (renderer.drawAO)
   aoApply: [SH.FS_TRI_VS, SH.AO_APPLY_FS],     // and its blur by depth over the scene's colour
   beams: [SH.FS_TRI_VS, SH.BEAMS_FS],          // the sunlight in the air (renderer.drawBeams)
-  beamsApply: [SH.FS_TRI_VS, SH.BEAMS_APPLY_FS],   // and its blur by depth, added to the scene
+  cone: [SH.FS_TRI_VS, SH.CONE_FS],            // a lamp's light in the night's air (renderer.marchCones)
+  beamsApply: [SH.FS_TRI_VS, SH.BEAMS_APPLY_FS],   // and their blur by depth, added to the scene
   taa: [SH.FS_TRI_VS, SH.TAA_FS],              // temporal anti-aliasing and upscaling (renderer.taa)
   splat: [SH.SPLAT_VS, SH.SPLAT_FS],
   decal: [SH.DECAL_VS, SH.DECAL_FS],
@@ -3089,7 +3090,7 @@ export class Renderer {
     this.copyDepth();
     const Pr = this.proj;
     gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
-    if (beams) this.marchBeams(beams);
+    if (beams) { if (beams.cones) this.marchCones(beams); else this.marchBeams(beams); }
     if (!ao) { gl.bindFramebuffer(gl.FRAMEBUFFER, scene); gl.viewport(0, 0, w, h); gl.enable(gl.DEPTH_TEST); return; }
     this.pmark('ao');
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.aoT.fbo); gl.viewport(0, 0, hw, hh);
@@ -3114,13 +3115,53 @@ export class Renderer {
   // Settings > Post effects (postFx.beams), BF.bench pass 'beams'
   planBeams(f, cam, sk) {
     const now = performance.now(), dt = Math.min(0.1, (now - (this._beamT || now)) / 1000), E = this.E; this._beamT = now;
-    const steps = (this.postFx || POST_DEFAULTS).beams === false ? 0 : beamSteps(this.q, this.beamDevice || deviceClass()), c = this.camPos;
+    const steps = this.beamStepsNow(), c = this.camPos;
     const S = this.beams ||= {};
     if (!steps && !(S.k > 0)) return null;
     const plan = beamPlan(S, { steps, div: this.q.beamDiv || 2, sun: beamSun(E), open: openAir(E, this.map ? this.biomePal().sand : 0), fov: cam.fov,
       room: this.rooms?.map === this.map && this.roomTex ? houseNear(this.rooms.houses, c[0], c[2]) : 0,
       off: !!f.overhead || !!this.under || !this.hdr || !this.halfPart }, dt);
     return sk.beams ? null : plan;
+  }
+  // The night's light in the air: cones under the street lamps (f.lamps: { x, y, z, cr, cg, cb, i0, haze: one of CONES'
+  // kinds, occ }) and ahead of the frame's spot lights that have a haze (f.lights). Only when the sun beams have nothing to
+  // draw: they share the target, the quality steps, the switch and the bench pass
+  beamStepsNow() { return (this.postFx || POST_DEFAULTS).beams === false ? 0 : beamSteps(this.q, this.beamDevice || deviceClass()); }
+  conesOn() { return this.beamStepsNow() > 0 || this.cones?.k > 0; }   // (whether main.js need gather the lamps at all)
+  planCones(f, cam, sk) {
+    const E = this.E, S = this.cones ||= {}, now = performance.now(), dt = Math.min(0.1, (now - (this._coneT || now)) / 1000); this._coneT = now;
+    if (!(E.night > CONES.dark[0]) && !(S.k > 0)) return null;
+    const steps = this.beamStepsNow();
+    if (!steps && !(S.k > 0)) return null;
+    const plan = conePlan(S, { steps, div: this.q.beamDiv || 2, air: coneAir(E, this.map ? this.biomePal().sand : 0), fog: E.fog, eye: this.camPos, fov: cam.fov, spots: f.lights, lamps: f.lamps,
+      seen: this._seen ||= (x, y, z, r) => this.sphereVisible(x, y, z, r), off: !!f.overhead || !!this.under || !this.hdr || !this.halfPart }, dt);
+    return sk.beams ? null : plan;
+  }
+  marchCones(plan) {   // (as marchBeams: the depth copied, depth test and writes and blending off; leaves its own target bound)
+    const gl = this.gl, P = this.programs.cone, H = this.halfPart, w = this.w, h = this.h, Pr = this.proj, W = Math.ceil(w / plan.div), HH = Math.ceil(h / plan.div);
+    this.pmark('beams');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, H.fbo); gl.viewport(0, 0, W, HH);
+    gl.clearColor(0, 0, 0, 1000); gl.clear(gl.COLOR_BUFFER_BIT);
+    P.use().i('uDepth', 12).i2('uMax', w - 1, h - 1).i('uDiv', plan.div).i('uSteps', plan.steps).v4('uProj', [Pr[0], Pr[5], Pr[8], Pr[9]]).v2('uZ', Pr[10], Pr[14]).m4('uView', this.view).v3('uCamPos', this.camPos);
+    gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ZERO);   // (light added up; alpha is the pixel's distance)
+    gl.enable(gl.SCISSOR_TEST); gl.bindVertexArray(this.fsTri);
+    const box = plan.box = [W, HH, 0, 0], occ = (this._coneOcc ||= new Float32Array(8)), DOWN = (this._down ||= [0, -1, 0]);
+    for (const { L, k } of plan.cones) {
+      const C = L.haze, lamp = !L.dir, dir = lamp ? DOWN : L.dir, cos = C.cos, r = C.r, y = L.y + (C.up || 0), i = (lamp ? L.i0 : L.i) * k, dim = C.dim || 0;
+      const R = coneRect(this.viewProj, L.x, y, L.z, dir, cos, r);
+      if (!R || !(i > 0)) continue;
+      const x0 = Math.max(0, Math.floor((R[0] * 0.5 + 0.5) * W) - 2), y0 = Math.max(0, Math.floor((R[1] * 0.5 + 0.5) * HH) - 2), x1 = Math.min(W, Math.ceil((R[2] * 0.5 + 0.5) * W) + 2), y1 = Math.min(HH, Math.ceil((R[3] * 0.5 + 0.5) * HH) + 2);
+      box[0] = Math.min(box[0], x0); box[1] = Math.min(box[1], y0); box[2] = Math.max(box[2], x1); box[3] = Math.max(box[3], y1);
+      let t0 = 0, t1 = 0; occ[0] = occ[4] = 1; occ[2] = occ[6] = 0;   // (x0 > x1: no blocker)
+      if (L.occ?.[0]) { for (let j = 0; j < 4; j++) occ[j] = L.occ[0][j]; t0 = L.occ[0][4]; }
+      if (L.occ?.[1]) { for (let j = 0; j < 4; j++) occ[4 + j] = L.occ[1][j]; t1 = L.occ[1][4]; }
+      gl.scissor(x0, y0, x1 - x0, y1 - y0);
+      P.v4('uPos', [L.x, y, L.z, r]).v4('uDir', [dir[0], dir[1], dir[2], cos]).v3('uShape', [C.soft, dim, dim * 3 + 0.01]).v3('uCol', [L.cr * i, L.cg * i, L.cb * i]).v2('uOccTop', t0, t1);
+      gl.uniform4fv(P.u('uOcc[0]'), occ);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); this.stats.draws++;
+    }
+    gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
   }
   copyDepth() {   // the scene's depth copied out (a multisampled one resolved to one sample of each pixel)
     const gl = this.gl, w = this.w, h = this.h;
@@ -3144,14 +3185,17 @@ export class Renderer {
     this.stats.draws++;
   }
   applyBeams(plan) {
-    const gl = this.gl, P = this.programs, H = this.halfPart, E = this.E, d = plan.div;
+    const gl = this.gl, P = this.programs, H = this.halfPart, E = this.E, d = plan.div, B = plan.box, S = E.sunColor;
+    if (B && B[2] <= B[0]) return;   // (cones, none of them in view after all)
     this.pmark('beams');
+    if (B) { gl.enable(gl.SCISSOR_TEST); gl.scissor(B[0] * d, B[1] * d, (B[2] - B[0]) * d, (B[3] - B[1]) * d); }
     gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE); gl.disable(gl.DEPTH_TEST);   // (light added; alpha, the open-sky mask, as it was)
     gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
     gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, H.tex);
     P.beamsApply.use().i('uDepth', 12).i('uBeams', 13).i2('uMaxB', Math.ceil(this.w / d) - 1, Math.ceil(this.h / d) - 1).i('uDiv', d).v2('uNearFar', this.nearFar[0], this.nearFar[1])
-      .v3('uCol', [E.sunColor[0], E.sunColor[1] * 0.96, E.sunColor[2] * 0.88]).f('uCap', BEAMS.cap);
+      .v3('uCol', B ? [1, 1, 1] : [S[0], S[1] * 0.96, S[2] * 0.88]).f('uCap', B ? CONES.cap : BEAMS.cap);
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (B) gl.disable(gl.SCISSOR_TEST);
     gl.enable(gl.DEPTH_TEST); gl.activeTexture(gl.TEXTURE0);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.stats.draws++;
@@ -4127,7 +4171,8 @@ export class Renderer {
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
 
-    const aoOn = this.q.ao && (this.postFx || POST_DEFAULTS).ao !== false && !sk.ao && !f.overhead, beams = this.planBeams(f, cam, sk);
+    const aoOn = this.q.ao && (this.postFx || POST_DEFAULTS).ao !== false && !sk.ao && !f.overhead, sun = this.planBeams(f, cam, sk), beams = sun || this.planCones(f, cam, sk);
+    if (sun && this.cones?.k > 0) conePlan(this.cones, { off: true }, 0);   // (day again: the lamps' cones start from nothing next time)
     if (aoOn || beams) this.drawAO(aoOn, beams);
     this.pmark('sky');
     P.sky.use(); this.setCommon(P.sky, this.viewProj); P.sky.m4('uInvViewProj', this.invViewProj).v3('uMoonDir', E.moon);

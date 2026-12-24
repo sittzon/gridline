@@ -420,7 +420,7 @@ export async function runReport({ G, renderer, gov, cpuLevel, profile, setEnv, s
 // BF.lightTest(): what the point and spot lights cost at this view, as it is now (a slow night on one machine):
 // the frame with them all off ('lights'), with every light for every pixel ('lightGridOff', negative: what the grid
 // saves), with spot lights not blocked by buildings ('lightOcc'), and the box-shaded passes off one by one
-export const LIGHT_PASSES = ['lights', 'lightGridOff', 'lightOcc', 'spotCone', 'static', 'dynamic', 'viewmodel'];
+export const LIGHT_PASSES = ['lights', 'lightGridOff', 'lightOcc', 'spotCone', 'beams', 'static', 'dynamic', 'viewmodel'];
 // the Benchmark's lamps phase (main.js runBenchSuite): the town view at a clear noon and a clear night, the lights'
 // parts switched off one by one - the night's extra cost on one device (Intel on Direct3D: 3-6x the day's frame).
 // flash: the player's flashlight from the camera as well (main.js G.benchFlash), a spot over the whole view - the lamps

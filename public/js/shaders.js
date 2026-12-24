@@ -31,6 +31,21 @@ const CLOUD_SHADOW = /* glsl */ `  float k = smoothstep(0.05, 0.3, uCloud) * (1.
 }
 `;
 
+const FOOTPRINT_GLSL = /* glsl */ `
+// Spot lights have no shadow maps; instead the buildings their beam meets block them. A point is dark to the light
+// when the line from the lamp to it (seen from above) crosses the building's footprint, shrunk a little so the wall
+// facing the lamp stays lit, and the point is below the roof line.
+float footprintBlocks(vec3 L, vec3 P, vec4 b, float top){
+  if (b.x > b.z || P.y > top - 0.05) return 1.0;
+  b += vec4(0.06, 0.06, -0.06, -0.06);
+  vec2 a = L.xz, d = P.xz - L.xz;
+  vec2 inv = 1.0 / (abs(d) + 1e-5) * sign(d + 1e-7);
+  vec2 t0 = (b.xy - a) * inv, t1 = (b.zw - a) * inv;
+  vec2 tn = min(t0, t1), tf = max(t0, t1);
+  float te = max(tn.x, tn.y), tx = min(tf.x, tf.y);
+  return (te <= tx && tx > 0.0 && te < 1.0) ? 0.0 : 1.0;
+}
+`;
 export const COMMON = /* glsl */ `
 uniform vec3 uSunDir;      // main directional light (sun by day, moon by night)
 uniform vec3 uSunColor;
@@ -115,20 +130,7 @@ float shadowMapAt(vec3 wp, vec3 n){
   return s;
 }
 float shadowAt(vec3 wp, vec3 n){ return shadowMapAt(wp, n) * cloudShadow(wp); }
-// Spot lights have no shadow maps; instead the buildings their beam meets block them. A point is dark to the light
-// when the line from the lamp to it (seen from above) crosses the building's footprint, shrunk a little so the wall
-// facing the lamp stays lit, and the point is below the roof line.
-float footprintBlocks(vec3 L, vec3 P, vec4 b, float top){
-  if (b.x > b.z || P.y > top - 0.05) return 1.0;
-  b += vec4(0.06, 0.06, -0.06, -0.06);
-  vec2 a = L.xz, d = P.xz - L.xz;
-  vec2 inv = 1.0 / (abs(d) + 1e-5) * sign(d + 1e-7);
-  vec2 t0 = (b.xy - a) * inv, t1 = (b.zw - a) * inv;
-  vec2 tn = min(t0, t1), tf = max(t0, t1);
-  float te = max(tn.x, tn.y), tx = min(tf.x, tf.y);
-  return (te <= tx && tx > 0.0 && te < 1.0) ? 0.0 : 1.0;
-}
-vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
+${FOOTPRINT_GLSL}vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
   vec3 acc = vec3(0);
   if (uNumLights == 0) return acc;
   ivec2 gc = clamp(ivec2(floor((wp.xz - uLightGridO.xy) * uLightGridO.z)), ivec2(0), ivec2(7));
@@ -3161,10 +3163,70 @@ void main(){
     if (lit <= 0.0) continue;
     sum += lit * (0.4 + 1.2 * u) * (uAir.y > 0.0 ? mix(air.x, air.y, indoors(q)) : air.x);
   }
-  outColor = vec4(sum * D / N, dist, 0.0, 1.0);
+  outColor = vec4(vec3(sum * D / N), dist);
 }`;
-// the beams added to the scene: the 4 x 4 of them round each pixel, weighed by distance as the occlusion's blur is;
-// never more than uCap of the sun's colour (beams.js: they mustn't hide anyone)
+// The cones of light in the air at night, under a street lamp and ahead of a flashlight, a headlamp or a searchlight
+// (renderer.marchCones; beams.js picks them): one lamp a draw, over its own part of the screen, added into the target
+// the sun beams use by day. The pixel's way is cut to the stretch inside the lamp's cone (and to its reach, and at what
+// the pixel shows), and the light scattered along it summed with the samples laid evenly by angle as seen from the
+// lamp, which is even in what an inverse square light gives: few of them do.
+export const CONE_FS = /* glsl */ `
+uniform highp sampler2D uDepth;
+uniform ivec2 uMax;
+uniform int uDiv, uSteps;
+uniform vec4 uProj;
+uniform vec2 uZ;
+uniform mat4 uView;
+uniform vec3 uCamPos;
+uniform vec4 uPos;                // the lamp, and its reach
+uniform vec4 uDir;                // the way it shines, and the cosine of the cone's edge
+uniform vec3 uShape;              // how much of the cosine its edge is soft over; m from the lamp its air is dark to, and lit whole from
+uniform vec3 uCol;                // its light times what a metre of the air scatters
+uniform vec4 uOcc[2];             // the buildings that block it (footprintBlocks), and their tops
+uniform vec2 uOccTop;
+out vec4 outColor;
+${FOOTPRINT_GLSL}
+void main(){
+  ivec2 c = ivec2(gl_FragCoord.xy), p = min(c * uDiv, uMax);
+  float dp = texelFetch(uDepth, p, 0).r;
+  vec2 ndc = (vec2(p) + 0.5) / vec2(uMax + 1) * 2.0 - 1.0;
+  float z = -uZ.y / (dp * 2.0 - 1.0 + uZ.x);
+  if (dp >= 0.99999) z = -1000.0;
+  vec3 V = vec3((ndc.x + uProj.z) * -z / uProj.x, (ndc.y + uProj.w) * -z / uProj.y, z);
+  float dist = length(V);
+  vec3 dir = (V / dist) * mat3(uView), v = uCamPos - uPos.xyz;
+  int x = c.x, y = c.y, xy = x ^ y;
+  float n = (float(((xy & 1) << 3) | ((y & 1) << 2) | (xy & 2) | ((y >> 1) & 1)) + 0.5) / 16.0;
+  // the stretch inside the cone: (D.(v + t d))^2 = cos^2 |v + t d|^2, on the side the lamp shines
+  float dd = dot(dir, uDir.xyz), dv = dot(v, uDir.xyz), tc = -dot(dir, v), vv = dot(v, v), c2 = uDir.w * uDir.w;
+  float a = dd * dd - c2, b = dd * dv + c2 * tc, e = dv * dv - c2 * vv;
+  a = abs(a) < 1e-4 ? 1e-4 : a;
+  float q = b * b - a * e, h2 = max(vv - tc * tc, 0.0), reach = uPos.w;
+  float s = sqrt(max(q, 0.0)), r0 = (-b - s) / a, r1 = (-b + s) / a, lo = min(r0, r1), hi = max(r0, r1);
+  bool on = q > 0.0 && h2 < reach * reach;
+  if (a > 0.0) { if (dd > 0.0) { lo = hi; hi = 1e4; } else { hi = lo; lo = -1e4; } }   // (looking along the cone: in it all the way past the one root)
+  else on = on && dv + 0.5 * (lo + hi) * dd > 0.0;                                        // (through the cone or through its mirror image behind the lamp)
+  float half_ = sqrt(max(reach * reach - h2, 0.0));
+  float t0 = max(max(lo, tc - half_), 0.0), t1 = min(min(hi, tc + half_), dist);
+  float sum = 0.0;
+  if (on && t1 > t0) {
+    float H = sqrt(h2 + 0.08), a0 = atan((t0 - tc) / H), a1 = atan((t1 - tc) / H), N = float(uSteps);   // (a lamp is a lantern, not a point: 0.28 m)
+    for (int i = 0; i < 8; i++) {
+      if (i >= uSteps) break;
+      float w = H * tan(mix(a0, a1, (float(i) + n) / N)), d2 = w * w + h2, d = sqrt(d2) + 1e-4;
+      vec3 P = uCamPos + dir * (tc + w);
+      float k = smoothstep(uDir.w, uDir.w + uShape.x, dot(P - uPos.xyz, uDir.xyz) / d), r = 1.0 - d2 / (reach * reach);
+      // forward scattering: brighter looking into the lamp than along with it (so a flashlight's holder sees least of it)
+      float g = 1.09 + 0.6 * w / d;
+      k *= r * r * smoothstep(uShape.y, uShape.z, d) * 0.91 / (g * sqrt(g));
+      sum += k * footprintBlocks(uPos.xyz, P, uOcc[0], uOccTop.x) * footprintBlocks(uPos.xyz, P, uOcc[1], uOccTop.y);
+    }
+    sum *= (a1 - a0) / (H * N);
+  }
+  outColor = vec4(uCol * sum, dist);
+}`;
+// the beams (or the night's cones) added to the scene: the 4 x 4 of them round each pixel, weighed by distance as the
+// occlusion's blur is; never more than uCap of the sun's colour, or of white (beams.js: they mustn't hide anyone)
 export const BEAMS_APPLY_FS = /* glsl */ `
 precision highp float;
 uniform highp sampler2D uDepth;
@@ -3180,11 +3242,11 @@ void main(){
   float d = texelFetch(uDepth, p, 0).r, n = uNearFar.x, f = uNearFar.y;
   float z = d >= 0.99999 ? 1000.0 : n * f / (f - d * (f - n)), k = 1.0 / (0.12 * z + 0.05);
   ivec2 h = (p + uDiv / 2) / uDiv - 2;
-  float sum = 0.0, w = 1e-4;
+  vec3 sum = vec3(0.0); float w = 1e-4;
   for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
-    vec2 b = texelFetch(uBeams, clamp(h + ivec2(i, j), ivec2(0), uMaxB), 0).rg;
-    float t = exp(-abs(b.g - z) * k) + 1e-3;
-    sum += b.r * t; w += t;
+    vec4 b = texelFetch(uBeams, clamp(h + ivec2(i, j), ivec2(0), uMaxB), 0);
+    float t = exp(-abs(b.a - z) * k) + 1e-3;
+    sum += b.rgb * t; w += t;
   }
   outColor = vec4(uCol * uCap * (1.0 - exp(-sum / (w * uCap))), 0.0);
 }`;

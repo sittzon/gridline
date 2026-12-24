@@ -167,7 +167,7 @@ function printBench(b) {
   if (b.steps?.rows) console.log(`    steps      ${b.steps.rows.map((r) => `${r.step}:${r.frame}`).join(' ')}${b.steps.flat?.length ? ` · no cheaper than the one above: ${b.steps.flat.join(', ')}` : ''}`);
   if (b.steps?.rows?.some((r) => r.fit !== undefined)) console.log(`    fitted     ${b.steps.rows.map((r) => `${r.step}:${r.fit ?? '-'}`).join(' ')}   (targets at the step's own size; above: at ${b.steps.rows[0].alloc})`);
   for (const [view, st] of Object.entries(b.stepsBy || {}).slice(1)) console.log(`    ${('steps ' + view).padEnd(10)} ${st.rows.map((r) => `${r.step}:${r.frame}`).join(' ')}${st.rows.some((r) => r.fit !== undefined) ? `   fitted ${st.rows.map((r) => `${r.step}:${r.fit ?? '-'}`).join(' ')}` : ''}`);
-  for (const [when, rows] of Object.entries(b.lights || {})) console.log(`    ${('lamps ' + when).padEnd(10)} ${rows.map((v) => `${v.view} ${v.frame} ms, ${v.lights} lights: buildings ${v.cost.static}, vehicles/props ${v.cost.dynamic}, all lights ${v.cost.lights}, spot blockers ${v.cost.lightOcc}, spot cones ${v.cost.spotCone ?? '-'}, grid saves ${r1(-v.cost.lightGridOff)}`).join('  ')}   (ms)`);
+  for (const [when, rows] of Object.entries(b.lights || {})) console.log(`    ${('lamps ' + when).padEnd(10)} ${rows.map((v) => `${v.view} ${v.frame} ms, ${v.lights} lights: buildings ${v.cost.static}, vehicles/props ${v.cost.dynamic}, all lights ${v.cost.lights}, spot blockers ${v.cost.lightOcc}, spot cones ${v.cost.spotCone ?? '-'}, light in the air ${v.cost.beams ?? '-'}, grid saves ${r1(-v.cost.lightGridOff)}`).join('  ')}   (ms)`);
   if (b.report?.high1080) console.log(`    report     ${Object.entries(b.report.high1080).map(([k, r]) => `${k} ${r.frame} ms`).join('  ')}`);
 }
 

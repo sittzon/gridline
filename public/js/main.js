@@ -11,6 +11,7 @@ import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail } from './houses.js';
+import { CONES } from './beams.js';
 import { selectLights } from './lights.js';
 import { runBench, runStepBench, runReport, runLightTest, measureHere, testViews, FLOOR_CONFIGS, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
 import { startTelemetry, telemetryWanted, deviceFacts } from './telemetry.js';
@@ -4027,6 +4028,28 @@ function beamBlockersCached(L) {
   beamCache.push({ x: L.x, y: L.y, z: L.z, dx: d[0] / l, dy: d[1] / l, dz: d[2] / l, at: G.time, occ });
   if (beamCache.length > 8) beamCache.shift();
   return occ;
+}
+// The buildings a street lamp's cone in the air stops at (beams.js): the nearest two footprints within its reach, looked
+// up once and again each second (a wall of theirs gone, light gets in: they no longer block it). A list like beamBlockers'
+const CONE_LAMPS = [];
+function houseBounds(b) {   // a building's footprint in the world, worked out once: [x0, z0, x1, z1] (a turned one's bounds)
+  if (b.worldXZ) return b.worldXZ;
+  if (b.fr === undefined) return (b.worldXZ = [b.x0, b.z0, b.x1, b.z1]);
+  const f = map.frames[b.fr], c = [[b.x0, b.z0], [b.x1, b.z0], [b.x1, b.z1], [b.x0, b.z1]], xs = c.map(([x, z]) => toWorldX(f, x, z)), zs = c.map(([x, z]) => toWorldZ(f, x, z));
+  return (b.worldXZ = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)]);
+}
+function lampBlockers(o) {
+  if (o.occ && G.time - o.occAt < 1 && G.time >= o.occAt) return o.occ;
+  o.occAt = G.time;
+  if (!o.near) {
+    o.near = [];
+    for (const b of map.buildings) {
+      const [x0, z0, x1, z1] = houseBounds(b), d = Math.hypot(Math.max(x0 - o.x, 0, o.x - x1), Math.max(z0 - o.z, 0, o.z - z1));
+      if (d > 0 && d < o.haze.r) o.near.push({ b, d, box: [x0, z0, x1, z1, beamTop(b)] });   // (d 0: over the lamp - a turned house's bounds - it blocks nothing)
+    }
+    o.near.sort((p, q) => p.d - q.d);
+  }
+  return o.near.filter((n) => !houseDamaged(n.b)).slice(0, 2).map((n) => n.box);
 }
 // A lamp's light (where it is: lampHead in shared/map.js): [reach (m), strength, green, blue]: house lamps are dim, warm incandescent bulbs - a glow that falls off across the
 // room, not a floodlight
@@ -8767,8 +8790,9 @@ function frameBody(now) {
   if ((G.alive && G.inGame && !inVeh && flashlightOn) || G.benchFlash) {   // (benchFlash: the Benchmark's lamps phase, from its camera)
     const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
     // weapon light: origin just past the muzzle so it lights the world, not the viewmodel
-    lights.push({ x: eye[0] + d[0] * 0.9 + Math.cos(yaw) * 0.15, y: eye[1] + d[1] * 0.9 - 0.15, z: eye[2] + d[2] * 0.9 - Math.sin(yaw) * 0.15, r: 32, cr: 1, cg: 0.95, cb: 0.85, i: 2.0 * Math.max(night, 0.6), dir: d, cos: 0.9, keep: true });
+    lights.push({ x: eye[0] + d[0] * 0.9 + Math.cos(yaw) * 0.15, y: eye[1] + d[1] * 0.9 - 0.15, z: eye[2] + d[2] * 0.9 - Math.sin(yaw) * 0.15, r: 32, cr: 1, cg: 0.95, cb: 0.85, i: 2.0 * Math.max(night, 0.6), dir: d, cos: 0.9, keep: true, haze: CONES.flash });   // (haze: its cone in the air, beams.js)
   }
+  const coneLamps = CONE_LAMPS, conesOn = renderer.conesOn(); coneLamps.length = 0;   // (the street lamps lit near enough for a cone in the air under them, where any are drawn: beams.js)
   if (G.lampsOn) for (let li = 0; li < map.lamps.length; li++) {
     const l = map.lamps[li];
     if (!G.visAlive[l.boxId] || G.lampsBroken.has(li)) continue;   // (goes dark as the post goes down, as this client sees it, or when shot out)
@@ -8777,8 +8801,10 @@ function frameBody(now) {
       const at = lampHead(l), L = LAMP_LIGHT[l.kind];
       const k = l.size ? clamp(Math.sqrt(l.size / 20), 0.7, 1.6) : 1;   // a room's light fills the room: reach and brightness with its size (20 m2 = 1)
       o = l._light = { x: at[0], y: at[1] - 0.15, z: at[2], r: L[0] * k, cr: 1, cg: L[2], cb: L[3], i: 0, i0: L[1] * Math.sqrt(k) };
+      o.haze = CONES[l.kind];   // (the street lamps alone have one)
     }
     lights.push(o);
+    if (conesOn && o.haze && Math.abs(o.x - eye[0]) < CONES.far[1] && Math.abs(o.z - eye[2]) < CONES.far[1]) { o.occ = lampBlockers(o); coneLamps.push(o); }
   }
   const allLights = selectLights(lights, fx.lights, renderer.q.lights || 12, cam, renderer.w / renderer.h);
   for (const L of allLights) if (L.dir) L.occ = beamBlockersCached(L);
@@ -8813,7 +8839,7 @@ function frameBody(now) {
     dyn, dynShadow, dynView, still: stillFrame, vm, vmGlass, chars: charFrame,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
-    lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
+    lights: allLights, lamps: coneLamps, flags: flagUniform, benders, cloths: flagCloths,
     post: {
       underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: 0, damage: G.damageFx * 0.8, aberration: settings.post.aberr ? G.aberr * 0.06 + G.damageFx * 0.02 : 0, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.kc && G.kc.cam && G.deathCam ? (G.kc.over ? 1 : G.kc.inK) : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1,   // (the killcam in colour)
@@ -9782,14 +9808,14 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
       if (isHeli(rv.type)) {
         const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 0.8, 3.6, [0, 0, 0]);
         const dir = [fx_ * 0.6, -0.8, fz * 0.6], l = Math.hypot(...dir);
-        lights.push({ x: p[0], y: p[1], z: p[2], r: 70, cr: 1, cg: 0.93, cb: 0.8, i: 5, dir: dir.map((c) => c / l), cos: 0.9, keep });
+        lights.push({ x: p[0], y: p[1], z: p[2], r: 70, cr: 1, cg: 0.93, cb: 0.8, i: 5, dir: dir.map((c) => c / l), cos: 0.9, keep, haze: CONES.search });
       } else {
         // one cone per headlamp (positions match the vehicle models), toed out slightly
         const [side, up, fwd] = VDEF[rv.type].tracked ? [1.25, 1.28, 3.3] : [0.62, 1.12, 2.32];
         for (const sd of [-1, 1]) {
           const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, side * sd, up, fwd, [0, 0, 0]);
           const dir = [fx_ + rx * sd * 0.08, -0.12, fz + rz * sd * 0.08], l = Math.hypot(...dir);
-          lights.push({ x: p[0], y: p[1], z: p[2], r: 45, cr: 1, cg: 0.93, cb: 0.8, i: 3.2, dir: dir.map((c) => c / l), cos: 0.84, keep });
+          lights.push({ x: p[0], y: p[1], z: p[2], r: 45, cr: 1, cg: 0.93, cb: 0.8, i: 3.2, dir: dir.map((c) => c / l), cos: 0.84, keep, haze: CONES.head });
         }
       }
     }
@@ -12135,8 +12161,8 @@ function benchTable(r) {
   // the lamps: day against night, and what each part of the lights costs at night
   if (r.lights?.night) {
     const ms = (v) => (v === undefined ? '-' : `${v} ms`);
-    h += `</table><table><tr><th>Lamps</th><th>Frame</th><th>Buildings</th><th>Vehicles, props</th><th>All lights</th><th>Spot blockers</th><th>Spot cones</th><th>Light grid saves</th></tr>`;
-    for (const [when, rows] of Object.entries(r.lights)) for (const v of rows) h += `<tr><td>${esc(v.view)} · ${when}</td><td>${ms(v.frame)}</td><td>${ms(v.cost.static)}</td><td>${ms(v.cost.dynamic)}</td><td>${ms(v.cost.lights)}</td><td>${ms(v.cost.lightOcc)}</td><td>${ms(v.cost.spotCone)}</td><td>${ms(v.cost.lightGridOff === undefined ? undefined : Math.round(-v.cost.lightGridOff * 100) / 100)}</td></tr>`;
+    h += `</table><table><tr><th>Lamps</th><th>Frame</th><th>Buildings</th><th>Vehicles, props</th><th>All lights</th><th>Spot blockers</th><th>Spot cones</th><th>In the air</th><th>Light grid saves</th></tr>`;
+    for (const [when, rows] of Object.entries(r.lights)) for (const v of rows) h += `<tr><td>${esc(v.view)} · ${when}</td><td>${ms(v.frame)}</td><td>${ms(v.cost.static)}</td><td>${ms(v.cost.dynamic)}</td><td>${ms(v.cost.lights)}</td><td>${ms(v.cost.lightOcc)}</td><td>${ms(v.cost.spotCone)}</td><td>${ms(v.cost.beams)}</td><td>${ms(v.cost.lightGridOff === undefined ? undefined : Math.round(-v.cost.lightGridOff * 100) / 100)}</td></tr>`;
   }
   const fit = r.steps.rows.some((s) => s.fit !== undefined), by = r.stepsBy ? Object.entries(r.stepsBy) : [[null, r.steps]];
   h += `</table><table><tr><th>Step</th><th>Size</th>${by.map(([v]) => `<th>${v ? esc(v) : 'Frame'}</th>${fit ? `<th>${v ? 'fitted' : 'Fitted'}</th>` : ''}`).join('')}</tr>`;
