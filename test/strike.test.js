@@ -399,6 +399,20 @@ test('a defending bot engineer rebuilds the base', () => {
   assert.ok(back >= 2, `rebuilt ${back} of 3`);
 });
 
+test('an engineer standing in one gap rebuilds the one beside it', () => {
+  const { g, ps: [eng], sec } = botGame(1, 0), S = g.strike;
+  const t = S.targets.find((q) => q.kind === 'barracks') || S.targets[0], box = (id) => g.map.boxes[id];
+  const ids = t.boxes.slice().sort((a, b) => box(a).min[1] - box(b).min[1]).slice(0, 2);
+  for (const id of ids) { g.map.alive[id] = 0; g.destroyed.push(id); }
+  eng.bot = null; eng.lastInput = { ...eng.lastInput, buttons: 0 }; eng.cls = CLASS.ENGINEER;   // (nor the last buttons the bot held)
+  if (eng.alive) g.kill(eng, null, KW.WORLD, false);
+  const q = box(ids[0]), x = (q.min[0] + q.max[0]) / 2, z = (q.min[2] + q.max[2]) / 2;   // (the first it would take)
+  g.deployAt(eng, x, g.map.heightAt(x, z), z, 0);
+  sec(STRIKE.mend + 2);
+  assert.ok(g.map.alive[ids[1]], 'the one beside it is back');
+  assert.ok(!g.map.alive[ids[0]], 'never the one they stand in');
+});
+
 test('the stats name the mode and the strike round\'s state (the commanders show them)', () => {
   const g = strikeGame({ bots: 0 }), i = g.info();
   assert.equal(i.mode, 'strike');

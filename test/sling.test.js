@@ -144,7 +144,7 @@ function hover(jeepTeam = 0, over = 10) {
   const game = new Game({ seed: 1337, bots: 2, log: () => {}, weather: 'clear' });
   seconds(game, 0.5);
   const ps = [...game.players.values()];
-  for (const p of ps) { p.bot = null; if (!p.alive) game.spawn(p, 255); }
+  for (const p of ps) { p.bot = null; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, true); }
   const pilot = ps.find((p) => p.team === 0), foe = ps.find((p) => p.team === 1);
   const heli = game.vehicles.find((v) => v.type === VT.TRANSPORT && v.team === 0);
   const jeep = game.vehicles.find((v) => v.type === VT.JEEP && v.team === jeepTeam);
@@ -301,7 +301,7 @@ function overBox(over = 10) {
   const game = new Game({ seed: 1337, bots: 2, log: () => {}, weather: 'clear', maps: boxMaps });
   seconds(game, 0.5);
   const ps = [...game.players.values()];
-  for (const p of ps) { p.bot = null; if (!p.alive) game.spawn(p, 255); }
+  for (const p of ps) { p.bot = null; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, true); }
   const pilot = ps.find((p) => p.team === 0), foe = ps.find((p) => p.team === 1);
   const heli = game.vehicles.find((v) => v.type === VT.TRANSPORT && v.team === 0), box = game.map.loose[0];
   board(game, pilot, heli);

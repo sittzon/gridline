@@ -17,7 +17,7 @@ function game1(bots = 2) {
   const game = new Game({ seed: 1337, bots, log: () => {}, weather: 'clear' });
   seconds(game, 0.5);
   const ps = [...game.players.values()];
-  for (const p of ps) { p.bot = null; if (!p.alive) game.spawn(p, 255); }
+  for (const p of ps) { p.bot = null; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, true); }
   return { game, ps };
 }
 const board = (game, p, v, seat = 0) => { v.occ[seat] = p.id; p.s.veh = v.id; p.s.seat = seat; v.team = p.team; if (seat === 0) v.stepTick = game.tick; };

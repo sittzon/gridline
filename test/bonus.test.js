@@ -9,7 +9,8 @@ function trio() {
   const game = new Game({ seed: 1337, bots: 3, log: () => {}, weather: 'clear' });
   for (let i = 0; i < TICK_RATE; i++) game.update();
   const [a, b, e] = game.players.values();
-  for (const p of [a, b, e]) { p.bot = null; if (!p.alive) game.spawn(p, 255); }
+  // (on foot, all three: now and then a bot had boarded a vehicle in that first second, which carried it off from the others)
+  for (const p of [a, b, e]) { p.bot = null; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, true); }
   a.team = b.team = 0; e.team = 1;
   return { game, a, b, e };
 }

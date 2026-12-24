@@ -80,7 +80,7 @@ test('the server sums a shotgun\'s pellets into one hit: most of a soldier\'s he
   const game = new Game({ seed: 1337, bots: 2, log: () => {}, weather: 'clear' });
   for (let i = 0; i < TICK_RATE; i++) game.update();
   const [shooter, target] = [...game.players.values()];
-  for (const p of [shooter, target]) { p.bot = null; if (!p.alive) game.spawn(p, 255); }
+  for (const p of [shooter, target]) { p.bot = null; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, true); }
   shooter.team = 0; target.team = 1;
   let seq = 1;
   const shotAt = (range) => {

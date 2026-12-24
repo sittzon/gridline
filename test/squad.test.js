@@ -24,7 +24,7 @@ function trio() {
   const game = new Game({ seed: 1337, bots: 3, log: () => {}, weather: 'clear' });
   seconds(game, 1);
   const [a, b, e] = game.players.values();
-  for (const p of [a, b, e]) { p.bot = null; p.order = undefined; p.callout = null; p.nextMarkTick = 0; p.beaconReady = 0; if (!p.alive) game.spawn(p, 255); }   // (as bots they may have given orders)
+  for (const p of [a, b, e]) { p.bot = null; p.order = undefined; p.callout = null; p.nextMarkTick = 0; p.beaconReady = 0; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, true); }   // (as bots they may have given orders)
   a.team = 0; b.team = 0; e.team = 1; a.squad = b.squad = 0; e.squad = 0;
   const [x, z] = openGround(game);
   const put = (p, dx, dz, yaw = 0) => Object.assign(p.s, { x: x + dx, z: z + dz, y: game.map.heightAt(x + dx, z + dz), vx: 0, vy: 0, vz: 0, yaw, pitch: 0, onGround: 1, veh: -1 });
@@ -94,7 +94,7 @@ test('a bot medic answers a squadmate calling for a medic', () => {
   const game = new Game({ seed: 1337, bots: 3, log: () => {}, weather: 'clear' });
   seconds(game, 1);
   const [m, q] = game.players.values();
-  for (const p of [m, q]) if (!p.alive) game.spawn(p, 255);
+  for (const p of [m, q]) { if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, true); }   // (on foot: a bot may have boarded one in that first second)
   m.team = q.team = 0; m.squad = q.squad = 0; m.cls = CLASS.MEDIC; q.bot = null;
   const [x, z] = openGround(game);
   Object.assign(m.s, { x, z, y: game.map.heightAt(x, z) }); Object.assign(q.s, { x: x + 20, z, y: game.map.heightAt(x + 20, z) });

@@ -2514,28 +2514,28 @@ export class Game {
   }
   // a strike round's defending engineer rebuilding the base (STRIKE.mend): standing still by a block of a target
   // that's down, the lowest in reach first (so a wall goes back up course by course and a roof only onto its walls),
-  // one block every STRIKE.mend s; never one a soldier is standing in
+  // one block every STRIKE.mend s; never one a soldier is standing in: then another of its course (they had waited for
+  // the first of them for good when it was the engineer in its gap)
   mendBase(p, moved, dt) {
     const S = this.strike;
     if (!S || this.phase !== 0 || p.team === S.attacker || p.repairing >= 0) return;
     const s = p.s, b = p.lastInput?.buttons || 0;
     if ((b & (BTN.FIRE | BTN.ADS | BTN.SPRINT)) || moved > ABILITY.repairStill || s.switchT > 0 || !s.onGround) return;
     const R = STRIKE.mendReach;
-    let best = -1, low = Infinity;
+    const stoodIn = (q) => { for (const o of this.players.values()) if (o.alive && o.s.x > q.min[0] - 0.4 && o.s.x < q.max[0] + 0.4 && o.s.z > q.min[2] - 0.4 && o.s.z < q.max[2] + 0.4 && o.s.y < q.max[1] && o.s.y + 1.8 > q.min[1]) return true; return false; };
+    let best = -1, low = Infinity, held = Infinity;   // (held: the lowest one somebody stands in)
     for (const t of S.targets) {
       if (Math.hypot(t.x - s.x, t.z - s.z) > Math.max(t.w, t.d) / 2 + R + 2) continue;
       for (const id of t.boxes) {
         if (this.map.alive[id]) continue;
         const q = this.map.boxes[id], dx = Math.max(q.min[0] - s.x, 0, s.x - q.max[0]), dz = Math.max(q.min[2] - s.z, 0, s.z - q.max[2]);
         if (Math.hypot(dx, dz) > R || q.min[1] > s.y + 4 || q.min[1] >= low) continue;
+        if (stoodIn(q)) { held = Math.min(held, q.min[1]); continue; }
         best = id; low = q.min[1];
       }
     }
+    if (low > held + 0.1) return;   // (nothing goes up over a gap that's waiting)
     if (best < 0) { p.baseFix = 0; return; }
-    const q = this.map.boxes[best];
-    for (const o of this.players.values()) {
-      if (o.alive && o.s.x > q.min[0] - 0.4 && o.s.x < q.max[0] + 0.4 && o.s.z > q.min[2] - 0.4 && o.s.z < q.max[2] + 0.4 && o.s.y < q.max[1] && o.s.y + 1.8 > q.min[1]) return;
-    }
     p.repairing = 1000 + best;
     p.baseFix = (p.baseFix || 0) + dt / STRIKE.mend;
     if (p.conn) this.evTo(p).u8(E.MEND).u8(Math.min(100, Math.round(p.baseFix * 100)));
