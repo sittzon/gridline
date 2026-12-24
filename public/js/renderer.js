@@ -493,15 +493,15 @@ function grassGeometry({ blades = 4, spread = 0.09, wMin = 0.03, wMax = 0.05, se
 
 // ---------------- the grade's mood ----------------
 // Each biome's mood over the gritty (or vivid) grade, by day (docs/polish-plan.md 3g): sat (saturation), con (contrast
-// about the middle), lo / hi (tints of the shadows and the lights) and night (the moonlit blue). The golden hour warms the
+// about mid-grey over the grade's own, `contrast` in TONE_GLSL), lo / hi (tints of the shadows and the lights) and night (the moonlit blue). The golden hour warms the
 // lights and lifts the colour; overcast takes half the mood away; at night the mood eases off and the darks are lifted a
 // little toward the blue (lift), so a night battle stays readable. The countryside is the grade as it was.
 export const MOODS = {
   countryside: { sat: 1, con: 0, lo: [1, 1, 1], hi: [1, 1, 1], night: [0.85, 0.95, 1.2] },
-  alpineWinter: { sat: 0.9, con: 0.07, lo: [0.92, 0.99, 1.09], hi: [0.98, 1.0, 1.04], night: [0.8, 0.96, 1.24] },   // cold and clear
-  alpineSummer: { sat: 1.05, con: 0.05, lo: [0.95, 1.0, 1.05], hi: [1.0, 1.0, 0.98], night: [0.83, 0.95, 1.22] },   // clear mountain air
-  desert: { sat: 0.86, con: -0.04, lo: [1.03, 0.99, 0.93], hi: [1.07, 1.01, 0.87], night: [0.88, 0.92, 1.2] },   // bleached and warm
-  islands: { sat: 1.2, con: 0.04, lo: [0.92, 1.0, 1.07], hi: [1.03, 1.0, 0.95], night: [0.8, 0.95, 1.25] },   // saturated
+  alpineWinter: { sat: 0.9, con: 0.25, lo: [0.92, 0.99, 1.09], hi: [0.98, 1.0, 1.04], night: [0.8, 0.96, 1.24] },   // cold and clear
+  alpineSummer: { sat: 1.05, con: 0.18, lo: [0.95, 1.0, 1.05], hi: [1.0, 1.0, 0.98], night: [0.83, 0.95, 1.22] },   // clear mountain air
+  desert: { sat: 0.86, con: -0.2, lo: [1.03, 0.99, 0.93], hi: [1.07, 1.01, 0.87], night: [0.88, 0.92, 1.2] },   // bleached and warm
+  islands: { sat: 1.2, con: 0.15, lo: [0.92, 1.0, 1.07], hi: [1.03, 1.0, 0.95], night: [0.8, 0.95, 1.25] },   // saturated
 };
 const GOLDEN_HI = [1.05, 0.995, 0.92], GOLDEN_LO = [0.98, 0.98, 1.04];
 // -> the composite's mood uniforms for a biome and the environment as it is now (into out: { mood, lo, hi, night })
@@ -541,12 +541,12 @@ export function computeEnv(env, lightning = 0, sand = 0) {
   if (!sunUp) sunColor = scalev([0.16, 0.2, 0.32], smoothstep(-0.03, -0.18, sy));
   sunColor = scalev(sunColor, 1 - overcast * 0.78);
   // war-torn atmosphere: dusty, desaturated sky and a brownish-grey haze at the horizon
-  let zen = mixv([0.2, 0.28, 0.4], [0.22, 0.22, 0.34], golden);
+  let zen = mixv([0.13, 0.245, 0.47], [0.17, 0.2, 0.4], golden);
   let hor = mixv([0.6, 0.6, 0.57], [0.9, 0.55, 0.32], golden);
   zen = mixv(zen, [0.004, 0.007, 0.018], night); hor = mixv(hor, [0.02, 0.03, 0.055], night);
   const grey = scalev([0.46, 0.49, 0.53], lerp(0.04, 1, day) * (1 - rain * 0.35));
   zen = mixv(zen, scalev(grey, 0.85), overcast); hor = mixv(hor, grey, overcast);
-  let ambSky = mixv([0.3, 0.33, 0.37], [0.035, 0.05, 0.09], night);
+  let ambSky = mixv(mixv([0.25, 0.334, 0.475], [0.27, 0.326, 0.5], golden), [0.035, 0.05, 0.09], night);
   let ambGnd = mixv([0.24, 0.21, 0.16], [0.02, 0.022, 0.03], night);
   ambSky = mixv(ambSky, scalev([0.42, 0.45, 0.5], lerp(0.08, 1, day)), overcast * 0.5);
   ambGnd = mixv(ambGnd, scalev([0.24, 0.23, 0.21], lerp(0.08, 1, day)), overcast * 0.4);
@@ -566,7 +566,7 @@ export function computeEnv(env, lightning = 0, sand = 0) {
     light, sun, moon, sunColor, zen, hor, ambSky, ambGnd, glow, night, day, golden, overcast,
     flashAmb: [flash * 0.8, flash * 0.85, flash],
     fog: 0.0026 + rain * 0.0065 * (1 - sand) + storm * 0.02 + sand * 0.0006 + overcast * 0.001 + night * 0.0005,
-    exposure: lerp(2.7, 0.7, day) * (1 + overcast * 0.12 * day),
+    exposure: lerp(2.23, 0.58, day) * (1 + overcast * 0.12 * day),
     cloud, wet: env.wet, rain,
     wind: [Math.cos(wd), Math.sin(wd), env.windSpeed, 0],
   };

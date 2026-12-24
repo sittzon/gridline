@@ -2675,6 +2675,7 @@ void main(){
   vec3 acc = vec3(0.0);
   float sd = max(dot(d, uCelestial), 0.0), day = 1.0 - uNight;
   vec3 lit = uAmbSky * 2.3 + uSunColor * 0.5, dark = uAmbSky * 0.62 + uAmbGnd * 0.15;
+  dark = mix(dark, skyColor(d) * 0.7, 0.45 * day);   // (the shaded undersides take the sky's own colour that way: warm low down at sunset, not a blue patch in it)
   float t = t0 + dt * (0.25 + 0.5 * hash12(vUV * 811.0));   // jittered start against banding (the sky softens the grain)
   for (int i = 0; i < N; i++) {
     vec3 p = uCamPos + d * t;
@@ -3283,6 +3284,23 @@ void main(){
 // light, laid over the canvas here - each pixel the average of its 2 x 2 (one bilinear tap at their middle: edges
 // anti-aliased, coverage in alpha), toned as the composite tones the scene (exposure, ACES, the gritty grade's
 // drained colour) and laid premultiplied
+// The picture's tone curve and contrast, the composite's and the portrait's.
+const TONE_GLSL = `
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+// Taken channel by channel alone the curve turns bright colours: a fire's red runs out first, its green catches up, and
+// orange (hue 18) came out yellow (51), a sunset cloud too. So most of it is taken by the brightest channel, the colour
+// kept, easing to white the brighter it is; a grey comes out the same either way
+vec3 toneMap(vec3 x){
+  vec3 t = aces(x);
+  float p = max(x.r, max(x.g, x.b)), tp = aces(vec3(p)).r;
+  vec3 h = mix(x / max(p, 1e-4) * tp, vec3(tp), p / (p + 7.0));
+  return mix(t, h, 0.7);
+}
+// Contrast about mid-grey (18% of the light, 117 of 255 on screen), k.x of it in the darks easing to k.y in the lights:
+// black, mid-grey and white stay where they are. (Laid on the light itself, as it was, its middle was 186 of 255: it
+// darkened nearly the whole picture.) The darks get the less, so whoever stands in the shade shows as before
+vec3 contrast(vec3 c, vec2 k){ vec3 g = sqrt(clamp(c, 0.0, 1.0)); g += mix(vec3(k.x), vec3(k.y), g) * g * (1.0 - g) * (g - 0.424); return g * g; }
+`;
 export const PORTRAIT_FS = /* glsl */ `
 in vec2 vUV;
 uniform sampler2D uTex;
@@ -3293,8 +3311,7 @@ uniform vec4 uDof;     // x on (0 / 1), y the focus (m), zw the camera's near an
 uniform vec2 uTexel;   // 1 / the target's size
 uniform float uAspect;
 out vec4 o;
-vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
-// the blur's radius (in the frame's heights) at a point: a thin lens focused at uDof.y; the empty backdrop counts as
+${TONE_GLSL}// the blur's radius (in the frame's heights) at a point: a thin lens focused at uDof.y; the empty backdrop counts as
 // in focus (it's painted below, not blurred)
 float pcoc(vec2 u){
   float d = textureLod(uDepth, u * uScale, 0.0).r;
@@ -3326,10 +3343,10 @@ void main(){
   bg += vec3(0.05, 0.05, 0.045) * exp(-dot(f, f));
   vec3 col = bg;
   if (c.a > 0.002) {
-    vec3 s = aces(max(c.rgb / c.a, 0.0) * uExposure);
+    vec3 s = toneMap(max(c.rgb / c.a, 0.0) * uExposure);
     float l = dot(s, vec3(0.3, 0.55, 0.15));
     s = max(mix(vec3(l), s, 0.8), 0.0);
-    s = s * s * (3.0 - 2.0 * s) * 0.5 + s * 0.5;
+    s = contrast(s, vec2(0.7, 1.8));
     col = mix(bg, pow(s, vec3(1.0 / 2.2)), c.a);
   }
   o = vec4(col, 1.0);
@@ -3922,8 +3939,7 @@ uniform vec4 uSceneVp, uBloomVp, uRaysVp;   // xy: scale, zw: the clamp (1 - hal
 vec4 tScene(vec2 u){ return textureLod(uScene, clamp(u, 1.0 - uSceneVp.zw, uSceneVp.zw) * uSceneVp.xy, 0.0); }
 vec4 tBloom(vec2 u){ return textureLod(uBloom, clamp(u, 1.0 - uBloomVp.zw, uBloomVp.zw) * uBloomVp.xy, 0.0); }
 vec4 tRays(vec2 u){ return textureLod(uRays, clamp(u, 1.0 - uRaysVp.zw, uRaysVp.zw) * uRaysVp.xy, 0.0); }
-vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
-float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+${TONE_GLSL}float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 // Rain on the lens. Beads: splashes that appear at random and shrink as they dry. Runners: a few bigger drops that
 // slide down, wobbling, and leave a trail of tiny beads. Each drop is a little lens: it bends the image behind it
 // (off), darkens at its rim (rim) and catches a glint of light (glint). w: how wet the lens is (0..1).
@@ -4141,18 +4157,18 @@ void main(){
     float dirt = smoothstep(0.55, 0.85, vn(uv * vec2(5.0, 3.2))) * 0.6 + smoothstep(0.7, 0.95, vn(uv * 17.0 + 3.0)) * 0.5;
     c += (bloom * uExposure) * dirt * uBloomStrength * 3.0;
   }
-  c = aces(c);
+  c = toneMap(c);
   float l0 = dot(c, vec3(0.2126, 0.7152, 0.0722));
   // night: moonlit darkness is drained and blue, but anything a lamp lights up keeps its colour (warm house light,
   // whiter street lights), so the grade eases off with brightness
-  float lampLit = smoothstep(0.12, 0.45, l0) * uNight;
+  float lampLit = smoothstep(0.12, 0.45, l0) * uNight, lift = 0.0;
+  vec2 con = vec2(0.0);
   if (uGrade == 1) {
     // gritty war grade: drained colour, teal-grey shadows, dusty warm highlights, filmic contrast
-    c = max(mix(vec3(l0), c, 0.74 - uNight * 0.38 + lampLit * 0.3), 0.0);
-    c *= mix(vec3(0.9, 0.98, 1.04), vec3(1.03, 1.0, 0.92), smoothstep(0.04, 0.55, l0));
+    c = max(mix(vec3(l0), c, 1.04 - uNight * 0.68 + lampLit * 0.36), 0.0);
+    c *= mix(vec3(0.935, 0.985, 1.04), vec3(1.03, 1.0, 0.94), smoothstep(0.04, 0.55, l0));
     c = mix(c, c * uMoodNight, uNight * 0.6 * (1.0 - lampLit * 0.85));   // blue-shifted night grade
-    c = c * c * (3.0 - 2.0 * c) * 0.5 + c * 0.5;
-    c = c * 0.97 + vec3(0.006, 0.0055, 0.005);                  // slightly lifted blacks
+    con = vec2(0.7, 1.8 - uNight); lift = 0.005;                         // slightly lifted blacks
   } else if (uGrade == 2) {
     // vivid: full colour with vibrance (the dull colours raised most, so skin and sky don't go garish), a lighter
     // cool-shadow / warm-light split, firmer contrast and true blacks; nights drained and blue as in the gritty grade
@@ -4160,9 +4176,7 @@ void main(){
     c = clamp(mix(vec3(l0), c, sat + 0.22 * (1.0 - smoothstep(0.0, 0.45, chroma)) * (1.0 - uNight)), 0.0, 1.0);
     c *= mix(vec3(0.95, 0.99, 1.03), vec3(1.025, 1.0, 0.96), smoothstep(0.04, 0.55, l0));
     c = mix(c, c * uMoodNight, uNight * 0.6 * (1.0 - lampLit * 0.85));
-    c = clamp(c, 0.0, 1.0);
-    c = mix(c, c * c * (3.0 - 2.0 * c), 0.7);
-    c = c * 0.99 + vec3(0.002);
+    con = vec2(1.0, 2.0); lift = 0.002;
   } else {
     c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6 * (1.0 - lampLit * 0.85));   // neutral: the tone curve, the night's blue alone
   }
@@ -4172,11 +4186,10 @@ void main(){
     float lm = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = max(mix(vec3(lm), c, uMood.x), 0.0);
     c *= mix(uMoodLo, uMoodHi, smoothstep(0.04, 0.6, lm));
-    // (firmer contrast eases off toward black: this is linear light, where the same step off everything cut all under
-    // 42-54 of 255 on screen to black - the shade in a wood, and whoever stood in it. Softer contrast lifts the darks whole)
-    c = clamp(c + (c - 0.5) * uMood.y * (uMood.y > 0.0 ? c / (c + uMood.y) : vec3(1.0)), 0.0, 1.0);
+    con += uMood.y;
     c += uMood.z * (1.0 - smoothstep(0.0, 0.3, lm)) * normalize(uMoodNight) * (1.0 - lampLit);
   }
+  c = contrast(c, con) * (1.0 - lift) + lift;
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
   if (uMini > 0.0) {   // toy-model colours: saturated, punchy, a touch brighter
     c = max(mix(vec3(lum), c, 1.0 + 1.2 * uMini), 0.0);

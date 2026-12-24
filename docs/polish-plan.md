@@ -848,6 +848,9 @@ copied after the weapon - TAA's copy, else a blit when on - where only the weapo
 a thin lens's spread, what's behind half as soft, eased in with the colour); the deploy and round-end soldiers in their
 own pass (`PORTRAIT_FS`, the portrait's depth now a texture: sharp at the nearest soldier's chest, his hands and gun and
 the two behind soft; `renderer.portraitDof = false` off). A 16-tap gather in the composite, only on pixels with a blur.
+*Again (2026-12-24):* **the tone itself** (`TONE_GLSL`) - one contrast curve about mid-grey in place of the S-curve and the
+mood's flat step, a tone map that keeps a bright colour's hue, and warm sunlight against a bluer sky and shade
+(`computeEnv`, `CLOUD_FS`), at the same mean brightness. Before and after on the five rotation maps at 11:00, 17:24 and 23:00.
 
 ---
 
