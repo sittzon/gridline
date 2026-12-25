@@ -6,7 +6,7 @@ Written as <out>/<pass>.npy: colour (rgb, linear), rest (paint / PAINT_MAX + 2 w
 normal (tangent space). One sample a texel: bake at twice the sheet's size, sheet.py halves it."""
 import bpy, bmesh, sys, os, time, math, importlib
 import numpy as np
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'weapons'))
 import paint, kit
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
@@ -14,7 +14,7 @@ args = sys.argv[sys.argv.index('--') + 1:]; src, low, out = (os.path.abspath(a) 
 def opt(n, v): return type(v)(args[args.index(n) + 1]) if n in args else v
 N = opt('--size', 4096); only = opt('--only', 'normal,colour,rest').split(','); own = opt('--module', ''); V_ = importlib.import_module(own) if own else None
 def dress(k): V_.dress(paint, k) if V_ else paint.dress(k)
-STEPS = {0: (0.0073, 0.0157, 0.0263, 0.043, 0.073), 1: (0.0134, 0.0277, 0.0463, 0.083, 0.124), 2: (0.031, 0.062, 0.103, 0.18, 0.3)}; DEEP = {0: 0.09, 1: 0.14, 2: 0.4}
+STEPS = {0: (0.0073, 0.0157, 0.0263, 0.043, 0.073), 1: (0.0134, 0.0277, 0.0463, 0.083, 0.124), 2: (0.031, 0.062, 0.103, 0.18, 0.3)}; DEEP = getattr(V_, 'DEEP', {0: 0.09, 1: 0.14, 2: 0.4})
 bpy.ops.wm.open_mainfile(filepath=src); SC = bpy.context.scene; high = [o for o in SC.objects if o.type == 'MESH' and 'mat' in o]
 with bpy.data.libraries.load(low) as (a, b): b.objects = [n for n in a.objects if n.startswith('L')]
 lows = [o for o in b.objects if 'joint' in o]; J = list(dict.fromkeys(o['joint'] for o in lows)); at = {j: k * 20.0 for k, j in enumerate(J)}

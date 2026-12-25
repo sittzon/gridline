@@ -154,6 +154,7 @@ const ZERO24 = new Float32Array(24), ZERO12 = new Float32Array(12);
 // props too small or flat to cast a shadow worth its triangles (ferns alone are ~600k)
 const STRIPED = new Set(['mbtb', 'ahb', 'jpb', 'ifvb', 'flakb', 'hcb']);   // the sheet vehicles (their meshes' prefix) that wear tiger stripe (SHEET_FS uStripe): the Kessar Republic's
 const CAMO_SCALE = { sb: 0.42 };   // the pattern's scale where a tank's is wrong (SHEET_FS uCamo): the bomber, 31 m across, had looked speckled in it
+const HELD = /^(rifle|mag|gun_|att_|launcher|rocket|knife|grenade)/;   // the held weapons' meshes: a sheet of theirs has metal where a vehicle's has paint (SHEET_FS uGear)
 const STRIPED_TOO = { pb: 'pbb', gn: 'gnb', sb: 'sbb', hf: 'hfb' };   // the sheet vehicles both sides use (the boat, the nests, the strike round's bomber and heavy flak): each mesh has a second name that draws the same buffers in tiger stripe
 const NO_SHADOW = new Set(['fern', 'rug', 'rug_border', 'picture', 'picture_frame', 'books', 'well_water', 'trough_water', 'shrine_icon', 'chapel_dark']);
 const PROP_DIST = { fern: 40, log: 160, stump: 110, table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, stove: 70, stove_brass: 40, dresser: 70, dresser_ware: 45, wardrobe: 80, sofa: 70, armchair: 65, rug: 50, rug_border: 40, crate: 90, sacks: 70, workbench: 70, workbench_iron: 40, picture: 45, picture_frame: 50, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260,
@@ -1181,7 +1182,7 @@ export class Renderer {
       for (let i = 0; i < 4; i++) attr(2 + i, 4, BOX_STRIDE * 4, i * 16, 1);
       attr(6, 4, BOX_STRIDE * 4, 64, 1);
       gl.bindVertexArray(null);
-      return { vao, ib, capacity, count: 0, shape, idxCount: sb.count, quant: sb.quant || NO_QUANT, sheet: sb.sheet || null, stripe: sb.stripe || 0, camo: sb.camo || 1 };
+      return { vao, ib, capacity, count: 0, shape, idxCount: sb.count, quant: sb.quant || NO_QUANT, sheet: sb.sheet || null, stripe: sb.stripe || 0, camo: sb.camo || 1, gear: sb.gear || 0 };
     };
     this.shapeBufs = shapeBufs;
     this.sheets = new Map();   // the vehicles' texture sheets by name: { albedo, normal } (setSheet)
@@ -1338,7 +1339,7 @@ export class Renderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, q ? q.data : mesh.verts, gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
       const id = this.shapeBufs.length;
-      this.shapeBufs.push({ vb, ib, count: idx.length, stride: q ? (mesh.sheet ? 16 : 12) : mesh.sheet ? 36 : 28, quant: q ? q.quant : null, sheet: mesh.sheet, stripe: mesh.sheet && STRIPED.has(name.split('_')[0]) ? 1 : 0, camo: CAMO_SCALE[name.split('_')[0]] || 1 });   // (sheet: the texture sheet it's drawn with, drawSheets; its place on it four bytes more a vertex)
+      this.shapeBufs.push({ vb, ib, count: idx.length, stride: q ? (mesh.sheet ? 16 : 12) : mesh.sheet ? 36 : 28, quant: q ? q.quant : null, sheet: mesh.sheet, stripe: mesh.sheet && STRIPED.has(name.split('_')[0]) ? 1 : 0, camo: CAMO_SCALE[name.split('_')[0]] || 1, gear: mesh.sheet && HELD.test(name) ? 1 : 0 });   // (sheet: the texture sheet it's drawn with, drawSheets; its place on it four bytes more a vertex)
       this.meshBytes = (this.meshBytes || 0) + (q ? q.data.byteLength : mesh.verts.byteLength);
       this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id; fresh.push(name);
@@ -3395,32 +3396,36 @@ export class Renderer {
   }
   drawShapes(p, lists) { const shade = p === this.programs.box; for (const t of lists.on) if (!(shade && t.sheet)) this.drawBoxes(p, t); }
   // the meshes with a texture sheet (the vehicles modelled in full, tools/blender/vehicles/), which drawShapes leaves out
-  // of the shaded pass: their own program (SHEET_FS), sheet by sheet. mask: TAA's reactive mask for them
-  drawSheets(lists, mask) {
+  // of the shaded pass: their own program (SHEET_FS), sheet by sheet. mask: TAA's reactive mask for them. vp, held: the first-person
+  // weapon's own lens, and that it stays put on the screen (TAA_FS)
+  drawSheets(lists, mask, vp = this.viewProj, held = 0) {
     const gl = this.gl, P = this.programs.sheet;
-    let on = null, stripe = -1, camo = -1;   // (stripe: by the mesh, as both makes' jeeps share a sheet)
+    let on = null, stripe = -1, camo = -1, gear = -1;   // (stripe: by the mesh, as both makes' jeeps share a sheet)
     for (const t of lists.on) {
       if (!t.sheet) continue;
-      if (!on) { P.use(); this.setCommon(P, this.viewProj); P.i('uSheetA', 7).i('uSheetN', 8).v2('uMask', mask, 0).f('uBackFaces', this.backFaces ? 1 : 0); }
+      if (!on) { P.use(); this.setCommon(P, vp); P.i('uSheetA', 7).i('uSheetN', 8).v2('uMask', mask, held).f('uBackFaces', this.backFaces ? 1 : 0); }
       if (t.sheet !== on) {
         gl.activeTexture(gl.TEXTURE7);   // (before the blank, which is made the first time a vehicle is drawn with no sheet in yet: made on unit 0 it took the shadow map's place there, and the GPU refused that frame's vehicles)
-        const S = this.sheets.get(t.sheet) || this.sheetBlank(); on = t.sheet;
+        const S = this.sheets.get(t.sheet) || this.sheetBlank(t.gear); on = t.sheet;
         gl.bindTexture(gl.TEXTURE_2D, S.albedo); gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, S.normal); gl.activeTexture(gl.TEXTURE0);
       }
       if (t.stripe !== stripe) P.f('uStripe', stripe = t.stripe);
       if (t.camo !== camo) P.f('uCamo', camo = t.camo);
+      if (t.gear !== gear) P.f('uGear', gear = t.gear);
       this.drawBoxes(P, t);
     }
     if (on) this.programs.box.use();
   }
-  // plain painted steel, till a sheet's maps are in: all paint, flat, a little dull
-  sheetBlank() {
-    if (this._sheetBlank) return this._sheetBlank;
+  // plain painted steel, till a sheet's maps are in: all paint, flat, a little dull (gear: a held weapon's, black polymer)
+  sheetBlank(gear = 0) {
+    if (this._sheetBlank) return gear ? this._gearBlank : this._sheetBlank;
     const gl = this.gl, one = (px) => {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(px));
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return t;
     };
-    return (this._sheetBlank = { albedo: one([0, 0, 0, 182]), normal: one([128, 128, 165, 255]) });
+    this._sheetBlank = { albedo: one([0, 0, 0, 182]), normal: one([128, 128, 165, 255]) };
+    this._gearBlank = { albedo: one([9, 9, 10, 0]), normal: this._sheetBlank.normal };
+    return gear ? this._gearBlank : this._sheetBlank;
   }
   // a sheet's map (kind: 'albedo', 'normal') as sheets.js loaded it, in place of the one there (the half-size one)
   setSheet(name, kind, img) {
@@ -4200,7 +4205,7 @@ export class Renderer {
       }
       this.mask(true); if (this.maskTex) { P.box.use().v2('uMask', 0.5, 1); this.programs.skin.use().v2('uMask', 0.5, 1); P.part.use().v2('uMask', 0.8, 1); }   // (held to the camera; no mask without TAA)
       P.box.use(); this.setCommon(P.box, this.vmViewProj);
-      this.drawShapes(P.box, this.vmShapes);
+      this.drawShapes(P.box, this.vmShapes); this.drawSheets(this.vmShapes, 0.5, this.vmViewProj, 1);
       const fv = f.chars && f.chars.vm, C = fv && this.chars && this.chars.classes[fv.cls];
       const FA = C && !this.fpOld && this.fpArms(C), AM = FA || (C && C.arms);   // (their own mesh once its maps are in; BF.renderer.fpOld = true: the body's, to compare)
       if (AM) {   // the player's own sleeves and hands, skinned and posed onto the weapon

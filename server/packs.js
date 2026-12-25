@@ -17,16 +17,17 @@ const bytes = (f) => { const b = readFileSync(f), u = new Uint8Array(b.byteLengt
 
 export function packModels(manifest, k, bin) {
   const meshes = [];
-  let floats = 7;   // (a pack's meshes are all of one kind: model-packs.js)
+  let sheet = false;   // (any with a place on a texture sheet: the held weapons' lie among the plain ones)
   for (const [name, m] of Object.entries(manifest.meshes)) {
     if ((m.p ?? 0) !== k) continue;
-    if (meshes.length && floats !== (m.s || 7)) throw new Error(`${name}: ${m.s || 7} floats a vertex in a pack of ${floats}`);
-    floats = m.s || 7;
+    const floats = m.s || 7; sheet ||= floats === 9;
     const q = quantizeMesh({ floats, verts: new Float32Array(bin.buffer, m.vo, m.vc * floats) });
     if (!q) throw new Error(`${name}: no vertices`);
-    meshes.push({ name, verts: new Uint8Array(q.data), idx: new Uint16Array(bin.buffer, m.io, m.ic), o: [...q.quant[0]], s: [...q.quant[1]] });
+    meshes.push({ name, verts: new Uint8Array(q.data), idx: new Uint16Array(bin.buffer, m.io, m.ic), o: [...q.quant[0]], s: [...q.quant[1]], stride: q.stride });
   }
-  return encodePack(meshes, floats === 9 ? SHEET_LAYOUT : STATIC_LAYOUT);
+  const L = sheet ? SHEET_LAYOUT : STATIC_LAYOUT;
+  for (const m of meshes) if (m.stride === L.stride) delete m.stride;
+  return encodePack(meshes, L);
 }
 
 // -> the static host's `derive` list for a models directory served at `url`

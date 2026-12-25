@@ -11,6 +11,7 @@ KESSAR = ((0.386, 0.324, 0.195), (0.155, 0.144, 0.083), (0.328, 0.18, 0.105))   
 TIGER = ((0.386, 0.324, 0.195), (0.21, 0.195, 0.1), (0.062, 0.055, 0.036))   # khaki, olive patches, black-brown strokes: the soldiers' (the skin shader)
 LOOK = 'vael'   # which of CAMO the pictures wear
 BAKING = False   # (dress: for the sheet)
+ROUND = 0.003   # how far an edge's light is rounded off, metres (0: as hard as it's modelled, the weapons')
 
 class Net:
     def __init__(s, m): m.use_nodes = True; s.nt = m.node_tree; s.nt.nodes.clear(); s._c = None
@@ -176,5 +177,5 @@ def dress(give=None, relief=0.0016):
                 p = t.n('BsdfPrincipled')
                 if o['mat'] in ('paint', 'grip', 'stencil') and give is None: col = t.mix(1.0, col, t.mix(1.0, camouflage(t), paint, 'MULTIPLY'), 'ADD')
                 t.set(p.inputs['Base Color'], col); t.set(p.inputs['Roughness'], rough); t.set(p.inputs['Metallic'], metal)
-                b = t.n('Bump'); b.inputs['Distance'].default_value = relief; b.inputs['Strength'].default_value = 0.55; t.set(b.inputs['Height'], h); r = t.n('Bevel', samples=6); r.inputs['Radius'].default_value = 0.003; t.set(b.inputs['Normal'], r.outputs[0]); t.set(p.inputs['Normal'], b.outputs[0]); t.set(out.inputs[0], p.outputs[0])
+                b = t.n('Bump'); b.inputs['Distance'].default_value = relief; b.inputs['Strength'].default_value = 0.55; t.set(b.inputs['Height'], h); r = t.n('Bevel', samples=6); r.inputs['Radius'].default_value = ROUND; t.set(b.inputs['Normal'], r.outputs[0]); t.set(p.inputs['Normal'], b.outputs[0]); t.set(out.inputs[0], p.outputs[0])
         o.data.materials.clear(); o.data.materials.append(m)

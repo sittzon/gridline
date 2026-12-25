@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readModels } from '../tools/blender/model-packs.js';
+import { readModels, floatsOf } from '../tools/blender/model-packs.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });   // (the browser's absolute imports)
@@ -28,7 +28,7 @@ globalThis.fetch = realFetch;
 const packs = readModels(root + '/public/models'), names = {};
 { let id = R.SHAPE_COUNT; for (const n of Object.keys(packs.meshes)) { R.MESH[n] = id; names[id++] = n; } M.meshesChanged(); }
 const corners = {};
-const cornersOf = (n) => (corners[n] ||= new Float32Array(buf(packs.data(n).v)));   // (7 floats a vertex: position, normal, occlusion)
+const cornersOf = (n) => (corners[n] ||= new Float32Array(buf(packs.data(n).v))), stepOf = (n) => floatsOf(packs.meshes[n]);   // (7 floats a vertex: position, normal, occlusion; 9 with a place on a sheet)
 
 // a soldier of class `cls` posed as drawSoldier does, a sixtieth of a second on
 const soldier = (cls) => ({ cls, def: chars.classes[cls], rig: new C.Rig(chars.classes[cls], chars), st: { posePhase: 0.3 }, aim: new Float32Array(16), w: new M.ShapeWriter([600, 200, 200, 200, 200], 64) });
@@ -75,8 +75,8 @@ function trunkFront(S) {
 function inside(S) {
   const front = trunkFront(S); let deep = 0;
   S.w.buckets.forEach((b, k) => {
-    const V = names[k] && cornersOf(names[k]); if (!V) return;
-    for (let q = 0; q < b.n; q++) for (let i = 0, s = q * R.BOX_STRIDE, d = b.data; i < V.length; i += 7) {
+    const V = names[k] && cornersOf(names[k]), F = V && stepOf(names[k]); if (!V) return;
+    for (let q = 0; q < b.n; q++) for (let i = 0, s = q * R.BOX_STRIDE, d = b.data; i < V.length; i += F) {
       const at = (r) => d[s + r] * V[i] + d[s + 4 + r] * V[i + 1] + d[s + 8 + r] * V[i + 2] + d[s + 12 + r], x = Math.round(at(0) / CELL + NX / 2), y = Math.round(at(1) / CELL);
       if (x >= 0 && y >= 0 && x < NX && y < NY && front[y * NX + x] < Infinity) deep = Math.max(deep, at(2) - front[y * NX + x]);
     }

@@ -1897,10 +1897,12 @@ void main(){
 // other's texels, mirrored, comes out right.
 export const SHEET_FS = /* glsl */ `
 ${COMMON}
+${ROOM_GLSL}
 in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale; in float vAO; in float vInfo; in vec2 vUV;
 uniform sampler2D uSheetA, uSheetN;
 uniform float uBackFaces;   // (the model lab's, as BOX_FS)
 uniform float uStripe;      // 1: this sheet's vehicles wear tiger stripe, 0: the three-tone patches (renderer.js STRIPED)
+uniform float uGear;        // 1: a held weapon's sheet - its alpha is how much of a metal a place is, not paint (renderer.js HELD)
 uniform float uCamo;        // how fine the pattern is: 1 a ground vehicle's, less for the bomber's (renderer.js CAMO_SCALE)
 layout(location=0) out vec4 outColor;
 layout(location=1) out vec4 oMask;
@@ -1916,8 +1918,8 @@ void main(){
   vec3 n = normalize((T * b.x + B * b.y) * s + n0 * sqrt(max(1.0 - dot(b, b), 0.02)));
   float sun = shadowAt(wp, n0), rough = N.b, ao = N.a * vAO, up = smoothstep(0.35, 0.95, n.y);
   vec3 q = vLocal - 0.5, alb = A.rgb;
-  float paint = A.a * 1.4; vec3 glow = vec3(0.0);
-  if (vColor.a > 9.5) {   // knocked out (MAT.WRECK): soot, burnt through to dark rust in blotches, ash lying on top
+  float metal = A.a * uGear, paint = A.a * 1.4 * (1.0 - uGear); vec3 glow = vec3(0.0);
+  if (vColor.a > 9.5 && uGear < 0.5) {   // knocked out (MAT.WRECK): soot, burnt through to dark rust in blotches, ash lying on top
     float big = fbm2(q.xz * 1.9 + q.y * vec2(1.6, 2.3) + 3.0), mid = vnoise(q.xy * 6.0 + q.z * 4.7), fine = vnoise(q.zy * 27.0 + q.x * 19.0);
     float rust = smoothstep(0.46, 0.7, big + (mid - 0.5) * 0.3 + (fine - 0.5) * 0.16) * (1.0 - 0.6 * up) * 0.85;
     vec3 c = mix(vec3(0.026, 0.024, 0.023) * (0.7 + 0.6 * fine), mix(vec3(0.062, 0.034, 0.024), vec3(0.15, 0.08, 0.047), mid) * (0.7 + 0.5 * fine), rust);
@@ -1953,17 +1955,21 @@ void main(){
   float low = smoothstep(1.3, 0.2, q.y);
   float dust = uSand * clamp(up * 0.4 + low * 0.25 + 0.06, 0.0, 0.6) * (0.55 + 0.6 * vnoise(q.xz * 3.0 + q.y * 2.0)) * (1.0 - uWet);
   if (vColor.a > 9.5) dust *= 0.3;   // (just burnt out: its coat went with the paint)
+  dust *= 1.0 - uGear;   // (what's in the hands is kept clean)
   alb = mix(alb, vec3(0.5, 0.39, 0.25), dust); rough = mix(rough, 0.95, dust);
-  float glass = 1.0 - smoothstep(0.1, 0.3, rough);   // (the optics' and lamps' panes: nothing else is so smooth)
-  float r2 = max(rough * rough, 0.05), gloss = clamp(2.0 / (r2 * r2) - 2.0, 4.0, 220.0), spec = 0.035 * (gloss + 8.0) / 8.0;
+  float glass = (1.0 - smoothstep(0.1, 0.3, rough)) * (1.0 - metal);   // (the optics' and lamps' panes: nothing else is so smooth)
+  float r2 = max(rough * rough, 0.05), gloss = clamp(2.0 / (r2 * r2) - 2.0, 4.0, 220.0), spec = mix(0.035, max(alb.r, max(alb.g, alb.b)) * 0.7, metal) * (gloss + 8.0) / 8.0;   // (a metal's sheen is as bright as its own colour)
   spec = min(spec, 0.9) * ao;
   wetten(alb, spec, gloss, uWet * 0.8 * (0.4 + 0.6 * up) * (1.0 - glass));
-  vec3 col = shadeSh(alb * (0.7 + 0.3 * ao), n, wp, spec, gloss, ao, sun) + glow;
+  if (uGear > 0.5) roomLight(wp, n);   // (carried into a house: its rooms' daylight, as the arms holding it get)
+  vec3 col = shadeSh(alb * (0.7 + 0.3 * ao) * (1.0 - 0.55 * metal), n, wp, spec, gloss, ao, sun) + glow;
   // the sky in what's smooth: glass, worn steel, wet paint (its two colours: skyColor is in fog already, and Direct3D inlines each)
   vec3 v = normalize(uCamPos - wp), r = reflect(-v, n);
   float sm = 1.0 - rough; sm = max(sm * sm, uWet * 0.45 * up);
   float fr = 0.04 + 0.18 * glass + 0.78 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-  col = mix(col, mix(uAmbGnd, mix(uSkyHor, uSkyZen, clamp(r.y, 0.0, 1.0)), smoothstep(-0.15, 0.1, r.y)) * (0.45 + 0.55 * sun), fr * sm * ao);
+  // (a metal mirrors all round, tinted its own colour, clearer at a grazing look; indoors what it mirrors is the room: gAmbK)
+  vec3 F = mix(vec3(fr * sm), alb * (0.55 + 0.45 * sm) + (1.0 - alb) * sm * pow(1.0 - max(dot(n, v), 0.0), 5.0), metal);
+  col = mix(col, mix(uAmbGnd, mix(uSkyHor, uSkyZen, clamp(r.y, 0.0, 1.0)), smoothstep(-0.15, 0.1, r.y)) * (0.45 + 0.55 * sun) * min(gAmbK, vec3(1.0)), F * ao);
   vec4 lt = uLodTint;
   if (uBackFaces > 0.0 && !gl_FrontFacing) { col = vec3(1.0, 0.05, 0.75) * (0.35 + 0.65 * abs(dot(n0, v))); lt = vec4(0.0); }
   vec3 base = lodTintBy(col, lt);

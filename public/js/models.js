@@ -1043,9 +1043,7 @@ function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false, att = 
     return;
   }
   w.box(G, 0, 0, 0, 1, 1, L, GUN, MAT.ANOD, lm('rifle'));
-  if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, L, BARE, MAT.GUNSTEEL, MESH.rifle_steel);
   if (LODK === 0 && MESH.rifle_marks !== undefined) { w.box(G, 0, 0, 0, 1, 1, L, MARK_W, MAT.PAINT, MESH.rifle_marks, 0, 0, 0.15); w.box(G, 0, 0, 0, 1, 1, L, STAMP, MAT.GUNSTEEL, MESH.rifle_stamps); }   // (the markings: full detail only)
-  w.box(G, 0, 0, 0, 1, 1, L, GUN2, MAT.POLY, lm('rifle_poly'));
   if (look?.bipod) for (const sx of SIDES) w.box(G, sx * 0.016, -0.012, -0.47 * L, 0.009, 0.009, 0.2, GUN, MAT.ANOD, CYL);   // legs folded along the barrel
   if (look?.scope && !noScope) {
     w.box(G, 0, 0.094, -0.05, 0.032, 0.032, 0.25, GUN, MAT.ANOD, CYL);            // the tube

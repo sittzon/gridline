@@ -21,6 +21,12 @@ test('a pack gives back every byte: words that wrap, small and large indices, an
     assert.equal(P.head.more, 'x'); assert.deepEqual([...P.raw.subarray(0, 5)], [...raw]); assert.equal(P.raw.byteOffset % 4, 0);
     for (const m of list) { const g = P.meshes[m.name]; assert.equal(g.tag, m.tag); assert.deepEqual(g.verts(), m.verts); assert.deepEqual(g.idx(), m.idx); }
   }
+  // meshes whose vertex ends sooner than the pack's, first, between and last: the planes past it leave them out
+  const short = (name, n) => { const m = mesh(name, n); return { ...m, stride: 4, verts: m.verts.subarray(0, n * 4) }; };
+  for (const list of [[short('a', 9), mesh('b', 40), short('c', 300), mesh('d', 7)], [mesh('a', 5), short('b', 6)]]) {
+    const P = openPack(own(encodePack(list, layout)));
+    for (const m of list) { assert.deepEqual(P.meshes[m.name].verts(), m.verts, m.name); assert.deepEqual(P.meshes[m.name].idx(), m.idx, m.name); }
+  }
   assert.throws(() => openPack(new ArrayBuffer(16)), /not a mesh pack/);
   const whole = encodePack([mesh('a', 4)], layout);
   assert.throws(() => openPack(own(whole.subarray(0, whole.length - 1))), /cut short/);

@@ -110,13 +110,16 @@ if (!into || !from) { console.error('usage: node tools/blender/append-meshes.js 
 // either layout on either side (model-packs.js): the committed models are written back as packs
 const A = readModels(into), B = readModels(from);
 const list = [], have = new Set(), added = [], replaced = [], missing = [];
+// build_models.py still makes the AR-7 as it was before its sheet (tools/blender/weapons/): its rebuild neither takes a sheet
+// mesh's place nor brings back the parts the sheet took in
+const kept = (name) => A.meshes[name]?.sheet && B.meshes[name] && !B.meshes[name].sheet, gone = (name) => A.meshes.rifle?.sheet && /^rifle_(steel|poly)(_l[12])?$/.test(name);
 for (const name of Object.keys(A.meshes)) {
-  if (replace?.test(name)) {
+  if (replace?.test(name) && !kept(name)) {
     if (B.meshes[name]) { list.push([name, B.meshes[name], B.data(name)]); replaced.push(name); } else missing.push(name);   // (a level the new build no longer makes is dropped)
   } else list.push([name, A.meshes[name], A.data(name)]);
   have.add(name);
 }
-for (const name of Object.keys(B.meshes)) if (!have.has(name) && !missing.includes(name)) { list.push([name, B.meshes[name], B.data(name)]); added.push(name); }
+for (const name of Object.keys(B.meshes)) if (!have.has(name) && !missing.includes(name) && !gone(name)) { list.push([name, B.meshes[name], B.data(name)]); added.push(name); }
 for (const m of list) [m[1], m[2]] = await cull(m[0], m[1], m[2]);
 // (shells first: a detail is tried against its shells as they will be written)
 const byName = new Map(list.map((m) => [m[0], m]));

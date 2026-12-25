@@ -8,6 +8,8 @@
 //   header: { stride, words, skip, raw: bytes, nv, ni, w, m: [{ name, vc, ic, u32?, ...the game's own fields }], ... }
 //     stride  bytes a vertex; words: byte offsets of its 16-bit little-endian words; skip: bytes always 0, not sent
 //     w       bytes an index (2, or 3 where a mesh has over 65536 vertices)
+// A mesh may have a vertex shorter than the pack's (its own `stride`: the same layout, ending sooner): the planes past it
+// leave that mesh out.
 // The raw section is bytes sent as they are (say, animation tracks), 4-aligned so it can be viewed as floats in place.
 const MAGIC = 0x31504b46;   // 'FKP1'
 const zig = (d) => (d << 1) ^ (d >> 31), zag = (z) => (z >>> 1) ^ -(z & 1);
@@ -44,30 +46,33 @@ const planesOf = ({ stride, words, skip }) => {
   for (let k = 0; k < stride; k++) { if (skip.includes(k)) continue; if (words.includes(k)) { out.push([k, true]); k++; } else out.push([k, false]); }
   return out;
 };
+// how many vertices each plane holds: those of the meshes whose vertex reaches it
+const countsOf = (planes, m, stride) => planes.map(([k]) => m.reduce((a, e) => a + ((e.stride || stride) > k ? e.vc : 0), 0));
 
-// meshes: [{ name, verts: Uint8Array (stride bytes a vertex), idx: Uint16Array | Uint32Array, ...fields kept in the header }]
+// meshes: [{ name, verts: Uint8Array (stride bytes a vertex), idx: Uint16Array | Uint32Array, stride? (shorter than the pack's), ...fields kept in the header }]
 export function encodePack(meshes, { stride, words = [], skip = [] }, { raw = new Uint8Array(0), ...more } = {}) {
   const planes = planesOf({ stride, words, skip });
-  const m = meshes.map(({ name, verts, idx, ...f }) => ({ name, vc: verts.byteLength / stride, ic: idx.length, ...(idx instanceof Uint32Array ? { u32: 1 } : {}), ...f }));
-  const nv = m.reduce((a, e) => a + e.vc, 0), ni = m.reduce((a, e) => a + e.ic, 0), w = m.some((e) => e.vc > 65536) ? 3 : 2;
+  const m = meshes.map(({ name, verts, idx, ...f }) => ({ name, vc: verts.byteLength / (f.stride || stride), ic: idx.length, ...(idx instanceof Uint32Array ? { u32: 1 } : {}), ...f }));
+  const nv = m.reduce((a, e) => a + e.vc, 0), ni = m.reduce((a, e) => a + e.ic, 0), w = m.some((e) => e.vc > 65536) ? 3 : 2, counts = countsOf(planes, m, stride);
   const rawLen = (raw.byteLength + 3) & ~3;
   let head = new TextEncoder().encode(JSON.stringify({ ...more, stride, words, skip, raw: rawLen, nv, ni, w, m }));
   if (head.length & 3) { const h = new Uint8Array((head.length + 3) & ~3).fill(32); h.set(head); head = h; }
-  const out = new Uint8Array(8 + head.length + rawLen + nv * planes.reduce((a, p) => a + (p[1] ? 2 : 1), 0) + ni * w), dv = new DataView(out.buffer);
+  const out = new Uint8Array(8 + head.length + rawLen + planes.reduce((a, p, j) => a + counts[j] * (p[1] ? 2 : 1), 0) + ni * w), dv = new DataView(out.buffer);
   dv.setUint32(0, MAGIC, true); dv.setUint32(4, head.length, true);
   out.set(head, 8); out.set(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength), 8 + head.length);
   let at = 8 + head.length + rawLen;
-  for (const [k, word] of planes) {
-    let o = at;
-    for (const { verts: V } of meshes) {
-      const n = V.byteLength / stride;
+  for (const [j, [k, word]] of planes.entries()) {
+    const nk = counts[j]; let o = at;
+    for (const { verts: V, stride: T = stride } of meshes) {
+      if (T <= k) continue;
+      const n = V.byteLength / T;
       let p = 0;
-      for (let i = 0, s = k; i < n; i++, s += stride, o++) {
-        if (word) { const q = V[s] | (V[s + 1] << 8), z = zig(((q - p) << 16) >> 16); out[o] = z; out[o + nv] = z >> 8; p = q; }
+      for (let i = 0, s = k; i < n; i++, s += T, o++) {
+        if (word) { const q = V[s] | (V[s + 1] << 8), z = zig(((q - p) << 16) >> 16); out[o] = z; out[o + nk] = z >> 8; p = q; }
         else { out[o] = V[s] - p; p = V[s]; }
       }
     }
-    at += word ? nv * 2 : nv;
+    at += word ? nk * 2 : nk;
   }
   let o = at;
   for (const { idx } of meshes) {
@@ -84,22 +89,23 @@ export function openPack(buffer) {
   const U = new Uint8Array(buffer), dv = new DataView(buffer);
   if (buffer.byteLength < 8 || dv.getUint32(0, true) !== MAGIC) throw new Error('not a mesh pack');
   const hl = dv.getUint32(4, true), head = JSON.parse(new TextDecoder().decode(U.subarray(8, 8 + hl)));
-  const { stride, nv, ni, w } = head, planes = planesOf(head), vAt = 8 + hl + head.raw, iAt = vAt + nv * planes.reduce((a, p) => a + (p[1] ? 2 : 1), 0);
+  const { stride, ni, w } = head, planes = planesOf(head), counts = countsOf(planes, head.m, stride), vAt = 8 + hl + head.raw;
+  let iAt = vAt; const base = planes.map((p, j) => { const at = iAt; iAt += counts[j] * (p[1] ? 2 : 1); return at; });
   if (iAt + ni * w !== buffer.byteLength) throw new Error('a mesh pack cut short');
   const meshes = {};
-  let v0 = 0, i0 = 0;
+  const from = planes.map(() => 0); let i0 = 0;
   for (const e of head.m) {
-    const vs = v0, is = i0; v0 += e.vc; i0 += e.ic;
+    const T = e.stride || stride, vs = from.slice(), is = i0; i0 += e.ic;
+    for (let j = 0; j < planes.length; j++) if (T > planes[j][0]) from[j] += e.vc;
     meshes[e.name] = {
       ...e,
       verts() {
-        const out = new Uint8Array(e.vc * stride), n = e.vc;
-        let at = vAt + vs;
-        for (const [k, word] of planes) {
-          let p = 0;
-          if (word) for (let i = 0, s = k; i < n; i++, s += stride) { p += zag(U[at + i] | (U[at + nv + i] << 8)); out[s] = p; out[s + 1] = p >> 8; }
-          else for (let i = 0, s = k; i < n; i++, s += stride) { p += U[at + i]; out[s] = p; }
-          at += word ? nv * 2 : nv;
+        const out = new Uint8Array(e.vc * T), n = e.vc;
+        for (let j = 0; j < planes.length; j++) {
+          const [k, word] = planes[j], at = base[j] + vs[j], nk = counts[j]; let p = 0;
+          if (T <= k) continue;
+          if (word) for (let i = 0, s = k; i < n; i++, s += T) { p += zag(U[at + i] | (U[at + nk + i] << 8)); out[s] = p; out[s + 1] = p >> 8; }
+          else for (let i = 0, s = k; i < n; i++, s += T) { p += U[at + i]; out[s] = p; }
         }
         return out;
       },
