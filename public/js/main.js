@@ -257,6 +257,19 @@ function writerFor(x, y, z, r) {
   const e = G.camEye || [x, y, z];
   return Math.hypot(x - e[0], z - e[2]) < 90 ? dynShadow : null;
 }
+// Something that moves (o keeps the answer), LAND_FAR m off or more, wholly behind the hills from where the camera is:
+// nothing of it over `top`, within r m of (x, z). Only the ground hides here, never a house or a tree, and only by 2 m or
+// more of it (renderer.landHidesMover)
+const LAND_FAR = 30;
+function behindHill(o, x, top, z, r) {
+  const e = G.camEye;
+  return !!e && !!renderer?.map && (x - e[0]) ** 2 + (z - e[2]) ** 2 > LAND_FAR * LAND_FAR && renderer.landHidesMover(o, e, x, top, z, r);
+}
+// writerFor, for a thing behind a hill as for one out of view: its shadow at most
+function writerForMover(o, x, y, z, r, top) {
+  const w = writerFor(x, y, z, r), e = G.camEye;
+  return w === dyn && behindHill(o, x, top, z, r) ? (Math.hypot(x - e[0], z - e[2]) < 90 ? dynShadow : null) : w;
+}
 // Instance caches: what only changes now and then (flag poles, masts at rest, the fort, the oil field's pipework and
 // tanks, cable-car steelwork, doors at rest) is worked out once and then copied into the frame's writer while its key
 // holds - a block copy instead of hundreds of matrix products and short-lived arrays a frame (a phone's CPU, and the
@@ -741,7 +754,8 @@ function drawSoldier(p, key) {
   const eye0 = G.camEye || [p.x, p.y, p.z], dist = p.portrait ? 3 : Math.hypot(p.x - eye0[0], p.y - eye0[1], p.z - eye0[2]);   // (the deploy screen's soldier: as if 3 m off, in view)
   // (one's own shadow, shadowOnly: never "seen" - the camera inside his sphere had posed him at the full rate every frame on
   // any device and given him one of the full-detail slots, which his level 1 then threw away: one enemy fewer drawn whole)
-  const seen = !p.shadowOnly && (p.portrait || !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5));
+  const hid = st.hid = !p.shadowOnly && !p.portrait && behindHill(st, p.x, p.y + 2.2, p.z, 1);   // (wholly behind a hill: as out of view)
+  const seen = !p.shadowOnly && !hid && (p.portrait || !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5));
   if (!seen && dist > cpu.c.shadowCast) return;
   const iv = (dead > 0 && dead < 1) || (st.rag && !st.rag.asleep) || window.BF?.fixedDt > 0 ? 0 : cpu.animInterval(dist, seen, charFrame.fullRate);   // (the lab's reel, BF.fixedDt: every soldier every frame, whatever level the governor is at - it measures the skeletons as posed)
   if (iv === 0 && seen && dist < cpu.c.anim.near) charFrame.fullRate++;
@@ -856,7 +870,7 @@ function drawSoldier(p, key) {
       readyK = (1 - H.aimT) * (1 - st.runT);
       holdFrame(aimM, H);
     }
-    const ww = p.portrait ? dyn : p.shadowOnly ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK, st);
+    const ww = p.portrait ? dyn : p.shadowOnly || st.hid ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK, st);
     const mark = instMark(hwW);
     const hw = writeHeldWeapon(hwW, aimM, hargs);
     instKeep(st, hwW, mark, hargs);   // (what it wrote, kept: the frames between this soldier's updates move it along, carryPose)
@@ -888,7 +902,7 @@ function drawSoldier(p, key) {
   { const len = CHARS.nb * 12, pal = st.pal && st.pal.length === len ? st.pal : (st.pal = new Float32Array(len));   // kept for the frames in between
     writePalette(rig, pal, 0); charFrame.palette.set(pal, charFrame.rows * len);
     const at = (st.at ||= [0, 0, 0]); at[0] = p.x; at[1] = p.y; at[2] = p.z; }
-  pushSoldierRow(p, def, lod);
+  pushSoldierRow(p, def, lod, st.hid);
 }
 // a frame between full updates: the last skinning palette and weapon frame, moved by how far the soldier has gone
 // The arms trap (a hunt for soldiers drawn with their arms gone or spinning, seen in play 2026-12-21 and never
@@ -938,7 +952,7 @@ function carryPose(p, st, rig, def, dist, lod) {
   out.set(st.pal, o);
   for (let k = o; k < o + len; k += 12) { out[k + 3] += dx; out[k + 7] += dy; out[k + 11] += dz; }
   if (st.armed && p.weapon !== undefined) {
-    const ww = p.portrait ? dyn : p.shadowOnly ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, far = !ww || ww === dynShadow || dist > 30, mid = dist > 9;
+    const ww = p.portrait ? dyn : p.shadowOnly || st.hid ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, far = !ww || ww === dynShadow || dist > 30, mid = dist > 9;
     // the weapon as the last full update wrote it, moved along (its instances copied, the soldier's travel added): it
     // had been put together again every frame - a dozen meshes, joints and mesh names a soldier - just to move it
     if (!instReplay(st, hwW, p, far, mid, dx, dy, dz)) {
@@ -946,7 +960,7 @@ function carryPose(p, st, rig, def, dist, lod) {
       writeHeldWeapon(hwW, m, heldArgs(p, -1, far, mid, undefined, 0, st));   // (no reload pose between full updates, as before)
     }
   }
-  pushSoldierRow(p, def, lod);
+  pushSoldierRow(p, def, lod, st.hid);
 }
 // a soldier's held weapon kept between its full updates (instKeep after writeHeldWeapon, instReplay in carryPose): its
 // instances by mesh, and what they were written for (the writer, the weapon, its attachments, the detail)
@@ -1108,10 +1122,10 @@ function soldierLod(p, d, key, seen) {
   if (lod === 0) charFrame.full++;
   return lod;
 }
-function pushSoldierRow(p, def, lod) {
+function pushSoldierRow(p, def, lod, hid = false) {
   const e = rowPool[charFrame.list.length] || (rowPool[charFrame.list.length] = {});   // (the renderer reads the list this frame)
   e.cls = def.name; e.lod = lod; e.row = charFrame.rows; e.team = p.team || 0; e.x = p.x; e.y = p.y; e.z = p.z; e.face = faceOf(p.faceId ?? p.id ?? 0);   // (faces.js: this soldier's skin and paint)
-  e.mud = p.mud || 0; e.marks = p.markN ? p.marks : null; e.portrait = !!p.portrait; e.shadowOnly = !!p.shadowOnly;   // (the world on him: mud from lying in the wet, where he was hit)
+  e.mud = p.mud || 0; e.marks = p.markN ? p.marks : null; e.portrait = !!p.portrait; e.shadowOnly = !!p.shadowOnly || hid;   // (the world on him: mud from lying in the wet, where he was hit)
   charFrame.list.push(e);
   charFrame.rows++;
 }
@@ -6436,6 +6450,9 @@ function chutePull(yaw, chuteYaw, agl, out = chPull) {
   out[0] = Math.min(0.5, clamp(d / CH_PULL.turn, 0, 1) * CH_PULL.most + f); out[1] = Math.min(0.5, clamp(-d / CH_PULL.turn, 0, 1) * CH_PULL.most + f);
   return out;
 }
+// (its lines and toggles are 5 mm cords: 12-sided within CH_LINES[0] m of the camera, square to CH_LINES[1], not drawn
+// further off - under a tenth of a pixel - where a raid's ten jumpers had cost ~10k triangles of them, a phone's most)
+const CH_LINES = [14, 90];
 function drawCanopy(x, y, z, yaw, age, team, pull = CH_NONE) {
   const open = clamp(age / 0.35, 0, 1), e = 1 - (1 - open) * (1 - open) * (1 - open);   // bursting open, fast then settling
   const breathe = 1 + Math.sin(age * 2.3) * 0.02 * open, span = 0.25 + 0.75 * e;
@@ -6451,18 +6468,21 @@ function drawCanopy(x, y, z, yaw, age, team, pull = CH_NONE) {
     dyn.box(chM, 0, 0, 0, 1, 1, 1, i === (N - 1) / 2 ? MAST_TEAM[team] || CHUTE_COL[0] : CHUTE_COL[i & 1], MAT.CLOTH, SHAPE.BOX, 0, 0.65);
     if (i === 0 || i === 2 || i === N - 3 || i === N - 1) edge.push([px - rx * Math.sin(th) * 0.07, py - Math.cos(th) * 0.07, pz - rz * Math.sin(th) * 0.07, i < N / 2 ? -1 : 1]);
   }
+  const cam = renderer.camPos, far2 = cam ? (x - cam[0]) ** 2 + (y + H / 2 - cam[1]) ** 2 + (z - cam[2]) ** 2 : 0;
+  if (far2 > CH_LINES[1] ** 2) return;
+  const cord = far2 > CH_LINES[0] ** 2 ? SHAPE.BOX : SHAPE.CYL;
   // the lines: from the underside of the outer and inner cells, front and back, to the risers at each shoulder
   for (const [ex, ey, ez, side] of edge) for (const fb of [-0.9, 0.9]) {
     chA[0] = ex + fx * fb * 0.5 * chord; chA[1] = ey; chA[2] = ez + fz * fb * 0.5 * chord;
     chB[0] = x + rx * side * 0.27 + fx * 0.55; chB[1] = y + 1.72; chB[2] = z + rz * side * 0.27 + fz * 0.55;   // the riser's handle, held up ahead of the head: in first person the lines come down into the top of the view
-    rope(chA, chB, 0.005, CHUTE_LINE);
+    rope(chA, chB, 0.005, CHUTE_LINE, MAT.CLOTH, cord);
   }
   for (const side of [-1, 1]) {   // the risers' toggles: a short strap and a handle at each
     chA[0] = x + rx * side * 0.27 + fx * 0.55; chA[1] = y + 1.72; chA[2] = z + rz * side * 0.27 + fz * 0.55;
     chB[0] = chA[0] + rx * side * 0.06; chB[1] = chA[1] + 0.32; chB[2] = chA[2] + rz * side * 0.06;
-    rope(chA, chB, 0.0055, CHUTE_LINE);   // (round and fine: square straps read as blocks in the first-person view, a centimetre a pole)
+    rope(chA, chB, 0.0055, CHUTE_LINE, MAT.CLOTH, cord);   // (round and fine: square straps read as blocks in the first-person view, a centimetre a pole)
     const pl = pull[side > 0 ? 1 : 0];   // (pulled down to steer or flare: its line carried down with it)
-    if (pl > 0.005) { chB[0] = chA[0]; chB[1] = chA[1] - pl; chB[2] = chA[2]; rope(chA, chB, 0.0055, CHUTE_LINE); chA[1] -= pl; }
+    if (pl > 0.005) { chB[0] = chA[0]; chB[1] = chA[1] - pl; chB[2] = chA[2]; rope(chA, chB, 0.0055, CHUTE_LINE, MAT.CLOTH, cord); chA[1] -= pl; }
     chB[0] = chA[0]; chB[1] = chA[1] - 0.08; chB[2] = chA[2];
     rope(chA, chB, 0.022, [0.5, 0.2, 0.1], MAT.CLOTH, SHAPE.CAP);   // the toggle: a grip to see and hold
   }
@@ -9836,7 +9856,8 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
     { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(VDEF[rv.type].plane ? d / 2.2 : d); rv.far = rv.lod >= 2; rv.close = rv.lod === 0 && vehClose(d); }   // (a bomber, 31 m across, seen from its chase view 42 m behind: its levels that much further out)
-    const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, VDEF[rv.type].plane ? 18 : isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 14 : 8) : 4.5);
+    const vr = VDEF[rv.type].plane ? 18 : isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 14 : 8) : 4.5;
+    const vw = draw && (keep ? writerFor(rv.x, rv.y + 1.5, rv.z, vr) : writerForMover(rv, rv.x, rv.y + 1.5, rv.z, vr, rv.y + (vr > 5 ? 7 : 4.5)));
     // an empty vehicle standing still, past full detail (the aerials' pennants are only gathered there), is the same
     // instances frame after frame: kept and copied while nothing that draws it changes (vehicleKey). On an iPhone the
     // vehicles were ~9% of the page's JavaScript, nearly all the dozens parked at the depots.

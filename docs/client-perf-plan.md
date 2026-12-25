@@ -194,6 +194,24 @@ costs.
 
 *Done when* the mountain view's terrain is a third cheaper with no visible seam in motion, checked on a Windows laptop.
 
+## Phase 3b: fewer triangles (built 2026-12-25)
+
+An iPhone 12 mini at 30 fps drew 0.64-1.54 M triangles and 331-499 draws a frame into 330,000-670,000 pixels, and a
+quarter of the pixels saved it little: the scene's pass is as much geometry as shading there. Counted per pass at a
+phone's settings (low, relief 4, 1201x555, 24 bots, each flag and HQ of three maps; `renderer.passStats`):
+
+| Mean of the views | Before | After |
+|---|---|---|
+| Opus Crossing | 426k / 161 draws | 218k / 121 |
+| South Gate | 375k / 189 | 231k / 139 |
+| Quiet Bend | 394k / 173 | 247k / 125 |
+| The heaviest view (Opus Crossing's west HQ) | 784k | 376k |
+
+What went: CLAUDE.md, *What a frame leaves out*. Then a third of the smaller boxes in the cells nearby, counted after
+the table (the town 19,300 -> 14,000 boxes). **What it's worth on a phone isn't measured.** Next in line, by the same
+counts: the soldiers' far level (2.4-3k triangles for one 16 pixels tall; 35-50k at an HQ), the full-detail tank beside
+the camera (47k), trees and their shadows (40-80k on the archipelago).
+
 ## Phase 4: needs the devices
 
 | What | Why it waits |

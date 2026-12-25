@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });   // (the browser's absolute imports)
 globalThis.window ??= globalThis;
-const { ShapeWriter, fitBucket } = await import('../public/js/models.js'), { softCoverage, ShapeLists, BOX_STRIDE, PART_STRIDE } = await import('../public/js/renderer.js');
+const { ShapeWriter, fitBucket } = await import('../public/js/models.js'), { softCoverage, ShapeLists, Renderer, BOX_STRIDE, PART_STRIDE } = await import('../public/js/renderer.js');
 const { mat4 } = await import('../fieldkit/core/math.js');
 
 const I = mat4.identity(mat4.create()), COL = [0.1, 0.2, 0.3];
@@ -77,4 +77,23 @@ test('smoke coverage: the relief\'s size cap as the shader applies it, never on 
   const p = [0, 0, -2, 4], full = cover([p])[0];
   near(cover([p], 0.3)[0], cover([[0, 0, -2, 0.6]])[0], 1e-6, 'at most the cap times its distance');
   near(cover([[...p, { screen: true }]], 0.3)[0], full, 1e-6, 'a screen whole');
+});
+
+test('the shadow map: what can cast into it comes first in a list, everything still in it', () => {
+  // the light straight down over (0, 0), its square 72 m either way
+  const R = 72, vp = new Float32Array(16); vp[0] = 1 / R; vp[9] = 1 / R; vp[15] = 1;   // (x and z of the world across the map)
+  const r = Object.assign(Object.create(Renderer.prototype), { lightVP: vp, lightVPPrev: vp, shadowMatPrev: vp, shadowRect: [0, 0, R], shadowFade: 1, shadowFadeAt: -1, time: 100, shapeRadius: [] });
+  const w = new ShapeWriter([64], 20), xs = [0, 200, 30, -300, 71, 75, 90, -72.4, 5];
+  for (const x of xs) w.box(I, x, 0, 0, 1, 1, 1, COL, 5);
+  const b = w.buckets[0], k = r.castersFirst({ shape: 0, max: 64 }, b.data, b.n), at = [...Array(b.n)].map((_, i) => +b.data[i * BOX_STRIDE + 12].toFixed(1));
+  assert.equal(k, 5);
+  assert.deepEqual(at.slice(0, k), [0, 30, 71, -72.4, 5], 'those inside its square or across its edge, in their own order');
+  assert.deepEqual(at.slice(k), [200, -300, 75, 90], 'then the others, in theirs');
+  // the last light's map still fading out: its square counts too
+  const old = vp.slice(); old[12] = -200 / R;
+  Object.assign(r, { lightVPPrev: old, shadowFadeAt: 99.9, shadowFadeLen: 1 });
+  assert.equal(r.castersFirst({ shape: 0, max: 64 }, b.data, b.n), 6, 'the one at 200 m');
+  // a long thing reaching in from outside
+  r.shadowFadeAt = -1; w.reset(); w.box(I, 90, 0, 0, 60, 1, 1, COL, 5);
+  assert.equal(r.castersFirst({ shape: 0, max: 64 }, b.data, b.n), 1);
 });

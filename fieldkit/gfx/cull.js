@@ -211,16 +211,80 @@ export function fitsSlot(cell, slot, data, o, measure = diameter) {
 
 // Copy the instances of every cell that passes visible(cx, cy, cz, r) from src into dst, runs of neighbouring visible
 // cells at once; returns how many instances were copied. take(c) (optional): how many of the cell's instances to copy,
-// from its start (a size-sorted cell: cellTake).
+// from its start (a size-sorted cell: cellTake). (visible also gets the cell itself, last.)
 export function cullCells(cells, src, dst, stride, visible, take = null) {
   const S = stride;
   let k = 0, run = -1, end = 0;
   for (const c of cells) {
-    const m = !visible(c.c[0], c.c[1], c.c[2], c.r) ? 0 : take ? take(c) : c.n;
+    const m = !visible(c.c[0], c.c[1], c.c[2], c.r, c) ? 0 : take ? take(c) : c.n;
     if (m <= 0) { if (run >= 0) { dst.set(src.subarray(run * S, end * S), k * S); k += end - run; run = -1; } continue; }
     if (run >= 0 && c.off === end) end = c.off + m;   // (after a cell taken in part, end stops short of the next: a new run)
     else { if (run >= 0) { dst.set(src.subarray(run * S, end * S), k * S); k += end - run; } run = c.off; end = c.off + m; }
   }
   if (run >= 0) { dst.set(src.subarray(run * S, end * S), k * S); k += end - run; }
   return k;
+}
+
+// cullCells in two runs: what big(c) takes of each visible cell (its largest instances, from its start) first, then the
+// rest of what take(c) takes. Gives { n, big }: how many were copied, and how many of them, from dst's start, are the
+// big ones - enough for a depth pre-pass, which only needs what hides something.
+// each (optional, { eye, k, minPx, within, P }): a cell nearer than `within` m has the rest of its instances tried one by
+// one - at least minPx across from where each stands (cellTake measures to the cell's near edge: of a 32 m cell 20 m off
+// it takes pieces a third of that size at its far side) and in the frustum P
+export function cullCellsBigFirst(cells, src, dst, stride, visible, take, big, each = null) {
+  const S = stride, rest = [];
+  let k = 0;
+  const copy = (from, m) => { dst.set(src.subarray(from * S, (from + m) * S), k * S); k += m; };
+  for (const c of cells) {
+    const m = visible(c.c[0], c.c[1], c.c[2], c.r, c) ? take(c) : 0;
+    if (m <= 0) continue;
+    const b = Math.min(m, big(c));
+    if (b > 0) copy(c.off, b);
+    if (m > b) rest.push(c, b, m);
+  }
+  const n = k;
+  for (let i = 0; i < rest.length; i += 3) {
+    const c = rest[i], b = rest[i + 1], m = rest[i + 2], sizes = c.sizes;
+    if (!each || !sizes || Math.hypot(c.c[0] - each.eye[0], c.c[1] - each.eye[1], c.c[2] - each.eye[2]) - c.r > each.within) { copy(c.off + b, m - b); continue; }
+    const [ex, ey, ez] = each.eye, P = each.P, q2 = (each.k / each.minPx) ** 2;
+    for (let j = b; j < m; j++) {
+      const o = (c.off + j) * S, x = src[o + 12], y = src[o + 13], z = src[o + 14], dx = x - ex, dy = y - ey, dz = z - ez, s = sizes[j];
+      if (s * s * q2 < dx * dx + dy * dy + dz * dz) continue;
+      const r = instanceRadius(src, o);
+      if (P[0] * x + P[1] * y + P[2] * z + P[3] < -r || P[4] * x + P[5] * y + P[6] * z + P[7] < -r || P[8] * x + P[9] * y + P[10] * z + P[11] < -r || P[12] * x + P[13] * y + P[14] * z + P[15] < -r || P[16] * x + P[17] * y + P[18] * z + P[19] < -r) continue;
+      for (let q = 0, d = k * S; q < S; q++) dst[d + q] = src[o + q];
+      k++;
+    }
+  }
+  return { n: k, big: n };
+}
+
+// Is anything in a box - [x0, z0, x1, z1, top], from the ground up to `top` - in sight over the land for an eye at
+// (ex, ey, ez)? Gives which of the RIM's points is, or -1: all of it wholly behind the land. A line to a point under
+// another crosses the ground under the line to that one, so only the top is tried: sixteen points round it, each hidden
+// by land `margin` m over the line somewhere on the way (looked at every `step` m; a ridge missed between two only has
+// the box drawn). The eye may then move somewhat less than `margin` before it's asked again; `first`, the point in sight
+// the last time, is tried first: mostly the only one that has to be. heightAt(x, z): the ground as drawn.
+const RIM = []; for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) if (i % 4 === 0 || j % 4 === 0) RIM.push([i / 4, j / 4]);
+export function overLand(heightAt, ex, ey, ez, box, margin = 1, first = 0, step = 5) {
+  const [x0, z0, x1, z1, top] = box;
+  if (ex > x0 - step && ex < x1 + step && ez > z0 - step && ez < z1 + step) return 0;
+  for (let k = 0; k < RIM.length; k++) {
+    const at = (first + k) % RIM.length, dx = x0 + (x1 - x0) * RIM[at][0] - ex, dz = z0 + (z1 - z0) * RIM[at][1] - ez, dy = top - ey;
+    const n = Math.ceil(Math.sqrt(dx * dx + dz * dz) / step);
+    let q = 1;
+    for (; q < n; q++) { const t = q / n; if (heightAt(ex + dx * t, ez + dz * t) > ey + dy * t + margin) break; }
+    if (q >= n) return at;
+  }
+  return -1;
+}
+// What a cell's instances reach across the ground and up, for overLand: [x0, z0, x1, z1, top]
+export function cellReach(c, data, stride) {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, top = -Infinity;
+  for (let i = c.off; i < c.off + c.n; i++) {
+    const o = i * stride, x = data[o + 12], y = data[o + 13], z = data[o + 14];
+    const ex = (Math.abs(data[o]) + Math.abs(data[o + 4]) + Math.abs(data[o + 8])) / 2, ey = (Math.abs(data[o + 1]) + Math.abs(data[o + 5]) + Math.abs(data[o + 9])) / 2, ez = (Math.abs(data[o + 2]) + Math.abs(data[o + 6]) + Math.abs(data[o + 10])) / 2;
+    if (x - ex < x0) x0 = x - ex; if (x + ex > x1) x1 = x + ex; if (z - ez < z0) z0 = z - ez; if (z + ez > z1) z1 = z + ez; if (y + ey > top) top = y + ey;
+  }
+  return [x0, z0, x1, z1, top];
 }

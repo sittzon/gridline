@@ -19,7 +19,7 @@ import { farGround, ringLoops } from '/shared/skirt.js';
 import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
-import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cellContainsInstance, refitCellBounds, cellTake, fitsSlot, shownSize, diameter } from '/fieldkit/gfx/cull.js';
+import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cullCellsBigFirst, cellContainsInstance, refitCellBounds, cellTake, fitsSlot, shownSize, diameter, overLand, cellReach } from '/fieldkit/gfx/cull.js';
 import { quantizeMesh } from '/fieldkit/assets/meshpack.js';
 import { loadArmsMesh } from './characters.js';
 import { gpuStepsFor } from './quality-steps.js';
@@ -175,6 +175,17 @@ const SHADOW_BIAS = new Float32Array([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 
 // view) isn't drawn. Seen from an HQ or a hilltop, half to two thirds of the town's boxes - trim, sills, shutters,
 // timbering - came to under 3 px, each drawn twice (the depth pre-pass); found with the level editor's player camera
 const SMALL_PX = 1.5;
+// Buildings' boxes at least this many pixels across go into the depth pre-pass (render): the smaller ones hide next to
+// nothing, and were most of its triangles
+const PREPASS_PX = 12;
+const EACH_WITHIN = 50;   // m: a cell of boxes this near has its smaller ones tried one by one, not cut by the cell's nearest point
+// Trim - what's drawn over the colliders, up to TRIM_SIZE m of it: frames, sills, shutters, timbering - may be this many
+// times bigger on screen before it's drawn, by preset (as the props' levels change sooner, cullStatic's lk): from an HQ
+// a phone drew thousands of pieces 1.5-3 pixels across. Never a house's own blocks: they'd leave holes
+const TRIM_K = { low: 1.8, medium: 1.25 }, TRIM_SIZE = 0.8;
+// landHides: how far the eye may move before a cell is tried again, and how far over the line of sight the ground must
+// stand: more than that and the move cullStatic waits for before it culls again
+const LAND_MOVE = 1, LAND_MARGIN = 2;
 // a prop's mesh level (`_l1`, `_l2`, from build_models.py) by its size on screen: full detail over PROP_LOD_PX[0] pixels
 // across, the middle level over [1], the far one below - a 6 m vehicle's size at 16 and 48 m (vehLod in main.js keeps vehicles' a
 // little longer, 20 and 56 m);
@@ -972,8 +983,9 @@ export class Renderer {
     if (!sk.charsCull) gl.disable(gl.CULL_FACE);
     for (const c of fc.list) {
       if (!!c.portrait !== !!this.portraitPass) continue;   // (the deploy screen's soldier: drawPortrait's alone)
-      if (!depth && c.shadowOnly) continue;   // (one's own soldier in first person: his shadow alone, main.js)
+      if (!depth && c.shadowOnly) continue;   // (one's own soldier in first person, or one behind a hill: the shadow alone, main.js)
       if (!depth && !this.portraitPass && !this.sphereVisible(c.x, c.y + 0.9, c.z, 1.4)) continue;
+      if (depth && !this.castsIn(c.x, c.y + 0.9, c.z, 2.5)) continue;
       const C = this.chars.classes[c.cls]; if (!C) continue;
       let li = sk.charsLow ? C.lods.length - 1 : Math.min(c.lod + (depth ? 1 : 0), C.lods.length - 1);   // shadows from the next LOD down
       while (!C.lods[li] && li < C.lods.length - 1) li++;   // (a full level not loaded yet: the next one down)
@@ -1872,7 +1884,7 @@ export class Renderer {
     }
   }
   updateTerrain(rect) {
-    this.shadowStaticDirty = true;
+    this.shadowStaticDirty = true; this.landGen = (this.landGen || 0) + 1;   // (landHides)
     if (this.water) this.waterTiles(rect);
     if (rect) { const c = MAP_SIZE / MAP_RES, o = MAP_SIZE / 2; this.grassField?.dirty((rect[0] - 3) * c - o, (rect[1] - 3) * c - o, (rect[2] + 3) * c - o, (rect[3] + 3) * c - o); } else this.grassField?.dirty();
     const gl = this.gl, N = MAP_RES + 1;
@@ -2255,7 +2267,10 @@ export class Renderer {
       // enough to see (sizeMeasure 'diameter': by bounding sphere, the cautious measure, to compare). buildSizedCells:
       // buildCells then sortCellsBySize in one, the same result with one copy of each instance and no sort per cell
       this.cellMeasure = this.sizeMeasure === 'diameter' ? diameter : shownSize;
-      const { sorted, cells } = buildSizedCells(data, n, S, 32, this.sortedBuf, sl.perm, this.cellMeasure);
+      const own = this.cellMeasure, tk = 1 / (TRIM_K[this.qualityName] || 1);
+      this.trimMeasure = tk < 1 ? (d, o) => { const v = own(d, o); return v < TRIM_SIZE ? v * tk : v; } : own;
+      const trim = this.trimMeasure, trimAt = nBox * S;
+      const { sorted, cells } = buildSizedCells(data, n, S, 32, this.sortedBuf, sl.perm, tk < 1 ? (d, o) => (o < trimAt ? own : trim)(d, o) : own);
       this.staticSorted = sorted; this.staticChunks = cells;
       // where everything landed: each box's slot, each extra group's slots, and each slot's cell
       for (let id = 0; id < NB; id++) if (sl.box[id] >= 0) sl.box[id] = sl.perm[sl.box[id]];
@@ -2309,7 +2324,7 @@ export class Renderer {
       if (k === 1) {
         const s = sl.box[id];
         if (s < 0) { if (on) return fail('box back without slot'); continue; }
-        if (on) sorted.set(L.inst.subarray(id * S, id * S + S), s * S); else hide(sorted, s);
+        if (on) { sorted.set(L.inst.subarray(id * S, id * S + S), s * S); cells[sl.cellOf[s]].reach = null; } else hide(sorted, s);
         const cell = cells[sl.cellOf[s]];
         if (cell.refitted) refit.add(cell);
       } else if (k === 2) {
@@ -2328,7 +2343,7 @@ export class Renderer {
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
       for (let j = 0; j < slots.length; j++) {
-        if (j < items.length) { const cell = cells[sl.cellOf[slots[j]]]; if (!fitsSlot(cell, slots[j], items[j], 0, this.cellMeasure)) cell.sizes = null; sorted.set(items[j], slots[j] * S); }   // (bigger than its slot was sorted at: the cell is taken whole)
+        if (j < items.length) { const cell = cells[sl.cellOf[slots[j]]]; if (!fitsSlot(cell, slots[j], items[j], 0, this.trimMeasure)) cell.sizes = null; cell.reach = null; sorted.set(items[j], slots[j] * S); }   // (bigger than its slot was sorted at: the cell is taken whole)
         else hide(sorted, slots[j]);
       }
     }
@@ -2342,7 +2357,7 @@ export class Renderer {
       const s = sl.box[id];
       if (s < 0) { if (visible[id]) return fail('moved box without slot'); continue; }
       const inst = L.inst.subarray(id * S, id * S + S), cell = cells[sl.cellOf[s]];
-      if (visible[id]) { if (!fitsSlot(cell, s, inst, 0, this.cellMeasure)) cell.sizes = null; sorted.set(inst, s * S); }
+      if (visible[id]) { if (!fitsSlot(cell, s, inst, 0, this.cellMeasure)) cell.sizes = null; cell.reach = null; sorted.set(inst, s * S); }
       if (cell.refitted || !cellContainsInstance(cell, inst)) refit.add(cell);
     }
     for (const cell of refit) {
@@ -2541,13 +2556,37 @@ export class Renderer {
     }
   }
 
+  // Is a cell of buildings or trees wholly behind the hills (overLand; reach: [x0, z0, x1, z1, top])? Kept on the cell
+  // until the eye has moved LAND_MOVE m or the ground changed (landGen). From outside the square never: past its edge
+  // the land is drawn coarser than heightAt has it
+  landHides(c, eye, reach) {
+    if (this.skip?.behindLand || Math.abs(eye[0]) > this.map.half || Math.abs(eye[2]) > this.map.half) return false;
+    const L = c.land || (c.land = { x: Infinity, y: 0, z: 0, gen: -1, reach: null, seen: 0, hid: false });
+    if (L.gen === this.landGen && L.reach === reach && (eye[0] - L.x) ** 2 + (eye[1] - L.y) ** 2 + (eye[2] - L.z) ** 2 < LAND_MOVE * LAND_MOVE) return L.hid;
+    L.x = eye[0]; L.y = eye[1]; L.z = eye[2]; L.gen = this.landGen; L.reach = reach;
+    const at = overLand(this.map.heightAt, eye[0], eye[1], eye[2], reach, LAND_MARGIN, L.seen);
+    if (at >= 0) L.seen = at;
+    return (L.hid = at < 0);
+  }
+  // The same for something that moves: within r m of (x, z), nothing of it over `top`. Kept on the thing (o) until it and
+  // the eye have moved LAND_MOVE m between them
+  landHidesMover(o, eye, x, top, z, r) {
+    if (this.skip?.behindLand || Math.abs(eye[0]) > this.map.half || Math.abs(eye[2]) > this.map.half) return false;
+    const L = o.hill || (o.hill = { x: Infinity, y: 0, z: 0, ox: 0, oy: 0, oz: 0, gen: -1, seen: 0, hid: false, box: [0, 0, 0, 0, 0] });
+    if (L.gen === this.landGen && Math.sqrt((eye[0] - L.x) ** 2 + (eye[1] - L.y) ** 2 + (eye[2] - L.z) ** 2) + Math.sqrt((x - L.ox) ** 2 + (top - L.oy) ** 2 + (z - L.oz) ** 2) < LAND_MOVE) return L.hid;
+    L.x = eye[0]; L.y = eye[1]; L.z = eye[2]; L.ox = x; L.oy = top; L.oz = z; L.gen = this.landGen;
+    const B = L.box; B[0] = x - r; B[1] = z - r; B[2] = x + r; B[3] = z + r; B[4] = top;
+    const at = overLand(this.map.heightAt, eye[0], eye[1], eye[2], B, LAND_MARGIN, L.seen);
+    if (at >= 0) L.seen = at;
+    return (L.hid = at < 0);
+  }
   cullStatic() {
     if (this.skip?.recull) this.staticDirtyCull = true;   // BF.bench 'recull': culled and uploaded again every frame, as when the camera moves
     const cp = this.camPos, S = BOX_STRIDE, AROUND = 1.5;   // only what the view frustum sees (the cached shadow map has its own full lists)
     const moved = !this.cullAt || (cp[0] - this.cullAt[0]) ** 2 + (cp[1] - this.cullAt[1]) ** 2 + (cp[2] - this.cullAt[2]) ** 2 > 0.5625 ||
       Math.abs(this.view[2] - this.cullAt[3]) + Math.abs(this.view[6] - this.cullAt[4]) + Math.abs(this.view[10] - this.cullAt[5]) > 0.03 ||
       this.h !== this.cullAt[6];   // (the render size: what's too small to see)
-    const skipKey = (this.skip?.cellOrder ? 1 : 0) | (this.skip?.interiors ? 2 : 0) | (this.skip?.smallCull ? 4 : 0) | (this.skip?.propLod ? 8 : 0) | (this.skip?.bagBoxes ? 16 : 0);   // (BF.bench switches that change the cull)
+    const skipKey = (this.skip?.cellOrder ? 1 : 0) | (this.skip?.interiors ? 2 : 0) | (this.skip?.smallCull ? 4 : 0) | (this.skip?.propLod ? 8 : 0) | (this.skip?.bagBoxes ? 16 : 0) | (this.skip?.behindLand ? 32 : 0);   // (BF.bench switches that change the cull)
     if (!moved && !this.staticDirtyCull && skipKey === this.cullSkip) return;
     this.cullSkip = skipKey;
     const ca = this.cullAt || (this.cullAt = new Float64Array(7));   // (filled in place: a new array each recull)
@@ -2589,7 +2628,11 @@ export class Renderer {
       if (this.cellOrderOf !== this.staticChunks) { this.cellOrderOf = this.staticChunks; this.cellOrder = this.staticChunks.slice(); }
       if (!this.skip?.cellOrder) for (const c of this.cellOrder) c.d2 = d2(c);   // (each cell's distance once, not twice a comparison)
       const cells = this.skip?.cellOrder ? this.staticChunks : this.cellOrder.sort(byD2);
-      const k = cullCells(cells, this.staticSorted, this.staticView, S, (x, y, z, r) => sphereVisible(P, x, y, z, r), pxk ? (c) => cellTake(c, cp, pxk, SMALL_PX) : null);
+      // the ones big enough to hide something first: the depth pre-pass draws only those (prepassN)
+      const inView = (x, y, z, r, c) => sphereVisible(P, x, y, z, r) && !this.landHides(c, cp, c.reach || (c.reach = cellReach(c, this.staticSorted, S)));
+      const got = pxk ? cullCellsBigFirst(cells, this.staticSorted, this.staticView, S, inView, (c) => cellTake(c, cp, pxk, SMALL_PX), (c) => cellTake(c, cp, pxk, PREPASS_PX), { eye: cp, k: pxk, minPx: SMALL_PX, within: EACH_WITHIN, P }) : null;
+      const k = got ? got.n : cullCells(cells, this.staticSorted, this.staticView, S, inView);
+      this.prepassN = got ? got.big : k;
       this.uploadInstances(this.staticBoxesView, this.staticView, k);
     }
     this.cullGlass(cp, pxk);
@@ -3397,6 +3440,36 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.shadowPrevTex); gl.activeTexture(gl.TEXTURE0);   // (always a shadow-compare texture there, faded in or not)
   }
 
+  // Whether a sphere can cast into the shadow map: the light sees it square on (an orthographic view), so one outside its
+  // square casts nothing into it. While the last light's map fades out, that one's square too
+  castsIn(x, y, z, r) {
+    const V = this.lightVP, k = 1 + r / this.shadowRect[2];
+    if (Math.abs(V[0] * x + V[4] * y + V[8] * z + V[12]) < k && Math.abs(V[1] * x + V[5] * y + V[9] * z + V[13]) < k) return true;
+    if (!this.shadowMatPrev || (this.shadowFade ?? 1) >= 1 && !(this.time - this.shadowFadeAt < (this.shadowFadeLen || SHADOW_FADE))) return false;
+    const W = this.lightVPPrev;
+    return Math.abs(W[0] * x + W[4] * y + W[8] * z + W[12]) < k && Math.abs(W[1] * x + W[5] * y + W[9] * z + W[13]) < k;
+  }
+  // A list's instances put in order, those that can cast into the shadow map first (each part as it was): the shadow
+  // pass then draws only those. It had drawn every vehicle, soldier's weapon and wire in view, 300 m off or 10, into a
+  // map of the 72 m round the view: on a phone up to ~75k triangles a frame. Returns how many
+  castersFirst(t, data, n) {
+    const S = BOX_STRIDE, R = this.shapeRadius[t.shape] ?? 0.87;
+    if (data.length < n * S || n > t.max && t.max) return n;
+    let k = 0, away = 0, out = this._awayBuf;
+    for (let i = 0; i < n; i++) {
+      const o = i * S, a = data[o] * data[o] + data[o + 1] * data[o + 1] + data[o + 2] * data[o + 2], b = data[o + 4] * data[o + 4] + data[o + 5] * data[o + 5] + data[o + 6] * data[o + 6], c = data[o + 8] * data[o + 8] + data[o + 9] * data[o + 9] + data[o + 10] * data[o + 10];
+      if (this.castsIn(data[o + 12], data[o + 13], data[o + 14], R * Math.sqrt(a > b ? (a > c ? a : c) : b > c ? b : c))) {
+        if (k !== i) for (let q = 0, d = k * S; q < S; q++) data[d + q] = data[o + q];
+        k++;
+      } else {
+        if (!out || out.length < (away + 1) * S) { const m = new Float32Array(Math.max(512, (away + 1) * 2) * S); if (out) m.set(out); out = this._awayBuf = m; }
+        for (let q = 0, d = away * S; q < S; q++) out[d + q] = data[o + q];
+        away++;
+      }
+    }
+    for (let q = 0, d = k * S; q < away * S; q++) data[d + q] = out[q];
+    return k;
+  }
   uploadInstances(target, data, count) {
     const gl = this.gl;
     if (count > target.capacity && target.max > target.capacity) {   // (a list that grows: doubled until the frame's instances fit, at most its max)
@@ -3416,8 +3489,9 @@ export class Renderer {
     p.v4('uLodTint', this.lodView && level >= 0 ? LOD_TINTS[level] : NO_TINT);
     if (what && level >= 0 && this.lodView) this.lodStats[what][level] += n;
   }
-  drawBoxes(p, target) {
-    if (!target.count) return;
+  drawBoxes(p, target, most = Infinity) {   // (most: only its first instances)
+    const count = Math.min(target.count, most);
+    if (!count) return;
     const gl = this.gl;
     // the level editor's player camera: box faces turned away from its eye culled as its GPU would (uCullEye in
     // BOX_VS), main pass only; once it has been on, every draw sets it, so the shadow pass never keeps it
@@ -3426,13 +3500,13 @@ export class Renderer {
       const hl = this.highlight;
       if (hl) p.v4('uLodTint', hl.shape === target.shape && (this.dynShapes.at.get(target.shape) === target || this.vmShapes.at.get(target.shape) === target) ? hlPulse() : HL_DIM);
       else if (this.lodView && target === this.staticBoxesView) p.v4('uLodTint', this.lodBoxTint);   // (buildings: by size on screen, BOX_FS)
-      else this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, target.count);
+      else this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, count);
     }
     p.f('uRound', target.shape ? 1 : 0);
     if (p._quant !== target.quant) { p._quant = target.quant; p.v3('uQuantO', target.quant[0]).v3('uQuantS', target.quant[1]); }   // (the mesh's box, for its int16 positions)
     gl.bindVertexArray(target.vao);
-    gl.drawElementsInstanced(gl.TRIANGLES, target.idxCount, gl.UNSIGNED_SHORT, 0, target.count);
-    this.stats.draws++; this.stats.tris += (target.idxCount / 3) * target.count;
+    gl.drawElementsInstanced(gl.TRIANGLES, target.idxCount, gl.UNSIGNED_SHORT, 0, count);
+    this.stats.draws++; this.stats.tris += (target.idxCount / 3) * count;
   }
   drawShapes(p, lists) { const shade = p === this.programs.box; for (const t of lists.on) if (!(shade && t.sheet)) this.drawBoxes(p, t); }
   // the meshes with a texture sheet (the vehicles modelled in full, tools/blender/vehicles/), which drawShapes leaves out
@@ -3481,9 +3555,10 @@ export class Renderer {
   drawShapesLow(p, lists) {
     for (const t of lists.on) {
       const far = this.shapeFar[t.shape];
-      if (far === undefined) { this.drawBoxes(p, t); continue; }
+      const n = lists === this.stillShapes ? t.count : Math.min(t.count, t.casts ?? Infinity);   // (castersFirst; never more than went up)
+      if (far === undefined) { this.drawBoxes(p, t, n); continue; }
       const l = t.low || (t.low = this.makeBoxSet(t.capacity, far, t.ib));
-      l.count = t.count; this.drawBoxes(p, l);
+      l.count = n; this.drawBoxes(p, l);
     }
   }
   // f.cloths: [{ x, y, z (top of flag at pole), dir: [x, z], wind, col, emblem, letter, pulse, phase }]
@@ -3571,7 +3646,7 @@ export class Renderer {
       for (const C of cells) {
         const cx = C.x - cam[0], cz = C.z - cam[2], cd = Math.sqrt(cx * cx + cz * cz);
         if (cd > maxD + C.r) continue;   // (a whole cell out of reach or out of view)
-        if (!this.sphereVisible(C.x, C.y, C.z, C.r)) continue;
+        if (!this.sphereVisible(C.x, C.y, C.z, C.r) || this.landHides(C, cam, C.reach)) continue;
         // a cell wholly in the frustum and wholly in reach: none of its trees needs testing on its own (squared distances
         // where one does: Math.hypot twice and a frustum test a tree, every frame, had been most of r.foliage)
         const inside = this.sphereInside(C.x, C.y, C.z, C.rIn), near = cd + C.rXZ < maxD;
@@ -3672,7 +3747,7 @@ export class Renderer {
         rIn = Math.max(rIn, Math.hypot(t.x - x, ty - y, t.z - z) + tr);
         rXZ = Math.max(rXZ, Math.hypot(t.x - x, t.z - z));
       }
-      return { list: c.list, x, y, z, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2, rIn, rXZ };
+      return { list: c.list, x, y, z, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2, rIn, rXZ, reach: [c.x0, c.z0, c.x1, c.z1, c.y1] };
     });
     f.cellsOf = f.list;
     return f.cells;
@@ -3921,8 +3996,10 @@ export class Renderer {
 
     // f.dyn / f.vm: { buckets: [{ data, n }] } per SHAPE
     const send = this._send || (this._send = (t, data, n) => this.uploadInstances(t, data, n));
-    this.dynShapes.fill(f.dyn.buckets, send);
-    this.dynShadowShapes.fill(f.dynShadow?.buckets, send);
+    // (as the shadow map is drawn this frame: those that can cast into it first in each list, `casts` of them)
+    const cast = !doShadow ? send : this._sendCast || (this._sendCast = (t, data, n) => { t.casts = this.castersFirst(t, data, n); this.uploadInstances(t, data, n); });
+    this.dynShapes.fill(f.dyn.buckets, cast);
+    this.dynShadowShapes.fill(f.dynShadow?.buckets, cast);
     this.viewShapes.fill(f.dynView?.buckets, send);
     if (f.still && f.still.version !== this.stillVersion) {   // what stands still changed (a cut-off band, a crater under it, a mast down): re-cast at once
       this.stillVersion = f.still.version;
@@ -4035,7 +4112,7 @@ export class Renderer {
     if (!sk.static && !sk.staticShade && !sk.noPrepass && this.staticBoxesView.count) {
       this.pmark('prepass');
       gl.colorMask(false, false, false, false);
-      P.boxD.use().m4('uViewProj', this.viewProj).f('uSway', 0); this.drawBoxes(P.boxD, this.staticBoxesView);
+      P.boxD.use().m4('uViewProj', this.viewProj).f('uSway', 0); this.drawBoxes(P.boxD, this.staticBoxesView, this.prepassN);
       gl.colorMask(true, true, true, true);
       this.pmark('terrain');
     }

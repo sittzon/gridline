@@ -25,9 +25,16 @@ export function lathe(profile, seg) {
     const a = (i / seg) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
     v.push(c * r, s * r, z, c * nr, s * nr, nz);
   }
-  for (let j = 0; j < rows - 1; j++) for (let i = 0; i < seg; i++) {
-    const a = j * (seg + 1) + i, b = a + seg + 1;
-    idx.push(a, a + 1, b, a + 1, b + 1, b);   // counter-clockwise seen from outside (front faces survive back-face culling)
+  // (none without area: two rows in one place - a corner, there twice for its two normals - and a row at the axis had
+  // given a cylinder 72 of its 120 triangles)
+  for (let j = 0; j < rows - 1; j++) {
+    const [r0, z0] = profile[j], [r1, z1] = profile[j + 1];
+    if (r0 === r1 && z0 === z1) continue;
+    for (let i = 0; i < seg; i++) {
+      const a = j * (seg + 1) + i, b = a + seg + 1;   // counter-clockwise seen from outside (front faces survive back-face culling)
+      if (r0 > 1e-9) idx.push(a, a + 1, b);
+      if (r1 > 1e-9) idx.push(a + 1, b + 1, b);
+    }
   }
   return { verts: new Float32Array(v), idx: new Uint16Array(idx) };
 }

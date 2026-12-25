@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mat4 } from '../core/math.js';
-import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds, sortCellsBySize, cellTake, fitsSlot, shownSize } from '../gfx/cull.js';
+import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds, sortCellsBySize, cellTake, fitsSlot, shownSize, cullCellsBigFirst, overLand, cellReach } from '../gfx/cull.js';
+import { cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry } from '../gfx/geometry.js';
 import { renderSize, resScale } from '../gfx/device.js';
 import { snapRefresh } from '../quality/pacer.js';
 
@@ -150,4 +151,69 @@ test('buildSizedCells: the same sorted instances, cells, sizes and perm as build
     assert.equal(b.cells.length, a.cells.length);
     a.cells.forEach((c, i) => { const d = b.cells[i]; assert.equal(d.off, c.off); assert.equal(d.n, c.n); assert.deepEqual(d.c, c.c); assert.equal(d.r, c.r); assert.deepEqual([...d.sizes], [...c.sizes]); });
   }
+});
+
+test('round primitives: closed, facing out, and no triangle without area', () => {
+  for (const [name, make] of Object.entries({ cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry })) {
+    const { verts, idx } = make(), at = (i) => [verts[i * 6], verts[i * 6 + 1], verts[i * 6 + 2]];
+    let vol = 0;
+    for (let i = 0; i < idx.length; i += 3) {
+      const [a, b, c] = [at(idx[i]), at(idx[i + 1]), at(idx[i + 2])], u = b.map((v, k) => v - a[k]), w = c.map((v, k) => v - a[k]);
+      const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+      assert.ok(Math.hypot(...n) > 1e-7, `${name}: triangle ${i / 3} has no area`);
+      vol += (a[0] * n[0] + a[1] * n[1] + a[2] * n[2]) / 6;   // (the signed volume under it: whole and positive only for a closed skin facing out)
+    }
+    assert.ok(vol > 0.3 && vol < 0.8, `${name}: volume ${vol.toFixed(3)}`);
+  }
+  assert.equal(cylGeometry(12).idx.length / 3, 48, 'twelve sides: 24 round it and 12 at each end');
+});
+
+test('cells in two runs: the big ones first, and a near cell\'s small ones tried one by one', () => {
+  const S = 20, put = (d, i, x, y, z, s) => { d[i * S] = d[i * S + 5] = d[i * S + 10] = s; d[i * S + 12] = x; d[i * S + 13] = y; d[i * S + 14] = z; d[i * S + 15] = 1; d[i * S + 16] = i; };
+  const n = 6, data = new Float32Array(n * S);
+  put(data, 0, 0, 0, -10, 4); put(data, 1, 1, 0, -10, 0.05); put(data, 2, 1, 0, -30, 0.05); put(data, 3, 0, 0, -31, 2);
+  put(data, 4, 0, 0, 10, 0.5);   // behind the camera
+  put(data, 5, 60, 0, -70, 1);   // another cell
+  const { sorted, cells } = buildCells(data, n, S, 64); sortCellsBySize(sorted, cells, S, n);
+  const dst = new Float32Array(n * S), P = planes(), cam = [0, 0, 0], ids = (a, b) => [...Array(b - a)].map((_, k) => dst[(a + k) * S + 16]).sort();
+  const all = cullCellsBigFirst(cells, sorted, dst, S, () => true, (c) => c.n, (c) => cellTake(c, [0, 0, 500], 1000, 1.5) && c.sizes.filter((s) => s > 3).length);
+  assert.deepEqual([all.n, all.big], [6, 2]);
+  assert.deepEqual(ids(0, 2), [0, 3], 'the two big ones from the start');
+  // k 100: 0.05 m boxes are 0.5 px at 10 m and 0.17 px at 30 m
+  const each = { eye: cam, k: 100, minPx: 0.3, within: 50, P };
+  const some = cullCellsBigFirst(cells, sorted, dst, S, () => true, (c) => c.n, (c) => c.sizes.filter((s) => s > 3).length, each);
+  assert.deepEqual(ids(0, some.n).filter((i) => i !== 5), [0, 1, 3], 'the speck 30 m off and the box behind the camera left out');
+  assert.equal(cullCellsBigFirst(cells, sorted, dst, S, () => true, (c) => c.n, () => 0, { ...each, within: -1e9 }).n, 6, 'a cell further off is taken as it is');
+});
+
+test('over the land: behind a ridge nothing shows, over it or past its end something does', () => {
+  // flat but for a ridge 10 m high along x = 50, from z -40 to 40
+  const land = (x, z) => (Math.abs(x - 50) < 8 && Math.abs(z) < 40 ? 10 : 0);
+  const house = [90, -8, 106, 8, 6];
+  assert.equal(overLand(land, 0, 1.7, 0, house), -1, 'a house 6 m high behind it');
+  assert.ok(overLand(land, 0, 1.7, 0, [90, -8, 106, 8, 25]) >= 0, 'a tower 25 m high');
+  assert.ok(overLand(land, 0, 30, 0, house) >= 0, 'from 30 m up');
+  assert.ok(overLand(land, 0, 1.7, 0, [90, 60, 106, 90, 6]) >= 0, 'one past the ridge\'s end, partly');
+  assert.ok(overLand(land, 0, 1.7, 0, [20, -8, 36, 8, 6]) >= 0, 'one before it');
+  assert.ok(overLand(land, 95, 1.7, 0, house) >= 0, 'from inside it');
+  assert.ok(overLand(land, 0, 1.7, 0, house, 9) >= 0, 'less land over the line than the margin asks');
+  const first = overLand(land, 0, 1.7, 0, [90, 60, 106, 90, 6]);
+  let asked = 0; assert.equal(overLand((x, z) => (asked++, land(x, z)), 0, 1.7, 0, [90, 60, 106, 90, 6], 1, first), first);
+  assert.ok(asked < 40, 'the point in sight the last time is tried first');
+  // whatever it says is hidden has nothing in sight: every point of the box tried against a fine walk along the way
+  const hills = (x, z) => 6 * Math.sin(x * 0.05) * Math.cos(z * 0.043) + 4 * Math.sin(x * 0.021 + z * 0.03);
+  let hid = 0;
+  for (let i = 0; i < 400; i++) {
+    const ex = Math.sin(i * 12.9) * 200, ez = Math.sin(i * 7.3) * 200, bx = Math.sin(i * 3.1) * 200, bz = Math.sin(i * 5.7) * 200, box = [bx, bz, bx + 16, bz + 16, hills(bx + 8, bz + 8) + 5], ey = hills(ex, ez) + 1.7;
+    if (overLand(hills, ex, ey, ez, box) >= 0) continue;
+    hid++;
+    for (let a = 0; a <= 8; a++) for (let b = 0; b <= 8; b++) {
+      const x = bx + 2 * a, z = bz + 2 * b, d = Math.hypot(x - ex, z - ez); let blocked = false;
+      for (let q = 0.5; q < d && !blocked; q += 0.5) blocked = hills(ex + ((x - ex) * q) / d, ez + ((z - ez) * q) / d) > ey + ((box[4] - ey) * q) / d;
+      assert.ok(blocked, `box ${i}: its top at ${x.toFixed(0)}, ${z.toFixed(0)} is in sight`);
+    }
+  }
+  assert.ok(hid > 40, `${hid} hidden`);
+  const S = 20, d = new Float32Array(2 * S); d[0] = 4; d[5] = 2; d[10] = 1; d[12] = 10; d[13] = 5; d[14] = -3; d[S] = d[S + 5] = d[S + 10] = 1; d[S + 12] = 20; d[S + 13] = 1;
+  assert.deepEqual(cellReach({ off: 0, n: 2 }, d, S), [8, -3.5, 20.5, 0.5, 6]);
 });
