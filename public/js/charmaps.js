@@ -21,7 +21,7 @@ export function charMapFormat(gl) {
 
 const IDLE = 10000;   // ms with nothing asked before the worker goes (its memory with it); another is started when needed
 export class CharMaps {
-  constructor(fmt) { this.fmt = fmt; this.jobs = new Map(); this.id = 0; this.keys = new Set(); this.worker = null; this.waits = []; this.stats = { fmt, kept: 0, encoded: 0 }; }
+  constructor(fmt) { this.fmt = fmt; this.jobs = new Map(); this.id = 0; this.keys = new Set(); this.hashes = new Set(); this.worker = null; this.waits = []; this.stats = { fmt, kept: 0, encoded: 0 }; }
   ask(op, more) {
     clearTimeout(this.idle);
     if (!this.worker) {
@@ -54,5 +54,6 @@ export class CharMaps {
   // everything this session uses is in: what's kept of maps it doesn't (a build's before) goes
   // - once whatever else loads maps through this (`waits`: the vehicles' sheets, main.js) has asked for its own, or theirs
   // would be taken for a build's before
-  async done() { await Promise.allSettled(this.waits); return this.keys.size ? this.ask('prune', { keys: [...this.keys] }).catch(() => {}) : null; }
+  // (hashes: files of this build not wanted this session, as a boat's sheet on a map without boats: theirs stay)
+  async done() { await Promise.allSettled(this.waits); return this.keys.size ? this.ask('prune', { keys: [...this.keys], hashes: [...this.hashes] }).catch(() => {}) : null; }
 }

@@ -8,7 +8,8 @@
 //                                     `small`, a file of its own, or the map halved here. With its hash (hex SHA-256)
 //                                     given, the map itself isn't fetched to know whether it's kept
 //   { id, op: 'encode', url, fmt } -> { id, img, key }: the blocks, kept for the next load
-//   { id, op: 'prune', keys }      -> { id }: every kept map but these deleted (a file since replaced)
+//   { id, op: 'prune', keys, hashes, fmt }
+//                                  -> { id }: every kept map but these deleted (a file since replaced)
 // img: { width, height, fmt, levels: [{ w, h, data }] }
 import { mipChain, encodeLevel, writeEtc2File, readEtc2File, ENCODER } from './texcompress.js';
 
@@ -57,8 +58,8 @@ const ops = {
     if (c) await c.put(key, new Response(writeEtc2File(m.w, m.h, levels, hash))).catch(() => {});   // (no room: made again next time)
     return { key, img: { width: m.w, height: m.h, fmt, levels } };
   },
-  async prune({ keys }) {
-    const c = await store, keep = new Set(keys);
+  async prune({ keys, hashes = [], fmt }) {
+    const c = await store, keep = new Set([...keys, ...hashes.map((h) => keyOf(h, fmt))]);
     if (c) for (const req of await c.keys()) if (!keep.has(new URL(req.url).pathname)) await c.delete(req);
     return {};
   },

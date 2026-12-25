@@ -94,6 +94,11 @@ test('the worker: kept maps are known by their hash and nothing is fetched; the 
     assert.deepEqual(got, [], 'nothing fetched');
     assert.deepEqual([again.img.fmt, again.img.width, again.key], ['bc7', 16, first.key]);
     assert.deepEqual([...again.img.levels[0].data], [...enc.img.levels[0].data]);
+    // pruned: what's used and what the build still has (by its hash alone) stays, the rest goes
+    const gone = first.key.replace(/[0-9a-f]+$/, hex('an old build'));
+    kept.set(gone, new Response('x'));
+    await ask({ op: 'prune', keys: ['/charmaps/other'], hashes: [hex(files['/a.webp'])] });
+    assert.deepEqual([kept.has(first.key), kept.has(gone)], [true, false]);
     // no hash (a server without packs): the full file tells, and is halved itself
     const none = await ask({ op: 'load', url: '/b.webp', small: '/b_1k.webp' });
     assert.deepEqual(got.map(([u]) => u), ['/b.webp']);

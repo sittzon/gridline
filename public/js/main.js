@@ -583,10 +583,21 @@ let texMaps_;
 function texMaps() { return texMaps_ === undefined ? (texMaps_ = charMaps()) : texMaps_; }   // (one worker, one store: the soldiers' and the vehicles')
 // the vehicles' texture sheets (sheets.js), asked for once the far levels are in; again after a lost context
 let sheets = null;
+// those few rounds need are fetched once one of their vehicles is there (askSheet: the snapshots hold every vehicle on the
+// map, wherever it stands): 2.5 of a phone's 16 MB in most rounds. The rest are on nearly every map
+const OWN_SHEET = { [VT.BOAT]: 'pb', [VT.BOMBER]: 'sb', [VT.HFLAK]: 'sb', [VT.TRAIN_LOCO]: 'atr', [VT.TRAIN_CAR]: 'atr' }, sheetsAsked = new Set();
+function askSheet(name) {
+  if (!name || sheetsAsked.has(name)) return;
+  sheetsAsked.add(name);
+  const S = showMeshes.manifest?.sheets?.[name];
+  if (sheets && S && renderer) sheets.load(renderer, { [name]: S });   // (not loading yet: loadSheets takes it with the others)
+}
 function loadSheets() {
-  const list = showMeshes.manifest?.sheets;
-  if (!list || !renderer) return;
+  const all = showMeshes.manifest?.sheets;
+  if (!all || !renderer) return;
+  const own = new Set(Object.values(OWN_SHEET)), list = Object.fromEntries(Object.entries(all).filter(([k]) => TOOL_PAGE || !own.has(k) || sheetsAsked.has(k)));
   sheets ||= new Sheets({ small: smallMaps(), etc2: etc2Maps(), maps: texMaps(), due: TOOL_PAGE ? bigMapsOn.level : bigMaps.due });   // (the tools' pages: once the soldiers are in, who share the worker)
+  for (const S of Object.values(all)) for (const h of Object.values(S.hash || {})) texMaps()?.hashes.add(h);   // (kept from another session's rounds: not pruned for being left out of this one)
   const p = sheets.load(renderer, list).then(() => boot('vehicle sheets in'));
   texMaps()?.waits.push(p);
 }
@@ -4125,7 +4136,7 @@ function onSnapshot(r) {
   } else { G.nextLevel = null; G.vote = null; }
   G.roundsToWin = r.u8(); G.series[0] = r.u8(); G.series[1] = r.u8();   // a match's series (0 rounds to win: none)
   if (r.u8()) {   // a strike round (docs/strike-plan.md): attacker, integrity, the bombers in reserve and aloft, the clock
-    const S = G.strike ||= {};
+    const S = G.strike ||= {}; askSheet('sb');   // (before the first bomber is up)
     S.attacker = r.u8(); S.integ = r.u8() / 200; S.reserve = r.u8(); S.aloft = r.u8(); S.secs = r.u16(); S.sortie = r.u8(); S.inAir = r.u8();
     S.air = { sorties: r.u8(), dropped: r.u16(), hits: r.u16(), downed: r.u8() };   // (the round's air war: the round-end card)
     const nb = r.u8(), was = S.bunkers;
@@ -8634,7 +8645,7 @@ function frameBody(now) {
   // not on the first frame of play, in the middle of the drop
   if (!hud.el.deploy.hidden && renderer.chars && CHARS && G.team != null) renderer.fpArms(renderer.chars.classes[classDef(settings.cls ?? 0, G.team).name]);
   guard.run('portrait', portraitSoldier);   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
-  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { const D = Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2]); d.lod = d.forceLod ?? vehLod(D); d.close = d.lod === 0 && vehClose(D); if (renderer.taaOn) noteMover(d, d.x, d.y + 1.2, d.z, d.yaw || 0, moverReach(d.type)); writeVehicle(dyn, d); }
+  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { askSheet(OWN_SHEET[d.type]); const D = Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2]); d.lod = d.forceLod ?? vehLod(D); d.close = d.lod === 0 && vehClose(D); if (renderer.taaOn) noteMover(d, d.x, d.y + 1.2, d.z, d.yaw || 0, moverReach(d.type)); writeVehicle(dyn, d); }
   // dev (the model lab): a strike bunker dressed as drawBunkers does, { b: a map.base.bunkers entry with its cx, y0, cz
   // where it's to stand (o may be fractional: turned) and its side in team, lod }, written every frame
   if (window.BF?.debugBunkers) for (const d of window.BF.debugBunkers) writeBunker(dyn, d.b, d.lod ?? 0, renderer.E.night > 0.5 ? 1 : 0);
@@ -9761,6 +9772,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
   for (const rv of G.vehicles.values()) try {   // (one that throws leaves the others)
     guard.at('vehicle');
     const D = VDEF[rv.type];
+    askSheet(OWN_SHEET[rv.type]);
     const keep = rv === occupiedVehicle;
     if (D.cargo) { if (draw && !rv.gone) drawCargo(rv, eye); continue; }
     if (draw && renderer?.taaOn && (D.cable || D.rail)) noteMover(rv, rv.x, rv.y + 1.2, rv.z, rv.yaw, moverReach(rv.type));
