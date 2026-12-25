@@ -15,6 +15,7 @@ import { EXCAVATOR } from '/shared/excavator.js';
 import { CHAIRLIFT, chairAt } from '/shared/chairlift.js';
 import { ARTY } from '/shared/artillery.js';
 import { WARSHIPS } from '/shared/warships.js';
+import { WAGON_MG } from '/shared/vehicles.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4, wrapAngle } from '/fieldkit/core/math.js';
@@ -461,6 +462,7 @@ export function writeVehicle(w, v) {
     writeBomber(w, v, make, LODK, dead ? DARK : AIRWAR.colors[make] || AIRWAR.colors[0], dead ? 0 : performance.now() * 0.03 + v.id, !!v.lights && !dead);
     return;
   }
+  if (v.type === 10 || v.type === 11) { if (trainSheet()) { v.lit = v.lights ? TRAIN_LIT : null; writeTrainCar(w, v); } return; }   // (the model lab's: the game's own go through drawTrainCar in main.js)
   if (v.type === 4) { writeBoat(w, v, paint, A, band, dead); return; }
   if (v.type >= 5) { writeNewVehicle(w, v, paint, A, band, dead); return; }   // (APC, AA, transport, emplacements)
   if (MESH.tank_hull !== undefined) {
@@ -2244,6 +2246,37 @@ function writeSheetHflak(w, v, K, paint, A, band, dead) {
   joint(vGun, vTur, 0, 0.92, -0.25, 0, dead ? -0.02 : v.gun, 0);
   w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, M('_gun'), 0, 0, info);
   w.box(vGun, 0, 0, dead ? 0 : (v.recoil || 0) * 0.55, 1, 1, 1, paint, A, M('_barrel'), 0, 0, info);   // (running back in its cradle)
+}
+// The armoured train's cars modelled in full (tools/blender/vehicles/train.py; VT.TRAIN_LOCO 10, VT.TRAIN_CAR 11), one
+// sheet for both, in nobody's paint. v: as main.js draws it (drawTrainCar), its lod; v.wheel: how far its wheels have
+// turned; v.lit: its front lamps' colour, null while they're out
+export const TRAIN_LIT = [3, 2.6, 1.8];
+const TRAIN_PAINT = [0.29, 0.3, 0.25], TRAIN_GUN = [0, 2.75, -3.2], TRAIN_LINK = [0, 0.95, 6];
+export const trainSheet = () => MESH.atr_loco !== undefined && !globalThis.BF?.oldTrain;   // (BF.oldTrain = true: the one before, to compare)
+// where a wagon's 30 mm stands: what turns on its ring, or (tip) the gun on its trunnions - tilted with the wagon up a grade
+const tgM = mat4.create();
+export function trainGun(out, v, tip) {
+  const t = (v.turret ?? v.yaw) - v.yaw;
+  mat4.compose(tgM, v.x, v.y, v.z, v.yaw, v.pitch || 0, 0, 1, 1, 1);
+  return joint(out, tgM, TRAIN_GUN[0], TRAIN_GUN[1], TRAIN_GUN[2], t, tip ? (v.gun || 0) - (v.pitch || 0) * Math.cos(t) : 0, 0);
+}
+export function writeTrainCar(w, v) {
+  LODK = v.lod ?? 0; FAR = LODK >= 2;
+  const R = vRoot, M = (n) => lm(kn('atr', n)), info = sheetInfo(v), wagon = v.type === 11, put = (m, n) => w.box(m, 0, 0, 0, 1, 1, 1, TRAIN_PAINT, MAT.ARMOR, M(n), 0, 0, info);
+  mat4.compose(R, v.x, v.y, v.z, v.yaw, v.pitch || 0, 0, 1, 1, 1);
+  put(R, wagon ? '_wagon' : '_loco');
+  for (const z of [-4.2, 4.2]) {
+    joint(vPart, R, 0, 0, z, 0, 0, 0); put(vPart, '_bogie');
+    for (const a of [-0.85, 0.85]) { joint(vSub, vPart, 0, 0.42, a, 0, -(v.wheel || 0) - z - a, 0); put(vSub, '_axle'); }
+  }
+  if (wagon) {
+    joint(vPart, R, TRAIN_LINK[0], TRAIN_LINK[1], TRAIN_LINK[2], 0, 0, 0); put(vPart, '_link');   // (to the car behind it: the wagons face away from the locomotive)
+    put(trainGun(vTur, v, false), '_mount'); put(trainGun(vGun, v, true), '_gun');
+    const m = (v.mgYaw ?? v.yaw) - v.yaw, G = WAGON_MG;   // (the machine gun where its gunner's hands are: writeRider in main.js)
+    joint(vPart, R, G.at[0] - Math.sin(m) * G.ring, G.y, -G.at[1] - Math.cos(m) * G.ring, m, 0, 0); put(vPart, '_pintle');
+    joint(vGun, vPart, 0, 0, 0, 0, v.mgPitch || 0, 0); put(vGun, '_mg');
+  }
+  if (v.lit) for (const x of wagon ? [-0.95, 0.95] : [-0.9, 0.9]) w.box(R, x, wagon ? 1.75 : 1.55, wagon ? -6.06 : -5.97, 0.265, 0.265, 0.05, v.lit, MAT.EMISSIVE, SPH);
 }
 // An observation balloon (shared/kiteballoon.js; build_kiteballoon in build_models.py): o: { x, y, z, yaw, pitch },
 // team: its band's colour, burn: 0..1 how far the fire has taken it (its envelope blackening and collapsing)

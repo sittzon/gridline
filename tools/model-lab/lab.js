@@ -34,7 +34,8 @@ const VEH = { tank: [0, 0], tankb: [0, 1], jeep: [1, 0], jeepb: [1, 1], heli: [2
 const BOTH = new Set(['boat', 'hmg', 'tow', 'hflak', 'bomber']);   // (both sides' alike, listed once: the Kessar's with the bar's 'Kessar' ticked)
 // the Showpieces drawn as the game draws them rather than as loose meshes: the strike round's flyable bomber
 // (VT.BOMBER, writeSheetBomber's sb_* in its side's colours, props turning, held up its belly's depth over the plate)
-const SHOW_VEH = { bomber: [12, 0] };
+// and the armoured train's two kinds of car (VT.TRAIN_LOCO, VT.TRAIN_CAR: writeTrainCar)
+const SHOW_VEH = { bomber: [12, 0], atloco: [10, 0], atwagon: [11, 0] };
 const vehOf = (a) => { const t = a.kind === 'veh' ? VEH[a.id.slice(4)] : a.kind === 'show' ? SHOW_VEH[a.id.slice(5)] : null; return t && S.kessar && BOTH.has(a.id.slice(a.id.indexOf(':') + 1)) ? [t[0], 1] : t; };
 // and the strike bunkers (the server's /lab/api/bunkers: one of each kind off a real strike map, its visible
 // colliders, guns and record relative to its middle and floor), dressed by the game's writeBunker (BF.debugBunkers)
@@ -394,6 +395,7 @@ function extent(a) {
   if (a.kind === 'fx') { const [r, h] = fxOf(a.name)?.size || [3, 3]; return { lo: [-r, 0, -r], hi: [r, h, r] }; }
   if (soldierish(a)) return { lo: [-0.4, 0, -0.4], hi: [0.4, 1.85, 0.4] };
   if (a.id === 'show:bomber') return { lo: [-15.8, 0, -11.2], hi: [15.8, 8.1, 12.8] };   // (its body's box, lifted 2.1 m: frame)
+  if (a.id === 'show:atloco' || a.id === 'show:atwagon') return { lo: [-1.6, 0, -6.5], hi: [1.6, a.id === 'show:atloco' ? 4.1 : 3.5, 6.5] };
   if (a.id === 'veh:hflak') return { lo: [-1.6, 0, -5.9], hi: [1.6, 2.4, 1.6] };   // (on the ground: its post under it out of sight)
   const BK = a.bunker && bunkerOf(a);
   if (a.bunker) return BK ? bunkerExtent(BK) : { lo: [-9, 0, -9], hi: [9, 4, 9] };
