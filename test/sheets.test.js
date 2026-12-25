@@ -75,6 +75,10 @@ test('every mesh a sheeted vehicle\'s drawing asks for is there', () => {   // (
     assert.ok(own.length >= least, `${fn}: ${own.length}`);
     for (const n of new Set([...shared, ...sheets.flatMap((s) => own.map((o) => s + o))])) assert.ok(man.meshes[n], `${fn}: ${n}`);
   }
+  // (the HC-40's, among writeNewVehicle's others: beside the old one's, which has its own prefix)
+  const from = src.indexOf('if (v.type === 7) {'), hc = src.slice(from, src.indexOf('\n  }', from)), own = [...hc.matchAll(/K\.sheet, '(_\w+)'/g)].map((m) => m[1]), shared = [...hc.matchAll(/lm\('(hc_\w+)'\)/g)].map((m) => m[1]);
+  assert.ok(from > 0 && new Set(own).size >= 3 && shared.length === 2, `the HC-40: ${own} ${shared}`);
+  for (const n of [...shared, ...own.flatMap((o) => ['hc' + o, 'hcb' + o])]) for (const l of ['', '_l1', '_l2']) assert.ok(man.meshes[n + l], `the HC-40: ${n + l}`);
 });
 
 test('a phone gets the half-size maps the build compressed; a desktop the half-size first and the full ones when due', async () => {

@@ -425,15 +425,16 @@ function pennant(M, x, y, z, v) {
 }
 export function takePennants() { pennantOut.length = 0; for (const p of pennants) pennantOut.push(p); pennants.length = 0; return pennantOut; }
 // a medevac helicopter (main.js drawMedevac): the HC-40 transport with a red cross on a white square each side, aft of
-// the doors, and one on its roof
+// the windows
 const MEDIC_WHITE = [0.86, 0.86, 0.83], MEDIC_RED = [0.72, 0.06, 0.05];
 export function writeMedevac(w, v) {
   writeVehicle(w, v);
   if (FAR) return;
   for (const sx of SIDES) {
-    w.box(vRoot, sx * 1.455, 2.15, 3.6, 0.012, 1.1, 1.1, MEDIC_WHITE, MAT.CLOTH);
-    w.box(vRoot, sx * 1.465, 2.15, 3.6, 0.012, 0.85, 0.27, MEDIC_RED, MAT.CLOTH);
-    w.box(vRoot, sx * 1.465, 2.15, 3.6, 0.012, 0.27, 0.85, MEDIC_RED, MAT.CLOTH);
+    joint(vSub, vRoot, sx * 1.441, 2.1, 3.6, 0, 0, sx * 0.03);   // (leaning in as the side does)
+    w.box(vSub, 0, 0, 0, 0.012, 0.96, 0.96, MEDIC_WHITE, MAT.CLOTH);
+    w.box(vSub, sx * 0.01, 0, 0, 0.012, 0.75, 0.24, MEDIC_RED, MAT.CLOTH);
+    w.box(vSub, sx * 0.01, 0, 0, 0.012, 0.24, 0.75, MEDIC_RED, MAT.CLOTH);
   }
 }
 export function writeVehicle(w, v) {
@@ -1569,7 +1570,9 @@ const AAS = [   // (their aerials lean out of the turning radar's way)
   { p: 'aa', sheet: 'flak', bands: [[1.181, 0.45, 1.0, 0.12, 0.4, 0.012], [-1.181, 0.45, 1.0, 0.12, 0.4, 0.012]], whips: [[-0.75, 1.1, 1.13, 1.2, 0.5], [0.75, 1.1, 1.13, 1.2, -0.5]] },
   { p: 'aab', sheet: 'flakb', bands: [[1.076, 0.43, 0.94, 0.1, 0.5, 0.012], [-1.076, 0.43, 0.94, 0.1, 0.5, 0.012]], whips: [[-0.46, 0.975, 1.15, 1.2, 0.45]] },
 ];
-const THELIS = [{ p: 'theli' }, { p: 'thelib' }];
+// (sheet: the mesh prefix of the one modelled in full, both makes on one texture sheet, as the helicopters' (writeSheetTank
+// says how): a mesh a joint - body, ramp - with everything on it but the windows, the hub and the blade the same for both)
+const THELIS = [{ p: 'theli', sheet: 'hc' }, { p: 'thelib', sheet: 'hcb' }];
 // the HC-40's points (build_models.py HC_*, body space: -Z forward): its rotor heads, the ramp's hinge and length, the
 // ramp's angles (down on the ground, level, shut: compose's pitch about the hinge, + lowers its end) and the ramp gun's
 // pivot in the ramp's frame
@@ -1670,7 +1673,11 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
   }
   if (v.type === 7) {   // HC-40 transport: its body, the loading ramp on its hinge, two rotor heads turning opposite ways, three guns
     const K = pick(THELIS, v, '_body'), M = (n) => lm(kn(K.p, n)), metal = dead ? A : MAT.METAL;
-    if (has(kn(K.p, '_body'))) {
+    const S = MESH[kn(K.sheet, '_body')] !== undefined && MESH.hc_hub !== undefined && !globalThis.BF?.oldTheli, info = S ? sheetInfo(v) : 0;   // (BF.oldTheli = true: the one before, to compare)
+    if (S) {
+      w.box(R, 0, 0, 0, 1, 1, 1, paint, A, lm(kn(K.sheet, '_body')), 0, 0, info);
+      w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, lm(kn(K.sheet, '_glass')));
+    } else if (has(kn(K.p, '_body'))) {
       w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'));
       w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, M('_gear'));
       w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, M('_glass'));
@@ -1678,10 +1685,11 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
     } else { w.box(R, 0, 1.85, -0.3, 2.9, 2.5, 13.4, paint, A); w.box(R, 0, 3.8, 5.0, 1.2, 1.8, 3.0, paint, A); }
     const ramp = dead ? HC.down : v.ramp ?? HC.down;
     joint(vPart, R, HC.ramp[0], HC.ramp[1], HC.ramp[2], 0, ramp, 0);
-    if (has(kn(K.p, '_ramp'))) { w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_ramp')); w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, M('_ramp_gear')); }
+    if (S) w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, lm(kn(K.sheet, '_ramp')), 0, 0, info);
+    else if (has(kn(K.p, '_ramp'))) { w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_ramp')); w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, M('_ramp_gear')); }
     else w.box(vPart, 0, -0.05, HC.rampLen / 2, 2.84, 0.1, HC.rampLen, paint, A);
-    for (const sx of SIDES) w.box(R, sx * 1.46, 2.75, 1.0, 0.012, 0.14, 1.4, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe along the cabin
-    if (!dead) { w.box(R, 0, 0.5, 0.0, 0.12, 0.08, 0.12, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); w.box(R, 0, 4.78, 5.4, 0.1, 0.08, 0.1, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); }   // anti-collision beacons
+    for (const sx of SIDES) w.box(R, sx * (S ? 1.442 : 1.46), S ? 1.62 : 2.75, 1.0, 0.012, 0.14, 1.4, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe along the cabin, under the windows
+    if (!dead) { w.box(R, 0, S ? 0.58 : 0.5, S ? 0.75 : 0, 0.12, 0.08, 0.12, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); w.box(R, 0, 4.78, 5.4, 0.1, 0.08, 0.1, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); }   // anti-collision beacons: under the belly, between its hooks, and on the aft pylon, behind its rotor head (out of the pilot's view, 13 m behind)
     for (let i = 0; i < 3; i++) {   // the guns, each where its gunner aims (v.doorAims) or swung out level: the door guns, and the ramp gun on its post
       const aim = v.doorAims?.[i];
       if (i < 2) {
@@ -1693,14 +1701,15 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
       }
       w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('jeep_mg'));
     }
-    const blades = dead ? 1 : 3, hub = has('theli_hub') ? lm('theli_hub') : lm('heli_hub'), blade = has('theli_blade') ? lm('theli_blade') : lm('heli_blade');
+    const blades = dead ? 1 : 3, hub = S ? lm('hc_hub') : has('theli_hub') ? lm('theli_hub') : lm('heli_hub'), blade = S ? lm('hc_blade') : has('theli_blade') ? lm('theli_blade') : lm('heli_blade');
+    const dark = S ? paint : DARK, steel = S ? A : metal;
     for (let k = 0; k < 2; k++) {   // the front rotor turns one way, the rear the other, a sixth of a turn apart so the blades mesh
       const H = k ? HC.hubR : HC.hubF, a = k ? -v.rotor + Math.PI / 3 : v.rotor;
       joint(vPart, R, H[0], H[1], H[2], a, 0, 0);
-      w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, hub);
+      w.box(vPart, 0, 0, 0, 1, 1, 1, dark, steel, hub, 0, 0, info);
       for (let b = 0; b < blades; b++) {
         joint(vMg, vPart, 0, 0, 0, (b / 3) * Math.PI * 2, dead ? -0.3 : 0.03 - 0.06 * Math.max(0, 1 - (v.rotorSpeed || 0) / 12), 0);   // (drooping at rest, flying out level as it spins up)
-        w.box(vMg, 0, 0, 0, 1, 1, 1, DARK, metal, blade);
+        w.box(vMg, 0, 0, 0, 1, 1, 1, dark, steel, blade, 0, 0, info);
       }
     }
     return;

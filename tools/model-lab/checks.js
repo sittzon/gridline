@@ -31,7 +31,7 @@ const GROUPS = [
   // sandbags are the HMG nest's (the TOW stands on its own tripod)
   ['veh', 'apc', 'IFV-6 (Vael)', /^ifv_/], ['veh', 'apcb', 'IFV-6 (Kessar)', /^ifvb_/],
   ['veh', 'aa', 'AA gun (Vael)', /^flak_/], ['veh', 'aab', 'AA gun (Kessar)', /^flakb_/],
-  ['veh', 'theli', 'Transport heli (Vael)', /^theli_/], ['veh', 'thelib', 'Transport heli (Kessar)', /^thelib_/],
+  ['veh', 'theli', 'Transport heli (Vael)', /^hc_/], ['veh', 'thelib', 'Transport heli (Kessar)', /^hcb_/],
   ['veh', 'hmg', 'HMG nest', /^emp_(bags|hmg_)/], ['veh', 'tow', 'TOW launcher', /^emp_tow/],
   ['weapon', 'rifle', 'Rifle', /^(rifle|mag|mag_round)(_|$)/], ['weapon', 'launcher', 'Launcher', /^(launcher|rocket)(_|$)/],
   ['weapon', 'knife', 'Knife', /^knife_/], ['weapon', 'grenade', 'Grenade', /^grenade/],
@@ -102,7 +102,7 @@ const FRAMES = [
   [/^(tankb?|mbtb?|apcb?|aab?)_(turret|turret_gear|stow|cans)$/, '$1 turret'],
   [/^(mbtb?|ifvb?)_(gun|barrel)$/, '$1 gun'],   // (the barrel slides in the mantlet's own frame)
   [/^(jeepb?|jpb?)_(body|chassis|seats|glass|kit|lamps|tail)$/, '$1 body'],
-  [/^(helib?|thelib?|ahb?)_(body|gear|glass|cabin)$/, '$1 body'],
+  [/^(helib?|thelib?|ahb?|hcb?)_(body|gear|glass|cabin)$/, '$1 body'],
   [/^boat_(hull|collar|deck|console|glass|kit)$/, 'boat hull'],
 ];
 const frameOf = (a, n) => { if (a.kind === 'prop') return a.id; for (const [re, k] of FRAMES) if (re.test(n)) return n.replace(re, k); return null; };
