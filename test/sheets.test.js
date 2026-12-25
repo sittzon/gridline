@@ -93,7 +93,7 @@ test('a vehicle both sides drive has every mesh under its second name too, on th
   const raf = globalThis.requestAnimationFrame; globalThis.requestAnimationFrame ??= (f) => setTimeout(f, 0);
   try {
     let bytes = 0;
-    for (const [one, two] of [['pb', 'pbb'], ['gn', 'gnb'], ['sb', 'sbb'], ['hf', 'hfb']]) {
+    for (const [one, two] of [['pb', 'pbb'], ['gn', 'gnb'], ['sb', 'sbb'], ['hf', 'hfb'], ['plane', 'planeb']]) {
       const names = Object.keys(man.meshes).filter((n) => n.startsWith(one + '_')), given = {};
       for (const n of names) { const e = man.meshes[n], d = M.data(n), mesh = { floats: floatsOf(e), sheet: e.sheet, verts: floats(d), idx: ints(e, d), min: e.min, max: e.max }; given[n] = mesh; bytes += quantizeMesh(mesh).data.byteLength; }
       assert.ok(names.length >= 9, `${one}: ${names.length}`);

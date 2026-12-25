@@ -1873,10 +1873,11 @@ function writeSheetHeli(w, v, K, paint, A, band, dead) {
   w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_trotor'), 0, 0, info);
 }
 
-// The transport plane of a round start's pass (shared/flyover.js; build_plane in build_models.py, whose PLANE_PROPS,
-// PLANE_RAMP and PLANE_OPEN these follow): the propellers' hubs, the ramp's and the door's hinges, and how far each turns
-// open (about X: the ramp's tail end down to level, the door's front end up into the tail)
+// The transport plane of a round start's pass (shared/flyover.js; tools/blender/vehicles/plane.py, whose joints these
+// are): the propellers' hubs, the ramp's and the door's hinges, and how far each turns open (about X: the ramp's tail end
+// down to level, the door's front end up into the tail). On one sheet, both sides' alike: planeb_* draws it in tiger stripe
 export const PLANE = { props: [[-10, 1.32, -6.7], [-5, 1.32, -6.7], [5, 1.32, -6.7], [10, 1.32, -6.7]], ramp: [0, -1.96, 4.8], door: [0, 0.976, 13], open: [0.36, 0.42] };
+const PLANES = ['plane', 'planeb'], HOLD_LAMP = [1.5, 1.35, 1.05], JUMP_LAMP = [0.15, 2.6, 0.45];   // (its hold's lamps, and the green ones by the ramp: jump)
 const NAV_R = [2.5, 0.15, 0.1], NAV_G = [0.1, 2.2, 0.4], NAV_W = [2.6, 2.5, 2.3];
 // o: { x, y, z, yaw, pitch, roll, team, lod (0..2), prop (the propellers' turn, rad), ramp (0 shut .. 1 open), beacon (lit now) }
 export function writePlane(w, o) {
@@ -1890,20 +1891,21 @@ export function writePlane(w, o) {
     w.box(R, 0, 2.2, 12.5, 16, 0.3, 3, paint, A);
     return;
   }
-  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, lm('plane_body'));
-  w.box(R, 0, 0, 0, 1, 1, 1, GLASSC, MAT.GLASS, lm('plane_glass'));
-  w.box(R, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('plane_gear'));
-  const k = o.ramp || 0;
-  if (k > 0 && !FAR) w.box(R, 0, 0, 0, 1, 1, 1, DARK, MAT.RUBBER, lm('plane_bay'));   // (the hold, seen only through the open ramp)
+  const M = (n) => lm(kn(PLANES[o.team === 1 ? 1 : 0], n)), k = o.ramp || 0;
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'));
+  if (k > 0) {   // (the hold, seen only through the open ramp)
+    w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_hold'));
+    if (!FAR) { w.box(R, 0, 0, 0, 1, 1, 1, HOLD_LAMP, MAT.EMISSIVE, M('_lamps')); w.box(R, 0, 0, 0, 1, 1, 1, JUMP_LAMP, MAT.EMISSIVE, M('_jump')); }
+  }
   joint(vPart, R, PLANE.ramp[0], PLANE.ramp[1], PLANE.ramp[2], 0, PLANE.open[0] * k, 0);
-  w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, lm('plane_ramp'));
+  w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_ramp'));
   joint(vPart, R, PLANE.door[0], PLANE.door[1], PLANE.door[2], 0, PLANE.open[1] * k, 0);
-  w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, lm('plane_door'));
+  w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_door'));
   PLANE.props.forEach(([px, py, pz], i) => {
     joint(vPart, R, px, py, pz, 0, 0, (px < 0 ? -1 : 1) * o.prop + i * 0.7);
-    w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('plane_prop'));
+    w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_prop'));
   });
-  w.box(R, 0, 6.6, 11.9, 0.5, 0.9, 1.7, band, MAT.CLOTH);   // the side's flash across the fin
+  w.box(R, 0, 0, 0, 1, 1, 1, band, MAT.CLOTH, M('_mark'));   // the side's flash across the fin
   // navigation lamps: red to port, green to starboard, white astern; the anti-collision beacons flash
   w.box(R, -20.15, 2.24, -1.6, 0.16, 0.16, 0.16, NAV_R, MAT.EMISSIVE, SPH);
   w.box(R, 20.15, 2.24, -1.6, 0.16, 0.16, 0.16, NAV_G, MAT.EMISSIVE, SPH);
