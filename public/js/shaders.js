@@ -1093,7 +1093,7 @@ in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale;
 uniform float uRound; // 1 for round primitives (no box edge wear)
 uniform float uBackFaces; // > 0: back faces drawn magenta (the model lab's "back faces": culling is off for the dynamic shapes then)
 layout(location=0) out vec4 outColor;
-layout(location=1) out vec4 oMask;   // TAA's reactive mask (renderer.maskTex): r moving, g held to the camera; drawn only where the pass turns it on
+layout(location=1) out vec4 oMask;   // TAA's mask (renderer.maskTex; its layout: TAA_FS): uMask x reactive, y 1 held to the camera; drawn only where the pass turns it on
 uniform vec2 uMask;
 // stable per-part pattern coordinates (stick to moving soldiers/vehicles)
 vec3 partCoord(){ return vLocal * vScale + vColor.rgb * 37.0; }
@@ -1146,7 +1146,7 @@ vec3 bump(vec3 n, vec3 an, float h0, float hu, float hv, float e, float k){
 ${HD_GLSL}
 ${ROOM_GLSL}
 void main(){
-  oMask = vec4(uMask, 0.0, 1.0);
+  oMask = vec4(uMask.x, 0.0, 0.0, -uMask.y);
   vec3 n = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 wp = vWorld;
   int mat = int(vColor.a + 0.5);
@@ -1906,7 +1906,7 @@ layout(location=0) out vec4 outColor;
 layout(location=1) out vec4 oMask;
 uniform vec2 uMask;
 void main(){
-  oMask = vec4(uMask, 0.0, 1.0);
+  oMask = vec4(uMask.x, 0.0, 0.0, -uMask.y);
   vec3 wp = vWorld, n0 = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 dx = dFdx(wp), dy = dFdy(wp); vec2 ux = dFdx(vUV), uy = dFdy(vUV);
   vec4 A = texture(uSheetA, vUV), N = texture(uSheetN, vUV);
@@ -1972,6 +1972,19 @@ void main(){
 
 // ---------------- Foliage: trees & bushes with procedural leaf cards ----------------
 // aPart: 0 bark, 1 broad leaves, 2 needles, 3 birch bark
+// What sways carries its own motion for TAA (the VEL variants of the tree and grass programs, treeV / grassV, used only
+// while TAA is on): the vertex worked out again as last frame had it, and the pixel's way across the screen since then
+// into the mask's g and b (TAA_FS)
+const VEL_VS = `#ifdef VEL
+uniform mat4 uPrevVp; uniform float uTimeP; uniform vec4 uWindP; out highp vec3 vPrev;
+#endif`;
+const VEL_FS = `#ifdef VEL
+in highp vec3 vPrev; uniform vec4 uVelK;   // uVelK: 1 / the render size, this frame's jitter in the frame's uv
+layout(location=1) out vec4 oMask;
+#define VEL_OUT oMask = vec4(0.0, gl_FragCoord.xy * uVelK.xy - uVelK.zw - (vPrev.xy / vPrev.z * 0.5 + 0.5), -1.0);
+#else
+#define VEL_OUT
+#endif`;
 export const TREE_VS = /* glsl */ `
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
@@ -1984,18 +1997,20 @@ uniform float uTime;
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength: helicopter rotor downwash
 centroid out vec3 vWorld; centroid out vec3 vNormal; centroid out vec2 vUV; out float vPart; out float vSeed; centroid out float vAO; out float vBurn;
+${VEL_VS}
 invariant gl_Position;   // (the foliage's depth pre-pass and its shading pass must put every pixel at the same depth)
-void main(){
-  float seed = fract(iPos.w), burn = floor(iPos.w) / 15.0;
+// where the vertex stands at time tm in wind wd, and its normal there
+vec3 treeAt(float tm, vec4 wd, out vec3 n){
+  float seed = fract(iPos.w);
   vec3 p = aPos * vec3(iScale.y, iScale.x, iScale.y);
-  vec3 n = aNormal;
+  n = aNormal;
   float h = max(aPos.y, 0.0) * iScale.x;
   // hierarchical wind: whole-tree bend + gust sway + leaf flutter
-  float ws = uWind.z;
-  float t = uTime + seed * 37.0;
-  float bend = h * h * 0.0012 * ws * (1.0 + 0.35 * sin(t * 0.6 + uWind.w));
+  float ws = wd.z;
+  float t = tm + seed * 37.0;
+  float bend = h * h * 0.0012 * ws * (1.0 + 0.35 * sin(t * 0.6 + wd.w));
   float sway = h * h * 0.0009 * (0.4 + ws * 0.12) * sin(t * 1.4);
-  p.xz += uWind.xy * bend + vec2(sway, sway * 0.6);
+  p.xz += wd.xy * bend + vec2(sway, sway * 0.6);
   p.xz += h * 0.035 * vec2(sin(seed * 91.0), cos(seed * 57.0));     // each tree leans its own way a little
   if (aPart.x > 0.5 && aPart.x < 2.5) {
     float fl = sin(t * (5.0 + ws * 0.5) + dot(aPos, vec3(7.0, 5.0, 11.0))) * (0.01 + ws * 0.006);
@@ -2011,9 +2026,9 @@ void main(){
     if (l > r) continue;
     float k = B.w * smoothstep(r, r * 0.15, l);
     vec2 dir = l > 0.1 ? d / l : vec2(1.0, 0.0);
-    float buf = 0.75 + 0.25 * sin(uTime * 9.0 + seed * 50.0) + 0.15 * sin(uTime * 23.0 + aPos.y);
+    float buf = 0.75 + 0.25 * sin(tm * 9.0 + seed * 50.0) + 0.15 * sin(tm * 23.0 + aPos.y);
     p.xz += dir * h * h * 0.0055 * k * buf;
-    p += n * sin(uTime * 17.0 + dot(aPos, vec3(9.0, 7.0, 13.0))) * 0.03 * k * step(0.5, aPart.x);   // leaves thrash
+    p += n * sin(tm * 17.0 + dot(aPos, vec3(9.0, 7.0, 13.0))) * 0.03 * k * step(0.5, aPart.x);   // leaves thrash
   }
   // falling (felled tree): rotate about base around horizontal axis
   if (iScale.z > 0.0) {
@@ -2023,8 +2038,15 @@ void main(){
     p = p * ca + cross(axis, p) * sa + axis * dot(axis, p) * (1.0 - ca);
     n = n * ca + cross(axis, n) * sa + axis * dot(axis, n) * (1.0 - ca);
   }
-  vWorld = iPos.xyz + p; vNormal = n; vUV = aUV; vPart = aPart.x; vSeed = seed; vAO = aPart.y; vBurn = burn;
+  return iPos.xyz + p;
+}
+void main(){
+  float seed = fract(iPos.w), burn = floor(iPos.w) / 15.0; vec3 n;
+  vWorld = treeAt(uTime, uWind, n); vNormal = n; vUV = aUV; vPart = aPart.x; vSeed = seed; vAO = aPart.y; vBurn = burn;
   gl_Position = uViewProj * vec4(vWorld, 1.0);
+#ifdef VEL
+  { vec3 n0; vPrev = (uPrevVp * vec4(treeAt(uTimeP, uWindP, n0), 1.0)).xyw; }
+#endif
 }`;
 
 export const TREE_FS = /* glsl */ `
@@ -2032,7 +2054,8 @@ ${COMMON}
 centroid in vec3 vWorld; centroid in vec3 vNormal; centroid in vec2 vUV; in float vPart; in float vSeed; centroid in float vAO; in float vBurn;
 uniform vec3 uLeafColor;
 uniform vec3 uLeafColor2;
-out vec4 outColor;
+layout(location=0) out vec4 outColor;
+${VEL_FS}
 uniform float uCut;        // (SHADOW: the leaf mask's cut, shadow map or depth pre-pass)
 uniform sampler2D uLeafTex; // baked atlas (renderer.bakeLeafAtlas): 4 sprays (row 0) + 4 needle sprays (row 1); r tint, g shade, b wood, a coverage
 // a card's tile: its u runs over [2 sel, 2 sel + 1] (foliageGeometry) - sel 0 a broadleaf spray by the tree's seed (or
@@ -2144,6 +2167,7 @@ void main(){
     col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 22.0) * 0.07 * sh * ndl * (1.0 - wood);     // waxy glint
   }
   outColor = vec4(fog(lodTint(col), vWorld), clamp((alpha - 0.35) / 0.3, 0.0, 1.0));
+  VEL_OUT
 }`;
 
 // ---------------- Grass (procedural instanced field around camera) ----------------
@@ -2294,7 +2318,7 @@ uniform float uNear, uWide;   // 1 = the dense ring round the player; clumps on 
 uniform float uTall;      // the ring's blade height
 uniform vec4 uBand;       // the ring grows in from x to y m out and thins out from z to w
 uniform vec2 uGrassCenter; // the field's centre: the camera on foot, the vehicle when riding
-uniform sampler2D uGust;  // GRASS_GUST_FS
+uniform highp sampler2D uGust;  // GRASS_GUST_FS
 uniform vec4 uGustO;
 uniform vec4 uSmooth;     // the smooth patch of ground near the camera (SMOOTH_GROUND)
 uniform vec4 uWind;
@@ -2302,13 +2326,38 @@ uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicl
 uniform float uGrassH;     // the biome's blade height (1 the countryside; winter: short straw through the snow)
 uniform vec2 uGrassWind;  // wave phase, smoothed wind speed
 uniform vec3 uSunDir;
+${VEL_VS}
+#ifdef VEL
+uniform highp sampler2D uGustP; uniform vec4 uGustOP; uniform vec2 uGrassWindP, uWidenK;   // last frame's gusts and wind
+#endif
 // centroid: with MSAA, sub-pixel blades would otherwise extrapolate these far outside the triangle
 centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry; centroid out float vCov; out vec2 vRegion;
 flat out int vKind; out float vHue;   // the clump's kind of grass (0 meadow, 1 tall seed grass, 2 low broad tufts, 3 red-tipped, 4 wheat) and its own green
 out float vCloud;      // the clouds' shadow
 flat out vec3 vRoot;   // the ground's colour under the clump, as the terrain draws it: its blades grow out of it
-#define CLUMP_NONE vCloud = 1.0; vRoot = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0); vKind = 0; vHue = 0.0; return;
+#ifdef VEL
+#define NO_PREV vPrev = vec3(0.0, 0.0, 1.0);
+#else
+#define NO_PREV
+#endif
+#define CLUMP_NONE NO_PREV vCloud = 1.0; vRoot = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0); vKind = 0; vHue = 0.0; return;
 float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+// how far the wind (and rotors, vehicles) bends the clump's blades at a time
+vec2 bendAt(vec2 pos, float r1, float r2, float r3, float tm, vec4 wd, vec2 gw, highp sampler2D gm, vec4 go){
+  // wind bends blades downwind with rolling gust waves; each clump flutters at its own rate
+  float ws = gw.y;
+  vec2 gust = textureLod(gm, (pos - go.xy) * go.z + 0.5, 0.0).rg;
+  float wave = gust.x * 0.7 + gust.y * 0.3;
+  float flut = sin(tm * (1.7 + r3 * 1.6) + r1 * 40.0 + aPos.x * 30.0);
+  float bendAmt = (0.08 + ws * 0.035) * (0.25 + wave * 1.1) + flut * (0.035 + ws * 0.004) * (0.6 + 0.8 * gust.y);
+  vec2 bend = wd.xy * bendAmt + vec2(-wd.y, wd.x) * sin(tm * (1.1 + r2 * 0.9) + r1 * 23.0) * (0.02 + ws * 0.003);
+  for (int i = 0; i < 4; i++) {
+    vec2 d = pos - uBenders[i].xy; float l = length(d);
+    float q = uBenders[i].w * smoothstep(uBenders[i].z, 0.0, l);
+    bend += (d / max(l, 0.01)) * q * (0.6 + 0.4 * sin(tm * 25.0 + l));
+  }
+  return bend;
+}
 vec4 unpack8(uint v){ return vec4(v & 255u, v >> 8 & 255u, v >> 16 & 255u, v >> 24) / 255.0; }
 void main(){
   int id = gl_InstanceID;
@@ -2343,7 +2392,11 @@ void main(){
   // keep every blade at least ~1.1 px wide; the extra width is faded out via alpha-to-coverage
   float hwW = aHW * sxz;
   float px = distance(vec3(pos.x, h + p.y, pos.y), uCamPos) * uPxScale;
+#ifdef VEL
+  float widen = hwW > 0.0 ? clamp(uWidenK.x * px / hwW, 1.0, uWidenK.y) : 1.0;   // (TAA: wide enough to be hit every frame, thinned again over the frames, GRASS_FS)
+#else
   float widen = uAAWiden > 0.5 && hwW > 0.0 ? clamp(0.55 * px / hwW, 1.0, 6.0) : 1.0;
+#endif
   vec2 sideR = turn * aBlade.zw;
   p.xz += sideR * aBlade.x * hwW * (widen - 1.0);
   // a blade seen edge on covers almost nothing: part of its width is turned across the view (Ghost of Tsushima's
@@ -2353,22 +2406,18 @@ void main(){
     float e = abs(dot(sideR, vd));
     p.xz += vec2(-vd.y, vd.x) * aBlade.x * hwW * widen * 0.8 * smoothstep(0.5, 1.0, e); }
   vCov = 1.0 / widen;
-  // wind bends blades downwind with rolling gust waves; each clump flutters at its own rate
-  float t = aBlade.y, ws = uGrassWind.y;
-  vec2 gust = textureLod(uGust, (pos - uGustO.xy) * uGustO.z + 0.5, 0.0).rg;
-  float wave = gust.x * 0.7 + gust.y * 0.3;
-  float flut = sin(uTime * (1.7 + r3 * 1.6) + r1 * 40.0 + aPos.x * 30.0);
-  float bendAmt = (0.08 + ws * 0.035) * (0.25 + wave * 1.1) + flut * (0.035 + ws * 0.004) * (0.6 + 0.8 * gust.y);
-  vec2 bend = uWind.xy * bendAmt + vec2(-uWind.y, uWind.x) * sin(uTime * (1.1 + r2 * 0.9) + r1 * 23.0) * (0.02 + ws * 0.003);
-  for (int i = 0; i < 4; i++) {
-    vec2 d = pos - uBenders[i].xy; float l = length(d);
-    float q = uBenders[i].w * smoothstep(uBenders[i].z, 0.0, l);
-    bend += (d / max(l, 0.01)) * q * (0.6 + 0.4 * sin(uTime * 25.0 + l));
-  }
+  float t = aBlade.y;
+  vec2 bend = bendAt(pos, r1, r2, r3, uTime, uWind, uGrassWind, uGust, uGustO);
   float hh = p.y;
+  vec3 p0 = p;
   p.xz += bend * t * t * hh;
   p.y *= 1.0 - min(0.6, length(bend) * 0.5 * t);
   vWorld = vec3(pos.x + p.x, h + p.y - 0.03, pos.y + p.z);
+#ifdef VEL
+  { vec2 bp = bendAt(pos, r1, r2, r3, uTimeP, uWindP, uGrassWindP, uGustP, uGustOP);
+    p0.xz += bp * t * t * hh; p0.y *= 1.0 - min(0.6, length(bp) * 0.5 * t);
+    vPrev = (uPrevVp * vec4(pos.x + p0.x, h + p0.y - 0.03, pos.y + p0.z, 1.0)).xyw; }
+#endif
   vSide = vec3(sideR.x, 0.0, sideR.y);
   vN = normalize(vec3(-sideR.y, 0.0, sideR.x) + vec3(bend.x, 0.45, bend.y) * (0.4 + t));
   vU = aBlade.x;
@@ -2395,7 +2444,11 @@ flat in int vKind; in float vHue; in float vCloud; flat in vec3 vRoot;
 uniform vec3 uBlade[2];
 uniform float uRoot;   // 1: the roots take the ground's colour (BF.renderer.grassRoot = 0 to compare)
 uniform float uFarRoot;   // how much of it the far blades take whole
-out vec4 outColor;
+${VEL_FS}
+#ifdef VEL
+uniform vec2 uDither;
+#endif
+layout(location=0) out vec4 outColor;
 // the sun's shadow on a blade: four taps of the shadow map, each filtered by the hardware, in place of shadowTap's 16
 // (the soft preset's): a blade is a pixel or two across and sways, so the wider kernel showed nowhere on it (~0.1 ms
 // at 1920x1080 on an M1 Pro, the benchmark's field view); the clouds' shadow comes from the vertex (vCloud)
@@ -2423,6 +2476,9 @@ float grassShadow(vec3 wp){
 }
 #endif
 void main(){
+#ifdef VEL
+  if (vCov < 0.99 && mix(1.0, vCov, uDither.x) < fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uDither.y, vec2(0.06711056, 0.00583715))))) discard;   // (a widened blade drawn in its share of the frames)
+#endif
   float vHc = clamp(vH, 0.0, 1.0), vUc = clamp(vU, -1.0, 1.0);
   vec3 base = mix(uBlade[0], uBlade[1], vHc);   // (uBlade: the biome's blade colours, root to tip)
   base = mix(base, mix(vec3(0.07, 0.07, 0.03), vec3(0.32, 0.28, 0.13), vHc), vRegion.x);   // dry country
@@ -2465,6 +2521,7 @@ void main(){
 #endif
   col = min(col, vec3(0.75));   // thin blades flicker in/out of sunlight: never let one spike into bloom
   outColor = vec4(fog(col, vWorld), clamp(vCov, 0.0, 1.0));
+  VEL_OUT
 }`;
 
 // ---------------- Water ----------------
@@ -2846,10 +2903,12 @@ export const RAIN_FS = /* glsl */ `
 in float vAlpha; in vec2 vUV;
 uniform vec3 uRainColor;
 uniform float uSnowfall;
-out vec4 o;
+layout(location=0) out vec4 o;
+layout(location=1) out vec4 oMask;   // (TAA: a drop is there for one frame alone; r past 1, TAA_FS)
 void main(){
   float a = clamp(vAlpha, 0.0, 1.0) * (uSnowfall > 0.5 ? smoothstep(1.0, 0.3, length(vUV)) : (1.0 - abs(vUV.x)) * smoothstep(1.0, 0.2, abs(vUV.y)));
   o = vec4(max(uRainColor, vec3(0.0)) * a * 1.6, 0.0);   // purely additive: a drop never darkens what's behind it
+  oMask = vec4(2.0 * smoothstep(0.0, 0.1, a), 0.0, 0.0, 0.0);
 }`;
 
 // ---------------- Particles (premultiplied; alpha & additive in one pass) ----------------
@@ -2930,7 +2989,7 @@ ${COMMON}
 in vec2 vUV; in vec4 vColor; in vec4 vParam; in vec3 vWorld; in float vTumble;
 in vec3 vLit;
 layout(location=0) out vec4 outColor;
-layout(location=1) out vec4 oMask;   // TAA's reactive mask (renderer.maskTex): r moving, g held to the camera; drawn only where the pass turns it on
+layout(location=1) out vec4 oMask;   // TAA's mask (renderer.maskTex; its layout: TAA_FS): uMask x reactive, y 1 held to the camera; drawn only where the pass turns it on
 uniform vec2 uMask;
 void main(){
   float r = length(vUV);
@@ -2981,65 +3040,106 @@ void main(){
     vec3 lit = col * (uAmbSky * ambK + uSunColor * sunK + uFlashAmb) + pointLights(col, vec3(0, 1, 0), vWorld) * 0.8;
     outColor = vec4(fog(lit, vWorld) * a, a);
   }
-  oMask = vec4(uMask * a, 0.0, a);   // (premultiplied, as the colour)
+  oMask = vec4(uMask.x * a, 0.0, 0.0, a);   // (premultiplied, as the colour)
 }`;
 
 // ---------------- Temporal anti-aliasing and upscaling ----------------
 // renderer.taa: the scene is drawn with a sub-pixel jitter each frame; this pass, at the output size (the render size
-// times renderer.upscale), takes the current frame at this pixel (unjittered: uJit), reprojects last frame's output
-// there by the camera alone (the scene's depth and uReproj: this frame's unjittered clip space to last frame's),
-// clips that history to the current frame's 3x3 neighbourhood in YCoCg (mean +- 1.25 sd: anything that moved or
-// was uncovered doesn't trail) and blends the two, weighting each by 1 / (1 + luma) so a bright speck doesn't
-// flicker. No motion vectors: moving soldiers and vehicles rely on the clip. Alpha is the current frame's (the
-// open-sky mask is read from the scene target itself, not from here).
+// times renderer.upscale), works out each output pixel from the render samples round it and from last frame's output
+// where this surface was then:
+// - this frame: the 3 x 3 samples weighed by how near each lies to the pixel (a narrow bell), so nothing is smeared
+//   by a filter wider than it need be; a frame whose nearest sample lies far from the pixel counts for less;
+// - the way back: what sways by the motion it wrote itself (VEL_FS), a soldier or vehicle by how it moved (uMov: its
+//   place now, and from there to last frame's), the weapon in hand not at all, the rest by the camera alone. Of the
+//   nearest surface among the neighbours, so an edge moves with what's in front;
+// - last frame's output read with a Catmull-Rom filter (five taps): read bilinearly, a picture that moves a fraction
+//   of a pixel a frame had gone soft within ten frames;
+// - held to the spread of this frame's neighbours in YCoCg (toward their mean, so a colour isn't bent), all of it on
+//   colours squeezed into 0..1 so a bright speck neither flickers nor pulls; and let go of where a mover stood last
+//   frame and none does now (the output's alpha carries the mask on): no trail behind a running soldier.
+// The mask (maskTex): r how little to trust the past (smoke, a mover's limbs; past 1 a raindrop or snowflake, not at all), g and b the pixel's own motion over the
+// screen, a under -0.5 where they hold (the smoke laid over blends it back up).
 export const TAA_FS = /* glsl */ `
 in vec2 vUV;
-uniform sampler2D uCur;              // the scene, render size, jittered
+uniform highp sampler2D uCur;        // the scene, render size, jittered
 uniform highp sampler2D uDepth;      // its depth, render size
-uniform sampler2D uHist;             // last frame's output, output size
-uniform vec4 uCurVp;                 // xy: the frame's share of the scene target; zw: a render pixel in the frame's uv
+uniform highp sampler2D uHist;       // last frame's output, output size
+uniform highp sampler2D uMaskT;
 uniform ivec2 uCurSize;
-uniform vec2 uHistScale;             // the output's share of the history target
+uniform vec4 uHistVp;                // xy: the output's share of the history target; zw: the target's size
 uniform vec2 uJit;                   // this frame's jitter, in the frame's uv
-uniform mat4 uReproj;
+uniform mat4 uInvVp, uPrevVp;        // unjittered: this frame's clip space to the world, the world to last frame's
 uniform float uBlend;                // the current frame's weight (1: start afresh)
-uniform sampler2D uMaskT;            // the reactive mask (render size): r moving (soldiers, vehicles, smoke), g held to the camera (the weapon in hand)
+uniform float uUp;                   // output pixels per render pixel a side
+uniform vec4 uMov[64];               // the movers near by: (place, reach), (from there to last frame's place, its turn since)
+uniform int uMovN;
+uniform float uDrops;                // 1: rain or snow falling
 out vec4 o;
 vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 fromY(vec3 y) { return vec3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z); }
-vec4 cur(vec2 u) { return texture(uCur, clamp(u, uCurVp.zw * 0.5, 1.0 - uCurVp.zw * 0.5) * uCurVp.xy); }
+vec3 sq(vec3 c) { c = max(c, 0.0); return toY(c / (1.0 + max(c.r, max(c.g, c.b)))); }
+vec3 unsq(vec3 y) { vec3 c = max(fromY(y), 0.0); return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3); }
+vec4 hist(vec2 u) { return texture(uHist, clamp(u, vec2(0.0), vec2(1.0)) * uHistVp.xy); }
 void main(){
-  vec2 cu = vUV + uJit;
-  vec4 c = cur(cu);
-  vec3 cy = toY(max(c.rgb, 0.0));
-  vec3 m1 = cy, m2 = cy * cy;
+  vec2 size = vec2(uCurSize), ip = (vUV + uJit) * size;   // where this output pixel falls among the render samples
+  ivec2 hi = uCurSize - 1, ci = clamp(ivec2(ip), ivec2(0), hi);
+  vec2 off = ip - (vec2(ci) + 0.5);
+  vec3 m1 = vec3(0.0), m2 = vec3(0.0), cs = vec3(0.0); float ws = 0.0;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    if (i == 0 && j == 0) continue;
-    vec3 y = toY(max(cur(cu + vec2(i, j) * uCurVp.zw).rgb, 0.0));
-    m1 += y; m2 += y * y;
+    vec3 y = sq(texelFetch(uCur, clamp(ci + ivec2(i, j), ivec2(0), hi), 0).rgb);
+    vec2 d = vec2(i, j) - off; float w = exp(-2.6 * dot(d, d));
+    cs += y * w; ws += w; m1 += y; m2 += y * y;
   }
-  m1 /= 9.0; m2 /= 9.0;
-  vec3 sd = sqrt(max(m2 - m1 * m1, 0.0)), lo = m1 - 1.25 * sd, hi = m1 + 1.25 * sd;
-  ivec2 ci = clamp(ivec2(cu * vec2(uCurSize)), ivec2(0), uCurSize - 1), cm = uCurSize - 1;
-  float d = texelFetch(uDepth, ci, 0).r;
-  vec4 p = uReproj * vec4(vUV * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
-  vec2 pu = p.xy / p.w * 0.5 + 0.5;
-  float b = uBlend;
-  // reactive: what moves on its own has no motion vectors here, so it trusts this frame more and its history is held
-  // closer to the neighbourhood (no smear behind a running soldier); what's held to the camera takes its history from
-  // the same place on screen, not reprojected by the camera's turn (the weapon had left a trail as the view swung).
-  // Dilated a pixel, so the edges are counted
-  vec2 mk = texelFetch(uMaskT, ci, 0).rg;
-  mk = max(mk, max(max(texelFetch(uMaskT, min(ci + ivec2(1, 0), cm), 0).rg, texelFetch(uMaskT, max(ci - ivec2(1, 0), ivec2(0)), 0).rg),
-                   max(texelFetch(uMaskT, min(ci + ivec2(0, 1), cm), 0).rg, texelFetch(uMaskT, max(ci - ivec2(0, 1), ivec2(0)), 0).rg)));
-  if (mk.g > 0.5) pu = vUV;
-  b = max(b, max(mk.r * 0.3, mk.g * 0.25));
-  float kc = mix(1.25, 0.7, max(mk.r, mk.g));
-  lo = m1 - kc * sd; hi = m1 + kc * sd;
-  if (any(lessThan(pu, vec2(0.0))) || any(greaterThan(pu, vec2(1.0)))) b = 1.0;
-  vec3 hy = clamp(toY(max(texture(uHist, clamp(pu, vec2(0.0), vec2(1.0)) * uHistScale).rgb, 0.0)), lo, hi);
-  float wc = b / (1.0 + cy.x), wh = (1.0 - b) / (1.0 + hy.x);
-  o = vec4(fromY((cy * wc + hy * wh) / max(wc + wh, 1e-5)), c.a);
+  cs /= ws; m1 /= 9.0; m2 /= 9.0;
+  // the nearest surface among the neighbours
+  ivec2 cc = ci; float dc = texelFetch(uDepth, ci, 0).r;
+  for (int k = 0; k < 4; k++) {
+    ivec2 q = clamp(ci + ivec2((k & 1) * 2 - 1, (k & 2) - 1), ivec2(0), hi); float d = texelFetch(uDepth, q, 0).r;
+    if (d < dc) { dc = d; cc = q; }
+  }
+  vec4 mk = texelFetch(uMaskT, cc, 0), m0 = texelFetch(uMaskT, ci, 0);
+  float drop = 0.0;   // rain and snow, shown as they fell this frame
+  if (uDrops > 0.0) {
+    vec2 g = ip - 0.5, fr = fract(g); ivec2 a = ivec2(floor(g));
+    for (int k = 0; k < 4; k++) { ivec2 c = ivec2(k & 1, k >> 1); vec2 w = mix(1.0 - fr, fr, vec2(c)); drop += w.x * w.y * clamp(texelFetch(uMaskT, clamp(a + c, ivec2(0), hi), 0).r - 1.0, 0.0, 1.0); }
+  }
+  vec3 fresh = cs;
+  mk.r = mk.r > 1.0 ? 0.0 : mk.r; m0.r = m0.r > 1.0 ? 0.0 : m0.r;
+  float r = max(mk.r, m0.r);
+  if (m0.a < -0.5 && m0.r > 0.4) mk = m0;   // (the weapon in hand: the depth may be from before it was drawn)
+  vec2 sp = (vec2(cc) + 0.5) / size - uJit, vel;
+  if (mk.a < -0.5) vel = mk.gb;
+  else {
+    vec4 w = uInvVp * vec4(sp * 2.0 - 1.0, dc * 2.0 - 1.0, 1.0); w.xyz /= w.w;
+    if (mk.r > 0.3) for (int i = 0; i < uMovN; i++) {
+      vec4 A = uMov[i * 2]; vec3 d = w.xyz - A.xyz;
+      if (dot(d.xz, d.xz) > A.w * A.w || abs(d.y) > max(A.w, 1.3)) continue;
+      vec4 B = uMov[i * 2 + 1]; float c = cos(B.w), s = sin(B.w);
+      w.xyz = A.xyz + B.xyz + vec3(c * d.x + s * d.z, d.y, c * d.z - s * d.x);
+      break;
+    }
+    vec4 q = uPrevVp * vec4(w.xyz, 1.0);
+    vel = sp - (q.xy / q.w * 0.5 + 0.5);
+  }
+  vec2 pu = vUV - vel;
+  // Catmull-Rom from five bilinear taps
+  vec2 hs = uHistVp.zw * uHistVp.xy, hp = pu * hs, tc = floor(hp - 0.5) + 0.5, f = hp - tc, f2 = f * f, f3 = f2 * f;
+  vec2 w0 = -0.5 * f3 + f2 - 0.5 * f, w1 = 1.5 * f3 - 2.5 * f2 + 1.0, w2 = -1.5 * f3 + 2.0 * f2 + 0.5 * f, w3 = 0.5 * f3 - 0.5 * f2;
+  vec2 w12 = w1 + w2, t12 = (tc + w2 / w12) / hs, t0 = (tc - 1.0) / hs, t3 = (tc + 2.0) / hs;
+  float a0 = w12.x * w0.y, a1 = w0.x * w12.y, a2 = w12.x * w12.y, a3 = w3.x * w12.y, a4 = w12.x * w3.y;
+  vec4 hc = hist(t12);
+  vec3 hy = (sq(hist(vec2(t12.x, t0.y)).rgb) * a0 + sq(hist(vec2(t0.x, t12.y)).rgb) * a1 + sq(hc.rgb) * a2 + sq(hist(vec2(t3.x, t12.y)).rgb) * a3 + sq(hist(vec2(t12.x, t3.y)).rgb) * a4) / (a0 + a1 + a2 + a3 + a4);
+  // held to the neighbours' spread
+  vec3 sd = sqrt(max(m2 - m1 * m1, 0.0)) * mix(1.25, 0.8, clamp(r, 0.0, 1.0)) + 2e-4, dv = hy - m1, u = abs(dv / sd);
+  float over = max(u.x, max(u.y, u.z));
+  if (over > 1.0) hy = m1 + dv / over;
+  float b = uBlend * mix(1.0, exp(-2.6 * dot(off, off) * uUp * uUp), 0.75);
+  b = max(b, r * 0.22);
+  b = max(b, clamp(hc.a - r, 0.0, 1.0) * 0.8);   // (a mover was here, and has gone)
+  if (any(lessThan(pu, vec2(0.0))) || any(greaterThan(pu, vec2(1.0))) || uBlend >= 1.0) b = 1.0;
+  cs = mix(cs, m1, clamp((b - 0.3) * 1.2, 0.0, 0.7));   // (a pixel with no past to go by: its neighbours' mean rather than one raw sample)
+  if (drop > 0.0) { cs = mix(cs, fresh, drop); b = max(b, drop * 0.9); }
+  o = vec4(unsq(mix(hy, cs, b)), mk.r);
 }`;
 
 // ---------------- Half-resolution particles ----------------
@@ -3397,7 +3497,7 @@ uniform sampler2D uPart;             // the puffs, premultiplied, half size
 uniform ivec2 uHalfMax;
 uniform vec2 uNearFar;
 layout(location=0) out vec4 outColor;
-layout(location=1) out vec4 oMask;   // TAA's reactive mask (renderer.maskTex): r moving, g held to the camera; drawn only where the pass turns it on
+layout(location=1) out vec4 oMask;   // TAA's mask (renderer.maskTex; its layout: TAA_FS): uMask x reactive, y 1 held to the camera; drawn only where the pass turns it on
 uniform vec2 uMask;
 float lin(float d) { float n = uNearFar.x, f = uNearFar.y; return n * f / (f - d * (f - n)); }
 void main(){
@@ -3419,7 +3519,7 @@ void main(){
     if (e.w < m) { c = c3; }
   }
   outColor = c;
-  oMask = vec4(uMask * c.a, 0.0, c.a);
+  oMask = vec4(uMask.x * c.a, 0.0, 0.0, c.a);
 }`;
 
 // ---------------- Ground FX splats (tracks, scorch, churn) ----------------
@@ -4377,11 +4477,11 @@ uniform vec3 uEyeL, uEyeR;
 uniform float uMud;
 uniform vec4 uMarks[4];
 layout(location=0) out vec4 outColor;
-layout(location=1) out vec4 oMask;   // TAA's reactive mask (renderer.maskTex): r moving, g held to the camera; drawn only where the pass turns it on
+layout(location=1) out vec4 oMask;   // TAA's mask (renderer.maskTex; its layout: TAA_FS): uMask x reactive, y 1 held to the camera; drawn only where the pass turns it on
 uniform vec2 uMask;
 ${ROOM_GLSL}
 void main(){
-  oMask = vec4(uMask, 0.0, 1.0);
+  oMask = vec4(uMask.x, 0.0, 0.0, -uMask.y);
   vec4 A = texture(uAlbedo, vUV);
   if (A.a < 0.5) discard;
   vec3 wp = vWorld;

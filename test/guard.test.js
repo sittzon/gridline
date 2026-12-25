@@ -1,7 +1,7 @@
 // A frame that throws doesn't stop the picture (public/js/guard.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FrameGuard, PassRest } from '../public/js/guard.js';
+import { FrameGuard, PassRest, retryWhenBack, GL_RETRY } from '../public/js/guard.js';
 
 test('a stage that throws is left out and the rest go on; it is reported once a second', () => {
   let t = 0; const told = [], g = new FrameGuard({ report: (e) => told.push(e.message), now: () => t });
@@ -39,4 +39,19 @@ test('a render pass that throws rests, is tried again, and rests longer each tim
   let t = 15002; for (let i = 0; i < 6; i++) { P.add('foliage', t); t = P.failed.get('foliage').until + 1; }
   assert.equal(P.failed.get('foliage').wait, 60000);
   P.add('foliage', t + 120000); assert.equal(P.failed.get('foliage').wait, 5000);   // (long since: from the start)
+});
+
+test('graphics refused: the page asks again and reloads itself once they are back, a few times at most', () => {
+  let t = 0, reloads = 0, back = false; const kept = new Map(), queue = [];
+  const store = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+  const start = (st = store) => retryWhenBack({ probe: () => back, reload: () => { reloads++; }, store: st, now: () => t, later: (f, ms) => queue.push([t + ms, f]) });
+  const run = (secs) => { const end = t + secs * 1000; while (queue.length && queue[0][0] <= end) { const [at, f] = queue.shift(); t = at; f(); } t = end; };
+  assert.equal(start(), true);
+  run(240); assert.equal(reloads, 0, 'refused for four minutes: no reload');
+  back = true; run(GL_RETRY.every / 1000); assert.equal(reloads, 1, 'given again: one reload');
+  assert.equal(start(), true); run(10); assert.equal(start(), true); run(10); assert.equal(reloads, 3);
+  assert.equal(start(), false, 'failed again after three of them: left to the player'); run(60); assert.equal(reloads, 3);
+  t += GL_RETRY.window; assert.equal(start(), true, 'and later it may again');
+  back = false; queue.length = 0; start(); run(3600); assert.equal(queue.length, 0, 'never given: it stops asking');
+  back = true; const n = reloads; start({ getItem: () => null, setItem() { throw new Error('no storage'); } }); run(60); assert.equal(reloads, n, 'nowhere to count: no reload of its own');
 });

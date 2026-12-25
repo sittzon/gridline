@@ -57,3 +57,20 @@ export class PassRest {
     return this.skip;
   }
 }
+
+// The browser refused WebGL, or took it away and didn't give it back: a browser that has just lost its graphics may refuse
+// every page for minutes (an Intel laptop's did for four, six reloads by hand with it). Asks again every `every` ms (probe:
+// does it give a context now?) and reloads the page when it does - at most `most` reloads of its own in `window` ms, kept in
+// `store` (the session's storage) across them, so graphics that keep failing don't reload for ever. Returns whether it's waiting.
+export const GL_RETRY = { every: 10000, tries: 60, most: 3, window: 600000, key: 'gl.webgl.retry' };
+export function retryWhenBack({ probe, reload, store, now = Date.now, later = setTimeout, R = GL_RETRY }) {
+  const read = () => { try { return (JSON.parse(store.getItem(R.key)) || []).filter((t) => now() - t < R.window); } catch { return []; } };
+  if (read().length >= R.most) return false;
+  let left = R.tries;
+  const ask = () => {
+    if (probe()) { try { store.setItem(R.key, JSON.stringify([...read(), now()])); } catch { return; } reload(); return; }   // (nowhere to count them: no reload of its own)
+    if (--left > 0) later(ask, R.every);
+  };
+  later(ask, R.every);
+  return true;
+}

@@ -15,7 +15,7 @@ const intelDesktop = gpuStepsFor('desktop', intelRenderer);
 
 for (const [cls, P] of Object.entries({ ...GPU_STEPS, intelDesktop })) {
   test(`quality steps (${cls}): every step changes something, the list only gets lighter`, () => {
-    const look = ([res, preset, relief, terrainLite]) => JSON.stringify({ ...withRelief(QUALITY[preset], relief, terrainLite), res });
+    const look = ([res, preset, relief, terrainLite, up = 0]) => JSON.stringify({ ...withRelief(QUALITY[preset], relief, terrainLite), res, up });
     for (let i = 1; i < P.steps.length; i++) {
       assert.notEqual(look(P.steps[i]), look(P.steps[i - 1]), `step ${i} is the same as ${i - 1}`);
       assert.ok(P.steps[i][0] <= P.steps[i - 1][0], `step ${i} renders more pixels than ${i - 1}`);
@@ -37,8 +37,8 @@ for (const [cls, P] of Object.entries({ ...GPU_STEPS, intelDesktop })) {
   });
 }
 
-test('desktop Auto can try lite terrain at 80% before cutting resolution or weather quality', () => {
-  for (const P of [GPU_STEPS.desktop, intelDesktop]) {
+test('Intel D3D11 desktop Auto can try lite terrain at 80% before cutting resolution or weather quality', () => {
+  for (const P of [intelDesktop]) {
     const i = P.steps.findIndex(([, , , terrainLite]) => terrainLite);
     const [scale, preset, relief, lite] = P.steps[i];
     assert.equal(scale, 0.8);
@@ -49,17 +49,29 @@ test('desktop Auto can try lite terrain at 80% before cutting resolution or weat
   }
 });
 
+test('desktop Auto gives up pixels under TAA before any effect, and MSAA only at the top', () => {
+  const P = GPU_STEPS.desktop, effects = ([, preset, relief, lite]) => withRelief(QUALITY[preset], relief, lite), up = P.steps.map((st) => st[4] || 0);
+  assert.equal(up[0], 0); assert.equal(P.steps[0][2], 0);
+  const taa = up.map((u, i) => (u ? i : -1)).filter((i) => i >= 0);
+  assert.deepEqual(taa, taa.map((_, i) => i + 1), 'TAA from the second step on, in one run (each change of it reallocates the targets)');
+  const half = up.indexOf(1.5);   // drawn at 1/1.5 a side with the preset whole
+  assert.deepEqual(effects(P.steps[half]), QUALITY.high); assert.equal(P.steps[half][0], 1);
+  assert.ok(effects(P.steps[P.start]).ao && effects(P.steps[P.start]).grassNear, 'a first run starts with the occlusion and the dense grass');
+  for (const st of P.steps.filter((q) => q[4])) assert.ok(st[0] / st[4] >= 0.5, `${st}: under half a side TAA's own cost buys more as pixels`);
+  for (const cls of ['phone', 'tablet']) assert.ok(GPU_STEPS[cls].steps.every((st) => !st[4]), cls);
+});
+
 test('Intel D3D11 desktop Auto reaches zero MSAA and drops near grass before 80% scale', () => {
   const firstLight = (p) => p.steps.findIndex(([, preset, relief]) => {
     const q = withRelief(QUALITY[preset], relief);
     return !q.msaa && !q.grassNear;
   });
   const first = firstLight(intelDesktop);
-  assert.ok(first < firstLight(GPU_STEPS.desktop));
   assert.ok(first <= intelDesktop.start);
   assert.equal(intelDesktop.steps[first][0], 0.9);
   const scales = (p) => [...new Set(p.steps.map(([scale]) => scale))];
-  assert.deepEqual(scales(intelDesktop), scales(GPU_STEPS.desktop));
+  assert.deepEqual(scales(intelDesktop), [1, 0.9, 0.8, 0.7, 0.62, 0.55, 0.5, 0.42]);
+  assert.ok(intelDesktop.steps.every((st) => !st[4]), 'no TAA there until its passes are timed on one');
   assert.equal(gpuStepsFor('desktop', 'ANGLE (Intel, Intel Arc A770 Graphics Direct3D11)'), GPU_STEPS.desktop);
   assert.equal(gpuStepsFor('desktop', 'ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro)'), GPU_STEPS.desktop);
   assert.equal(gpuStepsFor('desktop', 'ANGLE (Intel, Intel Iris OpenGL)'), GPU_STEPS.desktop);

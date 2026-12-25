@@ -1,8 +1,9 @@
 // Gridline's GPU steps for the quality governor (fieldkit/quality/governor.js), best first, per device class. A step is
-// absolute: [scale, preset, relief, terrainLite?] - the render scale in units of the device class's pixel budget (RES_TARGET, at
+// absolute: [scale, preset, relief, terrainLite?, up?] - the render scale in units of the device class's pixel budget (RES_TARGET, at
 // up to 2 device pixels per CSS pixel; above 1 a phone renders past today's 100%, up to its native resolution at
 // 2x), and the effects as a preset with a relief level on it (renderer.js QUALITY, RELIEF). The player's own preset
-// stays for what isn't an effect (sandbag style). The fourth field can enable lite terrain before the weather cuts.
+// stays for what isn't an effect (sandbag style). The fourth field can enable lite terrain before the weather cuts. The
+// fifth, up: TAA in place of MSAA, the picture shown at `scale` but drawn that many times smaller a side.
 //
 // Phones (docs/adaptive-plan.md, render pixels per CSS pixel on an iPhone 12 in brackets): P9 shafts and 2x MSAA, P8
 // grass, full terrain shading and bloom [2.0], P7 today's Low [2.0], P6 today's Low [1.67], P5 readability (shadows
@@ -11,8 +12,7 @@
 // at 30 fps, 678x313, too soft to see by, and a quarter of the pixels had saved it only ~3 ms of a 27 ms frame - its
 // GPU frame hardly follows the pixels down there; relief 8 is no further effect, only that resolution.) A phone's list starts higher, up to its ceiling of 1080p's
 // worth of pixels (1.5, at up to 3 device pixels per CSS pixel: RES_CEILING): an iPhone held 30 fps at 1413x652 with
-// pixels to spare while Auto sat at 678x313. Tablets keep the list without them. Desktops alternate: a little resolution,
-// the cheap-to-lose effects, more resolution, MSAA, the rest, then half, then the low preset.
+// pixels to spare while Auto sat at 678x313. Tablets keep the list without them. Desktops: DESKTOP below.
 //
 // keep: the worst step allowed before the frame rate drops a tier; trial: where a faster rate is tried and a slower
 // one starts; start: a first run's step. Steps whose upgrade reallocates (MSAA or shadow map size) are
@@ -22,7 +22,20 @@ const TABLET = [
   [0.85, 'low', 4], [0.85, 'low', 7], [0.72, 'low', 7], [0.6, 'low', 7], [0.48, 'low', 8],
 ];
 const PHONE = [[1.5, 'medium', 0], [1.35, 'medium', 0], ...TABLET.slice(0, -1)];   // (to 0.6 of the budget: TABLET's 0.48 below it left out)
+// A desktop's: MSAA at full size, then TAA drawing 1/1.25 and 1/1.5 a side with every effect kept, before any effect goes.
+// Timed on an M1 Pro (1920x937; town / field / high, ms): full size drawn at 1/1.5 with every effect 6.9 / 7.2 / 8.0, where
+// 80% with FXAA and MSAA and fewer beams (MSAA_STEPS' fourth) took 6.9 / 7.5 / 8.8. How much each flickers with the view
+// creeping (the frame-to-frame change against a 4K picture's, four rounds; town / tall grass): MSAA and FXAA at full size
+// 11.9 / 12.5, TAA drawn at 1/1.25 10.6 / 16.7, at 1/1.5 11.0 / 17.8, FXAA alone at 80% 15.0 / 20.5 - so MSAA stays the top
+// step. A soldier 25-90 m off shows as clearly in all of them. Under 1/2 a side TAA's own ~1 ms buys more as pixels: the
+// last steps are without.
 const DESKTOP = [
+  [1, 'high', 0], [1, 'high', 0, false, 1.25], [1, 'high', 0, false, 1.5], [1, 'high', 2, false, 1.5], [0.9, 'high', 2, false, 1.5],
+  [0.9, 'high', 3, true, 1.5], [0.9, 'high', 5, true, 1.5], [0.8, 'high', 5, true, 1.5], [0.8, 'high', 7, true, 1.5],
+  [0.55, 'high', 7], [0.5, 'high', 8], [0.5, 'low', 8], [0.42, 'low', 8],
+];
+// and without TAA: Intel's integrated graphics, where its passes haven't been timed
+const MSAA_STEPS = [
   [1, 'high', 0], [0.9, 'high', 0], [0.9, 'high', 1], [0.8, 'high', 1], [0.8, 'high', 2], [0.8, 'high', 3],
   [0.8, 'high', 3, true], [0.7, 'high', 4, true], [0.7, 'high', 5], [0.62, 'high', 5],
   [0.62, 'high', 6], [0.62, 'high', 7], [0.55, 'high', 7], [0.5, 'high', 8],
@@ -34,12 +47,12 @@ const DESKTOP = [
 export const GPU_STEPS = {
   phone: { steps: PHONE, keep: 10, trial: 7, start: 7, cpuAtGpuFloor: 3 },
   tablet: { steps: TABLET, keep: 8, trial: 5, start: 5 },
-  desktop: { steps: DESKTOP, keep: 12, trial: 7, start: 4 },
+  desktop: { steps: DESKTOP, keep: 9, trial: 7, start: 3 },
 };
 
 // Intel integrated graphics on D3D11 benefit from giving up MSAA and dense near grass before dropping to 80%.
-const INTEL_D3D11 = { ...GPU_STEPS.desktop, start: 5, steps: [
-  ...DESKTOP.slice(0, 3), [0.9, 'high', 2], [0.9, 'high', 3], ...DESKTOP.slice(5),
+const INTEL_D3D11 = { keep: 12, trial: 7, start: 5, steps: [
+  ...MSAA_STEPS.slice(0, 3), [0.9, 'high', 2], [0.9, 'high', 3], ...MSAA_STEPS.slice(5),
 ] };
 
 export function gpuStepsFor(device, renderer = '') {
