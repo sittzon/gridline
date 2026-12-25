@@ -111,3 +111,27 @@ test('the worker: kept maps are known by their hash and nothing is fetched; the 
     assert.match((await ask({ op: 'load', url: '/a.webp', small: '/gone.webp', hash: hex('x') })).error, /gone\.webp 404/);
   } finally { globalThis.fetch = was; }
 });
+
+test('a map to draw with never waits for the ones to be encoded: at most for the one being made', async () => {
+  const { CharMaps } = await import('../public/js/charmaps.js'), real = globalThis.Worker, order = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms)); let w;
+  // a worker that takes one job at a time, as the real one: 5 ms to load a map, 150 to encode one
+  globalThis.Worker = class {
+    constructor() { w = this; this.turn = Promise.resolve(); }
+    postMessage(m) { this.turn = this.turn.then(async () => { if (this.gone) return; order.push(`${m.op} ${m.url}`); await sleep(m.op === 'encode' ? 150 : 5); if (!this.gone) this.onmessage({ data: { id: m.id, key: m.url, img: { fmt: m.op === 'encode' ? 'bc7' : 'rgba' } } }); }); }
+    terminate() { this.gone = true; }
+  };
+  try {
+    const m = new CharMaps('bc7'), first = await Promise.all(['a', 'b', 'c'].map((u) => m.load(u))), done = first.map((i) => i.finish());
+    while (order.at(-1) !== 'encode a') await sleep(5);
+    // a sheet asked for in play while the first is being encoded: its two maps, one when the other is in
+    await m.load('late albedo'); await m.load('late normal');
+    assert.deepEqual(order, ['load a', 'load b', 'load c', 'encode a', 'load late albedo', 'load late normal'], 'before the two left to encode');
+    assert.deepEqual((await Promise.all(done)).map((i) => i.fmt), ['bc7', 'bc7', 'bc7']);
+    assert.deepEqual(order.slice(6), ['encode b', 'encode c']); assert.equal(m.stats.encoded, 3);
+    // one that fails takes the held ones with it, and the next ask has a worker again
+    const [x, y] = [(await m.load('d')).finish(), (await m.load('e')).finish()], both = Promise.allSettled([x, y]);
+    w.onerror({ message: 'out of memory' });
+    assert.deepEqual((await both).map((r) => r.reason?.message), ['out of memory', 'out of memory']);
+    assert.equal((await (await m.load('f')).finish()).fmt, 'bc7'); m.stop();
+  } finally { globalThis.Worker = real; }
+});

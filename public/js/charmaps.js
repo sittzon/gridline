@@ -20,24 +20,37 @@ export function charMapFormat(gl) {
   return want !== 'bc7' && gl.getExtension('WEBGL_compressed_texture_etc') ? 'etc2' : null;
 }
 
+const LULL = 80;
 const IDLE = 10000;   // ms with nothing asked before the worker goes (its memory with it); another is started when needed
 export class CharMaps {
-  constructor(fmt) { this.fmt = fmt; this.jobs = new Map(); this.id = 0; this.keys = new Set(); this.hashes = new Set(); this.worker = null; this.waits = []; this.stats = { fmt, kept: 0, encoded: 0 }; }
+  constructor(fmt) { this.fmt = fmt; this.jobs = new Map(); this.held = []; this.id = 0; this.keys = new Set(); this.hashes = new Set(); this.worker = null; this.waits = []; this.stats = { fmt, kept: 0, encoded: 0 }; }
+  // The worker takes one job at a time, and encoding a map is ~2.6 s of it where giving one to draw with is ~50 ms: so
+  // what's to be encoded is held here until nobody waits for a map to draw with (a map's wreck or transport helicopter,
+  // asked for in play, had come in after ten encodings: plain grey for 27 s)
   ask(op, more) {
     clearTimeout(this.idle);
     if (!this.worker) {
       const w = this.worker = new Worker(pinned('/js/texcompress-worker.js'), { type: 'module' });
       w.onmessage = ({ data }) => {
         const j = this.jobs.get(data.id); this.jobs.delete(data.id);
-        if (!this.jobs.size) this.idle = setTimeout(() => this.stop(), IDLE);
+        if (!this.jobs.size) this.idle = setTimeout(() => this.stop(), IDLE); else this.next();
         if (data.error) j?.reject(new Error(data.error)); else j?.resolve(data);
       };
       w.onerror = (e) => { e.preventDefault?.(); this.stop(new Error(e.message || 'the texture worker failed')); };
     }
-    return new Promise((resolve, reject) => { const id = ++this.id; this.jobs.set(id, { resolve, reject }); this.worker.postMessage({ id, op, fmt: this.fmt, ...more }); });
+    return new Promise((resolve, reject) => {
+      const id = ++this.id, msg = { id, op, fmt: this.fmt, ...more }; this.jobs.set(id, { op, resolve, reject });
+      if (op === 'encode') { this.held.push(msg); this.next(); } else this.worker.postMessage(msg);
+    });
+  }
+  // the next map to encode, once nothing else has been asked for LULL ms (a sheet's second map is asked for when its
+  // first is in)
+  next() {
+    clearTimeout(this.lull);
+    if (this.held.length) this.lull = setTimeout(() => { if (this.jobs.size === this.held.length) this.worker.postMessage(this.held.shift()); }, LULL);
   }
   stop(err) {
-    clearTimeout(this.idle); this.worker?.terminate(); this.worker = null;
+    clearTimeout(this.idle); clearTimeout(this.lull); this.worker?.terminate(); this.worker = null; this.held = [];
     const left = [...this.jobs.values()]; this.jobs.clear();
     for (const j of left) j.reject(err || new Error('stopped'));
   }

@@ -1532,6 +1532,7 @@ const net = new Net({
     if (w.spectate) { G.spectating = true; G.spec = newRound ? null : keepSpec; G.viewerBack = !!G.holdView; G.welcomeFrame = G.frame; G.welcomes = (G.welcomes || 0) + 1; return; }   // title screen: watch, stay on the menu
     G.spectating = false; G.holdView = 0;
     G.inGame = true; bigMaps.joined();
+    input.pressed.clear();   // (what was pressed on the title or in the match list: the Enter that joined had opened the chat too)
     // from the title's view of the battle: fly up from its last shot to the overview, then the deploy screen
     const tc = G.titleCam; G.titleCam = null;
     // (not from the lobby: its camera is at the overview already, and the flight - made for a shot near the ground -
@@ -11065,7 +11066,7 @@ function handleUiKeys() {
   if (!G.alive) input.touch.score = false;   // (the touch toggle: closed when the deploy screen takes over)
   if (input.consume('Tab') || input.keys.has('Tab') || input.touch.score) { G.scoreHeld = true; hud.showScore(true, G); }
   else if (G.scoreHeld) { G.scoreHeld = false; hud.showScore(false, G); }
-  if (!hud.el.deploy.hidden) input.consume('Enter');   // on the deploy screen Enter deploys; it must not also open chat
+  if (!hud.el.deploy.hidden || G.fromTitle) input.consume('Enter');   // on the deploy screen (and on the flight to it) Enter deploys; it must not also open chat
   if (input.consume('Enter') && document.activeElement !== chat && hud.el.deploy.hidden) {   // on the deploy screen Enter deploys (keydown handler below)
     chat.hidden = false; chat.focus();   // the mouse stays captured: releasing it would bring back Safari's pointer banner on the re-lock
   }
