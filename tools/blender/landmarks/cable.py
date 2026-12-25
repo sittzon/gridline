@@ -52,15 +52,15 @@ def cabin():
         patch('yellow', 0.0, QL, [0.965, SILL], -T_ - 0.008, 0.012, 0.004)
         patch('yellow', 0.0, QL, [0.075, 0.165], -T_, 0.014, 0.004)
         patch('red_', 0.0, QL, [HEAD, 2.425], -T_, 0.0, 0.0, 'lining')
-        patch('red_', 1.02, 1.24, [SILL, HEAD], -T_, 0.0, 0.0)                                 # the corner post
-        patch('red_', QL - 0.032, QL, [SILL, HEAD], -0.062, -0.006, 0.0) if kit.Q != 2 else None    # half the end's mullion
+        patch('red_', 1.073, 1.187, [SILL, HEAD], -T_, 0.0, 0.0)                               # the corner post: slim, riders are shot at and shoot through the windows
+        patch('red_', QL - 0.024, QL, [SILL, HEAD], -0.05, -0.006, 0.0) if kit.Q != 2 else None    # half the end's mullion
         # the door's leaf, sliding along the outside: its meeting stile, its outer stile
         if near(): patch('red_', 0.004, LEAF, [0.2, 0.955], 0.0, 0.014, 0.004, None); patch('red_', 0.004, LEAF, [HEAD, 2.2], 0.0, 0.014, 0.004, None)
-        if kit.Q != 2: patch('red_', 0.004, 0.04, [SILL, HEAD], -0.04, 0.014, 0.003)
+        if kit.Q != 2: patch('red_', 0.004, 0.032, [SILL, HEAD], -0.026, 0.014, 0.003)
         else: patch('red_', 0.0, 0.05, [SILL, HEAD], -0.04, 0.014)
-        if near(): patch('red_', LEAF - 0.03, LEAF, [SILL, HEAD], -0.03, 0.014, 0.003)
+        if near(): patch('red_', LEAF - 0.018, LEAF, [SILL, HEAD], -0.004, 0.014, 0.003)
         if hi():
-            for y in (SILL, HEAD): patch('rubber', 0.045, 1.0, [y - 0.012, y + 0.012], -T_ - 0.012, 0.018, 0.003); patch('rubber', 1.26, QL - 0.036, [y - 0.012, y + 0.012], -T_ - 0.012, 0.018, 0.003)
+            for y in (SILL, HEAD): patch('rubber', 0.045, 1.05, [y - 0.012, y + 0.012], -T_ - 0.012, 0.018, 0.003); patch('rubber', 1.21, QL - 0.028, [y - 0.012, y + 0.012], -T_ - 0.012, 0.018, 0.003)
             patch('galv', 0.0, 1.0, [2.215, 2.255], 0.0, 0.03, 0.003, None); patch('dark', 0.0, 1.0, [2.206, 2.215], 0.0, 0.02, 0.0, None)   # the rail the leaf hangs from, its hangers
             for s in (0.12, 0.42): patch('galv', s - 0.035, s + 0.035, [2.12, 2.215], 0.014, 0.022, 0.002, None); [bolt((*(lambda p: (p[0], y, p[1]))(rim(s, wide(y), 0.022)),), OUT, 0.008, 'galv') for y in (2.14, 2.18)]
             patch('galv', 0.0, 1.0, [0.172, 0.194], 0.0, 0.022, 0.003, None)
