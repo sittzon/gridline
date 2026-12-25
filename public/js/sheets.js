@@ -2,7 +2,7 @@
 // three levels; the manifest's `sheets`: { name: { albedo, normal, albedoSmall, normalSmall, hash: { albedo, normal } } }),
 // given to the renderer map by map (setSheet), which draws plain painted steel until they're in. By device, as the
 // soldiers' maps are:
-//   phones and tablets   the half-size maps (1024) alone: as the build compressed them (etc2: a quarter of the memory, no
+//   phones and tablets   the small maps alone (768 a side, a weapon's 1024): as the build compressed them (etc2: a quarter of the memory, no
 //                        work on the phone), else the WebP
 //   desktops             the half-size maps first, so the title has them early; the full ones (2048) once `due` (in a
 //                        match, everything else down), by way of the soldiers' maps' worker (maps, charmaps.js: compressed
