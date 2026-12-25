@@ -1,5 +1,5 @@
 """A vehicle's sheet, baked from the original onto the levels' layout: blender -b --factory-startup --python bake.py -- <original .blend> <low .blend> <out dir> [--size 4096] [--only normal,colour,rest] [--module heli]: the vehicle's script, where it has materials of its own (dress)
-Every joint stands 20 m from the next, so what the game moves apart neither shades nor hides the rest; the three levels
+Every joint stands 20 m (the module's APART) from the next, so what the game moves apart neither shades nor hides the rest; the three levels
 are baked at once, lying in each other (rays meet the original alone). How far off a face its rays start is worked out
 face by face (reach): the least from which they meet the original's outside - further, and they'd meet a neighbour's.
 Written as <out>/<pass>.npy: colour (rgb, linear), rest (paint / PAINT_MAX + 2 where the outside was met, roughness, ao),
@@ -17,7 +17,7 @@ def dress(k): V_.dress(paint, k) if V_ else paint.dress(k)
 STEPS = {0: (0.0073, 0.0157, 0.0263, 0.043, 0.073), 1: (0.0134, 0.0277, 0.0463, 0.083, 0.124), 2: (0.031, 0.062, 0.103, 0.18, 0.3)}; DEEP = getattr(V_, 'DEEP', {0: 0.09, 1: 0.14, 2: 0.4})
 bpy.ops.wm.open_mainfile(filepath=src); SC = bpy.context.scene; high = [o for o in SC.objects if o.type == 'MESH' and 'mat' in o]
 with bpy.data.libraries.load(low) as (a, b): b.objects = [n for n in a.objects if n.startswith('L')]
-lows = [o for o in b.objects if 'joint' in o]; J = list(dict.fromkeys(o['joint'] for o in lows)); at = {j: k * 20.0 for k, j in enumerate(J)}
+lows = [o for o in b.objects if 'joint' in o]; J = list(dict.fromkeys(o['joint'] for o in lows)); at = {j: k * getattr(V_, 'APART', 20.0) for k, j in enumerate(J)}
 def tree(j):
     V, F, n = [], [], 0
     for o in high:

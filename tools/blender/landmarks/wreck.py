@@ -169,8 +169,7 @@ def bay_wall(shut):
             for a, b in zip(K, K[1:]): faces('lining', [p[:] for p in a + b], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], lambda c: Vector((c.x - 3.0, (WIN[2] - c.y) * (0.2 if b is K[1] else 8), (zm - c.z) * (0.2 if b is K[1] else 8))))
             if shut: faces('blind', [p[:] for p in loop(0.29, 0.41, 0.09, 0.028)], [tuple(range(n))], IN_); box('lining', (onwall(1.70) + 0.02, 1.70, zm), (0.014, 0.018, 0.09), 0.004)
             else:
-                Z = loop(0.24, 0.36, 0.075, 0.115); faces('lining', [p[:] for p in K[-1] + Z], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], lambda c: Vector((0, WIN[2] - c.y, zm - c.z))); faces('glass', [p[:] for p in Z], [tuple(range(n))], IN_)
-                box('blind', (onwall(WIN[2] + 0.17) + 0.03, WIN[2] + 0.165, zm), (0.008, 0.06, 0.27), 0.003)
+                Z = loop(0.24, 0.36, 0.075, 0.115); faces('lining', [p[:] for p in K[-1] + Z], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], lambda c: Vector((0, WIN[2] - c.y, zm - c.z))); faces('shade', [p[:] for p in Z], [tuple(range(n))], IN_)   # (its blind down as well, the day behind it: black panes hid a man's outline)
         return
     pull('lining', WALL[:4] if kit.Q == 0 else [WALL[0], WALL[2], WALL[3]], [0, -BAY]) if kit.Q != 2 else None
     if kit.Q == 2: return pull('lining', [WALL[0], WALL[3], WALL[-1]], [0, -BAY])
@@ -389,11 +388,11 @@ def front(z0, z1):
     if not hi(): return
     for s in (1, -1):   # the door's inside
         zd = -17.2; pull_ = lambda m, p, a, b: faces(m, [(s * x, y, z) for z in (a, b) for x, y in p], [(i, i + 1, len(p) + i + 1, len(p) + i) for i in range(len(p) - 1)], lambda c: (-c.x, 0.5, 0)); pull_('bin', [(1.59, 0.38), (1.655, 0.62), (1.775, 1.0), (1.82, 1.45), (1.76, 2.15)], zd - 0.43, zd + 0.43); [pull_('dark', [(x - 0.003, y) for x, y in WALL], zd + q * 0.44 - 0.006, zd + q * 0.44 + 0.006) for q in (-1, 1)]; box('alu', (s * 1.73, 1.25, zd), (0.05, 0.09, 0.4), 0.015); box('dark', (s * 1.78, 1.78, zd), (0.05, 0.24, 0.2), 0.03); box('bin', (s * 1.62, 0.7, zd), (0.12, 0.36, 0.7), 0.03)
-    w = z1 + 0.012   # the galley's cupboards, the cockpit's door
-    box('bin', (0.0, 1.36, w), (0.74, 2.0, 0.03), 0.01); [box('dark', (x, 1.36, w - 0.004), (0.014, 2.02, 0.036), 0.0) for x in (-0.38, 0.38)]; box('dark', (0, 2.37, w - 0.004), (0.77, 0.014, 0.036), 0.0); box('alu', (0.29, 1.32, w + 0.02), (0.04, 0.16, 0.03), 0.008); box('dark', (0, 1.9, w + 0.014), (0.03, 0.03, 0.02), 0.01)
+    w = z1 + 0.012   # the galley's cupboards, the cockpit's door: pale, their joints fine, as a man at the cabin's end is seen against them
+    box('bin', (0.0, 1.36, w), (0.74, 2.0, 0.03), 0.01); [box('seam', (x, 1.36, w - 0.004), (0.008, 2.02, 0.036), 0.0) for x in (-0.375, 0.375)]; box('seam', (0, 2.365, w - 0.004), (0.758, 0.008, 0.036), 0.0); box('alu', (0.29, 1.32, w + 0.02), (0.04, 0.16, 0.03), 0.008); box('seam', (0, 1.9, w + 0.014), (0.03, 0.03, 0.02), 0.01)
     for x, ys in ((0.72, (0.38, 1.38, 1.44, 1.95, 2.01, 2.55)), (1.22, (0.38, 1.38, 1.44, 1.95, 2.01, 2.4)), (-0.72, (0.38, 1.38, 1.44, 1.95, 2.01, 2.55)), (-1.22, (0.38, 1.38, 1.44, 1.95, 2.01, 2.4))):
-        for a, b in zip(ys[::2], ys[1::2]): box('bin', (x, (a + b) / 2, w), (0.46, b - a, 0.03), 0.01); box('dark', (x, b - 0.07, w + 0.016), (0.12, 0.03, 0.012), 0.006)
-    box('dark', (0, 1.41, z1 + 0.004), (2.9, 2.1, 0.006), 0.0)
+        for a, b in zip(ys[::2], ys[1::2]): box('bin', (x, (a + b) / 2, w), (0.49, b - a + 0.05, 0.03), 0.01); box('seam', (x, b - 0.07, w + 0.016), (0.12, 0.02, 0.012), 0.006)
+    box('seam', (0, 1.41, z1 + 0.004), (2.9, 2.1, 0.006), 0.0)
 def hanging(T, k):
     """what hangs out of a torn end: blankets, wires, the air duct"""
     r = random.Random(90 + k); z = T.z + T.way * T.W; w = -T.way
@@ -440,10 +439,10 @@ def tail():
     # the pressure bulkhead's dome behind the tear, its ribs
     zb = hz + (0.02 if hi() else 0.0); y = lambda z: CONE.y(z); k = CONE.r(zb) / 2.0; A = [i / 72 * math.tau for i in range(72)] if hi() else [rad(f) for f in (*TORN['tail'].ring(), 180.0, *(-x for x in reversed(TORN['tail'].ring()[1:])))]; n = len(A)
     rr = L_([1.98, 1.9, 1.7, 1.4, 1.05, 0.7, 0.35], [2.0, 1.4, 0.75], [2.0, 0.9], [2.0]); bow = lambda r: zb + 0.5 * (1 - min(1.0, r / 1.98) ** 2)
-    V = [(math.sin(a) * r * k, y(zb) + math.cos(a) * r * k, bow(r)) for r in rr for a in A] + [(0, y(zb), bow(0))]; m = len(rr); faces('primer', V, [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(m - 1) for j in range(n)] + [((m - 1) * n + j, (m - 1) * n + (j + 1) % n, m * n) for j in range(n)], lambda _: FWD)
+    V = [(math.sin(a) * r * k, y(zb) + math.cos(a) * r * k, bow(r)) for r in rr for a in A] + [(0, y(zb), bow(0))]; m = len(rr); faces('pale' if hi() else 'primer', V, [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(m - 1) for j in range(n)] + [((m - 1) * n + j, (m - 1) * n + (j + 1) % n, m * n) for j in range(n)], lambda _: FWD)
     if hi():
         for i in range(18):
-            a = i / 18 * math.tau; P = [Vector((math.sin(a) * r * k, y(zb) + math.cos(a) * r * k, zb + 0.5 * (1 - (r / 1.98) ** 2) - 0.002)) for r in np.linspace(1.93, 0.25, 9)]; strap('primer', P, [Vector((0, 0, -1))] * 9, [(-0.03, -0.004), (0.03, -0.004), (0.022, 0.006), (0.009, 0.03), (-0.009, 0.03), (-0.022, 0.006)])
+            a = i / 18 * math.tau; P = [Vector((math.sin(a) * r * k, y(zb) + math.cos(a) * r * k, zb + 0.5 * (1 - (r / 1.98) ** 2) - 0.002)) for r in np.linspace(1.93, 0.25, 9)]; strap('pale', P, [Vector((0, 0, -1))] * 9, [(-0.03, -0.004), (0.03, -0.004), (0.022, 0.006), (0.009, 0.03), (-0.009, 0.03), (-0.022, 0.006)])
         for x, y_, q in ((0.5, 2.1, 0.12), (-0.7, 1.7, 0.09), (0.3, 0.9, 0.07)): lathe('alu', [(q + 0.03, 0), (q + 0.03, 0.02), (q, 0.025), (q - 0.01, 0.12), (q - 0.03, 0.12), (q - 0.03, 0.01), (0, 0.01)], along((x, y_, zb + 0.5 * (1 - ((x * x + (y_ - y(zb)) ** 2) / 3.9)) - 0.01), FWD), 28)
     for x, y_, q in ((-0.35, 2.55, 0.6), (0.75, 2.6, 0.45), (0.1, 1.6, 0.5), (-0.8, 1.2, 0.4)): wire([(x, y_, zb + 0.3), (x + 0.03, y_ - 0.02, zb - 0.25), (x + 0.1, y_ - q * 0.55, zb - 0.45), (x + 0.03, y_ - q, zb - 0.33)], 0.014)
     drape('quilt', [(0.9, 2.55, zb + 0.05), (0.95, 2.45, zb - 0.4), (1.0, 1.9, zb - 0.5), (0.95, 1.5, zb - 0.45)], (1, 0, 0.1), 0.5); drape('quilt', [(-0.5, 2.95, zb + 0.05), (-0.5, 2.9, zb - 0.35), (-0.55, 2.5, zb - 0.45)], (1, 0, -0.1), 0.45)
@@ -552,7 +551,7 @@ def build(): parts(); return kit.finish()
 # ---- its paint ----------------------------------------------------------------------------------------------------------------------
 NAVY, WHITE = (0.03, 0.085, 0.24), (0.72, 0.72, 0.69)
 def paints(P):
-    works.paints(P, {}); P.ROOMY = ('lining', 'bin', 'blind', 'carpet', 'cloth', 'mask', 'zinc', 'quilt', 'duct', 'wire')   # (the cabin's light enough to see a man against its walls)
+    works.paints(P, {}); P.ROOMY = ('lining', 'bin', 'blind', 'shade', 'seam', 'pale', 'carpet', 'cloth', 'mask', 'zinc', 'quilt', 'duct', 'wire')   # (the cabin's light enough to see a man against its walls)
     if hasattr(P, 'wreck'): return
     P.wreck = base_ = P.surface
     def attr(t, k): return t.n('Attribute', attribute_type='OBJECT', attribute_name=k).outputs['Fac']
@@ -579,6 +578,9 @@ def paints(P):
             a, b = t.noise(1.9, 6, 0.68), t.noise(70, 4, 0.7); c = (0.9, 0.885, 0.845) if n == 'lining' else (0.9, 0.895, 0.875); c = t.mix(t.mul(t.step(a, 0.45, 0.78), 0.3), c, (0.68, 0.62, 0.52)); ao = t.ao(0.06); c = t.mix(t.mul(t.step(ao, 0.92, 0.45), 0.65), c, (0.1, 0.085, 0.065)); run = t.noise(1.0, 5, 0.7, t.fall(9, 0.9)); c = t.mix(t.mul(t.step(run, 0.56, 0.78), 0.3), c, (0.3, 0.25, 0.18))
             q = t.mul(soot(t), 0.8); low = t.step(t.height(), 0.7, 0.35); c = t.mix(t.mul(low, t.mul(a, 0.7)), c, (0.32, 0.26, 0.18)); return t.mix(q, c, (0.03, 0.027, 0.023)), 0.0, t.add(0.5, t.mul(b, 0.25)), 0.0, t.mul(b, 0.1)
         if n == 'blind': return t.mix(t.noise(6, 4, 0.6), (0.8, 0.78, 0.72), (0.68, 0.65, 0.57)), 0.0, 0.55, 0.0, 0.0
+        if n == 'shade': return t.mix(t.noise(6, 4, 0.6), (0.92, 0.9, 0.84), (0.82, 0.79, 0.71)), 0.0, 0.55, 0.0, 0.0
+        if n == 'seam': return (0.42, 0.41, 0.39), 0.0, 0.7, 0.0, 0.0
+        if n == 'pale': f, g = t.noise(2.2, 6, 0.68), t.noise(60, 4, 0.7); c = t.mix(t.mul(t.step(f, 0.48, 0.78), 0.35), (0.86, 0.88, 0.78), (0.6, 0.6, 0.46)); ao = t.ao(0.06); return t.mix(t.mul(t.step(ao, 0.92, 0.45), 0.5), c, (0.16, 0.16, 0.1)), 0.0, t.add(0.5, t.mul(g, 0.2)), 0.0, t.mul(g, 0.1)   # (a bulkhead's primer; the soldier in the aft cabin's far end stands before it)
         if n == 'glass': f = t.noise(9, 6, 0.75); return t.mix(t.step(f, 0.5, 0.75), (0.018, 0.022, 0.026), (0.09, 0.085, 0.075)), 0.0, t.add(0.14, t.mul(f, 0.4)), 0.0, 0.0
         if n == 'pane': return surface(t, 'glass')
         if n == 'carpet':
@@ -602,9 +604,10 @@ def dress(P, give=None):
         if o.get('joint') in LOOK_:
             for k, v in zip(('white', 'tore', 'torn', 'end'), LOOK_[o['joint']]): o[k] = float(v)
     P.dress(give)
-PLAIN = dict(works.PLAIN, livery=(*NAVY, 0.4, 0), primer=(0.28, 0.32, 0.13, 0.6, 0), alu=(0.5, 0.5, 0.5, 0.4, 0.5), lip=(0.6, 0.6, 0.6, 0.3, 0.8), lining=(0.86, 0.845, 0.8, 0.6, 0), bin=(0.88, 0.87, 0.85, 0.5, 0), blind=(0.75, 0.73, 0.67, 0.5, 0), glass=(0.02, 0.025, 0.03, 0.15, 0), carpet=(0.43, 0.445, 0.47, 0.95, 0), zinc=(0.5, 0.54, 0.32, 0.6, 0), soil=(0.15, 0.11, 0.07, 0.95, 0), quilt=(0.55, 0.47, 0.28, 0.5, 0),
+PLAIN = dict(works.PLAIN, livery=(*NAVY, 0.4, 0), primer=(0.28, 0.32, 0.13, 0.6, 0), alu=(0.5, 0.5, 0.5, 0.4, 0.5), lip=(0.6, 0.6, 0.6, 0.3, 0.8), lining=(0.86, 0.845, 0.8, 0.6, 0), bin=(0.88, 0.87, 0.85, 0.5, 0), blind=(0.75, 0.73, 0.67, 0.5, 0), shade=(0.87, 0.85, 0.78, 0.5, 0), seam=(0.42, 0.41, 0.39, 0.7, 0), pale=(0.8, 0.82, 0.7, 0.5, 0), glass=(0.02, 0.025, 0.03, 0.15, 0), carpet=(0.43, 0.445, 0.47, 0.95, 0), zinc=(0.5, 0.54, 0.32, 0.6, 0), soil=(0.15, 0.11, 0.07, 0.95, 0), quilt=(0.55, 0.47, 0.28, 0.5, 0),
     duct=(0.45, 0.44, 0.42, 0.5, 0), fabric=(0.04, 0.075, 0.16, 0.9, 0), cloth=(0.55, 0.53, 0.48, 0.9, 0), wire=(0.3, 0.2, 0.05, 0.6, 0), mask=(0.75, 0.42, 0.03, 0.5, 0), fan=(0.14, 0.14, 0.15, 0.4, 0.6), spinner=(0.06, 0.062, 0.066, 0.4, 0), cowl=(*WHITE, 0.4, 0), dome=(0.3, 0.31, 0.32, 0.5, 0), burnt=(0.13, 0.115, 0.1, 0.5, 0.6), paint=(*WHITE, 0.4, 0))
 FLOOR, CAMO = 0.0, 'vael'
+APART = 40.0   # (metres between its parts as they're baked: at 20 the tail stood in the front cabin's nose, and shaded its end wall)
 PLACE = {'tail': (0, 0, 1.4), 'aft': (12, 0, 0), 'fwd': (35, 0, -1.2), 'wing': (26, 0, -3), 'engine': (45, 0, 8)}   # as wreckColliders has them
 VIEWS = dict(all=((14, 9, 34), (27, 1.5, -1), 24), aft=((8.2, 1.9, 5.6), (13.0, 1.4, 0.2), 28), seatsf=((36.6, 1.85, -1.6), (40.2, 1.0, 0.1), 26), front=((49.5, 1.95, -1.2), (54.0, 1.45, -1.2), 22), mouth=((9.3, 1.75, 0.3), (15, 1.5, 0), 26), cabin=((15.4, 1.95, 0.2), (24, 1.5, 0), 20), out=((24.4, 1.95, 0.1), (14, 1.5, 0), 20), fwd=((30.6, 1.9, 2.6), (37.0, 1.5, -1.0), 28), cabinf=((38.0, 1.95, -1.1), (54, 1.4, -1.2), 20), side=((46, 2.6, 13), (46, 1.6, -1.2), 26), nose=((63.5, 2.2, 5.0), (56.0, 1.3, -1.2), 34), tail=((-7, 3.2, 11), (4.0, 4.2, 1.4), 28), bulk=((13.6, 1.8, 4.2), (8.6, 1.5, 1.4), 34), wing=((31.6, 3.6, 2.4), (28.6, 0.3, -7.5), 26), root=((32.5, 1.3, -0.2), (29.4, 0.4, -3.6), 34), engine=((41.6, 1.9, 11.2), (45.0, 1.2, 8.0), 34), core=((47.2, 2.2, 11.6), (45.1, 1.4, 8.4), 40), seats=((41.0, 1.8, -1.9), (43.6, 1.0, 0.3), 30))
 def assemble(by, B):
