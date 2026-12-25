@@ -763,7 +763,7 @@ function drawSoldier(p, key) {
   st.dtAcc = (st.dtAcc || 0) + dtF;
   // its detail level now, before it's animated: a mid or far mesh built skinned to the body bones alone (the fingers'
   // grip baked in, the face on the head: build_characters.py) is animated on those 21 of 67 bones
-  const lod = soldierLod(p, dist, key, seen), body = !!def.lods?.[lod]?.body;
+  const lod = soldierLod(p, dist, key, seen, def.lods?.length), body = !!def.lods?.[lod]?.body;
   const state = (dead >= 0.5 ? 1 : 0) | (p.seated ? 2 : 0) | (p.wheel ? 4 : 0) | ((p.weapon || 0) << 3) | (body ? 1 << 12 : 0);   // (with the class: st.def; body: a palette for a body mesh has no fingers or face)
   const due = soldierPoseDue(st, G.time, iv);
   // a body come to rest (st.lying, set below as its pose is worked out): its last pose carried as it lies, not worked
@@ -1101,8 +1101,9 @@ function lookNear(d) {
   const c = renderer?.cam, base = (settings.fov * Math.PI) / 180;
   return c && c.fov && c.fov < base ? d * Math.tan(c.fov / 2) / Math.tan(base / 2) : d;
 }
+const TINY_PX = 14;   // (and the height under which a soldier is drawn with his lightest level, ~500 triangles, where his class has one)
 const SOLDIER_H = 1.8, MID_PX = [35, 50];   // (soldierLod: the height on screen, px, down to which the middle level is drawn - high, other presets)
-function soldierLod(p, d, key, seen) {
+function soldierLod(p, d, key, seen, levels = 3) {
   const k = cpu.c.lodK, vq = viewQuality();
   // (on a desktop at high the full model reaches a little further and to four soldiers at once: a room's worth of a
   // close fight had shown two of them whole and the rest a level down)
@@ -1115,7 +1116,7 @@ function soldierLod(p, d, key, seen) {
   // at a phone's 678x313 17 px tall). Never further than the bands: a taller render doesn't draw more
   const c = renderer?.cam, px = c?.fov && renderer.h ? (SOLDIER_H * renderer.h) / (2 * Math.tan(c.fov / 2) * Math.max(d, 0.1)) : 0;
   const mid = dz < (vq === 'high' ? 34 : 24) * k && (!px || px * k >= MID_PX[vq === 'high' ? 0 : 1]);
-  let lod = dz < reach && fullPick.set.has(key) ? 0 : mid ? 1 : 2;
+  let lod = dz < reach && fullPick.set.has(key) ? 0 : mid ? 1 : px && px < TINY_PX && levels > 3 ? 3 : 2;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
   if (p.lod != null) lod = p.lod;   // dev (BF.debugSoldiers): this soldier's level, whatever the distance
   if (lod === 0 && CHARS?.lean) { wantFullLevel(); lod = 1; }   // (a phone without the full level: the middle one until it's in)
@@ -10789,7 +10790,7 @@ function perfOverlay(dt, simMs, submitMs) {
   const fr = perf.frames.slice().sort((a, b) => a - b), avg = fr.reduce((a, b) => a + b, 0) / fr.length, p99 = fr[Math.floor(fr.length * 0.99)] || 0;
   const g = renderer.gpu, st = renderer.stats, gms = Object.entries(g.ms);
   const dynN = dyn.buckets.reduce((a, b) => a + b.n, 0);
-  const trees = renderer.foliage.reduce((a, f) => a + f.meshes[0].count + f.meshes[1].count, 0);
+  const trees = renderer.foliage.reduce((a, f) => a + f.meshes.reduce((n, m) => n + m.count, 0), 0);
   perf.el.textContent = [
     `${(1000 / avg).toFixed(0)} fps   avg ${avg.toFixed(1)} ms   p99 ${p99.toFixed(1)} ms   res ${Math.round(renderer.dynScale * 100)}%  ${renderer.qualityName}${renderer.relief ? ` relief ${renderer.relief}` : ''}`,
     `CPU  game+build ${perf.sim.toFixed(2)} ms   render submit ${perf.sub.toFixed(2)} ms`,

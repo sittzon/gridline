@@ -198,6 +198,13 @@ const PROP_LOD_PX = [250, 80];
 // distance alone left a sparse scene's distant trees (an island across the strait) at their low cards while its
 // budget went to nothing (BF.bench 'treeLodRing' brings the ring back)
 const TREE_NEAR_K = 0.033, TREE_NEAR_MIN_PX = 40, TREE_NEAR_KEEP = 1.25;
+// Never fewer than TREE_NEAR_LEAST: a phone's 8 had left trees 400 pixels tall to the low-card mesh. A tree changes mesh
+// over TREE_SWAP ms, drawn in both meanwhile, the new one's cards in before the old one's go, and over the last
+// TREE_EDGE of the distance trees are drawn to they come in card by card (TREE_VS): each had been one frame's pop.
+// That distance is the same on every preset and step: on the light ones trees 110-165 m off had stood up out of nothing
+// as you walked. What far trees cost there is held down by drawing them as pictures (level 2, bakeTrees), under q.treeTiny
+// pixels across (a bush 0.4 of it)
+const TREE_NEAR_LEAST = 28, TREE_SWAP = 550, TREE_EDGE = 0.22;
 const INTERIOR_DIST = 30;   // furniture inside a whole house is drawn within this of the camera (or with the camera in that house)
 // The water plane's tiles (m): one drawn only where water can show. Drawn whole, the plane was rasterized under all
 // the land in view (half a street-level frame), every pixel depth-tested and thrown away (seen with the editor's
@@ -210,9 +217,9 @@ export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (old
 const RANK = { low: 0, medium: 1, high: 2 };
 export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
-  low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512, lights: 6 },   // lights: point and spot lights at once (each pixel near them looks them up: the night's dearest work on a phone)
-  medium: { scale: 0.85, msaa: 2, ao: true, beams: 10, beamDiv: 2, reflect: 12, shadow: 2048, softShadow: true, grass: 104, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
-  high: { scale: 1.0, msaa: 4, ao: true, beams: 16, beamDiv: 2, reflect: 16, shadow: 2048, softShadow: true, grass: 144, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // beams: the sun beams' steps a pixel, at 1 / beamDiv of the render size a side (beams.js: desktops alone). smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
+  low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 440, bushDist: 150, lodDist: 30, treeTiny: 100, clouds: 512, lights: 6 },   // lights: point and spot lights at once (each pixel near them looks them up: the night's dearest work on a phone)
+  medium: { scale: 0.85, msaa: 2, ao: true, beams: 10, beamDiv: 2, reflect: 12, shadow: 2048, softShadow: true, grass: 104, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 440, bushDist: 170, lodDist: 45, treeTiny: 90, clouds: 768, smoothGround: true },
+  high: { scale: 1.0, msaa: 4, ao: true, beams: 16, beamDiv: 2, reflect: 16, shadow: 2048, softShadow: true, grass: 144, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 440, bushDist: 190, lodDist: 65, treeTiny: 80, clouds: 1024, smoothGround: true },   // beams: the sun beams' steps a pixel, at 1 / beamDiv of the render size a side (beams.js: desktops alone). smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
 };
 // TAA's reactive mask (maskTex): the scene's draw buffers with it written or not (constants of WebGL2's, 0x8CE0 = COLOR_ATTACHMENT0)
 const MASK_ON = [0x8CE0, 0x8CE1], MASK_OFF = [0x8CE0, 0];
@@ -228,12 +235,12 @@ export const RELIEF = [
   null,                                                                         // 0: the preset as chosen
   { rays: 0, bloomDrop: 1, beamsMax: 8, reflectMax: 12 },                                       // 1: no light shafts, one bloom level less, the sun beams at a quarter size with half the steps
   { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65, beamsMax: 0, reflectMax: 8 },                // 2: no sun beams, 2x MSAA, shadows every other frame, a smaller dense grass field
-  { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3, ao: false, reflectMax: 0 },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke, no ambient occlusion
-  { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75, shortFade: true, smoothGround: false },   // 4: cheaper shadows (and short re-cast fades), nearer grass and trees, the coarse ground all the way in
+  { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.85, lodK: 0.7, partCap: 0.3, ao: false, reflectMax: 0 },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke, no ambient occlusion
+  { shadowMax: 1024, softShadow: false, grassK: 0.6, shortFade: true, smoothGround: false },   // 4: cheaper shadows (and short re-cast fades), nearer grass, the coarse ground all the way in
   // Further reductions to terrain and weather effects, including on the low preset.
   { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
-  { shadowMax: 512, shadowEvery: 3, bushK: 0.5, treeK: 0.6, grassK: 0.35, compositeLite: true },     // 6: smaller shadows every third frame, nearer foliage, simpler composite
-  { grassK: 0, lodK: 0.45, treeK: 0.5, cloudsMax: 256, bloomDrop: 1 },        // 7: no grass blades, low-card trees early, the coarsest clouds
+  { shadowMax: 512, shadowEvery: 3, bushK: 0.7, grassK: 0.35, compositeLite: true },     // 6: smaller shadows every third frame, nearer bushes, simpler composite
+  { grassK: 0, lodK: 0.45, cloudsMax: 256, bloomDrop: 1 },        // 7: no grass blades, low-card trees early, the coarsest clouds
   // (smoke keeps level 5's density and level 3's size cap from here down; neither touches a smoke grenade's screen -
   // never thinned, never capped - since thinner smoke would let a player on a light step see soldiers it hides from
   // everyone else: a gameplay floor, docs/adaptive-plan.md decision 2)
@@ -255,7 +262,6 @@ export function withRelief(base, level, terrainLite = false) {
     if (r.grassK !== undefined) q.grass = even(base.grass * r.grassK);
     if (r.bushK) q.bushDist = base.bushDist * r.bushK;
     if (r.lodK) q.lodDist = base.lodDist * r.lodK;
-    if (r.treeK) q.treeDist = base.treeDist * r.treeK;
     if (r.compositeLite) q.compositeLite = true;
     if (r.terrainLite) q.terrainLite = true;
     if (r.cloudsMax) q.clouds = Math.min(q.clouds, r.cloudsMax);
@@ -477,6 +483,20 @@ function foliageGeometry(type, seed = 1, lod = 0) {
   return new Float32Array(out);
 }
 
+// A tree far off: its picture (bakeTrees) on a square facing the camera, `half` m either way of its middle, `mid` m up.
+// The vertex: where it stands across and up the square; its type and the middle's height for a normal; part 4 (TREE_VS)
+const cardOf = [];
+function treeCard(type) {
+  if (cardOf[type]) return cardOf[type];
+  const geo = foliageGeometry(type, 7 + type, 0); let r = 0, top = 0;
+  for (let i = 0; i < geo.length; i += 10) { r = Math.max(r, Math.hypot(geo[i], geo[i + 2])); top = Math.max(top, geo[i + 1]); }
+  return (cardOf[type] = { mid: top / 2, half: Math.max(r + top * 0.035, top / 2) * 1.04 });   // (TREE_VS leans a tree up to 3.5% of its height)
+}
+function billboard(type) {
+  const { half, mid } = treeCard(type);
+  return new Float32Array([[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]].flatMap(([x, y]) => [x * half, y * half, 0, type, mid, 0, (x + 1) / 2, (y + 1) / 2, 4, 1]));
+}
+
 // ---------------- the grade's mood ----------------
 // Each biome's mood over the gritty (or vivid) grade, by day (docs/polish-plan.md 3g): sat (saturation), con (contrast
 // about mid-grey over the grade's own, `contrast` in TONE_GLSL), lo / hi (tints of the shadows and the lights) and night (the moonlit blue). The golden hour warms the
@@ -567,6 +587,7 @@ export const PROGRAMS = {
   // the bakes first (deleted once used): the Renderer's constructor runs them, so it waits for these alone - a driver
   // that compiles in the order handed over (one at a time) would otherwise make it wait for every program before them
   leafGen: [SH.LEAFGEN_VS, SH.LEAFGEN_FS],
+  treeBake: [SH.TREE_VS, SH.TREE_FS, '#define BAKE\n'],
   needleGen: [SH.FS_TRI_VS, SH.NEEDLEGEN_FS],
   fieldGen: [SH.FS_TRI_VS, SH.FIELDGEN_FS],
   groundGen: [SH.FS_TRI_VS, SH.GROUNDGEN_FS],
@@ -722,6 +743,7 @@ export class Renderer {
     this.programs = early?.programs || makePrograms(gl, programTable(gl), SH.withHead);
     this.buildGeometry();
     this.bakeLeafAtlas();
+    this.bakeTrees();
     this.bakeGroundDetail();
     this.bakeTerrainFields();
     this.createGroundFx();
@@ -1240,11 +1262,11 @@ export class Renderer {
     this.glassView = mkBoxVAO(this.glassSet.capacity);   // the panes in view and big enough to see (cullStatic): drawn instead of them all
     this.propSets = {};
 
-    // each type has a near mesh and a low-card LOD mesh (distant trees and the shadow pass)
+    // each type has a near mesh, a low-card one (further off, and the shadow pass) and a picture of itself on two triangles (far off: bakeTrees)
     this.foliage = [0, 1, 2, 3, 4, 5].map((type) => {
       const cap = 1;
-      const meshes = [0, 1].map((lod) => {
-        const geo = foliageGeometry(type, 7 + type, lod);
+      const meshes = [0, 1, 2].map((lod) => {
+        const geo = lod === 2 ? billboard(type) : foliageGeometry(type, 7 + type, lod);
         const vao = mkVAO();
         const vb = buf(geo); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32);
         const data = new Float32Array(cap * TREE_STRIDE);
@@ -1443,7 +1465,7 @@ export class Renderer {
         // every field the client gives a tree, in one order (knocked down: fallV, bounced; alight: fire; culled: near),
         // so each group has one or two shapes (skirt trees lack boxId) - added as they came, it had five, and
         // cullFoliageMain kept being thrown away for it ('wrong map')
-        t.fallDir = 0; t.fallTarget = 0; t.fall = 0; t.burn = 0; t.fallV = 0; t.bounced = false; t.fire = null; t.near = false;
+        t.fallDir = 0; t.fallTarget = 0; t.fall = 0; t.burn = 0; t.fallV = 0; t.bounced = false; t.fire = null; t.near = false; t.level = 1; t.folSeen = -1;
       }
       for (const mesh of meshes) {
         mesh.count = 0; mesh.scount = 0;
@@ -2021,6 +2043,48 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     (this.anisoTex ||= []).push(this.leafTex);
+  }
+
+  // The trees' pictures for far off (billboard): each type's near mesh from four sides, level with it and from
+  // SH.TREE_UP up, drawn by the trees' own shader (BAKE: a texel's colour before any light, then its normal in the
+  // picture's own axes and how open it lies, in the other half) at twice the size and halved, everything times its
+  // coverage so the mips blend no background in. 128 texels a tile, 8 across (side, height), 6 types down, twice
+  bakeTrees() {
+    const gl = this.gl, T = 128, B = T * 2, W = T * 8, H = T * 12, prog = this.bakeProgram('treeBake'), tex = this.treeTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, 4, gl.RGBA8, W, H);   // (to 16 texels a tile: smaller, and a tile's neighbours would be in it)
+    const fbo = gl.createFramebuffer(), big = gl.createFramebuffer(), bigTex = gl.createTexture(), depth = gl.createRenderbuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindTexture(gl.TEXTURE_2D, bigTex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, B, B);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, B, B);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, big);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, bigTex, 0); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    prog.use(); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.leafTex); prog.i('uLeafTex', 3);
+    gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.clearColor(0, 0, 0, 0);
+    for (let type = 0; type < FOLIAGE_REF.length; type++) {
+      const geo = foliageGeometry(type, 7 + type, 0), n = geo.length / 10, { mid, half } = treeCard(type), vao = gl.createVertexArray(), vb = gl.createBuffer(), lc = this.leafColors[type];
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, geo, gl.STATIC_DRAW);
+      for (const [l, size, at] of [[0, 3, 0], [1, 3, 12], [2, 2, 24], [3, 2, 32]]) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 40, at); }
+      gl.vertexAttrib4f(4, 0, 0, 0, 0.5); gl.vertexAttrib4f(5, 1, 1, 0, 0);   // (one tree of the mean shade, its size the mesh's own)
+      prog.v3('uLeafColor', lc[0]).v3('uLeafColor2', lc[1]);
+      for (let k = 0; k < 8; k++) {
+        const a = 0.35 + (k >> 1) * Math.PI / 2, up = k & 1 ? SH.TREE_UP : 0, se = Math.sin(up), ce = Math.cos(up), h = [Math.sin(a), 0, Math.cos(a)];
+        const R = [h[2], 0, -h[0]], U = [-h[0] * se, ce, -h[2] * se], F = [h[0] * ce, se, h[2] * ce], s = 1 / half;   // (across, up and toward the camera: TREE_VS's own)
+        prog.m4('uViewProj', new Float32Array([R[0] * s, U[0] * s, -F[0] * s / 3, 0, R[1] * s, U[1] * s, -F[1] * s / 3, 0, R[2] * s, U[2] * s, -F[2] * s / 3, 0, 0, -mid * U[1] * s, mid * F[1] * s / 3, 1]));
+        prog.v3('uBakeR', R).v3('uBakeU', U).v3('uBakeF', F);
+        for (let half2 = 0; half2 < 2; half2++) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, big); gl.viewport(0, 0, B, B); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          prog.f('uBakeN', half2); gl.drawArrays(gl.TRIANGLES, 0, n);
+          const x = k * T, y = (type + half2 * 6) * T;
+          gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo); gl.blitFramebuffer(0, 0, B, B, x, y, x + T, y + T, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+        }
+      }
+      gl.bindVertexArray(null); gl.deleteVertexArray(vao); gl.deleteBuffer(vb);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fbo); gl.deleteFramebuffer(big); gl.deleteTexture(bigTex); gl.deleteRenderbuffer(depth); gl.deleteProgram(prog.p);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindTexture(gl.TEXTURE_2D, tex); gl.generateMipmap(gl.TEXTURE_2D);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   }
 
   // The terrain's large-scale noise fields over the whole map (FIELDGEN_FS), baked once: four texture channels instead
@@ -3635,49 +3699,66 @@ export class Renderer {
   // the main pass's trees and bushes: those in view, the largest on screen at the near mesh (TREE_NEAR_K)
   cullFoliageMain() {
     const gl = this.gl, cam = this.cullPos || this.camPos, ring = !!this.skip?.treeLodRing;
-    const pk = this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2)), lodDist = this.q.lodDist;
-    const V = this.folVis || (this.folVis = { t: [], g: [], s: new Float32Array(1024), sort: new Float32Array(1024) });
+    const pk = this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2)), lodDist = this.q.lodDist, tiny = this.q.treeTiny || 0;
+    const V = this.folVis || (this.folVis = { t: [], g: [], s: new Float32Array(1024), e: new Float32Array(1024), far: new Uint8Array(1024), sort: new Float32Array(1024) });
     let n = 0;
     for (let g = 0; g < this.foliage.length; g++) {   // what's in view, with its size on screen
       const f = this.foliage[g];
       const maxD = (f.type === 3 ? this.q.bushDist : this.q.treeDist) * (1 + this.overhead * 1.5);
       const cells = f.cellsOf === f.list ? f.cells : this.foliageCells(f);
-      const maxD2 = maxD * maxD;
+      const maxD2 = maxD * maxD, whole = ring ? maxD : maxD * (1 - TREE_EDGE);   // (whole: up to where they stand with all their cards)
       for (const C of cells) {
         const cx = C.x - cam[0], cz = C.z - cam[2], cd = Math.sqrt(cx * cx + cz * cz);
         if (cd > maxD + C.r) continue;   // (a whole cell out of reach or out of view)
         if (!this.sphereVisible(C.x, C.y, C.z, C.r) || this.landHides(C, cam, C.reach)) continue;
         // a cell wholly in the frustum and wholly in reach: none of its trees needs testing on its own (squared distances
         // where one does: Math.hypot twice and a frustum test a tree, every frame, had been most of r.foliage)
-        const inside = this.sphereInside(C.x, C.y, C.z, C.rIn), near = cd + C.rXZ < maxD;
+        const inside = this.sphereInside(C.x, C.y, C.z, C.rIn), near = cd + C.rXZ < whole;
         for (const t of C.list) {
           const tx = t.x - cam[0], tz = t.z - cam[2], d2 = tx * tx + tz * tz, hh = t.h * 0.55;
           if (!near && d2 > maxD2) continue;
           if (!inside && !this.sphereVisible(t.x, t.y + hh, t.z, t.h * 0.6 + t.r)) continue;
-          let s;
+          const edge = near || ring || d2 <= whole * whole ? 1 : (maxD - Math.sqrt(d2)) / (maxD - whole);
+          let s, far = 0;
           if (t.fall > 0) s = Infinity;   // (falling: always the near mesh)
           else if (ring) { const L = f.type === 3 ? lodDist * 0.5 : lodDist; s = d2 < L * L ? Infinity : 0; }
           else {
             const ty = t.y + hh - cam[1], d3 = Math.max(1, Math.sqrt(d2 + ty * ty)), px = ((t.h * 0.6 + t.r) * 2 * pk) / d3;
             s = px < TREE_NEAR_MIN_PX ? 0 : t.near ? px * TREE_NEAR_KEEP : px;
+            // (not from high over it, nor one burning, whose leaves go card by card; past the size by an eighth before it
+            // goes back)
+            if (px < (f.type === 3 ? tiny * 0.4 : tiny) * (t.level > 1.5 ? 1.12 : 1) && -ty < 1.7 * Math.sqrt(d2) && !t.burn && !t.fire) far = 1;
           }
-          if (n >= V.s.length) { const s2 = new Float32Array(V.s.length * 2); s2.set(V.s); V.s = s2; V.sort = new Float32Array(s2.length); }
-          V.t[n] = t; V.g[n] = g; V.s[n] = s; n++;
+          if (n >= V.s.length) { const s2 = new Float32Array(V.s.length * 2), e2 = new Float32Array(s2.length); far = new Uint8Array(s2.length); s2.set(V.s); e2.set(V.e); far.set(V.far); V.s = s2; V.e = e2; V.far = far; V.sort = new Float32Array(s2.length); }
+          V.t[n] = t; V.g[n] = g; V.s[n] = s; V.e[n] = edge; V.far[n] = far; n++;
         }
       }
     }
-    const N = Math.max(8, Math.round(TREE_NEAR_K * lodDist * lodDist));
+    const N = Math.max(TREE_NEAR_LEAST, Math.round(TREE_NEAR_K * lodDist * lodDist));
     const treeCut = ring ? 1 : this.foliageCut(V, n, false, N), bushCut = ring ? 1 : this.foliageCut(V, n, true, Math.round(N * 0.5));
-    for (const f of this.foliage) { f.meshes[0].count = 0; f.meshes[1].count = 0; }
+    for (const f of this.foliage) for (const m of f.meshes) m.count = 0;
+    // (by the clock on the wall, not the game's: a benchmark holds that still; a slow frame no more than 50 ms of it. A
+    // tree that wasn't in view the frame before has its mesh at once)
+    const now = performance.now(), step = Math.min(50, now - (this.folAt || 0)) / TREE_SWAP, at = this.folFrame = (this.folFrame || 0) + 1;
+    this.folAt = now;
     for (let i = 0; i < n; i++) {
-      const t = V.t[i], f = this.foliage[V.g[i]], toNear = V.s[i] >= (f.type === 3 ? bushCut : treeCut) && V.s[i] > 0;
+      const t = V.t[i], f = this.foliage[V.g[i]], toNear = V.s[i] >= (f.type === 3 ? bushCut : treeCut) && V.s[i] > 0, want = toNear ? 0 : V.far[i] ? 2 : 1;
       t.near = toNear;
-      const m = toNear ? f.meshes[0] : f.meshes[1], D = m.data, o = m.count++ * TREE_STRIDE;
-      D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15);   // (how burnt, in whole steps over the seed's fraction: TREE_VS)
-      D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fallDir;
+      if (ring || t.fall > 0 || t.folSeen !== at - 1) t.level = want;
+      else t.level = want > t.level ? Math.min(want, t.level + step) : Math.max(want, t.level - step);
+      t.folSeen = at;
+      const L = Math.floor(t.level), k = t.level - L;   // (between two meshes, k of the way from L to the next)
+      this.layTree(f.meshes[L], t, V.e[i] * Math.min(1, (1 - k) / 0.6));
+      if (k > 0) this.layTree(f.meshes[L + 1], t, V.e[i] * Math.min(1, k / 0.6));
       V.t[i] = null;   // (no reference kept past the frame)
     }
     for (const f of this.foliage) for (const m of f.meshes) if (m.count) { gl.bindBuffer(gl.ARRAY_BUFFER, m.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.data, 0, m.count * TREE_STRIDE); }
+  }
+  // a tree's instance in a mesh's list, with `share` of its cards
+  layTree(m, t, share) {
+    const D = m.data, o = m.count++ * TREE_STRIDE;
+    D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15);   // (how burnt, in whole steps over the seed's fraction: TREE_VS)
+    D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fall > 0 ? t.fallDir : 1 - share;   // (a standing tree's last: the share of its cards left out)
   }
   // the size on screen a tree needs to be among the `budget` largest (trees, or bushes) in view: the cut
   foliageCut(V, n, bush, budget) {
@@ -3717,7 +3798,7 @@ export class Renderer {
         const m = toNear ? near : far;
         const D = m.data, o = (toNear ? nn++ : nf++) * TREE_STRIDE;
         D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15);   // (how burnt, in whole steps over the seed's fraction: TREE_VS)
-        D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fallDir;
+        D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fall > 0 ? t.fallDir : 0;
       }
       }
       near.scount = nn; far.scount = nf;
@@ -3759,14 +3840,25 @@ export class Renderer {
       const lc = this.leafColors[f.type];
       p.v3('uLeafColor', lc[0]).v3('uLeafColor2', lc[1]);
       for (const m of f.meshes) {
+        if (m === f.meshes[2]) continue;
         const count = shadow ? m.scount : m.count;
         if (!count || (this.skip?.farTrees && m !== f.meshes[0])) continue;   // (BF.bench 'farTrees': without the low-card trees - what impostors could save at most)
-        if (this.lodLive && p !== this.programs.treeD) this.lodTint(p, m === f.meshes[0] ? 0 : 2, 'foliage', count);   // (near cards, or the low-card mesh)
+        if (this.lodLive && p !== this.programs.treeD) this.lodTint(p, f.meshes.indexOf(m), 'foliage', count);   // (near cards, or the low-card mesh)
         gl.bindVertexArray(shadow ? m.svao : m.vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, m.verts, count);
         this.stats.draws++; this.stats.tris += (m.verts / 3) * count;
       }
     }
+    if (shadow || this.skip?.farTrees) return;
+    gl.bindTexture(gl.TEXTURE_2D, this.treeTex);   // (the pictures, by the sprays' own sampler)
+    for (const f of this.foliage) {
+      const m = f.meshes[2];
+      if (!m.count) continue;
+      if (this.lodLive && p !== this.programs.treeD) this.lodTint(p, 2, 'foliage', m.count);
+      gl.bindVertexArray(m.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, m.verts, m.count);
+      this.stats.draws++; this.stats.tris += (m.verts / 3) * m.count;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.leafTex);
   }
 
   // A frame for play (main.js; a benchmark calls render itself): a pass that throws is left out - the frame drawn again at

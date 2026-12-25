@@ -2018,16 +2018,21 @@ layout(location=1) out vec4 oMask;
 #else
 #define VEL_OUT
 #endif`;
+// how far up the trees' pictures from above are taken (renderer.js bakeTrees)
+export const TREE_UP = 0.7;
 export const TREE_VS = /* glsl */ `
+#define SIN_UP ${Math.sin(TREE_UP).toFixed(5)}
+#define COS_UP ${Math.cos(TREE_UP).toFixed(5)}
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec2 aUV;
 layout(location=3) in vec2 aPart;    // part, ao
 layout(location=4) in vec4 iPos;     // x,y,z, seed (fraction) + how burnt (whole part: 0..15, wildfire in main.js)
-layout(location=5) in vec4 iScale;   // uniform scale, xz scale, fall angle, fall dir
+layout(location=5) in vec4 iScale;   // uniform scale, xz scale, fall angle, fall dir (standing, fall angle 0: the share of its cards left out)
 uniform mat4 uViewProj;
 uniform float uTime;
 uniform vec4 uWind;
+uniform vec3 uCamPos;
 uniform vec4 uBenders[4]; // x, z, radius, strength: helicopter rotor downwash
 centroid out vec3 vWorld; centroid out vec3 vNormal; centroid out vec2 vUV; out float vPart; out float vSeed; centroid out float vAO; out float vBurn;
 ${VEL_VS}
@@ -2075,8 +2080,27 @@ vec3 treeAt(float tm, vec4 wd, out vec3 n){
 }
 void main(){
   float seed = fract(iPos.w), burn = floor(iPos.w) / 15.0; vec3 n;
+#if !defined(BAKE)
+  if (aPart.x > 3.5) {   // a picture of a tree (renderer.js bakeTrees, billboard), upright and turned to the camera
+    vec3 mid = iPos.xyz + vec3(0.0, aNormal.y * iScale.x, 0.0), to = uCamPos - mid;
+    float l = max(length(to.xz), 0.01), up = step(0.36 + (seed - 0.5) * 0.24, atan(to.y, l));   // (level with it, or from above: not all changing over at once)
+    float se = up * SIN_UP, ce = mix(1.0, COS_UP, up);
+    vec3 h = vec3(to.x / l, 0.0, to.z / l), r = vec3(h.z, 0.0, -h.x);
+    vWorld = mid + r * aPos.x * iScale.y + (vec3(0.0, ce, 0.0) - h * se) * aPos.y * iScale.x;
+    vNormal = vec3(r.x, se, r.z); vPart = aPart.x; vSeed = seed; vAO = 1.0; vBurn = iScale.w;   // (its axes; the share of it left out)
+    vUV = (vec2(floor(fract(seed * 13.7) * 4.0) * 2.0 + up, aNormal.x) + aUV) / vec2(8.0, 12.0);
+    gl_Position = uViewProj * vec4(vWorld, 1.0);
+#ifdef VEL
+    vPrev = (uPrevVp * vec4(vWorld, 1.0)).xyw;
+#endif
+    return;
+  }
+#endif
   vWorld = treeAt(uTime, uWind, n); vNormal = n; vUV = aUV; vPart = aPart.x; vSeed = seed; vAO = aPart.y; vBurn = burn;
   gl_Position = uViewProj * vec4(vWorld, 1.0);
+  // coming in or changing mesh (renderer.js TREE_SWAP, TREE_EDGE): card by card, spread evenly over the crown (a card is
+  // six vertices in a row), its wood in one while the crown is thin: left out, a card is past the far plane
+  if (iScale.z <= 0.0 && iScale.w > 0.0 && (aPart.x < 0.5 || aPart.x > 2.5 ? iScale.w > 0.7 : fract(float(gl_VertexID / 6) * 0.618034 + seed) < iScale.w)) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
 #ifdef VEL
   { vec3 n0; vPrev = (uPrevVp * vec4(treeAt(uTimeP, uWindP, n0), 1.0)).xyw; }
 #endif
@@ -2087,6 +2111,9 @@ ${COMMON}
 centroid in vec3 vWorld; centroid in vec3 vNormal; centroid in vec2 vUV; in float vPart; in float vSeed; centroid in float vAO; in float vBurn;
 uniform vec3 uLeafColor;
 uniform vec3 uLeafColor2;
+#ifdef BAKE
+uniform vec3 uBakeR, uBakeU, uBakeF; uniform float uBakeN;
+#endif
 layout(location=0) out vec4 outColor;
 ${VEL_FS}
 uniform float uCut;        // (SHADOW: the leaf mask's cut, shadow map or depth pre-pass)
@@ -2107,7 +2134,7 @@ float foliageMask(vec2 uv, float row, out float tint, out float shade, out float
 }
 void main(){
   vec3 n = normalize(gl_FrontFacing ? vNormal : vNormal);
-  float alpha = 1.0, tint = 0.5, shade = 0.55, wood = 0.0, sel = 0.0;
+  float alpha = 1.0, tint = 0.5, shade = 0.55, wood = 0.0, sel = 0.0, open = vAO;   // (open: how far out in the crown)
   vec3 alb;
   float barkH = 0.0, rough = 0.0;
   if (vPart < 0.5) {
@@ -2122,6 +2149,21 @@ void main(){
     alb = mix(alb, vec3(0.13, 0.19, 0.06), moss * 0.75);
     alb = mix(alb, vec3(0.5, 0.52, 0.44), smoothstep(0.8, 0.86, vnoise(vUV * vec2(22.0, 31.0) + 4.0)) * 0.5);
     rough = 1.0;
+  } else if (vPart > 3.5) {   // a picture of a tree: its colour before any light, its normal by the picture's axes
+    vec4 a = texture(uLeafTex, vUV), b = texture(uLeafTex, vUV + vec2(0.0, 0.5));
+    vec2 px = vUV * vec2(textureSize(uLeafTex, 0));
+    alpha = a.a * (1.0 + max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px))))) * 0.28);
+    if (vBurn > 0.0) alpha *= step(vBurn, hash12(floor(vUV * vec2(160.0, 240.0)) + vSeed * 7.0));   // coming in, leaf by leaf
+#ifdef SHADOW
+    if (alpha < uCut) discard;
+    outColor = vec4(1.0, 1.0, 1.0, clamp((alpha - uCut) / 0.3, 0.0, 1.0)); return;
+#endif
+    float k = 1.0 / max(a.a, 0.02);
+    alb = a.rgb * k; alb *= alb * (0.75 + 0.5 * vSeed);
+    vec3 q = b.rgb * k * 2.0 - 1.0, r = normalize(vec3(vNormal.x, 0.0, vNormal.z)), h = vec3(-r.z, 0.0, r.x);
+    float se = vNormal.y, ce = sqrt(max(0.0, 1.0 - se * se));
+    n = normalize(r * q.x + (vec3(0.0, ce, 0.0) - h * se) * q.y + (h * ce + vec3(0.0, se, 0.0)) * q.z);
+    open = clamp(b.a * k, 0.0, 1.0);
   } else if (vPart > 2.5) {
     // birch: chalk-white skin with fine lenticel dashes, black scars, a rough dark foot
     float scar = smoothstep(0.6, 0.7, vnoise(vec2(vUV.x * 4.0, vUV.y * 26.0)));
@@ -2167,7 +2209,7 @@ void main(){
 #ifdef SHADOW
   outColor = vec4(1); return;
 #endif
-  if (vPart < 0.5 || vPart > 2.5) {   // bark blackened by the fire: charcoal, cracked into a grid, from the foot up
+  if (vPart < 0.5 || vPart > 2.5 && vPart < 3.5) {   // bark blackened by the fire: charcoal, cracked into a grid, from the foot up
     float ch = smoothstep(0.0, 0.6, vBurn) * (1.0 - smoothstep(vBurn * 0.9, vBurn * 1.3 + 0.1, vUV.y * 0.8));
     float crack = smoothstep(0.35, 0.5, vnoise(vUV * vec2(30.0, 60.0)));
     alb = mix(alb, vec3(0.025, 0.022, 0.02) + vec3(0.05) * crack, ch);
@@ -2176,10 +2218,13 @@ void main(){
 #ifndef AFTER_PRE   // (after the pre-pass the depth test is EQUAL: what it discarded never passes, and without a discard
   if (alpha < 0.35) discard;   // here the GPU can skip every leaf hidden behind a nearer one before shading it)
 #endif
+#ifdef BAKE
+  outColor = uBakeN > 0.5 ? vec4(vec3(dot(n, uBakeR), dot(n, uBakeU), dot(n, uBakeF)) * 0.5 + 0.5, vPart > 0.5 && vPart < 2.5 ? vAO : 0.6) : vec4(sqrt(clamp(alb, 0.0, 1.0)), 1.0);
+#else
   float spec = 0.03, gloss = 10.0;
   if (uSnow > 0.0 && vPart > 0.5) alb = mix(alb, vec3(0.5, 0.52, 0.56), uSnow * smoothstep(0.25, 0.85, n.y) * 0.6);   // snow on the boughs
   wetten(alb, spec, gloss, uWet * 0.6);
-  float ao = vPart > 0.5 ? mix(0.45, 1.0, vAO) : 1.0;
+  float ao = vPart > 0.5 ? mix(0.45, 1.0, open) : 1.0;
   if (rough > 0.0) {   // bark relief: tilt the normal by the slope of the bark's height across the screen
     vec3 dpx = dFdx(vWorld), dpy = dFdy(vWorld);
     vec3 r1 = cross(dpy, n), r2 = cross(n, dpx);
@@ -2192,15 +2237,16 @@ void main(){
   float ndl = max(dot(n, uSunDir), 0.0);
   vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * ao;
   vec3 col = alb * (amb + uSunColor * ndl * sh) + pointLights(alb, n, vWorld);
-  if (vPart > 0.5 && vPart < 2.5) {
+  if (vPart > 0.5 && abs(vPart - 3.0) > 0.5) {
     // translucency: light shining through leaves toward the viewer
     vec3 v = normalize(uCamPos - vWorld);
     float back = pow(max(dot(-v, uSunDir), 0.0), 4.0) * 0.8 + max(dot(-n, uSunDir), 0.0) * 0.25;
-    col += alb * vec3(1.1, 1.25, 0.6) * uSunColor * back * vAO * sh * (1.0 - wood);   // (not through the twigs)
+    col += alb * vec3(1.1, 1.25, 0.6) * uSunColor * back * open * sh * (1.0 - wood);   // (not through the twigs)
     col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 22.0) * 0.07 * sh * ndl * (1.0 - wood);     // waxy glint
   }
   outColor = vec4(fog(lodTint(col), vWorld), clamp((alpha - 0.35) / 0.3, 0.0, 1.0));
   VEL_OUT
+#endif
 }`;
 
 // ---------------- Grass (procedural instanced field around camera) ----------------

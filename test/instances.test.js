@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });   // (the browser's absolute imports)
 globalThis.window ??= globalThis;
-const { ShapeWriter, fitBucket } = await import('../public/js/models.js'), { softCoverage, ShapeLists, Renderer, BOX_STRIDE, PART_STRIDE } = await import('../public/js/renderer.js');
+const { ShapeWriter, fitBucket } = await import('../public/js/models.js'), { softCoverage, ShapeLists, Renderer, BOX_STRIDE, PART_STRIDE, QUALITY, RELIEF, withRelief } = await import('../public/js/renderer.js');
 const { mat4 } = await import('../fieldkit/core/math.js');
 
 const I = mat4.identity(mat4.create()), COL = [0.1, 0.2, 0.3];
@@ -96,4 +96,44 @@ test('the shadow map: what can cast into it comes first in a list, everything st
   // a long thing reaching in from outside
   r.shadowFadeAt = -1; w.reset(); w.box(I, 90, 0, 0, 60, 1, 1, COL, 5);
   assert.equal(r.castersFirst({ shape: 0, max: 64 }, b.data, b.n), 1);
+});
+
+test('trees change mesh and come in little by little: never more than a share of one in a frame', () => {
+  const real = performance.now, tree = (x, z) => ({ x, y: 0, z, h: 11, r: 3, seed: 0.5, sy: 1, sxz: 1, fall: 0, fallDir: 2.5, level: 1, folSeen: -1 }), many = [...Array(200)].map((_, i) => tree(((i * 37) % 160) - 80, -8 - i * 2.8));
+  const mesh = () => ({ data: new Float32Array(many.length * 8), count: 0 }), f = { type: 0, list: many, meshes: [mesh(), mesh(), mesh()] };
+  let turned = false, now = 1000;
+  const r = Object.assign(Object.create(Renderer.prototype), { gl: { bindBuffer() {}, bufferSubData() {} }, h: 555, cam: { fov: 1.1 }, camPos: [0, 1.7, 0], overhead: 0, foliage: [f],
+    q: { lodDist: 13.5, treeDist: 440, bushDist: 105, treeTiny: 100 }, landHides: () => false, sphereInside: () => false, sphereVisible: (x) => !turned || x > -20 });
+  // each tree's share in the three meshes (near, low-card, its picture), as TREE_VS reads it
+  const frame = () => { now += 33; r.cullFoliageMain(); const S = new Map(); f.meshes.forEach((m, k) => { for (let i = 0; i < m.count; i++) { const o = i * 8, id = `${m.data[o].toFixed(2)} ${m.data[o + 2].toFixed(2)}`; (S.get(id) || S.set(id, [0, 0, 0]).get(id))[k] = 1 - m.data[o + 7]; } }); return S; };
+  performance.now = () => now;
+  try {
+    let last = frame(), swaps = 0, edge = 0; let far = 0; const near = [...last.values()].filter((q) => q[0]).length, some = (q) => q.filter(Boolean).length;
+    assert.equal(near, 28, 'a light phone step still has 28 trees in full, at once in the first frame');
+    assert.ok([...last.values()].every((q) => some(q) === 1), 'each in one mesh');
+    for (let i = 0; i < 400; i++) {
+      r.camPos[2] -= 0.3; if (i % 60 === 0) turned = !turned;   // walking on, and looking aside and back
+      const S = frame();
+      for (const [id, q] of S) {
+        const w = last.get(id), all = Math.max(...q), d = Math.hypot(+id.split(' ')[0] - r.camPos[0], +id.split(' ')[1] - r.camPos[2]);
+        if (!w) { if (!turned && i % 60) { edge++; assert.ok(all < 0.35, `${id} came in ${(all * 100).toFixed(0)}% whole`); } continue; }
+        for (const k of [0, 1, 2]) assert.ok(Math.abs(q[k] - w[k]) < 0.2, `${id}: ${w} -> ${q}`);
+        if (d > 230) { far++; assert.ok(!q[0] && !q[1], `${id}: ${d | 0} m off a picture`); }
+if (some(q) > 1) { swaps++; assert.equal(some(q), 2); if (d < 340) assert.ok(all > 0.8 && q[0] + q[1] + q[2] > 0.99, `${id}: thinner while it changes, ${q}`); }
+      }
+      last = S;
+    }
+    assert.ok(swaps > 200 && edge > 5 && far > 1000, `${swaps} frames of changing, ${edge} come in, ${far} far off`);
+    // a slow frame moves it no further than 50 ms of it; a felled tree is whole in the near mesh at once, with the way it falls
+    now += 5000; const t = many.find((q) => !q.near && q.folSeen === r.folFrame); t.fall = 0.1; const S = frame();
+    for (const [id, q] of S) { const w = last.get(id); if (w && id !== `${t.x.toFixed(2)} ${t.z.toFixed(2)}`) assert.ok(Math.abs(q[0] - w[0]) < 0.2); }
+    const at = [...Array(f.meshes[0].count)].findIndex((_, i) => f.meshes[0].data[i * 8] === Math.fround(t.x) && f.meshes[0].data[i * 8 + 2] === Math.fround(t.z));
+    assert.ok(at >= 0); assert.equal(f.meshes[0].data[at * 8 + 7], 2.5);
+  } finally { performance.now = real; }
+});
+
+test('far trees reach as far on every preset and quality step, and are pictures there', () => {
+  const far = Object.values(QUALITY).map((q) => q.treeDist);
+  assert.ok(far.every((d) => d === far[0] && d >= 400), `${far}: a wood stood up out of nothing where a light preset's ended nearer`);
+  for (const base of Object.values(QUALITY)) for (let k = 0; k < RELIEF.length; k++) { const q = withRelief(base, k); assert.equal(q.treeDist, far[0], `relief ${k}`); assert.ok(q.bushDist >= 90); assert.ok(q.treeTiny >= 80); }
 });
