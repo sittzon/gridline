@@ -33,6 +33,21 @@ test('each holds a whole mip chain of 16-byte blocks', () => {
   }
 });
 
+test('a map of 768 a side, whose chain ends 6, 3, 1, comes back whole', () => {
+  const n = 768, px = new Uint8Array(n * n * 4);
+  for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++, i += 4) { px[i] = x / 3; px[i + 1] = y / 3; px[i + 2] = (x ^ y) & 255; px[i + 3] = 200; }
+  const chain = mipChain(px, n, n), levels = chain.map((l) => ({ w: l.w, h: l.h, data: encodeLevel('etc2', l.data, l.w, l.h) }));
+  assert.deepEqual(chain.map((l) => [l.w, l.h]), [768, 384, 192, 96, 48, 24, 12, 6, 3, 1].map((s) => [s, s]));
+  const three = chain[8].data;   // (the 1 after it is the mean of four of these nine: a level drawn only where the whole map is a pixel)
+  [127, 127, 127, 200].forEach((v, k) => { let m = 0; for (let i = k; i < 36; i += 4) m += three[i] / 9; assert.ok(Math.abs(m - v) <= 4, `the map's mean at 3 x 3, channel ${k}: ${m}`); });
+  const back = readEtc2File(writeEtc2File(n, n, levels, new Uint8Array(32)));
+  assert.deepEqual([back.width, back.height, back.levels.length], [n, n, 10]);
+  back.levels.forEach((l, i) => {
+    assert.deepEqual([l.w, l.h, l.data.byteLength], [chain[i].w, chain[i].h, Math.ceil(l.w / 4) ** 2 * 16]);
+    assert.equal(Buffer.compare(Buffer.from(l.data), Buffer.from(levels[i].data)), 0, `level ${i}`);
+  });
+});
+
 test('the page unpacks what the build wrote', async () => {
   const px = new Uint8Array(32 * 16 * 4).map((_, i) => (i * 37) & 255);
   const levels = mipChain(px, 32, 16).map((l) => ({ w: l.w, h: l.h, data: encodeLevel('etc2', l.data, l.w, l.h) }));

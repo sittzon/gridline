@@ -159,7 +159,7 @@ def surface(t, n):
     if n == 'dark': return (0.005, 0.005, 0.005), 0.0, 0.95, 0.0, 0.0
     raise SystemExit(f'{n}: no such material')
 
-LIFT = {'hull': 0.0, 'turret': 1.48, 'gun': 1.88, 'barrel': 1.88, 'wheel': 0.45, 'sprocket': 0.5, 'link': 0.1}
+LIFT = {'hull': 0.0, 'turret': 1.48, 'gun': 1.88, 'barrel': 1.88, 'wheel': 0.45, 'sprocket': 0.5, 'link': 0.1, 'a_turret': 1.48, 'a_gun': 2.08, 'a_radar': 2.83}
 def dress(give=None, relief=0.0016):
     global BAKING; BAKING = give is not None
     for o in bpy.context.scene.objects:

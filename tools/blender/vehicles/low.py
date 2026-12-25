@@ -123,7 +123,7 @@ def cull(P, q):
     """the faces no way leads out of go, whole parts with them: they'd only take room on the sheet"""
     gone = 0
     for j in dict.fromkeys(p['joint'] for p in P):
-        idx = [i for i, p in enumerate(P) if p['joint'] == j]; ob, base = mesh('_', P, idx); o = openness(ob, 0.0 if j in MAIN else None, -0.03 if j == 'turret' else None)
+        idx = [i for i, p in enumerate(P) if p['joint'] == j]; ob, base = mesh('_', P, idx); o = openness(ob, 0.0 if j in MAIN else None, -0.03 if j.endswith('turret') else None)
         for k in seen(ob, [k for k in range(len(o)) if o[k] <= 0.0 and ob.data.polygons[k].area > 4e-3]): o[k] = 0.01
         bpy.data.meshes.remove(ob.data)
         for i in idx:
@@ -232,7 +232,7 @@ def select(obs):
 
 def main():
     global LIT, MAIN
-    T = importlib.import_module(opt('--module', 'tank')); LIT, MAIN = getattr(T, 'LIT', LIT), getattr(T, 'MAIN', MAIN); MAIN = (MAIN,) if isinstance(MAIN, str) else MAIN; two = getattr(T, 'SECOND', None); DENS.update(getattr(T, 'DENS', {})); kit.ROUND = getattr(T, 'ROUND', 1.0); bpy.ops.wm.read_factory_settings(use_empty=True); t0 = time.time(); obs, info, uvs, whole = [], {}, {}, {}
+    T = importlib.import_module(opt('--module', 'tank')); LIT, MAIN = getattr(T, 'LIT', LIT), getattr(T, 'MAIN', MAIN); MAIN = (MAIN,) if isinstance(MAIN, str) else MAIN; two = getattr(T, 'SECOND', None); DENS.update(getattr(T, 'DENS', {})); kit.ROUND, kit.CAPS = getattr(T, 'ROUND', 1.0), getattr(T, 'CAPS', 0.0); bpy.ops.wm.read_factory_settings(use_empty=True); t0 = time.time(); obs, info, uvs, whole = [], {}, {}, {}
     for q in (0, 1, 2):
         P = level(T, q); gone = cull(P, q); print(f'L{q}: {gone} faces nobody sees left out', flush=True)
         for j in dict.fromkeys(p['joint'] for p in P):

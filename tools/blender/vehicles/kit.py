@@ -31,6 +31,7 @@ def small(size, thick=None):
     e = sorted(abs(x) for x in size)
     return e[-1] < DROP[Q] or e[1] < LINE[Q] * 1.6 or (not STAND[-1] and (e[0] if thick is None else thick) < THIN[Q])
 ROUND = 1.0   # the full level's sides, times this (a vehicle's own: ROUND in its script)
+CAPS = 0.0   # what's turned is closed at the lighter levels where it ends open, up to this radius: what filled it may be left out there (CAPS in the script; not inside stand())
 def sides(r, n):
     if Q is None: return n
     return max((5, 4, 3)[Q], min(n, round((9 + r * 56, 6 + r * 30, 4 + r * 14)[Q] * (ROUND if Q == 0 else 1.0))))
@@ -149,6 +150,7 @@ def lathe(mat, prof, M=None, n=32, turn=0.0, wob=None):
         rm = max(r for r, h in prof); hs = [h for r, h in prof]
         if small((rm * 2, rm * 2, max(hs) - min(hs)), max(hs) - min(hs)): return
         q = rdp([(r, h, 0) for r, h in prof], TOL[Q]); prof = [p[:2] for p in q]; n = sides(rm, n)
+        if CAPS and not STAND[-1]: prof = ([(0, prof[0][1])] if 1e-6 < prof[0][0] <= CAPS else []) + prof + ([(0, prof[-1][1])] if 1e-6 < prof[-1][0] <= CAPS else [])
     lathe_as(mat, prof, M, n, turn, wob)
 def lathe_as(mat, prof, M=None, n=32, turn=0.0, wob=None):   # (the profile and the sides as they're given, at any level)
     v, f, rows = [], [], []

@@ -68,11 +68,11 @@ test('no part is baked over another\'s place on the sheet', () => {
 
 test('every mesh a sheeted vehicle\'s drawing asks for is there', () => {   // (one that isn't is drawn as a box: a jeep's tail lamps, a red block under it)
   const src = readFileSync(new URL('../public/js/models.js', import.meta.url), 'utf8');
-  for (const [fn, sheets] of [['writeSheetTank', ['mbt', 'mbtb']], ['writeSheetJeep', ['jp', 'jpb']]]) {
+  for (const [fn, sheets, least] of [['sheetChassis', ['mbt', 'mbtb', 'ifv', 'ifvb'], 7], ['writeSheetTank', ['mbt', 'mbtb'], 3], ['writeSheetIfv', ['ifv', 'ifvb'], 3], ['writeSheetFlak', ['flak', 'flakb'], 3], ['writeSheetJeep', ['jp', 'jpb'], 5]]) {
     const a = src.indexOf(`function ${fn}(`), body = src.slice(a, src.search(new RegExp(`(?<=function ${fn}\\([^]*?)\\n}`)));
-    assert.ok(a > 0 && body.length > 500, fn);
+    assert.ok(a > 0 && body.length > 400, fn);
     const own = [...body.matchAll(/(?:M\(|K\.sheet, )'(_\w+)'/g)].map((m) => m[1]), shared = [...body.matchAll(/lm\('(\w+)'\)/g)].map((m) => m[1]);
-    assert.ok(own.length > 4, fn);
+    assert.ok(own.length >= least, `${fn}: ${own.length}`);
     for (const n of new Set([...shared, ...sheets.flatMap((s) => own.map((o) => s + o))])) assert.ok(man.meshes[n], `${fn}: ${n}`);
   }
 });

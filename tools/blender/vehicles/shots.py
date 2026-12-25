@@ -16,21 +16,26 @@ for o in SC.objects:
     if o.type != 'MESH': continue
     if LEVEL >= 0 and o.get('q') != LEVEL: o.hide_render = True
     elif 'joint' in o: by.setdefault(o['joint'], []).append(o)
+X_, IDLER_D = getattr(T, 'TRACK_X', 1.45), getattr(T, 'IDLER_D', 0.6)
 TURN, ELEV = opt('--turret', 0.0), opt('--gun', 0.03)
 
 def place(j, M):   # the joint's objects, copied to M (the game's axes)
     for o in by[j]:
         c = o.copy(); SC.collection.objects.link(c); c.matrix_world = B @ M @ B.inverted()
 def assemble():
+    if not hasattr(T, 'WHEELS'):   # a turret alone (aa.py): every joint at its own place
+        for j, p in T.JOINTS.items():
+            for o in by[j]: o.matrix_world = B @ Matrix.Translation(p) @ Matrix.Rotation(ELEV if j == 'gun' else 0.0, 4, 'X') @ B.inverted()
+        return
     Tm = Matrix.Translation(T.TURRET) @ Matrix.Rotation(TURN, 4, 'Y'); G = Tm @ Matrix.Translation(Vector(T.GUN) - Vector(T.TURRET)) @ Matrix.Rotation(ELEV, 4, 'X')
     for o in by['turret']: o.matrix_world = B @ Tm @ B.inverted()
     for j in ('gun', 'barrel'):
         for o in by[j]: o.matrix_world = B @ G @ B.inverted()
     for sx in (-1, 1):
-        S = Matrix.Translation((sx * 1.45, 0, 0)) @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix())
-        for i, (y, z) in enumerate(T.WHEELS): place('wheel', Matrix.Translation((sx * 1.45, y, z)) @ Matrix.Rotation(i * 1.3, 4, 'X') @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix()))
-        place('wheel', Matrix.Translation((sx * 1.45, *T.IDLER)) @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix()) @ Matrix.Diagonal((1, 0.6 / T.WHEEL_D, 0.6 / T.WHEEL_D, 1)))
-        place('sprocket', Matrix.Translation((sx * 1.45, *T.SPROCKET)) @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix()))
+        S = Matrix.Translation((sx * X_, 0, 0)) @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix())
+        for i, (y, z) in enumerate(T.WHEELS): place('wheel', Matrix.Translation((sx * X_, y, z)) @ Matrix.Rotation(i * 1.3, 4, 'X') @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix()))
+        place('wheel', Matrix.Translation((sx * X_, *T.IDLER)) @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix()) @ Matrix.Diagonal((1, IDLER_D / T.WHEEL_D, IDLER_D / T.WHEEL_D, 1)))
+        place('sprocket', Matrix.Translation((sx * X_, *T.SPROCKET)) @ (Matrix.Rotation(math.pi, 4, 'Y') if sx < 0 else Matrix()))
         # the track, as trackPath / trackLinks in public/js/models.js lay it
         C = T.PATH; psi = []; segs = []; L = 0
         for i in range(4):
@@ -46,7 +51,7 @@ def assemble():
             g = segs[k]; t = s - g[0]
             if g[3]: z, y, ps = g[2][0] + (g[3][0] - g[2][0]) * t / g[1], g[2][1] + (g[3][1] - g[2][1]) * t / g[1], g[4]
             else: ps = g[4] + t / g[2][2]; z, y = g[2][0] + g[2][2] * math.sin(ps), g[2][1] - g[2][2] * math.cos(ps)
-            place('link', Matrix.Translation((sx * 1.45, y, z)) @ Matrix.Rotation(-ps, 4, 'X')); s += L / n
+            place('link', Matrix.Translation((sx * X_, y, z)) @ Matrix.Rotation(-ps, 4, 'X')); s += L / n
     for j in ('wheel', 'sprocket', 'link'):
         for o in by[j]: o.hide_render = True
 
