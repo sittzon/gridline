@@ -45,13 +45,13 @@ def hoop(mat, B, sec, f0, f1, n):
     """a section [(z, off the skin), ...] carried round the fuselage from f0 to f1"""
     m = len(sec); V = [B(f0 + (f1 - f0) * i / n, z, o)[:] for i in range(n + 1) for z, o in sec]; F = [(i * m + j, i * m + (j + 1) % m, (i + 1) * m + (j + 1) % m, (i + 1) * m + j) for i in range(n) for j in range(m)] + [tuple(range(m)), tuple(range(n * m, n * m + m))]
     bm = bmesh.new(); vs = [bm.verts.new(p) for p in V]; [bm.faces.new([vs[i] for i in q]) for q in F]; bmesh.ops.recalc_face_normals(bm, faces=bm.faces); put_bm(mat, bm)
-def rib(B, z, f0, f1, inset=0.012, deep=0.1, w=0.034):
+def rib(B, z, f0, f1, inset=0.012, deep=0.1, w=0.034, mat='primer'):
     """a frame of the fuselage: a channel round the inside of its skin"""
     n = max(1, math.ceil((f1 - f0) / L_(2.0, 16, 30, 50)))
     if hi():
-        t = 0.004; hoop('primer', B, [(z, -inset), (z, -inset - deep), (z + w, -inset - deep), (z + w, -inset - deep + t * 3), (z + w - t, -inset - deep + t * 3), (z + w - t, -inset - deep + t), (z + t, -inset - deep + t), (z + t, -inset - t), (z + w, -inset - t), (z + w, -inset)], f0, f1, n)
-        for i in range(int((f1 - f0) / 5.5)): f = f0 + 3 + i * 5.5; p = B(f, z, -inset - deep * 0.52); lathe('dark', [(0.026, 0.0), (0.026, 0.0015), (0, 0.0015)], along(p, (0, 0, -1)), 16); lathe('primer', [(0.036, 0.0), (0.034, 0.006), (0.028, 0.006), (0.026, 0.0)], along(p, (0, 0, -1)), 16)
-    else: hoop('primer', B, [(z, -inset), (z, -inset - deep), (z + w, -inset - deep), (z + w, -inset)], f0, f1, n)
+        t = 0.004; hoop(mat, B, [(z, -inset), (z, -inset - deep), (z + w, -inset - deep), (z + w, -inset - deep + t * 3), (z + w - t, -inset - deep + t * 3), (z + w - t, -inset - deep + t), (z + t, -inset - deep + t), (z + t, -inset - t), (z + w, -inset - t), (z + w, -inset)], f0, f1, n)
+        for i in range(int((f1 - f0) / 5.5)): f = f0 + 3 + i * 5.5; p = B(f, z, -inset - deep * 0.52); lathe('dark', [(0.026, 0.0), (0.026, 0.0015), (0, 0.0015)], along(p, (0, 0, -1)), 16); lathe(mat, [(0.036, 0.0), (0.034, 0.006), (0.028, 0.006), (0.026, 0.0)], along(p, (0, 0, -1)), 16)
+    else: hoop(mat, B, [(z, -inset), (z, -inset - deep), (z + w, -inset - deep), (z + w, -inset)], f0, f1, n)
 
 # ---- a torn end: tongues of skin bent off it and notches between them, the frames and stringers it tore from -----------------------
 class Tear:
@@ -141,8 +141,9 @@ def drape(mat, P, side_, w, puff=0.022):
         for i in range(len(P) - 1): faces(mat, [v[:] for v in V[i * 2:i * 2 + 4]], [(0, 2, 3, 1)], lambda _: (N[i] + N[i + 1]) * g)
 
 # ---- the cabin: its lining's section, right half, from the floor to the ceiling's middle -------------------------------------------
-FLOOR_, WALL = 0.35, [(1.6, 0.35), (1.67, 0.62), (1.79, 1.0), (1.835, 1.45), (1.775, 2.16), (1.64, 2.3)]
-TOP = [(1.64, 2.3), (1.29, 2.24), (1.09, 2.36), (1.03, 2.62), (1.12, 2.79), (0.6, 2.9), (0.0, 2.93)]
+FLOOR_, WALL = 0.35, [(1.6, 0.35), (1.67, 0.62), (1.79, 1.0), (1.835, 1.45), (1.775, 2.16), (1.72, 2.185)]
+TOP = [(1.72, 2.185), (1.47, 2.195), (1.42, 2.27), (1.41, 2.70), (1.32, 2.86), (0.6, 2.93), (0.0, 2.95)]
+def over(): return L(TOP, [TOP[0], (1.45, 2.2), *TOP[3:5], TOP[-1]], [TOP[0], (1.43, 2.22), TOP[3], (1.28, 2.87), TOP[-1]])   # the overhead as a level has it
 def ang_(p): return math.degrees(math.atan2(p[0], p[1] - AX))
 BAY, WIN = 1.1, (0.24, 0.36, 1.85)   # a bay of two windows; a window's size, its middle's height
 def onwall(v): a, b = WALL[3], WALL[4]; t = (v - a[1]) / (b[1] - a[1]); return a[0] + (b[0] - a[0]) * t
@@ -182,11 +183,11 @@ def bay_wall(shut):
 def bay_bare(open_):
     """1.1 m of the wall with its lining gone: the skin's inside, two frames, stringers, what's left of its quilts and wires"""
     fs = [ang_(WALL[0]), 107, 96, 86, 76, L_(53.0, 53.0, 45.0, 40.0)]; IN_ = lambda c: (-c.x, AX - c.y, 0)
-    for z in (-0.02, -0.57): rib(TUBE, z - 0.034, ang_(WALL[-1]) - 2, ang_((1.6, 0.35)), 0.012, 0.1)
+    for z in (-0.02, -0.57): rib(TUBE, z - 0.034, ang_(WALL[-1]) - 2, ang_((1.6, 0.35)), 0.012, 0.1, mat='zinc')
     if hi():
-        g = steps(fs[-1], fs[0], 1.0); V = [TUBE(f, z, -0.0135)[:] for f in g for z in (0, -BAY)]; faces('primer', V, [(i * 2, i * 2 + 1, i * 2 + 3, i * 2 + 2) for i in range(len(g) - 1)], IN_)
+        g = steps(fs[-1], fs[0], 1.0); V = [TUBE(f, z, -0.0135)[:] for f in g for z in (0, -BAY)]; faces('zinc', V, [(i * 2, i * 2 + 1, i * 2 + 3, i * 2 + 2) for i in range(len(g) - 1)], IN_)
         for f in np.arange(64, 121, 7.2):
-            if abs(f - 77) > 9.5: P = [TUBE(f, z, -0.0145) for z in (0, -0.3, -0.6, -BAY)]; strap('primer', P, [-TUBE.out(p) for p in P], [(-0.028, 0.0), (0.028, 0.0), (0.028, 0.003), (0.014, 0.004), (0.012, 0.027), (-0.012, 0.027), (-0.014, 0.004), (-0.028, 0.003)])
+            if abs(f - 77) > 9.5: P = [TUBE(f, z, -0.0145) for z in (0, -0.3, -0.6, -BAY)]; strap('zinc', P, [-TUBE.out(p) for p in P], [(-0.028, 0.0), (0.028, 0.0), (0.028, 0.003), (0.014, 0.004), (0.012, 0.027), (-0.012, 0.027), (-0.014, 0.004), (-0.028, 0.003)])
         for zm in (-0.275, -0.825):
             n = 32; lp = lambda w, h, r, o: [TUBE(math.degrees(math.acos((WIN[2] + b - AX) / R_)), zm + a, o) for a, b in rrect(w, h, r, 0, 0, 7)]; K = [lp(0.36, 0.48, 0.12, -0.0135), lp(0.35, 0.47, 0.115, -0.03), lp(0.28, 0.4, 0.09, -0.03), lp(0.24, 0.36, 0.075, -0.004)]
             for a, b in zip(K, K[1:]): faces('alu', [p[:] for p in a + b], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], lambda c: Vector((-3.0, (WIN[2] - c.y) * 6, (zm - c.z) * 6)))
@@ -196,46 +197,50 @@ def bay_bare(open_):
         wire([TUBE(64, 0, -0.14), TUBE(64, -BAY, -0.14)], 0.03, 'alu'); return
     if kit.Q: fs = [fs[0], 90, fs[-1]]
     o = L(-0.02, -0.04, -0.08)
-    V = [TUBE(f, z, o)[:] for f in fs for z in (0, -BAY)]; faces('primer', V, [(i * 2, i * 2 + 1, i * 2 + 3, i * 2 + 2) for i in range(len(fs) - 1)], IN_)
+    V = [TUBE(f, z, o)[:] for f in fs for z in (0, -BAY)]; faces('zinc', V, [(i * 2, i * 2 + 1, i * 2 + 3, i * 2 + 2) for i in range(len(fs) - 1)], IN_)
 def bay_bins(gap=0):
-    """1.1 m of the overhead: the bins, their row of lamps and vents beneath, the ceiling's panel; gap 1: a bin's door gone, 2: no ceiling"""
+    """1.1 m of the overhead: slim lockers, their row of lamps and vents beneath, the ceiling's panel; gap 1: a locker's door gone, 2: no ceiling.
+    Nothing solid nearer the middle than 1.40 m from 1.0 to 2.7 m up: a jumping soldier's eye gets to 1.26, and from inside a locker he'd look out
+    through the backs of its faces, which aren't drawn. The hull is lined behind them all the same"""
+    g = L_(steps(68, 41, 1.0), (68, 54, 41), (68, 41), (68, 41)); H = [TUBE(f, 0) if hi() else onring(TUBE, f, 0, corners()) for f in g]; pull('zinc', [(p.x * 0.987, AX + (p.y - AX) * 0.987) for p in H], [0, -BAY])
     if hi():
-        pull('bin', [(1.64, 2.3), (1.5, 2.276)], [0, -BAY]); pull('bin', [(1.49, 2.262), (1.30, 2.23)], [-0.003, -BAY + 0.003]); pull('dark', [(1.51, 2.28), (1.28, 2.245)], [0, -BAY])
+        pull('bin', [(1.72, 2.186), (1.605, 2.189)], [0, -BAY]); pull('bin', [(1.595, 2.184), (1.475, 2.19)], [-0.003, -BAY + 0.003]); pull('dark', [(1.722, 2.196), (1.46, 2.202)], [0, -BAY])
         for z in (-0.275, -0.825):   # over every seat: a panel with its lamps, vents and signs
-            for x, r in ((1.44, 0.017), (1.40, 0.017), (1.36, 0.017)): M = along((x, 2.232 + (x - 1.30) * 0.168, z), (0.16, -1, 0)); lathe('alu', [(r + 0.006, 0.0), (r + 0.004, 0.005), (r - 0.003, 0.004), (r - 0.004, 0.001), (0, 0.001)], M, 18)
-            box('dark', (1.395, 2.246, z - 0.13), (0.1, 0.006, 0.13), 0.002)
-        curve = [(1.30, 2.23), (1.235, 2.235), (1.16, 2.285), (1.095, 2.36), (1.055, 2.46), (1.034, 2.58), (1.045, 2.68), (1.085, 2.755), (1.12, 2.785)]
+            for x, r in ((1.565, 0.017), (1.53, 0.017), (1.495, 0.017)): M = along((x, 2.186 + (1.595 - x) * 0.05, z), (0.04, -1, 0)); lathe('alu', [(r + 0.006, 0.0), (r + 0.004, 0.005), (r - 0.003, 0.004), (r - 0.004, 0.001), (0, 0.001)], M, 18)
+            box('dark', (1.53, 2.187, z - 0.13), (0.1, 0.006, 0.13), 0.002)
+        curve = [(1.47, 2.196), (1.442, 2.212), (1.424, 2.25), (1.414, 2.33), (1.41, 2.45), (1.409, 2.57), (1.412, 2.69)]
         if gap != 1:
-            pull('bin', curve, [-0.005, -BAY + 0.005]); box('bin', (1.14, 2.285, -BAY / 2), (0.05, 0.014, 0.11), 0.005, rz(0.85)); [pull('dark', [(x + 0.016, y + 0.004) for x, y in curve], [z, z - 0.0055]) for z in (0.0, -BAY + 0.0055)]
+            pull('bin', curve, [-0.005, -BAY + 0.005]); box('bin', (1.452, 2.2, -BAY / 2), (0.05, 0.014, 0.11), 0.005, rz(-0.5)); [pull('dark', [(x + 0.012, y + 0.002) for x, y in curve], [z, z - 0.0055]) for z in (0.0, -BAY + 0.0055)]
         else:   # open: its shelf and back
-            pull('bin', [(1.30, 2.24), (1.62, 2.30), (1.68, 2.40), (1.5, 2.70), (1.12, 2.785)], [-0.012, -BAY + 0.012]); [faces('bin', [(x, y, z) for x, y in curve + [(1.5, 2.70), (1.68, 2.40), (1.62, 2.30)]], [tuple(range(len(curve) + 3))], lambda _: w) for z, w in ((-0.012, (0, 0, -1)), (-BAY + 0.012, (0, 0, 1)))]
+            faces('bin', [(x, y, z) for x, y in ((1.475, 2.206), (1.70, 2.236)) for z in (-0.012, -BAY + 0.012)], [(0, 1, 3, 2)], lambda _: UP)
+            pull('bin', [(1.70, 2.236), (1.68, 2.40), (1.5, 2.65), (1.415, 2.70)], [-0.012, -BAY + 0.012]); [faces('bin', [(x, y, z) for x, y in curve + [(1.5, 2.65), (1.68, 2.40), (1.70, 2.236)]], [tuple(range(len(curve) + 3))], lambda _: w) for z, w in ((-0.012, (0, 0, -1)), (-BAY + 0.012, (0, 0, 1)))]
             pull('bin', curve[:2], [0, -BAY]); pull('bin', curve[-2:], [0, -BAY])
         if gap != 2:
-            pull('lining', [(1.11, 2.80), (0.9, 2.845), (0.62, 2.872)], [-0.004, -BAY + 0.004]); pull('lining', [(0.60, 2.90), (0.3, 2.92), (0.0, 2.93)], [-0.004, -BAY + 0.004]); pull('dark', [(1.12, 2.79), (0.61, 2.915), (0.0, 2.945)], [0, -BAY]); pull('blind', [(0.612, 2.873), (0.59, 2.90)], [0, -BAY])
+            pull('lining', [(1.408, 2.706), (1.325, 2.853)], [-0.004, -BAY + 0.004]); pull('lining', [(1.31, 2.862), (0.9, 2.892), (0.62, 2.905)], [-0.004, -BAY + 0.004]); pull('lining', [(0.60, 2.932), (0.3, 2.946), (0.0, 2.95)], [-0.004, -BAY + 0.004]); pull('dark', [(1.415, 2.70), (1.332, 2.868), (0.61, 2.945), (0.0, 2.963)], [0, -BAY]); pull('blind', [(0.612, 2.906), (0.59, 2.932)], [0, -BAY])
         else: crown()
         return
-    C = {0: [(1.64, 2.3), (1.29, 2.235), (1.10, 2.35), (1.034, 2.58), (1.12, 2.785)], 1: [(1.64, 2.3), (1.29, 2.235), (1.05, 2.5), (1.12, 2.785)], 2: [(1.64, 2.3), (1.12, 2.5)]}[kit.Q]
     if gap == 1 and kit.Q == 0:
-        pull('bin', [(1.64, 2.3), (1.29, 2.235), (1.29, 2.245), (1.65, 2.34), (1.5, 2.70), (1.12, 2.785)], [0, -BAY]); [faces('bin', [(x, y, z) for x, y in ((1.29, 2.245), (1.10, 2.35), (1.034, 2.58), (1.12, 2.785), (1.5, 2.7), (1.65, 2.34))], [(0, 1, 2, 3, 4, 5)], lambda _: w) for z, w in ((-0.004, (0, 0, -1)), (-BAY + 0.004, (0, 0, 1)))]
-    else: pull('bin', C, [0, -BAY])
-    if gap != 2: pull('lining', L([(1.12, 2.785), (0.61, 2.885), (0.0, 2.93)], [(1.12, 2.785), (0.0, 2.93)], [(1.12, 2.5), (0.0, 2.93)]), [0, -BAY])
+        pull('bin', TOP[:2], [0, -BAY]); faces('bin', [(x, y, z) for x, y in ((1.47, 2.203), (1.70, 2.235)) for z in (0, -BAY)], [(0, 1, 3, 2)], lambda _: UP); pull('bin', [(1.70, 2.235), (1.5, 2.65), (1.41, 2.70)], [0, -BAY])
+        [faces('bin', [(x, y, z) for x, y in ((1.47, 2.203), (1.42, 2.27), (1.41, 2.70), (1.5, 2.65), (1.70, 2.235))], [(0, 1, 2, 3, 4)], lambda _: w) for z, w in ((-0.004, (0, 0, -1)), (-BAY + 0.004, (0, 0, 1)))]
+    else: pull('bin', over()[:L(4, 3, 3)], [0, -BAY])
+    if gap != 2: pull('lining', over()[L(3, 2, 2):], [0, -BAY])
     else: crown()
 def crown():
     """over a ceiling that's gone: the skin's inside, frames, the air duct, wires"""
-    faces('primer', [(-0.004, y, z) for y in (2.925, 3.39) for z in (0, -BAY)], [(0, 1, 3, 2)], lambda _: OUT)   # (the beam along the middle: past it one would look over the other side's ceiling)
+    faces('zinc', [(-0.004, y, z) for y in (2.945, 3.39) for z in (0, -BAY)], [(0, 1, 3, 2)], lambda _: OUT)   # (the beam along the middle: past it one would look over the other side's ceiling)
     IN_ = lambda c: (-c.x, AX - c.y, 0); f1 = L_(53.0, 53.0, 45.0, 80.0)   # (on behind the bins: it's seen past their upper edge)
     if hi():
-        g = steps(0, f1, 1.0); V = [TUBE(f, z, -0.0135)[:] for f in g for z in (0, -BAY)]; faces('primer', V, [(i * 2, i * 2 + 1, i * 2 + 3, i * 2 + 2) for i in range(len(g) - 1)], IN_); [rib(TUBE, z, 0, f1) for z in (-0.054, -0.604)]
-        for f in (6, 18, 30): P = [TUBE(f, z, -0.0145) for z in (0, -0.55, -BAY)]; strap('primer', P, [-TUBE.out(p) for p in P], [(-0.028, 0.0), (0.028, 0.0), (0.028, 0.003), (0.014, 0.004), (0.012, 0.027), (-0.012, 0.027), (-0.014, 0.004), (-0.028, 0.003)])
+        g = steps(0, f1, 1.0); V = [TUBE(f, z, -0.0135)[:] for f in g for z in (0, -BAY)]; faces('zinc', V, [(i * 2, i * 2 + 1, i * 2 + 3, i * 2 + 2) for i in range(len(g) - 1)], IN_); [rib(TUBE, z, 0, f1, mat='zinc') for z in (-0.054, -0.604)]
+        for f in (6, 18, 30): P = [TUBE(f, z, -0.0145) for z in (0, -0.55, -BAY)]; strap('zinc', P, [-TUBE.out(p) for p in P], [(-0.028, 0.0), (0.028, 0.0), (0.028, 0.003), (0.014, 0.004), (0.012, 0.027), (-0.012, 0.027), (-0.014, 0.004), (-0.028, 0.003)])
         drape('quilt', [TUBE(f, -0.33, -0.05) for f in np.linspace(3, 33, 7)], (0, 0, 1), 0.44); tube('alu', [(0.62, 3.05, 0), (0.62, 3.05, -BAY)], 0.105, 0.1, 22); [ring('dark', (0.62, 3.05, z), (0, 0, 1), 0.106, 0.004, 24, 6) for z in (-0.2, -0.75)]
         for x, y in ((0.2, 3.12), (0.225, 3.135), (0.25, 3.12), (0.23, 3.105)): wire([(x, y, 0), (x + 0.02, y - 0.03, -0.55), (x, y, -BAY)], 0.013)
         return
-    g = L([0, 13, 26, 39, f1], [0, 22, f1], [0, 40, f1]); V = [TUBE(f, z, -0.03)[:] for f in g for z in (0, -BAY)]; faces('primer', V, [(i * 2, i * 2 + 1, i * 2 + 3, i * 2 + 2) for i in range(len(g) - 1)], IN_)
-    if kit.Q == 0: rib(TUBE, -0.604, 0, f1); wire([(0.62, 3.05, 0), (0.62, 3.05, -BAY)], 0.09, 'alu')
+    g = L([0, 13, 26, 39, f1], [0, 22, f1], [0, 40, f1]); V = [TUBE(f, z, -0.03)[:] for f in g for z in (0, -BAY)]; faces('zinc', V, [(i * 2, i * 2 + 1, i * 2 + 3, i * 2 + 2) for i in range(len(g) - 1)], IN_)
+    if kit.Q == 0: rib(TUBE, -0.604, 0, f1, mat='zinc'); wire([(0.62, 3.05, 0), (0.62, 3.05, -BAY)], 0.09, 'alu')
 def cap(z, way, wall=True, top=True):
     """what closes the gap between the lining and the skin where one of them ends, seen along the cabin"""
-    prof = (WALL if wall else WALL[-1:]) + (TOP[1:] if top else []) if wall or top else L_([(1.5, 2.71)] + TOP[4:], [(1.5, 2.71)] + TOP[4:], [(1.5, 2.71), TOP[4], TOP[-1]], [(1.64, 2.3), TOP[-1]])
-    if kit.Q and (wall or top): prof = prof[::2] + ([prof[-1]] if len(prof) % 2 == 0 else [])
+    if wall: prof = L_(WALL, WALL, [WALL[k] for k in (0, 2, 3, 4, 5)], [WALL[k] for k in (0, 3, 5)]) + ((TOP if hi() else over())[1:] if top else [])
+    else: prof = L_(TOP[3:], TOP[3:], over()[2:], over()[2:])
     if not hi():   # out to the tube's own corners
         a, b = ang_(prof[0]), ang_(prof[-1]); G = [a] + [f for f in reversed(corners()) if b + 1 < f < a - 1] + [b]; V = [(x, y, z) for x, y in prof] + [onring(TUBE, f, z, corners())[:] for f in reversed(G)]; faces('primer', V, [tuple(range(len(V)))], lambda _: (0, 0, way)); return
     n = len(prof); V = [(x, y, z) for x, y in prof] + [TUBE(ang_(p), z, -0.012)[:] for p in prof]; faces('primer', V, [(i, i + 1, n + i + 1, n + i) for i in range(n - 1)], lambda _: (0, 0, way))
@@ -277,8 +282,8 @@ def mask():
         tube('cloth', [(0, 0, 0), (0.01, -0.2, 0.01), (0, -0.42, 0)], 0.005, 0.1, 7); lathe('mask', [(0.012, 0.0), (0.03, 0.01), (0.042, 0.05), (0.046, 0.075), (0.04, 0.075), (0.036, 0.05), (0.0, 0.02)], along((0, -0.42, 0), DOWN), 20); box('cloth', (0.03, -0.33, 0), (0.012, 0.16, 0.08), 0.005); return
     if kit.Q: return
     with stand(): kit.lathe_as('mask', [(0, 0), (0.028, 0.0), (0.046, 0.08), (0, 0.06)], along((0, -0.42, 0), DOWN), 5); bar4('cloth', [(0, 0, 0), (0, -0.42, 0)], 0.012, 0.012)
-def panel():   # a ceiling panel hanging by one edge
-    P = [(0.0, 0.0, 0), (0.3, -0.13, 0), (0.52, -0.42, 0)]
+def panel():   # a ceiling panel come loose along one edge (it hangs no lower than a head gets)
+    P = [(0.0, 0.0, 0), (0.3, -0.025, 0), (0.55, -0.075, 0)]
     if hi(): strap('lining', [Vector(p) for p in fillet(P, 0.12, 6)], [Vector((0.55, 0.85, 0))] * len(fillet(P, 0.12, 6)), [(-0.5, 0.0), (0.5, 0.0), (0.5, 0.012), (-0.5, 0.012)])
     elif kit.Q == 0:
         with stand(): strap('lining', [Vector(p) for p in P], [Vector((0.55, 0.85, 0))] * 3, [(-0.5, 0.0), (0.5, 0.0), (0.5, 0.012), (-0.5, 0.012)])
@@ -330,8 +335,8 @@ def inside(bays, z0):
 def rubble(slabs, lids, masks, panels):
     for z, x, yaw in slabs: stamp('slab', slab_, at((x, FLOOR_, z)) @ ry(yaw))
     for z, x, yaw in lids: stamp('lid', lid, at((x, FLOOR_, z)) @ ry(yaw))
-    for z, x in masks: stamp('mask', mask, at((x, 2.262, z)) @ ry(z * 7.0) @ rz(0.1 * math.sin(z * 9)))
-    for z, s in panels: stamp('panel', panel, at((0.05 * s, 2.92, z)) @ (Matrix.Identity(4) if s > 0 else MX) @ ry(0.06))
+    for z, x in masks: stamp('mask', mask, at((x, 2.18, z)) @ ry(z * 7.0) @ rz(0.1 * math.sin(z * 9)))
+    for z, s in panels: stamp('panel', panel, at((0.05 * s, 2.94, z)) @ (Matrix.Identity(4) if s > 0 else MX) @ ry(0.06))
 def end_caps(z, way):   # at a torn end: the whole of the lining's edge
     for M in (Matrix.Identity(4), MX): stamp('end+' if way > 0 else 'end-', lambda: cap(0, way), at((0, 0, z)) @ M)
 AFT_WIN = [(2.0 + 0.55 * k, s) for k, s in enumerate((0, 0, 0, 0, 1, 1, 0, 0))] + [(7.5 + 0.55 * k, s) for k, s in enumerate((1, 1, 0, 0, 0, 0, 1, 1))]
@@ -346,11 +351,11 @@ def aft():
     if hi():
         for s in (-1, 1): decal(SA, 'QX-417', s, 2.62, -9.55, 0.42, 'ink'); [decal(SA, 'EXIT', s, 1.05, -u, 0.09, 'red_') for u in (6.36, 7.0)]
     for t in ('aft0', 'aft1'): TORN[t].skin(); TORN[t].bones()
-    inside([('lb', 'lb'), ('lb', 'bn'), ('sd', 'Bn'), ('ln', 'lb'), ('sb', 'sb'), ('sb', 'sd'), ('ln', 'lb'), ('bn', 'lb'), ('sb', 'sn')], hz1)
+    inside([('lb', 'lb'), ('lb', 'bn'), ('sd', 'sb'), ('ln', 'lb'), ('sb', 'sb'), ('sb', 'sd'), ('ln', 'lb'), ('bb', 'lb'), ('sb', 'sb')], hz1)
     cabin_floor(0.0, -14.0, 3); end_caps(hz1, 1); end_caps(hz0, -1)
-    rubble([(-9.0, 0.62, 0.5), (-3.5, -0.75, -0.35), (-10.6, 0.3, 1.25)], [(-4.5, 1.16, 0.12), (-7.8, -1.12, -0.2)], [(-4.55, -1.42), (-7.7, 1.42), (-7.25, 1.42), (-11.1, 1.42)], [(-5.6, 1), (-8.95, 1)])
+    rubble([(-9.0, 0.62, 0.5), (-3.5, -0.75, -0.35), (-10.6, 0.3, 1.25)], [(-4.5, 1.16, 0.12), (-7.8, -1.12, -0.2)], [(-4.55, -1.5), (-7.7, 1.5), (-7.25, 1.5), (-11.1, 1.5)], [(-5.6, 1), (-8.95, 1)])
     hanging(TORN['aft0'], 1); hanging(TORN['aft1'], 2)
-FWD_BAYS = [('ln', 'lb'), ('bn', 'lb'), ('sd', 'sn'), ('lb', 'bn'), ('lb', 'ld'), ('sb', 'sb'), ('lb', 'lb'), ('ln', 'ln'), ('sb', 'sb'), ('ld', 'lb'), ('lb', 'bn'), ('sb', 'sb'), ('lb', 'lb')]
+FWD_BAYS = [('ln', 'lb'), ('lb', 'lb'), ('sd', 'sb'), ('lb', 'bn'), ('lb', 'ld'), ('sb', 'sb'), ('lb', 'lb'), ('lb', 'ln'), ('sb', 'sb'), ('ld', 'lb'), ('lb', 'bn'), ('sb', 'sb'), ('lb', 'lb')]
 FWD_WIN = [(2.0 + 0.55 * k, int(FWD_BAYS[k // 2][0][0] in 'sB')) for k in range(26)]   # (a blind that's down is down on both sides of the glass)
 PANES = [(-22.42, -21.72, 2.0, 29.0), (-22.32, -21.60, 32.0, 56.0), (-21.52, -20.86, 41.0, 63.0), (-20.78, -20.28, 45.0, 63.0)]
 def fwd():
@@ -372,29 +377,29 @@ def fwd():
     TORN['fwd'].skin(); TORN['fwd'].bones()
     inside(FWD_BAYS, hz)
     z0, z1 = hz - 13 * BAY, -19.0; front(z0, z1); end_caps(z0, 1) if hi() else None; cabin_floor(0.0, z1, 9, (1, 0)); end_caps(hz, 1)
-    rubble([(-10.2, 0.45, -0.4), (-2.9, 0.8, 0.7), (-5.5, -0.7, 0.25), (-13.9, -0.35, 1.3)], [(-4.4, 1.12, 0.15), (-7.0, -1.14, -0.1), (-12.2, 1.1, 0.3)], [(-3.6, -1.42), (-6.0, 1.42), (-7.7, -1.42), (-8.15, -1.42), (-11.4, 1.42), (-13.9, 1.42), (-14.3, -1.42)], [(-2.3, 1), (-9.95, -1)]); hanging(TORN['fwd'], 3)
+    rubble([(-10.2, 0.45, -0.4), (-2.9, 0.8, 0.7), (-5.5, -0.7, 0.25), (-13.9, -0.35, 1.3)], [(-4.4, 1.12, 0.15), (-7.0, -1.14, -0.1), (-12.2, 1.1, 0.3)], [(-3.6, -1.5), (-6.0, 1.5), (-7.7, -1.5), (-8.15, -1.5), (-11.4, 1.5), (-13.9, 1.5), (-14.3, -1.5)], [(-2.3, 1), (-9.95, -1)]); hanging(TORN['fwd'], 3)
 def front(z0, z1):
     """the vestibule by the front doors and the wall before the cockpit"""
-    prof = WALL + [(1.45, 2.62), (1.12, 2.785), (0.6, 2.9) if hi() else (0.61, 2.885), (0.0, 2.93)]
-    if kit.Q: prof = [prof[i] for i in ((0, 2, 4, 6, 7, 9) if kit.Q == 1 else (0, 3, 5, 9))]
+    prof = WALL + [(1.55, 2.5), *TOP[3:]]
+    if kit.Q: prof = [prof[i] for i in ((0, 2, 3, 4, 6, 8, 10) if kit.Q == 1 else (0, 3, 5, 7, 8, 10))]
     def half(): pull('lining', prof, [z0, z1])
     halves('front', half)
     n = len(prof); V = [(x, y, z1) for x, y in prof] + [(-x, y, z1) for x, y in prof[-2::-1]]; faces('lining', V, [tuple(range(len(V)))], lambda _: AFT)
+    for s in (1, -1): faces('bin', [(s * x, y, z0 - 0.002) for x, y in (*TOP[:4], (1.55, 2.5))], [(0, 1, 2, 3, 4)], lambda _: FWD)   # the lockers' ends
     if not hi(): return
-    for s in (1, -1):   # the door's inside, the bins' ends
+    for s in (1, -1):   # the door's inside
         zd = -17.2; pull_ = lambda m, p, a, b: faces(m, [(s * x, y, z) for z in (a, b) for x, y in p], [(i, i + 1, len(p) + i + 1, len(p) + i) for i in range(len(p) - 1)], lambda c: (-c.x, 0.5, 0)); pull_('bin', [(1.59, 0.38), (1.655, 0.62), (1.775, 1.0), (1.82, 1.45), (1.76, 2.15)], zd - 0.43, zd + 0.43); [pull_('dark', [(x - 0.003, y) for x, y in WALL], zd + q * 0.44 - 0.006, zd + q * 0.44 + 0.006) for q in (-1, 1)]; box('alu', (s * 1.73, 1.25, zd), (0.05, 0.09, 0.4), 0.015); box('dark', (s * 1.78, 1.78, zd), (0.05, 0.24, 0.2), 0.03); box('bin', (s * 1.62, 0.7, zd), (0.12, 0.36, 0.7), 0.03)
-        faces('bin', [(s * x, y, z0 - 0.002) for x, y in TOP[:5]], [(0, 1, 2, 3, 4)], lambda _: FWD)
     w = z1 + 0.012   # the galley's cupboards, the cockpit's door
     box('bin', (0.0, 1.36, w), (0.74, 2.0, 0.03), 0.01); [box('dark', (x, 1.36, w - 0.004), (0.014, 2.02, 0.036), 0.0) for x in (-0.38, 0.38)]; box('dark', (0, 2.37, w - 0.004), (0.77, 0.014, 0.036), 0.0); box('alu', (0.29, 1.32, w + 0.02), (0.04, 0.16, 0.03), 0.008); box('dark', (0, 1.9, w + 0.014), (0.03, 0.03, 0.02), 0.01)
     for x, ys in ((0.72, (0.38, 1.38, 1.44, 1.95, 2.01, 2.55)), (1.22, (0.38, 1.38, 1.44, 1.95, 2.01, 2.4)), (-0.72, (0.38, 1.38, 1.44, 1.95, 2.01, 2.55)), (-1.22, (0.38, 1.38, 1.44, 1.95, 2.01, 2.4))):
-        for a, b in zip(ys[::2], ys[1::2]): box('bin' if b < 1.4 or b > 2 else 'alu', (x, (a + b) / 2, w), (0.46, b - a, 0.03), 0.01); box('dark', (x, b - 0.07, w + 0.016), (0.12, 0.03, 0.012), 0.006)
+        for a, b in zip(ys[::2], ys[1::2]): box('bin', (x, (a + b) / 2, w), (0.46, b - a, 0.03), 0.01); box('dark', (x, b - 0.07, w + 0.016), (0.12, 0.03, 0.012), 0.006)
     box('dark', (0, 1.41, z1 + 0.004), (2.9, 2.1, 0.006), 0.0)
 def hanging(T, k):
     """what hangs out of a torn end: blankets, wires, the air duct"""
     r = random.Random(90 + k); z = T.z + T.way * T.W; w = -T.way
-    for x, l, y in ((-1.0, 0.5, 2.75), (0.35, 0.5, 3.12), (1.25, 0.32, 2.5)): x += r.uniform(-0.12, 0.12); q = r.uniform(0.15, 0.4); drape('quilt', [(x, y, z), (x * 1.02, y - 0.06, z + w * q), (x * 1.04, y - l * 0.55, z + w * (q + 0.12)), (x * 1.0, y - l, z + w * (q + 0.02))], (1, 0, 0.15), r.uniform(0.35, 0.55))
+    for x, l, y, k_ in ((-1.0, 0.16, 3.02, 0), (0.35, 0.24, 3.12, 0), (1.55, 0.4, 2.5, 1)): x += r.uniform(-0.12, 0.12) * (0.4 if k_ else 1.0); q = r.uniform(0.15, 0.4); drape('quilt', [(x, y, z), (x * 1.02, y - 0.06, z + w * q), (x * 1.04, y - l * 0.55, z + w * (q + 0.12)), (x * 1.0, y - l, z + w * (q + 0.02))], (0.12, 0, 1) if k_ else (1, 0, 0.15), r.uniform(0.35, 0.55))
     for i in range(7): x = r.uniform(-1.35, 1.35); y = AX + math.sqrt(max(0.1, 1.72 ** 2 - x * x)); l, q = r.uniform(0.25, 0.85), r.uniform(0.2, 0.6); wire([(x, y, z - w * 0.02), (x + r.uniform(-0.05, 0.05), y - 0.03, z + w * q * 0.6), (x + r.uniform(-0.1, 0.1), y - l * 0.55, z + w * (q + 0.03)), (x + r.uniform(-0.18, 0.18), y - l, z + w * (q - r.uniform(0.0, 0.16)))], r.choice((0.009, 0.012, 0.016)))
-    s = 1 if k % 2 else -1; P = [(s * 0.62, 3.03, z - w * 0.02), (s * 0.62, 3.0, z + w * 0.35), (s * 0.7, 2.72, z + w * 0.62)]
+    s = 1 if k % 2 else -1; P = [(s * 0.62, 3.05, z - w * 0.02), (s * 0.62, 3.05, z + w * 0.35), (s * 0.66, 2.98, z + w * 0.62)]
     if hi():
         Q = resample(fillet(P, 0.2, 8), 0.012); F = kit.frames(Q); m = 24; V = [(p + (x * math.cos(j / m * math.tau) + y * math.sin(j / m * math.tau)) * (0.098 + 0.007 * math.cos(i * 0.012 / 0.035 * math.tau)))[:] for i, (p, (x, y)) in enumerate(zip(Q, F)) for j in range(m)]
         put('duct', V, [(i * m + j, i * m + (j + 1) % m, (i + 1) * m + (j + 1) % m, (i + 1) * m + j) for i in range(len(Q) - 1) for j in range(m)]); a = len(Q) - 1; faces('dark', [V[a * m + j] for j in range(m)], [tuple(range(m))], lambda _: Q[-1] - Q[-2])
@@ -518,7 +523,7 @@ def engine():
             F = [(i * 14 + j, i * 14 + j + 1, i * 14 + 15 + j, i * 14 + 14 + j) for i in range(17) for j in list(range(6)) + list(range(7, 13))]; faces('fan', V, F[:0] + [q for q in F if q[0] % 14 < 6], lambda _: AFT); faces('fan', V, [q for q in F if q[0] % 14 > 6], lambda _: FWD)
         elif kit.Q == 0: V = [(math.sin(a) * c * q, r, 1.52 + math.cos(a) * c * q) for r, a, c in ((0.3, 0.55, 0.2), (1.055, 1.12, 0.3)) for q in (-0.5, 0.5)]; faces('fan', V, [(0, 1, 3, 2)], lambda _: AFT)
     if kit.Q in (None, 0): spin('blade', blade, 22, A)
-    kit.lathe_as('spinner', [(0.33, 1.42), (0.31, 1.55), (0.22, 1.72), (0.1, 1.83), (0.0, 1.86)] if kit.Q != 2 else [(0.33, 1.45), (0.0, 1.86)], at(A), L_(48, 10, 7, 5))
+    kit.lathe_as('spinner', [(0.33, 1.5), (0.31, 1.55), (0.22, 1.72), (0.1, 1.83), (0.0, 1.86)] if kit.Q != 2 else [(0.33, 1.45), (0.0, 1.86)], at(A), L_(48, 10, 7, 5))
     # the core in the opening, its pipes; the nozzles
     if kit.Q != 2:
         core = [(0.98, -1.0), (0.72, -0.98), (0.62, -0.6), (0.6, 0.1), (0.7, 0.5), (0.98, 0.74)]; faces('burnt', V(core), Q_(len(core)), lambda c: (c.x, c.y - 1.25, 0))
@@ -547,7 +552,7 @@ def build(): parts(); return kit.finish()
 # ---- its paint ----------------------------------------------------------------------------------------------------------------------
 NAVY, WHITE = (0.03, 0.085, 0.24), (0.72, 0.72, 0.69)
 def paints(P):
-    works.paints(P, {})
+    works.paints(P, {}); P.ROOMY = ('lining', 'bin', 'blind', 'carpet', 'cloth', 'mask', 'zinc', 'quilt', 'duct', 'wire')   # (the cabin's light enough to see a man against its walls)
     if hasattr(P, 'wreck'): return
     P.wreck = base_ = P.surface
     def attr(t, k): return t.n('Attribute', attribute_type='OBJECT', attribute_name=k).outputs['Fac']
@@ -567,17 +572,17 @@ def paints(P):
         if n == 'livery': return coat_(t, NAVY, 0.36, 0.5, 0.2)
         if n == 'cowl': return coat_(t, WHITE, 0.4, 0.7, 0.5, 0.8, False)
         if n == 'dome': return coat_(t, (0.3, 0.31, 0.32), 0.5, 0.4, 0.5, 0.4, False)
-        if n == 'primer': f, g = t.noise(3, 5, 0.65), t.noise(60, 4, 0.7); c = t.mix(f, (0.3, 0.34, 0.13), (0.23, 0.265, 0.11)); q = soot(t); col, p, r, m, h = P.weather(t, c, None, 0.62, 0.0, t.mul(g, 0.1), wear=0.35, dust=0.35, streaks=0.4, rust=0.0, bare=(0.5, 0.5, 0.5), primer=(0.36, 0.37, 0.3), ao_d=0.05); return t.mix(q, col, (0.025, 0.022, 0.018)), 0.0, t.lerp(q, r, 0.9), 0.0, h
+        if n in ('primer', 'zinc'): f, g = t.noise(3, 5, 0.65), t.noise(60, 4, 0.7); c = t.mix(f, (0.3, 0.34, 0.13), (0.23, 0.265, 0.11)) if n == 'primer' else t.mix(f, (0.56, 0.6, 0.36), (0.47, 0.51, 0.29)); q = soot(t); col, p, r, m, h = P.weather(t, c, None, 0.62, 0.0, t.mul(g, 0.1), wear=0.35, dust=0.35, streaks=0.4, rust=0.0, bare=(0.5, 0.5, 0.5), primer=(0.36, 0.37, 0.3), ao_d=0.05); return t.mix(q, col, (0.025, 0.022, 0.018)), 0.0, t.lerp(q, r, 0.9), 0.0, h
         if n == 'alu': f, g = t.noise(20, 5, 0.7), t.noise(110, 3, 0.6); return t.mix(t.mul(soot(t), 0.6), t.mix(f, (0.52, 0.52, 0.53), (0.33, 0.33, 0.34)), (0.05, 0.045, 0.04)), 0.0, t.add(0.32, t.mul(g, 0.25)), 0.75, t.mul(f, 0.25)
         if n == 'lip': f, g = t.noise(9, 5, 0.7), t.noise(80, 3, 0.6); return P.weather(t, t.mix(f, (0.6, 0.6, 0.61), (0.44, 0.44, 0.45)), None, t.add(0.2, t.mul(g, 0.2)), 0.85, t.mul(f, 0.1), wear=0.0, dust=0.6, streaks=0.3, rust=0.0)
         if n in ('lining', 'bin'):
-            a, b = t.noise(1.9, 6, 0.68), t.noise(70, 4, 0.7); c = (0.6, 0.575, 0.52) if n == 'lining' else (0.68, 0.675, 0.65); c = t.mix(t.mul(t.step(a, 0.42, 0.75), 0.5), c, (0.4, 0.35, 0.27)); ao = t.ao(0.06); c = t.mix(t.mul(t.step(ao, 0.95, 0.5), 0.75), c, (0.07, 0.06, 0.045)); run = t.noise(1.0, 5, 0.7, t.fall(9, 0.9)); c = t.mix(t.mul(t.step(run, 0.54, 0.76), 0.35), c, (0.2, 0.16, 0.11))
-            q = t.mul(soot(t), 0.9); low = t.step(t.height(), 0.8, 0.35); c = t.mix(t.mul(low, t.mul(a, 0.8)), c, (0.25, 0.2, 0.14)); return t.mix(q, c, (0.03, 0.027, 0.023)), 0.0, t.add(0.5, t.mul(b, 0.25)), 0.0, t.mul(b, 0.1)
-        if n == 'blind': return t.mix(t.noise(6, 4, 0.6), (0.66, 0.64, 0.58), (0.52, 0.49, 0.42)), 0.0, 0.55, 0.0, 0.0
+            a, b = t.noise(1.9, 6, 0.68), t.noise(70, 4, 0.7); c = (0.9, 0.885, 0.845) if n == 'lining' else (0.9, 0.895, 0.875); c = t.mix(t.mul(t.step(a, 0.45, 0.78), 0.3), c, (0.68, 0.62, 0.52)); ao = t.ao(0.06); c = t.mix(t.mul(t.step(ao, 0.92, 0.45), 0.65), c, (0.1, 0.085, 0.065)); run = t.noise(1.0, 5, 0.7, t.fall(9, 0.9)); c = t.mix(t.mul(t.step(run, 0.56, 0.78), 0.3), c, (0.3, 0.25, 0.18))
+            q = t.mul(soot(t), 0.8); low = t.step(t.height(), 0.7, 0.35); c = t.mix(t.mul(low, t.mul(a, 0.7)), c, (0.32, 0.26, 0.18)); return t.mix(q, c, (0.03, 0.027, 0.023)), 0.0, t.add(0.5, t.mul(b, 0.25)), 0.0, t.mul(b, 0.1)
+        if n == 'blind': return t.mix(t.noise(6, 4, 0.6), (0.8, 0.78, 0.72), (0.68, 0.65, 0.57)), 0.0, 0.55, 0.0, 0.0
         if n == 'glass': f = t.noise(9, 6, 0.75); return t.mix(t.step(f, 0.5, 0.75), (0.018, 0.022, 0.026), (0.09, 0.085, 0.075)), 0.0, t.add(0.14, t.mul(f, 0.4)), 0.0, 0.0
         if n == 'pane': return surface(t, 'glass')
         if n == 'carpet':
-            a, b = t.noise(1.5, 6, 0.7), t.noise(140, 4, 0.8); c = t.mix(t.step(b, 0.4, 0.62), (0.05, 0.06, 0.088), (0.085, 0.095, 0.125)); d = t.sat(t.add(t.mul(ends(t), 0.9), t.step(a, 0.5, 0.72))); c = t.mix(t.mul(d, 0.85), c, t.mix(b, (0.26, 0.2, 0.13), (0.17, 0.13, 0.085))); ao = t.ao(0.12); return t.mix(t.mul(t.step(ao, 0.95, 0.45), 0.6), c, (0.035, 0.03, 0.025)), 0.0, 0.95, 0.0, t.mul(b, 0.7)
+            a, b = t.noise(1.5, 6, 0.7), t.noise(140, 4, 0.8); c = t.mix(t.step(b, 0.4, 0.62), (0.38, 0.4, 0.43), (0.5, 0.515, 0.54)); d = t.sat(t.add(t.mul(ends(t), 0.9), t.step(a, 0.5, 0.72))); c = t.mix(t.mul(d, 0.85), c, t.mix(b, (0.62, 0.56, 0.46), (0.5, 0.44, 0.345))); ao = t.ao(0.12); return t.mix(t.mul(t.step(ao, 0.95, 0.45), 0.6), c, (0.2, 0.175, 0.14)), 0.0, 0.95, 0.0, t.mul(b, 0.7)
         if n == 'soil': f, g = t.noise(4, 7, 0.75), t.noise(40, 5, 0.75); return t.mix(f, (0.19, 0.14, 0.09), (0.09, 0.066, 0.043)), 0.0, 0.97, 0.0, t.add(t.mul(f, 3.0), t.mul(g, 1.5))
         if n == 'quilt': f, g = t.noise(7, 5, 0.7), t.noise(60, 4, 0.7); ao = t.ao(0.05); c = t.mix(t.step(f, 0.35, 0.7), (0.62, 0.55, 0.36), (0.44, 0.35, 0.18)); return t.mix(t.mul(t.step(ao, 0.95, 0.4), 0.6), c, (0.1, 0.075, 0.04)), 0.0, 0.5, 0.0, t.mul(g, 0.9)
         if n == 'duct': f = t.noise(9, 5, 0.7); ao = t.ao(0.02); return t.mix(t.step(ao, 0.95, 0.4), t.mix(f, (0.5, 0.5, 0.48), (0.36, 0.34, 0.3)), (0.08, 0.075, 0.065)), 0.0, 0.5, 0.2, t.mul(f, 0.2)
@@ -597,7 +602,7 @@ def dress(P, give=None):
         if o.get('joint') in LOOK_:
             for k, v in zip(('white', 'tore', 'torn', 'end'), LOOK_[o['joint']]): o[k] = float(v)
     P.dress(give)
-PLAIN = dict(works.PLAIN, livery=(*NAVY, 0.4, 0), primer=(0.28, 0.32, 0.13, 0.6, 0), alu=(0.5, 0.5, 0.5, 0.4, 0.5), lip=(0.6, 0.6, 0.6, 0.3, 0.8), lining=(0.6, 0.57, 0.52, 0.6, 0), bin=(0.68, 0.67, 0.65, 0.5, 0), blind=(0.6, 0.58, 0.52, 0.5, 0), glass=(0.02, 0.025, 0.03, 0.15, 0), carpet=(0.07, 0.08, 0.11, 0.95, 0), soil=(0.15, 0.11, 0.07, 0.95, 0), quilt=(0.55, 0.47, 0.28, 0.5, 0),
+PLAIN = dict(works.PLAIN, livery=(*NAVY, 0.4, 0), primer=(0.28, 0.32, 0.13, 0.6, 0), alu=(0.5, 0.5, 0.5, 0.4, 0.5), lip=(0.6, 0.6, 0.6, 0.3, 0.8), lining=(0.86, 0.845, 0.8, 0.6, 0), bin=(0.88, 0.87, 0.85, 0.5, 0), blind=(0.75, 0.73, 0.67, 0.5, 0), glass=(0.02, 0.025, 0.03, 0.15, 0), carpet=(0.43, 0.445, 0.47, 0.95, 0), zinc=(0.5, 0.54, 0.32, 0.6, 0), soil=(0.15, 0.11, 0.07, 0.95, 0), quilt=(0.55, 0.47, 0.28, 0.5, 0),
     duct=(0.45, 0.44, 0.42, 0.5, 0), fabric=(0.04, 0.075, 0.16, 0.9, 0), cloth=(0.55, 0.53, 0.48, 0.9, 0), wire=(0.3, 0.2, 0.05, 0.6, 0), mask=(0.75, 0.42, 0.03, 0.5, 0), fan=(0.14, 0.14, 0.15, 0.4, 0.6), spinner=(0.06, 0.062, 0.066, 0.4, 0), cowl=(*WHITE, 0.4, 0), dome=(0.3, 0.31, 0.32, 0.5, 0), burnt=(0.13, 0.115, 0.1, 0.5, 0.6), paint=(*WHITE, 0.4, 0))
 FLOOR, CAMO = 0.0, 'vael'
 PLACE = {'tail': (0, 0, 1.4), 'aft': (12, 0, 0), 'fwd': (35, 0, -1.2), 'wing': (26, 0, -3), 'engine': (45, 0, 8)}   # as wreckColliders has them
