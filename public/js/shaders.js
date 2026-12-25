@@ -1347,7 +1347,7 @@ void main(){
   } else if (mat == 5) { // gun metal / steel: matte, worn bright edges, pitting
     vec3 q = partCoord();
     spec = 0.3; gloss = 42.0;
-    alb *= 0.8 + 0.3 * vnoise(q.xy * 25.0 + q.z * 13.0);
+    alb *= 0.8 + 0.3 * mix(vnoise(q.xy * 25.0 + q.z * 13.0), 0.5, smoothstep(0.012, 0.04, max(length(dWx), length(dWy))));   // (finer than a pixel: its average)
     alb += edge * 0.05 * vec3(0.9, 0.85, 0.75);
     if (vInfo > 76.5 && vInfo < 78.0) {   // a red barrel (FUEL_INFO): the yellow flammable triangle three times round it, between its hoops
       vec3 b = vLocal - 0.5;
@@ -1374,13 +1374,23 @@ void main(){
   } else if (mat == 7) {
     outC = alb * 3.0; outA = 1.0;
   } else if (mat == 8) { // cast concrete: pores, form-board lines, cracks, water stains
-    alb *= 0.8 + 0.25 * vnoise(fuv * 6.0) + 0.06 * vnoise(fuv * 45.0);
-    alb *= 1.0 - 0.12 * step(0.96, fract(fuv.y * 3.3));                                 // formwork seams
+    // each fades to its own average as it gets finer than a pixel (px: metres a pixel covers): drawn whole at any
+    // distance, the pores alone had covered a dam 130 m off with black specks
+    float px = max(length(dWx), length(dWy)), fine = 1.0 - smoothstep(0.006, 0.02, px), mid = 1.0 - smoothstep(0.03, 0.1, px);
+    alb *= 0.8 + 0.25 * mix(0.5, vnoise(fuv * 6.0), mid) + 0.06 * mix(0.5, vnoise(fuv * 45.0), fine);
+    alb *= 1.0 - 0.12 * mix(0.04, step(0.96, fract(fuv.y * 3.3)), 1.0 - smoothstep(0.01, 0.04, px));   // formwork seams
     float crack = 1.0 - smoothstep(0.0, 0.02, abs(fbm2(fuv * 1.4 + 5.0) - 0.5));
-    alb = mix(alb, alb * 0.45, crack * 0.8);
-    alb = mix(alb, alb * vec3(0.8, 0.78, 0.72), smoothstep(0.5, 0.9, vnoise(vec2(fuv.x * 4.0, fuv.y * 0.6))) * 0.5);
-    float pore = step(0.93, hash12(floor(fuv * 70.0)));
+    alb = mix(alb, alb * 0.45, mix(0.06, crack, 1.0 - smoothstep(0.02, 0.07, px)) * 0.8);
+    alb = mix(alb, alb * vec3(0.8, 0.78, 0.72), mix(0.25, smoothstep(0.5, 0.9, vnoise(vec2(fuv.x * 4.0, fuv.y * 0.6))), mid) * 0.5);
+    float pore = mix(0.07, step(0.93, hash12(floor(fuv * 70.0))), fine);
     alb *= 1.0 - pore * 0.35;
+    if (vInfo < -0.5 && an.y < 0.72) {   // the landmarks (a dam, cooling towers): poured in lifts, each its own shade, and water run down them for years
+      float lift = fuv.y / 3.0, lf = abs(fract(lift) - 0.5), lw = 0.012 + px / 3.0;
+      alb *= 0.93 + 0.12 * hash12(vec2(floor(lift), 3.0)) + 0.05 * vnoise(vec2(fuv.x * 0.12, fuv.y * 0.3));
+      alb *= 1.0 - 0.3 * smoothstep(0.5 - lw * 1.5, 0.5, lf) * min(1.0, 0.03 / lw);
+      float run = smoothstep(0.52, 0.85, vnoise(vec2(fuv.x * 0.55, fuv.y * 0.035))) * (0.6 + 0.4 * vnoise(vec2(fuv.x * 2.1, fuv.y * 0.09) + 7.0));
+      alb = mix(alb, alb * vec3(0.66, 0.64, 0.6), run * 0.75);
+    }
     spec = 0.03; gloss = 12.0;
   } else if (mat == 9) { // vehicle armour: faded camo, chipped paint, rust streaks, mud, dust
     vec3 q = partCoord();
@@ -1700,7 +1710,7 @@ void main(){
     alb = mix(alb, vec3(lum) * vec3(1.12, 1.06, 0.96) + 0.04, wear * 0.22 * smoothstep(0.0, 0.8, n.y + 0.4));   // sun-faded, most on top
     float cav = 1.0 - smoothstep(0.45, 0.97, vAO);                                                      // crevices and undersides
     float chipN = vnoise(q.xy * 3.0 + q.z * 2.0) * 0.35 + vnoise(q.zy * 16.0 + q.x * 5.0) * 0.35 + vnoise(q.xz * 41.0 + q.y * 7.0) * 0.3;   // clustered, small, ragged
-    float chip = smoothstep(0.8, 0.83, chipN + wear * 0.1 - cav * 0.25);
+    float chip = smoothstep(0.8, 0.83, chipN + wear * 0.1 - cav * 0.25) * (1.0 - smoothstep(0.015, 0.05, max(length(dWx), length(dWy))));   // (finer than a pixel: gone, not specks)
     vec3 primer = mix(vec3(0.2, 0.12, 0.08), vec3(0.17, 0.17, 0.16), smoothstep(0.3, 0.7, vnoise(q.xy * 30.0)));   // dark rust and bare steel
     alb = mix(alb, primer, chip);
     alb *= mix(1.0, 0.7, smoothstep(0.015, 0.0, abs(chip - 0.5) - 0.44));                                // the chipped paint's lip
@@ -1836,8 +1846,9 @@ void main(){
   vec3 sp = mat == 18 && vInfo > 3.5 && vInfo < 4.5 ? ls : wp;   // (snow and sand laid on timber that moves in its own space, as its grain is)
   if (uSnow > 0.0 && (mat == 0 || mat == 1 || mat == 2 || mat == 3 || mat == 8 || mat == 17 || mat == 18 || mat == 21 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {
     // a crisp-edged cap of snow on what faces up (thinner, patchy, as the slope steepens), rounded off at the edges
+    // (a landmark's concrete: slid off a dam's face, at just the slope where the noise had left it in half-metre specks)
     float up = mat == 1 ? smoothstep(-0.4, -0.2, n.y)   // roofs (stepped boxes): an even layer, over the steps' risers too - all but the undersides
-                        : smoothstep(0.55, 0.85, n.y + (vnoise(sp.xz * 2.1) - 0.5) * 0.25);
+                        : smoothstep(0.55, 0.85, n.y - (mat == 8 && vInfo < -0.5 ? 0.2 : 0.0) + (vnoise(sp.xz * 2.1) - 0.5) * 0.25);
     snowUp = uSnow * smoothstep(0.3, 0.55, up * (0.8 + 0.3 * vnoise(sp.xz * 1.3)));
     alb = mix(alb, vec3(0.6, 0.62, 0.65) * (0.96 + 0.05 * vnoise(sp.xz * 7.0)), snowUp);
     n = normalize(mix(n, vec3(0.0, 1.0, 0.0), snowUp * 0.5));
@@ -1957,6 +1968,11 @@ void main(){
   if (vColor.a > 9.5) dust *= 0.3;   // (just burnt out: its coat went with the paint)
   dust *= 1.0 - uGear;   // (what's in the hands is kept clean)
   alb = mix(alb, vec3(0.5, 0.39, 0.25), dust); rough = mix(rough, 0.95, dust);
+  if (uSnow > 0.0 && vColor.a > 7.5 && vColor.a < 8.5 && uGear < 0.5) {   // a landmark's (drawn as MAT.CONCRETE, its colours all on the sheet): snow lying on what faces up, as BOX_FS lays it, but not where the baked occlusion says something's overhead; in the part's own space, since cable car cabins move
+    float cap = uSnow * smoothstep(0.3, 0.55, smoothstep(0.55, 0.85, n0.y + (vnoise(q.xz * 2.1) - 0.5) * 0.25) * (0.8 + 0.3 * vnoise(q.xz * 1.3 + 5.0))) * smoothstep(0.4, 0.7, ao);
+    alb = mix(alb, vec3(0.6, 0.62, 0.65) * (0.96 + 0.05 * vnoise(q.xz * 7.0)), cap); rough = mix(rough, 0.9, cap); metal *= 1.0 - cap;
+    n = normalize(mix(n, vec3(0.0, 1.0, 0.0), cap * 0.5)); ao = mix(ao, 1.0, cap * 0.5);
+  }
   float glass = (1.0 - smoothstep(0.1, 0.3, rough)) * (1.0 - metal);   // (the optics' and lamps' panes: nothing else is so smooth)
   float r2 = max(rough * rough, 0.05), gloss = clamp(2.0 / (r2 * r2) - 2.0, 4.0, 220.0), spec = mix(0.035, max(alb.r, max(alb.g, alb.b)) * 0.7, metal) * (gloss + 8.0) / 8.0;   // (a metal's sheen is as bright as its own colour)
   spec = min(spec, 0.9) * ao;
@@ -2550,7 +2566,47 @@ uniform sampler2D uIceHole;   // where blasts broke the ice (renderer.updateIceH
 uniform sampler2D uContact;   // foam round what stands in the water: piers, piles, walls (renderer.updateContact), 1 at its side
 uniform vec4 uHulls[8];       // the boats afloat: x, z, yaw, speed (main.js waterHulls)
 uniform int uHullN;
+uniform sampler2D uClouds;     // the cloud dome, as the sky has it
+// what stands round the water, mirrored in it (renderer.planReflect): the scene's colour and depth as copied before the
+// sky was drawn, the steps a ray takes (0: none - phones, the lighter quality steps), and how far it goes
+uniform sampler2D uReflC, uReflD;
+uniform mat4 uViewProj;        // (the vertex shader's too)
+uniform vec2 uReflUv, uZ;      // the part of uReflC in use; the projection's depth terms
+uniform ivec2 uMax;
+uniform int uReflN;
+uniform float uReach;
+uniform float uDither;         // 1 with TAA, which averages rays started a little apart; 0 without: there they were a pattern of dots
 out vec4 outColor;
+float sceneAt(vec2 uv){ return uZ.y / (texelFetch(uReflD, ivec2(uv * vec2(uMax + 1)), 0).r * 2.0 - 1.0 + uZ.x); }   // metres ahead of the eye
+// the scene along a mirrored ray: colour, and how much to trust it (nothing hit, or off the screen: 0, eased toward the
+// picture's edges). open: how much of the way was seen to be clear, for the sky behind (0 off the screen .. 1)
+vec4 mirror(vec3 o, vec3 d, float j, out float open){
+  open = 0.0;
+  float q = pow(uReach / 0.35, 1.0 / float(uReflN)), t = 0.35 * mix(1.0, q, j), pt = 0.0;
+  vec2 uv = vec2(0.5); bool got = false, off = false;
+  for (int i = 0; i < 24; i++) {
+    if (i >= uReflN) break;
+    vec4 c = uViewProj * vec4(o + d * t, 1.0);
+    vec2 u = c.xy / max(c.w, 1e-3) * 0.5 + 0.5;
+    if (c.w < 0.2 || min(u.x, u.y) < 0.0 || max(u.x, u.y) >= 1.0) { off = true; break; }
+    uv = u;
+    float gap = c.w - sceneAt(uv);
+    if (gap > 0.0 && gap < (t - pt) * 1.5 + 0.3) { got = true; break; }
+    pt = t; t *= q;
+  }
+  vec2 e = clamp(vec2(min(uv.x, 1.0 - uv.x) / 0.1, (1.0 - uv.y) / 0.14), 0.0, 1.0);
+  float edge = e.x * e.y;
+  if (!got) { open = off ? 0.0 : edge; return vec4(0.0); }
+  for (int i = 0; i < 5; i++) {   // where it met it
+    float m = (pt + t) * 0.5;
+    vec4 c = uViewProj * vec4(o + d * m, 1.0);
+    vec2 u = c.xy / c.w * 0.5 + 0.5;
+    if (c.w > sceneAt(u)) { t = m; uv = u; } else pt = m;
+  }
+  open = edge;
+  float k = edge * (1.0 - smoothstep(0.7, 1.0, t / uReach)) * (1.0 - smoothstep(0.3 + 0.04 * t, 0.6 + 0.09 * t, (uViewProj * vec4(o + d * t, 1.0)).w - sceneAt(uv)));   // (passed behind something thin: not it)
+  return vec4(textureLod(uReflC, uv * uReflUv, 0.0).rgb, k);
+}
 // how much foam the boats' hulls stir up here: a ring hugging each hull (an 8 x 2.6 m launch), wider and whiter under
 // way, a bow wave folding off its stem, and the churn in its wake
 float hullFoam(vec2 p){
@@ -2581,12 +2637,14 @@ float hullFoam(vec2 p){
 // each way. A wave whose phase runs on more than a third of a turn from pixel to pixel can't be drawn (it beat against
 // the pixel grid), so it fades out of the slope and into rough - the slope variance it would have had - which widens
 // the sun's glint instead. Each wave by its own direction: one running across the view stays long after one running
-// along it has gone
-vec2 waveSlope(vec2 p, vec2 dpx, vec2 dpy, out float rough){
+// along it has gone. wob: how much the slope that's left still changes from one pixel to the next (squared), for what
+// it mirrors: a sharp-edged cloud read once a pixel off a wave a few pixels long came out as rows of dashes
+vec2 waveSlope(vec2 p, vec2 dpx, vec2 dpy, out float rough, out float wob){
   vec2 wd = normalize(uWind.xy + vec2(1e-4));
   float ws = uWind.z;
   vec2 g = vec2(0.0);
-  rough = 0.0;
+  rough = 0.0; wob = 0.0;
+  float wide = max(length(dpx), length(dpy));
   for (int i = 0; i < 6; i++) {
     float fi = float(i);
     float ang = (fi - 2.5) * 0.32 + sin(fi * 7.1) * 0.15;
@@ -2595,16 +2653,27 @@ vec2 waveSlope(vec2 p, vec2 dpx, vec2 dpy, out float rough){
     float k = 6.2831853 / L, w = sqrt(9.8 * k);
     float steep = (0.035 + ws * 0.006) * (1.0 - fi * 0.08);
     float ph = dot(d, p) * k - w * uTime + fi * 1.7;
-    float keep = 1.0 - smoothstep(1.0, 2.1, max(abs(dot(d, dpx)), abs(dot(d, dpy))) * k);   // (pixels a wave: 6 .. 3)
+    float turn = max(abs(dot(d, dpx)), abs(dot(d, dpy))) * k, keep = 1.0 - smoothstep(0.8, 1.8, turn);   // (pixels a wave: 8 .. 3.5)
     g += d * steep * cos(ph) * keep;
     rough += steep * steep * 0.5 * (1.0 - keep * keep);
+    turn *= steep * keep; wob += turn * turn * 0.5;
   }
   float e = 0.08;
   vec2 q = p * 2.2 + uDrift.xy * 0.6;
   float n0 = vnoise(q), nx = vnoise(q + vec2(e, 0.0)), nz = vnoise(q + vec2(0.0, e));
-  float chop = 0.015 + ws * 0.002, keepC = 1.0 - smoothstep(0.075, 0.16, max(length(dpx), length(dpy)));   // (the chop: ~0.45 m a cell)
+  float chop = 0.015 + ws * 0.002, keepC = 1.0 - smoothstep(0.075, 0.16, wide);   // (the chop: ~0.45 m a cell)
   g += vec2(nx - n0, nz - n0) / e * chop * keepC;
   rough += chop * chop * 0.5 * (1.0 - keepC * keepC);
+  chop *= keepC * min(wide * 7.0, 1.5); wob += chop * chop;
+  // the ripples on it, a hand's breadth across: near the eye they break up what's mirrored (without, clouds lay on it like oil)
+  float keepR = 1.0 - smoothstep(0.02, 0.05, wide), rip = 0.012 + ws * 0.0015;
+  if (keepR > 0.0) {
+    q = mat2(0.8, -0.6, 0.6, 0.8) * p * 7.5 - uDrift.xy * 1.1 + uTime * vec2(0.5, 0.35);
+    n0 = vnoise(q); nx = vnoise(q + vec2(e, 0.0)); nz = vnoise(q + vec2(0.0, e));
+    g += vec2(nx - n0, nz - n0) / e * rip * keepR;
+  }
+  rough += rip * rip * 0.5 * (1.0 - keepR * keepR);
+  rip *= keepR * min(wide * 23.0, 1.5); wob += rip * rip;
   return g;
 }
 void main(){
@@ -2632,8 +2701,9 @@ void main(){
     outC = sunLit(ice, vec3(0.0, 1.0, 0.0), vec3(vWorld.x, WATER_Y + 0.05, vWorld.z), mix(0.35, 0.06, drift), mix(90.0, 20.0, drift), 1.0, sh);
     plAlb = ice; plK = 1.0;
   } else {
-  float rough;
-  vec2 g = waveSlope(p, dpx, dpy, rough) * (uSnow > 0.0 ? 0.35 : 1.0);   // (a hole in the ice: sheltered, a ripple)
+  float rough, wob;
+  float calm = uSnow > 0.0 ? 0.35 : mix(0.5, 1.0, uSea);   // (a hole in the ice: sheltered, a ripple; lakes and rivers calmer than the open sea)
+  vec2 g = waveSlope(p, dpx, dpy, rough, wob) * calm; rough *= calm * calm; wob *= calm * calm;
   // raindrop rings (the puddles' own: two staggered layers of cells, each drop at its own moment, its ring spreading
   // and fading; gone where a pixel covers more than a few centimetres)
   float rainCrest = 0.0;
@@ -2676,9 +2746,25 @@ void main(){
   // ---- seen from above ----
   float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
   vec3 rdir = reflect(-v, n);
-  vec3 refl = skyColor(rdir);
-  // banks and trees darken low reflections (cheap stand-in for reflected scenery)
-  refl = mix(refl, (uAmbGnd + uAmbSky * 0.3) * 0.8, smoothstep(0.22, 0.0, rdir.y) * 0.7);
+  rdir.y = abs(rdir.y) + 1e-3;   // (off a wave's far side: what's over the next one, never the ground under the water)
+  // the sky and its clouds; waves too fine to draw lean every which way, and what's seen of them leans toward the eye:
+  // together they mirror a higher piece of the sky
+  vec3 sd = normalize(rdir + vec3(0.0, 1.2 * sqrt(rough), 0.0));
+  vec3 refl = skyColor(sd);
+  // what stands round it, where the picture has it; else banks and trees only darken the low reflections, and the clouds
+  // (half of them behind a bank, for all this knows) are half as strong; fainter too the rougher the water
+  float open = 0.0; vec4 hit = vec4(0.0);
+  float see = smoothstep(0.03, 0.06, fres);   // (looking steeply down it mirrors next to nothing: no ray)
+  if (uReflN > 0 && see > 0.0) { float still = 1.0 - 0.9 * smoothstep(0.006, 0.03, sqrt(wob)); vec3 rn = reflect(-v, normalize(vec3(-g.x * still, 1.0, -g.y * still))); rn.y = abs(rn.y) + 1e-3;   // (off the waves calmed where they change much between pixels)
+    hit = mirror(vWorld, normalize(rn), mix(0.5, fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), uDither), open); hit.a *= see * 0.7; }   // (never whole: the dark of mirrored woods had taken 30% off how a soldier in the water stood out)
+  // (the clouds smeared up and down as far as the waves in a pixel, and from it to the next, swing what they mirror)
+  float w = 2.0 * sqrt(rough + wob);
+  vec4 cl = (textureLod(uClouds, cloudDomeUV(normalize(vec3(sd.x, max(sd.y - w * 0.75, 0.02), sd.z))), 0.0) + textureLod(uClouds, cloudDomeUV(normalize(vec3(sd.x, max(sd.y - w * 0.25, 0.02), sd.z))), 0.0)
+    + textureLod(uClouds, cloudDomeUV(normalize(sd + vec3(0.0, w * 0.25, 0.0))), 0.0) + textureLod(uClouds, cloudDomeUV(normalize(sd + vec3(0.0, w * 0.75, 0.0))), 0.0)) * 0.25;
+  cl *= smoothstep(0.0, 0.1, sd.y) * mix(0.45, 0.85, open) * (1.0 - 0.5 * smoothstep(0.0, 0.004, rough));
+  refl = refl * (1.0 - cl.a) + cl.rgb + uFlashAmb * 1.5 * cl.a;
+  refl = mix(refl, (uAmbGnd + uAmbSky * 0.3) * 0.8, smoothstep(0.22, 0.0, rdir.y) * 0.7 * (1.0 - 0.8 * open));
+  refl = mix(refl, hit.rgb, hit.a);
   // murky river body: absorbs with depth, brown-green silt
   float murk = 1.0 - exp(-depth * mix(0.75, 0.32, uSea));
   vec3 shallow = mix(mix(vec3(0.16, 0.17, 0.11), vec3(0.2, 0.16, 0.1), uRain * 0.6), mix(vec3(0.1, 0.3, 0.27), vec3(0.12, 0.2, 0.19), uRain * 0.6), uSea);
@@ -2700,7 +2786,7 @@ void main(){
   float sparkle = step(0.985, hash12(floor(p * 18.0) + floor(uTime * 12.0))) * smoothstep(0.2, 0.05, fp);
   float gn = 1.0 / (1.0 / 700.0 + rough * 2.0), bn = 1.0 / (1.0 / 90.0 + rough * 2.0);
   col += uSunColor * (pow(nh, gn) * 6.0 * gn / 700.0 + pow(nh, bn) * 0.25 * bn / 90.0 + pow(nh, 300.0) * sparkle * 4.0) * sh;
-  plAlb = vec3(0.5 * 0.35); plN = n; plK = 1.0;   // (the lamps on the water: added below, over the foam)
+  plAlb = vec3(mix(0.05, 0.1, exp(-depth * 1.5))); plN = n; plK = 1.0;   // (the lamps on the water: added below, over the foam; most of the light goes in - at 0.175 a flashlight laid a white disc on it)
   // foam, dirty and broken up: lines of it running in to the shore over the last metre of depth (each a wave breaking,
   // their phase walking toward the beach), a lace at the very edge, round what stands in the water (piers, piles: the
   // contact mask) and round the boats, and on the crests in a strong wind

@@ -199,14 +199,14 @@ const RANK = { low: 0, medium: 1, high: 2 };
 export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
   low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512, lights: 6 },   // lights: point and spot lights at once (each pixel near them looks them up: the night's dearest work on a phone)
-  medium: { scale: 0.85, msaa: 2, ao: true, beams: 10, beamDiv: 2, shadow: 2048, softShadow: true, grass: 104, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
-  high: { scale: 1.0, msaa: 4, ao: true, beams: 16, beamDiv: 2, shadow: 2048, softShadow: true, grass: 144, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // beams: the sun beams' steps a pixel, at 1 / beamDiv of the render size a side (beams.js: desktops alone). smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
+  medium: { scale: 0.85, msaa: 2, ao: true, beams: 10, beamDiv: 2, reflect: 12, shadow: 2048, softShadow: true, grass: 104, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
+  high: { scale: 1.0, msaa: 4, ao: true, beams: 16, beamDiv: 2, reflect: 16, shadow: 2048, softShadow: true, grass: 144, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // beams: the sun beams' steps a pixel, at 1 / beamDiv of the render size a side (beams.js: desktops alone). smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
 };
 // TAA's reactive mask (maskTex): the scene's draw buffers with it written or not (constants of WebGL2's, 0x8CE0 = COLOR_ATTACHMENT0)
 const MASK_ON = [0x8CE0, 0x8CE1], MASK_OFF = [0x8CE0, 0];
 const NO_MARKS = new Float32Array(16);   // a soldier with no hit marks (SKIN_FS uMarks)
 const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', ao: true, beams: true, motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
+export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', ao: true, beams: true, reflect: true, motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
 const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLevels));
 
 // Relief: with auto resolution, when even the lowest render scale can't hold the frame rate (or lowering it didn't
@@ -214,9 +214,9 @@ const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLe
 // and come back when there's room again (dynRes in main.js). Each level adds to the ones before it.
 export const RELIEF = [
   null,                                                                         // 0: the preset as chosen
-  { rays: 0, bloomDrop: 1, beamsMax: 8 },                                       // 1: no light shafts, one bloom level less, the sun beams at a quarter size with half the steps
-  { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65, beamsMax: 0 },                // 2: no sun beams, 2x MSAA, shadows every other frame, a smaller dense grass field
-  { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3, ao: false },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke, no ambient occlusion
+  { rays: 0, bloomDrop: 1, beamsMax: 8, reflectMax: 12 },                                       // 1: no light shafts, one bloom level less, the sun beams at a quarter size with half the steps
+  { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65, beamsMax: 0, reflectMax: 8 },                // 2: no sun beams, 2x MSAA, shadows every other frame, a smaller dense grass field
+  { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3, ao: false, reflectMax: 0 },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke, no ambient occlusion
   { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75, shortFade: true, smoothGround: false },   // 4: cheaper shadows (and short re-cast fades), nearer grass and trees, the coarse ground all the way in
   // Further reductions to terrain and weather effects, including on the low preset.
   { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
@@ -251,6 +251,7 @@ export function withRelief(base, level, terrainLite = false) {
     if (r.scaleFloor) q.scaleFloor = r.scaleFloor;
     if (r.partCap) q.partCap = r.partCap;
     if (r.ao === false) q.ao = false;
+    if (r.reflectMax !== undefined && q.reflect) q.reflect = Math.min(q.reflect, r.reflectMax);   // (the water's mirrored scenery: planReflect)
     if (r.beamsMax !== undefined && q.beams) { q.beams = Math.min(q.beams, r.beamsMax); q.beamDiv = 4; }
     if (r.smokeK) q.smokeK = r.smokeK;
     if (r.smoothGround === false) q.smoothGround = false;
@@ -2823,6 +2824,8 @@ export class Renderer {
     if (this.bloom) for (const b of this.bloom) { gl.deleteTexture(b.tex); gl.deleteFramebuffer(b.fbo); }
     if (this.rays) { gl.deleteTexture(this.rays.tex); gl.deleteFramebuffer(this.rays.fbo); this.rays = null; }
     if (this.aoT) { gl.deleteTexture(this.aoT.tex); gl.deleteFramebuffer(this.aoT.fbo); this.aoT = null; }
+    if (this.reflT) { gl.deleteTexture(this.reflT.tex); gl.deleteFramebuffer(this.reflT.fbo); this.reflT = null; }
+    this.reflSrc = null;
     if (this.taaHist) { for (const t of this.taaHist) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); } this.taaHist = null; }
     if (this.maskTex) { gl.deleteTexture(this.maskTex); this.maskTex = null; }
     if (this.halfPart) { const H = this.halfPart; for (const t of [H.depthCopy, H.tex, H.depth]) gl.deleteTexture(t); gl.deleteFramebuffer(H.copyFbo); gl.deleteFramebuffer(H.fbo); this.halfPart = null; }
@@ -2879,6 +2882,12 @@ export class Renderer {
       const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1), tex = this.colorTex(hw, hh), fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       this.aoT = { tex, fbo };
+    }
+    this.sceneW = w; this.sceneH = h;
+    if (this.samples <= 1 && deviceClass() === 'desktop') {   // the scene's colour for the water's reflections (copyColour; with MSAA the resolve's own target serves)
+      const rw = Math.max(1, w >> 1), rh = Math.max(1, h >> 1), tex = this.colorTex(rw, rh), fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      this.reflT = { tex, fbo, w: rw, h: rh };
     }
     {   // half-resolution particles (drawParticles): a copy of the scene's depth, and a half-size colour + depth target
       const depthTex = (dw, dh) => {
@@ -3065,11 +3074,41 @@ export class Renderer {
   }
   // TAA's reactive mask written (MASK_ON) or not by what's drawn next; the scene's framebuffer bound. Nothing without TAA
   mask(on) { if (this.maskTex) this.gl.drawBuffers(on ? MASK_ON : MASK_OFF); }
-  drawAO(ao = true, beams = null) {   // (beams: the frame's sun beams, marched while the scene's target is left anyway; ao false: them alone)
+  // What stands round the water mirrored in it (WATER_FS mirror): a ray a pixel through the scene's own picture, so only
+  // what's on the screen - the rest is the sky, its clouds and a dark bank. The steps by preset and quality step (q.reflect:
+  // none from relief 3), desktops alone, and only with water in view that isn't ice; the scene's colour and depth are
+  // copied while its target is left for the occlusion. Settings > Post effects (postFx.reflect), BF.bench pass 'reflect'
+  planReflect(f, sk) {
+    if (!this.q.reflect || (this.postFx || POST_DEFAULTS).reflect === false || sk.reflect || sk.water || f.overhead || this.under || !this.hdr || !this.halfPart || !this.map || (this.samples <= 1 && !this.reflT)) return 0;
+    if ((this.beamDevice || deviceClass()) !== 'desktop' || this.biomePal().snow > 0 || !this.waterShown(sk)) return 0;
+    return this.q.reflect;
+  }
+  copyColour() {   // the scene's colour copied out, for the water: a multisampled one resolved where the frame's end will resolve it again, else at half size
+    const gl = this.gl, w = this.w, h = this.h, ms = this.samples > 1, T = ms ? null : this.reflT;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms ? this.msFbo : this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, ms ? this.sceneFbo : T.fbo);
+    if (ms) gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    else gl.blitFramebuffer(0, 0, w, h, 0, 0, w >> 1, h >> 1, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    this.reflSrc = ms ? { tex: this.sceneTex, u: w / this.sceneW, v: h / this.sceneH } : { tex: T.tex, u: (w >> 1) / T.w, v: (h >> 1) / T.h };
+  }
+  // the wet tiles the view holds, into the water's index list (once a frame); whether there are any
+  waterShown(sk = this.skip || {}) {
+    const T = this.water;
+    if (T.at === this.frameNo && T.atVP === this.viewProj) return T.shown > 0;
+    if (T.wetFor !== this.map) this.waterTiles(null);
+    let n = 0;   // (BF.bench 'waterTiles': the whole plane, as before)
+    for (let k = 0; k < T.tiles.length; k++) {
+      const t = T.tiles[k];
+      if (sk.waterTiles || (t.wet && this.sphereVisible((t.x0 + t.x1) / 2, 0, (t.z0 + t.z1) / 2, t.r || T.r))) for (let q = 0; q < 6; q++) T.idx[n++] = k * 6 + q;
+    }
+    T.at = this.frameNo; T.atVP = this.viewProj; T.shown = n;
+    return n > 0;
+  }
+  drawAO(ao = true, beams = null, refl = 0) {   // (beams: the frame's sun beams, marched while the scene's target is left anyway; ao false: them alone; refl: the colour copied for the water's reflections too)
     const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h, E = this.E;
     if (!H || !this.aoT) return;
-    if (ao) this.pmark('ao'); else this.pmark('beams');
+    this.pmark(ao ? 'ao' : beams ? 'beams' : 'water');
     const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1), scene = this.samples > 1 ? this.msFbo : this.sceneFbo;
+    if (refl) this.copyColour();
     this.copyDepth();
     const Pr = this.proj;
     gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
@@ -4116,7 +4155,8 @@ export class Renderer {
 
     const aoOn = this.q.ao && (this.postFx || POST_DEFAULTS).ao !== false && !sk.ao && !f.overhead, sun = this.planBeams(f, cam, sk), beams = sun || this.planCones(f, cam, sk);
     if (sun && this.cones?.k > 0) conePlan(this.cones, { off: true }, 0);   // (day again: the lamps' cones start from nothing next time)
-    if (aoOn || beams) this.drawAO(aoOn, beams);
+    const refl = this.planReflect(f, sk);
+    if (aoOn || beams || refl) this.drawAO(aoOn, beams, refl);
     this.pmark('sky');
     P.sky.use(); this.setCommon(P.sky, this.viewProj); P.sky.m4('uInvViewProj', this.invViewProj).v3('uMoonDir', E.moon);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.cloudDome.tex); P.sky.i('uClouds', 3);
@@ -4139,15 +4179,14 @@ export class Renderer {
     const H = this.hulls || [], hn = Math.min(8, H.length), HU = (this.hullU ||= new Float32Array(32));
     for (let k = 0; k < hn; k++) HU.set(H[k], k * 4);
     gl.uniform4fv(P.water.u('uHulls'), HU); P.water.i('uHullN', hn);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.cloudDome.tex);
+    const Q = refl && this.reflSrc, blank = Q ? null : this.blankTex();
+    gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, Q ? Q.tex : blank); gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, Q ? this.halfPart.depthCopy : blank);
+    P.water.i('uClouds', 3).i('uReflC', 13).i('uReflD', 14).i('uReflN', Q ? refl : 0).f('uReach', 260).f('uDither', this.taa ? 1 : 0).v2('uZ', this.proj[10], this.proj[14]).i2('uMax', this.w - 1, this.h - 1).v2('uReflUv', Q ? Q.u : 1, Q ? Q.v : 1);
     gl.bindVertexArray(this.water.vao);
     if (!sk.water) {   // the wet tiles in view, in one indexed draw
-      const T = this.water;
-      if (T.wetFor !== this.map) this.waterTiles(null);
-      let n = 0;   // (BF.bench 'waterTiles': the whole plane, as before)
-      for (let k = 0; k < T.tiles.length; k++) {
-        const t = T.tiles[k];
-        if (sk.waterTiles || (t.wet && this.sphereVisible((t.x0 + t.x1) / 2, 0, (t.z0 + t.z1) / 2, t.r || T.r))) for (let q = 0; q < 6; q++) T.idx[n++] = k * 6 + q;
-      }
+      const T = this.water; this.waterShown(sk);
+      const n = T.shown;
       let same = n === T.n;
       for (let q = 0; same && q < n; q++) same = T.idx[q] === T.last[q];
       if (!same) { gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, T.idx, 0, n); T.last.set(T.idx.subarray(0, n)); T.n = n; }
