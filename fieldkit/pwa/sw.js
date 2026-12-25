@@ -9,9 +9,15 @@
 //   shell    what a navigation is answered with, online or off
 //   tags     a content tag per lazy file: lazy files are kept in their own cache (`${name}-lazy`) under path + tag,
 //            which outlives the version, so a deploy re-downloads only the big files that changed
-const { name: NAME, version: VERSION, assets: ASSETS, lazy: LAZY, bypass: BYPASS, shell: SHELL, tags: TAGS = {} } = __CONFIG__;
+//   pins     a content tag per script and style sheet: the page asks for them as path + tag (?v=, through its import
+//            map), and that is what they're kept under. A page of another build - opened before this worker took over
+//            - gets its own files, from its build's cache, or nothing; never this build's in their place, which had
+//            left a page running modules of two builds
+const { name: NAME, version: VERSION, assets: ASSETS, lazy: LAZY, bypass: BYPASS, shell: SHELL, tags: TAGS = {}, pins: PINS = {} } = __CONFIG__;
 const CACHE = `${NAME}-${VERSION}`, LAZY_CACHE = `${NAME}-lazy`;
 const lazyKey = (path) => `${path}?v=${TAGS[path]}`;
+// what a file is kept under and asked of the server as: a pinned one with its tag - this build's, unless the page names its own
+const keyOf = (path, tag = PINS[path]) => (tag ? `${path}?v=${tag}` : path);
 const under = (path, prefixes) => prefixes.some((p) => path.startsWith(p));
 
 // Every copy the worker keeps is asked of the server, never taken from the browser's HTTP cache: a proxy in front
@@ -19,13 +25,15 @@ const under = (path, prefixes) => prefixes.some((p) => path.startsWith(p));
 // filled its cache with the files the phone already held - the old build's, for hours after a deploy.
 const fresh = (path) => new Request(path, { cache: 'no-cache' });
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.filter((path) => !under(path, LAZY) && !under(path, BYPASS)).map(fresh))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.filter((path) => !under(path, LAZY) && !under(path, BYPASS)).map((path) => fresh(keyOf(path))))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    // (this worker's own older ones: a cache the page keeps for itself, under another name, is the page's to clear)
-    for (const k of await caches.keys()) if (k.startsWith(`${NAME}-`) && k !== CACHE && k !== LAZY_CACHE) await caches.delete(k);
+    // (this worker's own older ones: a cache the page keeps for itself, under another name, is the page's to clear.
+    // The build before this one stays, the last made: a page still loading it finds the rest of its modules there)
+    const older = (await caches.keys()).filter((k) => k.startsWith(`${NAME}-`) && k !== CACHE && k !== LAZY_CACHE);
+    for (const k of older.slice(0, -1)) await caches.delete(k);
     // the lazy cache keeps only the files this version names, at their current tags
     const lazy = await caches.open(LAZY_CACHE), want = new Set(Object.keys(TAGS).map(lazyKey));
     for (const req of await lazy.keys()) { const u = new URL(req.url); if (!want.has(u.pathname + u.search)) await lazy.delete(req); }
@@ -53,12 +61,13 @@ self.addEventListener('fetch', (e) => {
   }
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const key = req.mode === 'navigate' ? SHELL : url.pathname;
-    const hit = await cache.match(key);
+    const tag = url.searchParams.get('v'), pin = PINS[url.pathname], other = !!tag && tag !== pin;   // (other: another build's page asks)
+    const key = req.mode === 'navigate' ? SHELL : tag ? keyOf(url.pathname, tag) : keyOf(url.pathname);
+    const hit = await cache.match(key) || (other && await caches.match(key));
     if (hit) return hit;
     try {
-      const res = await fetch(req.mode === 'navigate' ? req : fresh(url.pathname + url.search));
-      if (res.ok && ASSETS.includes(url.pathname)) cache.put(key, res.clone());
+      const res = await fetch(req.mode === 'navigate' ? req : fresh(tag || !pin ? url.pathname + url.search : key));
+      if (res.ok && !other && ASSETS.includes(url.pathname)) cache.put(key, res.clone());
       return res;
     } catch {
       if (req.mode === 'navigate') return (await cache.match(SHELL)) || Response.error();

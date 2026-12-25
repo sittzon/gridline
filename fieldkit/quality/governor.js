@@ -7,7 +7,8 @@
 // Rules: down fast (severe pressure acts within a window, and may skip steps), up carefully (two quiet windows, then
 // one step, judged over the next few; a failed trial doubles that step's wait, 5 s to 3 min, a passed one clears it;
 // a hitch's lone spike - 2.5 slots or 100 ms - neither fails a trial nor holds the next one back, and the late share
-// the device shows whatever it draws - its noise - is taken off the pressure).
+// the device shows whatever it draws - its noise - is taken off the pressure). A step that has held its rate a while
+// (holds) isn't given up for a slow patch of a second or so, nor is a climb from it undone for one.
 // CPU-bound (the page's own work over 85% of the slot): a CPU level down, at the last a frame-rate tier down; never
 // the resolution. GPU-bound: a GPU step down, at the tier's floor (policy.keep) a tier down, starting that tier at
 // policy.trial. A move on one track that buys nothing, twice, sends the next moves to the other track for a while. Back up a
@@ -49,7 +50,7 @@ export class QualityGovernor {
     }
     this.trial = null; this.probe = null; this.probedAt = -1e9; this.probeWait = 20000;
     this.settle = 1; this.good = 0; this.blocked = 0; this.held = false; this.heldUntil = 0;
-    this.lastMove = null; this.noGain = { cpu: 0, gpu: 0 }; this.lateBy = {}; this.blame = null; this.blameUntil = 0;
+    this.lastMove = null; this.noGain = { cpu: 0, gpu: 0 }; this.lateBy = {}; this.kept = {}; this.bad = []; this.climbed = null; this.blame = null; this.blameUntil = 0;
     this.changedAt = 0; this.savedAt = 0; this.why = 'starting';
     this.log = [];               // the last decisions: { t, what, why, fps, gpu, cpu }
     this.applyPins(); this.push('start');
@@ -88,6 +89,7 @@ export class QualityGovernor {
   // a new step list (the player pinned or freed a dial): the same place in it, proportionally, and fresh judgement
   setPolicy(P) {
     const was = this.P.steps.length > 1 ? this.g / (this.P.steps.length - 1) : 0;
+    this.kept = {}; this.lateBy = {};   // (by step: another list's)
     this.P = P; this.g = Math.round(was * Math.max(0, P.steps.length - 1));
     this.trial = null; this.probe = null; this.wait = {}; this.next = {}; this.why = 'settings changed';
     this.applyPins(); this.restart(); this.push('policy');
@@ -95,13 +97,13 @@ export class QualityGovernor {
   fail(key) { this.wait[key] = Math.min(180000, (this.wait[key] || 5000) * 2); this.next[key] = this.now + this.wait[key]; }
   can(key) { return this.now >= (this.next[key] || 0); }
   longWaits() { const o = {}; for (const k in this.wait) if (this.wait[k] >= 20000) o[k] = this.wait[k]; return o; }   // (the waits worth keeping for the next session)
-  restart(windows = 1) { this.meter.clear(); this.good = 0; this.settle = windows; }
+  restart(windows = 1) { this.meter.clear(); this.good = 0; this.settle = windows; this.bad = []; }
 
   // every display refresh, before the gate
   tick(now) {
     const moved = this.pacer.tick(now);
     if (moved) {   // the tiers changed: keep the frame rate nearest the one we had
-      const fps = this.fpsBefore ?? 60; this.k = this.nearestTier(fps); this.trial = null; this.restart();
+      const fps = this.fpsBefore ?? 60; this.k = this.nearestTier(fps); this.trial = null; this.kept = {}; this.restart();
       if (moved === 'lifted') { this.why = 'outside limit lifted'; this.onExternal?.(0); }
       this.push('refresh');
     }
@@ -138,8 +140,23 @@ export class QualityGovernor {
     }
     return best === Infinity ? 0 : Math.min(0.08, best);
   }
+  // Does step g hold the rate? Its frames outside trials (the last ~10-20 s of them), hitches apart, lost under 2.5% of
+  // their time. A step that does isn't given up for a slow patch - half a second of a fight, a blast close by - that is
+  // over before a cheaper step could help: only for one that goes on (`bad` in decide: the slow windows of the last eight). An iPhone held 29.8 fps at
+  // 1201x555 and at 848x391 alike, 14% of its frames a refresh late at either, and went down a step at every patch and
+  // lost its way back up to the next one: most of the game at half the pixels, for nothing.
+  // (by rate: a try at a faster one leaves the slower one's record as it was. A step just climbed to starts from the
+  // record of the one it came from, less a second or so: a patch in its first seconds is no more its cost than later)
+  holds(g) { const r = this.kept[this.k]?.[g]; return !!r && r.n >= 240 && r.over < r.n * this.slot * 0.025; }
   decide(w, now) {
     this.wins = (this.wins || 0) + 1;   // (windows judged: a move's age in windows)
+    const kept = this.kept[this.k] ||= {}, bad = w.steadyLate >= 2 && w.steadyLate / w.n > 0.1;
+    this.bad.push(bad); if (this.bad.length > 8) this.bad.shift();
+    if (!this.trial && !this.probe) {
+      const r = kept[this.g] ||= { n: 0, over: 0 };
+      if (r.n > 600) { r.n /= 2; r.over /= 2; }
+      r.n += w.kept ?? 0; r.over += w.over ?? 0;
+    }
     if (!this.trial && !this.probe) { const h = (this.lateBy[this.g] ||= []); h.push((w.steadyLate ?? w.late ?? 0) / (w.n || 1)); if (h.length > 12) h.shift(); }
     const noise = this.noise;
     // (what the window that decided showed, kept with the move in the log: late frames of all, the long share, work)
@@ -153,28 +170,47 @@ export class QualityGovernor {
         this.pacer.limit = iv; this.k = 0; this.why = `outside limit ${Math.round(1000 / iv)} fps`;
         this.onExternal?.(Math.round(1000 / iv));
         this.probeWait = 20000;
-      } else { this.why = 'gpu-bound (probe)'; this.probeWait = Math.min(300000, this.probeWait * 2); }   // (a GPU at 30 fps calls back no faster either: probe it less and less)
+      } else {
+        // (frames at half the rate or worse, and the lowest step mended it: on from half-way there, not a few steps at a
+        // time from where they were far too slow)
+        if (p.mid > slot * 1.9 && w.share < 0.22) this.g = Math.min(last ? this.P.steps.length - 1 : this.P.keep, p.g + Math.ceil((this.P.steps.length - 1 - p.g) / 2));
+        this.why = 'gpu-bound (probe)'; this.probeWait = Math.min(300000, this.probeWait * 2);
+      }   // (a GPU at 30 fps calls back no faster either: probe it less and less)
       this.probedAt = now; this.restart(); this.push('probe');
       return;
     }
     // a trial running: did the step up cost frames?
     if (this.trial) {
       const t = this.trial;
-      t.late += w.steadyLate; t.of += w.n;   // (a hitch's spike isn't the step's cost: frames slipping again and again are)
-      if (w.steadyFast || (t.late >= 3 && t.late / t.of > Math.max(0.06, noise * 2))) {
+      t.late += w.steadyLate; t.of += w.n; t.bad += bad ? 1 : 0; if (w.steadyLate > t.worst) { t.worst = w.steadyLate; t.worstOf = w.n; }   // (a hitch's spike isn't the step's cost: frames slipping again and again are)
+      // From a step that holds, one slow window isn't the trial's cost either, it's a patch: two are - three, back up to
+      // a step that held before - or late frames in the others too
+      const late = t.late - (t.calm ? t.worst : 0), of = t.of - (t.calm ? t.worstOf : 0);
+      if (t.calm ? t.bad >= (t.held ? 3 : 2) || (!t.held && late >= 3 && late / of > Math.max(0.06, noise * 2)) : w.steadyFast || (late >= 3 && late / of > Math.max(0.06, noise * 2))) {
+        if (t.g !== this.g) delete kept[this.g];
         this.k = t.k; this.g = t.g; this.c = t.c; this.trial = null; this.fail(t.key);
         this.why = `trial ${t.key} failed`; this.seen = { ...this.seen, trialLate: t.late, trialOf: t.of }; this.restart(); this.push('revert');
         return;
       }
       if (++t.n < t.need) return;
+      this.climbed = { key: t.key, g: this.g, at: now, wait: this.wait[t.key] || 0 };
       this.wait[t.key] = 0; this.trial = null; this.why = `trial ${t.key} held`;
+      const from = kept[t.g];
+      if (t.k === this.k && t.g !== this.g && !kept[this.g] && from?.n >= 200) kept[this.g] = { n: 200, over: from.over * 200 / from.n };
     }
     // CPU-bound: the work over the slot, and a good part of the frame as it came - work of 35 ms in frames 200 ms apart
     // is not what holds them back (a weak GPU on a desktop had its CPU levels taken one by one at 4 fps for minutes
     // while its GPU step never moved)
     const cpuBound = w.work > slot * 0.85 && !(w.mid > w.work * 2.5);
-    if (w.miss && (w.fast || !(w.longShare <= Math.max(0.06, noise * 2)))) {
+    if (w.miss && (w.fast || (w.late !== 0 && !(w.longShare <= Math.max(0.06, noise * 2))))) {
       this.good = 0;
+      // the frames turned far too slow within this window: the next, all of it slow, says how far down to go (moved a
+      // step by the half of it, the governor had half a second more to wait before it could move again)
+      if (w.tail > slot * 1.9 && w.mid <= slot * 1.9) return;
+      // a slow patch at a step that holds: wait for it to pass, unless it goes on (four windows of the last eight; two
+      // where the frames take half as long again as they should) or is far too slow (twice as long: at once)
+      if (this.holds(this.g) && this.bad.filter(Boolean).length < (w.mid > slot * 1.9 ? 1 : w.mid > slot * 1.5 ? 2 : 4)) return;
+      delete kept[this.g];
       // moves on a track that bought nothing, twice: the other track gets the blame for a while - if it could be the
       // limit (a GPU step's saving can be too small to show; the CPU is only suspected with work near the slot). The
       // move counts if it was this window's or the one before (or under 3 s ago): at a few frames a second a window
@@ -197,6 +233,9 @@ export class QualityGovernor {
         const floor = last ? this.P.steps.length - 1 : this.P.keep;
         if (pins.gpu == null && this.g < floor) {
           this.g = Math.min(floor, this.g + (w.share > 0.6 ? 3 : 1));
+          // (given up again soon after its trial held: the trial had been too short to show it, and counts as a failed one)
+          const up = this.climbed; this.climbed = null;
+          if (up && up.key === 'g' + (up.g + 1) && this.g > up.g && now - up.at < 30000) { this.wait[up.key] = up.wait; this.fail(up.key); }
           this.why = 'gpu-bound'; this.lastMove = { track: 'gpu', share: w.share, at: now, win: this.wins };
           this.restart(); this.push('gpu down');
           return;
@@ -218,7 +257,7 @@ export class QualityGovernor {
     // no pressure: after two quiet windows, one trial step up
     this.lastMove = null;
     if (++this.good < 2) return;
-    if (w.steadyLongShare > Math.max(0.03, noise * 1.5)) {
+    if (w.steadyLongShare > Math.max(0.03, noise * 1.5) && !this.holds(this.g)) {
       // never quiet enough to try a step up: is the lateness this step's, or the device's whatever it draws? A step
       // down shows it (after ~5 s of this; from the same step again after 20 s, doubling, as a failed trial)
       if (pins.gpu == null && this.g < this.P.steps.length - 1 && ++this.blocked >= 10 && this.can('n' + this.g)) {
@@ -228,7 +267,7 @@ export class QualityGovernor {
       return;
     }
     this.blocked = 0;
-    const begin = (key, need, why, f) => { this.trial = { key, k: this.k, g: this.g, c: this.c, n: 0, need, late: 0, of: 0 }; f(); this.why = why; this.restart(); this.push('try ' + key); };
+    const begin = (key, need, why, f) => { this.trial = { key, k: this.k, g: this.g, c: this.c, n: 0, need, late: 0, of: 0, bad: 0, worst: 0, worstOf: 0, calm: key !== 'rate' && this.holds(this.g) }; f(); this.why = why; this.restart(); this.push('try ' + key); };
     // back up a tier: if the work, less what the CPU levels still in hand would save, fits 80% of the faster slot
     // (a policy that puts the picture first - P.rateLast, Auto preferring sharpness - tries it only from the best step:
     // a faster rate starts lower down the list, and the climb back up the steps comes first)
@@ -247,13 +286,16 @@ export class QualityGovernor {
         });
       }
     }
-    if (pins.cpu == null && this.c > this.cpuFloor && w.work * (1 + this.cpuGain) < slot * 0.78 && this.can('c' + this.c)) return begin('c' + this.c, 2, 'cpu headroom', () => this.c--);
+    if (pins.cpu == null && this.c > this.cpuFloor && w.work * (1 + this.cpuGain) < slot * 0.78 && this.can('c' + this.c)) return begin('c' + this.c, this.holds(this.g) ? 3 : 2, 'cpu headroom', () => this.c--);
     // (a step up that reallocates - P.alloc[i]: going to step i allocates buffers, a long frame - waits for a moment
     // the game says is safe: dead, a menu, the map - or, none coming, 20 s: a phone's every step up in size
     // reallocates its targets, and a player who didn't die sat at the lowest step all game)
     if (pins.gpu == null && this.g > 0 && this.can('g' + this.g)) {
       const waited = now - (this.allocSince ??= now);
-      if (!this.P.alloc?.[this.g - 1] || this.safe() || waited > 20000) return begin('g' + this.g, 2, 'gpu headroom', () => this.g--);
+      if (!this.P.alloc?.[this.g - 1] || this.safe() || waited > 20000) {
+        const held = this.holds(this.g - 1);
+        return begin('g' + this.g, held ? 4 : this.holds(this.g) ? 3 : 2, 'gpu headroom', () => { this.g--; this.trial.held = held; });
+      }
     }
   }
 }

@@ -27,8 +27,14 @@ const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '
 //     { name (cache name prefix), path = '/sw.js', template, lazy = [] (URL prefixes downloaded on first use, not at
 //       install), bypass = ['/ws', '/api', '/healthz'] (URL prefixes the worker never answers), shell = '/index.html'
 //       (what navigations get) }
-//     The template's CONFIG placeholder becomes { name, version, assets, lazy, bypass, shell, tags } (tags: a content
-//     tag per lazy file, which the worker keeps in a cache of their own that survives a new version).
+//     The template's CONFIG placeholder becomes { name, version, assets, lazy, bypass, shell, tags, pins } (tags: a
+//     content tag per lazy file, which the worker keeps in a cache of their own that survives a new version).
+//     In production the shell page is **pinned** to its build (`pin: false` leaves it as it is): its scripts and style
+//     sheets carry their content tags (`/app.js?v=<tag>`), and an import map put into it gives every module the page
+//     can import its own, so a page only ever gets the files it was built with, or none: a request for a tag this host
+//     doesn't have is a 404, never another build's file. Without it a page opened while a new build's worker took over
+//     ran some modules of each. (A browser without import maps asks for plain addresses, as before.) The map's hash is
+//     added to the page's Content-Security-Policy, if `headers` has one.
 // headers: extra headers on every static response and 404 (security headers)
 // cacheDir: where production keeps its compressed copies (<content sha1>.<quality>.br / .gz), read back on the next
 //   start; copies no file uses any more are removed. Unwritable (a read-only image): what is there is used, the rest
@@ -40,6 +46,27 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
   const swPath = sw?.path || '/sw.js';
   const swConf = sw && { template: SW_TEMPLATE, lazy: [], bypass: ['/ws', '/api', '/healthz'], shell: '/index.html', ...sw };
   const cache = new Map(), devCache = new Map();
+  const pins = {};   // path -> content tag of the scripts and style sheets a pinned page asks for by it
+  const under = (u, prefixes) => prefixes.some((x) => u.startsWith(x)), shortTag = (etag) => createHash('sha1').update(etag).digest('hex').slice(0, 10);
+  function pinShell() {
+    const page = files.get(swConf.shell);
+    if (!page) return;
+    for (const [u] of files) if (/\.(js|css)$/.test(u) && !under(u, swConf.lazy) && !under(u, swConf.bypass)) pins[u] = shortTag(cache.get(u).etag);
+    const map = JSON.stringify({ imports: Object.fromEntries(Object.keys(pins).filter((u) => u.endsWith('.js')).sort().map((u) => [u, `${u}?v=${pins[u]}`])) });
+    let html = readFileSync(page, 'utf8').replace(/(\s(?:src|href)=")(\/[^"?#]+)(?=")/g, (all, attr, u) => (Object.hasOwn(pins, u) ? `${attr}${u}?v=${pins[u]}` : all));
+    // (before anything that loads a module: a map that comes after one is ignored)
+    const at = html.search(/<script\b|<link\b[^>]*\brel="?modulepreload/i);
+    if (at < 0) return;
+    html = `${html.slice(0, at)}<script type="importmap">${map}</script>\n  ${html.slice(at)}`;
+    const entry = entryOf(Buffer.from(html), '.html', true), csp = Object.keys(headers).find((k) => k.toLowerCase() === 'content-security-policy');
+    if (csp) {
+      const hash = `'sha256-${createHash('sha256').update(map).digest('base64')}'`, rules = headers[csp].split(';').map((r) => r.trim()).filter(Boolean);
+      const i = rules.findIndex((r) => /^script-src\s/.test(r)), base = rules.find((r) => /^default-src\s/.test(r));
+      if (i >= 0) rules[i] += ` ${hash}`; else if (base) rules.push(`${base.replace('default-src', 'script-src')} ${hash}`);
+      entry.headers = { [csp]: rules.join('; ') };
+    }
+    cache.set(swConf.shell, entry);
+  }
 
   const cacheUse = new Set();
   let cacheWritable = !!cacheDir, cacheHits = 0;
@@ -97,6 +124,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
   }
   function walk(dir, base, out) {
     for (const f of readdirSync(dir)) {
+      if (f.startsWith('.')) continue;   // (a file manager's or an editor's own: a .DS_Store was served, and downloaded by every client's worker)
       const p = join(dir, f);
       if (statSync(p).isDirectory()) walk(p, base + f + '/', out);
       else out.set(base + f, p);
@@ -134,6 +162,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
       if (slow && !tty && cacheHits === hits) log(`[http] compressed ${url} (${mb(size)} → br ${mb(entry.br.length)}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
     });
     if (tty) process.stdout.write('\r\x1b[2K');
+    if (swConf && swConf.pin !== false) pinShell();
     pruneCache();
     log(`[http] ${files.size} static files preloaded in ${((performance.now() - t0) / 1000).toFixed(1)} s${cacheHits ? ` (${cacheHits} compressed copies from the cache)` : ''}`);
   }
@@ -154,7 +183,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     // big files that changed, not every one of them
     const tags = {};
     for (const u of assets) if (lazy.some((p) => u.startsWith(p))) tags[u] = createHash('sha1').update(String(dev ? mtimeOf(u) : cache.get(u).etag)).digest('hex').slice(0, 12);
-    const config = JSON.stringify({ name, version, assets: ['/', ...assets], lazy, bypass, shell, tags });
+    const config = JSON.stringify({ name, version, assets: ['/', ...assets], lazy, bypass, shell, tags, pins });
     const src = template.replace('__CONFIG__', () => config);
     const body = Buffer.from(src);
     return { body, type: MIME['.js'], etag: `"${version}"`, gz: gzipSync(body), br: brotliCompressSync(body) };
@@ -180,11 +209,13 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
     let f = null;
     try { f = resolveFile(decodeURIComponent(pathname)); } catch { f = null; }   // (a malformed escape: not found)
-    if (!f) { res.writeHead(404, { 'Content-Type': 'text/plain', ...headers }); return res.end('Not found'); }
+    // (a file asked for by another build's tag: not here, rather than this build's under its name)
+    const tag = Object.hasOwn(pins, pathname) && /[?&]v=([^&]*)/.exec(req.url || '')?.[1];
+    if (!f || (tag && tag !== pins[pathname])) { res.writeHead(404, { 'Content-Type': 'text/plain', ...(tag ? { 'Cache-Control': 'no-store' } : {}), ...headers }); return res.end('Not found'); }
     const h = {
       'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding',
       'Cache-Control': 'no-cache', // always revalidate; the service worker provides offline caching
-      ...headers,
+      ...headers, ...f.headers,
     };
     if (sw && pathname === swPath) h['Service-Worker-Allowed'] = '/';
     if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, h); return res.end(); }

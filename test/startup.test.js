@@ -27,3 +27,29 @@ test('the road texture painted from the map file (the worker) is the live map’
     assert.deepEqual(paintRoads(file, S), paintRoads(live, S), `${level}: texels`);
   }
 });
+
+test("early.js: a module that can't be had clears the build's caches and reloads once, only while the server answers", async () => {
+  const vm = await import('node:vm'), src = readFileSync(new URL('../public/js/early.js', import.meta.url), 'utf8');
+  const load = async (up, fail) => {
+    const on = [], kept = new Map(), deleted = []; let reloads = 0;
+    class HTMLScriptElement {}
+    const ctx = {
+      HTMLScriptElement, console: { warn() {} }, setTimeout: () => 0, Date, Promise, Uint8Array, SyntaxError, Error, String,
+      fetch: async () => { if (!up) throw new TypeError('down'); return { ok: true, json: async () => ({}) }; },
+      addEventListener: (t, f, capture) => { if (t === 'error') on.push([f, capture]); },
+      navigator: { serviceWorker: { controller: null, getRegistrations: async () => [] } },
+      caches: { keys: async () => ['gridline-1', 'gridline-lazy', 'gl-hdtex'], delete: async (k) => deleted.push(k) },
+      sessionStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) }, location: { reload: () => { reloads++; } },
+      document: { documentElement: { classList: { add() {}, remove() {}, contains: () => true } }, addEventListener() {} },
+    };
+    ctx.self = ctx; vm.runInNewContext(src, ctx);
+    const target = Object.assign(new HTMLScriptElement(), { type: 'module' });
+    for (let i = 0; i < 2; i++) for (const [f, capture] of on) { assert.equal(capture, true, "an element's error doesn't bubble"); f(fail(target)); }
+    await new Promise((r) => setTimeout(r, 20));
+    return { reloads, deleted };
+  };
+  assert.deepEqual(await load(true, (target) => ({ target })), { reloads: 1, deleted: ['gridline-1'] }, "the page's own caches and the big files stay");
+  assert.deepEqual(await load(false, (target) => ({ target })), { reloads: 0, deleted: [] }, 'the server down: what is kept is all there is');
+  assert.equal((await load(true, () => ({ target: {}, message: 'x is not a function', error: new Error('x') }))).reloads, 0, 'an ordinary error is not this');
+  assert.equal((await load(false, () => ({ target: {}, message: "SyntaxError: Importing binding name 'X' is not found" }))).reloads, 1);
+});

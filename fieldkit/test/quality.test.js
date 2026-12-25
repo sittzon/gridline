@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { QualityGovernor, Pacer, Meter, fitRefresh, deviceProfile, TraceRecorder, replay, policyFor } from '../quality/index.js';
-import { play, governorController } from '../quality/sim.js';
+import { play, governorController, rng } from '../quality/sim.js';
 
 const clock = { now: 0 };
 const gov = (o = {}) => new QualityGovernor({ cpuLevels: 5, now: () => clock.now, ...o });
@@ -475,4 +475,31 @@ test('pacer: an iPhone at 30 fps, its callbacks scattered 3-34 ms apart, stays o
     for (let rep = 0; rep < 6; rep++) for (const d of iv) { t += d; p.tick(t); }
     assert.ok(Math.abs(p.vsync - 1000 / 60) < 0.01, `read ${(1000 / p.vsync).toFixed(1)} Hz`);
   }
+});
+
+// A phone as measured in play (an iPhone 12 mini, 24 soldiers, 30 fps): what a frame costs wanders by itself, slowly
+// and from frame to frame - 14% of its frames come late, p95 43 ms - and the picture's size hardly changes it. px: ms
+// more at the top step than at the lowest; add(t): ms more from outside
+const wandering = ({ seed = 1, px = 0, add = () => 0 } = {}) => {
+  const R = rng(seed + 11), G = () => Math.sqrt(-2 * Math.log(1 - R())) * Math.cos(2 * Math.PI * R());
+  let x = 0;
+  return { hz: 60, serial: true, offGrid: true, cpu: () => 4.6, gpu: (s, e, t) => { x = x * 0.93 + 1.47 * G(); return Math.max(6, 26 + px * (s * s - 0.36) + x + 3 * G() + add(t)); } };
+};
+const sizes = { steps: [1.5, 1.35, 1.2, 1.1, 1, 0.85, 0.72, 0.6].map((s) => [s, 0]), keep: 7, trial: 5, start: 5, alloc: Array(8).fill(true) };
+
+test('governor: slow patches at a step that holds the rate are waited out, and the picture climbs', () => {
+  let size = 0;
+  for (const seed of [1, 2, 3, 4]) {
+    const r = run(wandering({ seed }), gov({ device: 'phone', policy: sizes, safe: () => false }), 600);
+    assert.ok(r.fps > 29.3, `holds 30 (${r.fps})`);
+    size += r.scale / 4;
+  }
+  assert.ok(size > 1, `the picture isn't given up for lateness its size has no part in (${size.toFixed(2)})`);   // (it sat at ~0.7)
+});
+
+test('governor: a slow patch that goes on is still acted on within a few seconds', () => {
+  const G = gov({ device: 'phone', policy: sizes, safe: () => false, pins: () => ({ fps: 30, cpu: 0 }) });
+  let before = null, moved = null;
+  run(wandering({ seed: 2, px: 12, add: (t) => (t > 120 ? 14 : -6) }), G, 160, (t) => { if (t < 120) before = G.g; else if (moved === null && G.g > before) moved = t - 120; });
+  assert.ok(moved !== null && moved < 4, `a step down after ${moved?.toFixed(1)} s`);
 });

@@ -19,25 +19,32 @@
   // nothing of the game runs. Such an error before main.js's body has run (it sets early.ran) unregisters the worker,
   // deletes its build caches (the lazy one, kept by content tag, stays) and reloads from the network: at most once a
   // minute, so a real error in the code still shows rather than reloading for ever.
+  // The same when the modules can't be had at all: the page asks for its own build's files by their tags (the import
+  // map the server puts into it), and once a newer build has replaced them they may be nowhere (the script element's
+  // own 'error', which doesn't bubble: heard on its way down) - but only while the server answers: with it down, the
+  // worker's copies are all there is.
   early.ran = false;
   addEventListener('error', (e) => {
-    const err = e.error;
-    if (early.ran || early.purging || !(err instanceof SyntaxError || /^(Uncaught )?SyntaxError/.test(e.message || ''))) return;
+    const err = e.error, missing = e.target instanceof HTMLScriptElement && e.target.type === 'module';
+    if (early.ran || early.purging || !(missing || err instanceof SyntaxError || /^(Uncaught )?SyntaxError/.test(e.message || ''))) return;
     const KEY = 'gl.stalePurge';
     let last = 0;
     try { last = +sessionStorage.getItem(KEY) || 0; } catch {}
     if (Date.now() - last < 60000) return;
     try { sessionStorage.setItem(KEY, String(Date.now())); } catch {}
     early.purging = true;
-    console.warn('Gridline: the game\'s modules failed to load (' + (e.message || err) + '); clearing the offline cache and reloading');
+    (missing ? early.status : Promise.resolve()).then(() => startOver(missing ? 'one could not be fetched' : e.message || err), () => { early.purging = false; });
+  }, true);
+  const startOver = (why) => {
+    console.warn('Gridline: the game\'s modules failed to load (' + why + '); clearing the offline cache and reloading');
     const sw = 'serviceWorker' in navigator ? navigator.serviceWorker.getRegistrations().then((rs) => Promise.all(rs.map((r) => r.unregister()))) : Promise.resolve();
-    const cs = self.caches ? caches.keys().then((ks) => Promise.all(ks.filter((k) => !/-lazy$/.test(k)).map((k) => caches.delete(k)))) : Promise.resolve();
+    const cs = self.caches ? caches.keys().then((ks) => Promise.all(ks.filter((k) => /^gridline-/.test(k) && !/-lazy$/.test(k)).map((k) => caches.delete(k)))) : Promise.resolve();
     Promise.all([sw, cs]).catch(() => {}).then(() => location.reload());
-  });
+  };
   // A worker swapped while the page starts: a new build's worker (the server restarted with changed files) installs,
   // skips waiting and claims open pages at once, so a page still fetching its modules gets some from the old build's
-  // cache and the rest from the new one. They may link (the same exports) and still not fit - one calling a method the
-  // other's class doesn't have yet ("renderer.setPostFx is not a function"). main.js's own watch (registerWorker, which
+  // cache and the rest from the new one (one without import maps: with them it asks for its own build's by tag). They may
+  // link (the same exports) and still not fit - one calling a method the other's class doesn't have yet ("renderer.setPostFx is not a function"). main.js's own watch (registerWorker, which
   // sets early.watched) reloads on a takeover once it runs; until then this one does: a takeover of a page that had a
   // worker when it opened, before main.js is watching, reloads it onto the new build (at most once a minute). The first
   // install claims a page with no worker: everything came from the network, nothing to mix.

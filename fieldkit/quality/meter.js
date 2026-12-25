@@ -35,7 +35,10 @@ export class Meter {
     // A long interval the next one makes up for (together within two slots) is the callback's timestamp wobbling, not
     // a frame missed: an iPhone's callbacks come up to ~13 ms off the refresh, so at 30 fps 5-8% of its frames read 40-46
     // ms followed by 20-26 - on time, two by two - and Auto stepped down to its floor for them and never climbed back
-    let late = 0, drift = 0, spikes = 0;
+    // over: the time the frames ran over their slots, hitches apart (what `share` can't tell: frames late and early in
+    // turn lose none)
+    let late = 0, drift = 0, spikes = 0, over = 0, kept = 0;
+    for (const [dt] of W) if (dt <= spike) { over += dt - slot; kept++; }
     for (let i = 0; i < n; i++) {
       const dt = W[i][0];
       if (dt > one) {
@@ -66,6 +69,6 @@ export class Meter {
     // (without the spikes: what judges a step up - an isolated hitch in a trial isn't the step's cost)
     const slipped = late - spikes;
     return { n, late, spikes, steadyLate: slipped, steadyFast: slipped >= 3 && slipped / n > 0.22, share: late / n, longShare: L[1] ? L[0] / L[1] : 0,
-      steadyLongShare: L[1] ? (L[0] - L[2]) / L[1] : 0, fast, slow, miss: fast || slow, mid, work, steady, frames: W };
+      steadyLongShare: L[1] ? (L[0] - L[2]) / L[1] : 0, fast, slow, miss: fast || slow, mid, work, steady, over, kept, tail: quantile(W.slice(-5).map((f) => f[0]), 0.5), frames: W };
   }
 }
