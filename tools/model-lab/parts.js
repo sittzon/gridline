@@ -37,8 +37,7 @@ PLANE_AT.lr_booster = PLANE_AT.lr_booster_dark = LP_BOOST[0];
 const LP_EXTRA = { lp_arm: [LP_ARM(38)], lr_booster: LP_BOOST.slice(1), lr_booster_dark: LP_BOOST.slice(1), lp_mast: [[36, 0, -32, 0, 0, 0], [-36, 0, 32, 0, 0, 0], [36, 0, 32, 0, 0, 0]] };
 // the crashed airliner (models.js writeWreck, shared/wreck.js WRECK): its pieces along the furrow, as it lies
 const AW = (u, v) => [u, -0.6, v, 0, 0, 0];
-Object.assign(PLANE_AT, { aw_tail: AW(0, 1.4), aw_tail_dark: AW(0, 1.4), aw_tail_paint: AW(0, 1.4), aw_aft: AW(12, 0), aw_aft_dark: AW(12, 0), aw_aft_paint: AW(12, 0),
-  aw_fwd: AW(35, -1.2), aw_fwd_dark: AW(35, -1.2), aw_fwd_paint: AW(35, -1.2), aw_wing: AW(26, -3), aw_engine: AW(45, 8), aw_engine_dark: AW(45, 8) });
+Object.assign(PLANE_AT, { aw_tail: AW(0, 1.4), aw_aft: AW(12, 0), aw_fwd: AW(35, -1.2), aw_wing: AW(26, -3), aw_engine: AW(45, 8) });
 // a wind turbine (models.js writeTurbine, shared/turbines.js): as offshore, its tower on the monopile's deck 14 m up
 Object.assign(PLANE_AT, { wt_base: [0, 0, 0, 0, 0, 0], wt_base_yellow: [0, 0, 0, 0, 0, 0], wt_tower: [0, 14, 0, 0, 0, 0], wt_nacelle: [0, 94, 0, 0, 0, 0],
   wt_hub: [0, 95.9, -4.2, 0, 0, 0], wt_blade: [0, 95.9, -4.6, 0, 0, 0.3] });

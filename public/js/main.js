@@ -2,7 +2,7 @@
 import { Renderer, QUANT_MESHES, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, fitBucket, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, trainGun, trainSheet, writeTrainCar, TRAIN_LIT, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, fitBucket, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, trainGun, trainSheet, writeTrainCar, TRAIN_LIT, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, WRECK_MIDS, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
 import { loadCharacters, loadFullLevel, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
 import { CharMaps, charMapFormat } from './charmaps.js';
@@ -557,7 +557,7 @@ function loadShowMeshes() {
   const M = showMeshes.manifest;
   if (map) for (const [name, has] of Object.entries(LAND_SHEET)) if (has(map)) askSheet(name);
   if (!M || !showMeshes.far || !map || !renderer) return;
-  const want = showMeshes.all ? Object.values(SHOW_PACKS).flat() : (SHOW_PACKS[map.biome] || SHOW_PACKS.countryside).concat(map.cableLines?.length ? 'alpine' : [], map.radars?.length ? 'desert' : []);   // (a cable car's in the Alps' pack, a radar station's in the desert's, wherever a map has one)
+  const want = showMeshes.all ? Object.values(SHOW_PACKS).flat().concat('wreck') : (SHOW_PACKS[map.biome] || SHOW_PACKS.countryside).concat(map.cableLines?.length ? 'alpine' : [], map.radars?.length ? 'desert' : [], map.wreck ? 'wreck' : []);   // (a cable car's in the Alps' pack, a radar station's in the desert's, wherever a map has one; the crashed airliner's alone)
   for (const g of want) {
     const name = 'show-' + g;
     if (showMeshes.asked.has(name) || !M.packs?.some((p) => p.name === name)) continue;
@@ -587,7 +587,7 @@ let sheets = null;
 // those few rounds need are fetched once one of their vehicles is there (askSheet: the snapshots hold every vehicle on the
 // map, wherever it stands): 2.5 of a phone's 16 MB in most rounds. The rest are on nearly every map
 const OWN_SHEET = { [VT.BOAT]: 'pb', [VT.BOMBER]: 'sb', [VT.HFLAK]: 'sb', [VT.TRAIN_LOCO]: 'atr', [VT.TRAIN_CAR]: 'atr' }, sheetsAsked = new Set();
-const LAND_SHEET = { cable: (m) => m.cableLines?.length, radar: (m) => m.radars?.length };   // (and a landmark's, on the maps that have it: loadShowMeshes)
+const LAND_SHEET = { cable: (m) => m.cableLines?.length, radar: (m) => m.radars?.length, aw: (m) => m.wreck };   // (and a landmark's, on the maps that have it: loadShowMeshes)
 function askSheet(name) {
   if (!name || sheetsAsked.has(name)) return;
   sheetsAsked.add(name);
@@ -6340,7 +6340,10 @@ function drawWreck(eye, dt) {
   const mx = W.x + W.c * 28, mz = W.z - W.s * 28, d = Math.hypot(mx - eye[0], mz - eye[2]);
   if (d > 900) return;
   const w = writerFor(mx, (W.y.aft || 0) + 3, mz, 40);
-  if (w) writeWreck(w, W, d < 60 ? 0 : d < 180 ? 1 : 2);
+  if (w) {   // (each piece at its own level: the wreck is 56 m long)
+    const k = structK(), L = WRECK_MIDS.map(([u, v]) => structLod(W.x + W.c * u + W.s * v, W.z - W.s * u + W.c * v, eye, k));
+    cachedDraw('wreck', `${L.join('')}|${w === dyn ? 'd' : 's'}`, w, (ww) => writeWreck(ww, W, L), w === dyn);
+  }
   if (w === dyn && d < 500 && !G.benchFreeze) {
     wreck.acc += dt * 0.8;
     const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws, wz = Math.sin(G.env.windDir) * ws;

@@ -321,7 +321,7 @@ const isPrim = (a) => a?.id === 'legacy:soldier';
 const soldierish = (a) => a.kind === 'char' || a.kind === 'clip' || isPrim(a);
 let primOn = false;   // (BF.primitiveSoldiers set by the lab, taken off again when another asset is picked)
 const lodsOf = (a) => (S.lod === 'row' ? [0, 1, 2] : S.lod === 'orig' ? [0] : [S.lod === 'auto' ? (S.ortho ? 0 : null) : S.lod]);   // (ortho: full detail - the camera is far off, the asset as big as up close, and it's for lining parts up)
-const SHOW_LOOK = [[/^(cable|radar)_lamps/, [0.5, 0.5, 0.47], MAT.GLASS], [/^(cable|radar)_/, [1, 1, 1], MAT.CONCRETE], [/^plane_lamps/, [1.5, 1.35, 1.05], MAT.EMISSIVE], [/^plane_jump/, [0.15, 2.6, 0.45], MAT.EMISSIVE], [/^plane_mark/, [0.78, 0.84, 0.95], MAT.CLOTH], [/^plane_/, [0.19, 0.21, 0.15], MAT.ARMOR],
+const SHOW_LOOK = [[/^(cable|radar)_lamps/, [0.5, 0.5, 0.47], MAT.GLASS], [/^(cable|radar|aw)_/, [1, 1, 1], MAT.CONCRETE], [/^plane_lamps/, [1.5, 1.35, 1.05], MAT.EMISSIVE], [/^plane_jump/, [0.15, 2.6, 0.45], MAT.EMISSIVE], [/^plane_mark/, [0.78, 0.84, 0.95], MAT.CLOTH], [/^plane_/, [0.19, 0.21, 0.15], MAT.ARMOR],
   [/^carrier_(hull|island)$/, [0.24, 0.255, 0.27], MAT.PAINT, 0.3], [/^carrier_deck$/, [0.08, 0.08, 0.09], MAT.RUBBER], [/^carrier_marks$/, [0.78, 0.78, 0.74], MAT.PAINT, 0.4],
   [/^carrier_(boot|gear)$/, [0.07, 0.07, 0.065], MAT.METAL], [/^carrier_jet$/, [0.48, 0.5, 0.52], MAT.PAINT, 0.2], [/^carrier_jet_dark$/, [0.07, 0.07, 0.065], MAT.METAL],
   [/^carrier_jet_glass$/, [0.32, 0.27, 0.12], MAT.GLASS],
@@ -335,8 +335,6 @@ const SHOW_LOOK = [[/^(cable|radar)_lamps/, [0.5, 0.5, 0.47], MAT.GLASS], [/^(ca
   [/^lp_(pad|bunker)$/, [0.66, 0.63, 0.58], MAT.CONCRETE], [/^lp_pad_dark$/, [0.14, 0.13, 0.12], MAT.METAL], [/^lp_tower$/, [0.62, 0.22, 0.13], MAT.PAINT, 0.45],
   [/^lp_arm$/, [0.55, 0.55, 0.55], MAT.PAINT, 0.3], [/^lp_mast$/, [0.62, 0.63, 0.62], MAT.PAINT, 0.5], [/^lr_(body|booster)$/, [0.9, 0.9, 0.88], MAT.PAINT, 0.08],
   [/^lr_(dark|booster_dark)$/, [0.09, 0.09, 0.09], MAT.PAINT, 0.1],
-  [/^aw_(tail|aft|fwd|engine)$/, [0.86, 0.86, 0.84], MAT.PAINT, 0.45], [/^aw_.*paint$/, [0.12, 0.28, 0.52], MAT.PAINT, 0.4], [/^aw_wing$/, [0.7, 0.71, 0.73], MAT.PAINT, 0.5],
-  [/^aw_.*dark$/, [0.08, 0.08, 0.09], MAT.METAL],
   [/^wt_(tower|nacelle|hub|blade)$/, [0.88, 0.89, 0.9], MAT.PAINT, 0.15], [/^wt_base$/, [0.22, 0.22, 0.23], MAT.PAINT, 0.6], [/^wt_base_yellow$/, [0.85, 0.68, 0.1], MAT.PAINT, 0.4],
   [/^rt_base$/, [0.64, 0.62, 0.58], MAT.CONCRETE], [/^rt_dark$/, [0.09, 0.09, 0.1], MAT.METAL], [/^rt_(mount|dish)$/, [0.9, 0.9, 0.88], MAT.PAINT, 0.15],
   [/^fw_hull$/, [0.2, 0.12, 0.09], MAT.PAINT, 0.55], [/^fw_boot$/, [0.36, 0.1, 0.06], MAT.PAINT, 0.5], [/^fw_house$/, [0.78, 0.76, 0.72], MAT.PAINT, 0.45],
