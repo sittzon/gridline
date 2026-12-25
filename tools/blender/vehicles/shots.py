@@ -23,6 +23,7 @@ def place(j, M):   # the joint's objects, copied to M (the game's axes)
     for o in by[j]:
         c = o.copy(); SC.collection.objects.link(c); c.matrix_world = B @ M @ B.inverted()
 def assemble():
+    if hasattr(T, 'assemble'): T.assemble(by, B); return   # (it knows its own way together)
     if not hasattr(T, 'WHEELS'):   # a turret alone (aa.py): every joint at its own place
         for j, p in T.JOINTS.items():
             for o in by[j]: o.matrix_world = B @ Matrix.Translation(p) @ Matrix.Rotation(ELEV if j == 'gun' else 0.0, 4, 'X') @ B.inverted()
@@ -91,11 +92,12 @@ def world():
     nt.links.new(co.outputs['Generated'], mp.inputs['Vector']); nt.links.new(mp.outputs['Vector'], g.inputs['Vector']); nt.links.new(g.outputs['Fac'], ra.inputs['Fac']); nt.links.new(ra.outputs['Color'], bg.inputs['Color'])
     e = ra.color_ramp.elements; e[0].position = 0.0; e[0].color = (0.62, 0.7, 0.8, 1); e[1].position = 1.0; e[1].color = (0.2, 0.19, 0.18, 1); bg.inputs['Strength'].default_value = 0.75
     s = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN')); s.data.energy = 4.2; s.data.angle = 0.02; s.data.color = (1, 0.93, 0.83); s.rotation_euler = (math.radians(48), math.radians(6), math.radians(opt('--sun', 215.0))); SC.collection.objects.link(s)
-    bpy.ops.mesh.primitive_plane_add(size=80, location=(0, 0, -0.035)); m = bpy.data.materials.new('floor'); m.use_nodes = True; m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.3, 0.29, 0.27, 1); m.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.95; bpy.context.object.data.materials.append(m)
+    bpy.ops.mesh.primitive_plane_add(size=80, location=(0, 0, getattr(T, 'FLOOR', -0.035))); m = bpy.data.materials.new('floor'); m.use_nodes = True; m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.3, 0.29, 0.27, 1); m.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = 0.95; bpy.context.object.data.materials.append(m)
 
 VIEWS = dict(lid=((-0.4, 2.9, -1.6), (-0.62, 2.55, 0.6), 45), front=((5.6, 3.0, -8.4), (0, 1.0, -0.6), 35), rear=((-5.8, 3.4, 8.0), (0, 1.05, 0.3), 35), side=((11.5, 1.8, 0), (0, 1.15, -0.55), 38), left=((-5.6, 2.6, -8.4), (0, 1.0, -0.6), 35), top=((3.6, 7.6, 2.6), (0, 1.3, -0.3), 40),
     bow=((2.6, 2.3, -5.6), (0.55, 1.0, -2.6), 45), roof=((-2.6, 3.9, 2.9), (0.0, 2.25, 0.3), 45), bustle=((2.4, 3.4, 5.0), (0.2, 2.0, 2.0), 45), stern=((-2.2, 2.0, 6.2), (0.15, 1.1, 3.0), 45),
     wheels=((-4.4, 1.0, 3.6), (-1.6, 0.65, 1.7), 42), cheek=((3.6, 2.3, -3.6), (0.95, 1.85, -1.3), 50), fender=((-3.4, 2.9, 1.6), (-1.4, 1.5, 0.4), 45), deck=((0.6, 4.2, 3.9), (0.1, 1.5, 1.9), 45), muzzle=((1.0, 2.25, -7.2), (0, 1.95, -6.1), 50), hatch=((-0.2, 2.9, -1.4), (-0.55, 2.3, 0.35), 45))
+VIEWS.update(getattr(T, 'VIEWS', {}))
 def shoot():
     cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); SC.collection.objects.link(cam); SC.camera = cam; n = opt('--size', 1600)
     SC.render.engine = 'CYCLES'; cy = SC.cycles; cy.samples = opt('--samples', 48); cy.use_denoising = True; print('ON', kit.gpu(SC), flush=True)
@@ -109,5 +111,5 @@ if __name__ == '__main__':
     if LEVEL >= 0: sheet(opt('--maps', '')); plain()
     elif '--clay' in args: plain()
     else:
-        paint.dress()
+        T.dress(paint) if hasattr(T, 'dress') else paint.dress()
     assemble(); world(); shoot()

@@ -26,13 +26,13 @@ const GROUPS = [
   ['veh', 'tank', 'Tank (Vael)', /^mbt_/], ['veh', 'tankb', 'Tank (Kessar)', /^mbtb_/],
   ['veh', 'jeep', 'Jeep (Vael)', /^jp_/], ['veh', 'jeepb', 'Jeep (Kessar)', /^jpb_/],
   ['veh', 'heli', 'Helicopter (Vael)', /^ah_/], ['veh', 'helib', 'Helicopter (Kessar)', /^ahb_/],
-  ['veh', 'boat', 'Patrol boat', /^boat_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
+  ['veh', 'boat', 'Patrol boat', /^pb_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
   // the newer vehicles (writeNewVehicle in models.js): the AA gun's chassis is the tank's (tank_*, counted there); the
-  // sandbags are the HMG nest's (the TOW stands on its own tripod)
+  // HMG nest's gun is the jeep's, counted there (the TOW stands on its own tripod)
   ['veh', 'apc', 'IFV-6 (Vael)', /^ifv_/], ['veh', 'apcb', 'IFV-6 (Kessar)', /^ifvb_/],
   ['veh', 'aa', 'AA gun (Vael)', /^flak_/], ['veh', 'aab', 'AA gun (Kessar)', /^flakb_/],
   ['veh', 'theli', 'Transport heli (Vael)', /^hc_/], ['veh', 'thelib', 'Transport heli (Kessar)', /^hcb_/],
-  ['veh', 'hmg', 'HMG nest', /^emp_(bags|hmg_)/], ['veh', 'tow', 'TOW launcher', /^emp_tow/],
+  ['veh', 'hmg', 'HMG nest', /^gn_nest/], ['veh', 'tow', 'TOW launcher', /^gn_(stand|tow)/],
   ['weapon', 'rifle', 'Rifle', /^(rifle|mag|mag_round)(_|$)/], ['weapon', 'launcher', 'Launcher', /^(launcher|rocket)(_|$)/],
   ['weapon', 'knife', 'Knife', /^knife_/], ['weapon', 'grenade', 'Grenade', /^grenade/],
   ['weapon', 'carbine', 'C-5 Carbine', /^gun_carbine(_|$)/], ['weapon', 'smg', 'PX-9 SMG', /^gun_smg(_|$)/], ['weapon', 'lmg', 'KM-9 LMG', /^gun_lmg(_|$)/], ['weapon', 'dmr', 'SR-3 DMR', /^gun_dmr(_|$)/],
@@ -103,7 +103,7 @@ const FRAMES = [
   [/^(mbtb?|ifvb?)_(gun|barrel)$/, '$1 gun'],   // (the barrel slides in the mantlet's own frame)
   [/^(jeepb?|jpb?)_(body|chassis|seats|glass|kit|lamps|tail)$/, '$1 body'],
   [/^(helib?|thelib?|ahb?|hcb?)_(body|gear|glass|cabin)$/, '$1 body'],
-  [/^boat_(hull|collar|deck|console|glass|kit)$/, 'boat hull'],
+  [/^pb_(body|glass|lamps)$/, 'boat hull'],
 ];
 const frameOf = (a, n) => { if (a.kind === 'prop') return a.id; for (const [re, k] of FRAMES) if (re.test(n)) return n.replace(re, k); return null; };
 

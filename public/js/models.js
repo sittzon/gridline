@@ -1715,6 +1715,8 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
     return;
   }
   // 8 HMG nest / 9 TOW: the gun on its tripod (the turret's yaw and pitch), sandbags round the nest
+  const N = NESTS[(v.make ?? v.team) === 1 ? 1 : 0];
+  if (MESH[kn(N.sheet, '_nest')] !== undefined && MESH.jp_gun !== undefined && !globalThis.BF?.oldNest) { writeSheetNest(w, v, N, paint, A, dead); return; }   // (BF.oldNest = true: the ones before, to compare)
   const fixedTurret = v.turret - v.yaw, steel = dead ? A : MAT.METAL;
   if (v.type === 8) {
     if (has('emp_bags')) w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : BAGC, dead ? A : MAT.SANDBAG, lm('emp_bags'));
@@ -1981,8 +1983,53 @@ function writeJeepMesh(w, v, paint, A, band, dead) {
 // space (main.js puts the crew's hands there). The gun is the jeep's.
 export const BOAT_MG = [0, 1.9, -2.95], BOAT_WHEEL = [0, 1.32, -0.62, -1.1];   // (the wheel's tilt: facing the helmsman aft, as the jeep's -0.9)
 const COLLAR = [0.085, 0.087, 0.095], DECKC = [0.2, 0.2, 0.19], KITC = [0.5, 0.51, 0.49];
+// (its meshes and the nests' are the same for both sides: the second name draws them in tiger stripe, STRIPED_TOO in
+// renderer.js)
+const BOATS = [{ sheet: 'pb' }, { sheet: 'pbb' }], NESTS = [{ sheet: 'gn' }, { sheet: 'gnb' }];
+// the patrol boat modelled in full (tools/blender/vehicles/boat.py): hull, collar, console and roof in one mesh, the
+// outboards, the helm's wheel and the gun on their pivots
+function writeSheetBoat(w, v, K, paint, A, band, dead) {
+  const R = vRoot, M = (n) => lm(kn(K.sheet, n)), info = sheetInfo(v), motor = M('_motor');
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'), 0, 0, info);
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, M('_glass'));
+  for (const sx of SIDES) {
+    w.box(R, sx * 0.503, 0.85, -0.82, 0.012, 0.16, 0.42, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the console
+    joint(vPart, R, sx * 0.48, 0.55, 4.0, (v.steer || 0) * 0.6, 0, 0);   // the outboards swing with the helm
+    w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, motor, 0, 0, info);
+  }
+  if (!FAR) {
+    joint(vPart, R, BOAT_WHEEL[0], BOAT_WHEEL[1], BOAT_WHEEL[2], 0, BOAT_WHEEL[3], -(v.steer || 0) * 1.4);
+    w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_swheel'), 0, 0, info);
+    w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : v.lights ? LAMP : LENS, dead ? A : v.lights ? MAT.EMISSIVE : MAT.GLASS, M('_lamps'));   // the searchlight
+    w.box(R, 0, 3.07, 0.4, 0.014, 1.1, 0.014, DARK, dead ? A : MAT.METAL, CYL);   // whip aerial
+    if (!dead) boatLights(w, R, v);
+  }
+  joint(vMg, R, BOAT_MG[0], BOAT_MG[1], BOAT_MG[2], (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
+  w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, M('_gun'), 0, 0, info);
+}
+// navigation lights on the T-top: red to port, green to starboard, white astern
+function boatLights(w, R, v) {
+  w.box(R, -0.68, 2.42, -1.2, 0.05, 0.05, 0.07, [2.5, 0.15, 0.1], MAT.EMISSIVE, SPH);
+  w.box(R, 0.68, 2.42, -1.2, 0.05, 0.05, 0.07, [0.1, 2.2, 0.4], MAT.EMISSIVE, SPH);
+  w.box(R, 0, 2.5, 0.7, 0.05, 0.05, 0.05, v.lights ? LAMP : LENS, v.lights ? MAT.EMISSIVE : MAT.GLASS, SPH);
+}
+// the emplacements modelled in full (nest.py): the machine gun on its tripod in a ring of sandbags, the missile launcher
+// on its own with the guidance set beside it
+function writeSheetNest(w, v, K, paint, A, dead) {
+  const R = vRoot, M = (n) => lm(kn(K.sheet, n)), info = sheetInfo(v), yaw = v.turret - v.yaw, pitch = dead ? -0.2 : v.gun;
+  if (v.type === 8) {   // (the gun: the side's own jeep's)
+    w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_nest'), 0, 0, info);
+    joint(vGun, R, 0, 1.0, 0, yaw, pitch, 0);
+    w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, lm(kn(variant(JEEPS, v).sheet, '_gun')), 0, 0, info);
+    return;
+  }
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_stand'), 0, 0, info);
+  joint(vGun, R, 0, 1.05, 0, yaw, pitch, 0);
+  w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, M('_tow'), 0, 0, info);
+}
 function writeBoat(w, v, paint, A, band, dead) {
-  const R = vRoot, metal = dead ? A : MAT.METAL;
+  const R = vRoot, metal = dead ? A : MAT.METAL, K = BOATS[(v.make ?? v.team) === 1 ? 1 : 0];
+  if (MESH[kn(K.sheet, '_body')] !== undefined && !globalThis.BF?.oldBoat) { writeSheetBoat(w, v, K, paint, A, band, dead); return; }   // (BF.oldBoat = true: the one before, to compare)
   if (MESH.boat_hull === undefined) {   // (the models not loaded yet: a stand-in)
     w.box(R, 0, 0.1, 0, 2.4, 0.9, 7.6, paint, A);
     w.box(R, 0, 0.95, -0.8, 0.9, 0.9, 0.6, paint, A);
@@ -1999,11 +2046,7 @@ function writeBoat(w, v, paint, A, band, dead) {
     joint(vPart, R, sx * 0.48, 0.55, 4.0, (v.steer || 0) * 0.6, 0, 0);   // the outboards swing with the helm
     w.box(vPart, 0, 0, 0, 1, 1, 1, dead ? DARK : C_MOTOR, dead ? A : MAT.PAINT, lm('boat_motor'), 0, 0, 0.2);
   }
-  if (!dead && !FAR) {   // navigation lights on the T-top: red to port, green to starboard, white astern
-    w.box(R, -0.68, 2.42, -1.2, 0.05, 0.05, 0.07, [2.5, 0.15, 0.1], MAT.EMISSIVE, SPH);
-    w.box(R, 0.68, 2.42, -1.2, 0.05, 0.05, 0.07, [0.1, 2.2, 0.4], MAT.EMISSIVE, SPH);
-    w.box(R, 0, 2.5, 0.7, 0.05, 0.05, 0.05, v.lights ? LAMP : LENS, v.lights ? MAT.EMISSIVE : MAT.GLASS, SPH);
-  }
+  if (!dead && !FAR) boatLights(w, R, v);
   joint(vMg, R, BOAT_MG[0], BOAT_MG[1], BOAT_MG[2], (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
   w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('jeep_mg'));
   if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, lm('jeep_mgbox'));
