@@ -34,7 +34,7 @@ const GROUPS = [
   ['veh', 'theli', 'Transport heli (Vael)', /^hc_/], ['veh', 'thelib', 'Transport heli (Kessar)', /^hcb_/],
   ['veh', 'hmg', 'HMG nest', /^gn_nest/], ['veh', 'tow', 'TOW launcher', /^gn_(stand|tow)/], ['veh', 'hflak', 'Heavy flak', /^hf_/],
   ['weapon', 'rifle', 'Rifle', /^(rifle|mag|mag_round)(_|$)/], ['weapon', 'launcher', 'Launcher', /^(launcher|rocket)(_|$)/],
-  ['weapon', 'knife', 'Knife', /^knife_/], ['weapon', 'grenade', 'Grenade', /^grenade/],
+  ['weapon', 'knife', 'Knife', /^knife(_|$)/], ['weapon', 'grenade', 'Grenade', /^grenade/],
   ['weapon', 'carbine', 'C-5 Carbine', /^gun_carbine(_|$)/], ['weapon', 'smg', 'PX-9 SMG', /^gun_smg(_|$)/], ['weapon', 'lmg', 'KM-9 LMG', /^gun_lmg(_|$)/], ['weapon', 'dmr', 'SR-3 DMR', /^gun_dmr(_|$)/],
   ['weapon', 'shotgun', 'M-12 Shotgun', /^gun_shotgun(_|$)/], ['weapon', 'pistol', 'P-9 Pistol', /^gun_pistol(_|$)/],
   ['weapon', 'holo', 'Holo sight', /^att_holo(_|$)/], ['weapon', 'reflex', 'Reflex sight', /^att_reflex(_|$)/], ['weapon', 'scope3', '3x scope', /^att_scope3(_|$)/],

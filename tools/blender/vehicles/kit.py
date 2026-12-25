@@ -16,7 +16,7 @@ R = random.Random(4)
 # unwraps them; each call is a part of its own (PARTS), so the left side can take the right's place on the sheet
 Q = None
 DROP, THIN, LINE, TOL = (0.045, 0.15, 0.42), (0.0165, 0.036, 0.09), (0.0055, 0.0125, 0.045), (0.0035, 0.011, 0.03)
-PARTS, SIDES, STAND, OWN, STAMP = [], [], [0], [0], [None]
+PARTS, SIDES, STAND, OWN, STAMP, ALIKE = [], [], [0], [0], [None], []
 class stand:   # with stand(): thin plates standing free, kept at every level (stand(1): but the far one)
     def __init__(s, upto=2): s.q = upto
     def __enter__(s): STAND.append(1 if Q is not None and Q <= s.q else STAND[-1])
@@ -57,6 +57,11 @@ class side(frame):   # the right side's parts (x > 0), laid on the left as their
     def __init__(s, sx): super().__init__(Matrix.Diagonal((sx, 1, 1, 1))); s.sx = sx
     def __enter__(s): super().__enter__(); s.at = len(PARTS)
     def __exit__(s, *a): super().__exit__(); SIDES.append((JOINT[-1], s.sx, s.at, len(PARTS)))
+
+class alike:   # with alike('receiver'): what several joints have in just the same way and place (two guns' receivers): on the levels it's on the sheet once, where the first has it
+    def __init__(s, key): s.key = key
+    def __enter__(s): s.at = len(PARTS)
+    def __exit__(s, *a): ALIKE.append((s.key, s.at, len(PARTS)))
 
 def put(mat, verts, faces, M=None):
     v = np.asarray(verts, np.float64).reshape(-1, 3); X = XF[-1] if M is None else XF[-1] @ M

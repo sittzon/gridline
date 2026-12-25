@@ -1128,8 +1128,8 @@ function fallbackTris(lvl, weapon) {
   const t = (n) => { const p = part.get(n); return p ? (p.tris[lvl] ?? p.tris[0]) : 0; };
   let n = ['head', 'scarf', 'helmet', 'torso', 'vest', 'hand_grip', 'hand_fore'].reduce((s, m) => s + t(m), 0)
     + 2 * ['thigh', 'shin', 'boot', 'uarm', 'farm'].reduce((s, m) => s + t(m), 0);
-  if (weapon === 1) n += t('launcher') + t('launcher_gear');
-  else if (weapon === 2) n += part.get('knife_blade').tris[0] + part.get('knife_grip').tris[0];
+  if (weapon === 1) n += t('launcher');
+  else if (weapon === 2) n += t('knife');
   else n += t('rifle') + t('mag') + (lvl === 0 ? t('mag_round') : 0);
   return n;
 }
