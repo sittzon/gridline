@@ -745,7 +745,6 @@ export class Effects {
       this.light(x, y + 1.2, z, 9 + 5 * k, 1, 0.5, 0.16, (1.6 + 1.4 * k) * f, 0.08);
     }
   }
-  wreckFire(x, y, z, intensity = 1) { this.fire(x, y, z, intensity * 0.6, 1 / 60, false); }
   lightningBolt(x, z, groundY, seed) {
     let px = x + (seed % 7 - 3) * 6, py = 160, pz = z + ((seed >> 3) % 7 - 3) * 6;
     const segs = 22;

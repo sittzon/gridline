@@ -31,7 +31,7 @@ import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { renderProfileCards, openCodeEntry } from './profile-card.js';
-import { FrameGuard } from './guard.js';
+import { FrameGuard, retryWhenBack } from './guard.js';
 import { around, frontYaw, lookOut } from '/shared/lookout.js';
 import { profile as playerProfile, takeCodeFromAddress } from './profile.js';
 import { FriendsUI, takeInviteFromAddress } from './friends.js';
@@ -418,8 +418,11 @@ startShaders(canvas);   // the shaders compile while the socket opens and the ma
 boot('shaders started');
 // no WebGL2, or a lost context that never comes back: say so and offer a reload, never a black screen or an endless
 // "Connecting…". A lost context that's restored is rebuilt in place (glLoss below).
+let glRetry = false;   // (asking for it again: once a page)
 function graphicsFailed(msg) {
-  const el = $('#fatal'); el.querySelector('p').textContent = msg; el.hidden = false;
+  const waiting = glRetry ||= retryWhenBack({ store: sessionStorage, reload: () => location.reload(),
+    probe: () => { const c = document.createElement('canvas').getContext('webgl2'); c?.getExtension('WEBGL_lose_context')?.loseContext(); return !!c; } });
+  const el = $('#fatal'); el.querySelector('p').textContent = waiting ? `${msg.replace(/[^.]$/, '$&.')} This page tries again by itself.` : msg; el.hidden = false;
   $('#play').disabled = true;
 }
 $('#fatalReload').addEventListener('click', () => location.reload());
@@ -679,7 +682,31 @@ function newCharState(posePhase) {
   };
 }
 const aimM = mat4.create();
+// what moves on its own, for TAA (renderer.taaResolve): each soldier's and vehicle's place and heading this frame and how
+// it got there since the last, the nearest MOVERS.most of those that moved (one that stands still needs none: its pixels
+// go back by the camera's motion alone)
+const MOVERS = { most: 32, far: 160, last: new Map(), list: [], out: { n: 0, data: new Float32Array(256) } };
+function noteMover(key, x, y, z, yaw, r) {
+  let q = MOVERS.last.get(key);
+  if (!q) MOVERS.last.set(key, q = { x, y, z, yaw, f: -9, m: [0, 0, 0, 0, 0, 0, 0, 0], d: 0, moved: false });
+  if (q.f === G.frame) return;
+  const M = q.m, live = q.f === G.frame - 1 && Math.abs(x - q.x) + Math.abs(z - q.z) + Math.abs(y - q.y) < 4;   // (one that jumped, or wasn't drawn last frame, has no way back)
+  if (live) { M[0] = x; M[1] = y; M[2] = z; M[3] = r; M[4] = q.x - x; M[5] = q.y - y; M[6] = q.z - z; M[7] = Math.atan2(Math.sin(q.yaw - yaw), Math.cos(q.yaw - yaw)); }
+  if (live && Math.abs(M[4]) + Math.abs(M[5]) + Math.abs(M[6]) + Math.abs(M[7]) > 1e-4) { const e = G.camEye; q.d = e ? Math.hypot(x - e[0], y - e[1], z - e[2]) : 0; if (q.d < MOVERS.far) MOVERS.list.push(q); }
+  q.x = x; q.y = y; q.z = z; q.yaw = yaw; q.f = G.frame;
+}
+function moversOut() {   // (called once a frame, as it's handed to the renderer)
+  const { list, out, last } = MOVERS;
+  if (list.length > MOVERS.most) list.sort((a, b) => a.d - b.d);
+  out.n = Math.min(list.length, MOVERS.most);
+  for (let i = 0; i < out.n; i++) out.data.set(list[i].m, i * 8);
+  list.length = 0;
+  if (last.size > 300) for (const [k, q] of last) if (q.f < G.frame - 60) last.delete(k);
+  return out;
+}
+const moverReach = (type) => { const h = VDEF[type]?.half; return h ? Math.hypot(h[0], h[2]) * 1.15 + 0.6 : 5; };
 function drawSoldier(p, key) {
+  if (renderer?.taaOn && !p.portrait && !p.shadowOnly) noteMover(key, p.x, p.y + 0.9, p.z, p.yaw || 0, 0.95);
   if (!CHARS || charFrame.rows >= 63 || window.BF?.primitiveSoldiers) {   // row 63: first-person arms
     // the primitive soldier (before the characters have loaded, or past 63 in a frame): its meshes' level by distance,
     // as the characters' (soldierLod's bands; it had been 13k triangles at any distance)
@@ -8064,7 +8091,7 @@ function frameBody(now) {
   lastFrame = now;
   telemetry?.frame(raw);
   musicLevel();   // (the title's, before the map is in too)
-  if (!map) return;
+  if (!map || !renderer) return;   // (no renderer: the browser refused WebGL, graphicsFailed's card is up)
   G.frame++;
   const spectating = !G.inGame && G.spectating && net.state !== 'idle' && (net.snaps.length > 1 || !!G.snapA);   // title screen watching the live battle (keeps rolling while Deploy reconnects)
   if (G.toTitle) G.alive = false;   // Leave match: the soldier's snapshots still say alive until the socket goes; out of play all the same (no rifle, no vitals)
@@ -8607,7 +8634,7 @@ function frameBody(now) {
   // not on the first frame of play, in the middle of the drop
   if (!hud.el.deploy.hidden && renderer.chars && CHARS && G.team != null) renderer.fpArms(renderer.chars.classes[classDef(settings.cls ?? 0, G.team).name]);
   guard.run('portrait', portraitSoldier);   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
-  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { const D = Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2]); d.lod = d.forceLod ?? vehLod(D); d.close = d.lod === 0 && vehClose(D); writeVehicle(dyn, d); }
+  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { const D = Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2]); d.lod = d.forceLod ?? vehLod(D); d.close = d.lod === 0 && vehClose(D); if (renderer.taaOn) noteMover(d, d.x, d.y + 1.2, d.z, d.yaw || 0, moverReach(d.type)); writeVehicle(dyn, d); }
   // dev (the model lab): a strike bunker dressed as drawBunkers does, { b: a map.base.bunkers entry with its cx, y0, cz
   // where it's to stand (o may be fractional: turned) and its side in team, lod }, written every frame
   if (window.BF?.debugBunkers) for (const d of window.BF.debugBunkers) writeBunker(dyn, d.b, d.lod ?? 0, renderer.E.night > 0.5 ? 1 : 0);
@@ -8842,7 +8869,7 @@ function frameBody(now) {
     time: G.time, dt, env: visEnv(), lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame && !G.benching,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam,
-    dyn, dynShadow, dynView, still: stillFrame, vm, vmGlass, chars: charFrame,
+    dyn, dynShadow, dynView, still: stillFrame, vm, vmGlass, chars: charFrame, movers: renderer.taaOn ? moversOut() : null,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
     lights: allLights, lamps: coneLamps, flags: flagUniform, benders, cloths: flagCloths,
@@ -9736,6 +9763,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     const D = VDEF[rv.type];
     const keep = rv === occupiedVehicle;
     if (D.cargo) { if (draw && !rv.gone) drawCargo(rv, eye); continue; }
+    if (draw && renderer?.taaOn && (D.cable || D.rail)) noteMover(rv, rv.x, rv.y + 1.2, rv.z, rv.yaw, moverReach(rv.type));
     if (D.cable) { drawCabin(rv, eye, night, lights, keep, draw ? dyn : null); continue; }
     if (D.rail) {   // (a wagon's machine gun laid where its gunner aims: seatAim keeps it off the locomotive)
       if (rv.type === VT.TRAIN_CAR) {
@@ -9777,6 +9805,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     // vehicles were ~9% of the page's JavaScript, nearly all the dozens parked at the depots.
     // (a vehicle whose key changed three frames running - a boat bobbing at its jetty - is drawn directly: caching it
     // every frame cost more than drawing it)
+    if (vw && renderer?.taaOn) noteMover(rv, rv.x, rv.y + 1.2, rv.z, rv.yaw, moverReach(rv.type));
     if (vw) { if (!keep && rv.alive && !rv.occ && rv.lod > 0 && window.BF?.vehCache !== false) { const tok = vehicleTok(rv); if (rv._miss > 2) writeVehicle(vw, rv); else cachedDraw(`veh${rv.id}${vw === dyn ? '' : 's'}`, tok, vw, (w) => writeVehicle(w, rv)); } else writeVehicle(vw, rv); }
     pm('vehicles.draw');
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
@@ -10571,18 +10600,19 @@ function gpuPolicy() {
   const base = { ...all, steps: all.steps.filter((_, i) => kept[i]), keep: at(all.keep), trial: at(all.trial), start: at(all.start) };
   let steps = base.steps;
   if (settings.gfx !== 'auto') {   // effects pinned: the preset as chosen, the resolution steps only
-    steps = [...new Set(base.steps.map((st) => st[0]))].map((sc) => [sc, settings.gfx, 0]);
+    const seen = new Set();
+    steps = base.steps.map(([sc, , , , up]) => (up ? [sc, settings.gfx, 0, false, up] : [sc, settings.gfx, 0])).filter((st) => { const key = st.join(' '); return !seen.has(key) && seen.add(key); });
   }
   if (settings.resMode !== 'auto') {   // resolution pinned: its scale, the effect steps only (each once)
     const sc = modeScale(settings.resMode), seen = new Set();
-    steps = steps.map(([, ...effects]) => [sc, ...effects]).filter((step) => {
+    steps = steps.map(([, ...effects]) => noUp([sc, ...effects])).filter((step) => {
       const key = step.join(' ');
       return !seen.has(key) && seen.add(key);
     });
   }
   // Sharpness, with both dials on Auto: the resolution held and the effects given up first - down the effects at the
   // top resolution, then down the resolutions at the lightest effects - so climbing back, the resolution comes first
-  if (settings.prefer === 'sharp' && settings.gfx === 'auto' && settings.resMode === 'auto') steps = sharpFirst(base.steps);
+  if (settings.prefer === 'sharp' && settings.gfx === 'auto' && settings.resMode === 'auto') steps = sharpFirst(base.steps.map(noUp));
   const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n) };
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
   if (settings.prefer === 'smooth') P.keep = n - 1;                                  // any step before the frame rate drops
@@ -10597,10 +10627,12 @@ function gpuPolicy() {
   // Bloom levels already have targets. Upgrades that change MSAA or shadow size still need a safe moment.
   P.alloc = P.steps.map((st, i) => {
     const a = look(st), b = P.steps[i + 1] && look(P.steps[i + 1]);
-    return !!b && (Math.min(a.msaa, renderer.maxSamples) !== Math.min(b.msaa, renderer.maxSamples) || a.shadow !== b.shadow || (fitTargets() && st[0] > P.steps[i + 1][0]));   // (a phone's targets grow with the size: targetScale)
+    return !!b && ((st[4] || 0) !== (P.steps[i + 1][4] || 0) || Math.min(a.msaa, renderer.maxSamples) !== Math.min(b.msaa, renderer.maxSamples) || a.shadow !== b.shadow || (fitTargets() && st[0] > P.steps[i + 1][0]));   // (a phone's targets grow with the size: targetScale)
   });
   return P;
 }
+// a step with TAA at the size it's shown at (a resolution pinned or asked for first isn't to be drawn smaller)
+const noUp = (st) => (st[4] > 1 ? [...st.slice(0, 4), 1] : st);
 // a step list resolution first: every effect level in the list's order at its top scale, then its lower scales at
 // the lightest effects
 function sharpFirst(steps) {
@@ -10627,7 +10659,7 @@ function startGovernor() {
     safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
     gpuFrame: gpuFrameHere,
     pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
-    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps2` }),   // (steps2: the phone list grew to its 1080p ceiling)
+    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${device === 'desktop' ? 3 : 2}` }),   // (steps2: the phone list grew to its 1080p ceiling; 3: the desktop's got TAA)
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
     // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
     onExternal: (fps) => {
@@ -10635,11 +10667,11 @@ function startGovernor() {
       browserCapShown = true;
       hud.notice(`FRAME RATE CAPPED AT ${fps} FPS BY THE BROWSER · POWER SAVING / BATTERY MODE`, '#f2c14e', 6, 1);
     },
-    apply: ({ gpu: [scale, preset, relief, terrainLite], cpu: level }) => {
+    apply: ({ gpu: [scale, preset, relief, terrainLite, up], cpu: level }) => {
       if (renderer.benchSync) return;   // (a benchmark owns the renderer; its done() hands back)
       renderer.absScale = scale;
       if (fitTargets() && !(renderer.maxScale >= scale)) renderer.maxScale = scale;   // (growing: a step up, at a safe moment; shrinking waits for one)
-      renderer.setStep(preset, relief, terrainLite);
+      renderer.setStep(preset, relief, terrainLite, up);
       cpu.set(level);
     },
   });
@@ -10669,7 +10701,7 @@ function adaptResolution(dt, workMs) {
 function autoSummary() {
   if (!gov || !renderer) return '';
   const w = gov.why, limit = gov.pacer.limit ? `the browser limits it to ${Math.round(1000 / gov.pacer.limit)} fps (power saving)` : /cpu/.test(w) ? 'limited by the CPU' : /gpu|floor/.test(w) ? 'limited by the GPU' : gov.g === 0 && gov.k === 0 ? 'nothing holds it back' : 'settling';
-  return `Auto: ${Math.round(gov.fps)} fps · ${renderer.w}×${renderer.h} · ${limit}`;
+  return `Auto: ${Math.round(gov.fps)} fps · ${renderer.taa && renderer.ow > renderer.w ? `${renderer.ow}×${renderer.oh} from ${renderer.w}×${renderer.h}` : `${renderer.w}×${renderer.h}`} · ${limit}`;
 }
 
 // ---- dev performance overlay (F3): frame/CPU/GPU timings per pass, draw calls, triangles, instance counts ----
@@ -12035,10 +12067,10 @@ telLive = !!telemetry?.live;
 // as a benchmark (telemetry.js bench), apart from the samples of play.
 const benchViewsHere = (opts = {}) => runBench({ G, map, renderer, done: () => gov?.apply(gov.state) }, opts);
 function benchStepsHere(opts = {}) {
-  const steps = gpuStepsFor(deviceClass(), qualityGpuName).steps;
+  const steps = opts.list || gpuStepsFor(deviceClass(), qualityGpuName).steps;   // (list: other steps to time, from the console)
   return runStepBench({ G, map, renderer, steps, ...opts,
     // fit: the targets allocated at this step's own size (maxScale its scale), not the top step's
-    apply: ([scale, preset, relief, terrainLite], fit = false) => { renderer.maxScale = fit ? scale : Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief, terrainLite); renderer.resize(); },
+    apply: ([scale, preset, relief, terrainLite, up], fit = false) => { renderer.maxScale = fit ? scale : Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief, terrainLite, up); renderer.resize(); },
     done: () => { if (gov) renderer.maxScale = targetScale(gpuPolicy()); gov?.apply(gov.state); renderer.resize(); },   // (the targets' size as the governor has it)
   }, opts);
 }

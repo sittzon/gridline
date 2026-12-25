@@ -22,6 +22,7 @@ import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
 import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cellContainsInstance, refitCellBounds, cellTake, fitsSlot, shownSize, diameter } from '/fieldkit/gfx/cull.js';
 import { quantizeMesh } from '/fieldkit/assets/meshpack.js';
 import { loadArmsMesh } from './characters.js';
+import { gpuStepsFor } from './quality-steps.js';
 import { deviceClass, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 import { leafSprays, SPRAY_STRIDE } from './leafspray.js';
@@ -576,6 +577,7 @@ export const PROGRAMS = {
   grass: [SH.GRASS_VS, SH.GRASS_FS],
   grassBake: [SH.FS_TRI_VS, SH.GRASS_BAKE_FS],   // (the clumps, worked out once each: grass.js)
   grassGust: [SH.FS_TRI_VS, SH.GRASS_GUST_FS],
+  treeV: [SH.TREE_VS, SH.TREE_FS, '#define VEL\n'], treeEqV: [SH.TREE_VS, SH.TREE_FS, '#define AFTER_PRE\n#define VEL\n'], grassV: [SH.GRASS_VS, SH.GRASS_FS, '#define VEL\n'],   // what sways, writing its own motion for TAA (velOn)
   grassLite: [SH.GRASS_VS, SH.GRASS_FS, '#define G_LITE\n'],   // the low preset's floor of grass (grass.js FLOOR): the cover's every rule, fewer looks
   water: [SH.WATER_VS, SH.WATER_FS],
   sky: [SH.SKY_VS, SH.SKY_FS],
@@ -606,8 +608,16 @@ export const PROGRAMS = {
 // GPUs that shade only the surface each pixel shows (Apple's: Macs, iPhones) skip the depth pre-passes, which only
 // cost them there (~0.6-0.7 ms, M1 Pro 1080p): the foliage's shading pass after one, treeEq, isn't compiled for them
 // (telemetry: on a Mac its first draw shared ~120 ms frames on the title with another program's)
-export const hidesUnseen = (gl) => { try { const e = gl.getExtension('WEBGL_debug_renderer_info'); return /apple/i.test(String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER))); } catch { return false; } };
-const programTable = (gl) => { if (!hidesUnseen(gl)) return PROGRAMS; const { treeEq, ...rest } = PROGRAMS; return rest; };
+const gpuString = (gl) => { try { const e = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch { return ''; } };
+export const hidesUnseen = (gl) => /apple/i.test(gpuString(gl));
+// what sways writing its own motion (the VEL programs), only where Auto's steps use TAA: not on phones, tablets or Intel's
+// integrated graphics, slow to compile them (TAA picked there by hand has them made then: taaJitter)
+const SWAY = ['treeV', 'treeEqV', 'grassV'];
+const without = (table, names) => Object.fromEntries(Object.entries(table).filter(([k]) => !names.includes(k)));
+const programTable = (gl) => {
+  const own = without(PROGRAMS, hidesUnseen(gl) ? ['treeEq', 'treeEqV'] : []);
+  return gpuStepsFor(deviceClass(), gpuString(gl)).steps.some((st) => st[4]) ? own : without(own, SWAY);
+};
 export const startShaders = (canvas) => startPrograms(canvas, programTable, { head: SH.withHead });
 export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)
 
@@ -1019,8 +1029,11 @@ export class Renderer {
     const aa = this.postFx?.aa;
     if (aa === 'fxaa' || aa === 'off' || aa === 'taa' || aa === 'taaUp') q.msaa = 0;
     // TAA (taaJitter / taaResolve): 'taa' at the render size, 'taaUp' rendering at 2/3 a side and reconstructing the
-    // rest (output the size it would have been). BF.taa(on, upscale) sets them directly
-    if (!this.taaDev) { this.taa = aa === 'taa' || aa === 'taaUp'; this.upscale = aa === 'taaUp' ? 1.5 : 1; }
+    // rest (output the size it would have been); left to Auto ('both'), as the governor's step has it (stepUp). BF.taa(on,
+    // upscale) sets them directly
+    const up = aa === 'taa' ? 1 : aa === 'taaUp' ? 1.5 : !aa || aa === 'both' ? this.stepUp || 0 : 0;
+    if (!this.taaDev) { this.taa = up > 0; this.upscale = up || 1; }
+    if (this.taa) q.msaa = 0;
     return q;
   }
   // Motion blur's view of the camera (COMPOSITE_FS uReproj / uMotion): the turn since the last frame as a matrix from
@@ -1069,9 +1082,10 @@ export class Renderer {
   // An absolute GPU step (the quality governor, quality-steps.js): the effects as a preset and a relief level on it, in
   // place of the player's preset (whose sandbag style stays); null preset hands back to the player's. The render
   // scale goes with it as absScale (resize). false when nothing changed.
-  setStep(preset, relief, terrainLite = false) {
-    if ((preset || null) === (this.stepPreset || null) && relief === (this.relief || 0) && terrainLite === !!this.stepTerrainLite) return false;
-    this.stepPreset = preset || null; this.relief = relief; this.stepTerrainLite = terrainLite;
+  // up: TAA in MSAA's place, the picture shown up times the size a side it's drawn at (0: no TAA).
+  setStep(preset, relief, terrainLite = false, up = 0) {
+    if ((preset || null) === (this.stepPreset || null) && relief === (this.relief || 0) && terrainLite === !!this.stepTerrainLite && up === (this.stepUp || 0)) return false;
+    this.stepPreset = preset || null; this.relief = relief; this.stepTerrainLite = terrainLite; this.stepUp = up;
     this.applyQuality();
     return true;
   }
@@ -2775,6 +2789,7 @@ export class Renderer {
   // pass and the browser presenting a full-size retina canvas cost more than the scene passes together).
   resize(force = false) {
     const gl = this.gl, q = this.q;
+    if (!this.hdr) this.taa = false;   // (its mask needs float targets)
     const samples = this.taa ? 1 : Math.min(q.msaa, this.maxSamples);   // (TAA does the anti-aliasing)
     const up = this.taa ? this.upscale || 1 : 1;   // output pixels per render pixel a side (TAA's upscaling)
     // absScale (the governor's absolute steps): the device class's pixel budget at up to 2 device pixels per CSS
@@ -2782,7 +2797,7 @@ export class Renderer {
     // density and scale times dynScale (auto resolution).
     const abs = this.absScale != null, { dpr, scale } = abs ? { dpr: absDpr(), scale: 1 } : presetDensity(q);
     const cs = cssSize(this.canvas), cw = Math.max(1, Math.round(cs.w * dpr)), ch = Math.max(1, Math.round(cs.h * dpr));
-    const upK = this.taa ? this.upscale || 1 : 1;   // (TAA's upscale: rendered that much smaller a side, shown at the size it would have been)
+    const upK = this.taa ? this.upscale || 1 : (abs && this.stepUp) || 1;   // (TAA's upscale: rendered that much smaller a side, shown at the size it would have been; a step's, with another anti-aliasing picked by hand, only that much smaller)
     const [w, h] = this.benchSize || renderSize(cw, ch, scale * (abs ? this.absScale : this.dynScale) / upK);   // benchSize: a fixed size for BF.bench()
     const mf = scale * Math.max(abs ? this.absScale : Math.max(1, this.dynScale), this.maxScale || 1) / upK;   // (the largest scale the targets serve)
     const [W, H] = this.benchSize || renderSize(cw, ch, mf);
@@ -2817,7 +2832,7 @@ export class Renderer {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sceneTex, 0);
     if (this.taa && samples === 1) {   // TAA's reactive mask beside the colour (TAA_FS uMaskT): written only where a pass turns it on (mask())
       const t = this.maskTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, w, h);   // (signed: motion over the screen)
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, t, 0);
       gl.drawBuffers(MASK_OFF);
@@ -2912,13 +2927,17 @@ export class Renderer {
   // Temporal anti-aliasing and upscaling (taa: on; upscale: output pixels per render pixel a side, 1 = TAA alone).
   // The projection is moved by a sub-pixel step each frame (a Halton 2,3 sequence over 16 frames); taaResolve keeps a
   // history at the output size, reprojected by the camera from the scene's depth (vpRaw: last frame's unjittered
-  // view-projection), clipped to the current frame's neighbourhood (TAA_FS) and blended in. Moving things carry no
-  // motion vectors: the clip keeps them from ghosting. Off over the overview (the deploy map) and in the level editor.
+  // view-projection), clipped to the current frame's neighbourhood (TAA_FS) and blended in. What moves on its own
+  // goes back its own way: grass and leaves write their motion as they're drawn (velOn: the programs treeV, treeEqV,
+  // grassV), soldiers and vehicles are listed with how they moved (f.movers, main.js noteMover), the weapon in hand
+  // stays put on the screen. Off over the overview (the deploy map) and in the level editor.
   taaJitter(f) {
     const on = this.taaOn = !!(this.taa && this.taaHist && !(this.overhead > 0) && !f.drawCam);
     const raw = this.vpRaw || (this.vpRaw = mat4.create()), prev = this.vpPrev || (this.vpPrev = mat4.create());
     prev.set(raw); raw.set(this.viewProj);
-    if (!on) { this.taaReset = true; return; }
+    if (!on) { this.taaReset = true; this.velOn = false; return; }
+    if (!this.programs.grassV) Object.assign(this.programs, makePrograms(this.gl, Object.fromEntries(SWAY.filter((k) => k !== 'treeEqV' || this.programs.treeEq).map((k) => [k, PROGRAMS[k]])), SH.withHead));
+    this.velOn = !!this.maskTex && SWAY.every((k) => !this.programs[k] || this.programs[k].ready());   // (still compiling: by the camera's motion alone)
     const i = (this.taaIdx = ((this.taaIdx || 0) + 1) % 16) + 1;
     const halton = (n, b) => { let r = 0, fr = 1; while (n > 0) { fr /= b; r += fr * (n % b); n = Math.floor(n / b); } return r; };
     const jx = halton(i, 2) - 0.5, jy = halton(i, 3) - 0.5;   // render pixels
@@ -2927,18 +2946,27 @@ export class Renderer {
     mat4.multiply(this.viewProj, this.proj, this.view);
     mat4.invert(this.invViewProj, this.viewProj);
   }
+  // a VEL program's own uniforms: last frame's view, time and wind (kept as this frame's are used up: velKeep)
+  velSetup(p) {
+    const V = this.velPrev || this.velKeep();
+    p.m4('uPrevVp', this.vpPrev).f('uTimeP', V.time).v4('uWindP', V.wind).v4('uVelK', [1 / this.w, 1 / this.h, this.taaJit[0], this.taaJit[1]]);
+    if (p === this.programs.grassV) { const k = this.taaGrass || [0.55, 4, 0.5]; p.v2('uGrassWindP', V.phase, V.ease).v2('uWidenK', k[0], k[1]).v2('uDither', k[2], this.taaIdx); }
+  }
+  velKeep() { const V = this.velPrev ||= { wind: [0, 0, 0, 0] }, W = this.E.wind; V.time = this.time; for (let i = 0; i < 4; i++) V.wind[i] = W[i]; V.phase = this.grassPhase || 0; V.ease = this.windEase || 0; return V; }
   taaResolve(f) {
     const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h;
     const [src, dst] = this.taaFlip ? [this.taaHist[1], this.taaHist[0]] : [this.taaHist[0], this.taaHist[1]];
     this.taaFlip = !this.taaFlip;
-    // the scene's depth, as a texture (the half particles' copy)
+    // the scene's depth, as a texture (the half particles' copy; the ambient occlusion's of this frame, from before the
+    // weapon, was no faster)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, H.copyFbo);
     gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
     // this frame's unjittered clip space to last frame's; a cut (a jump of over 4 m, or the first frame) starts afresh
     const cut = this.taaReset || !this.taaPos || Math.hypot(this.camPos[0] - this.taaPos[0], this.camPos[1] - this.taaPos[1], this.camPos[2] - this.taaPos[2]) > 4;
     (this.taaPos ||= new Float32Array(3)).set(this.camPos); this.taaReset = false;
     const R = this.taaRe || (this.taaRe = mat4.create());
-    mat4.invert(R, this.vpRaw); mat4.multiply(R, this.vpPrev, R);
+    mat4.invert(R, this.vpRaw);
+    this.velKeep();
     gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
     gl.viewport(0, 0, this.ow, this.oh);
     gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
@@ -2947,8 +2975,10 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
     gl.activeTexture(gl.TEXTURE15); gl.bindTexture(gl.TEXTURE_2D, this.maskTex); gl.activeTexture(gl.TEXTURE0);
     P.taa.use().i('uDepth', 12).i('uHist', 13).i('uCur', 14).i('uMaskT', 15)
-      .v4('uCurVp', [w / this.W, h / this.H, 1 / w, 1 / h]).v2('uHistScale', this.ow / dst.W, this.oh / dst.H).i2('uCurSize', w, h)
-      .v2('uJit', this.taaJit[0], this.taaJit[1]).m4('uReproj', R).f('uBlend', cut ? 1 : this.taaBlend ?? (this.upscale > 1 ? 0.08 : 0.1));
+      .v4('uHistVp', [this.ow / dst.W, this.oh / dst.H, dst.W, dst.H]).i2('uCurSize', w, h).f('uUp', this.ow / w)
+      .v2('uJit', this.taaJit[0], this.taaJit[1]).m4('uInvVp', R).m4('uPrevVp', this.vpPrev).f('uBlend', cut ? 1 : this.taaBlend ?? 0.12);
+    const mv = f.movers; P.taa.i('uMovN', mv ? mv.n : 0).f('uDrops', this.E.rain > 0.02 ? 1 : 0);
+    if (mv?.n) gl.uniform4fv(P.taa.u('uMov[0]'), mv.data, 0, mv.n * 8);
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.stats.draws++;
     return dst;
@@ -4062,18 +4092,19 @@ export class Renderer {
       gl.colorMask(true, true, true, true);
       gl.depthFunc(gl.EQUAL); gl.depthMask(false);
     }
-    const PF = pre ? P.treeEq : P.tree;
-    PF.use(); this.setCommon(PF, this.viewProj);
+    const vel = this.velOn && !sk.taaVel, PF = vel ? (pre ? P.treeEqV : P.treeV) : pre ? P.treeEq : P.tree;
+    PF.use(); this.setCommon(PF, this.viewProj); if (vel) { this.velSetup(PF); this.mask(true); }
     gl.uniform4fv(PF.u('uBenders[0]'), this.benders);
     if (!sk.foliage) this.drawFoliage(PF);
+    if (vel) this.mask(false);
     gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
 
     this.pmark('grass');
     if (this.grassField.active && !sk.grass) {
-      const p = this.grassField.lite ? P.grassLite : P.grass;
-      this.grassSetup(p, cam);
-      this.grassField.draw(this, p, (m) => this.pmark(m));
+      const gv = vel && !this.grassField.lite, p = this.grassField.lite ? P.grassLite : gv ? P.grassV : P.grass;
+      this.grassSetup(p, cam); if (gv) { this.velSetup(p); this.mask(true); }
+      this.grassField.draw(this, p, (m) => this.pmark(m)); if (gv) this.mask(false);
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
 
@@ -4144,7 +4175,7 @@ export class Renderer {
       P.rain.v3('uRainColor', rc);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex); P.rain.i('uHeight', 1);
       gl.bindVertexArray(this.rainVAO);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, drops);
+      this.mask(true); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, drops); this.mask(false);
     }
     gl.disable(gl.BLEND);
     gl.depthMask(true);
@@ -4166,7 +4197,7 @@ export class Renderer {
         P.boxD.use().m4('uViewProj', this.vmViewProj).f('uSway', 0); this.drawShapes(P.boxD, this.vmShapes);
         gl.colorMask(true, true, true, true);   // (the scene's depth test is LEQUAL: the shading pass passes on equal depth)
       }
-      this.mask(true); if (this.maskTex) { P.box.use().v2('uMask', 0, 1); this.programs.skin.use().v2('uMask', 0, 1); P.part.use().v2('uMask', 0, 1); }   // (held to the camera; no mask without TAA)
+      this.mask(true); if (this.maskTex) { P.box.use().v2('uMask', 0.5, 1); this.programs.skin.use().v2('uMask', 0.5, 1); P.part.use().v2('uMask', 0.8, 1); }   // (held to the camera; no mask without TAA)
       P.box.use(); this.setCommon(P.box, this.vmViewProj);
       this.drawShapes(P.box, this.vmShapes);
       const fv = f.chars && f.chars.vm, C = fv && this.chars && this.chars.classes[fv.cls];
@@ -4348,7 +4379,7 @@ export class Renderer {
     }
     P.comp.v4('uDof', dofOn ? [aimK, worldK, DF.focus || 10, (DF.max ?? 0.012) * (this.dofGain ?? 1)] : [0, 0, 0, 0]);   // (BF.renderer.dofGain: wider or narrower, to tune)
     this.dofLast = dofOn ? [aimK, worldK] : null;
-    P.comp.f('uFxaa', PX.aa === 'both' || PX.aa === 'fxaa' ? 1 : 0).i('uGrade', PX.grade === 'gritty' ? 1 : PX.grade === 'neutral' ? 0 : 2)
+    P.comp.f('uFxaa', !this.taaOn && (PX.aa === 'both' || PX.aa === 'fxaa') ? 1 : 0).i('uGrade', PX.grade === 'gritty' ? 1 : PX.grade === 'neutral' ? 0 : 2)
       .f('uClarity', PX.grade === 'vivid' ? 0.3 : 0).f('uDirt', PX.dirt ? 1 : 0).f('uVignette', PX.vignette ? (PX.grade === 'vivid' ? 0.8 : 1) : 0);
     // motion blur: post.motion 0..1 (0 off: the setting, a scope, the overview); post.run 0..1 narrows the clear middle
     const MB = this.motion, mk = PX.motion && MB ? (post.motion ?? 1) : 0, run = post.run || 0;

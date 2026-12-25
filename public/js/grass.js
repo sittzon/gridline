@@ -123,7 +123,7 @@ class Ring {
 export class GrassField {
   constructor(gl) {
     this.gl = gl; this.geo = {}; this.sets = {}; this.key = null; this.baked = 0;   // (baked: tiles worked out in the last frame)
-    this.gusts = [0, 1].map(() => {
+    this.gusts = [0, 1, 2].map(() => {
       const g = { tex: gl.createTexture(), fbo: gl.createFramebuffer(), o: [1e9, 0, 1 / GUST.m, 0] };
       gl.bindTexture(gl.TEXTURE_2D, g.tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, GUST.n, GUST.n);
       for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
@@ -201,14 +201,15 @@ export class GrassField {
     // the gusts and the clouds' shadow round the field, on whole texels of the map (so they don't swim). Drawn for the
     // next frame, this one reading the last one's: read by the vertices of the frame that drew it, a tiled GPU can't
     // start on the scene's vertices until every pass before it is done (~1 ms on an M1 Pro)
-    const [last, g] = this.gusts, st = GUST.m / GUST.n, G = R.programs.grassGust.use();
+    const [last, before, g] = this.gusts, st = GUST.m / GUST.n, G = R.programs.grassGust.use();
     g.o[0] = Math.round(c[0] / st) * st; g.o[1] = Math.round(c[1] / st) * st; g.o[3] = Math.round(R.map.heightAt(c[0], c[1]));
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(R.fsTri);
     gl.bindFramebuffer(gl.FRAMEBUFFER, g.fbo); gl.viewport(0, 0, GUST.n, GUST.n);
     R.setCommon(G, R.viewProj); G.v4('uGustO', g.o).v2('uGrassWind', R.grassPhase, R.windEase);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    this.gusts.reverse();
+    this.gusts = [g, last, before];   // (the one just drawn, this frame's, last frame's: TAA asks where the blades stood)
     this.gust = Math.abs(last.o[0] - g.o[0]) + Math.abs(last.o[1] - g.o[1]) < 12 && R.frameNo - this.gustAt < 3 ? last : g;   // (a camera that jumped, or grass just switched on: this one)
+    this.gustP = this.gust === last && Math.abs(last.o[0] - before.o[0]) + Math.abs(last.o[1] - before.o[1]) < 12 ? before : this.gust;
     this.gustAt = R.frameNo;
     gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.active = active; this.lite = lite; this.c = [c[0], c[1]];
@@ -220,6 +221,7 @@ export class GrassField {
     if (!this.active) return;
     const gl = this.gl, loc = p.u('uRect'), [cx, cz] = this.c;
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.gust.tex); p.i('uGust', 4).v4('uGustO', this.gust.o).i('uClumps', 3);
+    if (R.velOn) { gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.gustP.tex); p.i('uGustP', 6).v4('uGustOP', this.gustP.o); }
     gl.activeTexture(gl.TEXTURE3);
     for (const r of this.active) {
       if (r !== this.active[0] || !r.def.near) mark?.('grass'); else mark?.('grassNear');
