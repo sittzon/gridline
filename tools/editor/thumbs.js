@@ -38,10 +38,10 @@ function context() {
   return gl;
 }
 // a mesh into a vertex array: interleaved f32 [pos3 normal3 ao1] and u16 (or u32) indices, as the game's pack has them
-function upload(name, verts, idx, min, max) {
+function upload(name, verts, idx, min, max, floats = 7) {   // (floats a vertex: 9 where it has a place on a texture sheet)
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
   const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
-  for (const [i, n, o] of [[0, 3, 0], [1, 3, 12], [2, 1, 24]]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 28, o); }
+  for (const [i, n, o] of [[0, 3, 0], [1, 3, 12], [2, 1, 24]]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, floats * 4, o); }
   const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
   gl.bindVertexArray(null);
   const g = { vao, count: idx.length, type: idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, min, max };
@@ -85,7 +85,7 @@ async function mesh(name) {
   meshes ||= await meshesP;
   const m = meshes[name];
   if (!m) return null;
-  return upload(name, m.verts, m.idx, m.min, m.max);
+  return upload(name, m.verts, m.idx, m.min, m.max, m.floats);
 }
 
 // a part: { m: mesh or #shape, t: [x, y, z], s: [x, y, z] (scale), yaw, pitch (radians), c: [r, g, b] }
@@ -146,35 +146,21 @@ export async function thumb(key, parts, { yaw = 0.62, pitch = 0.5, pad = 1.08 } 
 // ---------------- what each thing looks like ----------------
 const OLIVE = [0.36, 0.40, 0.25], OLIVE_B = [0.52, 0.45, 0.30], DARK = [0.16, 0.17, 0.15], RUBBER = [0.12, 0.12, 0.12], GLASS = [0.25, 0.33, 0.38], STEEL = [0.42, 0.43, 0.42];
 const P = (m, c, t, s, yaw, pitch) => ({ m, c, t, s, yaw, pitch });
-const wheel = (m, x, y, z, d, w, c) => P(m, c, [x, y, z], [d, d, w], Math.PI / 2);
+// the vehicles from the meshes the game draws (models.js), in their side's paint: the pictures don't read the sheets
 export function vehicleParts(type, team) {
-  const b = team === 1, paint = b ? OLIVE_B : OLIVE;
-  if (type === 0) {   // tank: hull, turret on its ring, road wheels
-    const p = b ? 'tankb' : 'tank', parts = [P(`${p}_hull`, paint), P(`${p}_hull_gear`, DARK), P(`${p}_turret`, paint, [0, 1.48, -0.1]), P(`${p}_turret_gear`, DARK, [0, 1.48, -0.1]), P(`${p}_mantlet`, DARK, [0, 1.48, -0.1]), P(`${p}_barrel`, STEEL, [0, 1.48, -0.1])];
-    for (const sx of [-1, 1]) for (let k = 0; k < 7; k++) parts.push(wheel('tank_wheel', sx * 1.45, 0.38, -2.45 + k * 0.82, 0.66, 0.5, DARK));
-    for (const sx of [-1, 1]) parts.push(P('#box', RUBBER, [sx * 1.45, 0.5, 0], [0.55, 0.85, 6.3]));
-    return parts;
-  }
-  if (type === 1) {   // jeep
-    const p = b ? 'jeepb' : 'jeep', parts = [P(`${p}_body`, paint), P(`${p}_chassis`, DARK), P(`${p}_seats`, DARK), P(`${p}_glass`, GLASS), P(`${p}_kit`, DARK)];
-    for (const [sx, sz] of [[-1, -1.38], [1, -1.38], [-1, 1.35], [1, 1.35]]) parts.push(wheel('tyre', sx * 0.98, 0.43, sz, 0.86, 0.34, RUBBER));
-    return parts;
-  }
-  if (type === 2) { const p = b ? 'helib' : 'heli'; return [P(`${p}_body`, paint), P(`${p}_gear`, DARK), P(`${p}_glass`, GLASS)]; }
-  if (type === 5 || type === 6) {   // IFV-6 on its six road wheels a side; FLAK-2 on the tank's hull and running gear
-    const apc = type === 5, p = apc ? (b ? 'apcb' : 'apc') : b ? 'aab' : 'aa', hull = apc ? p : b ? 'tankb' : 'tank';
-    const tur = apc ? [0, 1.75, -0.7] : [0, 1.48, -0.1], at = (dx, dy, dz) => [tur[0] + dx, tur[1] + dy, tur[2] + dz];
-    const parts = [P(`${hull}_hull`, paint), P(`${hull}_hull_gear`, DARK), P(`${p}_turret`, paint, tur), P(`${p}_turret_gear`, DARK, tur), P(`${p}_gun`, STEEL, apc ? at(0, 0.35, -0.8) : at(0, 0.6, -0.3))];
-    if (!apc) parts.push(P(`${p}_radar`, DARK, at(0, 1.35, 1.0)));
-    const sx0 = apc ? 1.35 : 1.45, n = apc ? 6 : 7, z0 = apc ? -2.1 : -2.45, dz = apc ? 0.84 : 0.82, d = apc ? 0.62 : 0.66;
-    for (const sx of [-1, 1]) for (let k = 0; k < n; k++) parts.push(wheel('tank_wheel', sx * sx0, 0.36, z0 + k * dz, d, 0.45, DARK));
-    for (const sx of [-1, 1]) parts.push(P('#box', RUBBER, [sx * sx0, 0.5, 0], [0.55, 0.85, apc ? 5.8 : 6.3]));
-    return parts;
-  }
-  if (type === 7) { const p = b ? 'thelib' : 'theli'; return [P(`${p}_body`, paint), P(`${p}_gear`, DARK), P(`${p}_glass`, GLASS), P('theli_hub', DARK, [0, 3.75, -4.9]), P('theli_hub', DARK, [0, 4.85, 5.2])]; }   // (the HC-40: models.js HC)
-  if (type === 8) return [P('emp_bags', [0.55, 0.49, 0.36]), P('emp_hmg_tripod', DARK), P('emp_hmg_gun', [0.2, 0.2, 0.19], [0, 1.0, 0])];
-  if (type === 9) return [P('emp_tow_tripod', DARK), P('emp_tow', paint, [0, 1.05, 0])];
-  return [P('boat_hull', b ? [0.58, 0.35, 0.22] : [0.25, 0.38, 0.52]), P('boat_collar', DARK), P('boat_deck', [0.55, 0.52, 0.45]), P('boat_console', [0.8, 0.8, 0.76]), P('boat_kit', DARK)];
+  const b = team === 1, paint = b ? OLIVE_B : OLIVE, k = b ? 'b' : '';
+  const wheels = (m, n, x, y, z0, dz) => [-1, 1].flatMap((sx) => Array.from({ length: n }, (_, i) => P(m, DARK, [sx * x, y, z0 + i * dz], undefined, sx > 0 ? 0 : Math.PI)));   // (a wheel's outer face is +X)
+  const tracks = (x, len) => [-1, 1].map((sx) => P('#box', RUBBER, [sx * x, 0.5, 0], [0.5, 0.85, len]));
+  const tank = () => [P(`mbt${k}_hull`, paint), ...(b ? wheels('mbtb_wheel', 6, 1.45, 0.42, -2.35, 0.92) : wheels('mbt_wheel', 7, 1.45, 0.38, -2.45, 0.82)), ...tracks(1.45, 6.3)];
+  if (type === 0) return [...tank(), P(`mbt${k}_turret`, paint, [0, 1.48, -0.1]), P(`mbt${k}_gun`, paint, [0, 1.88, -1.7]), P(`mbt${k}_barrel`, STEEL, [0, 1.88, -1.7])];
+  if (type === 1) return [P(`jp${k}_body`, paint), P(`jp${k}_glass`, GLASS), P(`jp${k}_gun`, DARK, [0, 2.3, 0.25]), ...[-1.38, 1.35].flatMap((z) => wheels('jp_wheel', 1, 0.98, 0.43, z, 0))];
+  if (type === 2) return [P(`ah${k}_body`, paint), P(`ah${k}_glass`, GLASS), P(`ah${k}_gun`, DARK, [0, 0.8, -3.2])];
+  if (type === 5) return [P(`ifv${k}_hull`, paint), P(`ifv${k}_turret`, paint, [0, 1.75, -0.7]), P(`ifv${k}_gun`, STEEL, [0, 2.1, -1.5]), P(`ifv${k}_barrel`, STEEL, [0, 2.1, -1.5]), ...wheels(`ifv${k}_wheel`, 6, 1.35, 0.36, -2.1, 0.84), ...tracks(1.35, 5.8)];
+  if (type === 6) return [...tank(), P(`flak${k}_turret`, paint, [0, 1.48, -0.1]), P(`flak${k}_gun`, STEEL, [0, 2.08, -0.4]), P(`flak${k}_radar`, DARK, [0, 2.83, 0.9])];
+  if (type === 7) return [P(`hc${k}_body`, paint), P(`hc${k}_glass`, GLASS), P('hc_hub', DARK, [0, 3.75, -4.9]), P('hc_hub', DARK, [0, 4.85, 5.2])];   // (the HC-40: models.js HC)
+  if (type === 8) return [P('gn_nest', [0.55, 0.49, 0.36]), P(`jp${k}_gun`, DARK, [0, 1.0, 0])];
+  if (type === 9) return [P('gn_stand', DARK), P('gn_tow', paint, [0, 1.05, 0])];
+  return [P('pb_body', paint), P('pb_glass', GLASS), P('pb_gun', DARK, [0, 1.9, -2.95]), ...[-0.48, 0.48].map((x) => P('pb_motor', DARK, [x, 0.55, 4.0]))];
 }
 const PROP = {
   barrel: [P('barrel', [0.30, 0.38, 0.52])], car_wreck: [P('car_wreck', [0.45, 0.30, 0.20])], hedgehog: [P('hedgehog', [0.30, 0.29, 0.26])],

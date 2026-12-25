@@ -2915,28 +2915,10 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
   if (d > 1400 || !w) return;
   const wagon = rv.type === VT.TRAIN_CAR, far = d > 300;
   mat4.compose(trM, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, 0, 1, 1, 1);
-  const sheet = trainSheet();   // (the cars modelled in full: writeTrainCar in models.js; what follows until they're in, or to compare)
+  const sheet = trainSheet();   // (the cars modelled in full: writeTrainCar in models.js; what follows until they're in)
   if (sheet) {
     rv.wheel = (rv.wheel || 0) - ((rv.x - (rv.rolledX ?? rv.x)) * Math.sin(rv.yaw) + (rv.z - (rv.rolledZ ?? rv.z)) * Math.cos(rv.yaw)) / 0.42;   // (its wheels turn as far as it has run)
     rv.rolledX = rv.x; rv.rolledZ = rv.z;
-  } else if (MESH.at_wagon !== undefined) {   // the models (build_armoured_train): the car, then a wagon's guns laid where they're aimed
-    const lod = structLod(rv.x, rv.z, eye, structK()), k = wagon ? 'at_wagon' : 'at_loco';
-    w.box(trM, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm(k, lod), 0, 0, 0.45);
-    w.box(trM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, sm(k + '_dark', lod));
-    if (wagon) {
-      // (its planking as timber: MAT.WOOD is the crates' shader, laid by a box's own 0..1 faces - on a mesh drawn at scale 1
-      // it painted the deck in grey bracket steel round a plank cross through the wagon's middle)
-      w.box(trM, 0, 0, 0, 1, 1, 1, [0.25, 0.22, 0.18], MAT.TIMBER, sm('at_wagon_deck', lod), 0, 0, 4);   // (info 4: timber that moves, patterned in its own space)
-      toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, trP);
-      mat4.compose(trG, trP[0], trP[1], trP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
-      w.box(trG, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm('at_gun', lod), 0, 0, 0.45);
-      w.box(trG, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, sm('at_gun_dark', lod));
-      if (lod < 2) {
-        wagonMg(rv);
-        w.box(trG, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, sm('at_mg', lod));
-        w.box(trG, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm('at_mg_shield', lod), 0, 0, 0.45);
-      }
-    }
   } else {   // (until the models have loaded: boxes)
     for (const bz of [-4.2, 4.2]) {   // the bogies and their wheels
       w.box(trM, 0, 0.5, bz, 2.3, 0.6, 2.9, TR_DARK, MAT.METAL);

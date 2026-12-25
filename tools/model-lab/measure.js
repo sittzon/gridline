@@ -17,7 +17,7 @@
 // takes out the triangles no camera sees), so only a hint; the lab's back-faces view shows what's really one-sided.
 import { readModels } from '../blender/model-packs.js';
 import { mat4 } from '../../fieldkit/core/math.js';
-import { PART_SCALE, partAt } from './parts.js';
+import { partAt } from './parts.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -35,8 +35,8 @@ export function assemble(pk, names, level = 0) {
     const e = pk.meshes[name], d = pk.data(name);
     const V = new Float32Array(d.v.buffer.slice(d.v.byteOffset, d.v.byteOffset + d.v.length));
     const I = e.u32 ? new Uint32Array(d.i.buffer.slice(d.i.byteOffset, d.i.byteOffset + d.i.length)) : new Uint16Array(d.i.buffer.slice(d.i.byteOffset, d.i.byteOffset + d.i.length));
-    const j = partAt(base) || [0, 0, 0, 0, 0, 0], s = PART_SCALE[base] || [1, 1, 1], M = mat4.create(), p = [0, 0, 0];
-    mat4.compose(M, j[0], j[1], j[2], j[3], j[4], j[5], s[0], s[1], s[2]);
+    const j = partAt(base) || [0, 0, 0, 0, 0, 0], M = mat4.create(), p = [0, 0, 0];
+    mat4.compose(M, j[0], j[1], j[2], j[3], j[4], j[5], 1, 1, 1);
     const pos = new Float64Array(e.vc * 3);
     const S = e.s || 7;   // (floats a vertex: 9 with a texture sheet)
     for (let i = 0; i < e.vc; i++) { mat4.transformPoint(M, V[i * S], V[i * S + 1], V[i * S + 2], p); pos.set(p, i * 3); }
@@ -220,7 +220,7 @@ export function measure(parts) {
 // an asset's meshes measured together (as the lab puts them together: props, weapons, the jeep wheel) or each alone
 // (vehicles, structures, the legacy soldier: the lab lays those out in a row, so pieces of different meshes aren't
 // compared)
-export const together = (asset) => asset.kind === 'prop' || asset.kind === 'weapon' || asset.kind === 'show' || asset.id === 'veh:wheel';
+export const together = (asset) => asset.kind === 'prop' || asset.kind === 'weapon' || asset.kind === 'show';
 export function measureMeshes(pk, names, level = 0, joined = true) {
   if (joined || names.length < 2) return measure(assemble(pk, names, level));
   const rs = names.map((n) => measure(assemble(pk, [n], level))).filter((r) => r.pieces.length);

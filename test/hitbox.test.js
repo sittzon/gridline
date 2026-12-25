@@ -50,14 +50,14 @@ test('the helicopter: hit on its tail boom and fin (as from behind), missed ahea
 });
 
 test('both helicopters\u2019 meshes sit inside their hitboxes give or take a little', async () => {
-  const { readFileSync } = await import('node:fs');
-  const man = JSON.parse(readFileSync(new URL('../public/models/models.json', import.meta.url), 'utf8'));
+  const { readModels, floatsOf } = await import('../tools/blender/model-packs.js'), M = readModels(new URL('../public/models', import.meta.url).pathname);
   const boxes = hullBoxes({ x: 0, y: 0, z: 0, yaw: 0 }, VT.HELI);
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const b of boxes) for (let k = 0; k < 24; k++) { lo[k % 3] = Math.min(lo[k % 3], b.pts[k]); hi[k % 3] = Math.max(hi[k % 3], b.pts[k]); }
-  for (const p of ['heli', 'helib']) {
-    const m = man.meshes[`${p}_body`];   // (mesh z is back: the boxes' world z at yaw 0 is too)
-    assert.ok(Math.abs(m.min[2] - lo[2]) < 0.2, `${p}: nose ${m.min[2]} vs ${lo[2]}`);
+  for (const p of ['ah', 'ahb']) {
+    const m = M.meshes[`${p}_body`], d = M.data(`${p}_body`), S = floatsOf(m), V = new Float32Array(Uint8Array.from(d.v).buffer);   // (mesh z is back: the boxes' world z at yaw 0 is too)
+    let nose = Infinity; for (let i = 0; i < m.vc; i++) if (Math.abs(V[i * S]) > 0.3) nose = Math.min(nose, V[i * S + 2]);   // (the Kessar's thin probe, 0.9 m out ahead by the middle, isn't its hull)
+    assert.ok(Math.abs(nose - lo[2]) < 0.25, `${p}: nose ${nose} vs ${lo[2]}`);
     assert.ok(hi[2] - m.max[2] > 0 && hi[2] - m.max[2] < 0.4, `${p}: tail ${m.max[2]} vs ${hi[2]}`);
   }
 });

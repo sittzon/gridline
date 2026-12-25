@@ -10,7 +10,6 @@ import { PORT, spreaderAt } from '/shared/port.js';
 import { SKIJUMP } from '/shared/skijump.js';
 import { SOLAR, heliostatNormal } from '/shared/solar.js';
 import { CASTLE } from '/shared/castle.js';
-import { AIRWAR } from '/shared/airwar.js';
 import { EXCAVATOR } from '/shared/excavator.js';
 import { CHAIRLIFT, chairAt } from '/shared/chairlift.js';
 import { ARTY } from '/shared/artillery.js';
@@ -53,7 +52,7 @@ const lm = (name) => {
   return v === -1 ? undefined : v;
 };
 export function meshesChanged() { for (const m of LM) m.clear(); }
-// a mesh name made of a prefix and a part (K.p + '_hull', gun + '_poly'), kept: built anew, it had been a new string - and
+// a mesh name made of a prefix and a part (K.sheet + '_hull', gun + '_poly'), kept: built anew, it had been a new string - and
 // its hash, to look it up - on every call, dozens a vehicle and a held weapon a frame
 const KN = new Map();
 const kn = (p, part) => { let t = KN.get(p); if (t === undefined) KN.set(p, t = new Map()); let s = t.get(part); if (s === undefined) t.set(part, s = p + part); return s; };
@@ -71,7 +70,7 @@ function mulInto(out, a, b) {
 }
 
 const SIDES = [-1, 1];   // hoisted loop and colour constants: a literal in a writer is a new array every call (thousands a frame)
-const C_TANKWHEEL = [0.15, 0.15, 0.13], C_OLIVE = [0.17, 0.18, 0.14], C_HUB = [0.22, 0.23, 0.18], C_CABIN = [0.16, 0.16, 0.15], C_MOTOR = [0.06, 0.06, 0.065], C_LAMPOFF = [0.5, 0.5, 0.45];
+const C_TANKWHEEL = [0.15, 0.15, 0.13], C_OLIVE = [0.17, 0.18, 0.14], C_HUB = [0.22, 0.23, 0.18], C_LAMPOFF = [0.5, 0.5, 0.45];
 
 // Instance writer with one bucket per primitive shape. Bucket 0 (boxes) is also exposed as
 // data / n / cap so code that writes raw box instances (debris) keeps working.
@@ -406,11 +405,11 @@ export function vmMuzzle(gunMat, weapon, out, prim = 0, att = 0) {
 // ---------------- Vehicles ----------------
 const vRoot = mat4.create(), vTur = mat4.create(), vGun = mat4.create(), vPart = mat4.create(), vMg = mat4.create(), vSub = mat4.create();
 const vBody = mat4.create(), vSusp = mat4.create();
-const TRACKC = [0.1, 0.095, 0.085], TIMBER = [0.3, 0.24, 0.16];
+const TRACKC = [0.1, 0.095, 0.085];
 const DARK = [0.07, 0.07, 0.065], TRACK = [0.1, 0.095, 0.085], RUBBER = [0.07, 0.07, 0.065], STEEL = [0.2, 0.2, 0.19], GLASSC = [0.1, 0.12, 0.14];
 const CAN = [0.18, 0.2, 0.14], ROPE = [0.3, 0.26, 0.18], CANVAS = [0.28, 0.26, 0.19];
 const LAMP = [3.5, 3.2, 2.6], TAIL = [3, 0.3, 0.2];
-const LENS = [0.42, 0.42, 0.38], BAGC = [0.46, 0.41, 0.3];   // (BAGC: an emplacement's sandbags)
+const LENS = [0.42, 0.42, 0.38];
 
 // v: {x,y,z,yaw,pitch,roll,turret,gun,team,type,alive,wheel,rotor,recoil,mgYaw,mgPitch,lights,steer}
 // pennants: the side's flag at an aerial's tip (main.js hangs a cloth there: takePennants), for the vehicles drawn
@@ -457,23 +456,24 @@ export function writeVehicle(w, v) {
   } else vBody.set(vRoot);
   if (v.type === 12) {   // a strike round's bomber (VT.BOMBER), its props by the clock while it flies
     const K = STRIKES[make === 1 ? 1 : 0];
-    if (MESH[kn(K.sheet, '_body')] !== undefined && !globalThis.BF?.oldBomber) { writeSheetBomber(w, v, K, paint, A, dead); return; }   // (in its side's vehicles' paint; BF.oldBomber = true: the scenery raids', to compare)
-    if (MESH.bb_body === undefined) { w.box(vRoot, 0, 0.3, 0, 3, 2.6, 22, paint, A); w.box(vRoot, 0, 0.3, 1, 31, 0.6, 4, paint, A); return; }   // (boxes till its meshes are in)
-    writeBomber(w, v, make, LODK, dead ? DARK : AIRWAR.colors[make] || AIRWAR.colors[0], dead ? 0 : performance.now() * 0.03 + v.id, !!v.lights && !dead);
+    if (MESH[kn(K.sheet, '_body')] !== undefined) writeSheetBomber(w, v, K, paint, A, dead);   // (in its side's vehicles' paint)
+    else { w.box(vRoot, 0, 0.3, 0, 3, 2.6, 22, paint, A); w.box(vRoot, 0, 0.3, 1, 31, 0.6, 4, paint, A); }   // (boxes till its meshes are in)
     return;
   }
   if (v.type === 10 || v.type === 11) { if (trainSheet()) { v.lit = v.lights ? TRAIN_LIT : null; writeTrainCar(w, v); } return; }   // (the model lab's: the game's own go through drawTrainCar in main.js)
   if (v.type === 4) { writeBoat(w, v, paint, A, band, dead); return; }
   if (v.type >= 5) { writeNewVehicle(w, v, paint, A, band, dead); return; }   // (APC, AA, transport, emplacements)
-  if (MESH.tank_hull !== undefined) {
-    if (v.type === 0) writeTankMesh(w, v, paint, A, band, dead);
-    else if (v.type === 1) writeJeepMesh(w, v, paint, A, band, dead);
-    else writeHeliMesh(w, v, paint, A, band, dead);
-    return;
+  // (each modelled in full, plain shapes until its meshes are in)
+  if (v.type === 0) {
+    const K = pick(TANKS, v, '_hull');
+    if (MESH[kn(K.sheet, '_hull')] !== undefined && MESH[kn(K.sheet, '_link')] !== undefined) writeSheetTank(w, v, K, paint, A, band, dead); else writeTank(w, v, paint, A, band, dead);
+  } else if (v.type === 1) {
+    const K = pick(JEEPS, v, '_body');
+    if (MESH[kn(K.sheet, '_body')] !== undefined && MESH.jp_wheel !== undefined) writeSheetJeep(w, v, K, paint, A, band, dead); else writeJeep(w, v, paint, A, band, dead);
+  } else {
+    const K = pick(HELIS, v, '_body');
+    if (MESH[kn(K.sheet, '_body')] !== undefined && MESH[kn(K.sheet, '_trotor')] !== undefined) writeSheetHeli(w, v, K, paint, A, band, dead); else writeHeli(w, v, paint, A, band, dead);
   }
-  if (v.type === 0) writeTank(w, v, paint, A, band, dead);
-  else if (v.type === 1) writeJeep(w, v, paint, A, band, dead);
-  else writeHeli(w, v, paint, A, band, dead);
 }
 
 // wheel with axle along local X
@@ -1493,15 +1493,6 @@ function writeViewModelMesh(w, v) {
   return vmGun;
 }
 
-// road wheel / tyre with a Blender hub (far off, their far meshes: cheaper than the 120-triangle cylinders far wheels
-// used to be - tyre_l2 98 triangles, hub_l2 76)
-function meshWheel(w, parent, x, y, z, steer, spin, dia, width, tyre, tyreMat, hub, hubMat, tread) {
-  joint(vSub, parent, x, y, z, HALF_PI + steer, 0, spin);
-  if (tread) w.box(vSub, 0, 0, 0, dia, dia, width, tyre, tyreMat, lm('tyre'));
-  else w.box(vSub, 0, 0, 0, dia, dia, width, tyre, tyreMat, CYL);
-  w.box(vSub, 0, 0, 0, dia * 0.6, dia * 0.6, width * 0.98, hub, hubMat, lm('hub'));
-}
-
 // ---- tank tracks: every link is placed along the closed path round the road wheels, sprocket and idler ----
 // path in the hull's side plane (z, y): bottom run -> last road wheel -> drive sprocket (rear) -> top run -> idler -> first road wheel
 function trackPath(C) {   // C: the circles the track wraps, in order: [z, y, radius to the link's centre]
@@ -1527,7 +1518,7 @@ function trackPath(C) {   // C: the circles the track wraps, in order: [z, y, ra
 }
 // the track's links, laid along its path and moved by the wheels' turn (s): in a vehicle's near and middle bands (plain
 // runs in the far one), 42 triangles a link; their shadows from tank_link_l2, one box
-function trackLinks(w, parent, TRACK_PATH, x, s, col, mat, shape = MESH.tank_link, info = 0) {
+function trackLinks(w, parent, TRACK_PATH, x, s, col, mat, shape, info = 0) {
   let k = 0;
   const b = w.bucket(shape), d = fitBucket(b, b.n + TRACK_PATH.count).data, p = parent;
   const p0 = p[0], p1 = p[1], p2 = p[2], p4 = p[4], p5 = p[5], p6 = p[6], p8 = p[8], p9 = p[9], p10 = p[10];
@@ -1556,25 +1547,24 @@ function trackLinks(w, parent, TRACK_PATH, x, s, col, mat, shape = MESH.tank_lin
     b.n++;
   }
 }
-// ---- the newer vehicles (docs/aaa-plan.md Stage 3; build_apc / build_aa / build_transport / build_emplacements in
-// build_models.py): each team's own variant like the others' (variant()), drawn from their meshes once those have
-// loaded, plain boxes until then
+// ---- the newer vehicles (docs/aaa-plan.md Stage 3): each team's own make like the others' (pick()), drawn from their
+// meshes (tools/blender/vehicles/) once those have loaded, plain boxes until then
 // (sheet: the mesh prefix of the one modelled in full, as the tanks' (writeSheetTank); bands: its team stripes - x out to
 // their face, y, z, height, length, how deep - each on a flat plate; whips: the aerials - their foot, length and lean
 // about Z, short enough that a pennant stays under the gunner's line of aim, 1.7 m over the gun)
 const APCS = [
-  { p: 'apc', sheet: 'ifv', track: 1.35, belt: 0.5, wheels: 6, w0: -2.1, dw: 0.84, wy: 0.36, wd: 0.62, idler: [-2.7, 0.62, 0.54], sprocket: [2.7, 0.62], roll: 0.66 / 0.62, bands: [[0.708, 0.19, 0.18, 0.1, 0.4, 0.075], [-1.036, 0.36, 0.2, 0.1, 0.4, 0.012]], whips: [[-0.42, 0.55, 0.66, 0.95, 0], [0.44, 0.55, 0.66, 0.75, 0]],
+  { sheet: 'ifv', track: 1.35, belt: 0.5, wheels: 6, w0: -2.1, dw: 0.84, wy: 0.36, wd: 0.62, idler: [-2.7, 0.62, 0.54], sprocket: [2.7, 0.62], roll: 0.66 / 0.62, bands: [[0.708, 0.19, 0.18, 0.1, 0.4, 0.075], [-1.036, 0.36, 0.2, 0.1, 0.4, 0.012]], whips: [[-0.42, 0.55, 0.66, 0.95, 0], [0.44, 0.55, 0.66, 0.75, 0]],
     path: trackPath([[-2.1, 0.36, 0.34], [2.1, 0.36, 0.34], [2.7, 0.62, 0.33], [-2.7, 0.62, 0.3]]) },
-  { p: 'apcb', sheet: 'ifvb', track: 1.35, belt: 0.5, wheels: 6, w0: -2.1, dw: 0.84, wy: 0.36, wd: 0.62, idler: [-2.7, 0.62, 0.54], sprocket: [2.7, 0.62], roll: 0.66 / 0.62, bands: [[0.716, 0.25, 0.2, 0.1, 0.38, 0.012], [-0.716, 0.25, 0.2, 0.1, 0.38, 0.012]], whips: [[-0.25, 0.41, 0.86, 1, 0]],
+  { sheet: 'ifvb', track: 1.35, belt: 0.5, wheels: 6, w0: -2.1, dw: 0.84, wy: 0.36, wd: 0.62, idler: [-2.7, 0.62, 0.54], sprocket: [2.7, 0.62], roll: 0.66 / 0.62, bands: [[0.716, 0.25, 0.2, 0.1, 0.38, 0.012], [-0.716, 0.25, 0.2, 0.1, 0.38, 0.012]], whips: [[-0.25, 0.41, 0.86, 1, 0]],
     path: trackPath([[-2.1, 0.36, 0.34], [2.1, 0.36, 0.34], [2.7, 0.62, 0.33], [-2.7, 0.62, 0.3]]) },
 ];
 const AAS = [   // (their aerials lean out of the turning radar's way)
-  { p: 'aa', sheet: 'flak', bands: [[1.181, 0.45, 1.0, 0.12, 0.4, 0.012], [-1.181, 0.45, 1.0, 0.12, 0.4, 0.012]], whips: [[-0.75, 1.1, 1.13, 1.2, 0.5], [0.75, 1.1, 1.13, 1.2, -0.5]] },
-  { p: 'aab', sheet: 'flakb', bands: [[1.076, 0.43, 0.94, 0.1, 0.5, 0.012], [-1.076, 0.43, 0.94, 0.1, 0.5, 0.012]], whips: [[-0.46, 0.975, 1.15, 1.2, 0.45]] },
+  { sheet: 'flak', bands: [[1.181, 0.45, 1.0, 0.12, 0.4, 0.012], [-1.181, 0.45, 1.0, 0.12, 0.4, 0.012]], whips: [[-0.75, 1.1, 1.13, 1.2, 0.5], [0.75, 1.1, 1.13, 1.2, -0.5]] },
+  { sheet: 'flakb', bands: [[1.076, 0.43, 0.94, 0.1, 0.5, 0.012], [-1.076, 0.43, 0.94, 0.1, 0.5, 0.012]], whips: [[-0.46, 0.975, 1.15, 1.2, 0.45]] },
 ];
 // (sheet: the mesh prefix of the one modelled in full, both makes on one texture sheet, as the helicopters' (writeSheetTank
 // says how): a mesh a joint - body, ramp - with everything on it but the windows, the hub and the blade the same for both)
-const THELIS = [{ p: 'theli', sheet: 'hc' }, { p: 'thelib', sheet: 'hcb' }];
+const THELIS = [{ sheet: 'hc' }, { sheet: 'hcb' }];
 // the HC-40's points (build_models.py HC_*, body space: -Z forward): its rotor heads, the ramp's hinge and length, the
 // ramp's angles (down on the ground, level, shut: compose's pitch about the hinge, + lowers its end) and the ramp gun's
 // pivot in the ramp's frame
@@ -1583,117 +1573,51 @@ export const HC = { hubF: [0, 3.75, -4.9], hubR: [0, 4.85, 5.2], ramp: [0, 1.05,
 // place 0.25 m up, VDEF seats 1-2) and out in the doorway, so its spade grips, 0.5 m behind the pivot, are 0.15 m in front of
 // him at his chest; it had pivoted at 1.18 m, 0.6 m over his feet, and his arms hung straight down to grips at his knees
 export const APC_TURRET = [0, 1.75, -0.7], AA_RADAR = [0, 1.35, 1.0], THELI_DOOR = [1.6, 2.0, -3.95];
-const pick = (list, v, part) => ((v.make ?? v.team) === 1 && MESH[kn(list[1].p, part)] !== undefined ? list[1] : list[0]);
-function writeNewVehicle(w, v, paint, A, band, dead) {
-  const R = vRoot, steelM = dead ? A : MAT.METAL, rubM = dead ? A : MAT.RUBBER;
-  const has = (n) => MESH[n] !== undefined;
-  if (v.type === 5) {   // IFV-6 APC: its own hull on the tank's running gear (6 road wheels a side), a small turret
-    const K = pick(APCS, v, '_hull'), M = (n) => lm(kn(K.p, n));
-    if (MESH[kn(K.sheet, '_hull')] !== undefined && !globalThis.BF?.oldIfv) { writeSheetIfv(w, v, K, paint, A, band, dead); return; }   // (BF.oldIfv = true: the one before, to compare)
-    if (has(kn(K.p, '_hull'))) { w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_hull')); w.box(R, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_hull_gear')); if (!FAR && has(kn(K.p, '_lamps'))) w.box(R, 0, 0, 0, 1, 1, 1, !dead && v.lights ? LAMP : dead ? DARK : LENS, !dead && v.lights ? MAT.EMISSIVE : dead ? A : MAT.GLASS, M('_lamps')); }
-    else w.box(R, 0, 1.1, 0, 2.7, 1.3, 6.0, paint, A);
-    const trk = dead ? DARK : TRACKC, wheelC = dead ? DARK : C_OLIVE, s = -v.wheel * 0.3;
-    for (const sx of SIDES) {
-      for (let k = 0; k < 6; k++) tankWheel(w, R, sx * 1.35, 0.36, -2.1 + k * 0.84, sx, v.wheel * 0.66 / 0.62, 0.62, 0.45, wheelC, steelM, dead ? DARK : RUBBER, rubM, 'tank_wheel');
-      tankWheel(w, R, sx * 1.35, 0.62, -2.7, sx, v.wheel, 0.6, 0.45, wheelC, steelM, dead ? DARK : RUBBER, rubM, 'tank_wheel');
-      tankWheel(w, R, sx * 1.35, 0.62, 2.7, sx, v.wheel, 0.66, 0.47, dead ? DARK : STEEL, steelM, DARK, steelM, 'tank_sprocket');
-      if (LODK > 1 || MESH.tank_link === undefined) { w.box(R, sx * 1.35, 0.96, 0, 0.55, 0.06, 5.4, trk, steelM); w.box(R, sx * 1.35, 0.03, 0, 0.55, 0.06, 4.6, trk, steelM); }
-      else trackLinks(w, R, K.path, sx * 1.35, s, trk, steelM);
-    }
-    joint(vTur, R, APC_TURRET[0], dead ? 1.9 : APC_TURRET[1], APC_TURRET[2], v.turret - v.yaw + (dead ? 0.5 : 0), 0, dead ? 0.2 : 0);
-    if (has(kn(K.p, '_turret'))) { w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret')); w.box(vTur, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_turret_gear')); }
-    else w.box(vTur, 0, 0.3, 0, 1.3, 0.6, 1.6, paint, A);
-    for (const sx of SIDES) w.box(vTur, sx * 0.66, 0.32, 0.2, 0.012, 0.12, 0.5, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
-    joint(vGun, vTur, 0, 0.35, -0.8, 0, dead ? -0.1 : v.gun, 0);
-    if (has(kn(K.p, '_gun'))) w.box(vGun, 0, 0, v.recoil * 0.12, 1, 1, 1, DARK, steelM, M('_gun'));
-    else w.box(vGun, 0, 0, -1.1, 0.08, 0.08, 2.2, DARK, steelM, CYL);
+// a vehicle's make: the side's it was built for, if that one's meshes are in
+const pick = (list, v, part) => ((v.make ?? v.team) === 1 && MESH[kn(list[1].sheet, part)] !== undefined ? list[1] : list[0]);
+function writeNewVehicle(w, v, paint, A, band, dead) {   // (each from its meshes, or plain boxes until they're in)
+  const R = vRoot, steelM = dead ? A : MAT.METAL, has = (n) => MESH[n] !== undefined;
+  if (v.type === 5) {   // IFV-6 APC: its own hull on running gear like the tank's (6 road wheels a side), a small turret
+    const K = pick(APCS, v, '_hull');
+    if (has(kn(K.sheet, '_hull'))) { writeSheetIfv(w, v, K, paint, A, band, dead); return; }
+    w.box(R, 0, 1.1, 0, 2.7, 1.3, 6.0, paint, A);
+    joint(vTur, R, APC_TURRET[0], APC_TURRET[1], APC_TURRET[2], v.turret - v.yaw, 0, 0); w.box(vTur, 0, 0.3, 0, 1.3, 0.6, 1.6, paint, A);
+    joint(vGun, vTur, 0, 0.35, -0.8, 0, v.gun, 0); w.box(vGun, 0, 0, -1.1, 0.08, 0.08, 2.2, DARK, steelM, CYL);
     return;
   }
-  if (v.type === 6) {   // FLAK-2 AA: the tank's hull and running gear under a twin-gun radar turret
-    const T = variant(TANKS, v), K = pick(AAS, v, '_turret'), M = (n) => lm(kn(K.p, n)), full = MESH[kn(K.sheet, '_turret')] !== undefined && !globalThis.BF?.oldFlak;   // (BF.oldFlak = true: the one before, to compare)
-    if (full && MESH[kn(T.sheet, '_hull')] !== undefined && MESH[kn(T.sheet, '_link')] !== undefined) sheetChassis(w, v, T, paint, A, dead, sheetInfo(v));
-    else tankChassis(w, v, T, paint, A, dead);
-    tankTurretAt(v, dead);
-    if (full) { writeSheetFlak(w, v, K, paint, A, band, dead); return; }
-    if (has(kn(K.p, '_turret'))) { w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret')); w.box(vTur, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_turret_gear')); }
-    else w.box(vTur, 0, 0.55, 0, 2.2, 1.1, 2.6, paint, A);
-    for (const sx of SIDES) w.box(vTur, sx * 0.96, 0.6, 0.5, 0.012, 0.14, 0.6, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
+  if (v.type === 6 || v.type === 13) {   // FLAK-2 AA: a twin-gun radar turret on the tank's hull and running gear; 13: a strike round's bunker gun, the same turret on a concrete pedestal in its pit
+    const T = pick(TANKS, v, '_hull'), K = pick(AAS, v, '_turret');
+    if (v.type === 13) {
+      w.box(R, 0, 0.45, 0, 1.9, 0.9, 1.9, dead ? DARK : [0.42, 0.41, 0.38], dead ? A : MAT.CONCRETE);
+      w.box(R, 0, 0.98, 0, 1.5, 0.16, 1.5, DARK, steelM);   // the ring
+      joint(vTur, R, 0, dead ? 1.6 : 1.15, 0, v.turret - v.yaw + (dead ? 0.6 : 0), 0, dead ? 0.3 : 0);
+    } else {
+      if (has(kn(T.sheet, '_hull')) && has(kn(T.sheet, '_link'))) sheetChassis(w, v, T, paint, A, dead, sheetInfo(v)); else w.box(R, 0, 0.8, 0, 3.4, 1.3, 6.4, paint, A);
+      tankTurretAt(v, dead);
+    }
+    if (has(kn(K.sheet, '_turret'))) { writeSheetFlak(w, v, K, paint, A, band, dead); return; }
+    w.box(vTur, 0, 0.55, 0, 2.2, 1.1, 2.6, paint, A);
     joint(vGun, vTur, 0, 0.6, -0.3, 0, dead ? -0.05 : v.gun, 0);
-    if (has(kn(K.p, '_gun'))) w.box(vGun, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_gun'));
-    else for (const sx of SIDES) w.box(vGun, sx * 1.15, 0, -1.45, 0.07, 0.07, 2.9, DARK, steelM, CYL);
-    joint(vPart, vTur, AA_RADAR[0], AA_RADAR[1], AA_RADAR[2], dead ? 0.4 : v.radar || 0, 0, 0);
-    if (has(kn(K.p, '_radar'))) w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_radar'));
+    for (const sx of SIDES) w.box(vGun, sx * 1.15, 0, -1.45, 0.07, 0.07, 2.9, DARK, steelM, CYL);
     return;
   }
   if (v.type === 14) {   // a hill bunker's heavy flak: an armoured turret on a collar on the pillbox's roof, a long 88 mm gun; its gunner's post inside, under it
     const K = HFLAKS[(v.make ?? v.team) === 1 ? 1 : 0];
-    if (MESH[kn(K.sheet, '_turret')] !== undefined && !globalThis.BF?.oldFlak) { writeSheetHflak(w, v, K, paint, A, band, dead); return; }
-    const conc = dead ? DARK : [0.42, 0.41, 0.38], cm = dead ? A : MAT.CONCRETE, arm = dead ? DARK : paint, r = dead ? 0 : (v.recoil || 0) * 0.55;
-    joint(vPart, R, 0, 0, 0, 0, -Math.PI / 2, 0);   // (local Z up: the round parts)
-    w.box(vPart, 0, 0, 0.13, 3.1, 3.1, 0.26, conc, cm, CYL);   // the collar
-    w.box(vPart, 0, 0, 0.32, 2.75, 2.75, 0.12, DARK, steelM, CYL);   // the race
-    // the post in the pillbox under it: a column floor to ceiling, the periscope's head turning with the turret, its handles
-    const P = [1.6, -3.25, 0];   // (VDEF[14].seats[0].pos)
-    w.box(R, P[0], P[1] + 1.25, 0, 0.13, 2.5, 0.13, DARK, steelM);
-    joint(vSub, R, P[0], P[1] + 1.32, 0, v.turret - v.yaw, 0, 0);
-    w.box(vSub, 0, 0, 0, 0.3, 0.34, 0.36, DARK, steelM);
-    for (const sx of SIDES) { w.box(vSub, sx * 0.07, 0.05, -0.2, 0.06, 0.06, 0.06, [0.05, 0.05, 0.05], steelM, CYL); w.box(vSub, sx * 0.2, -0.02, -0.24, 0.04, 0.04, 0.16, [0.12, 0.1, 0.08], rubM, CYL); w.box(vSub, sx * 0.17, -0.02, -0.12, 0.1, 0.03, 0.03, DARK, steelM); }
-    // the turret: a drum under a shallow dome, a mantlet ahead, a cupola and periscope, the side's stripe
-    joint(vTur, R, 0, dead ? 0.55 : 0.38, 0, v.turret - v.yaw + (dead ? 0.5 : 0), 0, dead ? 0.15 : 0);
-    joint(vPart, vTur, 0, 0, 0, 0, -Math.PI / 2, 0);
-    w.box(vPart, 0, 0, 0.55, 2.75, 2.75, 1.1, arm, A, CYL);
-    w.box(vPart, 0, 0, 1.32, 2.6, 2.6, 0.45, arm, A, DOME);
-    w.box(vPart, 0.55, -0.5, 1.6, 0.6, 0.6, 0.35, arm, A, CYL);   // the cupola
-    w.box(vTur, 0, 0.72, -1.3, 1.15, 0.95, 0.42, arm, A);   // the mantlet
-    if (!FAR) {
-      w.box(vTur, 0.55, 1.85, 0.5, 0.2, 0.14, 0.24, DARK, steelM);
-      for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; w.box(vTur, Math.cos(a) * 1.39, 0.12, Math.sin(a) * 1.39, 0.08, 0.08, 0.08, DARK, steelM); }   // (bolts round its foot)
-    }
-    for (const sx of SIDES) w.box(vTur, sx * 1.37, 0.8, 0.25, 0.012, 0.18, 0.8, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
-    // the gun: cradle, recuperator over it, the long barrel and its muzzle brake (recoiling)
-    joint(vGun, vTur, 0, 1.3 - 0.38, -0.25, 0, dead ? -0.02 : v.gun, 0);
-    w.box(vGun, 0, 0, -0.7 + r, 0.44, 0.44, 1.3, DARK, steelM, CYL);
-    w.box(vGun, 0, 0.29, -1.1 + r, 0.17, 0.15, 1.5, DARK, steelM, CYL);
-    w.box(vGun, 0, 0, -3.2 + r, 0.2, 0.2, 4.9, DARK, steelM, CYL);
-    w.box(vGun, 0, 0, -5.45 + r, 0.3, 0.3, 0.34, DARK, steelM, CYL);
-    return;
-  }
-  if (v.type === 13) {   // a strike round's bunker gun: the FLAK-2's turret on a concrete pedestal in its pit
-    const conc = dead ? DARK : [0.42, 0.41, 0.38], cm = dead ? A : MAT.CONCRETE;
-    w.box(R, 0, 0.45, 0, 1.9, 0.9, 1.9, conc, cm);
-    w.box(R, 0, 0.98, 0, 1.5, 0.16, 1.5, DARK, steelM);   // the ring
-    const K = pick(AAS, v, '_turret'), M = (n) => lm(kn(K.p, n));
-    joint(vTur, R, 0, dead ? 1.6 : 1.15, 0, v.turret - v.yaw + (dead ? 0.6 : 0), 0, dead ? 0.3 : 0);
-    if (MESH[kn(K.sheet, '_turret')] !== undefined && !globalThis.BF?.oldFlak) { writeSheetFlak(w, v, K, paint, A, band, dead); return; }
-    if (has(kn(K.p, '_turret'))) { w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret')); w.box(vTur, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_turret_gear')); }
-    else w.box(vTur, 0, 0.55, 0, 2.2, 1.1, 2.6, paint, A);
-    for (const sx of SIDES) w.box(vTur, sx * 0.96, 0.6, 0.5, 0.012, 0.14, 0.6, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
-    joint(vGun, vTur, 0, 0.6, -0.3, 0, dead ? -0.05 : v.gun, 0);
-    if (has(kn(K.p, '_gun'))) w.box(vGun, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_gun'));
-    else for (const sx of SIDES) w.box(vGun, sx * 1.15, 0, -1.45, 0.07, 0.07, 2.9, DARK, steelM, CYL);
-    joint(vPart, vTur, AA_RADAR[0], AA_RADAR[1], AA_RADAR[2], dead ? 0.4 : v.radar || 0, 0, 0);
-    if (has(kn(K.p, '_radar'))) w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_radar'));
+    if (has(kn(K.sheet, '_turret'))) { writeSheetHflak(w, v, K, paint, A, band, dead); return; }
+    joint(vTur, R, 0, 0.38, 0, v.turret - v.yaw, 0, 0); w.box(vTur, 0, 0.6, 0, 2.6, 1.4, 2.6, paint, A);
+    joint(vGun, vTur, 0, 0.92, -0.25, 0, v.gun, 0); w.box(vGun, 0, 0, -3.2, 0.2, 0.2, 5.6, DARK, steelM, CYL);
     return;
   }
   if (v.type === 7) {   // HC-40 transport: its body, the loading ramp on its hinge, two rotor heads turning opposite ways, three guns
-    const K = pick(THELIS, v, '_body'), M = (n) => lm(kn(K.p, n)), metal = dead ? A : MAT.METAL;
-    const S = MESH[kn(K.sheet, '_body')] !== undefined && MESH.hc_hub !== undefined && !globalThis.BF?.oldTheli, info = S ? sheetInfo(v) : 0;   // (BF.oldTheli = true: the one before, to compare)
-    if (S) {
-      w.box(R, 0, 0, 0, 1, 1, 1, paint, A, lm(kn(K.sheet, '_body')), 0, 0, info);
-      w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, lm(kn(K.sheet, '_glass')));
-    } else if (has(kn(K.p, '_body'))) {
-      w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'));
-      w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, M('_gear'));
-      w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, M('_glass'));
-      if (!FAR) w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : C_CABIN, dead ? A : MAT.CLOTH, M('_cabin'));
-    } else { w.box(R, 0, 1.85, -0.3, 2.9, 2.5, 13.4, paint, A); w.box(R, 0, 3.8, 5.0, 1.2, 1.8, 3.0, paint, A); }
+    const K = pick(THELIS, v, '_body'), info = sheetInfo(v);
+    if (!has(kn(K.sheet, '_body')) || MESH.hc_hub === undefined) { w.box(R, 0, 1.85, -0.3, 2.9, 2.5, 13.4, paint, A); w.box(R, 0, 3.8, 5.0, 1.2, 1.8, 3.0, paint, A); return; }
+    w.box(R, 0, 0, 0, 1, 1, 1, paint, A, lm(kn(K.sheet, '_body')), 0, 0, info);
+    w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, lm(kn(K.sheet, '_glass')));
     const ramp = dead ? HC.down : v.ramp ?? HC.down;
     joint(vPart, R, HC.ramp[0], HC.ramp[1], HC.ramp[2], 0, ramp, 0);
-    if (S) w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, lm(kn(K.sheet, '_ramp')), 0, 0, info);
-    else if (has(kn(K.p, '_ramp'))) { w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_ramp')); w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, M('_ramp_gear')); }
-    else w.box(vPart, 0, -0.05, HC.rampLen / 2, 2.84, 0.1, HC.rampLen, paint, A);
-    for (const sx of SIDES) w.box(R, sx * (S ? 1.442 : 1.46), S ? 1.62 : 2.75, 1.0, 0.012, 0.14, 1.4, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe along the cabin, under the windows
-    if (!dead) { w.box(R, 0, S ? 0.58 : 0.5, S ? 0.75 : 0, 0.12, 0.08, 0.12, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); w.box(R, 0, 4.78, 5.4, 0.1, 0.08, 0.1, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); }   // anti-collision beacons: under the belly, between its hooks, and on the aft pylon, behind its rotor head (out of the pilot's view, 13 m behind)
+    w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, lm(kn(K.sheet, '_ramp')), 0, 0, info);
+    for (const sx of SIDES) w.box(R, sx * 1.442, 1.62, 1.0, 0.012, 0.14, 1.4, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe along the cabin, under the windows
+    if (!dead) { w.box(R, 0, 0.58, 0.75, 0.12, 0.08, 0.12, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); w.box(R, 0, 4.78, 5.4, 0.1, 0.08, 0.1, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); }   // anti-collision beacons: under the belly, between its hooks, and on the aft pylon, behind its rotor head (out of the pilot's view, 13 m behind)
     for (let i = 0; i < 3; i++) {   // the guns, each where its gunner aims (v.doorAims) or swung out level: the door guns, and the ramp gun on its post
       const aim = v.doorAims?.[i];
       if (i < 2) {
@@ -1705,41 +1629,23 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
       }
       w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('jeep_mg'));
     }
-    const blades = dead ? 1 : 3, hub = S ? lm('hc_hub') : has('theli_hub') ? lm('theli_hub') : lm('heli_hub'), blade = S ? lm('hc_blade') : has('theli_blade') ? lm('theli_blade') : lm('heli_blade');
-    const dark = S ? paint : DARK, steel = S ? A : metal;
+    const blades = dead ? 1 : 3, hub = lm('hc_hub'), blade = lm('hc_blade');
     for (let k = 0; k < 2; k++) {   // the front rotor turns one way, the rear the other, a sixth of a turn apart so the blades mesh
       const H = k ? HC.hubR : HC.hubF, a = k ? -v.rotor + Math.PI / 3 : v.rotor;
       joint(vPart, R, H[0], H[1], H[2], a, 0, 0);
-      w.box(vPart, 0, 0, 0, 1, 1, 1, dark, steel, hub, 0, 0, info);
+      w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, hub, 0, 0, info);
       for (let b = 0; b < blades; b++) {
         joint(vMg, vPart, 0, 0, 0, (b / 3) * Math.PI * 2, dead ? -0.3 : 0.03 - 0.06 * Math.max(0, 1 - (v.rotorSpeed || 0) / 12), 0);   // (drooping at rest, flying out level as it spins up)
-        w.box(vMg, 0, 0, 0, 1, 1, 1, dark, steel, blade, 0, 0, info);
+        w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, blade, 0, 0, info);
       }
     }
     return;
   }
   // 8 HMG nest / 9 TOW: the gun on its tripod (the turret's yaw and pitch), sandbags round the nest
   const N = NESTS[(v.make ?? v.team) === 1 ? 1 : 0];
-  if (MESH[kn(N.sheet, '_nest')] !== undefined && MESH.jp_gun !== undefined && !globalThis.BF?.oldNest) { writeSheetNest(w, v, N, paint, A, dead); return; }   // (BF.oldNest = true: the ones before, to compare)
-  const fixedTurret = v.turret - v.yaw, steel = dead ? A : MAT.METAL;
-  if (v.type === 8) {
-    if (has('emp_bags')) w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : BAGC, dead ? A : MAT.SANDBAG, lm('emp_bags'));
-    if (has('emp_hmg_tripod')) w.box(R, 0, 0, 0, 1, 1, 1, DARK, steel, lm('emp_hmg_tripod'));
-    joint(vGun, R, 0, 1.0, 0, fixedTurret, dead ? -0.2 : v.gun, 0);
-    if (has('emp_hmg_gun')) w.box(vGun, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('emp_hmg_gun'));
-    else w.box(vGun, 0, 0.08, -0.4, 0.08, 0.1, 1.4, GUN, MAT.METAL);
-    return;
-  }
-  if (has('emp_tow_tripod')) w.box(R, 0, 0, 0, 1, 1, 1, DARK, steel, lm('emp_tow_tripod'));
-  joint(vGun, R, 0, 1.05, 0, fixedTurret, dead ? -0.2 : v.gun, 0);
-  if (has('emp_tow')) w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, lm('emp_tow'));
-  else w.box(vGun, 0, 0.12, -0.15, 0.16, 0.16, 1.5, paint, A, CYL);
-}
-
-function tankWheel(w, parent, x, y, z, side, spin, dia, width, steel, steelM, rubber, rubberM, name) {
-  joint(vSub, parent, x, y, z, side * HALF_PI, 0, spin * side);
-  w.box(vSub, 0, 0, 0, dia, dia, width, steel, steelM, lm(name));   // (far off, the _l2 wheel and tyre: ~60 triangles against a 120-triangle cylinder)
-  if (name !== 'tank_sprocket') w.box(vSub, 0, 0, 0, dia, dia, width, rubber, rubberM, lm('tank_tyre'));
+  if (has(kn(N.sheet, '_nest')) && MESH.jp_gun !== undefined) { writeSheetNest(w, v, N, paint, A, dead); return; }
+  joint(vGun, R, 0, 1.03, 0, v.turret - v.yaw, dead ? -0.2 : v.gun, 0);
+  if (v.type === 8) w.box(vGun, 0, 0.08, -0.4, 0.08, 0.1, 1.4, GUN, MAT.METAL); else w.box(vGun, 0, 0.12, -0.15, 0.16, 0.16, 1.5, paint, A, CYL);
 }
 
 // where the tank's roof machine gun pivots, in turret space; TANK_TURRET is the turret ring in hull space
@@ -1761,12 +1667,11 @@ const mgAt = [0, 0, 0], A_WRECK = MAT.WRECK, AMMOC = [0.1, 0.108, 0.07], LIDC = 
 // posts: how high the aerials' mounts stand, from and to, where the mesh leaves a gap in them (the original's springs) or
 // has none (the middle level); lid: the middle of the loader's open hatch lid, which the far mesh is without)
 const TANKS = [
-  { p: 'tank', sheet: 'mbt', wheels: 7, w0: -2.45, dw: 0.82, wy: 0.38, wd: 0.66, idler: [-3.0, 0.66, 0.6], sprocket: [3.0, 0.7, 0.68], mg: 'jeep', stripe: [1.4, 0.36, 0.5], whips: [[0.95, 1.6, 1.59, 1.4], [-0.95, 1.4, 1.7, 1.0]], posts: [0.74, 0.93], lid: [-0.62, 1.134, 0.8155],
+  { sheet: 'mbt', wheels: 7, w0: -2.45, dw: 0.82, wy: 0.38, wd: 0.66, idler: [-3.0, 0.66, 0.6], sprocket: [3.0, 0.7, 0.68], mg: 'jeep', stripe: [1.4, 0.36, 0.5], whips: [[0.95, 1.6, 1.59, 1.4], [-0.95, 1.4, 1.7, 1.0]], posts: [0.74, 0.93], lid: [-0.62, 1.134, 0.8155],
     path: trackPath([[-2.45, 0.38, 0.36], [2.47, 0.38, 0.36], [3.0, 0.7, 0.37], [-3.0, 0.66, 0.33]]) },
-  { p: 'tankb', sheet: 'mbtb', wheels: 6, w0: -2.35, dw: 0.92, wy: 0.42, wd: 0.78, idler: [-3.0, 0.72, 0.6], sprocket: [3.0, 0.74, 0.68], mg: 'jeepb', stripe: [1.5, 0.2, 0.2], whips: [[0.8, 1.4, 1.3, 1.4], [-0.8, 1.2, 1.3, 1.0]],
+  { sheet: 'mbtb', wheels: 6, w0: -2.35, dw: 0.92, wy: 0.42, wd: 0.78, idler: [-3.0, 0.72, 0.6], sprocket: [3.0, 0.74, 0.68], mg: 'jeepb', stripe: [1.5, 0.2, 0.2], whips: [[0.8, 1.4, 1.3, 1.4], [-0.8, 1.2, 1.3, 1.0]],
     path: trackPath([[-2.35, 0.42, 0.42], [2.25, 0.42, 0.42], [3.0, 0.74, 0.37], [-3.0, 0.72, 0.33]]) },
 ];
-const variant = (list, v) => ((v.make ?? v.team) === 1 && MESH[list[1].p + (list === JEEPS ? '_body' : list === TANKS ? '_hull' : '_body')] !== undefined ? list[1] : list[0]);
 
 // A tank modelled in full and baked onto one texture sheet for its three levels (tools/blender/vehicles/, SHEET_FS in
 // shaders.js): a mesh a joint - hull, turret, the gun's mantlet, barrel, road wheel, sprocket, link - with everything on
@@ -1857,53 +1762,6 @@ function writeSheetTank(w, v, K, paint, A, band, dead) {
   joint(vSub, vTur, mgAt[0], mgAt[1], mgAt[2], (v.mgYaw ?? v.turret) - v.turret, 0, 0);
   w.box(vSub, 0, -0.144, 0.155, 0.07, 0.03, 0.33, DARK, metal);
 }
-function writeTankMesh(w, v, paint, A, band, dead) {
-  const K = variant(TANKS, v);
-  if (K.sheet && MESH[kn(K.sheet, '_hull')] !== undefined && MESH[kn(K.sheet, '_link')] !== undefined && !globalThis.BF?.oldTank) { writeSheetTank(w, v, K, paint, A, band, dead); return; }   // (BF.oldTank = true: the one before, to compare)
-  tankChassis(w, v, K, paint, A, dead);
-  tankTurret(w, v, K, paint, A, band, dead);
-}
-// the tank's hull and running gear (the AA gun rides on them too)
-function tankChassis(w, v, K, paint, A, dead) {
-  const R = vRoot, M = (n) => lm(kn(K.p, n));   // (its levels: MESH[...] alone had every tank drawn at full detail at any distance)
-  const trk = dead ? DARK : TRACKC, trkM = dead ? A : MAT.METAL, steelM = dead ? A : MAT.METAL, rubM = dead ? A : MAT.RUBBER, cloth = dead ? A : MAT.CLOTH;
-  const wheelC = dead ? DARK : C_OLIVE;
-  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_hull'));
-  w.box(R, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_hull_gear'));
-  if (!FAR) {
-    w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : TIMBER, cloth, M('_hull_stow'));
-    if (!dead && v.lights) w.box(R, 0, 0, 0, 1, 1, 1, LAMP, MAT.EMISSIVE, M('_lamps'));
-    else w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : LENS, dead ? A : MAT.GLASS, M('_lamps'));
-  }
-  if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, M('_tail'));
-  const s = -v.wheel * 0.3;      // distance the tracks have run (main.js spins the wheels the other way)
-  for (const sx of SIDES) {
-    for (let k = 0; k < K.wheels; k++) tankWheel(w, R, sx * 1.45, K.wy, K.w0 + k * K.dw, sx, v.wheel * 0.66 / K.wd, K.wd, 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, kn(K.p, '_wheel'));
-    tankWheel(w, R, sx * 1.45, K.idler[1], K.idler[0], sx, v.wheel, K.idler[2], 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, 'tank_wheel');        // idler
-    tankWheel(w, R, sx * 1.45, K.sprocket[1], K.sprocket[0], sx, v.wheel, K.sprocket[2], 0.52, dead ? DARK : STEEL, steelM, DARK, steelM, 'tank_sprocket');   // drive sprocket
-    if (LODK > 1 || MESH.tank_link === undefined) {    // the far band, or before the link's mesh has loaded: plain runs
-      w.box(R, sx * 1.45, 1.04, 0, 0.6, 0.06, 6.0, trk, trkM);
-      w.box(R, sx * 1.45, 0.03, 0, 0.6, 0.06, 5.0, trk, trkM);
-    } else trackLinks(w, R, K.path, sx * 1.45, s, trk, trkM);
-  }
-}
-function tankTurret(w, v, K, paint, A, band, dead) {
-  const R = vRoot, M = (n) => lm(kn(K.p, n)), steelM = dead ? A : MAT.METAL, cloth = dead ? A : MAT.CLOTH;
-  tankTurretAt(v, dead);
-  w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret'));
-  w.box(vTur, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_turret_gear'));
-  if (!FAR) {
-    w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : CANVAS, cloth, M('_stow'));
-    w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, steelM, M('_cans'));
-    for (const a of K.whips) w.box(vTur, a[0], a[1], a[2], 0.022, a[3], 0.022, DARK, MAT.METAL, CYL);           // whip aerials
-    if (!dead && K.whips[0]) pennant(vTur, K.whips[0][0], K.whips[0][1] + K.whips[0][3] * 0.5 - 0.02, K.whips[0][2], v);
-  }
-  for (const sx of SIDES) w.box(vTur, sx * K.stripe[0], K.stripe[1], K.stripe[2], 0.012, 0.1, 0.4, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
-  joint(vGun, vTur, 0, 0.4, -1.6, 0, dead ? -0.12 : v.gun, 0);
-  w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, M('_mantlet'));
-  w.box(vGun, 0, 0, v.recoil * 0.45, 1, 1, 1, dead ? DARK : paint, A, M('_barrel'));
-  tankRoofGun(w, v, K, dead);
-}
 // a tank's turret on its ring; knocked out, thrown off it: come down askew on the deck, one edge on the plates and the
 // other up in the air (it had hung 0.8 m over the hull, tilted, touching nothing)
 function tankTurretAt(v, dead) {
@@ -1923,8 +1781,8 @@ export const JEEP_MG = [0, 2.3, 0.25], JEEP_WHEEL = [-0.45, 1.55, -0.45, -0.9];
 // (sheet: the mesh prefix of the one modelled in full, writeSheetJeep; lay: how its spare wheel lies on the carrier - x, y, z,
 // yaw, pitch, roll; band: its team stripe - x, y, z, height, length, how far the plate under it leans in)
 const JEEPS = [
-  { p: 'jeep', sheet: 'jp', shield: true, spare: [0, 1.45, 2.22, 0], aerial: [0.86, 2.62, 1.75], stripe: [0.912, 1.33, 0.95, 0.08, 0.5], lay: [0, 1.45, 2.22, -HALF_PI, 0, 0], band: [0.904, 1.33, 0.95, 0.08, 0.5, 0] },
-  { p: 'jeepb', sheet: 'jpb', shield: false, spare: [0, 1.4, -1.5, HALF_PI - 0.25], aerial: [-0.86, 2.5, 1.75], stripe: [0.92, 1.36, -0.05, 0.05, 0.7], lay: [0, 1.44, -1.57, 0, -0.2493, HALF_PI], band: [0.813, 1.36, -0.05, 0.05, 0.7, 0.3367] },
+  { sheet: 'jp', aerial: [0.86, 2.62, 1.75], lay: [0, 1.45, 2.22, -HALF_PI, 0, 0], band: [0.904, 1.33, 0.95, 0.08, 0.5, 0] },
+  { sheet: 'jpb', aerial: [-0.86, 2.5, 1.75], lay: [0, 1.44, -1.57, 0, -0.2493, HALF_PI], band: [0.813, 1.36, -0.05, 0.05, 0.7, 0.3367] },
 ];
 const AXLES = [[-1, -1.38], [1, -1.38], [-1, 1.35], [1, 1.35]];
 // A jeep modelled in full, a mesh a joint (tools/blender/vehicles/, as the tanks: writeSheetTank): the body with all it
@@ -1951,42 +1809,9 @@ function writeSheetJeep(w, v, K, paint, A, band, dead) {
   joint(vMg, R, JEEP_MG[0], JEEP_MG[1], JEEP_MG[2], (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
   w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, M('_gun'), 0, 0, info);
 }
-function writeJeepMesh(w, v, paint, A, band, dead) {
-  const R = vBody;   // everything but the wheels rides the springs
-  const K = variant(JEEPS, v), M = (n) => lm(kn(K.p, n));
-  if (MESH[kn(K.sheet, '_body')] !== undefined && MESH.jp_wheel !== undefined && !globalThis.BF?.oldJeep) { writeSheetJeep(w, v, K, paint, A, band, dead); return; }   // (BF.oldJeep = true: the one before, to compare)
-  const tyre = dead ? DARK : RUBBER, tyreM = dead ? A : MAT.RUBBER, metal = dead ? A : MAT.METAL, cloth = dead ? A : MAT.CLOTH;
-  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'));
-  w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, M('_chassis'));
-  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : CANVAS, cloth, M('_seats'));
-  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, M('_glass'));
-  if (!FAR) {
-    w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, M('_kit'));
-    if (!dead && v.lights) w.box(R, 0, 0, 0, 1, 1, 1, LAMP, MAT.EMISSIVE, M('_lamps'));
-    else w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : LENS, dead ? A : MAT.GLASS, M('_lamps'));
-    joint(vPart, R, JEEP_WHEEL[0], JEEP_WHEEL[1], JEEP_WHEEL[2], 0, JEEP_WHEEL[3], -(v.steer || 0) * 1.4);
-    w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, lm('jeep_swheel'));
-    w.box(R, K.aerial[0], K.aerial[1], K.aerial[2], 0.014, 1.25, 0.014, DARK, metal, CYL);                  // whip aerial
-    if (!dead) pennant(R, K.aerial[0], K.aerial[1] + 0.6, K.aerial[2], v);
-  }
-  if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, M('_tail'));
-  for (const sx of SIDES) w.box(R, sx * K.stripe[0], K.stripe[1], K.stripe[2], 0.012, K.stripe[3], K.stripe[4], dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
-  joint(vPart, R, K.spare[0], K.spare[1], K.spare[2], 0, K.spare[3], 0);
-  w.box(vPart, 0, 0, 0, 0.8, 0.8, 0.28, tyre, tyreM, lm('tyre'));          // spare wheel
-  if (!FAR) w.box(vPart, 0, 0, 0, 0.48, 0.48, 0.27, dead ? DARK : C_HUB, metal, lm('hub'));
-  for (const [sx, sz] of [[-1, -1.38], [1, -1.38], [-1, 1.35], [1, 1.35]]) {
-    meshWheel(w, vRoot, sx * 0.98, 0.43, sz, sz < 0 ? (v.steer || 0) : 0, sz > 0 ? (v.wheelRear ?? v.wheel) : v.wheel, 0.86, 0.34, tyre, tyreM, dead ? DARK : C_HUB, metal, true);   // rear axle locks on the handbrake
-  }
-  joint(vMg, R, JEEP_MG[0], JEEP_MG[1], JEEP_MG[2], (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
-  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, M('_mg'));
-  if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, M('_mgbox'));
-  if (K.shield) w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, lm('jeep_mgshield'));
-}
-
 // the patrol boat (the archipelago): where its bow gun pivots, its helm wheel sits and its outboards swing, in hull
 // space (main.js puts the crew's hands there). The gun is the jeep's.
 export const BOAT_MG = [0, 1.9, -2.95], BOAT_WHEEL = [0, 1.32, -0.62, -1.1];   // (the wheel's tilt: facing the helmsman aft, as the jeep's -0.9)
-const COLLAR = [0.085, 0.087, 0.095], DECKC = [0.2, 0.2, 0.19], KITC = [0.5, 0.51, 0.49];
 // (its meshes and the nests' are the same for both sides: the second name draws them in tiger stripe, STRIPED_TOO in
 // renderer.js)
 const BOATS = [{ sheet: 'pb' }, { sheet: 'pbb' }], NESTS = [{ sheet: 'gn' }, { sheet: 'gnb' }];
@@ -2024,7 +1849,7 @@ function writeSheetNest(w, v, K, paint, A, dead) {
   if (v.type === 8) {   // (the gun: the side's own jeep's)
     w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_nest'), 0, 0, info);
     joint(vGun, R, 0, 1.0, 0, yaw, pitch, 0);
-    w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, lm(kn(variant(JEEPS, v).sheet, '_gun')), 0, 0, info);
+    w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, lm(kn(pick(JEEPS, v, '_body').sheet, '_gun')), 0, 0, info);
     return;
   }
   w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_stand'), 0, 0, info);
@@ -2032,39 +1857,19 @@ function writeSheetNest(w, v, K, paint, A, dead) {
   w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, M('_tow'), 0, 0, info);
 }
 function writeBoat(w, v, paint, A, band, dead) {
-  const R = vRoot, metal = dead ? A : MAT.METAL, K = BOATS[(v.make ?? v.team) === 1 ? 1 : 0];
-  if (MESH[kn(K.sheet, '_body')] !== undefined && !globalThis.BF?.oldBoat) { writeSheetBoat(w, v, K, paint, A, band, dead); return; }   // (BF.oldBoat = true: the one before, to compare)
-  if (MESH.boat_hull === undefined) {   // (the models not loaded yet: a stand-in)
-    w.box(R, 0, 0.1, 0, 2.4, 0.9, 7.6, paint, A);
-    w.box(R, 0, 0.95, -0.8, 0.9, 0.9, 0.6, paint, A);
-    return;
-  }
-  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, lm('boat_hull'));
-  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : COLLAR, dead ? A : MAT.RUBBER, lm('boat_collar'));
-  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : DECKC, dead ? A : MAT.RUBBER, lm('boat_deck'));
-  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, lm('boat_console'));
-  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, lm('boat_glass'));
-  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : KITC, dead ? A : MAT.PAINT, lm('boat_kit'), 0, 0, 0.35);
-  for (const sx of SIDES) {
-    w.box(R, sx * 0.535, 0.85, -0.82, 0.012, 0.16, 0.42, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the console
-    joint(vPart, R, sx * 0.48, 0.55, 4.0, (v.steer || 0) * 0.6, 0, 0);   // the outboards swing with the helm
-    w.box(vPart, 0, 0, 0, 1, 1, 1, dead ? DARK : C_MOTOR, dead ? A : MAT.PAINT, lm('boat_motor'), 0, 0, 0.2);
-  }
-  if (!dead && !FAR) boatLights(w, R, v);
-  joint(vMg, R, BOAT_MG[0], BOAT_MG[1], BOAT_MG[2], (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
-  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('jeep_mg'));
-  if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, lm('jeep_mgbox'));
+  const R = vRoot, K = BOATS[(v.make ?? v.team) === 1 ? 1 : 0];
+  if (MESH[kn(K.sheet, '_body')] !== undefined) { writeSheetBoat(w, v, K, paint, A, band, dead); return; }
+  // (its meshes not in yet: a stand-in)
+  w.box(R, 0, 0.1, 0, 2.4, 0.9, 7.6, paint, A);
+  w.box(R, 0, 0.95, -0.8, 0.9, 0.9, 0.6, paint, A);
 }
 
 // (sheet: the mesh prefix of the one modelled in full and drawn with its own texture sheet, as the tanks' (writeSheetTank):
-// a mesh a joint - body, gun, hub, blade, tail rotor - with everything on it but the windows. BF.oldHeli = true: the one
-// before, to compare)
-const HELIS = [{ p: 'heli', sheet: 'ah', blades: 4, stripe: 0.952 }, { p: 'helib', sheet: 'ahb', blades: 5, stripe: 0.9 }];
-function writeHeliMesh(w, v, paint, A, band, dead) {
-  const R = vRoot, K = variant(HELIS, v), S = K.sheet && MESH[kn(K.sheet, '_body')] !== undefined && MESH[kn(K.sheet, '_trotor')] !== undefined && !globalThis.BF?.oldHeli;
-  const M = (n) => lm(kn(S ? K.sheet : K.p, n)), metal = S || dead ? A : MAT.METAL, dark = S ? paint : DARK, info = S ? ((+v.id || 0) * 0.37) % 1 : 0;   // (info: shifts the camouflage from one to the next)
+// a mesh a joint - body, gun, hub, blade, tail rotor - with everything on it but the windows)
+const HELIS = [{ sheet: 'ah', blades: 4, stripe: 0.952 }, { sheet: 'ahb', blades: 5, stripe: 0.9 }];
+function writeSheetHeli(w, v, K, paint, A, band, dead) {
+  const R = vRoot, M = (n) => lm(kn(K.sheet, n)), info = sheetInfo(v);   // (info: shifts the camouflage from one to the next)
   w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'), 0, 0, info);
-  if (!S) w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, M('_gear'));
   w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, M('_glass'));
   for (const sx of SIDES) w.box(R, sx * K.stripe, 1.25, 0.3, 0.012, 0.1, 0.9, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the cabin door
   if (!dead) {
@@ -2075,17 +1880,17 @@ function writeHeliMesh(w, v, paint, A, band, dead) {
     }
   }
   joint(vMg, R, 0, 0.8, -3.2, (v.mgYaw ?? v.yaw) - v.yaw, (v.mgPitch ?? -0.2) - v.pitch, 0);
-  w.box(vMg, 0, 0, 0, 1, 1, 1, S ? paint : GUN, S ? A : MAT.METAL, M('_gun'), 0, 0, info);
+  w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, M('_gun'), 0, 0, info);
   joint(vPart, R, 0, 3.32, 0.2, v.rotor, 0, 0);
-  w.box(vPart, 0, 0, 0, 1, 1, 1, dark, metal, M('_hub'), 0, 0, info);
+  w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_hub'), 0, 0, info);
   joint(vPart, R, 0, 3.32, 0.2, 0, 0, 0);
   const blades = dead ? 2 : K.blades;
   for (let b = 0; b < blades; b++) {
     joint(vMg, vPart, 0, 0, 0, v.rotor + (b / K.blades) * Math.PI * 2, dead ? -0.3 : 0.03, 0);
-    w.box(vMg, 0, 0, 0, 1, 1, 1, dark, metal, S ? M('_blade') : lm('heli_blade'), 0, 0, info);
+    w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, M('_blade'), 0, 0, info);
   }
   joint(vPart, R, 0.25, 3.0, 6.3, 0, v.rotor * 1.7, 0);
-  w.box(vPart, 0, 0, 0, 1, 1, 1, dark, metal, M('_trotor'), 0, 0, info);
+  w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_trotor'), 0, 0, info);
 }
 
 // The transport plane of a round start's pass (shared/flyover.js; build_plane in build_models.py, whose PLANE_PROPS,
@@ -2250,7 +2055,7 @@ function writeSheetHflak(w, v, K, paint, A, band, dead) {
 // turned; v.lit: its front lamps' colour, null while they're out
 export const TRAIN_LIT = [3, 2.6, 1.8];
 const TRAIN_PAINT = [0.29, 0.3, 0.25], TRAIN_GUN = [0, 2.75, -3.2], TRAIN_LINK = [0, 0.95, 6];
-export const trainSheet = () => MESH.atr_loco !== undefined && !globalThis.BF?.oldTrain;   // (BF.oldTrain = true: the one before, to compare)
+export const trainSheet = () => MESH.atr_loco !== undefined;
 // where a wagon's 30 mm stands: what turns on its ring, or (tip) the gun on its trunnions - tilted with the wagon up a grade
 const tgM = mat4.create();
 export function trainGun(out, v, tip) {

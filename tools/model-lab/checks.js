@@ -26,8 +26,8 @@ const GROUPS = [
   ['veh', 'tank', 'Tank (Vael)', /^mbt_/], ['veh', 'tankb', 'Tank (Kessar)', /^mbtb_/],
   ['veh', 'jeep', 'Jeep (Vael)', /^jp_/], ['veh', 'jeepb', 'Jeep (Kessar)', /^jpb_/],
   ['veh', 'heli', 'Helicopter (Vael)', /^ah_/], ['veh', 'helib', 'Helicopter (Kessar)', /^ahb_/],
-  ['veh', 'boat', 'Patrol boat', /^pb_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
-  // the newer vehicles (writeNewVehicle in models.js): the AA gun's chassis is the tank's (tank_*, counted there); the
+  ['veh', 'boat', 'Patrol boat', /^pb_/],
+  // the newer vehicles (writeNewVehicle in models.js): the AA gun's chassis is the tank's (mbt*_*, counted there); the
   // HMG nest's gun is the jeep's, counted there (the TOW stands on its own tripod)
   ['veh', 'apc', 'IFV-6 (Vael)', /^ifv_/], ['veh', 'apcb', 'IFV-6 (Kessar)', /^ifvb_/],
   ['veh', 'aa', 'AA gun (Vael)', /^flak_/], ['veh', 'aab', 'AA gun (Kessar)', /^flakb_/],
@@ -79,11 +79,7 @@ function meshStats(name, m, bin) {
   return { name, tris: m.ic / 3, verts: m.vc, min: m.min, max: m.max, size: size.map(r2), diag: Math.hypot(...size), area, degen, outOfRange, nonFinite, badNormal, unused };
 }
 
-// meshes whose _l2 is drawn only by the shadow pass (drawShapesLow): the main pass always draws the mesh itself (track
-// links in the near and middle bands, plain runs in the far one: trackLinks in models.js), so a far level that drops
-// detail is the point
-const SHADOW_ONLY = new Set(['tank_link']);
-// (its levels leave out the guide horns, which run hidden between the road wheels' discs)
+// (a track link's levels leave out the guide horns, which run hidden between the road wheels' discs)
 const HIDDEN_LOSS = new Set(['mbt_link', 'mbtb_link', 'ifv_link', 'ifvb_link']);
 // how far a level's box strays from the full mesh's, as a share of the full mesh's diagonal (pieces dropped or grown).
 // With `cover` (the box of the other meshes drawn in its frame, at that level), a side where the level shrinks counts
@@ -99,11 +95,10 @@ const boxStray = (a, b, cover = null) => Math.max(...[0, 1, 2].flatMap((k) => {
 // meshes drawn together in one frame (models.js), whose boxes cover each other's: every prop's meshes (one origin on
 // the ground), and these of a vehicle's (the frame's key from the name)
 const FRAMES = [
-  [/^(tankb?|mbtb?|ifvb?|apcb?)_(hull|hull_gear|hull_stow|lamps|tail)$/, '$1 hull'],
-  [/^(tankb?|mbtb?|apcb?|aab?)_(turret|turret_gear|stow|cans)$/, '$1 turret'],
+  [/^(mbtb?|ifvb?)_(hull|lamps|tail)$/, '$1 hull'],
   [/^(mbtb?|ifvb?)_(gun|barrel)$/, '$1 gun'],   // (the barrel slides in the mantlet's own frame)
-  [/^(jeepb?|jpb?)_(body|chassis|seats|glass|kit|lamps|tail)$/, '$1 body'],
-  [/^(helib?|thelib?|ahb?|hcb?)_(body|gear|glass|cabin)$/, '$1 body'],
+  [/^(jpb?)_(body|glass|lamps|tail)$/, '$1 body'],
+  [/^(ahb?|hcb?)_(body|glass)$/, '$1 body'],
   [/^pb_(body|glass|lamps)$/, 'boat hull'],
   [/^sb_(body|mark)$/, 'bomber body'], [/^hf_(turret|mark)$/, 'flak turret'], [/^hf_(gun|barrel)$/, 'flak gun'],
 ];
@@ -154,8 +149,7 @@ export function checkMeshes(root = ROOT) {
         if (l.verts > l.tris * 1.8 && l.tris > 4000) F.push({ sev: 'note', mesh: l.name, text: `${l.verts} vertices for ${l.tris} triangles: mostly unwelded, ${r2(l.verts / l.tris)} a triangle (heavy on vertex work)` });
       }
       const [l0, l1, l2] = lv;
-      if (SHADOW_ONLY.has(n)) { /* its _l2 is the shadow pass's alone (never seen): no level rules */ }
-      else if (l1 || l2) {
+      if (l1 || l2) {
         if (!l1 || !l2) F.push({ sev: 'warn', mesh: n, text: `has ${l1 ? '_l1' : '_l2'} but not ${l1 ? '_l2' : '_l1'}` });
         if (l1 && l1.tris > l0.tris * 0.85 && l0.tris > 300) F.push({ sev: 'note', mesh: n, text: `_l1 keeps ${pct(l1.tris / l0.tris)} of the triangles (${l0.tris} -> ${l1.tris}): barely a step` });
         if (l2 && l1 && l2.tris > l1.tris * 0.85 && l1.tris > 400) F.push({ sev: 'note', mesh: n, text: `_l2 keeps ${pct(l2.tris / l1.tris)} of _l1's triangles (${l1.tris} -> ${l2.tris})` });
