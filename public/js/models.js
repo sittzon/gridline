@@ -1556,11 +1556,19 @@ function trackLinks(w, parent, TRACK_PATH, x, s, col, mat, shape = MESH.tank_lin
 // ---- the newer vehicles (docs/aaa-plan.md Stage 3; build_apc / build_aa / build_transport / build_emplacements in
 // build_models.py): each team's own variant like the others' (variant()), drawn from their meshes once those have
 // loaded, plain boxes until then
+// (sheet: the mesh prefix of the one modelled in full, as the tanks' (writeSheetTank); bands: its team stripes - x out to
+// their face, y, z, height, length, how deep - each on a flat plate; whips: the aerials - their foot, length and lean
+// about Z, short enough that a pennant stays under the gunner's line of aim, 1.7 m over the gun)
 const APCS = [
-  { p: 'apc', path: trackPath([[-2.1, 0.36, 0.34], [2.1, 0.36, 0.34], [2.7, 0.62, 0.33], [-2.7, 0.62, 0.3]]) },
-  { p: 'apcb', path: trackPath([[-2.1, 0.36, 0.34], [2.1, 0.36, 0.34], [2.7, 0.62, 0.33], [-2.7, 0.62, 0.3]]) },
+  { p: 'apc', sheet: 'ifv', track: 1.35, belt: 0.5, wheels: 6, w0: -2.1, dw: 0.84, wy: 0.36, wd: 0.62, idler: [-2.7, 0.62, 0.54], sprocket: [2.7, 0.62], roll: 0.66 / 0.62, bands: [[0.708, 0.19, 0.18, 0.1, 0.4, 0.075], [-1.036, 0.36, 0.2, 0.1, 0.4, 0.012]], whips: [[-0.42, 0.55, 0.66, 0.95, 0], [0.44, 0.55, 0.66, 0.75, 0]],
+    path: trackPath([[-2.1, 0.36, 0.34], [2.1, 0.36, 0.34], [2.7, 0.62, 0.33], [-2.7, 0.62, 0.3]]) },
+  { p: 'apcb', sheet: 'ifvb', track: 1.35, belt: 0.5, wheels: 6, w0: -2.1, dw: 0.84, wy: 0.36, wd: 0.62, idler: [-2.7, 0.62, 0.54], sprocket: [2.7, 0.62], roll: 0.66 / 0.62, bands: [[0.716, 0.25, 0.2, 0.1, 0.38, 0.012], [-0.716, 0.25, 0.2, 0.1, 0.38, 0.012]], whips: [[-0.25, 0.41, 0.86, 1, 0]],
+    path: trackPath([[-2.1, 0.36, 0.34], [2.1, 0.36, 0.34], [2.7, 0.62, 0.33], [-2.7, 0.62, 0.3]]) },
 ];
-const AAS = [{ p: 'aa' }, { p: 'aab' }];
+const AAS = [   // (their aerials lean out of the turning radar's way)
+  { p: 'aa', sheet: 'flak', bands: [[1.181, 0.45, 1.0, 0.12, 0.4, 0.012], [-1.181, 0.45, 1.0, 0.12, 0.4, 0.012]], whips: [[-0.75, 1.1, 1.13, 1.2, 0.5], [0.75, 1.1, 1.13, 1.2, -0.5]] },
+  { p: 'aab', sheet: 'flakb', bands: [[1.076, 0.43, 0.94, 0.1, 0.5, 0.012], [-1.076, 0.43, 0.94, 0.1, 0.5, 0.012]], whips: [[-0.46, 0.975, 1.15, 1.2, 0.45]] },
+];
 const THELIS = [{ p: 'theli' }, { p: 'thelib' }];
 // the HC-40's points (build_models.py HC_*, body space: -Z forward): its rotor heads, the ramp's hinge and length, the
 // ramp's angles (down on the ground, level, shut: compose's pitch about the hinge, + lowers its end) and the ramp gun's
@@ -1576,6 +1584,7 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
   const has = (n) => MESH[n] !== undefined;
   if (v.type === 5) {   // IFV-6 APC: its own hull on the tank's running gear (6 road wheels a side), a small turret
     const K = pick(APCS, v, '_hull'), M = (n) => lm(kn(K.p, n));
+    if (MESH[kn(K.sheet, '_hull')] !== undefined && !globalThis.BF?.oldIfv) { writeSheetIfv(w, v, K, paint, A, band, dead); return; }   // (BF.oldIfv = true: the one before, to compare)
     if (has(kn(K.p, '_hull'))) { w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_hull')); w.box(R, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_hull_gear')); if (!FAR && has(kn(K.p, '_lamps'))) w.box(R, 0, 0, 0, 1, 1, 1, !dead && v.lights ? LAMP : dead ? DARK : LENS, !dead && v.lights ? MAT.EMISSIVE : dead ? A : MAT.GLASS, M('_lamps')); }
     else w.box(R, 0, 1.1, 0, 2.7, 1.3, 6.0, paint, A);
     const trk = dead ? DARK : TRACKC, wheelC = dead ? DARK : C_OLIVE, s = -v.wheel * 0.3;
@@ -1596,9 +1605,11 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
     return;
   }
   if (v.type === 6) {   // FLAK-2 AA: the tank's hull and running gear under a twin-gun radar turret
-    tankChassis(w, v, variant(TANKS, v), paint, A, dead);
-    const K = pick(AAS, v, '_turret'), M = (n) => lm(kn(K.p, n));
+    const T = variant(TANKS, v), K = pick(AAS, v, '_turret'), M = (n) => lm(kn(K.p, n)), full = MESH[kn(K.sheet, '_turret')] !== undefined && !globalThis.BF?.oldFlak;   // (BF.oldFlak = true: the one before, to compare)
+    if (full && MESH[kn(T.sheet, '_hull')] !== undefined && MESH[kn(T.sheet, '_link')] !== undefined) sheetChassis(w, v, T, paint, A, dead, sheetInfo(v));
+    else tankChassis(w, v, T, paint, A, dead);
     tankTurretAt(v, dead);
+    if (full) { writeSheetFlak(w, v, K, paint, A, band, dead); return; }
     if (has(kn(K.p, '_turret'))) { w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret')); w.box(vTur, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_turret_gear')); }
     else w.box(vTur, 0, 0.55, 0, 2.2, 1.1, 2.6, paint, A);
     for (const sx of SIDES) w.box(vTur, sx * 0.96, 0.6, 0.5, 0.012, 0.14, 0.6, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
@@ -1646,6 +1657,7 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
     w.box(R, 0, 0.98, 0, 1.5, 0.16, 1.5, DARK, steelM);   // the ring
     const K = pick(AAS, v, '_turret'), M = (n) => lm(kn(K.p, n));
     joint(vTur, R, 0, dead ? 1.6 : 1.15, 0, v.turret - v.yaw + (dead ? 0.6 : 0), 0, dead ? 0.3 : 0);
+    if (MESH[kn(K.sheet, '_turret')] !== undefined && !globalThis.BF?.oldFlak) { writeSheetFlak(w, v, K, paint, A, band, dead); return; }
     if (has(kn(K.p, '_turret'))) { w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret')); w.box(vTur, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_turret_gear')); }
     else w.box(vTur, 0, 0.55, 0, 2.2, 1.1, 2.6, paint, A);
     for (const sx of SIDES) w.box(vTur, sx * 0.96, 0.6, 0.5, 0.012, 0.14, 0.6, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
@@ -1751,8 +1763,11 @@ function pathRuns(P) {   // a track's straight stretches, for the far band: [z, 
   if (!r) PATH_RUN.set(P, r = P.segs.filter((g) => g.line).map((g) => [(g.p0[0] + g.p1[0]) / 2, (g.p0[1] + g.p1[1]) / 2, g.len, -g.psi]));
   return r;
 }
-function writeSheetTank(w, v, K, paint, A, band, dead) {
-  const R = vRoot, M = (n) => lm(kn(K.sheet, n)), info = ((+v.id || 0) * 0.37) % 1, metal = dead ? A : MAT.METAL;
+const sheetInfo = (v) => ((+v.id || 0) * 0.37) % 1;
+// its hull and running gear (the flak gun rides on the tank's too, and the IFV has its own of the same kind: `track` how
+// far out it runs, `belt` how wide, `roll` how fast its smaller wheels turn)
+function sheetChassis(w, v, K, paint, A, dead, info) {
+  const R = vRoot, M = (n) => lm(kn(K.sheet, n)), metal = dead ? A : MAT.METAL, spin = v.wheel * (K.roll ?? 1);
   w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_hull'), 0, 0, info);
   if (!FAR) {
     if (!dead && v.lights) w.box(R, 0, 0, 0, 1, 1, 1, LAMP, MAT.EMISSIVE, M('_lamps'));
@@ -1764,13 +1779,47 @@ function writeSheetTank(w, v, K, paint, A, band, dead) {
   // one's, a textured block, in the middle band; past that the track's straight runs
   const link = MESH[LODK > 0 ? kn(K.sheet, '_link_l2') : v.close ? kn(K.sheet, '_link') : kn(K.sheet, '_link_l1')];
   for (const sx of SIDES) {
-    const x = sx * 1.45, yaw = sx > 0 ? 0 : Math.PI, idler = K.idler[2] / K.wd;   // (the wheels' outer face is +X)
-    for (let k = 0; k < K.wheels; k++) { joint(vSub, R, x, K.wy, K.w0 + k * K.dw, yaw, v.wheel * sx, 0); w.box(vSub, 0, 0, 0, 1, 1, 1, paint, A, wheel, 0, 0, info); }
-    joint(vSub, R, x, K.idler[1], K.idler[0], yaw, v.wheel * sx, 0); w.box(vSub, 0, 0, 0, 1, idler, idler, paint, A, wheel, 0, 0, info);
-    joint(vSub, R, x, K.sprocket[1], K.sprocket[0], yaw, v.wheel * sx, 0); w.box(vSub, 0, 0, 0, 1, 1, 1, paint, A, sprocket, 0, 0, info);
+    const x = sx * (K.track ?? 1.45), yaw = sx > 0 ? 0 : Math.PI, idler = K.idler[2] / K.wd;   // (the wheels' outer face is +X)
+    for (let k = 0; k < K.wheels; k++) { joint(vSub, R, x, K.wy, K.w0 + k * K.dw, yaw, spin * sx, 0); w.box(vSub, 0, 0, 0, 1, 1, 1, paint, A, wheel, 0, 0, info); }
+    joint(vSub, R, x, K.idler[1], K.idler[0], yaw, spin * sx, 0); w.box(vSub, 0, 0, 0, 1, idler, idler, paint, A, wheel, 0, 0, info);
+    joint(vSub, R, x, K.sprocket[1], K.sprocket[0], yaw, spin * sx, 0); w.box(vSub, 0, 0, 0, 1, 1, 1, paint, A, sprocket, 0, 0, info);
     if (LODK < 2) trackLinks(w, R, K.path, x, s, paint, A, link, info);
-    else for (const [z, y, len, turn] of pathRuns(K.path)) { joint(vSub, R, x, y, z, 0, turn, 0); w.box(vSub, 0, 0, 0, 0.6, 0.06, len, dead ? DARK : TRACKC, metal); }
+    else for (const [z, y, len, turn] of pathRuns(K.path)) { joint(vSub, R, x, y, z, 0, turn, 0); w.box(vSub, 0, 0, 0, K.belt ?? 0.6, 0.06, len, dead ? DARK : TRACKC, metal); }
   }
+}
+// what the game draws onto an IFV's or a flak gun's turret (vTur): its aerials, on their mounts (their springs are left out
+// of the middle level's: a post there), the first with a pennant, and the team's stripes
+function turretKit(w, v, K, band, A, dead) {
+  if (!FAR) for (const a of K.whips) {
+    joint(vSub, vTur, a[0], a[1] + 0.17, a[2], 0, 0, a[4]);
+    w.box(vSub, 0, a[3] / 2, 0, 0.02, a[3], 0.02, DARK, MAT.METAL, CYL);
+    if (LODK > 0) w.box(vTur, a[0], a[1] + 0.09, a[2], 0.044, 0.18, 0.044, DARK, dead ? A : MAT.METAL);
+    if (!dead && a === K.whips[0]) pennant(vSub, 0, a[3] - 0.02, 0, v);
+  }
+  for (const [x, y, z, h, l, d] of K.bands) w.box(vTur, x - Math.sign(x) * d / 2, y, z, d, h, l, dead ? DARK : band, dead ? A : MAT.CLOTH);
+}
+function writeSheetIfv(w, v, K, paint, A, band, dead) {
+  const info = sheetInfo(v), M = (n) => lm(kn(K.sheet, n));
+  sheetChassis(w, v, K, paint, A, dead, info);
+  joint(vTur, vRoot, APC_TURRET[0], dead ? 1.9 : APC_TURRET[1], APC_TURRET[2], v.turret - v.yaw + (dead ? 0.5 : 0), 0, dead ? 0.2 : 0);
+  w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret'), 0, 0, info);
+  turretKit(w, v, K, band, A, dead);
+  joint(vGun, vTur, 0, 0.35, -0.8, 0, dead ? -0.1 : v.gun, 0);
+  w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, M('_gun'), 0, 0, info);
+  w.box(vGun, 0, 0, v.recoil * 0.12, 1, 1, 1, paint, A, M('_barrel'), 0, 0, info);
+}
+function writeSheetFlak(w, v, K, paint, A, band, dead) {   // (its turret, where vTur has it: on the tank's hull or in a pit)
+  const info = sheetInfo(v), M = (n) => lm(kn(K.sheet, n));
+  w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret'), 0, 0, info);
+  turretKit(w, v, K, band, A, dead);
+  joint(vGun, vTur, 0, 0.6, -0.3, 0, dead ? -0.05 : v.gun, 0);
+  w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, M('_gun'), 0, 0, info);
+  joint(vPart, vTur, AA_RADAR[0], AA_RADAR[1], AA_RADAR[2], dead ? 0.4 : v.radar || 0, 0, 0);
+  w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_radar'), 0, 0, info);
+}
+function writeSheetTank(w, v, K, paint, A, band, dead) {
+  const M = (n) => lm(kn(K.sheet, n)), info = sheetInfo(v), metal = dead ? A : MAT.METAL;
+  sheetChassis(w, v, K, paint, A, dead, info);
   tankTurretAt(v, dead);
   w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret'), 0, 0, info);
   if (!FAR) {
