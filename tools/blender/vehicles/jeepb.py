@@ -34,9 +34,9 @@ def hull():
         with side(s):
             # the lower plate, cut out over the rear wheel, its housing behind; the plate over it, leaning in
             n = 20 if hi() else L(6, 4, 3)
-            with stand(): prism('paint', [(ZF, YS), (RA - 0.462, YS)] + arc(RA, 0.43, AR, 158, 22, n) + [(RA + 0.462, YS), (ZT - 0.25, YS), (ZT, YS + 0.3), (ZT, YM), (ZF, YM)], 'x', W - 0.03, W, 0.004)
+            with stand(): prism('paint', [(ZF, YS), (RA - 0.462, YS)] + arc(RA, 0.43, AR, 158, 22, n) + [(RA + 0.462, YS), (ZT - 0.25, YS), (ZT, YS + 0.3), (ZT, YM), (ZF, YM)], 'x', W - 0.03, W, 0.004, marks=L(((0.52, 0.68, 0.664, 0.696), (0.08, 0.16, 0.874, 0.906)), (), ()) if not hi() else ())
             box('paint', (0.82, 0.9, RA), (0.12, 0.13, 1.06), 0.012)
-            with frame(SLAB), stand(): prism('paint', [(ZF, 0), (ZT, 0), (ZT, up(ZT)), (ZF, up(ZF))], 'x', -0.03, 0, 0.004)
+            with frame(SLAB), stand(): prism('paint', [(ZF, 0), (ZT, 0), (ZT, up(ZT)), (ZF, up(ZF))], 'x', -0.03, 0, 0.004, marks=L(((-0.83, -0.59, 0.115, 0.305),), ((-0.83, -0.59, 0.115, 0.305),), ()) if not hi() else ())   # (its number)
             weld([(W - 0.001, YM, z) for z in (ZF + 0.01, 0.0, ZT - 0.01)], 0.009); weld([(W - 0.03, YM, z) for z in (ZF + 0.01, 0.0, ZT - 0.01)], 0.008)
             # the top edge: a rolled rim, padded beside the seats
             sweep('paint', [(ux(YB) - 0.014, YB - 0.003, ZF + 0.005), (ux(YB - 0.0572) - 0.014, YB - 0.063, ZT - 0.005)], circ(0.019, 16 if hi() else 6))
@@ -84,7 +84,7 @@ def mudguards():
                 prism('rubber', rrect(0.1, 0.8, 0.02, 0.975, 0.02), 'y', 0.9195, 0.926, 0.001); [box('rubber', (0.975, 0.9265, -0.35 + i * 0.03), (0.084, 0.004, 0.013), 0.0015) for i in range(26)]   # where they climb in
             for z in (FA, RA):   # the skirt: down from the shelf to an arch over the tyre
                 n = 18 if hi() else L(6, 4, 2); A = arc(z, 0.43, 0.475, 152, 28, n)
-                with stand(): prism('paint', [(A[0][0], 0.998), (A[0][0], A[0][1])] + A[1:-1] + [(A[-1][0], A[-1][1]), (A[-1][0], 0.998)], 'x', 1.026, 1.037, 0.002)
+                with stand(): prism('paint', [(A[0][0], 0.998), (A[0][0], A[0][1])] + A[1:-1] + [(A[-1][0], A[-1][1]), (A[-1][0], 0.998)], 'x', 1.026, 1.037, 0.002, marks=L(((z - 0.075, z + 0.075, 0.934, 0.976),), (), ()) if not hi() else ())
                 if hi(): sweep('paint', [(1.032, y, z_) for z_, y in A], circ(0.0085, 10)); [rivet((1.037, 0.978, z - 0.36 + i * 0.09), OUT, 0.006) for i in range(9)]
             with stand(1): prism('rubber', [(0.9, 0.85), (1.035, 0.85), (1.03, 0.5), (0.905, 0.5)], 'z', 2.146, 2.153, 0.002)
             if hi():

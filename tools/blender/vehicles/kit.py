@@ -4,7 +4,7 @@ forward, metres) and gathered by moving part ("joint") and material; finish() ma
 own axes: x, -z, y), so what the game moves apart stays apart."""
 import bpy, bmesh, math, random
 import numpy as np
-from mathutils import Vector, Matrix, noise
+from mathutils import Vector, Matrix, noise, geometry
 
 BINS, JOINT = {}, ['hull']
 R = random.Random(4)
@@ -102,8 +102,9 @@ def box(mat, c, s, b=0.006, rot=None, fn=None, seg=2):
         if fn is None: _boxes[key] = (v, f)
     put(mat, v, f, at(c, rot))
 
-def prism(mat, poly, axis, a0, a1, b=0.004, seg=2, holes=(), M=None):
-    """an outline (2D points; 'x': (z, y), 'y': (x, z), 'z': (x, y)) pushed from a0 to a1 along the axis; holes are outlines too"""
+def prism(mat, poly, axis, a0, a1, b=0.004, seg=2, holes=(), M=None, marks=()):
+    """an outline (2D points; 'x': (z, y), 'y': (x, z), 'z': (x, y)) pushed from a0 to a1 along the axis; holes are outlines too.
+    marks: rectangles (u0, u1, v0, v1) of its face at a1, where lettering lies: on the levels each is a piece of its own, left and right (own)"""
     if Q is not None:
         w = max(p[0] for p in poly) - min(p[0] for p in poly); l = max(p[1] for p in poly) - min(p[1] for p in poly)
         if small((w, l, a1 - a0)): return
@@ -126,7 +127,20 @@ def prism(mat, poly, axis, a0, a1, b=0.004, seg=2, holes=(), M=None):
         ed = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(28)]
         bmesh.ops.bevel(bm, geom=ed, offset=b, segments=seg, profile=0.5, affect='EDGES', clamp_overlap=True)
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if Q is not None and marks: return marked(mat, bm, 'xyz'.index(axis), a1, [[p3(p, a1) for p in ((a, c), (b_, c), (b_, d), (a, d))] for a, b_, c, d in marks], M)
     put_bm(mat, bm, M)
+def marked(mat, bm, k, h, R, M):
+    """a level's plate with rectangles R cut out of its flat face at h along the axis k, each put as a piece of its own"""
+    bm.verts.ensure_lookup_table(); bm.verts.index_update(); v = [x.co.copy() for x in bm.verts]; cap = [f for f in bm.faces if all(abs(x.co[k] - h) < 1e-6 for x in f.verts)]
+    if len(cap) != 1: raise SystemExit(f'{mat} plate: {len(cap)} faces to cut its marks from')
+    n = cap[0].normal.copy(); fs = [tuple(x.index for x in f.verts) for f in bm.faces if f is not cap[0]]; loop = [x.index for x in cap[0].verts]; bm.free()
+    turn = lambda q: q if (v[q[1]] - v[q[0]]).cross(v[q[2]] - v[q[0]]).dot(n) > 0 else q[::-1]
+    at_ = [list(range(len(v) + 4 * i, len(v) + 4 * i + 4)) for i in range(len(R))]; v += [Vector(p) for r in R for p in r]; flat = [i for l in (loop, *at_) for i in l]
+    T = [turn(tuple(flat[i] for i in t)) for t in geometry.tessellate_polygon([[v[i] for i in l] for l in (loop, *at_)])]; d2 = lambda i: Vector([c for a, c in enumerate(v[i]) if a != k]); E = lambda l: list(zip(l, l[1:] + l[:1]))
+    if any(geometry.intersect_line_line_2d(d2(a), d2(b), d2(c), d2(d)) for l, q in ((l, q) for i, q in enumerate(at_) for l in (loop, *at_[:i])) for a, b in E(l) for c, d in E(q)): raise SystemExit(f'{mat} plate at {h:.2f}: a mark reaches over its edge or another one')
+    put(mat, [p[:] for p in v[:len(v) - 4 * len(R)]] + [p[:] for r in R for p in r], fs + T, M)
+    for q in at_:
+        with own(): put(mat, [v[i][:] for i in q], [tuple(q.index(i) for i in turn(tuple(q)))], M)
 
 def loft(mat, st, b=0.012, seg=3, angle=22, M=None):
     """a hull of stations [(z, [(x, y), ...]), ...], every edge sharper than angle rounded"""
