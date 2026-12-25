@@ -1327,8 +1327,8 @@ export class Renderer {
       this.meshBytes = (this.meshBytes || 0) + (q ? q.data.byteLength : mesh.verts.byteLength);
       this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id; fresh.push(name);
-      const p = mesh.sheet ? name.slice(0, name.indexOf('_')) : '';
-      if (STRIPED_TOO[p]) { const n = STRIPED_TOO[p] + name.slice(p.length); ids[n] = this.shapeBufs.length; this.shapeRadius[ids[n]] = this.shapeRadius[id]; this.shapeBufs.push({ ...this.shapeBufs[id], stripe: 1 }); fresh.push(n); }
+      const p = name.split('_')[0];   // (its glass and lamps too, which lie on no sheet)
+      if (STRIPED_TOO[p]) { const n = STRIPED_TOO[p] + name.slice(p.length); ids[n] = this.shapeBufs.length; this.shapeRadius[ids[n]] = this.shapeRadius[id]; this.shapeBufs.push({ ...this.shapeBufs[id], stripe: mesh.sheet ? 1 : 0 }); fresh.push(n); }
       if (performance.now() - batchStart > 4) {
         await new Promise(requestAnimationFrame);
         batchStart = performance.now();
