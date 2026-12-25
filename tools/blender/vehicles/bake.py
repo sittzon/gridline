@@ -6,7 +6,7 @@ Written as <out>/<pass>.npy: colour (rgb, linear), rest (paint / PAINT_MAX + 2 w
 normal (tangent space). One sample a texel: bake at twice the sheet's size, sheet.py halves it."""
 import bpy, bmesh, sys, os, time, math, importlib
 import numpy as np
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'weapons'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path += [os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', d) for d in ('weapons', 'landmarks')]
 import paint, kit
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
@@ -37,7 +37,7 @@ def reach(T, P, NN, q):
     if air.any(): got = air
     can = got.any(1);
     if not can.any(): return STEPS[q][1]
-    s = got[can].mean(0); return STEPS[q][int(np.argmax(s >= min(0.995, s.max() - 0.002)))]
+    s = got[can].mean(0); return STEPS[q][int(np.argmax(s >= s.max() - min(0.005, max(0.0004, 2e-4 / max(area, 1e-9)))))]   # (what's lost is no more than a coin's size: half a per cent of a wall was a dark wedge over its skirting)
 parts, cages, stat = [], [], {}
 for o in lows:   # a joint of a level, without the faces that take another's place, and the surface its rays start from
     c = o.copy(); c.data = o.data.copy(); SC.collection.objects.link(c); me = c.data; bm = bmesh.new(); bm.from_mesh(me); tw = bm.faces.layers.int['twin']

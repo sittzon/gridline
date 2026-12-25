@@ -7,7 +7,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { readModels, floatsOf } from '../tools/blender/model-packs.js';
+import { readModels, floatsOf, groupOf } from '../tools/blender/model-packs.js';
 import { quantizeMesh } from '../fieldkit/assets/meshpack.js';
 import { Sheets } from '../public/js/sheets.js';
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -33,8 +33,8 @@ test('a sheet mesh carries its place on the sheet, has all three levels, and lie
     assert.ok(man.sheets[e.sheet], `${n}: sheet ${e.sheet}`);
     assert.equal(floatsOf(e), 9, n);
     const base = n.replace(/_l[12]$/, ''), far = n !== base;
-    for (const l of ['', '_l1', '_l2']) assert.equal(man.meshes[base + l]?.sheet, e.sheet, base + l);
-    assert.equal(man.packs[e.p].name, !man.sheets[e.sheet].gear ? far ? 'sheets-far' : 'sheets' : !far ? 'arms' : n.endsWith('_l1') ? 'mid' : 'far', n);   // (gear: a held weapon's, in the hands from the first moment)
+    for (const l of ['', '_l1', '_l2']) if (l !== '_l2' || !groupOf(n) || man.meshes[base + l]) assert.equal(man.meshes[base + l]?.sheet, e.sheet, base + l);   // (a landmark's ladder isn't drawn far off)
+    assert.equal(man.packs[e.p].name, groupOf(n) ? 'show-' + groupOf(n) : !man.sheets[e.sheet].gear ? far ? 'sheets-far' : 'sheets' : !far ? 'arms' : n.endsWith('_l1') ? 'mid' : 'far', n);   // (gear: a held weapon's, in the hands from the first moment; a landmark's go with its scenery)
     const V = floats(M.data(n)); let lo = 1, hi = 0;
     for (let i = 0; i < e.vc; i++) for (const k of [7, 8]) { lo = Math.min(lo, V[i * 9 + k]); hi = Math.max(hi, V[i * 9 + k]); }
     assert.ok(lo >= 0 && hi <= 1, `${n}: on the sheet (${lo}..${hi})`);

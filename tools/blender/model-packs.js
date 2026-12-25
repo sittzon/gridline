@@ -26,7 +26,7 @@ import { join } from 'node:path';
 export const PACKS = ['far', 'sheets-far', 'arms', 'mid', 'near', 'sheets'];
 // a scenery mesh's pack group, by its name's prefix (each listed group a pack 'show-<group>'); the game's SHOW_PACKS in
 // main.js names which a biome loads
-export const SHOW_GROUPS = { all: ['wt', 'bb'], land: ['as', 'vd', 'tr', 'hz', 'kb'], countryside: ['ca'], desert: ['cs', 'bx'], alpine: ['rt', 'sj', 'hb'],
+export const SHOW_GROUPS = { all: ['wt', 'bb'], land: ['as', 'vd', 'tr', 'hz', 'kb'], countryside: ['ca'], desert: ['cs', 'bx', 'radar'], alpine: ['rt', 'sj', 'hb', 'cable'],
   islands: ['fw', 'pt', 'or', 'yt', 'ws', 'hs', 'lc'] };
 const GROUP_OF = new Map(Object.entries(SHOW_GROUPS).flatMap(([g, l]) => l.map((pre) => [pre, g])));
 export const groupOf = (name) => GROUP_OF.get(name.split('_')[0]) ?? null;

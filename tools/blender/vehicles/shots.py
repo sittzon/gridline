@@ -2,7 +2,7 @@
 or of one of the game's levels under its baked sheet: blender -b <low.blend> --python shots.py -- <out dir> [views] --level 0 [--maps <bake dir>] (none: plain grey)
 --module tankb: another vehicle's than the Vael tank's; --camo <name>: painted otherwise than its own (paint.py CAMO)"""
 import bpy, math, sys, os, importlib
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'weapons'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path += [os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', d) for d in ('weapons', 'landmarks')]
 from mathutils import Matrix, Vector
 import kit
 args = sys.argv[sys.argv.index('--') + 1:]

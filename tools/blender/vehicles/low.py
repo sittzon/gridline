@@ -5,7 +5,7 @@ left side's parts on the right's place where they're its mirror image. Lamps are
 the game lights them. Objects: L<level>.<joint>, faces with the attribute `twin` (1: another's place on the sheet)."""
 import bpy, bmesh, sys, os, math, importlib, time
 import numpy as np
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'weapons'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path += [os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', d) for d in ('weapons', 'landmarks')]
 import kit
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
@@ -16,7 +16,7 @@ LIT = {'lamp': 'lamps', 'redlens': 'tail'}   # what isn't on the sheet, by mater
 MAIN = 'hull'   # the joint that stands on the ground (or a tuple of them: two vehicles on one sheet, the second's joints named SECOND + ...)
 DENS = {'dark': 0.25, 'wheel': 1.15, 'sprocket': 1.0, 'link': 1.35, 'barrel': 0.85}   # how fine on the sheet, against the rest
 
-def settle(P, far, tol):
+def settle(P, far, tol, axis=0):
     """what the lighter parts no longer reach is pushed the last bit to its nearest neighbour, at most `far`; its twin on the other side goes along"""
     mate = {}
     for i, p in enumerate(P):
@@ -51,8 +51,9 @@ def settle(P, far, tol):
                     for n in range(len(I)):
                         if root(n) != r and near(m, n, best[0]): d, w = gap(m, n, best[0]); best = (d, w, r, n) if w is not None else best
             if best[1] is None: break
-            d, w, r, n = best; w = np.array(w) * (1 + 0.001 / max(d, 1e-6))
-            go = {at[mate[ix[k]]]: w * (-1, 1, 1) for k in G[r] if mate.get(ix[k]) in at}; go.update({k: w for k in G[r]})
+            d, w, r, n = best; w = np.array(w) * (1 + 0.001 / max(d, 1e-6)); own = {ix[k] for k in G[r]}
+            if any(mate.get(i) in own for i in own): w[axis] = 0.0   # (both sides' halves in one lump: not to one side)
+            go = {at[mate[ix[k]]]: w * [-1 if a == axis else 1 for a in range(3)] for k in G[r] if mate.get(ix[k]) in at}; go.update({k: w for k in G[r]})
             for k, u in go.items(): I[k]['v'] = I[k]['v'] + u; lo[k] = lo[k] + u; hi[k] = hi[k] + u; S[k] = [x + Vector(u) for x in S[k]]; T[k] = BVHTree.FromPolygons([tuple(v) for v in I[k]['v']], I[k]['f'])
             up[r] = root(n); print(f'SETTLED {j} {I[G[r][0]]["mat"]}: {d * 100:.1f} cm', flush=True)
         for r, g in G.items():
@@ -79,7 +80,7 @@ def level(T, q):
         for f, p, i in zip(P[a0:b0], P[a:b], range(a0, b0)):
             if p['stamp']: continue
             p['twin'], p['same'] = (i, 1) if f['twin'] is None else (f['twin'], 0)   # (same: in the very place, not mirrored; a solid's faces needn't come in the same order, so they're found by where they are)
-    if hasattr(T, 'SETTLE'): settle(P, T.SETTLE[q], (0.004, 0.012, 0.03)[q])
+    if hasattr(T, 'SETTLE'): settle(P, T.SETTLE[q], (0.004, 0.012, 0.03)[q], getattr(T, 'MIRROR', 0))
     return P
 
 def mesh(name, P, idx):
@@ -126,24 +127,29 @@ def seen(ob, faces, step=0.03):
         if any(T.ray_cast(q + n * 0.0025, d, 12.0)[0] is None for q in pts for d in ds): out.add(k)
     return out
 
-def cull(P, q):
+def cull(P, q, rooms={}, axis=0):
     """the faces no way leads out of go, whole parts with them: they'd only take room on the sheet"""
     gone = 0
     for j in dict.fromkeys(p['joint'] for p in P):
         idx = [i for i, p in enumerate(P) if p['joint'] == j]; ob, base = mesh('_', P, idx); o = openness(ob, 0.0 if j in MAIN else None, -0.03 if j.endswith('turret') else None)
         for k in seen(ob, [k for k in range(len(o)) if o[k] <= 0.0 and ob.data.polygons[k].area > 4e-3]): o[k] = 0.01
+        for lo, hi in rooms.get(j, ()):   # a room people walk into (ROOMS in the script: its box, in the game's axes): all that faces into it stays, and is worth a look
+            mid = (Vector(lo) + Vector(hi)) / 2
+            for p in ob.data.polygons:
+                c, n = p.center, p.normal; c, n = Vector((c.x, c.z, -c.y)), Vector((n.x, n.z, -n.y))
+                if all(a <= x <= b for a, x, b in zip(lo, c, hi)) and n.dot(mid - c) > 0: o[p.index] = max(o[p.index], 0.28)
         bpy.data.meshes.remove(ob.data)
         for i in idx:
             f0 = base[i][1]; k = [o[f0 + a] for a in range(len(P[i]['f']))]; P[i]['open'] = k
         for i in idx: P[i]['keep'] = [x > 0.0 for x in P[i]['open']]
-    def key(p, f, s): return frozenset((round(s * p['v'][a][0] * 2000), round(p['v'][a][1] * 2000), round(p['v'][a][2] * 2000)) for a in f)
+    def key(p, f, s): return frozenset(tuple(round((s if k == axis else 1) * p['v'][a][k] * 2000) for k in range(3)) for a in f)   # (axis: across which its sides are each other's image; MIRROR in the script, 2 for what lies along x)
     for i, p in enumerate(P):   # a face that takes another's place: which one, and both kept if either is seen
         t = p['twin']; p['src'] = None
         if t is None: continue
         if p.get('like'): p['src'] = list(range(len(p['f'])))
         else:
             at = {key(P[t], f, 1 if p.get('same') else -1): k for k, f in enumerate(P[t]['f'])}; p['src'] = [at.get(key(p, f, 1)) for f in p['f']]
-            if None in p['src']: raise SystemExit(f"{p['joint']}: a {p['mat']} part's face has no twin on the right")
+            if None in p['src']: raise SystemExit(f"{p['joint']}: a {p['mat']} part's face has no twin on the right, at {[tuple(round(float(x), 3) for x in p['v'][a]) for a in p['f'][p['src'].index(None)]]}")
     for _ in (0, 1):
         for p in P:
             if p['twin'] is not None:
@@ -240,8 +246,9 @@ def select(obs):
 def main():
     global LIT, MAIN
     T = importlib.import_module(opt('--module', 'tank')); near = getattr(T, 'NEAR', None); LIT, MAIN = getattr(T, 'LIT', LIT), getattr(T, 'MAIN', MAIN); MAIN = (MAIN,) if isinstance(MAIN, str) else MAIN; two = getattr(T, 'SECOND', None); DENS.update(getattr(T, 'DENS', {})); kit.ROUND, kit.CAPS = getattr(T, 'ROUND', 1.0), getattr(T, 'CAPS', 0.0); bpy.ops.wm.read_factory_settings(use_empty=True); t0 = time.time(); obs, info, uvs, whole = [], {}, {}, {}
+    AXIS = getattr(T, 'MIRROR', 0)
     for q in (0, 1, 2):
-        P = level(T, q); gone = cull(P, q); print(f'L{q}: {gone} faces nobody sees left out', flush=True)
+        P = level(T, q); gone = cull(P, q, getattr(T, 'ROOMS', {}), AXIS); print(f'L{q}: {gone} faces nobody sees left out', flush=True)
         for j in dict.fromkeys(p['joint'] for p in P):
             idx = [i for i, p in enumerate(P) if p['joint'] == j and p['mat'] not in LIT and p['f']]
             if idx: ob, base = mesh(f'L{q}.{j}', P, idx); ob['q'], ob['joint'] = q, j; info[ob.name] = (P, idx, base); obs.append(ob)
@@ -301,7 +308,7 @@ def main():
                     own_ = list(P[i]['f0'][m]); th = list(T['f0'][m]); at = dict(zip(th, g.loop_indices))
                     for v, l in zip(own_, f.loop_indices): uv[l] = uvs[tn][at[v]]
                 else:
-                    kv = lambda q_, s_: (round(s_ * q_[0] * 2000), round(q_[1] * 2000), round(q_[2] * 2000)); at = {kv(T['v'][v], 1 if p.get('same') else -1): l for v, l in zip(T['f0'][p['src'][m]], g.loop_indices)}
+                    kv = lambda q_, s_: tuple(round((s_ if k_ == AXIS else 1) * q_[k_] * 2000) for k_ in range(3)); at = {kv(T['v'][v], 1 if p.get('same') else -1): l for v, l in zip(T['f0'][p['src'][m]], g.loop_indices)}
                     for v, l in zip(p['f0'][m], f.loop_indices): uv[l] = uvs[tn][at[kv(p['v'][v], 1)]]
         tot[ob.name] = sum(len(p.vertices) - 2 for p in me.polygons)
     for ob in obs:   # (in triangles from here on: the bake and the game then see the very same surface)

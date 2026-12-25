@@ -321,7 +321,7 @@ const isPrim = (a) => a?.id === 'legacy:soldier';
 const soldierish = (a) => a.kind === 'char' || a.kind === 'clip' || isPrim(a);
 let primOn = false;   // (BF.primitiveSoldiers set by the lab, taken off again when another asset is picked)
 const lodsOf = (a) => (S.lod === 'row' ? [0, 1, 2] : S.lod === 'orig' ? [0] : [S.lod === 'auto' ? (S.ortho ? 0 : null) : S.lod]);   // (ortho: full detail - the camera is far off, the asset as big as up close, and it's for lining parts up)
-const SHOW_LOOK = [[/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], [/^plane_(gear|prop)$/, [0.07, 0.07, 0.065], MAT.METAL], [/^plane_bay$/, [0.07, 0.07, 0.065], MAT.RUBBER],
+const SHOW_LOOK = [[/^(cable|radar)_lamps/, [0.5, 0.5, 0.47], MAT.GLASS], [/^(cable|radar)_/, [1, 1, 1], MAT.CONCRETE], [/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], [/^plane_(gear|prop)$/, [0.07, 0.07, 0.065], MAT.METAL], [/^plane_bay$/, [0.07, 0.07, 0.065], MAT.RUBBER],
   [/^carrier_(hull|island)$/, [0.24, 0.255, 0.27], MAT.PAINT, 0.3], [/^carrier_deck$/, [0.08, 0.08, 0.09], MAT.RUBBER], [/^carrier_marks$/, [0.78, 0.78, 0.74], MAT.PAINT, 0.4],
   [/^carrier_(boot|gear)$/, [0.07, 0.07, 0.065], MAT.METAL], [/^carrier_jet$/, [0.48, 0.5, 0.52], MAT.PAINT, 0.2], [/^carrier_jet_dark$/, [0.07, 0.07, 0.065], MAT.METAL],
   [/^carrier_jet_glass$/, [0.32, 0.27, 0.12], MAT.GLASS],

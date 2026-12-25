@@ -555,8 +555,9 @@ const SHOW_PACKS = { countryside: ['all', 'land', 'countryside'], desert: ['all'
 const showMeshes = { manifest: null, far: false, asked: new Set(), all: document.querySelector('meta[name="gl-meshes"]')?.content === 'all' };
 function loadShowMeshes() {
   const M = showMeshes.manifest;
+  if (map) for (const [name, has] of Object.entries(LAND_SHEET)) if (has(map)) askSheet(name);
   if (!M || !showMeshes.far || !map || !renderer) return;
-  const want = showMeshes.all ? Object.values(SHOW_PACKS).flat() : SHOW_PACKS[map.biome] || SHOW_PACKS.countryside;
+  const want = showMeshes.all ? Object.values(SHOW_PACKS).flat() : (SHOW_PACKS[map.biome] || SHOW_PACKS.countryside).concat(map.cableLines?.length ? 'alpine' : [], map.radars?.length ? 'desert' : []);   // (a cable car's in the Alps' pack, a radar station's in the desert's, wherever a map has one)
   for (const g of want) {
     const name = 'show-' + g;
     if (showMeshes.asked.has(name) || !M.packs?.some((p) => p.name === name)) continue;
@@ -586,6 +587,7 @@ let sheets = null;
 // those few rounds need are fetched once one of their vehicles is there (askSheet: the snapshots hold every vehicle on the
 // map, wherever it stands): 2.5 of a phone's 16 MB in most rounds. The rest are on nearly every map
 const OWN_SHEET = { [VT.BOAT]: 'pb', [VT.BOMBER]: 'sb', [VT.HFLAK]: 'sb', [VT.TRAIN_LOCO]: 'atr', [VT.TRAIN_CAR]: 'atr' }, sheetsAsked = new Set();
+const LAND_SHEET = { cable: (m) => m.cableLines?.length, radar: (m) => m.radars?.length };   // (and a landmark's, on the maps that have it: loadShowMeshes)
 function askSheet(name) {
   if (!name || sheetsAsked.has(name)) return;
   sheetsAsked.add(name);
@@ -595,7 +597,7 @@ function askSheet(name) {
 function loadSheets() {
   const all = showMeshes.manifest?.sheets;
   if (!all || !renderer) return;
-  const own = new Set(Object.values(OWN_SHEET)), list = Object.fromEntries(Object.entries(all).filter(([k]) => TOOL_PAGE || !own.has(k) || sheetsAsked.has(k)));
+  const own = new Set([...Object.values(OWN_SHEET), ...Object.keys(LAND_SHEET)]), list = Object.fromEntries(Object.entries(all).filter(([k]) => TOOL_PAGE || !own.has(k) || sheetsAsked.has(k)));
   sheets ||= new Sheets({ small: smallMaps(), etc2: etc2Maps(), maps: texMaps(), due: TOOL_PAGE ? bigMapsOn.level : bigMaps.due });   // (the tools' pages: once the soldiers are in, who share the worker)
   for (const S of Object.values(all)) for (const h of Object.values(S.hash || {})) texMaps()?.hashes.add(h);   // (kept from another session's rounds: not pruned for being left out of this one)
   const p = sheets.load(renderer, list).then(() => boot('vehicle sheets in'));
@@ -2317,13 +2319,13 @@ function drawOilStill(O, eye, k) {
 // ---- the radar stations (desert; map.radars): the radome - a white geodesic-panelled sphere on its tower - and the
 // search radar's open antenna turning on its mast (a curved lattice reflector with its feed horn), a red beacon on top
 const radM = mat4.create();
-const RAD_CON = [0.66, 0.62, 0.55], RAD_TRIM = [0.22, 0.22, 0.21], RAD_DOME = [0.82, 0.82, 0.8], RAD_STEEL = [0.32, 0.33, 0.32], RAD_DISH = [0.66, 0.67, 0.64];
-function drawRadar(eye) {
-  if (!map.radars.length || MESH.radome === undefined) return;   // (until the models are in)
-  const k = structK();
+// (all of it on one texture sheet: tools/blender/landmarks/radar.py)
+function drawRadar(eye, lights) {
+  if (!map.radars.length || MESH.radar_head === undefined) return;   // (until the models are in)
+  const k = structK(), lit = renderer.E.night > 0.4;
   for (let i = 0; i < map.radars.length; i++) {
     const R = map.radars[i];
-    cachedDraw('radar' + i, `${eyeCell(eye)}|${k}`, dyn, () => drawRadarStill(R, eye, k), true);   // tower, radome, mast, aerials
+    cachedDraw('radar' + i, `${eyeCell(eye)}|${k}|${lit}`, dyn, () => drawRadarStill(R, eye, k, lit), true);   // tower, radome, mast, aerials
     // the beacon and the turning antenna: in view, or near enough to cast into it (writerFor)
     const D = R.dome, bw = D && Math.hypot(D.x - eye[0], D.z - eye[2]) < 700 && writerFor(D.x, D.y + D.r * 1.85, D.z, 1);
     if (bw) {
@@ -2334,29 +2336,27 @@ function drawRadar(eye) {
     const A = R.dish, aw = A && Math.hypot(A.x - eye[0], A.z - eye[2]) < 500 && writerFor(A.x, A.y, A.z, 4);
     if (aw) {
       mat4.compose(radM, A.x, A.y, A.z, G.time * 0.8 + A.ph, 0, 0, 1, 1, 1);   // the head and antenna turn together
-      const lod = structLod(A.x, A.z, eye, k);
-      aw.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, sm('radar_head', lod));
-      aw.box(radM, 0, 0, 0, 1, 1, 1, RAD_DISH, MAT.METAL, sm('radar_antenna', lod));
+      aw.box(radM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('radar_head', structLod(A.x, A.z, eye, k)));
     }
+    if (lit && D && Math.hypot(D.x - eye[0], D.z - eye[2]) < 120) lights.push({ x: D.x, y: D.base + 2.5, z: D.z + 3.1, r: 8, cr: 1, cg: 0.86, cb: 0.62, i: 1.1 });   // (the lamp over its door)
   }
 }
-function drawRadarStill(R, eye, k) {
+function drawRadarStill(R, eye, k, lit) {
   const D = R.dome, A = R.dish;
   if (D && Math.hypot(D.x - eye[0], D.z - eye[2]) < 700) {
     const lod = structLod(D.x, D.z, eye, k);
     mat4.compose(radM, D.x, D.base, D.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_CON, MAT.CONCRETE, sm('radar_tower', lod));
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, sm('radar_trim', lod));
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_DOME, MAT.METAL, sm('radome', lod));
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('radar_tower', lod));   // the shaft, its gallery, the dome
+    if (MESH.radar_lamps !== undefined && lod < 2) dyn.box(radM, 0, 0, 0, 1, 1, 1, lit ? [1.6, 1.35, 0.95] : [0.5, 0.5, 0.47], lit ? MAT.EMISSIVE : MAT.GLASS, sm('radar_lamps', lod));
   }
   if (A && Math.hypot(A.x - eye[0], A.z - eye[2]) < 500) {
     mat4.compose(radM, A.x, A.base, A.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_STEEL, MAT.METAL, sm('radar_mast', structLod(A.x, A.z, eye, k)));
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('radar_mast', structLod(A.x, A.z, eye, k)));
   }
   for (const a of R.aerials || []) {
     if (Math.hypot(a.x - eye[0], a.z - eye[2]) > 400) continue;
     mat4.compose(radM, a.x, a.g, a.z, 0, 0, 0, 1, a.h / 10, 1);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_STEEL, MAT.METAL, MESH.radar_aerial);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('radar_aerial', structLod(a.x, a.z, eye, k)));
   }
 }
 
@@ -2989,11 +2989,10 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
 // windows all round (the riders sit in view), hung from its grip on the haul cable by a hanger that swings out round
 // the pylons' crossheads; a beacon on the roof, and a lamp inside after dark. Origin: the middle of its floor.
 const gondM = mat4.create(), hangM = mat4.create(), cableM = mat4.create();
-const CAB_RED = [0.62, 0.05, 0.04], CAB_BAND = [0.85, 0.62, 0.05], CAB_ROOF = [0.82, 0.82, 0.8], CAB_DARK = [0.14, 0.14, 0.15];
-const CC_PAINT = [0.7, 0.48, 0.08], CC_RED = [0.5, 0.09, 0.07];
+const BAKED = [1, 1, 1];   // (a texture sheet's own colours)
 function drawCabin(rv, eye, night, lights, keep, writer) {
   const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]);
-  if (d > 650 || MESH.gondola_body === undefined) return;
+  if (d > 650 || MESH.cable_cabin === undefined) return;
   const sp = map.vehicleSpawns[rv.id], out = sp?.track ? 1 : -1;
   const moving = Math.hypot(rv.vx || 0, rv.vz || 0);
   // a little sway on the cable: more while it's moving
@@ -3001,69 +3000,88 @@ function drawCabin(rv, eye, night, lights, keep, writer) {
   const roll = Math.sin(rv.swayT * 1.4 + rv.id) * 0.012 * (0.4 + moving * 0.12), pitch = Math.sin(rv.swayT * 1.1 + rv.id * 2) * 0.01;
   rv.swayP = pitch; rv.swayR = roll;   // (its riders sway with it: vehicleBody)
   mat4.compose(gondM, rv.x, rv.y, rv.z, rv.yaw, pitch, roll, 1, 1, 1);
-  const lod = structLod(rv.x, rv.z, eye, structK());   // (a cabin is ~3k triangles whole: its levels, as the desert structures')
-  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_RED, MAT.PAINT, sm('gondola_body', lod), 0, 0, 0.12);
-  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_BAND, MAT.PAINT, sm('gondola_band', lod), 0, 0, 0.18);
-  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_ROOF, MAT.PAINT, sm('gondola_roof', lod), 0, 0, 0.1);
-  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.RUBBER, sm('gondola_dark', lod));
+  const lod = structLod(rv.x, rv.z, eye, structK());   // (its levels, as the desert structures')
+  writer?.box(gondM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('cable_cabin', lod));
+  if (night > 0.4) writer?.box(gondM, 0, 2.358, 0, 0.46, 0.012, 0.15, [1.5, 1.35, 1.05], MAT.EMISSIVE);   // (the lamp in its ceiling)
   // the hanger reaches out away from the line's middle (the model reaches to +X: turned about Y for the other cable)
   mat4.compose(hangM, rv.x, rv.y, rv.z, rv.yaw + (out > 0 ? 0 : Math.PI), 0, 0, 1, 1, 1);
-  writer?.box(hangM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.PAINT, sm('gondola_hanger', lod), 0, 0, 0.35);
+  writer?.box(hangM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('cable_hanger', lod));
   // the beacon: steady by day, blinking after dark - easy to pick out against the snow
   const blink = night > 0.3 ? (Math.sin(G.time * 5 + rv.id) > 0.3 ? 1 : 0.15) : 0.8;
   writer?.box(gondM, 0, 2.86, 0.3, 0.18, 0.18, 0.18, [1.0 * blink + 0.1, 0.55 * blink + 0.05, 0.08], MAT.EMISSIVE);
   if (night > 0.4 && d < 200) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.1, 0, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 7, cr: 1, cg: 0.9, cb: 0.72, i: 1.2, keep }); }
 }
-// the cable cars' steelwork (map.cableLines): pylon columns stretched from their footings to the crossheads, the
-// crossheads and sheave trains across the line, the bull wheels at the stations, the hold-down gantries
-function drawCableCars(eye) {
-  if (!map.cableLines || MESH.cable_pylon === undefined) return;
+// the cable cars' steelwork and stations (map.cableLines): the pylons' columns, their crossheads and sheaves, the bull
+// wheels, the stations, the hold-down gantries; all on one texture sheet with the cabins (tools/blender/landmarks/cable.py)
+function drawCableCars(eye, lights) {
+  if (!map.cableLines || MESH.cable_station === undefined) return;
+  const lit = renderer.E.night > 0.4;
   map.cableLines.forEach((L, li) => {
     // the rope's travel: how far along the line one of its cabins is (the bull wheels turn with it, still while the
     // cabins wait at the stations)
     let rope = 0;
     for (const rv of G.vehicles.values()) if (rv.type === VT.GONDOLA && map.vehicleSpawns[rv.id]?.line === li) { rope = Math.hypot(rv.x - L.pts[0][0], rv.z - L.pts[0][2]); break; }
     const k = structK();
-    cachedDraw('cable' + li, `${eyeCell(eye)}|${k}`, dyn, () => drawCableStill(L, eye, k), true);   // pylons, wheel frames, stations, gantries
+    cachedDraw('cable' + li, `${eyeCell(eye)}|${k}|${lit}`, dyn, () => drawCableStill(L, eye, k, lit), true);   // pylons, wheel frames, stations, gantries
     for (const w of L.wheels) {   // the bull wheels turn with the rope
       if (Math.hypot(w.x - eye[0], w.z - eye[2]) > 600) continue;
       mat4.compose(cableM, w.x, w.base, w.z, rope / 1.9, 0, 0, 1, 1, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, sm('cable_bullwheel', structLod(w.x, w.z, eye, k)), 0, 0, 0.3);
+      cablePart('wheel', structLod(w.x, w.z, eye, k));
+    }
+    for (const st of L.stations || []) {   // the lamps inside, lit by day too, and after dark those over its doors
+      const d = Math.hypot(st.x - eye[0], st.z - eye[2]);
+      if (d < 40) lights.push({ x: st.x, y: st.y + 3.5, z: st.z, r: 8, cr: 1, cg: 0.84, cb: 0.6, i: 0.9 });
+      if (lit && d < 120) for (const e of [-5.1, 5.1]) lights.push({ x: st.x + Math.sin(st.yaw) * e, y: st.y + 4.1, z: st.z + Math.cos(st.yaw) * e, r: 8, cr: 1, cg: 0.86, cb: 0.62, i: 1.1 });
     }
   });
 }
+// one of its meshes where cableM stands (x, y, z, and how it's stretched, in its own space)
+function cablePart(name, lod, x = 0, y = 0, z = 0, w = 1, h = 1) { dyn.box(cableM, x, y, z, w, h, w, BAKED, MAT.CONCRETE, sm('cable_' + name, lod)); }
+// a tube of flanged sections, 3 m or so each, standing at x (from cableM) h tall: its radius r0 at the foot, r1 at the top
+function cableTube(x, h, r0, r1, lod) {
+  const n = Math.max(1, Math.min(lod === 2 ? 3 : 99, Math.round(h / 3)));
+  for (let i = 0; i < n; i++) cablePart('column', lod, x, h * i / n, 0, 2 * (r0 + (r1 - r0) * i / n), h / n / 3);
+  return n;
+}
 // what of a cable car line stands still, within each piece's draw distance, at its detail level (structLod: a pylon's
 // crosshead and sheaves were ~1k triangles whole at any distance, and the line reaches across the map)
-function drawCableStill(L, eye, k) {
+function drawCableStill(L, eye, k, lit) {
+  const R0 = 0.62, R1 = 0.42;   // a pylon's column
   for (const p of L.pylons) {
     if (Math.hypot(p.x - eye[0], p.z - eye[2]) > 600) continue;
-    const lod = structLod(p.x, p.z, eye, k);
-    mat4.compose(cableM, p.x, p.y0, p.z, L.yaw, 0, 0, 1, p.y1 - p.y0, 1);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, sm('cable_pylon', lod), 0, 0, 0.45);
+    const lod = structLod(p.x, p.z, eye, k), h = p.y1 - p.y0;
+    mat4.compose(cableM, p.x, p.y0, p.z, L.yaw, 0, 0, 1, 1, 1);
+    const n = cableTube(0, h, R0, R1, lod);
+    cablePart('foot', lod);
+    if (lod < 2) {   // the ladder, leaning in with the column
+      const z = R0 + 0.2, lean = Math.atan2(R0 - R1, h);
+      mat4.compose(cableM, p.x + Math.sin(L.yaw) * z, p.y0, p.z + Math.cos(L.yaw) * z, L.yaw, -lean, 0, 1, 1, 1);
+      for (let i = 0; i < n; i++) cablePart('ladder', lod, 0, h * i / n, 0, 1, h / n / 3);
+    }
     mat4.compose(cableM, p.x, p.y1, p.z, L.yaw, 0, 0, 1, 1, 1);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, sm('cable_crosshead', lod), 0, 0, 0.45);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, sm('cable_sheaves', lod), 0, 0, 0.35);
+    cablePart('crosshead', lod);
   }
   for (const w of L.wheels) {
     if (Math.hypot(w.x - eye[0], w.z - eye[2]) > 600) continue;
     mat4.compose(cableM, w.x, w.base, w.z, L.yaw, 0, 0, 1, 1, 1);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, sm('cable_bullwheel_frame', structLod(w.x, w.z, eye, k)), 0, 0, 0.4);
+    cablePart('frame', structLod(w.x, w.z, eye, k));
   }
   for (const st of L.stations || []) {   // the stations: their own building
-    if (Math.hypot(st.x - eye[0], st.z - eye[2]) > 650 || MESH.cable_station === undefined) continue;
+    if (Math.hypot(st.x - eye[0], st.z - eye[2]) > 650) continue;
     const lod = structLod(st.x, st.z, eye, k);
     mat4.compose(cableM, st.x, st.y, st.z, st.yaw, 0, 0, 1, 1, 1);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.5, 0.49, 0.47], MAT.STONE, sm('cable_station_base', lod));
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.46, 0.32, 0.2], MAT.TIMBER, sm('cable_station', lod));
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.22, 0.23, 0.24], MAT.PAINT, sm('cable_station_roof', lod), 0, 0, 0.3);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.84, 0.83, 0.8], MAT.PAINT, sm('cable_station_trim', lod), 0, 0, 0.2);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.1, 0.12, 0.14], MAT.GLASS, sm('cable_station_glass', lod));
+    cablePart('station', lod);
+    if (MESH.cable_lamps !== undefined && lod < 2) dyn.box(cableM, 0, 0, 0, 1, 1, 1, lit ? [1.6, 1.35, 0.95] : [1.0, 0.86, 0.6], MAT.EMISSIVE, sm('cable_lamps', lod));
   }
   for (const g of L.gantries) {
     if (Math.hypot(g.x - eye[0], g.z - eye[2]) > 500) continue;
+    const lod = structLod(g.x, g.z, eye, k);
     mat4.compose(cableM, g.x, g.beam, g.z, L.yaw, 0, 0, 1, 1, 1);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, sm('cable_gantry', structLod(g.x, g.z, eye, k)), 0, 0, 0.45);
-    for (const q of g.posts) rod(q, [q[0], g.beam + 0.4, q[2]], 0.2, CC_PAINT, MAT.PAINT, 0.45);
+    cablePart('gantry', lod);
+    for (const q of g.posts) {
+      mat4.compose(cableM, q[0], q[1], q[2], L.yaw, 0, 0, 1, 1, 1);
+      cableTube(0, g.beam - 0.05 - q[1], 0.2, 0.2, lod); cablePart('foot', lod, 0, 0.3, 0, 0.36, 0.36);
+    }
   }
 }
 
@@ -8710,7 +8728,7 @@ function frameBody(now) {
   pm('w.birds');
   guard.run('signs', knockSigns, dt); guard.run('fallen lamps', drawFallenLamps, dt);
   guard.run('toppling', updateToppling, dt); guard.run('shoved', updateShoved, dt); pm('w.signs+toppling');
-  guard.run('wires', drawWires, dt, eye); pm('w.wires'); guard.run('prints', drawPrints, eye); pm('w.prints'); guard.run('oil', drawOil, eye); pm('w.oil'); guard.run('radar', drawRadar, eye); guard.run('cablecars', drawCableCars, eye); guard.run('fort', drawFort, eye); guard.run('bunkers', drawBunkers, eye); guard.run('targets', drawTargets, eye); guard.run('skirt farms', drawSkirtFarms, eye); guard.run('track', drawTrack, eye); pm('w.structures');
+  guard.run('wires', drawWires, dt, eye); pm('w.wires'); guard.run('prints', drawPrints, eye); pm('w.prints'); guard.run('oil', drawOil, eye); pm('w.oil'); guard.run('radar', drawRadar, eye, lights); guard.run('cablecars', drawCableCars, eye, lights); guard.run('fort', drawFort, eye); guard.run('bunkers', drawBunkers, eye); guard.run('targets', drawTargets, eye); guard.run('skirt farms', drawSkirtFarms, eye); guard.run('track', drawTrack, eye); pm('w.structures');
   guard.run('furniture', nudgeFurniture, dt, eye); pm('w.furniture');
   guard.run('banner', updateBanner, dt);
   if (cpu.c.dressing) guard.run('leaves', driftLeaves, dt, eye);
