@@ -11733,7 +11733,7 @@ function captureLobbyView(sheet = lobbyMap) {
   const c = el.getContext('2d');
   try {
     c.setTransform(1, 0, 0, 1, 0, 0);
-    c.drawImage(canvas, 0, canvas.height - renderer.h, renderer.w, renderer.h, 0, 0, el.width, el.height);
+    c.drawImage(canvas, 0, canvas.height - renderer.oh, renderer.ow, renderer.oh, 0, 0, el.width, el.height);
     c.drawImage(sheet, 0, 0, el.width, el.height);
   } catch { return false; }
   if (el.previousElementSibling !== sheet) sheet.after(el);   // (over the sheet it shows, under the panel: the title's lobby or the deploy screen)
@@ -12335,10 +12335,10 @@ window.BF = { guard, hdtex, iconSheet, vehicleCamera, get governor() { return go
   // 1 / upscale a side of the output; taa() hands it back to Settings > Post effects
   turnDraw: TURN_DRAW,   // the drawn turn of others' soldiers (updateRemote): { k, yaw, pitch }; yaw: 1e9 draws them as before
   // the next drawn frame of the 3D view alone (no HUD), at the render size, as a Blob: tools/splash's share image
-  // (read right after it's drawn, before it's composited; the frame fills the canvas's lower left renderer.w x h - the
+  // (read right after it's drawn, before it's composited; the frame fills the canvas's lower left renderer.ow x oh - the
   // targets are kept at the top step's size - so that part, at that size)
   grab(type = 'image/png', q = 0.95) {
-    return new Promise((done) => { G.captureNext = () => { const { w, h } = renderer; createImageBitmap(canvas, 0, canvas.height - h, w, h).then((bm) => { const c = new OffscreenCanvas(w, h); c.getContext('2d').drawImage(bm, 0, 0); return c.convertToBlob({ type, quality: q }); }).then(done); }; });
+    return new Promise((done) => { G.captureNext = () => { const { ow: w, oh: h } = renderer; createImageBitmap(canvas, 0, canvas.height - h, w, h).then((bm) => { const c = new OffscreenCanvas(w, h); c.getContext('2d').drawImage(bm, 0, 0); return c.convertToBlob({ type, quality: q }); }).then(done); }; });
   },
   // the WebGL context lost now and given back after ms (glLoss: rebuilt in place); ms < 0 never gives it back
   loseContext(ms = 1000) { const x = renderer?.gl.getExtension('WEBGL_lose_context'); if (!x) return 'no WEBGL_lose_context'; x.loseContext(); if (ms >= 0) setTimeout(() => x.restoreContext(), ms); return 'lost'; },

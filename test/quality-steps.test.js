@@ -107,3 +107,11 @@ test('a quality step leaves the frame just drawn alone: its size follows as the 
   const src = fs.readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');
   assert.match(src, /this\.usePresetFor\([^\n]*\);\n\s*this\.resize\(\);/, 'render() sizes its targets itself, after the preset is settled');
 });
+
+test('the last pass and whatever copies the picture go by the output size, whether TAA runs this frame or not', () => {
+  // over the overviews (the match list, the deploy map) TAA rests while the canvas stays laid out for its upscale: drawn
+  // at the scene's size there, the picture covered the lower left two thirds of the window, black round it
+  assert.match(src, /bindFramebuffer\(gl\.FRAMEBUFFER, null\);\n\s*const ow = this\.ow, oh = this\.oh;[^\n]*\n\s*gl\.viewport\(0, 0, ow, oh\);/);
+  const main = fs.readFileSync(new URL('../public/js/main.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(main, /drawImage\(canvas, 0, canvas\.height - renderer\.h\b/);
+});

@@ -1516,8 +1516,8 @@ export class Game {
         anyone = true;
         this.syncOccupant(p, v);
       }
-      if (anyone) v.emptySince = this.tick;
-      else if (!D.cable && !D.rail && !D.plane && v.slung < 0 && v.load < 0 && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
+      if (anyone || v.slung >= 0) v.emptySince = this.tick;   // (carried on a sling: its time alone counts from where it's set down, or it went home as it was let go)
+      else if (!D.cable && !D.rail && !D.plane && v.load < 0 && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
         this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn); continue; // abandoned: return to depot
       }
       // a boat: swimmers in its way are run down; otherwise its hull is solid and its deck walkable (boatSolid)

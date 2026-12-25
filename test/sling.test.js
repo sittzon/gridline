@@ -217,6 +217,21 @@ test('dropped: set down it is unhurt, from 10 m it is damaged, from 40 m it is w
     assert.ok(kills.some((k) => k.v === foe && k.by === pilot), 'its crew killed, by the pilot'); }
 });
 
+test('a vehicle that stood empty before it was lifted stays where it is set down: its return to the depot counts from the drop', () => {
+  const { game, pilot, heli, jeep } = hover();
+  jeep.emptySince = game.tick - 80 * TICK_RATE;   // (nobody in it for longer than an abandoned vehicle is left standing, still at its depot)
+  hook(game, pilot);
+  assert.equal(heli.load, jeep.id);
+  const dx = jeep.x > 0 ? -60 : 60, up = game.map.heightAt(jeep.x + dx, jeep.z) - game.map.heightAt(jeep.x, jeep.z);
+  heli.x += dx; jeep.x += dx;
+  dropFrom(game, pilot, heli, jeep, up + 1); seconds(game, 2);
+  assert.equal(heli.load, -1, 'let go');
+  assert.equal(game.vehicles[jeep.id], jeep, 'not sent back to its depot as it was let go');
+  assert.ok(jeep.alive && Math.hypot(jeep.x - jeep.spawn.x, jeep.z - jeep.spawn.z) > 40, 'standing where it was delivered');
+  jeep.emptySince -= 76 * TICK_RATE; seconds(game, 2 / TICK_RATE);
+  assert.notEqual(game.vehicles[jeep.id], jeep, 'left there with nobody in it, it goes home in its time');
+});
+
 test('a load is let go by itself when its pilot gets out, when its helicopter is wrecked, and a wrecked load drops off the cable', () => {
   { const { game, pilot, heli, jeep } = hover(); hook(game, pilot); press(pilot, BTN.USE); seconds(game, 2 / TICK_RATE);
     assert.equal(heli.load, -1); assert.equal(jeep.slung, -1); assert.equal(jeep.falling ? 1 : jeep.onGround, 1, 'falling'); }

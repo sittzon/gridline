@@ -4386,7 +4386,7 @@ export class Renderer {
 
     // ---- composite ----
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    const ow = taaOut ? this.ow : this.w, oh = taaOut ? this.oh : this.h;   // (TAA: the output size)
+    const ow = this.ow, oh = this.oh;   // the output's size, TAA or not: over the overviews TAA rests, but the canvas is still laid out for its upscale (setView) - drawn at the scene's size there, the picture filled the lower left alone, black round it
     gl.viewport(0, 0, ow, oh);   // (the canvas's lower-left part: its transform shows just that)
     P.comp.use();
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, taaOut ? taaOut.tex : this.sceneTex);
@@ -4403,7 +4403,7 @@ export class Renderer {
     P.comp.v4('uSceneVp', taaOut ? vp(ow, oh, taaOut.W, taaOut.H) : vp(this.w, this.h, this.W, this.H)).v4('uBloomVp', vp(b0.w, b0.h, b0.W, b0.H)).v4('uRaysVp', vp(this.rays.w, this.rays.h, this.rays.W, this.rays.H));
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.rays.tex);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.sunVis.tex);
-    P.comp.i('uSunVis', 3).i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / ow, 1 / oh).f('uSharpen', sharpen);
+    P.comp.i('uSunVis', 3).i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / (taaOut ? ow : this.w), 1 / (taaOut ? oh : this.h)).f('uSharpen', sharpen);
     // the biome's and hour's mood over the grade (moodFor; BF.renderer.moodOff = true: the grade alone, to compare)
     const MD = this.moodNow = moodFor(this.map?.biome, E, this.moodNow);
     P.comp.v4('uMood', this.moodOff ? [1, 0, 0, 0] : MD.mood).v3('uMoodLo', MD.lo).v3('uMoodHi', MD.hi).v3('uMoodNight', MD.night);
