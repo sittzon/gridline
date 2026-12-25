@@ -17,7 +17,7 @@ import { ARTY } from '/shared/artillery.js';
 import { WARSHIPS } from '/shared/warships.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
-import { mat4 } from '/fieldkit/core/math.js';
+import { mat4, wrapAngle } from '/fieldkit/core/math.js';
 
 const { BOX, CYL, SPH, CAP, DOME } = SHAPE;
 const HALF_PI = Math.PI / 2;
@@ -454,7 +454,9 @@ export function writeVehicle(w, v) {
     mat4.compose(vSusp, 0, -0.6, 0, 0, 0, 0, 1, 1, 1);
     mulInto(vBody, vBody, vSusp);
   } else vBody.set(vRoot);
-  if (v.type === 12) {   // a strike round's bomber (VT.BOMBER): the scenery raids' model, its props by the clock while it flies
+  if (v.type === 12) {   // a strike round's bomber (VT.BOMBER), its props by the clock while it flies
+    const K = STRIKES[make === 1 ? 1 : 0];
+    if (MESH[kn(K.sheet, '_body')] !== undefined && !globalThis.BF?.oldBomber) { writeSheetBomber(w, v, K, paint, A, dead); return; }   // (in its side's vehicles' paint; BF.oldBomber = true: the scenery raids', to compare)
     if (MESH.bb_body === undefined) { w.box(vRoot, 0, 0.3, 0, 3, 2.6, 22, paint, A); w.box(vRoot, 0, 0.3, 1, 31, 0.6, 4, paint, A); return; }   // (boxes till its meshes are in)
     writeBomber(w, v, make, LODK, dead ? DARK : AIRWAR.colors[make] || AIRWAR.colors[0], dead ? 0 : performance.now() * 0.03 + v.id, !!v.lights && !dead);
     return;
@@ -1624,6 +1626,8 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
     return;
   }
   if (v.type === 14) {   // a hill bunker's heavy flak: an armoured turret on a collar on the pillbox's roof, a long 88 mm gun; its gunner's post inside, under it
+    const K = HFLAKS[(v.make ?? v.team) === 1 ? 1 : 0];
+    if (MESH[kn(K.sheet, '_turret')] !== undefined && !globalThis.BF?.oldFlak) { writeSheetHflak(w, v, K, paint, A, band, dead); return; }
     const conc = dead ? DARK : [0.42, 0.41, 0.38], cm = dead ? A : MAT.CONCRETE, arm = dead ? DARK : paint, r = dead ? 0 : (v.recoil || 0) * 0.55;
     joint(vPart, R, 0, 0, 0, 0, -Math.PI / 2, 0);   // (local Z up: the round parts)
     w.box(vPart, 0, 0, 0.13, 3.1, 3.1, 0.26, conc, cm, CYL);   // the collar
@@ -2192,11 +2196,54 @@ export function writeBomber(w, o, team, lod, col, spin, lamps) {
     mat4.multiply(dM, cM, mat4.compose(vRoot, x, y, z, 0, 0, spin + i, 1, 1, 1));
     w.box(dM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, MESH.bb_prop);
   }
-  if (lamps) {
-    w.box(cM, -15.9, 0.75, -1.8, 0.45, 0.45, 0.45, [3.4, 0.2, 0.15], MAT.EMISSIVE, SPH);
-    w.box(cM, 15.9, 0.75, -1.8, 0.45, 0.45, 0.45, [0.2, 3.0, 0.4], MAT.EMISSIVE, SPH);
-    w.box(cM, 0, 6.1, 10.9, 0.4, 0.4, 0.4, [3, 3, 2.8], MAT.EMISSIVE, SPH);
+  if (lamps) bomberLights(w, cM);
+}
+function bomberLights(w, m) {   // its navigation lights: red on the left wing's tip, green on the right's, white on the fin
+  w.box(m, -15.9, 0.75, -1.8, 0.45, 0.45, 0.45, [3.4, 0.2, 0.15], MAT.EMISSIVE, SPH);
+  w.box(m, 15.9, 0.75, -1.8, 0.45, 0.45, 0.45, [0.2, 3.0, 0.4], MAT.EMISSIVE, SPH);
+  w.box(m, 0, 6.1, 10.9, 0.4, 0.4, 0.4, [3, 3, 2.8], MAT.EMISSIVE, SPH);
+}
+// The strike round's bomber and the hill bunkers' heavy flak modelled in full (tools/blender/vehicles/bomber.py,
+// hflak.py), on one sheet, both sides' alike: the second names draw them in tiger stripe (STRIPED_TOO in renderer.js).
+// The scenery's raids keep the lighter bb_*.
+const STRIKES = [{ sheet: 'sb' }, { sheet: 'sbb' }], HFLAKS = [{ sheet: 'hf' }, { sheet: 'hfb' }];
+const SB_TOP = [0, 1.84, -3.2], SB_TWIN = 0.32, SB_TAIL = [0, 0.78, 11.3], SB_BALL = [0, -1.5, 1.2];   // where the turret on its back stands, its guns' pivot over that, and the tail's and the belly's guns
+const SB_LOW = -0.22, SB_TAIL_ARC = [1.0, 0.6];   // how far down its back guns go (the fuselage under them), how far round and up or down the tail's
+function writeSheetBomber(w, v, K, paint, A, dead) {
+  const R = vRoot, M = (n) => lm(kn(K.sheet, n)), info = sheetInfo(v), prop = M('_prop'), twin = M('_twin'), turn = dead ? 0 : performance.now() * 0.03 + (+v.id || 0);
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'), 0, 0, info);
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : BB_MARK[(v.make ?? v.team) === 1 ? 1 : 0], dead ? A : MAT.PAINT, M('_mark'), 0, 0, 0.1);   // its side's band, fin and wing tips
+  for (let i = 0; i < 4; i++) {
+    joint(vPart, R, BB_PROPS[i][0], BB_PROPS[i][1], BB_PROPS[i][2], 0, 0, turn + i);
+    w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, prop, 0, 0, info);
   }
+  // the guns, each where its gunner aims (v.doorAims: the back's, the tail's), else laid ahead and astern
+  const a = dead ? null : v.doorAims?.[0], b = dead ? null : v.doorAims?.[1], nose = v.pitch || 0;
+  joint(vTur, R, SB_TOP[0], SB_TOP[1], SB_TOP[2], a ? a.yaw - v.yaw : 0, 0, 0);
+  w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_top'), 0, 0, info);
+  joint(vGun, vTur, 0, SB_TWIN, 0, 0, Math.max(SB_LOW, a ? a.pitch - nose * Math.cos(a.yaw - v.yaw) : 0.12), 0);
+  w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, twin, 0, 0, info);
+  const off = b ? wrapAngle(b.yaw - v.yaw - Math.PI) : 0;
+  joint(vGun, R, SB_TAIL[0], SB_TAIL[1], SB_TAIL[2], Math.PI + Math.max(-SB_TAIL_ARC[0], Math.min(SB_TAIL_ARC[0], off)), b ? Math.max(-SB_TAIL_ARC[1], Math.min(SB_TAIL_ARC[1], b.pitch + nose)) : 0, 0);
+  w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, twin, 0, 0, info);
+  joint(vGun, R, SB_BALL[0], SB_BALL[1], SB_BALL[2], 0, dead ? -0.5 : -0.12, 0);
+  w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, twin, 0, 0, info);
+  if (v.lights && !dead) bomberLights(w, R);
+}
+function writeSheetHflak(w, v, K, paint, A, band, dead) {
+  const R = vRoot, M = (n) => lm(kn(K.sheet, n)), info = sheetInfo(v), turn = v.turret - v.yaw;
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_base'), 0, 0, info);
+  // the gunner's post in the pillbox under it: the column, the periscope's head turning with the turret (its grips where main.js puts the hands)
+  joint(vPart, R, 1.6, -3.25, 0, 0, 0, 0);
+  w.box(vPart, 0, 0, 0, 1, 1, 1, paint, A, M('_post'), 0, 0, info);
+  joint(vSub, R, 1.6, -1.93, 0, turn, 0, 0);
+  w.box(vSub, 0, 0, 0, 1, 1, 1, paint, A, M('_scope'), 0, 0, info);
+  joint(vTur, R, 0, dead ? 0.55 : 0.38, 0, turn + (dead ? 0.5 : 0), 0, dead ? 0.15 : 0);   // (knocked out: thrown off its ring)
+  w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret'), 0, 0, info);
+  w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : band, dead ? A : MAT.CLOTH, M('_mark'));   // team stripe
+  joint(vGun, vTur, 0, 0.92, -0.25, 0, dead ? -0.02 : v.gun, 0);
+  w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, M('_gun'), 0, 0, info);
+  w.box(vGun, 0, 0, dead ? 0 : (v.recoil || 0) * 0.55, 1, 1, 1, paint, A, M('_barrel'), 0, 0, info);   // (running back in its cradle)
 }
 // An observation balloon (shared/kiteballoon.js; build_kiteballoon in build_models.py): o: { x, y, z, yaw, pitch },
 // team: its band's colour, burn: 0..1 how far the fire has taken it (its envelope blackening and collapsing)

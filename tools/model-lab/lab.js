@@ -30,11 +30,12 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 const KINDS = [['char', 'Characters'], ['clip', 'Animations'], ['veh', 'Vehicles'], ['weapon', 'Weapons'], ['prop', 'Props'], ['struct', 'Structures'], ['show', 'Showpieces'], ['fx', 'Effects'], ['legacy', 'Legacy']];
 const VEH = { tank: [0, 0], tankb: [0, 1], jeep: [1, 0], jeepb: [1, 1], heli: [2, 0], helib: [2, 1], boat: [4, 0],
-  apc: [5, 0], apcb: [5, 1], aa: [6, 0], aab: [6, 1], theli: [7, 0], thelib: [7, 1], hmg: [8, 0], tow: [9, 0] };   // [type (VT), make]
+  apc: [5, 0], apcb: [5, 1], aa: [6, 0], aab: [6, 1], theli: [7, 0], thelib: [7, 1], hmg: [8, 0], tow: [9, 0], hflak: [14, 0] };   // [type (VT), make]
+const BOTH = new Set(['boat', 'hmg', 'tow', 'hflak', 'bomber']);   // (both sides' alike, listed once: the Kessar's with the bar's 'Kessar' ticked)
 // the Showpieces drawn as the game draws them rather than as loose meshes: the strike round's flyable bomber
-// (VT.BOMBER, writeBomber's bb_* in its side's colours, props turning, held up its belly's depth over the plate)
+// (VT.BOMBER, writeSheetBomber's sb_* in its side's colours, props turning, held up its belly's depth over the plate)
 const SHOW_VEH = { bomber: [12, 0] };
-const vehOf = (a) => (a.kind === 'veh' ? VEH[a.id.slice(4)] : a.kind === 'show' ? SHOW_VEH[a.id.slice(5)] : null);
+const vehOf = (a) => { const t = a.kind === 'veh' ? VEH[a.id.slice(4)] : a.kind === 'show' ? SHOW_VEH[a.id.slice(5)] : null; return t && S.kessar && BOTH.has(a.id.slice(a.id.indexOf(':') + 1)) ? [t[0], 1] : t; };
 // and the strike bunkers (the server's /lab/api/bunkers: one of each kind off a real strike map, its visible
 // colliders, guns and record relative to its middle and floor), dressed by the game's writeBunker (BF.debugBunkers)
 let bunkerSet = null, bunkerAsk = null;
@@ -68,7 +69,7 @@ const S = {
   sort: (() => { try { return localStorage.getItem('gl.lab.sort') || 'list'; } catch { return 'list'; } })(),   // the list's order (SORTS; kept as gl.lab.sort)
   hitboxes: (() => { try { return localStorage.getItem('gl.lab.hitboxes') === '1'; } catch { return false; } })(),   // the asset's hitboxes drawn over it (kept as gl.lab.hitboxes)
   vPitch: 0, vRoll: 0,     // a vehicle's tilt (degrees: the front up, the right side up), as a slope or a bank would have it
-  drive: false, lamps: false, tint: false, backFaces: false, grass: false, trees: false, light: 'afternoon',
+  drive: false, lamps: false, kessar: false, tint: false, backFaces: false, grass: false, trees: false, light: 'afternoon',
   plate: (() => { try { return localStorage.getItem('gl.lab.plate') !== '0'; } catch { return true; } })(),   // the studio's round platform under the asset (kept as gl.lab.plate)   // (off at first: a meadow's grass hides a tank, a wood the chapel)
   stage: (() => { try { return localStorage.getItem('gl.lab.stage') || 'studio'; } catch { return 'studio'; } })(),   // 'studio': the asset alone on a round platform in empty space; 'map': on the level's ground, as in the game
   shot: null,             // a screenshot asked for: { caption, resolve }
@@ -392,7 +393,8 @@ function layout(a) {
 function extent(a) {
   if (a.kind === 'fx') { const [r, h] = fxOf(a.name)?.size || [3, 3]; return { lo: [-r, 0, -r], hi: [r, h, r] }; }
   if (soldierish(a)) return { lo: [-0.4, 0, -0.4], hi: [0.4, 1.85, 0.4] };
-  if (a.id === 'show:bomber') return { lo: [-15.8, 0, -11.2], hi: [15.8, 8.1, 12.8] };   // (bb_body's box, lifted 2.1 m: frame)
+  if (a.id === 'show:bomber') return { lo: [-15.8, 0, -11.2], hi: [15.8, 8.1, 12.8] };   // (its body's box, lifted 2.1 m: frame)
+  if (a.id === 'veh:hflak') return { lo: [-1.6, 0, -5.9], hi: [1.6, 2.4, 1.6] };   // (on the ground: its post under it out of sight)
   const BK = a.bunker && bunkerOf(a);
   if (a.bunker) return BK ? bunkerExtent(BK) : { lo: [-9, 0, -9], hi: [9, 4, 9] };
   if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
@@ -969,6 +971,7 @@ function drawBar() {
     ${C ? `<div class="grp"><button class="play">${S.play ? 'Pause' : 'Play'}</button><button class="prev">◀</button><button class="next">▶</button>
       <input type="range" class="scrub" min="0" max="1000" value="${round(S.u * 1000)}"><span class="framev"></span>
       <select class="speed">${[0.1, 0.25, 0.5, 1, 2].map((v) => opt(v, S.speed, `${v}×`)).join('')}</select></div>` : ''}
+    ${vehOf(a) && BOTH.has(a.id.slice(a.id.indexOf(':') + 1)) ? `<div class="grp"><label class="chk" title="as the Kessar Republic's: its paint, in tiger stripe"><input type="checkbox" data-k="kessar" ${S.kessar ? 'checked' : ''}>Kessar</label></div>` : ''}
     ${a.kind === 'veh' && VEH[a.id.slice(4)] ? `<div class="grp"><label class="chk"><input type="checkbox" data-k="drive" ${S.drive ? 'checked' : ''}>wheels / rotors turning</label><label class="chk"><input type="checkbox" data-k="lamps" ${S.lamps ? 'checked' : ''}>lamps on</label>
       <label title="the hull's tilt: front up (+) or down, as on a slope or a helicopter pitching">pitch</label><input type="range" class="vpitch" min="-30" max="30" value="${S.vPitch}"><span class="vpitchv">${S.vPitch}°</span>
       <label title="the hull's tilt: right side up (+) or down, as across a slope or a helicopter banking">roll</label><input type="range" class="vroll" min="-30" max="30" value="${S.vRoll}"><span class="vrollv">${S.vRoll}°</span>

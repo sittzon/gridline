@@ -1901,6 +1901,7 @@ in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale;
 uniform sampler2D uSheetA, uSheetN;
 uniform float uBackFaces;   // (the model lab's, as BOX_FS)
 uniform float uStripe;      // 1: this sheet's vehicles wear tiger stripe, 0: the three-tone patches (renderer.js STRIPED)
+uniform float uCamo;        // how fine the pattern is: 1 a ground vehicle's, less for the bomber's (renderer.js CAMO_SCALE)
 layout(location=0) out vec4 outColor;
 layout(location=1) out vec4 oMask;
 uniform vec2 uMask;
@@ -1927,8 +1928,8 @@ void main(){
   } else if (paint > 0.0) {
     // the camouflage: three tones of the side's paint, laid in the part's own space (so it sits still on it) and shifted
     // by the vehicle (vInfo): broad hard-edged patches, warped so no edge runs straight, or stripes
-    vec3 c = vColor.rgb, k = q * 1.0 + vec3(vInfo * 7.3, 0.0, vInfo * 4.1), camo;
-    float e = 0.012 + (length(dx) + length(dy)) * 0.6;   // (an edge a pixel wide at least)
+    vec3 c = vColor.rgb, k = q * uCamo + vec3(vInfo * 7.3, 0.0, vInfo * 4.1), camo;
+    float e = (0.012 + (length(dx) + length(dy)) * 0.6) * uCamo;   // (an edge a pixel wide at least)
     if (uStripe > 0.5) {   // tiger stripe, as the Kessar soldiers wear (SKIN_FS): dark strokes running round the vehicle, each broken into lengths of a ragged width, over a ground in two tones
       float b = k.y * 2.0 - k.z * 4.6 + (vnoise(vec2(k.x - k.z * 0.5, k.y * 1.3 + k.z * 0.6) * 1.15 + 3.1) - 0.5) * 4.6 + (vnoise(vec2(k.x + k.z * 0.8, k.y - k.z * 0.7) * 3.4 + 8.7) - 0.5) * 2.1;
       float row = floor(b), st = abs(b - row - 0.5) * 2.0, u = k.x - k.y, es = min(e * 6.0, 0.5);
