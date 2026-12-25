@@ -150,13 +150,13 @@ def duct(mat, pts, r, t, bend=0.2, n=40, inner=None, k=10):
         put(mat, v, [q for q, (_, i_) in zip(keep, half) if not i_]); put(inner, v, [q for q, (_, i_) in zip(keep, half) if i_]); bm.free(); return
     put_bm(mat, bm)
 
-def foil(mat, S, up, u0=0.0, u1=1.0, grow=0.0, m=34, caps=True, c0=0.0, c1=1.0):
+def foil(mat, S, up, u0=0.0, u1=1.0, grow=0.0, m=34, caps=True, c0=0.0, c1=1.0, lv=(10, 6, 4)):
     """a wing or a blade: S [(leading edge, trailing edge, thickness), ...] along it, up its thickness' way; from u0 to
-    u1 of its length, grown by grow, between c0 and c1 of its chord"""
+    u1 of its length, grown by grow, between c0 and c1 of its chord (lv: the levels' points round it)"""
     up = Vector(up).normalized(); S = [(Vector(a), Vector(b), t) for a, b, t in S]; L = [0.0]
     for p, q in zip(S, S[1:]): L.append(L[-1] + ((p[0] + p[1]) / 2 - (q[0] + q[1]) / 2).length)
     L = [l / L[-1] for l in L]; US = [u0] + [l for l in L if u0 + 1e-6 < l < u1 - 1e-6] + [u1]; th = lambda c: 5 * (0.2969 * math.sqrt(max(c, 0)) - 0.126 * c - 0.3516 * c * c + 0.2843 * c ** 3 - 0.1015 * c ** 4)
-    m = m if hi() else (10, 6, 4)[kit.Q]; C = [c0 + (c1 - c0) * (1 - math.cos(i / (m // 2) * math.pi)) / 2 for i in range(m // 2 + 1)]; v = []
+    m = m if hi() else lv[kit.Q]; C = [c0 + (c1 - c0) * (1 - math.cos(i / (m // 2) * math.pi)) / 2 for i in range(m // 2 + 1)]; v = []
     if hi(): US = [q for a, b in zip(US, US[1:]) for q in np.linspace(a, b, 6)[:-1]] + [US[-1]]
     whole = c0 == 0.0 and c1 == 1.0
     for u in US:
@@ -164,8 +164,15 @@ def foil(mat, S, up, u0=0.0, u1=1.0, grow=0.0, m=34, caps=True, c0=0.0, c1=1.0):
         row = [(c, 1) for c in C] + [(c, -1) for c in (C[-2:0:-1] if whole else C[::-1])]
         v += [(a.lerp(b, c) + up * w * (th(c) * h + (grow if 0 < c < 1 else 0)) + d * grow * (2 * c - 1))[:] for c, w in row]
     n = len(v) // len(US); f = [(i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j) for i in range(len(US) - 1) for j in range(n)]
+    top = [bool(j < len(C) - 1) for i in range(len(US) - 1) for j in range(n)]
+    if not hi() and whole:   # a twisted one's two faces cut into triangles the same way: cut each its own way, a thin blade's came through each other
+        g, t_ = [], []
+        for (a, b, c, d), u in zip(f, top): g += [(a, b, c), (a, c, d)] if u else [(a, b, d), (b, c, d)]; t_ += [u, u]
+        f, top = (g, t_) if any(abs((Vector(v[b]) - Vector(v[a])).cross(Vector(v[d]) - Vector(v[a])).normalized().dot(Vector(v[c]) - Vector(v[a]))) > 0.003 for a, b, c, d in f) else (f, top)
     if caps: f += [tuple(range(n))[::-1], tuple(range((len(US) - 1) * n, len(US) * n))]
-    bm = bmesh.new(); vs = [bm.verts.new(p) for p in v]; [bm.faces.new([vs[i] for i in q]) for q in f]; bmesh.ops.recalc_face_normals(bm, faces=bm.faces); put_bm(mat, bm)
+    bm = bmesh.new(); vs = [bm.verts.new(p) for p in v]; [bm.faces.new([vs[i] for i in q]) for q in f]; bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.faces.ensure_lookup_table()
+    if sum(bm.faces[k].normal.dot(up) * bm.faces[k].calc_area() for k, u in enumerate(top) if u) < 0: bmesh.ops.reverse_faces(bm, faces=bm.faces[:])   # (its up side up: one open at its ends came out either way)
+    put_bm(mat, bm)
 def foil_at(S, up, u, c, w=1):
     """a place on a foil's face (w 1: the up side) and its normal"""
     up = Vector(up).normalized(); S = [(Vector(a), Vector(b), t) for a, b, t in S]; L = [0.0]

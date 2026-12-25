@@ -32,7 +32,7 @@ const GROUPS = [
   ['veh', 'apc', 'IFV-6 (Vael)', /^ifv_/], ['veh', 'apcb', 'IFV-6 (Kessar)', /^ifvb_/],
   ['veh', 'aa', 'AA gun (Vael)', /^flak_/], ['veh', 'aab', 'AA gun (Kessar)', /^flakb_/],
   ['veh', 'theli', 'Transport heli (Vael)', /^hc_/], ['veh', 'thelib', 'Transport heli (Kessar)', /^hcb_/],
-  ['veh', 'hmg', 'HMG nest', /^gn_nest/], ['veh', 'tow', 'TOW launcher', /^gn_(stand|tow)/],
+  ['veh', 'hmg', 'HMG nest', /^gn_nest/], ['veh', 'tow', 'TOW launcher', /^gn_(stand|tow)/], ['veh', 'hflak', 'Heavy flak', /^hf_/],
   ['weapon', 'rifle', 'Rifle', /^(rifle|mag|mag_round)(_|$)/], ['weapon', 'launcher', 'Launcher', /^(launcher|rocket)(_|$)/],
   ['weapon', 'knife', 'Knife', /^knife_/], ['weapon', 'grenade', 'Grenade', /^grenade/],
   ['weapon', 'carbine', 'C-5 Carbine', /^gun_carbine(_|$)/], ['weapon', 'smg', 'PX-9 SMG', /^gun_smg(_|$)/], ['weapon', 'lmg', 'KM-9 LMG', /^gun_lmg(_|$)/], ['weapon', 'dmr', 'SR-3 DMR', /^gun_dmr(_|$)/],
@@ -44,7 +44,7 @@ const GROUPS = [
   // the showpieces: the round start's transport plane (writePlane) and the archipelago's carrier (writeCarrier) with its jet
   ['show', 'plane', 'Transport plane', /^plane_/], ['show', 'jet', 'Carrier jet', /^carrier_jet(_|$)/], ['show', 'carrier', 'Aircraft carrier', /^carrier_/],
   ['show', 'dam', 'Hydro dam', /^dam_/], ['show', 'plant', 'Power station', /^plant_/], ['show', 'refinery', 'Oil refinery', /^ref_/],
-  ['show', 'launch', 'Rocket launch site', /^(lp_|lr_)/], ['show', 'wreck', 'Crashed airliner', /^aw_/], ['show', 'turbine', 'Wind turbine', /^wt_/], ['show', 'telescope', 'Radio telescope', /^rt_/], ['show', 'freighter', 'Freighter aground', /^fw_/], ['show', 'airship', 'Airship', /^as_/], ['show', 'railway', 'Viaduct and train', /^(vd_|tr_)/], ['show', 'port', 'Container crane', /^pt_/], ['show', 'skijump', 'Ski jump', /^sj_/], ['show', 'solar', 'Solar power tower', /^cs_/], ['show', 'castle', 'Castle', /^ca_/], ['show', 'oilrig', 'Oil platform', /^or_/], ['show', 'excavator', 'Bucket-wheel excavator', /^bx_/], ['show', 'yacht', 'Racing yacht', /^yt_/], ['show', 'balloon', 'Hot-air balloon', /^hb_/], ['show', 'howitzer', 'Howitzer', /^hz_/], ['show', 'bomber', 'Heavy bomber', /^bb_/],
+  ['show', 'launch', 'Rocket launch site', /^(lp_|lr_)/], ['show', 'wreck', 'Crashed airliner', /^aw_/], ['show', 'turbine', 'Wind turbine', /^wt_/], ['show', 'telescope', 'Radio telescope', /^rt_/], ['show', 'freighter', 'Freighter aground', /^fw_/], ['show', 'airship', 'Airship', /^as_/], ['show', 'railway', 'Viaduct and train', /^(vd_|tr_)/], ['show', 'port', 'Container crane', /^pt_/], ['show', 'skijump', 'Ski jump', /^sj_/], ['show', 'solar', 'Solar power tower', /^cs_/], ['show', 'castle', 'Castle', /^ca_/], ['show', 'oilrig', 'Oil platform', /^or_/], ['show', 'excavator', 'Bucket-wheel excavator', /^bx_/], ['show', 'yacht', 'Racing yacht', /^yt_/], ['show', 'balloon', 'Hot-air balloon', /^hb_/], ['show', 'howitzer', 'Howitzer', /^hz_/], ['show', 'bomber', 'Heavy bomber', /^sb_/], ['show', 'raider', 'Heavy bomber (the raids\')', /^bb_/],
   ['legacy', 'soldier', 'Primitive soldier parts', /^(head|scarf|helmet|torso|vest|thigh|shin|uarm|farm|boot|hand_grip|hand_fore)$/],
 ];
 const TRI_BUDGET = { veh: 60000, weapon: 12000, struct: 40000, prop: 8000, legacy: 20000, show: 50000 };   // a whole asset at full detail
@@ -104,6 +104,7 @@ const FRAMES = [
   [/^(jeepb?|jpb?)_(body|chassis|seats|glass|kit|lamps|tail)$/, '$1 body'],
   [/^(helib?|thelib?|ahb?|hcb?)_(body|gear|glass|cabin)$/, '$1 body'],
   [/^pb_(body|glass|lamps)$/, 'boat hull'],
+  [/^sb_(body|mark)$/, 'bomber body'], [/^hf_(turret|mark)$/, 'flak turret'], [/^hf_(gun|barrel)$/, 'flak gun'],
 ];
 const frameOf = (a, n) => { if (a.kind === 'prop') return a.id; for (const [re, k] of FRAMES) if (re.test(n)) return n.replace(re, k); return null; };
 

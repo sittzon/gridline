@@ -74,7 +74,7 @@ test('no part is baked over another\'s place on the sheet', () => {
 
 test('every mesh a sheeted vehicle\'s drawing asks for is there', () => {   // (one that isn't is drawn as a box: a jeep's tail lamps, a red block under it)
   const src = readFileSync(new URL('../public/js/models.js', import.meta.url), 'utf8');
-  for (const [fn, sheets, least] of [['sheetChassis', ['mbt', 'mbtb', 'ifv', 'ifvb'], 7], ['writeSheetTank', ['mbt', 'mbtb'], 3], ['writeSheetIfv', ['ifv', 'ifvb'], 3], ['writeSheetFlak', ['flak', 'flakb'], 3], ['writeSheetJeep', ['jp', 'jpb'], 5], ['writeSheetBoat', ['pb'], 6], ['writeSheetNest', ['gn'], 3]]) {
+  for (const [fn, sheets, least] of [['sheetChassis', ['mbt', 'mbtb', 'ifv', 'ifvb'], 7], ['writeSheetTank', ['mbt', 'mbtb'], 3], ['writeSheetIfv', ['ifv', 'ifvb'], 3], ['writeSheetFlak', ['flak', 'flakb'], 3], ['writeSheetJeep', ['jp', 'jpb'], 5], ['writeSheetBoat', ['pb'], 6], ['writeSheetNest', ['gn'], 3], ['writeSheetBomber', ['sb'], 5], ['writeSheetHflak', ['hf'], 7]]) {
     const a = src.indexOf(`function ${fn}(`), body = src.slice(a, src.search(new RegExp(`(?<=function ${fn}\\([^]*?)\\n}`)));
     assert.ok(a > 0 && body.length > 400, fn);
     const own = [...body.matchAll(/(?:M\(|K\.sheet, )'(_\w+)'/g)].map((m) => m[1]), shared = [...body.matchAll(/lm\('(\w+)'\)/g)].map((m) => m[1]);
@@ -93,7 +93,7 @@ test('a vehicle both sides drive has every mesh under its second name too, on th
   const raf = globalThis.requestAnimationFrame; globalThis.requestAnimationFrame ??= (f) => setTimeout(f, 0);
   try {
     let bytes = 0;
-    for (const [one, two] of [['pb', 'pbb'], ['gn', 'gnb']]) {
+    for (const [one, two] of [['pb', 'pbb'], ['gn', 'gnb'], ['sb', 'sbb'], ['hf', 'hfb']]) {
       const names = Object.keys(man.meshes).filter((n) => n.startsWith(one + '_')), given = {};
       for (const n of names) { const e = man.meshes[n], d = M.data(n), mesh = { floats: floatsOf(e), sheet: e.sheet, verts: floats(d), idx: ints(e, d), min: e.min, max: e.max }; given[n] = mesh; bytes += quantizeMesh(mesh).data.byteLength; }
       assert.ok(names.length >= 9, `${one}: ${names.length}`);

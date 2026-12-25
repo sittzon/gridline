@@ -9398,7 +9398,7 @@ const BOARD_T = 0.6, boardTo = [0, 0, 0];
 // inside), `tur` the points are on the turret (turned with it about its pivot). The soldier stops being drawn at the
 // end of the way in, and getting out comes the same way backwards.
 const HATCH_TANK = { tur: true, pts: [[1.95, 0, -0.4], [1.55, 1.72, -0.4], [0.62, 2.42, -0.35], [0.62, 1.55, -0.35]], hatch: 2 };
-const TRANSPORT_GUNS = [1, 2, 5];   // the HC-40's gunners' seats: the doors (left, right) and the ramp (rv.doorAims in this order)
+const AIMED_GUNS = { [VT.TRANSPORT]: [1, 2, 5], [VT.BOMBER]: [2, 3] }, TRANSPORT_GUNS = AIMED_GUNS[VT.TRANSPORT];   // the gunners' seats (rv.doorAims in this order): the HC-40's doors (left, right) and ramp; the bomber's back and tail
 const ENTRY = {
   [VT.TANK]: { 0: HATCH_TANK },
   [VT.AA]: { 0: { tur: true, pts: [[1.95, 0, -0.9], [1.55, 1.72, -0.9], [0.6, 2.5, -0.7], [0.6, 1.6, -0.7]], hatch: 2 },
@@ -9752,10 +9752,11 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     else gunner = seatOf.get(rv.id * 8 + gunSeat) || null;
     gunner ||= window.BF?.debugRiders?.find((d) => d.veh === rv.id && d.seat === gunSeat) || null;   // dev hook
     rv.mgYaw = gunner ? gunner.yaw : (rv.type === VT.TANK ? rv.turret : rv.yaw);
-    if (rv.type === VT.TRANSPORT) {   // the transport's gunners (seats 1, 2 the doors, 5 the ramp): each gun where its gunner aims
-      rv.doorAims ||= [null, null, null];
-      for (let i = 0; i < 3; i++) {
-        const seat = TRANSPORT_GUNS[i];
+    const guns = AIMED_GUNS[rv.type];
+    if (guns) {   // the transport's gunners (seats 1, 2 the doors, 5 the ramp) and the bomber's: each gun where its gunner aims
+      rv.doorAims ||= guns.map(() => null);
+      for (let i = 0; i < guns.length; i++) {
+        const seat = guns[i];
         let a = null;
         if (G.pred.veh === rv.id && G.pred.seat === seat) a = { yaw: input.yaw, pitch: input.pitch };
         else a = seatOf.get(rv.id * 8 + seat) || null;
@@ -9765,7 +9766,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     }
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
-    { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; rv.close = rv.lod === 0 && vehClose(d); }
+    { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(VDEF[rv.type].plane ? d / 2.2 : d); rv.far = rv.lod >= 2; rv.close = rv.lod === 0 && vehClose(d); }   // (a bomber, 31 m across, seen from its chase view 42 m behind: its levels that much further out)
     const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, VDEF[rv.type].plane ? 18 : isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 14 : 8) : 4.5);
     // an empty vehicle standing still, past full detail (the aerials' pennants are only gathered there), is the same
     // instances frame after frame: kept and copied while nothing that draws it changes (vehicleKey). On an iPhone the
