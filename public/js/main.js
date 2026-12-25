@@ -6988,6 +6988,7 @@ function processEvents(renderTick) {
       for (const id of e.ids) mastAlert(map.boxes[id], true);
       let pipeFire = false;
       let cx = 0, cy = 0, cz = 0, n = 0;
+      const down = e.fell && !quiet ? fx.collapseOf([...e.fell].map((id) => map.boxes[id]).filter(Boolean)) : null;
       for (const id of e.ids) {
         if (!G.visAlive[id]) continue;
         G.visAlive[id] = 0;
@@ -7026,7 +7027,7 @@ function processEvents(renderTick) {
           for (const v of G.vehicles.values()) { const d = Math.hypot(v.x - bx, v.z - bz); if (v.alive && d < best && Math.hypot(v.vx || 0, v.vz || 0) > 1) { best = d; veh = v; } }
           if (veh) { fx.sandbagBurst(b, veh.vx, veh.vz, VDEF[veh.type].crush >= 2); cx += bx; cy += b.min[1]; cz += bz; n++; G.staticDirty = true; continue; }
         }
-        if (e.fell && e.fell.has(id)) { fx.fallBlock(b, G.lastBlast, b.fr === undefined ? 0 : map.frames[b.fr].yaw); continue; } // lost support: drops intact, breaks on landing
+        if (e.fell && e.fell.has(id)) { fx.fallBlock(b, G.lastBlast, b.fr === undefined ? 0 : map.frames[b.fr].yaw, down); continue; } // lost support: drops intact, breaks on landing
         fx.destroyBlock(b);
         cx += bx; cy += b.min[1]; cz += bz; n++;
       }
@@ -7384,10 +7385,11 @@ function blastTestFire(part, spot) {
         }
       }
       const ids = hb ? [...hb.wallIds, ...hb.roofIds, ...hb.slabIds, ...hb.topIds, ...hb.stairIds].filter((id, i, a) => a.indexOf(id) === i && map.alive[id] && G.visAlive[id]) : [];
+      const down = fx.collapseOf(ids.map((id) => map.boxes[id]));
       for (const id of ids) {   // (the blocks near the blast break, the rest lose their support and drop whole)
         const b = map.boxes[id]; G.visAlive[id] = 0;
         if (Math.hypot((b.min[0] + b.max[0]) / 2 - x, (b.min[2] + b.max[2]) / 2 - z) < 4) fx.destroyBlock(b);
-        else fx.fallBlock(b, [x, z], b.fr === undefined ? 0 : map.frames[b.fr].yaw);
+        else fx.fallBlock(b, [x, z], b.fr === undefined ? 0 : map.frames[b.fr].yaw, down);
       }
       blastFell = Math.max(blastFell, ids.length);
       if (ids.length) { blastHidden = ids; G.staticDirty = true; audio.crumble([x, y, z]); }
@@ -7799,7 +7801,7 @@ function onLocalEvents(ev, inp) {
     const eye = eyePos(s);   // (leaned, as the server fires from)
     const dir = shotDirection(s.yaw, s.pitch, ev.spread, shotSeed(G.myId, inp.seq));
     const mz = vmMuzzle(G.vmGun || mat4.create(), ev.fired, [0, 0, 0], s.prim || 0, s.att || 0);
-    G.vmFlashT = 0.05; G.vmFlashBig = ev.fired === 1;
+    G.vmFlashT = 0.05; G.vmFlashSeed = Math.random(); G.vmFlashBig = ev.fired === 1;
     audio.shot(null, ev.fired, true, ev.fired === 0 || ev.fired === 3 ? W.sound : null);
     G.recoilV += W.recoil * 28;
     const recoilRand = seededRng(shotSeed(G.myId, inp.seq));
@@ -8795,14 +8797,17 @@ function frameBody(now) {
       G.vmFlashT -= dt;
       const m = vmMuzzle(G.vmGun, s.weapon, VM_MUZZLE, s.prim || 0, s.att || 0);
       const big = G.vmFlashBig ? 1.7 : s.weapon === 0 && weaponIn(s, 0).quiet ? 0.35 : 1;   // (a suppressor: a faint flash at its end)
-      const put = (type, size, r, g2, b, a, add) => {   // (written in place: a 16-number array a particle had been garbage)
+      const u = Math.max(0, G.vmFlashT / 0.05), sd = G.vmFlashSeed, F = G.vmGun, fl = Math.hypot(F[8], F[9], F[10]) || 1;   // (one shape a shot, dying away: a new one each frame had read as static)
+      const put = (type, size, r, g2, b, a, add, on = 0, k = 0) => {   // (on: m along the barrel. Written in place: a 16-number array a particle had been garbage)
         if (vmPartCount >= 64) return;
         const o = vmPartCount++ * 16, V = VM_PARTS;
-        V[o] = m[0]; V[o + 1] = m[1]; V[o + 2] = m[2]; V[o + 3] = size; V[o + 4] = r; V[o + 5] = g2; V[o + 6] = b; V[o + 7] = a;
-        V[o + 8] = 0; V[o + 9] = 0; V[o + 10] = 0; V[o + 11] = 0; V[o + 12] = type; V[o + 13] = Math.random() * 6; V[o + 14] = Math.random(); V[o + 15] = add;
+        V[o] = m[0] - F[8] / fl * on; V[o + 1] = m[1] - F[9] / fl * on; V[o + 2] = m[2] - F[10] / fl * on; V[o + 3] = size; V[o + 4] = r; V[o + 5] = g2; V[o + 6] = b; V[o + 7] = a;
+        V[o + 8] = 0; V[o + 9] = 0; V[o + 10] = 0; V[o + 11] = 0; V[o + 12] = type; V[o + 13] = (sd + k * 0.37) * 6; V[o + 14] = (sd + k * 0.37) % 1; V[o + 15] = add;
       };
-      put(2, 0.07 * big, 10, 6.5, 2.5, 1, 1);
-      put(1, 0.16 * big, 4, 2.2, 0.7, 0.9, 1);
+      const f = big * (0.75 + 0.5 * ((sd * 7.3) % 1)), g = 0.35 + 0.65 * u;
+      put(2, 0.1 * f, 9 * g, 5.2 * g, 1.7 * g, 1, 1);
+      put(1, 0.2 * big, 0.5 * g, 0.26 * g, 0.08 * g, 1, 1);
+      put(0, 0.05 * f, 7 * g, 3.4 * g, 0.9 * g, 1, 1, 0.035 * f, 1); put(0, 0.035 * f, 4.5 * g, 1.7 * g, 0.3 * g, 1, 1, 0.085 * f, 2);
       fx.light(m[0], m[1], m[2], 8 * big, 1, 0.65, 0.3, 6, 0.05);
     }
   }

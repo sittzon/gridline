@@ -7,8 +7,10 @@ import { mat4 } from '/fieldkit/core/math.js';
 const BRASS_CASE = [0.78, 0.56, 0.22];   // (a spent case's brass, MAT.BRASS)
 const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3, FLAKE: 4, LEAF: 5, BEAM: 6 };   // FLAKE: a tumbling scrap (paper, grit) carried by the wind; LEAF: the same, leaf-shaped; BEAM: a searchlight's shaft (a cone along its velocity, PART_VS / PART_FS)
 // the muzzle flash's colours (constants: spawn copies them) and the one options object its particles go through (part)
-const MZ_STAR = [10, 6.5, 2.6], MZ_STAR1 = [4, 1.5, 0.35], MZ_GLOW = [3.2, 1.9, 0.6], MZ_HOT = [9, 5.5, 1.8], MZ_RED = [6, 2.6, 0.6], MZ_PETAL = [6, 3, 0.8];
-const MZ_BRAKE = [7, 3.5, 1], MZ_BRAKE_GLOW = [2.4, 1.2, 0.35], MZ_SMOKE_BIG = [0.6, 0.58, 0.55], MZ_SMOKE = [0.55, 0.55, 0.55];
+const MZ_STAR = [9, 5.2, 1.7], MZ_STAR1 = [3.5, 1.2, 0.25], MZ_GLOW = [0.42, 0.21, 0.06], MZ_FIRE = [[8, 4.4, 1.3], [5.5, 2.4, 0.5], [3.5, 1.2, 0.2]], MZ_FIRE1 = [1.2, 0.3, 0.04], MZ_HOT = [6, 3.2, 0.9], MZ_PETAL = [4.5, 2, 0.45];
+const CN_STAR = [12, 7, 2.4], CN_GLOW = [1.1, 0.55, 0.16], CN_FIRE = [9, 4.2, 1.1], CN_FIRE1 = [1.6, 0.4, 0.05];
+const RUBBLE = [0, 0, 0], MZ_HALO = [0, 0, 0];
+const MZ_BRAKE = [5.5, 2.6, 0.7], MZ_BRAKE_GLOW = [3.5, 1.5, 0.35], MZ_SMOKE_BIG = [0.35, 0.34, 0.33], MZ_SMOKE = [0.34, 0.34, 0.35];
 const FX_O = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, type: 0, add: 0, s0: 1, s1: undefined, life: 1, c0: null, c1: null, a: 1, drag: 0, stretch: 0,
   keep: false, scene: false, weather: false, uncapped: false, rot: undefined, rv: undefined, grav: 0, fadeIn: 0, ground: false };
 export const LEAF = P_TYPE.LEAF;
@@ -135,33 +137,38 @@ export class Effects {
     if (lod < 2) {
       let sx = -dz, sz = dx; const h = Math.hypot(sx, sz) || 1; sx /= h; sz /= h;   // (across the barrel, level)
       const ux = -sz * dy, uy = sz * dx - sx * dz, uz = sx * dy;   // (and up across it)
-      // the core: a hot star just out of the muzzle, a glow round it
-      this.part(x + dx * 0.08 * s, y + dy * 0.08 * s, z + dz * 0.08 * s, 0, 0, 0, P_TYPE.STAR, 1, 0.2 * s, 0.34 * s, 0.05, MZ_STAR, MZ_STAR1, 1, 0, 0);
-      this.part(x, y, z, 0, 0, 0, P_TYPE.GLOW, 1, 0.5 * s, 0.25 * s, 0.07, MZ_GLOW, null, 1, 0, 0);
-      // the flame tongue out along the barrel: streaks of a few lengths, the longer ones thinner, redder (lite: the hottest)
+      const f = s * (0.72 + 0.5 * Math.random());   // (no two shots alike: a burst flickers)
+      // the core: a hot ragged burst just out of the muzzle, a soft halo round it (a bright glow alone clipped to a white ball)
+      this.part(x + dx * 0.07 * s, y + dy * 0.07 * s, z + dz * 0.07 * s, 0, 0, 0, P_TYPE.STAR, 1, 0.2 * f, 0.36 * f, 0.05, MZ_STAR, MZ_STAR1, 1, 0, 0);
+      // (the halo grows with the distance, so that far off a shooter's flash shows as well as it always has: measured at 20 and 50 m, day and night)
+      const e = this.flashEye, far = e ? Math.min(1, Math.max(0, (Math.hypot(x - e[0], y - e[1], z - e[2]) - 8) / 12)) : 0, wide = 1 + far * 0.25, g = 1 + far * 0.55, G = MZ_HALO;
+      G[0] = MZ_GLOW[0] * g; G[1] = MZ_GLOW[1] * g; G[2] = MZ_GLOW[2] * g;
+      this.part(x, y, z, 0, 0, 0, P_TYPE.GLOW, 1, 0.72 * s * wide, 0.4 * s * wide, 0.07, G, null, 1, 0, 0);
+      // the flame: ragged billows of it out along the barrel, each smaller, redder and quicker than the last (lite: the first)
       for (let i = 0, n = lod ? 1 : 3; i < n; i++) {
-        const k = (0.7 + i * 0.5 + Math.random() * 0.3) * s;
-        this.part(x + dx * 0.08, y + dy * 0.08, z + dz * 0.08, dx * 20 * k, dy * 20 * k, dz * 20 * k, P_TYPE.STREAK, 1, (0.075 - i * 0.018) * s, undefined, 0.035, i === 0 ? MZ_HOT : MZ_RED, null, 1, 0, (0.16 + i * 0.13) * s);
+        const k = (0.1 + i * 0.13) * f, v = (3 + i * 3) * s;
+        this.part(x + dx * k, y + dy * k, z + dz * k, dx * v + rnd(-0.6, 0.6), dy * v + rnd(-0.4, 0.6), dz * v + rnd(-0.6, 0.6), P_TYPE.SMOKE, 1, (0.13 - i * 0.03) * f, (0.2 - i * 0.035) * f, 0.055 + i * 0.008, MZ_FIRE[i], MZ_FIRE1, 1, 0, 0);
       }
       if (!lod) {
-        // short petals across it: the flash's star from the side
-        const a0 = Math.random() * Math.PI / 2;
-        for (let i = 0; i < 4; i++) {
-          const a = a0 + i * Math.PI / 2, c = Math.cos(a) * 4 * s, n = Math.sin(a) * 4 * s;
-          this.part(x + dx * 0.06, y + dy * 0.06, z + dz * 0.06, sx * c + ux * n + dx * 2, uy * n + dy * 2, sz * c + uz * n + dz * 2, P_TYPE.STREAK, 1, 0.035 * s, undefined, 0.025, MZ_PETAL, null, 1, 0, 0.07 * s);
+        // the gas jet down the middle, and short petals across it through the flash hider's slots, of uneven length
+        this.part(x + dx * 0.08, y + dy * 0.08, z + dz * 0.08, dx * 20 * f, dy * 20 * f, dz * 20 * f, P_TYPE.STREAK, 1, 0.032 * s, undefined, 0.035, MZ_HOT, null, 1, 0, 0.2 * f);
+        const a0 = Math.random() * 6.28;
+        for (let i = 0; i < 3; i++) {
+          const a = a0 + i * 2.09 + rnd(-0.4, 0.4), l = rnd(0.4, 1.3), c = Math.cos(a) * 4 * s, n = Math.sin(a) * 4 * s;
+          this.part(x + dx * 0.06, y + dy * 0.06, z + dz * 0.06, sx * c + ux * n + dx * 3, uy * n + dy * 3, sz * c + uz * n + dz * 3, P_TYPE.STREAK, 1, 0.026 * s, undefined, 0.025, MZ_PETAL, null, 1, 0, 0.07 * s * l);
         }
       }
       if (big) {   // the muzzle brake: jets of flame and smoke out to either side
         if (!lod) for (let sd = -1; sd <= 1; sd += 2) {
           this.part(x + dx * 0.05, y + dy * 0.05, z + dz * 0.05, sx * sd * 9 + dx * 3, dy * 3, sz * sd * 9 + dz * 3, P_TYPE.STREAK, 1, 0.08, undefined, 0.05, MZ_BRAKE, null, 1, 0, 0.35);
-          this.part(x + sx * sd * 0.3, y, z + sz * sd * 0.3, 0, 0, 0, P_TYPE.GLOW, 1, 0.4, 0.15, 0.06, MZ_BRAKE_GLOW, null, 1, 0, 0);
+          this.part(x + sx * sd * 0.3, y, z + sz * sd * 0.3, 0, 0, 0, P_TYPE.SMOKE, 1, 0.16, 0.3, 0.06, MZ_BRAKE_GLOW, MZ_FIRE1, 1, 0, 0);
         }
         for (let i = 0, n = lod ? 2 : 5; i < n; i++) {
-          const sd = i < 2 ? (i ? 1 : -1) * rnd(2, 4) : rnd(-0.6, 0.6), f = i < 2 ? rnd(0.5, 1.5) : rnd(3, 7);
-          this.part(x, y, z, dx * f + sx * sd, dy * f + rnd(0.2, 0.7), dz * f + sz * sd, P_TYPE.SMOKE, 0, 0.2, rnd(1.0, 1.6), rnd(1.0, 1.8), MZ_SMOKE_BIG, null, 0.28, 3, 0);
+          const sd = i < 2 ? (i ? 1 : -1) * rnd(2, 4) : rnd(-0.6, 0.6), v = i < 2 ? rnd(0.5, 1.5) : rnd(3, 7);
+          this.part(x, y, z, dx * v + sx * sd, dy * v + rnd(0.2, 0.7), dz * v + sz * sd, P_TYPE.SMOKE, 0, 0.2, rnd(1.0, 1.6), rnd(1.0, 1.8), MZ_SMOKE_BIG, null, 0.36, 3, 0);
         }
       } else if (!lod) for (let i = 0; i < 2; i++) {
-        this.part(x, y, z, dx * rnd(1, 3) + rnd(-0.3, 0.3), dy * 2 + rnd(0.2, 0.6), dz * rnd(1, 3) + rnd(-0.3, 0.3), P_TYPE.SMOKE, 0, 0.08, 0.5, rnd(0.6, 1.1), MZ_SMOKE, null, 0.16, 2.5, 0);
+        this.part(x, y, z, dx * rnd(1, 3) + rnd(-0.3, 0.3), dy * 2 + rnd(0.2, 0.6), dz * rnd(1, 3) + rnd(-0.3, 0.3), P_TYPE.SMOKE, 0, 0.08, 0.5, rnd(0.6, 1.1), MZ_SMOKE, null, 0.22, 2.5, 0);
       }
     }
     this.light(x + dx * 0.3, y + dy * 0.3, z + dz * 0.3, 7 * s, 1, 0.68, 0.32, big ? 9 : 5, big ? 0.07 : 0.06);
@@ -281,7 +288,8 @@ export class Effects {
   }
 
   // A block that lost its support: falls intact (tipping a little), then shatters where it lands.
-  fallBlock(b, blast, yaw = 0) {   // yaw: a turned building's (shared/frames.js), whose block keeps its own size
+  // of: the middle of what's coming down (collapseOf), which its dust rolls out from
+  fallBlock(b, blast, yaw = 0, of = null) {   // yaw: a turned building's (shared/frames.js), whose block keeps its own size
     const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
     const lo = b.lmin || b.min, hi = b.lmax || b.max, sx = hi[0] - lo[0], sy = hi[1] - lo[1], sz = hi[2] - lo[2];
     const bridge = b.kind === 11;   // KIND.BRIDGE: plank deck sections and railings
@@ -291,10 +299,37 @@ export class Effects {
     if (blast) { const dx = cx - blast[0], dz = cz - blast[1], l = Math.hypot(dx, dz) || 1; if (l < 20) { px = dx / l * (1.2 - l / 20); pz = dz / l * (1.2 - l / 20); } }
     if (this.debris.length >= this.maxDebris) this.debris.shift();
     this.debris.push({ x: cx, y: cy, z: cz, vx: px + rnd(-0.3, 0.3), vy: rnd(-0.5, 0), vz: pz + rnd(-0.3, 0.3), sx, sy, sz, color: col, mat, life: 30, max: 30,
-      yaw, pitch: 0, roll: 0, wy: rnd(-0.4, 0.4), wp: rnd(-1.4, 1.4), wr: rnd(-1.4, 1.4), rest: false, falling: true, kind: b.kind });
+      yaw, pitch: 0, roll: 0, wy: rnd(-0.4, 0.4), wp: rnd(-1.4, 1.4), wr: rnd(-1.4, 1.4), rest: false, falling: true, kind: b.kind, of });
+  }
+  // the middle and reach of the blocks that fall together ([x, z, r]): null for a few loose ones
+  collapseOf(boxes) {
+    if (boxes.length < 6) return null;
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (const b of boxes) { x0 = Math.min(x0, b.min[0]); x1 = Math.max(x1, b.max[0]); z0 = Math.min(z0, b.min[2]); z1 = Math.max(z1, b.max[2]); }
+    return [(x0 + x1) / 2, (z0 + z1) / 2, Math.max(2, Math.hypot(x1 - x0, z1 - z0) / 2)];
+  }
+  // broken masonry's dust: mostly the grey of the mortar and plaster in it, a little of the block's own colour (in its
+  // full colour a house came down in a white cloud under a pink one, off its roof tiles), k its light
+  rubbleDust(col, k = 1) {
+    const g = 0.13 + 0.2 * (col[0] * 0.3 + col[1] * 0.59 + col[2] * 0.11), o = RUBBLE;
+    o[0] = (g * 1.04 + col[0] * 0.09) * k; o[1] = (g * 0.98 + col[1] * 0.09) * k; o[2] = (g * 0.88 + col[2] * 0.09) * k;
+    return o;
+  }
+  // a block come down with what it's part of (of: collapseOf): its dust squeezed out along the ground, away from the
+  // middle, a wall of it that rolls out, slows and hangs; a loose block's just puffs up where it lies
+  landDust(d, floor) {
+    const of = d.of, s = Math.min(1, Math.sqrt(d.sx * d.sy * d.sz) / 0.8);
+    let ox = 0, oz = 0, k = 1;
+    if (of) { ox = d.x - of[0]; oz = d.z - of[1]; const l = Math.hypot(ox, oz) || 1, r = l / of[2]; k = this.puffLight(ox, 1, oz, of[2]); ox *= (0.35 + r) / l; oz *= (0.35 + r) / l; }
+    const c = this.rubbleDust(d.color, k);
+    for (let i = 0; i < 2; i++) {
+      const v = of ? rnd(3, 8) : 0;
+      this.spawn({ x: d.x + rnd(-1, 1) * d.sx * 0.5, y: floor + rnd(0.3, 0.9), z: d.z + rnd(-1, 1) * d.sz * 0.5, vx: ox * v + rnd(-1.5, 1.5), vy: rnd(0.2, 0.9), vz: oz * v + rnd(-1.5, 1.5),
+        type: P_TYPE.SMOKE, s0: 0.9 * s + 0.3, s1: (of ? rnd(3.6, 5.6) : rnd(2.4, 3.6)) * (0.5 + 0.5 * s), life: of ? rnd(4, 8) : rnd(2, 3.5), c0: c, a: 0.62, drag: 1.3, grav: 0.05, fadeIn: 0.04 });
+    }
   }
 
-  destroyBlock(b) {
+  destroyBlock(b, dust = 5) {   // (dust: its puffs; landing, landDust's are enough)
     const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
     const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
     const col = b.kind === 1 ? [0.5, 0.22, 0.15] : b.kind === 2 ? [0.5, 0.36, 0.2] : b.kind === 3 ? [0.56, 0.5, 0.35] : (b.color || [0.75, 0.72, 0.66]);
@@ -305,10 +340,10 @@ export class Effects {
       this.chunk(cx + rnd(-sx, sx) * 0.35, cy + rnd(-sy, sy) * 0.35, cz + rnd(-sz, sz) * 0.35, rnd(-3, 3), rnd(0, 4), rnd(-3, 3),
         Math.max(0.08, sx * fx), Math.max(0.08, sy * fy), Math.max(0.08, sz * fz), col, mat, rnd(6, 10));
     }
-    const dc = [col[0] * 0.9, col[1] * 0.88, col[2] * 0.85];
-    for (let i = 0; i < 5; i++) {
+    const dc = this.rubbleDust(b.kind === 1 ? [0.5, 0.3, 0.24] : col);
+    for (let i = 0; i < dust; i++) {
       this.spawn({ x: cx + rnd(-sx, sx) * 0.5, y: cy + rnd(-sy, sy) * 0.4, z: cz + rnd(-sz, sz) * 0.5, vx: rnd(-1, 1), vy: rnd(0.2, 1.2), vz: rnd(-1, 1), type: P_TYPE.SMOKE,
-        s0: 0.8, s1: rnd(2.5, 4), life: rnd(2, 4), c0: dc, a: 0.6, drag: 1.5 });
+        s0: 0.8, s1: rnd(2.5, 4), life: rnd(2, 4), c0: dc, a: 0.68, drag: 1.5 });
     }
   }
 
@@ -727,8 +762,14 @@ export class Effects {
   }
   cannonBlast(x, y, z, dx, dy, dz) {
     this.light(x + dx, y + dy, z + dz, 25, 1, 0.6, 0.3, 30, 0.12);
-    this.spawn({ x: x + dx * 0.5, y: y + dy * 0.5, z: z + dz * 0.5, type: P_TYPE.STAR, add: 1, s0: 1.4, s1: 2.2, life: 0.08, c0: [14, 9, 4] });
-    this.spawn({ x: x + dx * 1.5, y: y + dy * 1.5, z: z + dz * 1.5, type: P_TYPE.GLOW, add: 1, s0: 2.5, s1: 1, life: 0.1, c0: [8, 4, 1.5] });
+    let sx = -dz, sz = dx; const h = Math.hypot(sx, sz) || 1; sx /= h; sz /= h;   // (across the barrel, level)
+    this.part(x + dx * 0.3, y + dy * 0.3, z + dz * 0.3, 0, 0, 0, P_TYPE.STAR, 1, 0.9, 1.7, 0.08, CN_STAR, CN_FIRE1, 1, 0, 0);
+    this.part(x + dx, y + dy, z + dz, 0, 0, 0, P_TYPE.GLOW, 1, 3.4, 2, 0.11, CN_GLOW, null, 1, 0, 0);
+    // a ragged ball of burning gas driven out ahead, reddening as it goes, and a jet of it out of each side of the brake
+    for (let i = 0; i < 8; i++) {
+      const k = i / 7, v = 5 + k * 22 + rnd(-2, 2), side = i < 4 ? 0 : (i & 1 ? 1 : -1) * rnd(3, 7);
+      this.part(x + dx * (0.3 + k * 1.2), y + dy * (0.3 + k * 1.2), z + dz * (0.3 + k * 1.2), dx * v + sx * side + rnd(-1.5, 1.5), dy * v + rnd(-1, 2), dz * v + sz * side + rnd(-1.5, 1.5), P_TYPE.SMOKE, 1, rnd(0.45, 0.7), rnd(0.9, 1.4), rnd(0.09, 0.17), CN_FIRE, CN_FIRE1, 1, 4, 0);
+    }
     for (let i = 0; i < 14; i++) {
       const a = Math.random() * Math.PI * 2, v = rnd(2, 6);
       this.spawn({ x: x + dx * 0.4, y: y + dy * 0.4, z: z + dz * 0.4, vx: dx * rnd(4, 14) + Math.cos(a) * v, vy: dy * 6 + Math.sin(a) * v * 0.5, vz: dz * rnd(4, 14) + Math.sin(a) * v,
@@ -885,9 +926,7 @@ export class Effects {
         for (const b of hits) if (b.kind !== 5 && map.alive[b.id] && b.max[1] <= bottom + 0.35) floor = Math.max(floor, b.max[1]);
         if (bottom <= floor) {
           const hb = { min: [d.x - d.sx / 2, floor, d.z - d.sz / 2], max: [d.x + d.sx / 2, floor + d.sy, d.z + d.sz / 2], kind: d.kind, color: d.color };
-          this.destroyBlock(hb);
-          for (let k = 0; k < 6; k++) this.spawn({ x: d.x + rnd(-1, 1) * d.sx * 0.6, y: floor + 0.2, z: d.z + rnd(-1, 1) * d.sz * 0.6, vx: rnd(-2.5, 2.5), vy: rnd(0.3, 1.2), vz: rnd(-2.5, 2.5),
-            type: P_TYPE.SMOKE, s0: 0.6, s1: rnd(2.5, 4.5), life: rnd(2.5, 4.5), c0: [0.42, 0.38, 0.32], a: 0.5, drag: 1.8 });
+          this.destroyBlock(hb, 0); this.landDust(d, floor);
           this.landed.push({ x: d.x, y: floor, z: d.z, k: Math.min(1, -d.vy / 8) });
           this.debris.splice(i, 1);
         }

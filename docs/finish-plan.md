@@ -76,8 +76,8 @@ regression over 0.5 ms on the M1 and none on the Intel laptop.
 3. **The effects pass** in the lab's Effects tab, in order of use: muzzle flash, impacts by surface (the chips are
    plain cubes), blasts in stages, collapse dust, vehicle fires. (M) *Done 12-25:* smoke and dust lit as balls,
    not discs; the grenade's screen, steam and bullet dust no longer flat white at noon; skewed chips and a jet of dust;
-   an explosion's fire before its smoke; the doubled `wreckFire`. *Left:* muzzle flash, collapse dust, a look at each in
-   the lab.
+   an explosion's fire before its smoke; the doubled `wreckFire`; ragged muzzle flashes and cannon blasts, as easy to
+   spot at range as before; a falling house's dust rolling out along the ground. *Left:* a rating of each in the lab.
 4. **Rumble** on gamepads. (S)
 5. **A mix pass** on a laptop's and a phone's speakers: own weapon and near threats over everything. (S)
 
