@@ -5,9 +5,15 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { readModels, floatsOf } from '../tools/blender/model-packs.js';
 import { quantizeMesh } from '../fieldkit/assets/meshpack.js';
 import { Sheets } from '../public/js/sheets.js';
+const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });   // (the browser's absolute imports)
+globalThis.window ??= globalThis;
+const { Renderer } = await import('../public/js/renderer.js');
 
 const dir = fileURLToPath(new URL('../public/models/', import.meta.url)), M = readModels(dir), man = JSON.parse(readFileSync(dir + 'models.json'));
 const sheeted = Object.entries(man.meshes).filter(([, e]) => e.sheet);
@@ -68,7 +74,7 @@ test('no part is baked over another\'s place on the sheet', () => {
 
 test('every mesh a sheeted vehicle\'s drawing asks for is there', () => {   // (one that isn't is drawn as a box: a jeep's tail lamps, a red block under it)
   const src = readFileSync(new URL('../public/js/models.js', import.meta.url), 'utf8');
-  for (const [fn, sheets, least] of [['sheetChassis', ['mbt', 'mbtb', 'ifv', 'ifvb'], 7], ['writeSheetTank', ['mbt', 'mbtb'], 3], ['writeSheetIfv', ['ifv', 'ifvb'], 3], ['writeSheetFlak', ['flak', 'flakb'], 3], ['writeSheetJeep', ['jp', 'jpb'], 5]]) {
+  for (const [fn, sheets, least] of [['sheetChassis', ['mbt', 'mbtb', 'ifv', 'ifvb'], 7], ['writeSheetTank', ['mbt', 'mbtb'], 3], ['writeSheetIfv', ['ifv', 'ifvb'], 3], ['writeSheetFlak', ['flak', 'flakb'], 3], ['writeSheetJeep', ['jp', 'jpb'], 5], ['writeSheetBoat', ['pb'], 6], ['writeSheetNest', ['gn'], 3]]) {
     const a = src.indexOf(`function ${fn}(`), body = src.slice(a, src.search(new RegExp(`(?<=function ${fn}\\([^]*?)\\n}`)));
     assert.ok(a > 0 && body.length > 400, fn);
     const own = [...body.matchAll(/(?:M\(|K\.sheet, )'(_\w+)'/g)].map((m) => m[1]), shared = [...body.matchAll(/lm\('(\w+)'\)/g)].map((m) => m[1]);
@@ -79,6 +85,29 @@ test('every mesh a sheeted vehicle\'s drawing asks for is there', () => {   // (
   const from = src.indexOf('if (v.type === 7) {'), hc = src.slice(from, src.indexOf('\n  }', from)), own = [...hc.matchAll(/K\.sheet, '(_\w+)'/g)].map((m) => m[1]), shared = [...hc.matchAll(/lm\('(hc_\w+)'\)/g)].map((m) => m[1]);
   assert.ok(from > 0 && new Set(own).size >= 3 && shared.length === 2, `the HC-40: ${own} ${shared}`);
   for (const n of [...shared, ...own.flatMap((o) => ['hc' + o, 'hcb' + o])]) for (const l of ['', '_l1', '_l2']) assert.ok(man.meshes[n + l], `the HC-40: ${n + l}`);
+});
+
+test('a vehicle both sides drive has every mesh under its second name too, on the same buffers', async () => {   // (the glass and the lamps lie on no sheet: the Kessar boat's were drawn as boxes)
+  const made = [], gl = new Proxy({}, { get: (_, k) => (k === 'createBuffer' ? () => { made.push(1); return { n: made.length }; } : /^[A-Z_\d]+$/.test(String(k)) ? k : () => {}) });
+  const lists = () => ({ at: new Map() }), R = Object.assign(Object.create(Renderer.prototype), { gl, shapeBufs: [], shapeRadius: [], meshRadius: {}, shapeLod: [], shapeFar: [], propSets: {}, prepareProps() {}, dynShapes: lists(), viewShapes: lists(), stillShapes: lists() });
+  const raf = globalThis.requestAnimationFrame; globalThis.requestAnimationFrame ??= (f) => setTimeout(f, 0);
+  try {
+    let bytes = 0;
+    for (const [one, two] of [['pb', 'pbb'], ['gn', 'gnb']]) {
+      const names = Object.keys(man.meshes).filter((n) => n.startsWith(one + '_')), given = {};
+      for (const n of names) { const e = man.meshes[n], d = M.data(n), mesh = { floats: floatsOf(e), sheet: e.sheet, verts: floats(d), idx: ints(e, d), min: e.min, max: e.max }; given[n] = mesh; bytes += quantizeMesh(mesh).data.byteLength; }
+      assert.ok(names.length >= 9, `${one}: ${names.length}`);
+      const moved = await R.installMeshes(given);
+      for (const n of names) {
+        const t = two + n.slice(one.length), a = R.shapeBufs[R.meshIds[n]], b = R.shapeBufs[R.meshIds[t]];
+        assert.ok(b, `${t} is there`); assert.notEqual(a, b, t);
+        assert.ok(a.vb === b.vb && a.ib === b.ib && a.count === b.count && a.sheet === b.sheet, `${t}: ${n}'s buffers`);
+        assert.deepEqual([a.stripe, b.stripe], man.meshes[n].sheet ? [0, 1] : [0, 0], t);
+        assert.ok(moved.includes(t) && R.shapeRadius[R.meshIds[t]] === R.shapeRadius[R.meshIds[n]], t);
+      }
+    }
+    assert.equal(R.meshBytes, bytes, 'the second name takes no memory'); assert.equal(made.length, Object.keys(R.meshIds).length, 'two buffers a mesh, none for its second name');
+  } finally { if (raf) globalThis.requestAnimationFrame = raf; else delete globalThis.requestAnimationFrame; }
 });
 
 test('a phone gets the half-size maps the build compressed; a desktop the half-size first and the full ones when due', async () => {

@@ -152,6 +152,7 @@ const ZERO24 = new Float32Array(24), ZERO12 = new Float32Array(12);
 // prop draw distances (m): small furniture inside houses fades first, landmarks last
 // props too small or flat to cast a shadow worth its triangles (ferns alone are ~600k)
 const STRIPED = new Set(['mbtb', 'ahb', 'jpb', 'ifvb', 'flakb', 'hcb']);   // the sheet vehicles (their meshes' prefix) that wear tiger stripe (SHEET_FS uStripe): the Kessar Republic's
+const STRIPED_TOO = { pb: 'pbb', gn: 'gnb' };   // the sheet vehicles both sides use (the boat, the nests): each mesh has a second name that draws the same buffers in tiger stripe
 const NO_SHADOW = new Set(['fern', 'rug', 'rug_border', 'picture', 'picture_frame', 'books', 'well_water', 'trough_water', 'shrine_icon', 'chapel_dark']);
 const PROP_DIST = { fern: 40, log: 160, stump: 110, table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, stove: 70, stove_brass: 40, dresser: 70, dresser_ware: 45, wardrobe: 80, sofa: 70, armchair: 65, rug: 50, rug_border: 40, crate: 90, sacks: 70, workbench: 70, workbench_iron: 40, picture: 45, picture_frame: 50, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260,
   lighthouse: 600, lighthouse_band: 600, lighthouse_metal: 400, lighthouse_glass: 400, windmill: 600, windmill_trim: 200, windmill_cap: 600, windmill_sails: 500, windmill_canvas: 500,
@@ -1326,6 +1327,8 @@ export class Renderer {
       this.meshBytes = (this.meshBytes || 0) + (q ? q.data.byteLength : mesh.verts.byteLength);
       this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id; fresh.push(name);
+      const p = name.split('_')[0];   // (its glass and lamps too, which lie on no sheet)
+      if (STRIPED_TOO[p]) { const n = STRIPED_TOO[p] + name.slice(p.length); ids[n] = this.shapeBufs.length; this.shapeRadius[ids[n]] = this.shapeRadius[id]; this.shapeBufs.push({ ...this.shapeBufs[id], stripe: mesh.sheet ? 1 : 0 }); fresh.push(n); }
       if (performance.now() - batchStart > 4) {
         await new Promise(requestAnimationFrame);
         batchStart = performance.now();

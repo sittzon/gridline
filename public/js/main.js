@@ -9583,7 +9583,7 @@ function writeRider(p, yaw, pitch) {
   } else if (VDEF[rv.type].fixed) {   // at an emplacement: both hands on the gun as it traverses (the HMG's spade grips, the TOW's handles)
     mat4.compose(wheelM1, 0, rv.type === VT.HMG ? 1.0 : 1.05, 0, rv.turret - rv.yaw, rv.gun || 0, 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
-    const z = rv.type === VT.HMG ? 0.35 : 0.4, y = rv.type === VT.HMG ? 0.06 : 0.02, x = rv.type === VT.HMG ? 0.08 : 0.16;
+    const z = rv.type === VT.HMG ? 0.5 : 0.4, y = 0.02, x = rv.type === VT.HMG ? 0.075 : 0.16;   // (the nest's gun is the jeep's)
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, x, y, z, wheelR), l: mat4.transformPoint(wheelM, -x, y, z, wheelL) };
   } else if (rv.type === VT.TANK && p.seat === 1) {   // the tank's loader mans the roof gun from the open hatch
     mat4.compose(wheelM1, TANK_TURRET[0], TANK_TURRET[1], TANK_TURRET[2], rv.turret - rv.yaw, 0, 0, 1, 1, 1);
