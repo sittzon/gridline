@@ -209,18 +209,20 @@ def fronts():   # what's alike on both sides of the bow
             prism('paint', [(z, y - 0.09), (z, y + 0.09), (z + d * 0.055, y + 0.09), (z + d * 0.12, y + 0.03), (z + d * 0.12, y - 0.03), (z + d * 0.055, y - 0.08)], 'x', x + dx - 0.014, x + dx + 0.014, 0.005); [weld([(x + dx + e, y - 0.085, z + d * 0.004), (x + dx + e, y + 0.085, z + d * 0.004)], 0.007) for e in (-0.017, 0.017)]
         shackle((x, y, z + d * 0.082), (0, -0.88, d * 0.42), 0.115, 0.017, 0.135)
 
-def slab(z0, z1):
+def slab(z0, z1, marks=()):
     """an applique plate on the hull's side, under the glacis's line where it runs forward; its bolts sunk in cups"""
     top = lambda z: min(1.665, 1.75 + min(0, z + 1.5) * 0.4 - 0.09)
-    prism('paint', [(z0, 1.165), (z1, 1.165), (z1, top(z1))] + [(z0, top(z0))], 'x', 1.618, 1.67, 0.011, 3)
+    prism('paint', [(z0, 1.165), (z1, 1.165), (z1, top(z1))] + [(z0, top(z0))], 'x', 1.618, 1.67, 0.011, 3, marks=() if hi() else marks)
     for z in (z0 + 0.075, (z0 + z1) / 2, z1 - 0.075):
         for y in (1.215, top(z) - 0.06):
             if y > 1.2: lathe('paint', [(0.027, 0), (0.025, 0.005), (0.016, 0.006)], along((1.6695, y, z), (1, 0, 0)), 20); bolt((1.673, y, z), (1, 0, 0), 0.0125)
     if top(z0) > 1.4: handle((1.67, 1.44, (z0 + z1) / 2 - 0.05), (1.67, 1.44, (z0 + z1) / 2 + 0.05), (1, 0, 0), 0.032, 0.0065)
 
+L = lambda *v: v[kit.Q]   # (near, middle, far)
+NUMBER = ((-0.895, -0.565, 1.32, 1.5),)   # (where it's written, z and y)
 def sides_():
     """the hull's side: applique plates, firing ports with their vision blocks, skirts"""
-    slab(-2.46, -1.9); slab(-1.1, -0.36); slab(-0.33, 0.2)
+    slab(-2.46, -1.9); slab(-1.1, -0.36, L(NUMBER, NUMBER, ()) if not hi() else ()); slab(-0.33, 0.2)
     for z in (0.5, 1.28, 2.06):   # a firing port: a bolted cone, the ball in it, a plug on a chain; its vision block on the roof's edge
         F = along((1.618, 1.38, z), (1, 0, 0)); lathe('paint', [(0.118, 0), (0.118, 0.014), (0.108, 0.02), (0.096, 0.021), (0.084, 0.052), (0.07, 0.058), (0.056, 0.05)], F, 44); lathe('gear', [(0.06, 0.03), (0.052, 0.056), (0.034, 0.066), (0, 0.068)], F, 32); lathe('gear', [(0.026, 0.064), (0.026, 0.082), (0.02, 0.088), (0, 0.089)], F, 20)
         for c, s in turn(6, 0.107, 0.3): bolt((1.636, 1.38 + c, z + s), (1, 0, 0), 0.0068)
@@ -326,7 +328,7 @@ def stern():   # what's alike on both sides of the ramp
     tube('gear', [(1.15, 1.63, z + 0.01), (1.15, 1.735, z + 0.085), (1.51, 1.735, z + 0.085), (1.51, 1.63, z + 0.01)], 0.0095, 0.03, 12); cyl('gear', (1.33, 1.735, z + 0.085), (1.33, 1.71, z + 0.02), 0.0065, None, 10)
     # the mud flap on its bracket
     box('gear', (1.35, 1.0, z + 0.02), (0.5, 0.05, 0.05), 0.006)
-    with stand(1): prism('rubber', [(1.08, 1.02), (1.62, 1.02), (1.62, 0.6), (1.58, 0.55), (1.12, 0.55), (1.08, 0.6)], 'z', z + 0.04, z + 0.053, 0.004)
+    with stand(1): prism('rubber', [(1.08, 1.02), (1.62, 1.02), (1.62, 0.6), (1.58, 0.55), (1.12, 0.55), (1.08, 0.6)], 'z', z + 0.04, z + 0.053, 0.004, marks=L(((1.25, 1.45, 0.91, 0.95),), (), ()) if not hi() else ())
     box('gear', (1.35, 1.0, z + 0.058), (0.54, 0.036, 0.008), 0.002); [bolt((1.12 + i * 0.092, 1.0, z + 0.062), (0, 0, 1), 0.008) for i in range(6)]; box('rubber', (1.35, 0.78, z + 0.055), (0.4, 0.12, 0.006), 0.003)
     # an aerial's foot on the roof's corner, a hoop round it
     aerial(1.34, 1.75, 2.4 + 0.42); tube('gear', [(1.2, 1.752, 2.66), (1.2, 1.84, 2.68), (1.48, 1.84, 2.68), (1.48, 1.752, 2.66)], 0.0095, 0.04, 12)

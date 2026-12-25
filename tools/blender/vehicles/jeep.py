@@ -80,6 +80,7 @@ def wheel():
         lathe('gear', [(0.041, 0.1155), (0.041, 0.121), (0.038, 0.1235), (0.022, 0.1235), (0.02, 0.121), (0, 0.121)], None, 36); box('gear', (0, 0, 0.126), (0.052, 0.013, 0.01), 0.003)
         tube('rubber', [(0.213, 0.0, 0.05), (0.206, 0.0, 0.07), (0.212, 0.0, 0.098)], 0.0042, 0.01, 10); cyl('steel', (0.212, 0, 0.096), (0.2135, 0, 0.106), 0.0034, None, 12, 0.0006)   # the valve
 
+MARKS = [(1.36, 1.6, 1.035, 1.215), (0.16, 0.4, 0.895, 1.075), (-0.86, -0.7, 0.884, 0.916), (1.9, 2.02, 1.018, 1.052)]   # what's written on the sides (marks(), z and y): the left number stands elsewhere than the right one
 # ---- the tub ---------------------------------------------------------------------------------------------------------------------------
 def tub():
     zc = (ZF + ZT) / 2
@@ -95,7 +96,7 @@ def tub():
     for s in (-1, 1):
         with side(s):
             out = [(ZF, YS), (RA - 0.52, YS)] + arc(RA, 0.43, AR, 156, 24, 20 if hi() else L(6, 4, 3)) + [(RA + 0.52, YS), (ZT, YS), (ZT, YB)] + (round_poly([(0.7, YB)] + hole + [(-0.8, YB)], [0, 0.03, 0.09, 0.09, 0.03, 0])[1:-1] if hi() else hole) + [(ZF, YB)]
-            with stand(): prism('paint', out, 'x', W - T, W, 0.004)
+            with stand(): prism('paint', out, 'x', W - T, W, 0.004, marks=L(MARKS, MARKS[:2], ()) if not hi() else ())
             # the arch: a flare riveted on, its edge rolled
             a, b = AR + 0.001, AR + 0.017
             with stand(1): prism('paint', arc(RA, 0.43, b, 160, 20, 28 if hi() else L(8, 5, 3)) + arc(RA, 0.43, a, 160, 20, 28 if hi() else L(8, 5, 3))[::-1], 'x', W - 0.01, W + 0.106, 0.0035)

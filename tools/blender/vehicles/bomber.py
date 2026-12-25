@@ -52,9 +52,10 @@ def fuselage():
                     e = (0, 0.33, 0.66, 1.0)
                     for p, q in zip(e, e[1:]): B.patch('paint', z0, z1, p, q, step=0.07); B.rivets(z0, z1, p, q, pitch=0.1)
             else:
-                zs = L((NOSE, -8.1, -6.6, -4.8, -2.5, 0.0, 2.3, 4.2, 6.0, 7.6), (NOSE, -7.4, -4.4, 0.0, 4.0, 7.6), (NOSE, -5.0, 1.0, 7.6)); us = L([i / 9 for i in range(10)], [i / 6 for i in range(7)], [i / 4 for i in range(5)])
+                zs = L((NOSE, -8.1, -6.6, -4.8, -2.5, 0.0, 0.4, 0.85, 2.3, 2.6, 3.2, 4.2, 5.95, 6.35, 7.6), (NOSE, -7.4, -4.4, 0.0, 4.0, 7.6), (NOSE, -5.0, 1.0, 7.6)); us = L([i / 9 for i in range(10)], [i / 6 for i in range(7)], [i / 4 for i in range(5)])
                 n = L((NOSE, -9.8, -10.35, -10.75, -11.02, -11.22), (NOSE, -10.2, -10.8, -11.22), (NOSE, -10.5, -11.22))[::-1]
-                B.low('glazed', n, us, ends=(1, 0)); B.low('paint', zs, us, marks=L(((5.2, 6.6, 0.0, 1.0),), ((5.2, 6.6, 0.0, 1.0),), ()), ends=(0, 0)); B.low('mark', L((7.6, 8.1, 8.6), BAND, BAND), us, ends=(0, 0)); B.low('paint', L((8.6, 9.8, 11.05), (8.6, 11.05), (8.6, 11.05)), us, ends=(0, 1))
+                B.low('glazed', n, us, ends=(1, 0)); B.low('paint', zs, us, marks=L(MARKS, MARKS[:1], ()), ends=(0, 0)); B.low('mark', L((7.6, 8.1, 8.6), BAND, BAND), us, ends=(0, 0)); B.low('paint', L((8.6, 9.8, 11.05), (8.6, 11.05), (8.6, 11.05)), us, ends=(0, 1))
+MARKS = ((5.2, 6.6, 0.0, 1.0), (5.97, 6.33, -0.42, -0.28), (0.42, 0.83, 0.97, 1.07), (2.62, 3.18, 1.23, 1.33))   # what's written on it: the number, its name, RESCUE, NO STEP
 def nose():
     """the bomb aimer's glazing, in three rings of panes, and the small windows behind it"""
     if hi():
