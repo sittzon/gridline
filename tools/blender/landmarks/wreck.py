@@ -165,11 +165,11 @@ def bay_wall(shut):
         for zm, k in q:
             grid('lining', [zm - 0.272, zm + 0.272, zm - 0.165, zm + 0.165], [v0, v1, WIN[2] - 0.225, WIN[2] + 0.225], [(zm - 0.165, zm + 0.165, WIN[2] - 0.225, WIN[2] + 0.225)], P, (-1, 0, 0))
             def loop(w, h, r, x): return [Vector((onwall(WIN[2] + b) + x, WIN[2] + b, zm + a)) for a, b in rrect(w, h, r, 0, 0, 7)]
-            K = [loop(0.375, 0.495, 0.12, 0.001), loop(0.37, 0.49, 0.118, -0.011), loop(0.335, 0.455, 0.105, -0.014), loop(0.30, 0.42, 0.095, -0.002), loop(0.27, 0.39, 0.085, 0.06)]; n = len(K[0])
+            K = [loop(0.375, 0.495, 0.12, 0.001), loop(0.37, 0.49, 0.118, -0.011), loop(0.335, 0.455, 0.105, -0.014), loop(0.30, 0.42, 0.095, -0.002), loop(0.27, 0.39, 0.085, 0.012)]; n = len(K[0])
             for a, b in zip(K, K[1:]): faces('lining', [p[:] for p in a + b], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], lambda c: Vector((c.x - 3.0, (WIN[2] - c.y) * (0.2 if b is K[1] else 8), (zm - c.z) * (0.2 if b is K[1] else 8))))
             if shut: faces('blind', [p[:] for p in loop(0.29, 0.41, 0.09, 0.028)], [tuple(range(n))], IN_); box('lining', (onwall(1.70) + 0.02, 1.70, zm), (0.014, 0.018, 0.09), 0.004)
             else:
-                Z = loop(0.24, 0.36, 0.075, 0.115); faces('lining', [p[:] for p in K[-1] + Z], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], lambda c: Vector((0, WIN[2] - c.y, zm - c.z))); faces('shade', [p[:] for p in Z], [tuple(range(n))], IN_)   # (its blind down as well, the day behind it: black panes hid a man's outline)
+                Z = loop(0.24, 0.36, 0.075, 0.022); faces('lining', [p[:] for p in K[-1] + Z], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], lambda c: Vector((0, WIN[2] - c.y, zm - c.z))); faces('shade', [p[:] for p in Z], [tuple(range(n))], IN_)   # (its blind down as well, near the lining: the game's own occlusion blackened a pane 11 cm deep, and black panes hid a man's outline)
         return
     pull('lining', WALL[:4] if kit.Q == 0 else [WALL[0], WALL[2], WALL[3]], [0, -BAY]) if kit.Q != 2 else None
     if kit.Q == 2: return pull('lining', [WALL[0], WALL[3], WALL[-1]], [0, -BAY])
@@ -177,7 +177,7 @@ def bay_wall(shut):
     if shut or kit.Q: return pull('lining', WALL[3:5], [0, -BAY])
     for zm, k in q:
         cell('lining', zm - 0.275, zm + 0.275, v0, v1, zm, WIN[2], octagon(0.30, 0.42, 0.07), P, IN_)
-        A = [Vector((onwall(WIN[2] + b), WIN[2] + b, zm + a)) for a, b in octagon(0.30, 0.42, 0.07)]; C_ = [TUBE(math.degrees(math.acos((WIN[2] + b - AX) / R_)), zm + a, -0.034) for a, b in octagon(0.24, 0.36, 0.06)]; faces('glass', [p[:] for p in C_], [tuple(range(8))], IN_)
+        A = [Vector((onwall(WIN[2] + b), WIN[2] + b, zm + a)) for a, b in octagon(0.30, 0.42, 0.07)]; C_ = [Vector((onwall(WIN[2] + b) + 0.022, WIN[2] + b, zm + a)) for a, b in octagon(0.24, 0.36, 0.06)]; faces('glass', [p[:] for p in C_], [tuple(range(8))], IN_)
         faces('lining', [p[:] for p in A + C_], [(i, (i + 1) % 8, 8 + (i + 1) % 8, 8 + i) for i in range(8)], lambda c: Vector((0, WIN[2] - c.y, zm - c.z)))
 def bay_bare(open_):
     """1.1 m of the wall with its lining gone: the skin's inside, two frames, stringers, what's left of its quilts and wires"""
@@ -190,7 +190,7 @@ def bay_bare(open_):
         for zm in (-0.275, -0.825):
             n = 32; lp = lambda w, h, r, o: [TUBE(math.degrees(math.acos((WIN[2] + b - AX) / R_)), zm + a, o) for a, b in rrect(w, h, r, 0, 0, 7)]; K = [lp(0.36, 0.48, 0.12, -0.0135), lp(0.35, 0.47, 0.115, -0.03), lp(0.28, 0.4, 0.09, -0.03), lp(0.24, 0.36, 0.075, -0.004)]
             for a, b in zip(K, K[1:]): faces('alu', [p[:] for p in a + b], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)], lambda c: Vector((-3.0, (WIN[2] - c.y) * 6, (zm - c.z) * 6)))
-            faces('glass', [p[:] for p in K[-1]], [tuple(range(n))], IN_)
+            faces('shade', [p[:] for p in K[-1]], [tuple(range(n))], IN_)
         for z0, w, f0, f1 in ((-0.29, 0.44, 121, 101), (-0.84, 0.42, 121, 97), (-0.3, 0.42, 67, 61)): drape('quilt', [TUBE(f, z0, -0.05) for f in np.linspace(f0, f1, 7)], (0, 0, 1), w)
         for k, (f, o) in enumerate(((112, 0.13), (110.5, 0.135), (109, 0.13), (90, 0.13))): wire([TUBE(f, 0, -o), TUBE(f + 0.6, -0.4, -o - 0.012), TUBE(f - 0.4, -0.8, -o), TUBE(f, -BAY, -o)], 0.011 if k < 3 else 0.019, 'wire')
         wire([TUBE(64, 0, -0.14), TUBE(64, -BAY, -0.14)], 0.03, 'alu'); return
@@ -387,11 +387,11 @@ def front(z0, z1):
     for s in (1, -1): faces('bin', [(s * x, y, z0 - 0.002) for x, y in (*TOP[:4], (1.55, 2.5))], [(0, 1, 2, 3, 4)], lambda _: FWD)   # the lockers' ends
     if not hi(): return
     for s in (1, -1):   # the door's inside
-        zd = -17.2; pull_ = lambda m, p, a, b: faces(m, [(s * x, y, z) for z in (a, b) for x, y in p], [(i, i + 1, len(p) + i + 1, len(p) + i) for i in range(len(p) - 1)], lambda c: (-c.x, 0.5, 0)); pull_('bin', [(1.59, 0.38), (1.655, 0.62), (1.775, 1.0), (1.82, 1.45), (1.76, 2.15)], zd - 0.43, zd + 0.43); [pull_('dark', [(x - 0.003, y) for x, y in WALL], zd + q * 0.44 - 0.006, zd + q * 0.44 + 0.006) for q in (-1, 1)]; box('alu', (s * 1.73, 1.25, zd), (0.05, 0.09, 0.4), 0.015); box('dark', (s * 1.78, 1.78, zd), (0.05, 0.24, 0.2), 0.03); box('bin', (s * 1.62, 0.7, zd), (0.12, 0.36, 0.7), 0.03)
+        zd = -17.2; pull_ = lambda m, p, a, b: faces(m, [(s * x, y, z) for z in (a, b) for x, y in p], [(i, i + 1, len(p) + i + 1, len(p) + i) for i in range(len(p) - 1)], lambda c: (-c.x, 0.5, 0)); pull_('bin', [(1.59, 0.38), (1.655, 0.62), (1.775, 1.0), (1.82, 1.45), (1.76, 2.15)], zd - 0.43, zd + 0.43); [pull_('dark', [(x - 0.003, y) for x, y in WALL], zd + q * 0.44 - 0.006, zd + q * 0.44 + 0.006) for q in (-1, 1)]; box('alu', (s * 1.73, 1.25, zd), (0.05, 0.09, 0.4), 0.015); box('shade', (s * 1.78, 1.78, zd), (0.05, 0.24, 0.2), 0.03); box('bin', (s * 1.62, 0.7, zd), (0.12, 0.36, 0.7), 0.03)
     w = z1 + 0.012   # the galley's cupboards, the cockpit's door: pale, their joints fine, as a man at the cabin's end is seen against them
-    box('bin', (0.0, 1.36, w), (0.74, 2.0, 0.03), 0.01); [box('seam', (x, 1.36, w - 0.004), (0.008, 2.02, 0.036), 0.0) for x in (-0.375, 0.375)]; box('seam', (0, 2.365, w - 0.004), (0.758, 0.008, 0.036), 0.0); box('alu', (0.29, 1.32, w + 0.02), (0.04, 0.16, 0.03), 0.008); box('seam', (0, 1.9, w + 0.014), (0.03, 0.03, 0.02), 0.01)
+    box('front', (0.0, 1.36, w), (0.74, 2.0, 0.03), 0.01); [box('seam', (x, 1.36, w - 0.004), (0.008, 2.02, 0.036), 0.0) for x in (-0.375, 0.375)]; box('seam', (0, 2.365, w - 0.004), (0.758, 0.008, 0.036), 0.0); box('alu', (0.29, 1.32, w + 0.02), (0.04, 0.16, 0.03), 0.008); box('seam', (0, 1.9, w + 0.014), (0.03, 0.03, 0.02), 0.01)
     for x, ys in ((0.72, (0.38, 1.38, 1.44, 1.95, 2.01, 2.55)), (1.22, (0.38, 1.38, 1.44, 1.95, 2.01, 2.4)), (-0.72, (0.38, 1.38, 1.44, 1.95, 2.01, 2.55)), (-1.22, (0.38, 1.38, 1.44, 1.95, 2.01, 2.4))):
-        for a, b in zip(ys[::2], ys[1::2]): box('bin', (x, (a + b) / 2, w), (0.49, b - a + 0.05, 0.03), 0.01); box('seam', (x, b - 0.07, w + 0.016), (0.12, 0.02, 0.012), 0.006)
+        for a, b in zip(ys[::2], ys[1::2]): box('front', (x, (a + b) / 2, w), (0.49, b - a + 0.05, 0.03), 0.01); box('seam', (x, b - 0.07, w + 0.016), (0.12, 0.02, 0.012), 0.006)
     box('seam', (0, 1.41, z1 + 0.004), (2.9, 2.1, 0.006), 0.0)
 def hanging(T, k):
     """what hangs out of a torn end: blankets, wires, the air duct"""
@@ -551,7 +551,7 @@ def build(): parts(); return kit.finish()
 # ---- its paint ----------------------------------------------------------------------------------------------------------------------
 NAVY, WHITE = (0.03, 0.085, 0.24), (0.72, 0.72, 0.69)
 def paints(P):
-    works.paints(P, {}); P.ROOMY = ('lining', 'bin', 'blind', 'shade', 'seam', 'pale', 'carpet', 'cloth', 'mask', 'zinc', 'quilt', 'duct', 'wire')   # (the cabin's light enough to see a man against its walls)
+    works.paints(P, {}); P.ROOMY = ('lining', 'bin', 'blind', 'shade', 'seam', 'pale', 'front', 'carpet', 'cloth', 'mask', 'zinc', 'quilt', 'duct', 'wire')   # (the cabin's light enough to see a man against its walls)
     if hasattr(P, 'wreck'): return
     P.wreck = base_ = P.surface
     def attr(t, k): return t.n('Attribute', attribute_type='OBJECT', attribute_name=k).outputs['Fac']
@@ -579,7 +579,8 @@ def paints(P):
             q = t.mul(soot(t), 0.8); low = t.step(t.height(), 0.7, 0.35); c = t.mix(t.mul(low, t.mul(a, 0.7)), c, (0.32, 0.26, 0.18)); return t.mix(q, c, (0.03, 0.027, 0.023)), 0.0, t.add(0.5, t.mul(b, 0.25)), 0.0, t.mul(b, 0.1)
         if n == 'blind': return t.mix(t.noise(6, 4, 0.6), (0.8, 0.78, 0.72), (0.68, 0.65, 0.57)), 0.0, 0.55, 0.0, 0.0
         if n == 'shade': return t.mix(t.noise(6, 4, 0.6), (0.92, 0.9, 0.84), (0.82, 0.79, 0.71)), 0.0, 0.55, 0.0, 0.0
-        if n == 'seam': return (0.42, 0.41, 0.39), 0.0, 0.7, 0.0, 0.0
+        if n == 'seam': return (0.58, 0.57, 0.54), 0.0, 0.7, 0.0, 0.0
+        if n == 'front': f = t.noise(3.0, 5, 0.6); return t.mix(t.mul(t.step(f, 0.5, 0.8), 0.3), (0.95, 0.945, 0.92), (0.86, 0.84, 0.78)), 0.0, 0.6, 0.0, 0.0   # (the wall at the cabin's nose end: near white, as a man there is seen against it in the cabin's deepest shade)
         if n == 'pale': f, g = t.noise(2.2, 6, 0.68), t.noise(60, 4, 0.7); c = t.mix(t.mul(t.step(f, 0.48, 0.78), 0.35), (0.86, 0.88, 0.78), (0.6, 0.6, 0.46)); ao = t.ao(0.06); return t.mix(t.mul(t.step(ao, 0.92, 0.45), 0.5), c, (0.16, 0.16, 0.1)), 0.0, t.add(0.5, t.mul(g, 0.2)), 0.0, t.mul(g, 0.1)   # (a bulkhead's primer; the soldier in the aft cabin's far end stands before it)
         if n == 'glass': f = t.noise(9, 6, 0.75); return t.mix(t.step(f, 0.5, 0.75), (0.018, 0.022, 0.026), (0.09, 0.085, 0.075)), 0.0, t.add(0.14, t.mul(f, 0.4)), 0.0, 0.0
         if n == 'pane': return surface(t, 'glass')
@@ -604,7 +605,11 @@ def dress(P, give=None):
         if o.get('joint') in LOOK_:
             for k, v in zip(('white', 'tore', 'torn', 'end'), LOOK_[o['joint']]): o[k] = float(v)
     P.dress(give)
-PLAIN = dict(works.PLAIN, livery=(*NAVY, 0.4, 0), primer=(0.28, 0.32, 0.13, 0.6, 0), alu=(0.5, 0.5, 0.5, 0.4, 0.5), lip=(0.6, 0.6, 0.6, 0.3, 0.8), lining=(0.86, 0.845, 0.8, 0.6, 0), bin=(0.88, 0.87, 0.85, 0.5, 0), blind=(0.75, 0.73, 0.67, 0.5, 0), shade=(0.87, 0.85, 0.78, 0.5, 0), seam=(0.42, 0.41, 0.39, 0.7, 0), pale=(0.8, 0.82, 0.7, 0.5, 0), glass=(0.02, 0.025, 0.03, 0.15, 0), carpet=(0.43, 0.445, 0.47, 0.95, 0), zinc=(0.5, 0.54, 0.32, 0.6, 0), soil=(0.15, 0.11, 0.07, 0.95, 0), quilt=(0.55, 0.47, 0.28, 0.5, 0),
+    for m in (bpy.data.materials.get(f'{n}.normal') for n in ('front', 'seam')):   # the nose end's wall leans back 30 degrees in the light alone: upright it faces away from every opening, and stayed too dark to see a man against
+        if not m or 'leans' in m: continue
+        N_ = m.node_tree; b = next(n for n in N_.nodes if n.type == 'BUMP').inputs['Normal']; a, q = (N_.nodes.new('ShaderNodeVectorMath') for _ in 'ab'); a.operation, q.operation = 'ADD', 'NORMALIZE'; a.inputs[1].default_value = (0, 0, math.tan(math.radians(30)))
+        N_.links.new(b.links[0].from_socket, a.inputs[0]); N_.links.new(a.outputs[0], q.inputs[0]); N_.links.new(q.outputs[0], b); m['leans'] = 1
+PLAIN = dict(works.PLAIN, livery=(*NAVY, 0.4, 0), primer=(0.28, 0.32, 0.13, 0.6, 0), alu=(0.5, 0.5, 0.5, 0.4, 0.5), lip=(0.6, 0.6, 0.6, 0.3, 0.8), lining=(0.86, 0.845, 0.8, 0.6, 0), bin=(0.88, 0.87, 0.85, 0.5, 0), blind=(0.75, 0.73, 0.67, 0.5, 0), shade=(0.87, 0.85, 0.78, 0.5, 0), seam=(0.58, 0.57, 0.54, 0.7, 0), front=(0.93, 0.925, 0.9, 0.6, 0), pale=(0.8, 0.82, 0.7, 0.5, 0), glass=(0.02, 0.025, 0.03, 0.15, 0), carpet=(0.43, 0.445, 0.47, 0.95, 0), zinc=(0.5, 0.54, 0.32, 0.6, 0), soil=(0.15, 0.11, 0.07, 0.95, 0), quilt=(0.55, 0.47, 0.28, 0.5, 0),
     duct=(0.45, 0.44, 0.42, 0.5, 0), fabric=(0.04, 0.075, 0.16, 0.9, 0), cloth=(0.55, 0.53, 0.48, 0.9, 0), wire=(0.3, 0.2, 0.05, 0.6, 0), mask=(0.75, 0.42, 0.03, 0.5, 0), fan=(0.14, 0.14, 0.15, 0.4, 0.6), spinner=(0.06, 0.062, 0.066, 0.4, 0), cowl=(*WHITE, 0.4, 0), dome=(0.3, 0.31, 0.32, 0.5, 0), burnt=(0.13, 0.115, 0.1, 0.5, 0.6), paint=(*WHITE, 0.4, 0))
 FLOOR, CAMO = 0.0, 'vael'
 APART = 40.0   # (metres between its parts as they're baked: at 20 the tail stood in the front cabin's nose, and shaded its end wall)
