@@ -127,7 +127,10 @@ def surface(t, n):
         c = t.mix(rub, c, (0.095, 0.095, 0.1)); c = t.mix(bare, c, (0.3, 0.3, 0.31)); r = t.lerp(bare, t.lerp(rub, r, 0.34), 0.3)
         c = t.mix(t.mul(deep, 0.6), c, (0.021, 0.018, 0.014)); r = t.lerp(t.mul(deep, 0.8), r, 0.72); c = t.mix(t.mul(t.mul(t.step(ao, 0.92, 0.6), t.step(mid, 0.45, 0.7)), 0.16), c, (0.15, 0.125, 0.09))
         return out(c, r, t.mul(bare, 0.9), t.add(t.mul(fine, 0.1), t.mul(line, 0.1)))
-    if n in ('steel', 'barrel'):   # phosphated steel, worn to a dull shine; the barrel with its turning marks, browned toward the muzzle
+    if n in ('blade', 'honed'):   # a knife's: bead-blasted steel; its edge ground bright, the strokes across it
+        if n == 'honed': g = t.noise(1.0, 3, 0.6, t.pos((3, 3, 160))); return out(t.mix(g, (0.5, 0.495, 0.48), (0.62, 0.615, 0.6)), t.add(0.2, t.mul(g, 0.12)), 1.0, t.mul(g, 0.1))
+        c = t.mix(big, (0.27, 0.27, 0.26), (0.33, 0.33, 0.32)); e = edges(0.012, 0.46, 0.66, 0.6); c = t.mix(e, t.mix(t.mul(t.step(mid, 0.5, 0.75), 0.3), c, (0.19, 0.187, 0.18)), (0.52, 0.515, 0.5)); return out(t.mix(t.mul(deep, 0.6), c, (0.05, 0.045, 0.04)), t.lerp(e, t.add(0.4, t.mul(t.m('SUBTRACT', fine, 0.5), 0.2)), 0.24), t.mul(t.inv(t.mul(deep, 0.7)), 0.92), t.mul(fine, 0.1))
+    if n in ('steel', 'barrel', 'bore'):   # phosphated steel, worn to a dull shine; the barrel with its turning marks, browned toward the muzzle
         c = t.mix(big, (0.15, 0.148, 0.142), (0.215, 0.213, 0.204)); r = t.add(0.38, t.mul(t.m('SUBTRACT', fine, 0.5), 0.2)); h = t.mul(fine, 0.12)
         if n == 'barrel':
             ring = t.noise(1.0, 2, 0.6, t.pos((1, 140, 1))); c = t.mix(t.mul(ring, 0.35), c, (0.1, 0.098, 0.094)); c = t.mix(t.step(z[1], 4.3, 5.8, 0, 0.55), c, (0.125, 0.105, 0.085)); h = t.add(h, t.mul(ring, 0.12))
@@ -141,7 +144,12 @@ def surface(t, n):
         return out(c, t.add(0.72, t.mul(t.m('SUBTRACT', big, 0.5), 0.14)), 0.0, t.mul(g, 0.55 if n != 'polyfine' else 0.2))
     if n == 'rubber': c = t.mix(big, (0.02, 0.02, 0.02), (0.034, 0.033, 0.031)); c = t.mix(t.mul(t.edge(0.02), 0.4), c, (0.08, 0.076, 0.07)); c = t.mix(t.mul(t.step(ao, 0.95, 0.5), 0.35), c, (0.17, 0.145, 0.105)); return out(c, 0.88, 0.0, t.mul(fine, 0.4))
     if n == 'mark': k = t.step(t.add(t.noise(30, 5, 0.75), t.mul(big, 0.4)), 0.5, 0.62); return out(t.mix(k, (0.5, 0.485, 0.44), (0.12, 0.115, 0.105)), 0.7, 0.0, 0.0)
-    if n == 'red': return out((0.36, 0.022, 0.014), 0.55, 0.0, 0.0)
+    if n in ('olive', 'tube'):   # enamel on steel or a wound tube: olive, dulled by handling, chipped along the edges (tube: down to its grey primer)
+        a, b, s = ((0.155, 0.185, 0.12), (0.2, 0.235, 0.155), (0.3, 0.295, 0.28)) if n == 'olive' else ((0.17, 0.19, 0.13), (0.215, 0.235, 0.17), (0.3, 0.29, 0.245))
+        c = t.mix(big, a, b); c = t.mix(t.mul(t.step(mid, 0.52, 0.78), 0.3), c, tuple(x * 0.75 for x in a)); e = edges(0.016, 0.44, 0.66, 0.75 if n == 'olive' else 0.5); c = t.mix(e, c, s); c = t.mix(t.mul(t.step(t.noise(1.0, 5, 0.75, t.pos((30, 9, 4), (3, 1, 2))), 0.7, 0.75), 0.35), c, tuple(x * 1.35 for x in b))
+        c = t.mix(t.mul(deep, 0.6), c, tuple(x * 0.3 for x in a)); c = t.mix(t.mul(t.mul(t.step(ao, 0.95, 0.6), t.step(mid, 0.4, 0.7)), 0.25), c, (0.24, 0.2, 0.145)); return out(c, t.lerp(e, t.add(0.62, t.mul(t.m('SUBTRACT', big, 0.5), 0.16)), 0.34), t.mul(e, 0.8 if n == 'olive' else 0.0), t.mul(fine, 0.15))
+    if n == 'yellow': return out(t.mix(t.mul(t.step(mid, 0.5, 0.8), 0.45), (0.52, 0.36, 0.045), (0.36, 0.25, 0.035)), 0.6, 0.0, 0.0)
+    if n == 'red': return out(t.mix(t.mul(t.step(mid, 0.5, 0.8), 0.4), (0.37, 0.026, 0.018), (0.24, 0.016, 0.012)), t.add(0.42, t.mul(mid, 0.18)), 0.0, 0.0)
     if n == 'brass': c = t.mix(mid, (0.43, 0.3, 0.1), (0.55, 0.41, 0.16)); return out(t.mix(t.mul(deep, 0.6), c, (0.1, 0.065, 0.03)), t.add(0.26, t.mul(mid, 0.14)), 1.0, 0.0)
     if n == 'copper': return out(t.mix(mid, (0.42, 0.18, 0.09), (0.52, 0.25, 0.13)), t.add(0.28, t.mul(mid, 0.14)), 1.0, 0.0)
     if n == 'glass': return out(t.mix(t.mul(t.step(t.noise(9, 6, 0.7), 0.55, 0.85), 0.2), (0.012, 0.014, 0.022), (0.12, 0.11, 0.09)), 0.07, 0.0, 0.0)

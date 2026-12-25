@@ -20,7 +20,7 @@ def settle(P, far, tol):
     """what the lighter parts no longer reach is pushed the last bit to its nearest neighbour, at most `far`; its twin on the other side goes along"""
     mate = {}
     for i, p in enumerate(P):
-        if p['twin'] is not None and not p.get('like'): mate[i] = p['twin']; mate[p['twin']] = i
+        if p['twin'] is not None and not p.get('like') and 'same' not in p: mate[i] = p['twin']; mate[p['twin']] = i
     for j in dict.fromkeys(p['joint'] for p in P):
         ix = [i for i, p in enumerate(P) if p['joint'] == j and p['f']]; I = [P[i] for i in ix]; at = {i: k for k, i in enumerate(ix)}; T = [BVHTree.FromPolygons([tuple(v) for v in p['v']], p['f']) for p in I]; lo = [p['v'].min(0) for p in I]; hi = [p['v'].max(0) for p in I]; S = []; up = list(range(len(I)))
         for p in I:
@@ -59,7 +59,7 @@ def settle(P, far, tol):
             if r != big: print(f'LOOSE {j} {[I[k]["mat"] for k in g][:5]} at', np.mean([(lo[k] + hi[k]) / 2 for k in g], 0).round(2).tolist(), flush=True)
 
 def level(T, q):
-    kit.Q = q; kit.BINS.clear(); kit.PARTS.clear(); kit.SIDES.clear(); kit._boxes.clear(); kit._tmpl.clear(); T.parts(); P = list(kit.PARTS)
+    kit.Q = q; kit.BINS.clear(); kit.PARTS.clear(); kit.SIDES.clear(); kit.ALIKE.clear(); kit._boxes.clear(); kit._tmpl.clear(); T.parts(); P = list(kit.PARTS)
     for i, p in enumerate(P): p['twin'] = None
     left = {}
     for j, sx, a, b in kit.SIDES:   # a left block with the right one made by the same calls
@@ -72,6 +72,13 @@ def level(T, q):
     first = {}
     for i, p in enumerate(P):
         if p['stamp']: k = first.setdefault(p['stamp'], i); p['twin'] = None if k == i else k; p['like'] = 1
+    for key, a, b in kit.ALIKE:   # a block another joint has already: each part takes that one's place, or the place that one takes itself
+        a0, b0 = first.setdefault(('alike', key), (a, b))
+        if a0 == a: continue
+        if [(p['mat'], len(p['f'])) for p in P[a0:b0]] != [(p['mat'], len(p['f'])) for p in P[a:b]]: raise SystemExit(f'L{q} {key}: not alike, {b0 - a0} parts against {b - a}')
+        for f, p, i in zip(P[a0:b0], P[a:b], range(a0, b0)):
+            if p['stamp']: continue
+            p['twin'], p['same'] = (i, 1) if f['twin'] is None else (f['twin'], 0)   # (same: in the very place, not mirrored; a solid's faces needn't come in the same order, so they're found by where they are)
     if hasattr(T, 'SETTLE'): settle(P, T.SETTLE[q], (0.004, 0.012, 0.03)[q])
     return P
 
@@ -135,7 +142,7 @@ def cull(P, q):
         if t is None: continue
         if p.get('like'): p['src'] = list(range(len(p['f'])))
         else:
-            at = {key(P[t], f, -1): k for k, f in enumerate(P[t]['f'])}; p['src'] = [at.get(key(p, f, 1)) for f in p['f']]
+            at = {key(P[t], f, 1 if p.get('same') else -1): k for k, f in enumerate(P[t]['f'])}; p['src'] = [at.get(key(p, f, 1)) for f in p['f']]
             if None in p['src']: raise SystemExit(f"{p['joint']}: a {p['mat']} part's face has no twin on the right")
     for _ in (0, 1):
         for p in P:
@@ -143,7 +150,7 @@ def cull(P, q):
                 T = P[p['twin']]
                 for k, m in enumerate(p['src']): T['keep'][m] = T['keep'][m] or p['keep'][k]
         for p in P:
-            if p['twin'] is not None and not p.get('like'):
+            if p['twin'] is not None and not p.get('like') and not p.get('same'):
                 for k, m in enumerate(p['src']): p['keep'][k] = P[p['twin']]['keep'][m]
     for p in P: p['f0'] = list(p['f'])
     for j in (0,):
@@ -232,7 +239,7 @@ def select(obs):
 
 def main():
     global LIT, MAIN
-    T = importlib.import_module(opt('--module', 'tank')); LIT, MAIN = getattr(T, 'LIT', LIT), getattr(T, 'MAIN', MAIN); MAIN = (MAIN,) if isinstance(MAIN, str) else MAIN; two = getattr(T, 'SECOND', None); DENS.update(getattr(T, 'DENS', {})); kit.ROUND, kit.CAPS = getattr(T, 'ROUND', 1.0), getattr(T, 'CAPS', 0.0); bpy.ops.wm.read_factory_settings(use_empty=True); t0 = time.time(); obs, info, uvs, whole = [], {}, {}, {}
+    T = importlib.import_module(opt('--module', 'tank')); near = getattr(T, 'NEAR', None); LIT, MAIN = getattr(T, 'LIT', LIT), getattr(T, 'MAIN', MAIN); MAIN = (MAIN,) if isinstance(MAIN, str) else MAIN; two = getattr(T, 'SECOND', None); DENS.update(getattr(T, 'DENS', {})); kit.ROUND, kit.CAPS = getattr(T, 'ROUND', 1.0), getattr(T, 'CAPS', 0.0); bpy.ops.wm.read_factory_settings(use_empty=True); t0 = time.time(); obs, info, uvs, whole = [], {}, {}, {}
     for q in (0, 1, 2):
         P = level(T, q); gone = cull(P, q); print(f'L{q}: {gone} faces nobody sees left out', flush=True)
         for j in dict.fromkeys(p['joint'] for p in P):
@@ -255,6 +262,7 @@ def main():
         whole[ob.name] = islands(me, uv, np.flatnonzero(tw == 0).tolist())
         for isl in map(np.array, whole[ob.name]):
             w = area[isl]; o = float((op[isl] * w).sum() / max(w.sum(), 1e-9)); d = (1.5 if P[part[isl[0]]]['own'] else DENS.get(P[part[isl[0]]]['mat'], 1.0)) * min(1.0, 0.14 + 1.45 * o)
+            if near: c = sum((me.polygons[int(k)].center * area[k] for k in isl), Vector()) / max(w.sum(), 1e-9); d *= near(ob['joint'], (c.x, c.z, -c.y))   # (NEAR in the script: finer where the eye is close, by the place)
             for k in isl: uv[ls[k]:ls[k] + lt[k]] *= k0 * 0.1 * d
         L.foreach_set('uv', uv.ravel()); uvs[ob.name] = uv.astype(np.float64)
     # ---- pack them all on one sheet
@@ -293,7 +301,7 @@ def main():
                     own_ = list(P[i]['f0'][m]); th = list(T['f0'][m]); at = dict(zip(th, g.loop_indices))
                     for v, l in zip(own_, f.loop_indices): uv[l] = uvs[tn][at[v]]
                 else:
-                    kv = lambda q_, s_: (round(s_ * q_[0] * 2000), round(q_[1] * 2000), round(q_[2] * 2000)); at = {kv(T['v'][v], -1): l for v, l in zip(T['f0'][p['src'][m]], g.loop_indices)}
+                    kv = lambda q_, s_: (round(s_ * q_[0] * 2000), round(q_[1] * 2000), round(q_[2] * 2000)); at = {kv(T['v'][v], 1 if p.get('same') else -1): l for v, l in zip(T['f0'][p['src'][m]], g.loop_indices)}
                     for v, l in zip(p['f0'][m], f.loop_indices): uv[l] = uvs[tn][at[kv(p['v'][v], 1)]]
         tot[ob.name] = sum(len(p.vertices) - 2 for p in me.polygons)
     for ob in obs:   # (in triangles from here on: the bake and the game then see the very same surface)

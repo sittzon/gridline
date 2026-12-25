@@ -69,4 +69,4 @@ const CS_EXTRA = { cs_heliostat: [[-12, 0, 30, 0, 0, 0], [12, 0, 30, 0, 0, 0], [
 // more copies of a part, where the game draws it more than once: [[x, y, z, yaw, pitch, roll], ...]
 export const PART_EXTRA = { ...RF_EXTRA, ...LP_EXTRA, ...WT_EXTRA, ...AS_EXTRA, ...VD_EXTRA, ...CS_EXTRA, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
 export const partAt = (name) => PLANE_AT[name] || (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
-  : /^gun_[a-z]+_mag(_brass)?$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null);
+  : /^gun_[a-z]+_mag$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'launcher_round' ? ROCKET_IN : null);

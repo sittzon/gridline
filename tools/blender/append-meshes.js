@@ -11,7 +11,7 @@
 // faces pressed between parts as well), once: the entry is marked `cull` and kept to the byte after. Meshes seen through or from inside are left
 // whole (NO_CULL). `append-meshes.js public/models public/models` culls whatever isn't yet.
 //
-// What the vehicles and the AR-7 were drawn from before they were modelled in full (GONE: tools/blender/vehicles/, weapons/)
+// What the vehicles and the weapons were drawn from before they were modelled in full (GONE: tools/blender/vehicles/, weapons/)
 // is left out, whichever side has it: build_models.py still makes them, some beside what's still used (the jeeps' gun).
 import { readModels, writeModels, floatsOf } from './model-packs.js';
 import { hiddenParallel } from '../model-lab/hidden.js';
@@ -44,7 +44,7 @@ async function cull(name, e, d) {
 }
 const culled = [];
 
-const GONE = /^(?:(?:tankb?|helib?|apcb?|aab?|thelib?|boat|at|emp)_\w+|jeepb?_(?!mg(?:box)?(?:_l[12])?$)\w+|(?:hub|tyre|rifle_steel|rifle_poly)(?:_l[12])?)$/;
+const GONE = /^(?:(?:tankb?|helib?|apcb?|aab?|thelib?|boat|at|emp)_\w+|jeepb?_(?!mg(?:box)?(?:_l[12])?$)\w+|(?:hub|tyre|rifle_steel|rifle_poly|gun_[a-z]+_(?:steel|poly|shells|brass|mag_brass)|knife_(?:blade|grip)|grenade_fuze|launcher_gear|rocket_tip)(?:_l[12])?)$/;
 
 const args = process.argv.slice(2), r = args.indexOf('--replace'), replace = r >= 0 ? new RegExp(args.splice(r, 2)[1]) : null;
 const [into, from] = args;
