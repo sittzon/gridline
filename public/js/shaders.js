@@ -1034,9 +1034,9 @@ void main(){
 // ---------------- Instanced boxes (structures, soldiers, vehicles, debris) ----------------
 export const BOX_VS = /* glsl */ `
 invariant gl_Position;   // (the buildings' depth pre-pass and their shading pass must put every pixel at the same depth)
-layout(location=0) in vec3 aPosQ;      // a Blender mesh's: int16 normalized, [-1, 1] over its box (uQuantO / uQuantS); a primitive's: metres
+layout(location=0) in vec3 aPosQ;      // a Blender mesh's: int16 normalized, [-1, 1] over its box (uQuant); a primitive's: metres
 layout(location=1) in vec3 aNormalQ;   // a Blender mesh's: int8 normalized; a primitive's: float
-uniform vec3 uQuantO; uniform vec3 uQuantS;   // the mesh's box: middle and half size (0 and 1 for primitives)
+uniform vec3 uQuant[2];   // the mesh's box: middle and half size (0 and 1 for primitives), both in one call a mesh
 layout(location=2) in vec4 iM0; layout(location=3) in vec4 iM1; layout(location=4) in vec4 iM2; layout(location=5) in vec4 iM3;
 layout(location=6) in vec4 iColor;
 layout(location=7) in float aAO;   // baked per-vertex ambient occlusion (Blender meshes: a byte; 1 for primitives)
@@ -1058,7 +1058,7 @@ uniform vec4 uCullEye;
 uniform vec4 uCorner;
 out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec4 vColor; out vec3 vScale; out float vAO; out float vInfo;
 void main(){
-  vec3 aPos = aPosQ * uQuantS + uQuantO;
+  vec3 aPos = aPosQ * uQuant[1] + uQuant[0];
   vec3 aNormal = aNormalQ * inversesqrt(max(dot(aNormalQ, aNormalQ), 1e-8));
   vec3 cd = uCorner.xyz - iM3.xyz * uCorner.w;
   vec3 cs = step(0.0, vec3(dot(cross(iM1.xyz, iM2.xyz), cd), dot(cross(iM2.xyz, iM0.xyz), cd), dot(cross(iM0.xyz, iM1.xyz), cd))) * 2.0 - 1.0;
@@ -1115,15 +1115,28 @@ vec4 brickCell(vec2 uv){
   vec2 m = smoothstep(vec2(0.0), vec2(0.06, 0.16), f) * smoothstep(vec2(0.0), vec2(0.06, 0.16), 1.0 - f);
   return vec4(1.0 - m.x * m.y, hash12(id), f);
 }
-// wall relief: plaster skin with chipped patches exposing recessed brick and mortar
-float wallHeight(vec2 uv, float chipMask){
-  vec4 bc = brickCell(uv);
-  float plaster = 0.35 + 0.07 * vnoise(uv * 6.0) + 0.025 * vnoise(uv * 15.0);
-  float brick = -0.1 * bc.x + 0.02 * vnoise(uv * 40.0);
-  return mix(plaster, brick, chipMask);
+// Wall relief: a plaster skin with chipped patches exposing recessed brick and mortar, and its slope (d/du, d/dv) worked
+// out with it from the same noise (vnoiseD) rather than from two more heights a centimetre off: those had been two thirds
+// of what plaster cost, 2.4 ms of a town's 13 (an M1-class Mac at a phone's settings, four times its pixels).
+// smoothstep's own slope
+float dstep(float a, float b, float x){ float t = clamp((x - a) / (b - a), 0.0, 1.0); return 6.0 * t * (1.0 - t) / (b - a); }
+// how chipped (x) and how fast that changes (yz)
+vec3 chipsAt(vec2 uv, float extra){
+  vec2 p = uv * 0.9 + 7.3, g = vec2(0.0); float s = 0.0, a = 0.5, k = 0.9;   // (fbm2 and its slope)
+  for (int i = 0; i < 4; i++) { vec3 v = vnoiseD(p); s += a * v.x; g += a * k * v.yz; p = p * 2.03 + 17.1; a *= 0.5; k *= 2.03; }
+  s = s / 0.9375 + extra;
+  return vec3(smoothstep(0.6, 0.66, s), g / 0.9375 * dstep(0.6, 0.66, s));
 }
-float chipsAt(vec2 uv, float extra){
-  return smoothstep(0.6, 0.66, fbm2(uv * 0.9 + 7.3) + extra);
+// the slope of the wall's height; bc: brickCell(uv)
+vec2 wallSlope(vec2 uv, vec3 chip, vec4 bc){
+  vec3 a = vnoiseD(uv * 6.0), b = vnoiseD(uv * 15.0);
+  float plaster = 0.35 + 0.07 * a.x + 0.025 * b.x;
+  vec2 g = 0.42 * a.yz + 0.375 * b.yz;
+  if (chip.x <= 0.0) return g;   // (most of most walls)
+  vec3 c = vnoiseD(uv * 40.0); vec2 f = bc.zw, w = vec2(0.06, 0.16);
+  vec2 u = smoothstep(vec2(0.0), w, f), v = smoothstep(vec2(0.0), w, 1.0 - f);
+  vec2 d = vec2(dstep(0.0, w.x, f.x) * v.x - u.x * dstep(0.0, w.x, 1.0 - f.x), dstep(0.0, w.y, f.y) * v.y - u.y * dstep(0.0, w.y, 1.0 - f.y)) / vec2(0.3, 0.1);
+  return mix(g, 0.1 * d * (u * v).yx + 0.8 * c.yz, chip.x) + (-0.1 * bc.x + 0.02 * c.x - plaster) * chip.yz;
 }
 // stencilled pseudo-lettering: a row of n 3x5 glyphs of height h starting at org (uv in metres)
 float stencil(vec2 uv, vec2 org, float h, float n, float seed){
@@ -1193,18 +1206,16 @@ void main(){
     float hf = vi > 500.0 ? wp.y - (vi - (cnd + 1.0) * 1000.0) : 1.5;     // height above the building floor
     float nice = 1.0 - step(0.5, cnd), ruin = step(1.5, cnd);
     float extra = smoothstep(0.6, 0.0, hf) * 0.18 * (1.0 - nice * 0.7) - nice * 0.16 + ruin * (0.1 + smoothstep(1.5, 4.0, hf) * 0.08);   // block edges are internal seams: no edge wear on walls
-    float chip = chipsAt(fuv, extra);
-    float e = 0.01;
-    float h0 = wallHeight(fuv, chip);
-    float hu = wallHeight(fuv + vec2(e, 0.0), chipsAt(fuv + vec2(e, 0.0), extra));
-    float hv = wallHeight(fuv + vec2(0.0, e), chipsAt(fuv + vec2(0.0, e), extra));
+    vec3 chips = chipsAt(fuv, extra); float chip = chips.x;
     vec4 bc = brickCell(fuv);
+    vec2 slope = wallSlope(fuv, chips, bc);
+    float soft = vnoise(fuv * 3.0);
     // plaster: tinted, mottled, sun-faded higher up
-    vec3 plaster = mix(alb, vec3(0.62, 0.57, 0.48), 0.45) * (0.86 + 0.2 * vnoise(fuv * 3.0) + 0.05 * vnoise(fuv * 11.0));   // warm lime render
+    vec3 plaster = mix(alb, vec3(0.62, 0.57, 0.48), 0.45) * (0.86 + 0.2 * soft + 0.05 * vnoise(fuv * 11.0));   // warm lime render
     plaster = mix(plaster, plaster * vec3(0.78, 0.72, 0.64), smoothstep(0.5, 0.85, vnoise(fuv * 0.55 + 4.0)) * 0.55);
-    vec3 brick = mix(vec3(0.42, 0.2, 0.13), vec3(0.56, 0.3, 0.19), bc.y) * (0.8 + 0.3 * vnoise(fuv * 25.0));
-    brick = mix(brick, vec3(0.5, 0.48, 0.44) * (0.85 + 0.2 * vnoise(fuv * 60.0)), bc.x);     // mortar
-    plaster = mix(plaster, mix(alb, vec3(0.86, 0.8, 0.68), 0.35) * (0.94 + 0.08 * vnoise(fuv * 3.0)), nice * 0.75);   // kept-up houses: fresh limewash
+    vec3 brick = vec3(0.0);
+    if (chip > 0.0) brick = mix(mix(vec3(0.42, 0.2, 0.13), vec3(0.56, 0.3, 0.19), bc.y) * (0.8 + 0.3 * vnoise(fuv * 25.0)), vec3(0.5, 0.48, 0.44) * (0.85 + 0.2 * vnoise(fuv * 60.0)), bc.x);     // and mortar
+    plaster = mix(plaster, mix(alb, vec3(0.86, 0.8, 0.68), 0.35) * (0.94 + 0.08 * soft), nice * 0.75);   // kept-up houses: fresh limewash
     plaster *= 1.0 - ruin * 0.12;
     alb = mix(plaster, brick, chip);
     alb *= mix(1.0, 0.7, smoothstep(0.02, 0.0, abs(chip - 0.5) - 0.45));                       // shadowed plaster lip at chip edges
@@ -1227,7 +1238,7 @@ void main(){
     float rim = hit * smoothstep(0.035, 0.06, pd) * (1.0 - smoothstep(0.06, 0.12, pd));
     alb = mix(alb, vec3(0.12, 0.1, 0.09), pock);
     alb = mix(alb, alb * 1.2 + 0.04, rim * 0.5);
-    n = bump(n, an, h0, hu, hv, e, 0.045);
+    { vec3 T, B; faceFrame(an, T, B); n = normalize(n - (T * slope.x + B * slope.y) * 0.045); }
     ao = mix(1.0, 0.7, chip * bc.x) * (1.0 - pock * 0.5);
     spec = 0.03 + chip * 0.02; gloss = 14.0;
     if (clad && an.y < 0.5 && hf > 0.45) {

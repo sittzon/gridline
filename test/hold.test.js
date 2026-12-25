@@ -33,12 +33,12 @@ const cornersOf = (n) => (corners[n] ||= new Float32Array(buf(packs.data(n).v)))
 // a soldier of class `cls` posed as drawSoldier does, a sixtieth of a second on
 const soldier = (cls) => ({ cls, def: chars.classes[cls], rig: new C.Rig(chars.classes[cls], chars), st: { posePhase: 0.3 }, aim: new Float32Array(16), w: new M.ShapeWriter([600, 200, 200, 200, 200], 64) });
 function step(S, o) {
-  const { rig, st } = S, dt = 1 / 60, speed = o.speed || 0, sprint = speed > 6.6 && !o.ads, crouch = !!o.crouch;
-  C.animate(rig, { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, speed, vx: 0, vz: -speed, vy: 0, crouch, sprint, ads: !!o.ads, dead: 0, cheek: M.SHOULDER.cheek, blade: M.holdBlade(0.26, st.carry || 0, st.aimT || 0, Math.max(st.crouchT || 0, Math.min(1, st.v || 0))), recoil: 0, act: 0, id: 1, faceId: 1 }, st, dt);
+  const { rig, st } = S, dt = o.dt || 1 / 60, yaw = o.yaw || 0, speed = o.speed || 0, sprint = speed > 6.6 && !o.ads, crouch = !!o.crouch;
+  C.animate(rig, { x: 0, y: 0, z: 0, yaw, pitch: 0, speed, vx: 0, vz: -speed, vy: 0, crouch, sprint, ads: !!o.ads, dead: 0, cheek: M.SHOULDER.cheek, blade: M.holdBlade(0.26, st.carry || 0, st.aimT || 0, Math.max(st.crouchT || 0, Math.min(1, st.v || 0))), recoil: 0, act: 0, id: 1, faceId: 1 }, st, dt);
   const L = C.boneMat(rig, 'upperarm_l'), r = C.boneMat(rig, 'upperarm_r'), low = st.life.low;
   st.runT = (st.runT || 0) + ((sprint ? 1 : 0) - (st.runT || 0)) * Math.min(1, dt * 8);
   st.carry = M.carryOf(o.reloadP >= 0 ? 0 : low, st.crouchT || 0, st.carry || 0, dt, st.os?.c === 'brake');
-  M.holdFrame(S.aim, { mx: (L[12] + r[12]) / 2, my: (L[13] + r[13]) / 2, mz: (L[14] + r[14]) / 2, yaw: 0, pitch: 0, recoil: 0, aimT: st.aimT || 0, runT: st.runT, crouchT: st.crouchT || 0, off: 0, dip: 0, life: st.life, low: low * (1 - st.runT), carry: st.carry });
+  M.holdFrame(S.aim, { mx: (L[12] + r[12]) / 2, my: (L[13] + r[13]) / 2, mz: (L[14] + r[14]) / 2, yaw, pitch: 0, recoil: 0, aimT: st.aimT || 0, runT: st.runT, crouchT: st.crouchT || 0, off: 0, dip: 0, life: st.life, low: low * (1 - st.runT), carry: st.carry });
   S.w.reset();
   S.hw = M.writeHeldWeapon(S.w, S.aim, { weapon: 0, prim: o.prim || 0, att: 0, reloadP: o.reloadP ?? -1, tool: -1, carry: st.carry, pace: M.carryPace(st.v || 0), aimT: st.aimT || 0, crouchT: st.crouchT || 0 });
   C.armIK(rig, S.hw.grip, S.hw.fore, S.hw.wristR, S.hw.wristL, S.hw.frames);
@@ -151,5 +151,26 @@ test('a reload starts from the hold he is in and ends in it: the gun and the han
       last = now;
     }
     assert.ok(jump < 0.075, `${(jump * 1000).toFixed(0)} mm in a frame`);   // (the keys' own quickest move of the left hand: 62)
+  }
+});
+
+test('posed a few times a second, as a phone or tablet poses those far off or out of view, the gun stays in his hands', () => {
+  // (a weapon's sway is a spring; stepped at 3 poses a second it blew up within a second: the gun and the arms on it spun,
+  // then were gone - seen on an iPad at the lightest CPU level)
+  const at = (S, yaw) => { const g = S.hw.gun, s = Math.sin(yaw), c = Math.cos(yaw), x = -g[8], z = -g[10]; return [x * c - z * s, -g[9], x * s + z * c]; };   // (the way the muzzle points, from him)
+  for (const cls of ['rifleman', 'medic_k']) for (const o of [{}, { speed: 3 }, { ads: true }, { crouch: true }]) {
+    const turn = (t) => Math.sin(t * 0.9) * 1.2 + Math.sin(t * 2.3) * 0.4;
+    for (const hz of [7.5, 5, 4.2, 3, 2.5]) {
+      const S = soldier(cls), T = soldier(cls), dt = 1 / hz, what = `${cls} ${JSON.stringify(o)} at ${hz} a second`;
+      for (let t = 0, u = 0, k = 0; t < 14; k++) {
+        t += dt; step(S, { ...o, dt, yaw: turn(t) });
+        const a = at(S, turn(t)), hands = [apart(bone(S, 'hand_r'), S.hw.wristR), apart(bone(S, 'hand_l'), S.hw.wristL)];   // (read now: the next soldier's gun is written over his)
+        while (u < t - 1e-6) { const h = Math.min(1 / 60, t - u); u += h; step(T, { ...o, dt: h, yaw: turn(u) }); }
+        const L = S.st.life; assert.ok(Math.abs(L.wy) < 0.25 && Math.abs(L.wp) < 0.15, `${what}: the sway ${L.wy.toFixed(2)}, ${L.wp.toFixed(2)} rad after ${t.toFixed(1)} s`);
+        if (t < 3) continue;
+        const b = at(T, turn(t)), off = Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) * 180 / Math.PI; assert.ok(off < 20, `${what}: the gun ${off.toFixed(0)} degrees off how it's held at 60 a second`);
+        assert.ok(Math.max(...hands) < 0.01, `${what}: a hand ${(Math.max(...hands) * 100).toFixed(1)} cm off the gun`);
+      }
+    }
   }
 });

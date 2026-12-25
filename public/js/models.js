@@ -2759,7 +2759,7 @@ export function writeViaduct(w, Q, i0, i1, lod) {
     if (sp.g > Q.y - 1.5) continue;   // (the line in a cutting or a tunnel here)
     mat4.compose(dM, Q.x, Q.y, sp.z, 0, 0, 0, 1, 1, 1);
     w.box(dM, 0, 0, 0, 1, 1, 1, VD_STONE, MAT.STONE, lm('vd_span'));
-    if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, VD_RAIL, MAT.METAL, MESH.vd_rail);
+    if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, VD_RAIL, MAT.METAL, lm('vd_rail'));
     if (sp.pier !== null && Q.y - 12 > sp.pier) { const h = Q.y - 12 - sp.pier + 24;   /* (sunk deep: the ring past the skirt draws the ground coarser than its formula) */ w.box(dM, 0, -12 - h / 2, R.span / 2, 6.0, h, 4.2, VD_STONE, MAT.STONE, BOX); }
   }
 }

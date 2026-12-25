@@ -11,26 +11,19 @@
 //   { id, op: 'prune', keys, hashes, fmt }
 //                                  -> { id }: every kept map but these deleted (a file since replaced)
 // img: { width, height, fmt, levels: [{ w, h, data }] }
+import { straightTexels, isWebKit } from '/fieldkit/assets/picture.js';
 import { mipChain, encodeLevel, writeEtc2File, readEtc2File, ENCODER } from './texcompress.js';
 
 const CACHE = 'gl-charmaps';
 const store = typeof caches === 'undefined' || !self.crypto?.subtle ? Promise.resolve(null) : caches.open(CACHE).catch(() => null);
 
 let gl = null;
-// the picture's own values: through a texture and read back, since a 2D canvas multiplies them by their alpha, which
-// here is data (27% of the albedo's is 0 over colour still read)
+// the picture's own values, its colour as authored under an alpha that is data here (0 wherever a vehicle's sheet isn't
+// its paint): Safari's bitmaps lose it, so there a map is taken apart (picture.js)
 async function texelsOf(blob) {
-  const bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
   gl ||= new OffscreenCanvas(1, 1).getContext('webgl2');
   if (!gl) throw new Error('no WebGL2 in a worker');
-  const w = bmp.width, h = bmp.height, t = gl.createTexture(), fbo = gl.createFramebuffer(), out = new Uint8Array(w * h * 4);
-  gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
-  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, out);
-  const bad = gl.isContextLost() || gl.getError();   // (lost: the read gives nothing, and black blocks would have been kept for good)
-  gl.deleteFramebuffer(fbo); gl.deleteTexture(t); bmp.close();
-  if (bad) { gl = null; throw new Error('the map could not be read back'); }
-  return { w, h, data: out };
+  try { return await straightTexels(gl, blob); } catch (e) { gl = null; throw e; }   // (never kept: black blocks would have been, for good)
 }
 async function file(url, priority = 'auto') {
   const r = await fetch(url, { priority });
@@ -65,7 +58,8 @@ const ops = {
   },
 };
 const hexOf = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
-const keyOf = (hex, fmt) => `/charmaps/${ENCODER}-${fmt}-${hex}`;
+const MADE = isWebKit() ? ENCODER + 's' : ENCODER;   // (s: Safari's from since they're decoded straight; those it kept before are black where alpha is 0, and go with the next prune)
+const keyOf = (hex, fmt) => `/charmaps/${MADE}-${fmt}-${hex}`;
 
 let turn = Promise.resolve();   // (one at a time: a 2048 map's texels and mips are 22 MB)
 self.onmessage = ({ data }) => {

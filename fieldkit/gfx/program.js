@@ -1,3 +1,4 @@
+import { leanState } from './state.js';
 // Shader programs: compiled and linked when made, checked on first use, uniform locations cached; and a program
 // table started at page load, so the driver compiles it while the page does everything else.
 export function compile(gl, type, src) {
@@ -93,10 +94,11 @@ export class Program {
 }
 
 
-// A WebGL2 context for rendering into a canvas, with parallel shader compiling asked for where the driver offers it.
+// A WebGL2 context for rendering into a canvas, with parallel shader compiling asked for where the driver offers it. Asked for
+// again on the same canvas (a lost context given back) it's the same object with none of its state.
 export function glContext(canvas, attrs = {}) {
   const gl = canvas.getContext('webgl2', { antialias: false, depth: true, stencil: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false, ...attrs });
-  if (gl) gl.getExtension('KHR_parallel_shader_compile');
+  if (gl) leanState(gl).getExtension('KHR_parallel_shader_compile');   // (what's set already isn't set again: state.js)
   return gl;
 }
 

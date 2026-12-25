@@ -54,7 +54,7 @@ import {
 } from '/shared/vehicles.js';
 import { SLING as CARGO, liftY, containerUnder } from '/shared/sling.js';
 import { writeTarget, writeRadarHead, targetSig, floorOf } from './targets.js';
-import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
+import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep, springTo } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { devFlag, hasDevFlag } from './devflags.js';
 import { passPath, jumpTime } from '/shared/flyover.js';
@@ -909,15 +909,15 @@ function drawSoldier(p, key) {
   pushSoldierRow(p, def, lod, st.hid);
 }
 // a frame between full updates: the last skinning palette and weapon frame, moved by how far the soldier has gone
-// The arms trap (a hunt for soldiers drawn with their arms gone or spinning, seen in play 2026-12-21 and never
-// reproduced): after each full pose of a soldier near the camera, the arms are checked, and what's wrong is kept with
+// The arms trap (soldiers drawn with their arms gone or spinning, seen in play 2026-12-21 and 25: the weapon's spring in
+// characters.js lifeLayer, blown up at a phone's or tablet's few poses a second; kept for whatever comes next): after each full pose of a soldier near the camera, the arms are checked, and what's wrong is kept with
 // what the soldier was doing - BF.armLog (the latest 40), a console warning (each soldier's fault at most once every 5 s) and a
 // telemetry event ('armTrap', at most ARM_TRAP.send a page load; npm run telemetry lists them). Faults: 'broken' - an
 // arm bone not a number or torn from the shoulder (the hand over `reach` m from the upper arm's root: the arm stretched
 // out of sight); 'deadPose' - alive but posed as dead (the weapon and the arms on it are left out then); 'spin' - the
 // firing hand turned over (its axis reversed against the chest's) `spins` times within `window` s on consecutive
-// poses. BF.armTrap = false turns it off.
-const ARM_TRAP = { reach: 60, arm: 0.95, spins: 4, window: 1.5, gap: 0.12, send: 10 }, armLog = [];
+// poses (up to `gap` s apart: 2.5 a second out of view at C5 - at 0.12 the poses it was caused by weren't looked at). BF.armTrap = false turns it off.
+const ARM_TRAP = { reach: 60, arm: 0.95, spins: 4, window: 2, gap: 0.45, send: 10 }, armLog = [];
 let armSent = 0;
 const notFinite = (M) => { if (!M) return false; for (let k = 0; k < 16; k++) if (!Number.isFinite(M[k])) return true; return false; };
 function armTrap(p, st, rig, A, key, dist, lod, how, agl) {
@@ -8302,16 +8302,14 @@ function frameBody(now) {
   // tiny head nudge on walk<->run: lean in and dip when pushing off, settle back up when easing off
   if (!Number.isFinite(G.sprintKick) || !Number.isFinite(G.sprintKickV)) { G.sprintKick = 0; G.sprintKickV = 0; }
   if (sprinting !== !!G.wasSprinting) { G.sprintKickV += sprinting ? -0.22 : 0.16; G.wasSprinting = sprinting; }
-  G.sprintKickV += (-G.sprintKick * 90 - G.sprintKickV * 13) * dt;
-  G.sprintKick += G.sprintKickV * dt;
+  springTo(G, 'sprintKick', 'sprintKickV', 0, dt, 90, 13);
   // landing: a dip through the knees on the eye and the gun (G.landKick, a spring), deeper the harder the fall
   if (!Number.isFinite(G.landKick)) { G.landKick = 0; G.landKickV = 0; }
   if (!s.onGround && G.alive && !inVeh) G.fallVy = Math.min(G.fallVy || 0, s.vy);
   else if (s.onGround && G.wasOnGround === false && G.alive && !inVeh && (G.fallVy || 0) < -2.5) G.landKickV -= Math.min(1, -(G.fallVy || 0) / 10) * LAND_KICK;
   if (s.onGround) G.fallVy = 0;
   G.wasOnGround = !!s.onGround;
-  G.landKickV += (-G.landKick * 110 - G.landKickV * 15) * dt;
-  G.landKick += G.landKickV * dt;
+  springTo(G, 'landKick', 'landKickV', 0, dt, 110, 15);
   if (s.onGround && G.alive && !inVeh) {
     G.lastStepDist += hs * dt;
     if (G.lastStepDist > (s.sprint ? 2.6 : 2.0)) {

@@ -9,10 +9,10 @@ import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { readModels, floatsOf, groupOf } from '../tools/blender/model-packs.js';
 import { quantizeMesh } from '../fieldkit/assets/meshpack.js';
-import { Sheets } from '../public/js/sheets.js';
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });   // (the browser's absolute imports)
 globalThis.window ??= globalThis;
+const { Sheets } = await import('../public/js/sheets.js');
 const { Renderer } = await import('../public/js/renderer.js');
 
 const dir = fileURLToPath(new URL('../public/models/', import.meta.url)), M = readModels(dir), man = JSON.parse(readFileSync(dir + 'models.json'));

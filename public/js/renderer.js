@@ -16,6 +16,7 @@ import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
 let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
 import { farGround, ringLoops } from '/shared/skirt.js';
+import { straightPicture } from '/fieldkit/assets/picture.js';
 import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cornerGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
@@ -33,9 +34,9 @@ export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } 
 
 export const BOX_STRIDE = 20;
 // Blender meshes on the GPU: 12 bytes a vertex (fieldkit quantizeMesh; as they come in a pack), scaled back by BOX_VS
-// (uQuantO, uQuantS). ?vq=0 loads and uploads the plain files' floats.
+// (uQuant). ?vq=0 loads and uploads the plain files' floats.
 export const QUANT_MESHES = devFlag('vq') !== '0';
-const NO_QUANT = [new Float32Array([0, 0, 0]), new Float32Array([1, 1, 1])];
+const NO_QUANT = new Float32Array([0, 0, 0, 1, 1, 1]);
 export const PART_STRIDE = 16;
 // The soft puffs go to the half-resolution target once they'd cover this many screens between them (overdraw):
 // below it the half path's fixed cost (a depth copy, its downsample, the composite) isn't paid back
@@ -205,6 +206,8 @@ const TREE_NEAR_K = 0.033, TREE_NEAR_MIN_PX = 40, TREE_NEAR_KEEP = 1.25;
 // as you walked. What far trees cost there is held down by drawing them as pictures (level 2, bakeTrees), under q.treeTiny
 // pixels across (a bush 0.4 of it)
 const TREE_NEAR_LEAST = 28, TREE_SWAP = 550, TREE_EDGE = 0.22;
+const SAME_MOST = 256;    // (uploadInstances)
+const SPLAT_WAIT = 200;   // (flushSplats)
 const MARKS_MOST = 5;   // the parts of the cached shadow map drawn again in one go (shadowMark), before they're joined into fewer
 const THIN_CAST = 0.5;   // a static box whose middle side is under this share of a shadow texel casts nothing (cullStaticShadow): at best a line of dots. 7 cm at the low preset's 1024, 3.5 at 2048
 const INTERIOR_DIST = 30;   // furniture inside a whole house is drawn within this of the camera (or with the camera in that house)
@@ -775,7 +778,7 @@ export class Renderer {
       this._pmT = now;
     }
     const st = this.stats, cur = this._pm;
-    if (cur) { const b = (this.passStats[cur.name] ||= { tris: 0, draws: 0 }); b.tris = st.tris - cur.tris; b.draws = st.draws - cur.draws; }
+    if (cur) { const b = (this.passStats[cur.name] ||= { tris: 0, draws: 0, at: 0 }); b.tris = st.tris - cur.tris; b.draws = st.draws - cur.draws; b.at = this.time; }
     if (this.prof) {   // BF.prof(): the CPU time each pass takes to submit (culling, uploads, draw calls)
       const now = performance.now();
       if (cur) this.prof.set('r.' + cur.name, (this.prof.get('r.' + cur.name) || 0) + now - this._pmCpu);
@@ -910,8 +913,7 @@ export class Renderer {
     if (F.state === 2) return F;
     if (F.state === 0) {
       F.state = 1;
-      const gl = this.gl, load = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.blob(); })
-        .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
+      const gl = this.gl, load = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.blob(); }).then(straightPicture);
       const S = F.src, mesh = loadArmsMesh(S);
       const map = (u, etc) => (etc ? fetchEtc2(etc).catch(() => load(u)) : load(u));   // (compressed at build time where the device takes it: characters.js etc2; else, or failing that, the WebP)
       Promise.all([mesh, map(S.albedo, S.albedoEtc), map(S.normal, S.normalEtc)]).then(([M, a, n]) => {
@@ -1378,7 +1380,7 @@ export class Renderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, q ? q.data : mesh.verts, gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
       const id = this.shapeBufs.length;
-      this.shapeBufs.push({ vb, ib, count: idx.length, stride: q ? (mesh.sheet ? 16 : 12) : mesh.sheet ? 36 : 28, quant: q ? q.quant : null, sheet: mesh.sheet, stripe: mesh.sheet && STRIPED.has(name.split('_')[0]) ? 1 : 0, camo: CAMO_SCALE[name.split('_')[0]] || 1, gear: mesh.sheet && HELD.test(name) ? 1 : 0 });   // (sheet: the texture sheet it's drawn with, drawSheets; its place on it four bytes more a vertex)
+      this.shapeBufs.push({ vb, ib, count: idx.length, stride: q ? (mesh.sheet ? 16 : 12) : mesh.sheet ? 36 : 28, quant: q ? new Float32Array([...q.quant[0], ...q.quant[1]]) : null, sheet: mesh.sheet, stripe: mesh.sheet && STRIPED.has(name.split('_')[0]) ? 1 : 0, camo: CAMO_SCALE[name.split('_')[0]] || 1, gear: mesh.sheet && HELD.test(name) ? 1 : 0 });   // (sheet: the texture sheet it's drawn with, drawSheets; its place on it four bytes more a vertex)
       this.meshBytes = (this.meshBytes || 0) + (q ? q.data.byteLength : mesh.verts.byteLength);
       this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id; fresh.push(name);
@@ -1425,7 +1427,7 @@ export class Renderer {
 
   reserveInstances(set, count) {
     if (set.capacity >= count) return;
-    set.capacity = count;
+    set.capacity = count; set.lastN = -1;   // (made anew: nothing in it, uploadInstances)
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, set.ib);
     gl.bufferData(gl.ARRAY_BUFFER, count * BOX_STRIDE * 4, gl.DYNAMIC_DRAW);
@@ -2249,12 +2251,18 @@ export class Renderer {
   // r: ruts, g: scorch, b: churn; angle = rotation (rad)
   splat(x, z, halfW, halfL, angle, r, g, b) {
     if (this.splatCount >= 4096) return;
-    { const m = Math.hypot(halfW, halfL) * 1.1 + 0.5; this.grassField?.dirty(x - m, z - m, x + m, z + m); }
     this.splats.set([x, z, halfW, halfL, r, g, b, angle], this.splatCount * 8);
     this.splatCount++;
   }
+  // The marks waiting drawn into the ground's texture, SPLAT_WAIT ms apart at the soonest: tanks lay their ruts every 40 cm,
+  // wherever on the map they drive, and a phone's GPU loads and stores the whole texture for each pass over it - two
+  // frames in three had one. (By the page's clock: a benchmark's or the lab's game time may stand still.) The grass over
+  // them is worked out again as they're drawn, since it reads the texture
   flushSplats() {
     if (!this.splatCount) return;
+    const now = performance.now(); if (this.splatCount < 256 && now - (this.splatAt ?? -1e9) < SPLAT_WAIT) return;
+    this.splatAt = now;
+    for (let i = 0, S = this.splats; i < this.splatCount; i++) { const o = i * 8, m = Math.hypot(S[o + 2], S[o + 3]) * 1.1 + 0.5; this.grassField?.dirty(S[o] - m, S[o + 1] - m, S[o] + m, S[o + 1] + m); }
     const gl = this.gl, P = this.programs.splat;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fxFbo);
     gl.viewport(0, 0, FX_SIZE, FX_SIZE);
@@ -3655,8 +3663,16 @@ export class Renderer {
     count = Math.min(count, target.capacity);
     target.count = count;
     if (!count) return;
+    const n = count * BOX_STRIDE;
+    if (count <= SAME_MOST) {   // (a small list, the same as what's there: nothing to send. Half a frame's ~90 were - parked vehicles, masts, the scenery past the edge, props)
+      let L = target.last, i = 0;
+      if (target.lastN === n) { while (i < n && L[i] === data[i]) i++; if (i === n) return; }
+      if (!L || L.length < n) L = target.last = new Float32Array(Math.min(SAME_MOST, count * 2) * BOX_STRIDE);
+      for (i = 0; i < n; i++) L[i] = data[i];
+      target.lastN = n;
+    } else target.lastN = -1;
     gl.bindBuffer(gl.ARRAY_BUFFER, target.ib);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, count * BOX_STRIDE);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n);
   }
 
   // the LOD view: the level's colour for the next draws with p (level -1: none), and what's drawn at each level counted
@@ -3688,7 +3704,7 @@ export class Renderer {
       else this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, count);
     }
     p.f('uRound', target.shape ? 1 : 0);
-    if (p._quant !== target.quant) { p._quant = target.quant; p.v3('uQuantO', target.quant[0]).v3('uQuantS', target.quant[1]); }   // (the mesh's box, for its int16 positions)
+    if (p._quant !== target.quant) { p._quant = target.quant; p.v3('uQuant[0]', target.quant); }   // (the mesh's box, for its int16 positions)
     p.v4('uCorner', half || NO_TINT);
     const m = !half ? target : (target.half || (target.half = []))[this.cornerOf] || (target.half[this.cornerOf] = this.makeBoxSet(target.capacity, 0, target.ib, this.cornerBufs[this.cornerOf]));
     gl.bindVertexArray(m.vao);

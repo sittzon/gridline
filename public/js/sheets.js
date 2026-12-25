@@ -8,8 +8,9 @@
 //                        match, everything else down), by way of the soldiers' maps' worker (maps, charmaps.js: compressed
 //                        there and kept, so a later load has them at once and fetches nothing)
 import { fetchEtc2 } from './texcompress.js';
+import { straightPicture } from '/fieldkit/assets/picture.js';
 
-const picture = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(url + ' ' + r.status); return r.blob(); }).then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
+const picture = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(url + ' ' + r.status); return r.blob(); }).then(straightPicture);   // (their alpha is data: straight, in Safari too)
 
 export class Sheets {
   constructor({ base = '/models/', small = false, etc2 = false, maps = null, due = null } = {}) { Object.assign(this, { base, small, etc2, maps, due, sheets: {} }); }

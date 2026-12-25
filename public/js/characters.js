@@ -7,10 +7,11 @@
 //      gaits likewise, prone & crawl, cross-faded by smoothed stance weights; jump while airborne; death; seated
 //   2. aim: pitch spread over the spine and neck; an aim stance blends in while aiming down sights
 //   3. both arms reach the weapon by 2-bone IK (hands match the grip orientation), fingers take the grip clip
-import { mat4 } from '/fieldkit/core/math.js';
+import { mat4, springTo } from '/fieldkit/core/math.js';
 import { faceOf, faceCfg, lookWorld, faceImpulse } from './faces.js';
 import { fetchEtc2 } from './texcompress.js';
 import { openPack } from '/fieldkit/assets/meshpack.js';
+import { straightPicture } from '/fieldkit/assets/picture.js';
 import { armCut, apartMesh, eyeCentres, skinVerts } from '/shared/charpack.js';
 
 // pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing.
@@ -55,10 +56,7 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
   if (!over) for (const [name, c] of Object.entries(manifest.clips)) clips[name] = { ...c, data: apart(floats(c.off, c.frames * nb * 7)) };
   // decoded off the main thread (createImageBitmap), so uploading them is a copy rather than a decode that holds up
   // the title screen; no colour conversion - normal maps must arrive as they were authored
-  const loadImg = (src) => typeof createImageBitmap === 'function'
-    ? fetch(base + src).then((r) => { if (!r.ok) throw new Error(src + ' ' + r.status); return r.blob(); })
-      .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
-    : new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = base + src; });
+  const loadImg = (src) => fetch(base + src).then((r) => { if (!r.ok) throw new Error(src + ' ' + r.status); return r.blob(); }).then(straightPicture);
   const etcOf = (f) => (etc2 && small && f ? base + f.replace(/\.webp$/, '.etc2') : null);
   const loadMap = (f, small_) => {
     const e = etcOf(small_), src = (small && small_) || f;
@@ -903,10 +901,10 @@ function lifeLayer(st, p, dt, body, k) {
   const w = dt > 1e-4 ? wrapPi(p.yaw - L.yaw) / dt : 0; L.yaw = p.yaw;
   L.lead += (Math.max(-0.22, Math.min(0.22, w * 0.07)) * up - L.lead) * Math.min(1, dt * 9);
   const tgtY = Math.max(-0.2, Math.min(0.2, -w * 0.05)), tgtP = Math.max(-0.1, Math.min(0.1, (st.acc || 0) * 0.006));
-  for (let i = 0, h = dt / 3; i < 3; i++) {
-    L.wyv += ((tgtY - L.wy) * 260 - L.wyv * 16) * h; L.wy += L.wyv * h;
-    L.wpv += ((tgtP - L.wp) * 260 - L.wpv * 16) * h; L.wp += L.wpv * h;
-  }
+  // (worked out exactly for the time gone by, however long: a soldier far off or out of view is posed only 2.5-7.5 times
+  // a second on a phone or tablet. Stepped three times a pose, the spring gained on itself past ~0.23 s between poses:
+  // within a second the gun and the arms on it spun, on and on after he'd come near, and in the end were not a number: gone)
+  springTo(L, 'wy', 'wyv', tgtY, dt, 260, 16); springTo(L, 'wp', 'wpv', tgtP, dt, 260, 16);
   // low ready: up when aiming, firing or reloading and for a moment after (hot: set by whoever knows a shot was fired)
   if (p.ads || p.recoil > 0.05 || p.act) L.hot = 1.4; else L.hot -= dt;
   const want = L.hot > 0 || p.prone ? 0 : 1;

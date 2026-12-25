@@ -16,6 +16,14 @@ export function wrapAngle(a) {
 export function lerpAngle(a, b, t) {
   return a + wrapAngle(b - a) * t;
 }
+// A damped spring worked out exactly for the time gone by, its target held: x'' = k (to - x) - c x' over dt, for one that
+// swings (c * c < 4 k). o[x] its place, o[v] its speed. Stepped instead (v += a dt; x += v dt), a spring gains on itself
+// once a step is longer than about 1 / sqrt(k) - a slow frame, something updated a few times a second - and is soon at infinity
+export function springTo(o, x, v, to, dt, k, c) {
+  const g = c / 2, w = Math.sqrt(Math.max(1e-6, k - g * g)), a = o[x] - to, u = o[v], e = Math.exp(-g * dt), C = e * Math.cos(w * dt), S = e * Math.sin(w * dt) / w;
+  o[x] = to + a * C + (u + g * a) * S;
+  o[v] = u * C - (k * a + g * u) * S;
+}
 
 // Deterministic PRNG
 export function mulberry32(seed) {

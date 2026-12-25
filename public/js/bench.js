@@ -487,7 +487,7 @@ export async function watchSample({ G, renderer, gov, fx, profile, quality }, se
     // what each render pass drew in the last frame: [triangles, draw calls] (renderer.passStats; instanced quads -
     // particles, decals - count as draws only). On a phone the main pass's vertex work held up at a quarter of the
     // pixels (Instruments, 2026-12-09): this says where its triangles go as played
-    passes: Object.fromEntries(Object.entries(renderer.passStats || {}).filter(([, v]) => v.draws).map(([k, v]) => [k, [Math.round(v.tris), v.draws]])),
+    passes: Object.fromEntries(Object.entries(renderer.passStats || {}).filter(([, v]) => v.draws && !(renderer.time - v.at > 3)).map(([k, v]) => [k, [Math.round(v.tris), v.draws]])),
   };
 }
 
