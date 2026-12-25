@@ -34,7 +34,7 @@ const ARMS = /^(rifle|mag|gun_|att_|launcher|rocket|knife|grenade|hand_)/;
 // a mesh's pack among PACKS (its name; names: every mesh's; e: its entry)
 export function packOf(name, names, e = null) {
   const base = name.replace(/_l[12]$/, ''), levels = names.has(base + '_l1') || names.has(base + '_l2');
-  if (e?.sheet) return /_l[12]$/.test(name) ? 'sheets-far' : 'sheets';
+  if (e?.sheet && !ARMS.test(base)) return /_l[12]$/.test(name) ? 'sheets-far' : 'sheets';   // (a held weapon's go where the other weapons' do: it's in the hands from the first moment)
   if (/_l2$/.test(name)) return 'far';
   // a mesh with no levels goes with the far levels (it's all there is of it at any distance) - but not a held weapon's
   // markings (<gun>_marks / _stamps: drawn at full detail only, in first person), which go with the arms: they had been

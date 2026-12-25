@@ -5,7 +5,7 @@ left side's parts on the right's place where they're its mirror image. Lamps are
 the game lights them. Objects: L<level>.<joint>, faces with the attribute `twin` (1: another's place on the sheet)."""
 import bpy, bmesh, sys, os, math, importlib, time
 import numpy as np
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'weapons'))
 import kit
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree

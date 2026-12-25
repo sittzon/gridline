@@ -2,7 +2,7 @@
 or of one of the game's levels under its baked sheet: blender -b <low.blend> --python shots.py -- <out dir> [views] --level 0 [--maps <bake dir>] (none: plain grey)
 --module tankb: another vehicle's than the Vael tank's; --camo <name>: painted otherwise than its own (paint.py CAMO)"""
 import bpy, math, sys, os, importlib
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'weapons'))
 from mathutils import Matrix, Vector
 import kit
 args = sys.argv[sys.argv.index('--') + 1:]
@@ -59,6 +59,7 @@ def assemble():
 PLAIN = dict(paint=(0.16, 0.175, 0.115, 0.55, 0), gear=(0.045, 0.045, 0.042, 0.5, 0.4), steel=(0.32, 0.31, 0.29, 0.35, 1), track=(0.09, 0.075, 0.06, 0.55, 0.7), rubber=(0.022, 0.022, 0.022, 0.8, 0), glass=(0.02, 0.03, 0.045, 0.06, 0), lamp=(0.75, 0.75, 0.7, 0.12, 0),
     redlens=(0.4, 0.015, 0.01, 0.15, 0), canvas=(0.2, 0.18, 0.115, 0.95, 0), tarp=(0.12, 0.125, 0.075, 0.9, 0), pack=(0.14, 0.13, 0.075, 0.95, 0), net=(0.1, 0.105, 0.06, 1, 0), strap=(0.11, 0.1, 0.06, 0.9, 0), wood=(0.33, 0.22, 0.12, 0.75, 0), bark=(0.26, 0.19, 0.12, 0.9, 0),
     olive=(0.105, 0.125, 0.065, 0.6, 0), red=(0.3, 0.02, 0.012, 0.4, 0), grip=(0.12, 0.13, 0.088, 0.95, 0), dark=(0.008, 0.008, 0.008, 0.9, 0), stencil=(0.6, 0.6, 0.55, 0.7, 0))
+PLAIN.update(getattr(T, 'PLAIN', {}))
 def plain():
     for o in SC.objects:
         if o.type != 'MESH' or 'mat' not in o: continue
@@ -79,7 +80,8 @@ def sheet(d):
         M = {}
         for k in ('colour', 'rest', 'normal'):
             v = np.load(os.path.join(d, k + '.npy')).astype(np.float32); v[..., 0] -= 2.0 * (v[..., 0] > 1.5) if k == 'rest' else 0.0; x = t.n('TexImage'); x.image = img(k, v); M[k] = x.outputs[0]
-        r = t.xyz(M['rest']); col = t.mix(1.0, M['colour'], t.mix(1.0, paint.camouflage(t), t.mul(r[0], paint.PAINT_MAX), 'MULTIPLY'), 'ADD')
+        r = t.xyz(M['rest']); gear = hasattr(T, 'GEAR'); col = M['colour'] if gear else t.mix(1.0, M['colour'], t.mix(1.0, paint.camouflage(t), t.mul(r[0], paint.PAINT_MAX), 'MULTIPLY'), 'ADD')
+        if gear: t.set(p.inputs['Metallic'], r[0])   # (a weapon's: the metal, where a vehicle's has its paint)
         t.set(p.inputs['Base Color'], col); t.set(p.inputs['Roughness'], r[1]); n = t.n('NormalMap', uv_map='sheet'); t.set(n.inputs['Color'], M['normal']); t.set(p.inputs['Normal'], n.outputs[0])
     for o in SC.objects:
         if o.type == 'MESH' and 'joint' in o: o.data.materials.clear(); o.data.materials.append(m)

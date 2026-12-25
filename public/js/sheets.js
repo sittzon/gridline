@@ -1,4 +1,4 @@
-// The vehicles' texture sheets (tools/blender/vehicles/: a vehicle modelled in full and baked onto one sheet for its
+// The vehicles' and held weapons' texture sheets (tools/blender/vehicles/, weapons/: each modelled in full and baked onto one sheet for its
 // three levels; the manifest's `sheets`: { name: { albedo, normal, albedoSmall, normalSmall, hash: { albedo, normal } } }),
 // given to the renderer map by map (setSheet), which draws plain painted steel until they're in. By device, as the
 // soldiers' maps are:
@@ -26,7 +26,8 @@ export class Sheets {
   async load(renderer, sheets = this.sheets) {
     this.sheets = sheets;
     const late = [];
-    for (const [name, S] of Object.entries(sheets)) for (const kind of ['albedo', 'normal']) {
+    const gearFirst = Object.entries(sheets).sort((a, b) => (b[1].gear || 0) - (a[1].gear || 0));   // (a held weapon's: seen from the first moment, and closest)
+    for (const [name, S] of gearFirst) for (const kind of ['albedo', 'normal']) {
       try {
         const img = await this.map(S, kind);
         if (renderer.gone) return;

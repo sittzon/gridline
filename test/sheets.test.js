@@ -1,4 +1,4 @@
-// The vehicles drawn with a baked texture sheet (tools/blender/vehicles/, public/js/sheets.js): the meshes, their maps
+// The vehicles and held weapons drawn with a baked texture sheet (tools/blender/vehicles/ and weapons/, public/js/sheets.js): the meshes, their maps
 // and the manifest agree, no part is baked over another's place on the sheet, and each device gets the maps meant for it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,13 +28,13 @@ test('every sheet has its maps, full and half size, as the manifest names them',
   }
 });
 
-test('a sheet mesh carries its place on the sheet, has all three levels, and lies in the sheets\' packs', () => {
+test('a sheet mesh carries its place on the sheet, has all three levels, and lies in its packs', () => {
   for (const [n, e] of sheeted) {
     assert.ok(man.sheets[e.sheet], `${n}: sheet ${e.sheet}`);
     assert.equal(floatsOf(e), 9, n);
     const base = n.replace(/_l[12]$/, ''), far = n !== base;
     for (const l of ['', '_l1', '_l2']) assert.equal(man.meshes[base + l]?.sheet, e.sheet, base + l);
-    assert.equal(man.packs[e.p].name, far ? 'sheets-far' : 'sheets', n);
+    assert.equal(man.packs[e.p].name, !man.sheets[e.sheet].gear ? far ? 'sheets-far' : 'sheets' : !far ? 'arms' : n.endsWith('_l1') ? 'mid' : 'far', n);   // (gear: a held weapon's, in the hands from the first moment)
     const V = floats(M.data(n)); let lo = 1, hi = 0;
     for (let i = 0; i < e.vc; i++) for (const k of [7, 8]) { lo = Math.min(lo, V[i * 9 + k]); hi = Math.max(hi, V[i * 9 + k]); }
     assert.ok(lo >= 0 && hi <= 1, `${n}: on the sheet (${lo}..${hi})`);
