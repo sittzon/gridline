@@ -7875,16 +7875,19 @@ const FLAK_CAM = { back: 5.5, close: 2.5, up: 1.9, rise: 2.4 }, PIT_CAM = { back
 // How far behind a machine gun its gunner's eye stands, along the aim: `back`, closing in as he aims up so the eye never
 // sinks more than GUN_DROP. At a helicopter overhead it had gone down into the gunner's back, the tank's turret, the deck:
 // black. Kept on the gun's line, not held up level behind it, which put the crosshair 2 m (a wagon's 6 m) over the rounds.
-const GUN_DROP = 0.35;
-const gunBack = (back, pitch) => (pitch > 0 ? Math.min(back, GUN_DROP / Math.sin(pitch)) : back);
+const GUN_DROP = 0.35, TURRET_DROP = { [VT.TANK]: 2.2, [VT.APC]: 0.9, [VT.TRAIN_CAR]: 0.9 };   // (the tank's hardly closes in: only out of the grass)
+const PENNANT_NEAR = 2;   // m from the eye: a pennant nearer than this isn't drawn
+const gunBack = (back, pitch, drop = GUN_DROP) => (pitch > 0 ? Math.min(back, drop / Math.sin(pitch)) : back);
 function vehicleCamera(rv, yaw, pitch, seat = G.pred.seat) {
   const S = VDEF[rv.type].seats[seat];
   const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
   let eye;
   if (S.cam === 'turret') {   // over the turret, behind it (the tank's, the APC's, the AA gun's)
-    const T = VDEF[rv.type].turret, P = T?.pivot ?? [0, 2.0, 0.2], back = rv.type === VT.APC ? 7 : 8.5;
-    const pv = turretPoint(rv, P[0], P[1], P[2]);
-    eye = [pv[0] - d[0] * back, pv[1] + 1.7 - d[1] * back, pv[2] - d[2] * back];
+    // (closing in as the gun goes up, as behind a machine gun: a 30 mm's had gone down behind the hull or under the wagon, the
+    // tank's into the grass; past the gun's own limit only the view goes on up, from where it stood there)
+    const T = VDEF[rv.type].turret, P = T.pivot, p = Math.min(pitch, T.maxPitch), c = Math.cos(p);
+    const back = gunBack(rv.type === VT.APC ? 7 : 8.5, p, TURRET_DROP[rv.type]), pv = turretPoint(rv, P[0], P[1], P[2]);
+    eye = [pv[0] + Math.sin(yaw) * c * back, pv[1] + 1.7 - Math.sin(p) * back, pv[2] + Math.cos(yaw) * c * back];
   } else if (S.cam === 'flak') {   // an anti-aircraft gun (the FLAK-2, a bunker's pit gun): behind it on the level, rising and closing in as it
     // elevates, so the sky fills the view with the gun low in it - along the aim, as the turret's, it went under the gun,
     // into the pit and the pillbox behind it - and pulled in short of anything built between it and the gun
@@ -10251,7 +10254,9 @@ function writeFlags() {
   });
   // pennants on the aerials of the vehicles drawn up close (models.js takePennants), streaming with the wind and
   // against the way the vehicle goes
+  const near = G.camEye;
   for (const pn of takePennants()) {
+    if (near && Math.hypot(pn.x - near[0], pn.y - near[1], pn.z - near[2]) < PENNANT_NEAR) continue;   // (a gunner's own, his eye beside it with the gun well up: it hung over half the sky he was aiming at)
     const ax = wx * ws - pn.vx, az = wz * ws - pn.vz, l = Math.hypot(ax, az) || 1;
     pushCloth(pn.x, pn.y, pn.z, ax / l, az / l, Math.min(14, l), FLAG_COL[pn.team], pn.team + 1, -1, 0, pn.id * 1.3, 0.62, 0.38);
   }
