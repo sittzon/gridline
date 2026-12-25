@@ -7870,9 +7870,15 @@ function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh)
 const camSeatA = [0, 0, 0], camSeatB = [0, 0, 0];
 const HELI_CAM = { back: 13, up: 3.2 };
 const PLANE_CAM = { back: 42, up: 9 };
+const BOW_CAM = { back: 1.75, up: 0.85 }, TAIL_CAM = [0, 1.35, 11.75];   // (from the bow gun's pivot; in the bomber's frame, z aft)
 const FLAK_CAM = { back: 5.5, close: 2.5, up: 1.9, rise: 2.4 }, PIT_CAM = { back: 2.6, close: 1.2, up: 2.1, rise: 1.2 }, HFLAK_CAM = { back: 8, close: 3.5, up: 2.2, rise: 2.6 };   // (HFLAK_CAM: a hill bunker's heavy flak, over its turret on the roof)   // (PIT_CAM: a bunker's gun - over the gunner's shoulder, inside its pit: further back the pillbox's roof stood behind it, its sandbags and net filling the view)   // (an AA gun's view: m behind it, and less looking straight up; m over its pivot, and more)   // (a strike round's bomber: its pilot's chase view)   // a helicopter's chase view (m behind, over its base): the pilot's, and its door gunners'
-function vehicleCamera(rv, yaw, pitch) {
-  const S = VDEF[rv.type].seats[G.pred.seat];
+// How far behind a machine gun its gunner's eye stands, along the aim: `back`, closing in as he aims up so the eye never
+// sinks more than GUN_DROP. At a helicopter overhead it had gone down into the gunner's back, the tank's turret, the deck:
+// black. Kept on the gun's line, not held up level behind it, which put the crosshair 2 m (a wagon's 6 m) over the rounds.
+const GUN_DROP = 0.35;
+const gunBack = (back, pitch) => (pitch > 0 ? Math.min(back, GUN_DROP / Math.sin(pitch)) : back);
+function vehicleCamera(rv, yaw, pitch, seat = G.pred.seat) {
+  const S = VDEF[rv.type].seats[seat];
   const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
   let eye;
   if (S.cam === 'turret') {   // over the turret, behind it (the tank's, the APC's, the AA gun's)
@@ -7893,24 +7899,33 @@ function vehicleCamera(rv, yaw, pitch) {
     if (rv.type === VT.JEEP) {
       // jeep gunner: over the standing gunner's helmet, looking along the gun (which turns under the view)
       const g = mat4.transformPoint(vehicleBody(rv, riderBody), JEEP_MG[0], JEEP_MG[1], JEEP_MG[2]);   // (the gun as drawn: on the tilted hull)
-      eye = [g[0] - d[0] * 2.5, g[1] + 0.85 - d[1] * 2.5, g[2] - d[2] * 2.5];
+      const back = gunBack(2.5, pitch);
+      eye = [g[0] - d[0] * back, g[1] + 0.85 - d[1] * back, g[2] - d[2] * back];
+    } else if (rv.type === VT.BOAT) {
+      // the boat's bow gunner: over his shoulder, on the hull as drawn (3.4 m back, as the others', was inside the helmsman)
+      const g = mat4.transformPoint(vehicleBody(rv, riderBody), BOAT_MG[0], BOAT_MG[1], BOAT_MG[2]), back = gunBack(BOW_CAM.back, pitch);
+      eye = [g[0] - d[0] * back, g[1] + BOW_CAM.up - d[1] * back, g[2] - d[2] * back];
+    } else if (rv.type === VT.BOMBER && S.face) {
+      // a bomber's tail gunner: from just over the guns, clear of the tail - behind them along the aim lay the fin and tailplane
+      const g = mat4.transformPoint(vehicleBody(rv, riderBody), TAIL_CAM[0], TAIL_CAM[1], TAIL_CAM[2]);
+      eye = [g[0], g[1], g[2]];
     } else if (VDEF[rv.type].heli && S.door) {
       // a helicopter's door gun: as far out and as high as the pilot's view, behind the gun along the aim - close in, the
       // cabin had filled the screen. (The crosshair's a little over the gun's line: aimMarker shows where it hits)
-      const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
+      const m = seatMuzzle(rv, seat, yaw, pitch, [0, 0, 0]);
       eye = [m[0] - d[0] * HELI_CAM.back, rv.y + HELI_CAM.up - d[1] * HELI_CAM.back, m[2] - d[2] * HELI_CAM.back];
     } else {
-      const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
-      { const sp = VDEF[rv.type].seats[G.pred.seat].pos, lv = seatWorld(rv, G.pred.seat, camSeatA), tl = seatPointDrawn(rv, G.pred.seat, sp[0], sp[1], sp[2], camSeatB);
+      const m = seatMuzzle(rv, seat, yaw, pitch, [0, 0, 0]);
+      { const sp = VDEF[rv.type].seats[seat].pos, lv = seatWorld(rv, seat, camSeatA), tl = seatPointDrawn(rv, seat, sp[0], sp[1], sp[2], camSeatB);
         m[0] += tl[0] - lv[0]; m[1] += tl[1] - lv[1]; m[2] += tl[2] - lv[2]; }   // the seat as drawn, on the tilted hull (the sim's muzzle is level)
       const lift = rv.type === VT.TANK ? 0.85 : VDEF[rv.type].rail ? 2.0 : VDEF[rv.type].fixed ? 1.1 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view; an emplacement's: over the gunner's helmet
       // (an armoured wagon's machine gun: further back and up, nearer the 30 mm's view over its turret - 3.4 m behind it the
       // gunner and the wagon's wall filled the view)
-      const back = VDEF[rv.type].rail ? 7 : 3.4;
+      const reach = VDEF[rv.type].rail ? WAGON_MG.barrel : 1.1, back = reach + gunBack((VDEF[rv.type].rail ? 7 : 3.4) - reach, pitch);   // (reach: from the seat, or the wagon gun's pivot, to the muzzle)
       eye = [m[0] - d[0] * back, m[1] - d[1] * back + lift, m[2] - d[2] * back];
     }
   } else if (S.cam === 'chin') {
-    const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
+    const m = seatMuzzle(rv, seat, yaw, pitch, [0, 0, 0]);
     eye = [m[0] - d[0] * 0.9, m[1] - d[1] * 0.9 + 0.1, m[2] - d[2] * 0.9];
   } else if (S.cam === 'heli') {
     eye = [rv.x - d[0] * HELI_CAM.back, rv.y + HELI_CAM.up - d[1] * HELI_CAM.back, rv.z - d[2] * HELI_CAM.back];
@@ -12220,7 +12235,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { guard, hdtex, iconSheet, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, armLog, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
+window.BF = { guard, hdtex, iconSheet, vehicleCamera, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, armLog, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and

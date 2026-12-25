@@ -108,8 +108,8 @@ export const VDEF = [
     seats: [
       { w: -1, pos: [0, 1.4, 0.15], exposed: true, cam: 'orbit', sit: 0.95, stand: true },   // at the console's wheel, standing on the deck (0.45)
       { w: 1, pos: [0, 1.35, 2.25], exposed: true, cam: 'gun', sit: 0.9 },          // the bow gun (its pivot 0.55 above, 0.7 ahead), standing
-      { w: -1, pos: [-0.72, 1.07, -1.7], exposed: true, cam: 'orbit' },             // aft, on the side benches
-      { w: -1, pos: [0.72, 1.07, -1.7], exposed: true, cam: 'orbit' },
+      { w: -1, pos: [-0.72, 1.07, -1.7], exposed: true, cam: 'orbit', sit: 0.47 },             // aft, on the side benches
+      { w: -1, pos: [0.72, 1.07, -1.7], exposed: true, cam: 'orbit', sit: 0.47 },
     ],
   },
   {
