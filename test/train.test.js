@@ -142,7 +142,7 @@ test('a rocket cuts the line; an engineer standing at the cut mends it', () => {
   const game = new Game({ seed: 44, bots: 1, log: () => {}, weather: 'clear' });
   seconds(game, 1);
   const [p] = [...game.players.values()];
-  p.bot = null; p.lastInput = { ...p.lastInput, buttons: 0, mx: 0, mz: 0 }; p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255);
+  p.bot = null; p.lastInput = { ...p.lastInput, buttons: 0, mx: 0, mz: 0 }; p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, false);   // (as a bot it may have got into the HQ's tank already)
   game.leaveVehicle(p, false);   // (the bot it was may have taken a jeep from its depot in that first second: on foot, or nothing's mended)
   const C = cars(game), rw = game.map.railways[0], cum = railCum(rw), P = RAIL.piece / RAIL.step, [lo, hi] = trainLimits(game.map, rw);
   const k = rw.pieces.findIndex((_, k) => (cum[k * P] - C[1].rs) * C[1].rd > 60 && cum[k * P] > lo + 30 && cum[k * P] < hi - 30), id = rw.pieces[k];
@@ -266,7 +266,7 @@ test('a bot engineer goes up onto the deck to mend a cut in it', () => {
   const game = new Game({ seed: 55, bots: 1, log: () => {}, weather: 'clear' });
   seconds(game, 1);
   const [p] = [...game.players.values()], rw = game.map.railways[0], P = RAIL.piece / RAIL.step;
-  p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255);
+  p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, false);   // (as a bot it may have got into the HQ's tank already)
   // a piece of the deck over dry ground, the train away from it
   const C = cars(game);
   const k = rw.pieces.findIndex((id, k) => { const m = k * P + (P >> 1), [x, y, z] = rw.pts[m]; return rw.deck[m] && rw.deck[m - 1] && rw.deck[m + 1] && Math.abs(z) < game.map.playBound - 20 && game.map.heightAt(x, z) > 0.6 && y - game.map.heightAt(x, z) > 3 && C.every((v) => Math.hypot(v.x - x, v.z - z) > 40); });
@@ -294,7 +294,7 @@ test('a cut is mended from the track, never from aboard the train over it', () =
   const game = new Game({ seed: 44, bots: 1, log: () => {}, weather: 'clear' });
   seconds(game, 1);
   const [p] = [...game.players.values()];
-  p.bot = null; p.lastInput = { ...p.lastInput, buttons: 0 }; p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255);
+  p.bot = null; p.lastInput = { ...p.lastInput, buttons: 0 }; p.cls = CLASS.ENGINEER; if (!p.alive) game.spawn(p, 255); game.leaveVehicle(p, false);   // (as a bot it may have got into the HQ's tank already)
   const q = p.s, C = cars(game), rw = game.map.railways[0], cum = railCum(rw), P = RAIL.piece / RAIL.step, [lo, hi] = trainLimits(game.map, rw);
   const away = (x, z) => { q.x = x + 40; q.z = z; q.y = game.map.heightAt(q.x, q.z) + 0.05; q.vx = q.vy = q.vz = 0; };
   for (let i = 0; i < 7 * TICK_RATE; i++) { away(C[1].x, C[1].z); game.update(); }   // (setting out)
