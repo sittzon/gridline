@@ -845,7 +845,7 @@ function drawCard() {
   }
   const n = S.notes[a.id] || { rating: null, tags: [], text: '', shots: [] };
   let nums = '';
-  if (a.kind === 'char') nums = table([['', 'lod0', 'lod1', 'lod2'], ['triangles', ...a.tris.map(fmt)], ['vertices', ...a.lods.map((l) => fmt(l.verts))], ['vs lod0', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]) + `<p class="dim">${a.bones} bones · ${a.height} m</p>` + (originals[a.name] ? `<p class="dim">Original: ${fmt(originals[a.name].tris)} triangles, ${fmt(originals[a.name].verts)} vertices${originals[a.name].map ? `, ${originals[a.name].map} px maps` : ''}</p>` : '');
+  if (a.kind === 'char') nums = table([['', ...a.lods.map((_, k) => `lod${k}`)], ['triangles', ...a.tris.map(fmt)], ['vertices', ...a.lods.map((l) => fmt(l.verts))], ['vs lod0', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]) + `<p class="dim">${a.bones} bones · ${a.height} m</p>` + (originals[a.name] ? `<p class="dim">Original: ${fmt(originals[a.name].tris)} triangles, ${fmt(originals[a.name].verts)} vertices${originals[a.name].map ? `, ${originals[a.name].map} px maps` : ''}</p>` : '');
   else if (a.kind === 'clip') nums = `<p>${a.frames} frames at ${a.fps} fps · ${a.secs} s${a.loop ? ' · loops' : ''}${a.speed ? ` · ${a.speed} m/s` : ''} · largest step ${a.peakStepDeg}°</p>` +
     (a.mocap ? `<p class="dim">Motion capture: ${esc(a.mocap)}, ${a.cams} cameras${a.legScale ? ` · legs scaled ×${a.legScale.toFixed(2)} to the rig's` : ' · putting it on the rig…'}</p><p><label><input type="checkbox" id="mlcut_inplace"${S.mocapInPlace ? ' checked' : ''}> in place (the hips kept over the spot)</label></p>` + cutPanel(a) : '');
   else if (a.kind === 'fx') {
