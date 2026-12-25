@@ -1052,12 +1052,21 @@ uniform vec4 uWind;
 // that player's GPU culls it while the frame is drawn from elsewhere; set only for box draws, whose faces are flat
 // (every corner shares the face's normal, so the whole face goes). 0 in the game
 uniform vec4 uCullEye;
+// A box's half (renderer.js boxCorner, geometry.js cornerGeometry): the mesh has only the three faces on its + sides, and
+// each box turns them to the eye (xyz, w 1) or the light (the way to it, w 0); 0 for every other mesh, which it leaves as
+// it is. A tapered box can show more than three: it's written twice, the second time (iM3.w -1) for the other three
+uniform vec4 uCorner;
 out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec4 vColor; out vec3 vScale; out float vAO; out float vInfo;
 void main(){
   vec3 aPos = aPosQ * uQuantS + uQuantO;
   vec3 aNormal = aNormalQ * inversesqrt(max(dot(aNormalQ, aNormalQ), 1e-8));
+  vec3 cd = uCorner.xyz - iM3.xyz * uCorner.w;
+  vec3 cs = step(0.0, vec3(dot(cross(iM1.xyz, iM2.xyz), cd), dot(cross(iM2.xyz, iM0.xyz), cd), dot(cross(iM0.xyz, iM1.xyz), cd))) * 2.0 - 1.0;
+  if (iM3.w < 0.0) cs = -cs;
+  if (cs.x * cs.y * cs.z < 0.0) { aPos = aPos.xzy; aNormal = aNormal.xzy; }   // (an odd number of mirrorings turns the faces inside out: two axes swapped turn them back)
+  aPos *= cs; aNormal *= cs;
   vInfo = iM2.w;   // static walls: (condition+1)*1000 + building floor height; roofs: condition; floors: style
-  mat4 M = mat4(vec4(iM0.xyz, 0.0), vec4(iM1.xyz, 0.0), vec4(iM2.xyz, 0.0), iM3);
+  mat4 M = mat4(vec4(iM0.xyz, 0.0), vec4(iM1.xyz, 0.0), vec4(iM2.xyz, 0.0), vec4(iM3.xyz, 1.0));
   vec3 p = aPos, nn = aNormal;
   vec2 tp = vec2(iM0.w, iM1.w);  // taper toward +Z
   if (tp.x != 0.0 || tp.y != 0.0) {
@@ -3357,7 +3366,8 @@ void main(){
   // the surface's normal from its neighbours, each way the nearer one (a silhouette's far side would bend it)
   vec3 r = viewAt(p + ivec2(2, 0)) - P, l = P - viewAt(p - ivec2(2, 0));
   vec3 u = viewAt(p + ivec2(0, 2)) - P, dn = P - viewAt(p - ivec2(0, 2));
-  vec3 dx = abs(r.z) < abs(l.z) ? r : l, dy = abs(u.z) < abs(dn.z) ? u : dn;
+  // (at the picture's edge the one that's in it: past it a pixel met itself, no way at all, and the normal was noise)
+  vec3 dx = p.x < 2 || p.x + 2 <= uMax.x && abs(r.z) < abs(l.z) ? r : l, dy = p.y < 2 || p.y + 2 <= uMax.y && abs(u.z) < abs(dn.z) ? u : dn;
   vec3 n = normalize(cross(dx, dy));
   if (dot(n, P) > 0.0) n = -n;
   float dist = -P.z, fade = 1.0 - smoothstep(60.0, 140.0, dist);

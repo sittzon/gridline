@@ -17,9 +17,9 @@ let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
 import { farGround, ringLoops } from '/shared/skirt.js';
 import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
-import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
+import { cubeGeometry, cornerGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
-import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cullCellsBigFirst, cellContainsInstance, refitCellBounds, cellTake, fitsSlot, shownSize, diameter, overLand, cellReach } from '/fieldkit/gfx/cull.js';
+import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cullCellsBigFirst, cellContainsInstance, refitCellBounds, cellTake, castCells, fitsSlot, shownSize, diameter, overLand, cellReach } from '/fieldkit/gfx/cull.js';
 import { quantizeMesh } from '/fieldkit/assets/meshpack.js';
 import { loadArmsMesh } from './characters.js';
 import { gpuStepsFor } from './quality-steps.js';
@@ -205,6 +205,8 @@ const TREE_NEAR_K = 0.033, TREE_NEAR_MIN_PX = 40, TREE_NEAR_KEEP = 1.25;
 // as you walked. What far trees cost there is held down by drawing them as pictures (level 2, bakeTrees), under q.treeTiny
 // pixels across (a bush 0.4 of it)
 const TREE_NEAR_LEAST = 28, TREE_SWAP = 550, TREE_EDGE = 0.22;
+const MARKS_MOST = 5;   // the parts of the cached shadow map drawn again in one go (shadowMark), before they're joined into fewer
+const THIN_CAST = 0.5;   // a static box whose middle side is under this share of a shadow texel casts nothing (cullStaticShadow): at best a line of dots. 7 cm at the low preset's 1024, 3.5 at 2048
 const INTERIOR_DIST = 30;   // furniture inside a whole house is drawn within this of the camera (or with the camera in that house)
 // The water plane's tiles (m): one drawn only where water can show. Drawn whole, the plane was rasterized under all
 // the land in view (half a street-level frame), every pixel depth-tested and thrown away (seen with the editor's
@@ -694,7 +696,7 @@ const UP3 = [0, 1, 0];
 // the glass over the water or the composite: without those there is no picture
 const SHADOW_OFF = { shadow: true };
 const PASS_OFF = {
-  shadow: SHADOW_OFF, shadowStatic: SHADOW_OFF, shadowDyn: SHADOW_OFF, shadowFoliage: SHADOW_OFF, shadowFade: SHADOW_OFF, clouds: { clouds: true },
+  shadow: SHADOW_OFF, shadowStatic: SHADOW_OFF, shadowPart: SHADOW_OFF, shadowDyn: SHADOW_OFF, shadowFoliage: SHADOW_OFF, shadowFade: SHADOW_OFF, clouds: { clouds: true },
   prepass: { noPrepass: true }, terrain: { terrain: true, terrainShade: false }, skirt: { skirt: true }, static: { static: true, props: true }, dynamic: { dynamic: true }, chars: { chars: true },
   flagCloths: { flagCloths: true }, decals: { decals: true }, foliage: { foliage: true, foliagePre: true }, grass: { grass: true }, grassNear: { grassNear: true }, ao: { ao: true }, beams: { beams: true },
   sky: { sky: true }, water: { water: true }, particles: { particles: true, rain: true }, viewmodel: { viewmodel: true }, post: { post: true, portrait: true }, rays: { post: true },
@@ -1221,6 +1223,7 @@ export class Renderer {
       return { vao, ib, capacity, count: 0, shape, idxCount: sb.count, quant: sb.quant || NO_QUANT, sheet: sb.sheet || null, stripe: sb.stripe || 0, camo: sb.camo || 1, gear: sb.gear || 0 };
     };
     this.shapeBufs = shapeBufs;
+    this.cornerBufs = [false, true].map((shared) => { const geo = cornerGeometry(shared); return { vb: buf(geo.verts), ib: buf(geo.idx, gl.ELEMENT_ARRAY_BUFFER), count: geo.idx.length, stride: 24 }; });   // (boxCorner)
     this.sheets = new Map();   // the vehicles' texture sheets by name: { albedo, normal } (setSheet)
     this.makeBoxSet = mkBoxVAO;
     this.staticBoxes = mkBoxVAO(map.boxes.length + 512);       // every static box (the cached shadow map)
@@ -1256,7 +1259,7 @@ export class Renderer {
     // shader) instead of its bags: from an HQ or a hilltop 650-1160 bags of 48 triangles stood over BAG_FAR off
     this.staticBagBoxes = mkBoxVAO(2000);
     this.staticBags.lod = 0; this.staticBagsLo.lod = 1; this.staticBagBoxes.lod = 2;   // (the LOD view)
-    this.staticBagsAll = mkBoxVAO(4000, 1, null, lowPillow);
+    this.staticBagsCast = mkBoxVAO(4000, 1, null, lowPillow);
     this.meshRadius = {};
     this.glassSet = mkBoxVAO(Math.max(8, map.boxes.filter((b) => b.kind === KIND.GLASS).length + 4));
     this.glassView = mkBoxVAO(this.glassSet.capacity);   // the panes in view and big enough to see (cullStatic): drawn instead of them all
@@ -1869,12 +1872,13 @@ export class Renderer {
 
   // the visible chunks; pads true / false: only those with / without depot pads on them (null: all); lamps true / false:
   // only those a lamp reaches / doesn't (undefined: all)
-  drawTerrainChunks(pads = null, lamps) {
+  // seen(chunk): in place of the view's own test (the shadow pass: the chunks that can cast into its map)
+  drawTerrainChunks(pads = null, lamps, seen = null) {
     const gl = this.gl, T = this.terrain, pick = lamps !== undefined && this.lampAny;
     let run = -1, end = 0;
     const flush = () => { if (run >= 0) { gl.drawElements(gl.TRIANGLES, end - run, gl.UNSIGNED_INT, run * 4); this.stats.draws++; this.stats.tris += (end - run) / 3; run = -1; } };
     for (const c of T.chunks) {
-      if ((pads !== null && !!c.pads !== pads) || (pick && c.lamp !== lamps) || !this.sphereVisible(c.x, c.y, c.z, c.r)) { flush(); continue; }
+      if ((pads !== null && !!c.pads !== pads) || (pick && c.lamp !== lamps) || !(seen ? seen(c) : this.sphereVisible(c.x, c.y, c.z, c.r))) { flush(); continue; }
       if (run >= 0 && c.off === end) end = c.off + c.count;
       else { flush(); run = c.off; end = c.off + c.count; }
     }
@@ -1906,7 +1910,13 @@ export class Renderer {
     }
   }
   updateTerrain(rect) {
-    this.shadowStaticDirty = true; this.landGen = (this.landGen || 0) + 1;   // (landHides)
+    this.landGen = (this.landGen || 0) + 1;   // (landHides)
+    if (!rect || !this.terrain) this.shadowStaticDirty = true;
+    else {   // (a crater: the ground round it, at the heights it has)
+      const c = MAP_SIZE / MAP_RES, o = MAP_SIZE / 2, N = MAP_RES + 1, H = this.map.heights, V = this.terrainVerts; let lo = Infinity, hi = -Infinity;
+      for (let j = Math.max(0, rect[1] - 1); j <= Math.min(MAP_RES, rect[3] + 1); j++) for (let i = Math.max(0, rect[0] - 1); i <= Math.min(MAP_RES, rect[2] + 1); i++) { const h = H[j * N + i], was = V[(j * N + i) * 6 + 1]; if (h < lo) lo = h; if (h > hi) hi = h; if (was < lo) lo = was; if (was > hi) hi = was; }
+      this.shadowMark((rect[0] + rect[2]) / 2 * c - o, (lo + hi) / 2, (rect[1] + rect[3]) / 2 * c - o, Math.hypot((rect[2] - rect[0] + 3) * c, (rect[3] - rect[1] + 3) * c, hi - lo) / 2);
+    }
     if (this.water) this.waterTiles(rect);
     if (rect) { const c = MAP_SIZE / MAP_RES, o = MAP_SIZE / 2; this.grassField?.dirty((rect[0] - 3) * c - o, (rect[1] - 3) * c - o, (rect[2] + 3) * c - o, (rect[3] + 3) * c - o); } else this.grassField?.dirty();
     const gl = this.gl, N = MAP_RES + 1;
@@ -2350,7 +2360,7 @@ export class Renderer {
       if (!this.staticView || this.staticView.length < n * S) this.staticView = new Float32Array(Math.ceil(n * 1.1) * S); }
     this.stageMark?.('static.cells');
     this.bagCount = nb; this.staticDirtyCull = true;   // uploaded per frame by cullStatic
-    this.uploadInstances(this.staticBagsAll, bags, nb); this.shadowStaticDirty = true;
+    this.shadowStaticDirty = true;
     this.uploadInstances(this.glassSet, glass, ng); this.glassCount = ng;
     this.stageMark?.('static.upload');
     this.writeProps(visible);
@@ -2373,7 +2383,7 @@ export class Renderer {
     if (L.bagsOn !== (this.q.bags !== 0) || L.props !== Object.keys(this.propSets).length) return fail('looks changed');
     if (srcs.length && !sl.src) return fail('no source slots');
     const hide = (arr, s) => { const o = s * S; arr[o] = arr[o + 1] = arr[o + 2] = arr[o + 4] = arr[o + 5] = arr[o + 6] = arr[o + 8] = arr[o + 9] = arr[o + 10] = 0; };
-    const refit = new Set();
+    const refit = new Set(), markBox = (id, more = 0) => { const b = map.boxes[id], a = b.min, z = b.max; this.shadowMark((a[0] + z[0]) / 2, (a[1] + z[1]) / 2, (a[2] + z[2]) / 2, Math.hypot(z[0] - a[0], z[1] - a[1], z[2] - a[2]) / 2 + more); };
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
       if (!slots || items.length > slots.length) return fail('source grew');
@@ -2383,7 +2393,7 @@ export class Renderer {
       }
     }
     for (const id of ids) {
-      const on = !!visible[id], k = L.kind[id];
+      const on = !!visible[id], k = L.kind[id]; markBox(id, sl.propRef[id] ? 3 : 0.2);   // (and the props on it)
       if (k === 255) { if (on) return fail('unseen box back'); continue; }   // (never looked at: it wasn't in view at the last full rebuild)
       if (k === 1) {
         const s = sl.box[id];
@@ -2395,7 +2405,6 @@ export class Renderer {
         const off = sl.bagOff[id], len = sl.bagLen[id];
         if (off < 0) { if (on) return fail('sandbags back without slot'); continue; }
         if (on) this.bagData.set(L.bags.get(id).subarray(0, len * S), off * S); else for (let q = 0; q < len; q++) hide(this.bagData, off + q);
-        this.bagsPatched = true;
       } else if (k === 3) {
         const g = sl.glass[id];
         if (g < 0) { if (on) return fail('glass back without slot'); continue; }
@@ -2407,6 +2416,8 @@ export class Renderer {
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
       for (let j = 0; j < slots.length; j++) {
+        const s0 = slots[j] * S, it = items[j];
+        if (!it || it.some((v, q) => q < 16 && v !== sorted[s0 + q])) { this.markInstance(sorted, s0); if (it) this.markInstance(it, 0); }
         if (j < items.length) { const cell = cells[sl.cellOf[slots[j]]]; if (!fitsSlot(cell, slots[j], items[j], 0, this.trimMeasure)) cell.sizes = null; cell.reach = null; sorted.set(items[j], slots[j] * S); }   // (bigger than its slot was sorted at: the cell is taken whole)
         else hide(sorted, slots[j]);
       }
@@ -2417,6 +2428,7 @@ export class Renderer {
       const k = L.kind[id] = this.boxLook(b, L);
       if (k !== was) return fail('moved box changed look');
       if (sl.propRef[id]) this.propsPatched = true;
+      markBox(id, 0.5); this.markInstance(L.inst, id * S);
       if (k !== 1) { if (k === 0) continue; return fail('moved sandbags or glass'); }
       const s = sl.box[id];
       if (s < 0) { if (visible[id]) return fail('moved box without slot'); continue; }
@@ -2429,10 +2441,9 @@ export class Renderer {
       cell.refitted = true;   // refresh these bounds if the group shifts or shrinks again
     }
     this.stageMark?.('static.patch');
-    this.staticDirtyCull = true; this.shadowStaticDirty = true;   // the views are copied from staticSorted again; the cached shadow map re-cast
-    if (this.bagsPatched) { this.uploadInstances(this.staticBagsAll, this.bagData, this.bagCount); this.bagsPatched = false; }
+    this.staticDirtyCull = true;   // the views are copied from staticSorted again (the cached shadow map: the marks above)
     if (this.glassPatched) { this.uploadInstances(this.glassSet, this.glassData, this.glassCount); this.glassPatched = false; }
-    if (this.propsPatched) { this.writeProps(visible); this.propsPatched = false; }
+    if (this.propsPatched) { const was = this.shadowStaticDirty; this.writeProps(visible); this.shadowStaticDirty = was; this.propsPatched = false; }   // (what changed of them is marked)
     else if (ids.length) this.updateIntact(visible);   // (a wall gone: its house's furniture shows from afar)
     this.stageMark?.('static.props');
     return true;
@@ -2562,7 +2573,7 @@ export class Renderer {
   // Props that only moved (furniture bumped, a sign or shelf falling, a container skidding): their instances written
   // again where they are, the sets they're in uploaded, nothing else. A full writeProps - every prop on the map, the
   // cached shadow map re-cast - had run every frame any of them moved (~0.5 ms on an M1, several times a second with
-  // soldiers walking through furnished houses). shadow: re-cast the cached shadow map too. Falls back to writeProps for
+  // soldiers walking through furnished houses). shadow: their part of the cached shadow map too. Falls back to writeProps for
   // a prop it has no slots for (hidden at the last full write)
   patchProps(list, shadow = true) {
     if (!list.length) return;
@@ -2577,12 +2588,12 @@ export class Renderer {
       for (let i = 0; i < sl.length; i += 4) {
         const set = this.propSets[sl[i]], n = sl[i + 1];
         if (!set || n >= set.n) return this.refreshProps();   // (the sets made again since: installMeshes)
-        this.writePropSlot(p, look, m, null, sl[i + 2], sl[i + 3], set.bld[n], null, n, set); touched.add(set);
+        const R = shadow ? (this.meshRadius[sl[i]] || 1) * 1.05 : 0; if (shadow) this.markInstance(set.data, n * BOX_STRIDE, R);   // (where it was, and where it is)
+        this.writePropSlot(p, look, m, null, sl[i + 2], sl[i + 3], set.bld[n], null, n, set); touched.add(set); if (shadow) this.markInstance(set.data, n * BOX_STRIDE, R);
       }
     }
     for (const set of touched) this.uploadInstances(set.all, set.data, set.n);
     this.staticDirtyCull = true;
-    if (shadow) this.shadowStaticDirty = true;
   }
 
   // which houses stand whole: a ruin, or a house with a wall shot away, shows its rooms from anywhere
@@ -2594,18 +2605,114 @@ export class Renderer {
   // Per-frame culling of the static instance lists (bags, props) for the main pass: kept only inside the view
   // frustum and draw distance. Bags switch to a low-poly pillow beyond BAG_NEAR. Shadows come from the cached static
   // shadow map, which draws the full lists.
+  // Whether a sphere can cast into the parts of the cached shadow map being drawn (castParts: [x, y, half width, half
+  // height] each, in the light's view)
+  castsNow(x, y, z, r) {
+    const lv = this.lightView, u = lv[0] * x + lv[4] * y + lv[8] * z + lv[12], v = lv[1] * x + lv[5] * y + lv[9] * z + lv[13];
+    for (const q of this.castParts) if (Math.abs(u - q[0]) < q[2] + r && Math.abs(v - q[1]) < q[3] + r) return true;
+    return false;
+  }
+  // Something that stands still changed within r m of (x, y, z) - came, went or moved: that part of the cached shadow
+  // map is drawn again (shadowStill), nothing if it lies outside it (the light sees a sphere as a disc). Kept as a few
+  // rectangles in the light's view [x0, y0, x1, y1], those that touch joined. now: this frame, not with the next batch
+  shadowMark(x, y, z, r, now = false) {
+    const q = this.shadowRect, lv = this.lightView;
+    if (this.shadowStaticDirty || !q) return;   // (all of it is drawn again anyway)
+    const u = lv[0] * x + lv[4] * y + lv[8] * z + lv[12], v = lv[1] * x + lv[5] * y + lv[9] * z + lv[13], R = q[2], M = this.shadowMarks;
+    let x0 = Math.max(u - r, q[0] - R), y0 = Math.max(v - r, q[1] - R), x1 = Math.min(u + r, q[0] + R), y1 = Math.min(v + r, q[1] + R);
+    if (!(x1 > x0 && y1 > y0)) return;
+    if (now) this.shadowNow = true;
+    for (let i = 0; i < M.length; i++) {
+      const m = M[i];
+      if (M.length < MARKS_MOST && (m[0] > x1 || m[2] < x0 || m[1] > y1 || m[3] < y0)) continue;
+      x0 = Math.min(x0, m[0]); y0 = Math.min(y0, m[1]); x1 = Math.max(x1, m[2]); y1 = Math.max(y1, m[3]);
+      M.splice(i, 1); i = -1;   // (joined: it may touch another now)
+    }
+    M.push([x0, y0, x1, y1]);
+  }
+  markInstance(d, o, R = 0.87) {
+    const s = Math.sqrt(Math.max(d[o] ** 2 + d[o + 1] ** 2 + d[o + 2] ** 2, d[o + 4] ** 2 + d[o + 5] ** 2 + d[o + 6] ** 2, d[o + 8] ** 2 + d[o + 9] ** 2 + d[o + 10] ** 2));
+    if (s > 0) this.shadowMark(d[o + 12], d[o + 13], d[o + 14], s * R);
+  }
+  // The cached shadow map drawn again: all of it, or the parts these rectangles in the light's view cover. Only the
+  // parts are cleared; what casts into any of them is picked and drawn once, over the rest as well, where it puts the
+  // depth that's there already
+  castStill(parts = null) {
+    const gl = this.gl, P = this.programs, N = this.shadowSize, [lx, ly, R] = this.shadowRect, k = N / (2 * R), C = this.castParts = [];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowStaticFbo);
+    if (!parts) { C.push([lx, ly, R, R]); gl.clear(gl.DEPTH_BUFFER_BIT); }
+    else {
+      gl.enable(gl.SCISSOR_TEST);
+      for (const q of parts) {   // (out to whole texels, and one more)
+        const x0 = Math.max(0, Math.floor((q[0] - lx + R) * k - 1)), y0 = Math.max(0, Math.floor((q[1] - ly + R) * k - 1)), x1 = Math.min(N, Math.ceil((q[2] - lx + R) * k + 1)), y1 = Math.min(N, Math.ceil((q[3] - ly + R) * k + 1));
+        if (x1 <= x0 || y1 <= y0) continue;
+        gl.scissor(x0, y0, x1 - x0, y1 - y0); gl.clear(gl.DEPTH_BUFFER_BIT);
+        C.push([lx - R + (x0 + x1) / 2 / k, ly - R + (y0 + y1) / 2 / k, (x1 - x0) / 2 / k, (y1 - y0) / 2 / k]);
+      }
+      gl.disable(gl.SCISSOR_TEST);
+      if (!C.length) return;
+    }
+    P.terrainD.use().m4('uViewProj', this.lightVP); this.bindHeightF(P.terrainD);
+    gl.bindVertexArray(this.terrain.vaoFull); this.drawTerrainChunks(null, undefined, this._castsNow ||= (c) => this.castsNow(c.x, c.y, c.z, c.r));
+    P.boxD.use().m4('uViewProj', this.lightVP);
+    this.cullStaticShadow();
+    this.drawBoxes(P.boxD, this.staticShadowView);
+    this.drawBoxes(P.boxD, this.staticBagsCast);
+    for (const name in this.propSets) { const set = this.propSets[name]; if (set.sh && !NO_SHADOW.has(name)) this.drawBoxes(P.boxD, set.sh); }
+    this.drawShapesLow(P.boxD, this.stillShapes);
+  }
+  // The cached shadow map slid by whole texels (the shadow camera moved, the light didn't): what's still in it copied to
+  // where it lies now; the strips that came in are put on `parts`. It's centred 35 m ahead of the eye, so just turning
+  // moved it, 6-10 times a second, each a redraw of the ground, every building, prop and still thing in it
+  slideStill(dx, dy, parts) {
+    const gl = this.gl, N = this.shadowSize, [lx, ly, R] = this.shadowRect, t = 2 * R / N;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.shadowStaticFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.shadowSpareFbo);
+    const x0 = Math.max(0, -dx), x1 = Math.min(N, N - dx), y0 = Math.max(0, -dy), y1 = Math.min(N, N - dy);
+    gl.blitFramebuffer(x0 + dx, y0 + dy, x1 + dx, y1 + dy, x0, y0, x1, y1, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    [this.shadowStaticTex, this.shadowSpareTex] = [this.shadowSpareTex, this.shadowStaticTex]; [this.shadowStaticFbo, this.shadowSpareFbo] = [this.shadowSpareFbo, this.shadowStaticFbo];
+    if (dx) parts.push(dx > 0 ? [lx + R - dx * t, ly - R, lx + R, ly + R] : [lx - R, ly - R, lx - R - dx * t, ly + R]);
+    if (dy) parts.push(dy > 0 ? [lx - R, ly + R - dy * t, lx + R, ly + R] : [lx - R, ly - R, lx + R, ly - R - dy * t]);
+  }
+  // The cached shadow map kept up, once a shadow pass: slid with its camera, drawn again where something changed (marks:
+  // at most every 0.15 s, relieved twice a second - in a busy fight that's otherwise most frames), or all of it - the
+  // light moved on (at once), or something changed that isn't marked (shadowStaticDirty: likewise batched)
+  shadowStill(sk) {
+    const M = this.shadowMarks, S = this.shadowSlide, wait = (this.relief || 0) < 5 ? 0.15 : 0.5, N = this.shadowSize, R = this.shadowRect[2], now = this.time;
+    if (sk.recast || sk.shadowSlide && (S[0] || S[1] || M.length)) this.shadowStaticDirty = this.shadowMoved = true;   // (BF.bench 'recast': all of it every frame; 'shadowSlide': whenever anything of it changes, as it was)
+    const due = M.length > 0 && (this.shadowNow || now - (this.shadowPartAt ?? -1) > wait), dx = S[0], dy = S[1];
+    let area = Math.abs(dx) / N + Math.abs(dy) / N;   // (the share of it to draw again)
+    if (due) for (const m of M) area += (m[2] - m[0]) * (m[3] - m[1]) / (4 * R * R);
+    if (this.shadowStaticDirty && (this.shadowMoved || now - (this.shadowStaticAt ?? -1) > wait) || area > 0.6) {
+      this.shadowStaticDirty = this.shadowMoved = this.shadowNow = false; this.shadowStaticAt = this.shadowPartAt = now; M.length = S[0] = S[1] = 0;
+      this.stats.shadowStatic = (this.stats.shadowStatic || 0) + 1;
+      this.pmark('shadowStatic'); this.castStill();
+      return;
+    }
+    if (!area) return;
+    this.stats.shadowParts = (this.stats.shadowParts || 0) + 1; this.pmark('shadowPart');
+    const parts = due ? M.splice(0) : [];
+    if (due) { this.shadowNow = false; this.shadowPartAt = now; }
+    if (dx || dy) { S[0] = S[1] = 0; this.slideStill(dx, dy, parts); }
+    this.castStill(parts);
+  }
   // The cached shadow map's casters: only the 32 m cells and props the shadow camera covers (tested in light space,
   // where its box is exact), not the whole map. Redrawn whenever that camera moves or the sun turns, so on a phone the
   // whole-map version (over a million triangles, half of them ferns) was a long frame every second or so.
   cullStaticShadow() {
-    const S = BOX_STRIDE, lv = this.lightView, [lx, ly, R] = this.shadowRect;
-    const inside = (x, y, z, r) => Math.abs(lv[0] * x + lv[4] * y + lv[8] * z + lv[12] - lx) < R + r && Math.abs(lv[1] * x + lv[5] * y + lv[9] * z + lv[13] - ly) < R + r;
+    const S = BOX_STRIDE, inside = (x, y, z, r) => this.castsNow(x, y, z, r);
     if (this.staticChunks) {
       const src = this.staticSorted;
       if (!this.staticShadowData || this.staticShadowData.length < src.length) this.staticShadowData = new Float32Array(src.length);   // (the static list can grow after the first frame)
-      const k = cullCells(this.staticChunks, src, this.staticShadowData, S, inside);
-      this.uploadInstances(this.staticShadowView, this.staticShadowData, k);
+      const lim = this.skip?.thinCast ? 0 : (THIN_CAST * 2 * this.shadowRect[2] / this.shadowSize) ** 2;
+      this.uploadInstances(this.staticShadowView, this.staticShadowData, castCells(this.staticChunks, src, this.staticShadowData, S, this.lightView, this.castParts, lim));
     }
+    if (this.bagCount) {   // (the sandbags: every one on the map had gone in, up to 4,000)
+      const src = this.bagData, out = this.bagCast || (this.bagCast = new Float32Array(src.length));
+      let k = 0;
+      for (let o = 0, e = this.bagCount * S; o < e; o += S) if (inside(src[o + 12], src[o + 13], src[o + 14], 0.6)) { copy20(out, k * S, src, o); k++; }
+      this.uploadInstances(this.staticBagsCast, out, k);
+    } else this.staticBagsCast.count = 0;
+    const cp = this.camPos, camB = this.buildingAt(cp[0], cp[1], cp[2]), intact = this.bldIntact;
     for (const [name, set] of Object.entries(this.propSets)) {
       if (NO_SHADOW.has(name) || !set.n) continue;
       if (!set.sh) set.sh = this.makeBoxSet(set.capacity, MESH[name + '_l2'] ?? set.all.shape);   // (casting with its far mesh, as vehicles do)
@@ -2613,7 +2720,9 @@ export class Renderer {
       const out = set.shCull || (set.shCull = new Float32Array(set.data.length)), r0 = (this.meshRadius[name] || 1) * 1.05;
       let k = 0;
       for (let i = 0; i < set.n; i++) {
-        const o = i * S;
+        const o = i * S, bi = set.bld ? set.bld[i] : -1;
+        // furniture in a whole house, further off than it's drawn (cullStatic) and than one walks before the next re-cast: nobody sees its shadow
+        if (bi >= 0 && intact && intact[bi] && bi !== camB && !this.skip?.interiors && (set.data[o + 12] - cp[0]) ** 2 + (set.data[o + 14] - cp[2]) ** 2 > (INTERIOR_DIST + 15) ** 2) continue;
         if (inside(set.data[o + 12], set.data[o + 13], set.data[o + 14], r0 * Math.hypot(set.data[o], set.data[o + 1], set.data[o + 2]))) { out.set(set.data.subarray(o, o + S), k * S); k++; }
       }
       this.uploadInstances(set.sh, out, k);
@@ -2876,6 +2985,9 @@ export class Renderer {
     if (this.shadowPrevTex) { gl.deleteTexture(this.shadowPrevTex); gl.deleteFramebuffer(this.shadowPrevFbo); gl.deleteTexture(this.shadowPrevStaticTex); gl.deleteFramebuffer(this.shadowPrevStaticFbo); }
     [this.shadowPrevTex, this.shadowPrevFbo] = depthTex(gl.LINEAR, true);
     [this.shadowPrevStaticTex, this.shadowPrevStaticFbo] = depthTex(gl.NEAREST, false);
+    if (this.shadowSpareTex) { gl.deleteTexture(this.shadowSpareTex); gl.deleteFramebuffer(this.shadowSpareFbo); }
+    [this.shadowSpareTex, this.shadowSpareFbo] = depthTex(gl.NEAREST, false);   // (what the static map is slid into: slideStill)
+    this.shadowMoved = true; this.shadowMarks = []; this.shadowSlide = [0, 0];
     this.shadowFade = 1; this.shadowFadeAt = -1;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
@@ -3553,10 +3665,19 @@ export class Renderer {
     p.v4('uLodTint', this.lodView && level >= 0 ? LOD_TINTS[level] : NO_TINT);
     if (what && level >= 0 && this.lodView) this.lodStats[what][level] += n;
   }
+  // From here on boxes are drawn by the three faces turned to `at` (the eye: w 1, the light: the way to it, w 0; null: by
+  // all six): half the triangles and vertices, the same picture (BOX_VS uCorner). shadow: for a depth map of its own, with
+  // the corners shared (the depth pre-pass needs the shaded pass's own triangles, or the two don't meet to the bit)
+  boxCorner(at, w = 0, shadow = false) {
+    const C = this._corner || (this._corner = [0, 0, 0, 0]);
+    this.corner = at && !this.skip?.boxCorner && !this.backFaces ? C : null;
+    if (at) { C[0] = at[0]; C[1] = at[1]; C[2] = at[2]; C[3] = w; }
+    this.cornerOf = shadow ? 1 : 0;
+  }
   drawBoxes(p, target, most = Infinity) {   // (most: only its first instances)
     const count = Math.min(target.count, most);
     if (!count) return;
-    const gl = this.gl;
+    const gl = this.gl, half = target.shape === 0 && this.corner;
     // the level editor's player camera: box faces turned away from its eye culled as its GPU would (uCullEye in
     // BOX_VS), main pass only; once it has been on, every draw sets it, so the shadow pass never keeps it
     if (this.cullEyeLive) p.v4('uCullEye', this.mainPass && this.cullEye && target.shape === 0 ? this.cullEye : NO_TINT);
@@ -3568,9 +3689,11 @@ export class Renderer {
     }
     p.f('uRound', target.shape ? 1 : 0);
     if (p._quant !== target.quant) { p._quant = target.quant; p.v3('uQuantO', target.quant[0]).v3('uQuantS', target.quant[1]); }   // (the mesh's box, for its int16 positions)
-    gl.bindVertexArray(target.vao);
-    gl.drawElementsInstanced(gl.TRIANGLES, target.idxCount, gl.UNSIGNED_SHORT, 0, count);
-    this.stats.draws++; this.stats.tris += (target.idxCount / 3) * count;
+    p.v4('uCorner', half || NO_TINT);
+    const m = !half ? target : (target.half || (target.half = []))[this.cornerOf] || (target.half[this.cornerOf] = this.makeBoxSet(target.capacity, 0, target.ib, this.cornerBufs[this.cornerOf]));
+    gl.bindVertexArray(m.vao);
+    gl.drawElementsInstanced(gl.TRIANGLES, m.idxCount, gl.UNSIGNED_SHORT, 0, count);
+    this.stats.draws++; this.stats.tris += (m.idxCount / 3) * count;
   }
   drawShapes(p, lists) { const shade = p === this.programs.box; for (const t of lists.on) if (!(shade && t.sheet)) this.drawBoxes(p, t); }
   // the meshes with a texture sheet (the vehicles modelled in full, tools/blender/vehicles/), which drawShapes leaves out
@@ -4036,7 +4159,7 @@ export class Renderer {
       if (this.shadowC && this.shadowLightKey && lightChanged) {
         [this.shadowStaticTex, this.shadowPrevStaticTex] = [this.shadowPrevStaticTex, this.shadowStaticTex];
         [this.shadowStaticFbo, this.shadowPrevStaticFbo] = [this.shadowPrevStaticFbo, this.shadowStaticFbo];
-        this.lightVPPrev.set(this.lightVP); this.shadowMatPrev.set(this.shadowMat);
+        this.lightVPPrev.set(this.lightVP); this.shadowMatPrev.set(this.shadowMat); this.shadowLightPrev = [SK[3], SK[4], SK[5]];
         // (q.shortFade, relief 4 on: every fade the shortest. Run into each other, the fades kept the shadow pass's
         // moving casters drawn twice nearly every frame - 1.3-1.8 ms a frame on an Intel laptop, GPU-bound already. But
         // not with the sun under ~30 degrees: there a step moves the long shadows metres - tens of them across a
@@ -4047,8 +4170,11 @@ export class Renderer {
         this.shadowFadeAt = this.time;
       }
       this.shadowLightKey = true;
+      // (the camera alone moved: by whole texels, so the map is slid)
+      const slid = !lightChanged && this.shadowKey && this.shadowRect, SL = this.shadowSlide;
+      if (slid) { SL[0] += Math.round((lx - this.shadowRect[0]) / texel); SL[1] += Math.round((ly - this.shadowRect[1]) / texel); }
       SK[0] = kx; SK[1] = ky; SK[2] = kr; SK[3] = D[0]; SK[4] = D[1]; SK[5] = D[2];
-      this.shadowKey = SK; this.shadowStaticDirty = true; this.shadowMoved = true;
+      this.shadowKey = SK; if (!slid) this.shadowStaticDirty = this.shadowMoved = true;
     }
     const SR = this.shadowRect = (this._sr ||= [0, 0, 0]); SR[0] = lx; SR[1] = ly; SR[2] = R;   // (kept arrays: null still forces a re-cast)
     mat4.ortho(this.lightProj, lx - R, lx + R, ly - R, ly + R, 1, 700);
@@ -4093,10 +4219,9 @@ export class Renderer {
     this.dynShapes.fill(f.dyn.buckets, cast);
     this.dynShadowShapes.fill(f.dynShadow?.buckets, cast);
     this.viewShapes.fill(f.dynView?.buckets, send);
-    if (f.still && f.still.version !== this.stillVersion) {   // what stands still changed (a cut-off band, a crater under it, a mast down): re-cast at once
+    if (f.still && f.still.version !== this.stillVersion) {   // what stands still changed (a cut-off band, a crater under it, a mast down): drawn again at once
       this.stillVersion = f.still.version;
-      this.stillShapes.fill(f.still.w.buckets, send);
-      this.shadowStaticDirty = true; this.shadowMoved = true;
+      this.stillShapes.fill(f.still.w.buckets, send);   // (where it changed: main.js endStill's marks)
     } else if (!f.still && this.stillVersion !== -1) { this.stillVersion = -1; this.stillShapes.fill(null); this.shadowStaticDirty = true; }
     this.vmShapes.fill(f.vm.buckets, send);
     this.vmGlassShapes.fill(f.vmGlass?.buckets, send);
@@ -4114,24 +4239,8 @@ export class Renderer {
     gl.colorMask(false, false, false, false);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2.0, 4.0);
-    // terrain, buildings, bags, props: only when the shadow camera moved (at once) or the world changed (craters,
-    // destruction: at most every 0.15 s, relieved twice a second - in a busy fight that's otherwise most frames, a
-    // full redraw of every building, the terrain and props under the light each time: the frames that hitched)
-    if (this.shadowStaticDirty && (this.shadowMoved || this.time - (this.shadowStaticAt || -1) > ((this.relief || 0) < 5 ? 0.15 : 0.5))) {
-      this.shadowStaticDirty = false; this.shadowMoved = false; this.shadowStaticAt = this.time;
-      this.stats.shadowStatic = (this.stats.shadowStatic || 0) + 1;
-      this.pmark('shadowStatic');
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowStaticFbo);
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      P.terrainD.use().m4('uViewProj', this.lightVP); this.bindHeightF(P.terrainD);
-      gl.bindVertexArray(this.terrain.vaoFull); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
-      P.boxD.use().m4('uViewProj', this.lightVP);
-      this.cullStaticShadow();
-      this.drawBoxes(P.boxD, this.staticShadowView);
-      this.drawBoxes(P.boxD, this.staticBagsAll);
-      for (const name in this.propSets) { const set = this.propSets[name]; if (set.sh && !NO_SHADOW.has(name)) this.drawBoxes(P.boxD, set.sh); }
-      this.drawShapesLow(P.boxD, this.stillShapes);
-    }
+    this.boxCorner(this.shadowLight, 0, true);
+    this.shadowStill(sk);   // (terrain, buildings, bags, props and what else stands still)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.shadowStaticFbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.shadowFbo);
     gl.blitFramebuffer(0, 0, SS, SS, 0, 0, SS, SS, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
@@ -4160,7 +4269,7 @@ export class Renderer {
       gl.blitFramebuffer(0, 0, SS, SS, 0, 0, SS, SS, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowPrevFbo);
       const VP = this.lightVP; this.lightVP = this.lightVPPrev;
-      gl.enable(gl.CULL_FACE);
+      gl.enable(gl.CULL_FACE); this.boxCorner(this.shadowLightPrev, 0, true);
       P.boxD.use().m4('uViewProj', this.lightVP);
       this.drawShapesLow(P.boxD, this.dynShapes);
       this.drawShapesLow(P.boxD, this.dynShadowShapes);
@@ -4200,7 +4309,7 @@ export class Renderer {
     // leaves culling off): drawn from both sides it rasterized every box twice, and a box the camera stood inside hid
     // what lay beyond it with depth the shaded pass never drew over (found with the level editor's player camera)
     gl.enable(gl.CULL_FACE);
-    this.mainPass = true;
+    this.mainPass = true; this.boxCorner(cam.pos, 1);
     if (!sk.static && !sk.staticShade && !sk.noPrepass && this.staticBoxesView.count) {
       this.pmark('prepass');
       gl.colorMask(false, false, false, false);
@@ -4273,6 +4382,7 @@ export class Renderer {
       this.drawShapes(P.box, this.viewShapes); this.drawSheets(this.viewShapes, 0);
       if (this.backFaces) { gl.enable(gl.CULL_FACE); P.box.f('uBackFaces', 0); }
     }
+    this.boxCorner(null);
     this.pmark('chars');
     if (!sk.chars) { this.mask(true); this.programs.skin.use().v2('uMask', 0.7, 0); this.drawCharacters(f.chars, false); this.mask(false); }
 

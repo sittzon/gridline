@@ -30,7 +30,7 @@ const inPlay = (s) => (s.mode ? s.mode === 'play' || s.mode === 'deploy' : s.inG
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 const mode = (a) => { const m = new Map(); for (const v of a) m.set(v, (m.get(v) || 0) + 1); return [...m].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null; };
 // how a pass is drawn, not passes (public/js/bench.js SUB_TESTS): kept out of pass lists
-const SUB = ['terrainShade', 'staticShade', 'charsShade', 'charsLow', 'charsCull', 'bonesOnce', 'foliagePre', 'smoothGround'];
+const SUB = ['terrainShade', 'staticShade', 'charsShade', 'charsLow', 'charsCull', 'bonesOnce', 'foliagePre', 'smoothGround', 'boxCorner', 'recast'];
 const r1 = (v) => (v === null || v === undefined ? '-' : Math.round(v * 10) / 10);
 
 const groups = new Map();
@@ -162,6 +162,8 @@ function printBench(b) {
     console.log(`    floor      ${sizes.map((z) => `${z}: nothing ${m(z, 'all')} ms, +shadow ${m(z, 'shadow')}, +clouds ${m(z, 'clouds')}`).join('  ·  ')}`);
   }
   if (views.some((v) => v.cost?.foliagePre !== undefined)) console.log(`    trees pre  ${views.filter((v) => v.cost?.foliagePre !== undefined).map((v) => `${v.view}@${v.size} ${r1(-v.cost.foliagePre)}`).join('  ')}   (ms the trees' depth pre-pass saves)`);
+  for (const [k, head, what] of [['boxCorner', 'half boxes', 'ms drawing boxes by three faces saves'], ['recast', 're-cast   ', "ms one redraw of the still things' shadow map takes"]])
+    if (views.some((v) => v.cost?.[k] !== undefined)) console.log(`    ${head} ${views.filter((v) => v.cost?.[k] !== undefined).map((v) => `${v.view}@${v.size} ${r1(-v.cost[k])}`).join('  ')}   (${what})`);
   if (views.some((v) => v.moving !== undefined)) console.log(`    moving     ${views.filter((v) => v.moving !== undefined).map((v) => `${v.view}@${v.size} +${v.moving}`).join('  ')}   (ms a moving camera adds: static cull + uploads every frame)`);
   if (views.some((v) => v.soldiers)) console.log(`    soldiers   ${views.filter((v) => v.soldiers).map((v) => `${v.view}@${v.size}: pass ${v.soldiers.pass ?? '-'}, no shading -${v.soldiers.charsShade ?? '-'}, lowest LOD -${v.soldiers.charsLow ?? '-'}, culled -${v.soldiers.charsCull ?? '-'}, bones kept -${v.soldiers.bonesOnce ?? '-'}`).join('  ')}   (ms saved)`);
   if (b.steps?.rows) console.log(`    steps      ${b.steps.rows.map((r) => `${r.step}:${r.frame}`).join(' ')}${b.steps.flat?.length ? ` · no cheaper than the one above: ${b.steps.flat.join(', ')}` : ''}`);

@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mat4 } from '../core/math.js';
-import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds, sortCellsBySize, cellTake, fitsSlot, shownSize, cullCellsBigFirst, overLand, cellReach } from '../gfx/cull.js';
-import { cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry } from '../gfx/geometry.js';
+import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds, sortCellsBySize, cellTake, fitsSlot, shownSize, cullCellsBigFirst, overLand, cellReach, castCells, buildSizedCells } from '../gfx/cull.js';
+import { cubeGeometry, cornerGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry } from '../gfx/geometry.js';
 import { renderSize, resScale } from '../gfx/device.js';
 import { snapRefresh } from '../quality/pacer.js';
 
@@ -216,4 +216,50 @@ test('over the land: behind a ridge nothing shows, over it or past its end somet
   assert.ok(hid > 40, `${hid} hidden`);
   const S = 20, d = new Float32Array(2 * S); d[0] = 4; d[5] = 2; d[10] = 1; d[12] = 10; d[13] = 5; d[14] = -3; d[S] = d[S + 5] = d[S + 10] = 1; d[S + 12] = 20; d[S + 13] = 1;
   assert.deepEqual(cellReach({ off: 0, n: 2 }, d, S), [8, -3.5, 20.5, 0.5, 6]);
+});
+
+// the faces of a mesh (two triangles each, 6 indices) as their corners, turned by `at` a corner, that face the eye by their winding
+const facing = (geo, at, eye) => {
+  const out = [];
+  for (let i = 0; i < geo.idx.length; i += 6) {
+    const p = [...geo.idx.subarray(i, i + 6)].map((k) => at(geo.verts.subarray(k * 6, k * 6 + 3))), [a, b, c] = p;
+    const u = b.map((v, q) => v - a[q]), w = c.map((v, q) => v - a[q]), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    if (n[0] * (eye[0] - a[0]) + n[1] * (eye[1] - a[1]) + n[2] * (eye[2] - a[2]) > 0) out.push([...new Set(p.map((q) => q.map((v) => v.toFixed(6)).join()))].sort().join(' '));
+  }
+  return out.sort();
+};
+
+test('half a box: its corner mesh, turned to the eye, shows the very faces the whole box shows, from anywhere', () => {
+  let s = 5; const r = () => (s = (s * 16807) % 2147483647) / 2147483647 * 2 - 1;
+  const cube = cubeGeometry(), halves = [cornerGeometry(), cornerGeometry(true)];
+  assert.deepEqual([cube, ...halves].map((g) => [g.verts.length / 6, g.idx.length / 3]), [[24, 12], [12, 6], [7, 6]]);
+  const seen = [0, 0, 0, 0];
+  for (let n = 0; n < 3000; n++) {
+    const M = [[2 + r(), r() * 0.4, r() * 0.4], [r() * 0.4, 1.5 + r(), r() * 0.4], [r() * 0.4, r() * 0.4, 1.2 + r()]], near = n % 3 ? 3 : 0.8, eye = [r() * near, r() * near, r() * near];   // (leaning ones too; the eye inside some)
+    const put = (p) => [0, 1, 2].map((q) => M[0][q] * p[0] + M[1][q] * p[1] + M[2][q] * p[2]);
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const side = [cross(M[1], M[2]), cross(M[2], M[0]), cross(M[0], M[1])].map((c) => (dot(c, eye) < 0 ? -1 : 1)), odd = side[0] * side[1] * side[2] < 0;
+    const turn = (p) => put((odd ? [p[0], p[2], p[1]] : [...p]).map((v, q) => v * side[q]));   // (as the vertex shader does)
+    const whole = facing(cube, put, eye); seen[whole.length]++;
+    for (const h of halves) assert.deepEqual(facing(h, turn, eye), whole);
+  }
+  assert.ok(seen.every((q) => q > 50), `${seen} boxes with 0, 1, 2, 3 faces in sight`);
+});
+
+test('casters: every instance that can cast into the light\'s square and no cell taken whole for a corner of it', () => {
+  let s = 9; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const S = 20, N = 4000, data = new Float32Array(N * S), sorted = new Float32Array(N * S), dst = new Float32Array(N * S);
+  for (let i = 0; i < N; i++) { const o = i * S; data[o] = i % 50 ? 0.03 + r() * 3 : 0; data[o + 5] = i % 50 ? 0.03 + r() * 3 : 0; data[o + 10] = i % 50 ? 0.03 + r() * 0.3 : 0; data[o + 12] = r() * 300 - 150; data[o + 13] = r() * 10; data[o + 14] = r() * 300 - 150; data[o + 16] = i; }
+  const { cells } = buildSizedCells(data, N, S, 32, sorted);
+  const c = Math.cos(0.7), q = Math.sin(0.7), view = [c, q * 0.6, q * 0.8, 0, 0, 0.8, -0.6, 0, -q, c * 0.6, c * 0.8, 0, 0, 0, 0, 1], rects = [[10, -5, 60, 45], [-90, 60, 12, 20]];
+  for (const thin of [0, 0.4]) {
+    const got = new Set(), k = castCells(cells, sorted, dst, S, view, rects, thin * thin); for (let i = 0; i < k; i++) got.add(dst[i * S + 16]);
+    assert.equal(got.size, k, 'each once'); let left = 0;
+    for (let i = 0; i < N; i++) {
+      const o = i * S, [x, y, z] = data.subarray(o + 12, o + 15), rad = Math.hypot(data[o], data[o + 5], data[o + 10]) / 2, mid = [data[o], data[o + 5], data[o + 10]].sort((a, b) => a - b)[1];
+      const u = view[0] * x + view[4] * y + view[8] * z, v = view[1] * x + view[5] * y + view[9] * z, can = mid > 0 && rects.some((q) => Math.abs(u - q[0]) < q[2] + rad && Math.abs(v - q[1]) < q[3] + rad);
+      if (can && mid > thin + 1e-6) assert.ok(got.has(i), `${i} casts`); else if (!can || mid < thin - 1e-6) { assert.ok(!got.has(i), `${i} casts nothing`); left++; }
+    }
+    assert.ok(k > 300 && left > 1000, `${k} cast, ${left} left out`);
+  }
 });

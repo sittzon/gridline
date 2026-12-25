@@ -16,6 +16,26 @@ export function cubeGeometry() {
   return { verts: new Float32Array(v), idx: new Uint16Array(idx) };
 }
 
+// The cube's three faces on its + sides, as a drawing that never shows the others needs them: of a box no more than three
+// faces are turned to an eye or a light, and a vertex shader can turn this corner to whichever they are (mirrored on each
+// axis; two axes swapped where that reverses the winding), so a box costs half the triangles and vertices, the picture
+// the same. shared: its 7 corners once each, the normals left out of it (a depth pass), else 4 a face (12)
+export function cornerGeometry(shared = false) {
+  const h = 0.5, faces = [[[h, -h, -h], [h, h, -h], [h, h, h], [h, -h, h]], [[-h, h, -h], [-h, h, h], [h, h, h], [h, h, -h]], [[-h, -h, h], [h, -h, h], [h, h, h], [-h, h, h]]];
+  const v = [], idx = [], at = new Map();
+  faces.forEach((f, k) => {
+    const o = f.map((p) => {
+      const key = p.join();
+      if (shared && at.has(key)) return at.get(key);
+      const i = v.length / 6; at.set(key, i);
+      v.push(...p, ...(shared ? [0, 1, 0] : [0, 1, 2].map((q) => (q === k ? 1 : 0))));
+      return i;
+    });
+    idx.push(o[0], o[1], o[2], o[0], o[2], o[3]);
+  });
+  return { verts: new Float32Array(v), idx: new Uint16Array(idx) };
+}
+
 // round primitives: vertex = pos3 normal3
 export function lathe(profile, seg) {
   // profile: [[r, z, nr, nz], ...] revolved around Z

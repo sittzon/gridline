@@ -119,6 +119,9 @@ export class ShapeWriter {
     d[o + 15] = p[3] * qx + p[7] * qy + p[11] * qz + p[15];
     d[o + 16] = col[0]; d[o + 17] = col[1]; d[o + 18] = col[2]; d[o + 19] = mat;
     b.n++;
+    if (shape === BOX && (tx || ty) && b.n < b.cap) {   // (a tapered box goes in twice, for the renderer draws half a box: BOX_VS uCorner)
+      const t = b.n * BOX_STRIDE; fitBucket(b, b.n + 1); b.data.copyWithin(t, o, t); b.data[t + 15] = -1; b.n++;
+    }
   }
   // a rod of radius r from the middle (mx, my, mz) along d = (dx, dy, dz), its length |d| (a box along its local Z, as
   // compose with yaw atan2(-dx, -dz) and pitch atan2(dy, |dxz|) and box(.., r * 2?, ...) would lay it - written straight

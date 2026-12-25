@@ -39,6 +39,14 @@ const cover = (puffs, cap = 0) => {
   return [...softCoverage(d, puffs.length, V, [0, 0, 0], 1 / Math.tan(FOV / 2), HW, 0.06, cap)];
 };
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} against ${b}`);
+test('a tapered box is written twice, the second time for its other three faces (BOX_VS uCorner)', () => {
+  const w = new ShapeWriter([3, 8], 20), at = (i, k) => w.buckets[0].data[i * BOX_STRIDE + k];
+  w.box(I, 1, 0, 0, 1, 1, 1, COL, 5); w.box(I, 2, 0, 0, 1, 1, 1, COL, 5, 0, 0.5, 0);
+  assert.deepEqual([w.n, at(0, 15), at(1, 15), at(2, 15), at(2, 12), at(2, 3), at(2, 19)], [3, 1, 1, -1, 2, 0.5, 5]);
+  w.reset(); w.box(I, 1, 0, 0, 1, 1, 1, COL, 5, 1, 0.5, 0.5);
+  assert.deepEqual([w.n, w.buckets[1].n], [0, 1], 'only a box');
+});
+
 test('shape lists: made when a frame first has something for them, drawn in the shapes\' order, emptied when it has nothing', () => {
   const made = [], sent = [];
   const L = new ShapeLists((k, n) => { if (k === 9) return null; made.push([k, n]); return { shape: k, count: 0 }; });
@@ -136,4 +144,24 @@ test('far trees reach as far on every preset and quality step, and are pictures 
   const far = Object.values(QUALITY).map((q) => q.treeDist);
   assert.ok(far.every((d) => d === far[0] && d >= 400), `${far}: a wood stood up out of nothing where a light preset's ended nearer`);
   for (const base of Object.values(QUALITY)) for (let k = 0; k < RELIEF.length; k++) { const q = withRelief(base, k); assert.equal(q.treeDist, far[0], `relief ${k}`); assert.ok(q.bushDist >= 90); assert.ok(q.treeTiny >= 80); }
+});
+
+test('the cached shadow map: slid with its camera, mended where something changed, drawn whole only for the light or too much at once', () => {
+  const lightView = mat4.identity(mat4.create()), done = [];
+  const r = Object.assign(Object.create(Renderer.prototype), { lightView, shadowRect: [100, 50, 72], shadowSize: 1024, shadowMarks: [], shadowSlide: [0, 0], shadowStaticDirty: true, shadowMoved: true, stats: {}, time: 10, relief: 0,
+    pmark() {}, castStill(parts) { done.push(parts ? parts.length : 'whole'); }, slideStill(dx, dy, parts) { done.push([dx, dy]); parts.push(1); if (dy) parts.push(2); } });
+  const run = (dt = 0.02) => { r.time += dt; done.length = 0; r.shadowStill({}); return [...done]; };
+  r.shadowMark(100, 50, 0, 2); assert.equal(r.shadowMarks.length, 0, 'all of it is drawn anyway');
+  assert.deepEqual(run(), ['whole']); assert.deepEqual(run(), [], 'then nothing till something changes');
+  r.shadowMark(300, 50, 0, 5); r.shadowMark(100, -40, 0, 10); assert.equal(r.shadowMarks.length, 0, 'outside it');
+  r.shadowMark(100, 50, 0, 2); r.shadowMark(103, 50, 0, 2); r.shadowMark(60, 20, 0, 1); r.shadowMark(171, 50, 0, 5);
+  assert.deepEqual(r.shadowMarks, [[98, 48, 105, 52], [59, 19, 61, 21], [166, 45, 172, 55]], 'what touches is joined, what sticks out cut');
+  assert.deepEqual(run(), [], 'batched'); r.shadowSlide[0] = 64;
+  assert.deepEqual(run(), [[64, 0], 1], 'the camera\'s move is not'); assert.equal(r.shadowMarks.length, 3);
+  assert.deepEqual(run(0.2), [3]); assert.equal(r.shadowMarks.length, 0);
+  r.shadowMark(100, 50, 0, 2, true); r.shadowSlide = [-64, 128]; assert.deepEqual(run(), [[-64, 128], 3], 'at once where asked, with the move'); assert.deepEqual(r.shadowSlide, [0, 0]);
+  for (let i = 0; i < 40; i++) r.shadowMark(32 + (i * 53) % 137, -18 + (i * 31) % 137, 0, 1); assert.ok(r.shadowMarks.length <= 5, `${r.shadowMarks.length} parts`);
+  assert.deepEqual(run(0.2), ['whole'], 'most of it'); r.shadowSlide = [700, 0]; assert.deepEqual(run(), ['whole'], 'a camera cut'); assert.deepEqual(r.shadowSlide, [0, 0]);
+  r.shadowStaticDirty = true; assert.deepEqual(run(), [], 'a change nobody marked waits too'); assert.deepEqual(run(0.2), ['whole']);
+  r.shadowSlide = [0, 64]; done.length = 0; r.shadowStill({ shadowSlide: true }); assert.deepEqual(done, ['whole'], 'the bench switch');
 });

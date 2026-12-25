@@ -225,6 +225,43 @@ export function cullCells(cells, src, dst, stride, visible, take = null) {
   return k;
 }
 
+// The instances of the cells that can cast into an orthographic shadow map, or some parts of it: the light's view matrix
+// and the rectangles there ([[x, y, half width, half height], ...]). A cell across an edge has each of its instances tried
+// (of a 32 m cell the map reaches a corner of, most lie outside it); minMid2: instances whose middle side squared is under
+// it are left out everywhere (too thin for the map's texels; a flattened one always). Copies runs from src to dst,
+// returns how many
+export function castCells(cells, src, dst, stride, view, rects, minMid2 = 0) {
+  const S = stride, V = view, N = rects.length, least = Math.max(minMid2, 1e-12);
+  let k = 0;
+  for (const c of cells) {
+    const [x, y, z] = c.c, u = V[0] * x + V[4] * y + V[8] * z + V[12], v = V[1] * x + V[5] * y + V[9] * z + V[13], r = c.r;
+    let some = false, all = false;
+    for (let q = 0; q < N && !all; q++) {
+      const R = rects[q], a = Math.abs(u - R[0]), b = Math.abs(v - R[1]);
+      if (a < R[2] + r && b < R[3] + r) { some = true; all = a < R[2] - r && b < R[3] - r; }
+    }
+    if (!some) continue;
+    let run = -1;
+    for (let i = c.off, end = c.off + c.n; i <= end; i++) {
+      let on = false;
+      if (i < end) {
+        const o = i * S, a0 = src[o], a1 = src[o + 1], a2 = src[o + 2], b0 = src[o + 4], b1 = src[o + 5], b2 = src[o + 6], c0 = src[o + 8], c1 = src[o + 9], c2 = src[o + 10];
+        const a = a0 * a0 + a1 * a1 + a2 * a2, b = b0 * b0 + b1 * b1 + b2 * b2, d = c0 * c0 + c1 * c1 + c2 * c2;
+        const mid = a > b ? (b > d ? b : a > d ? d : a) : a > d ? a : b > d ? d : b;
+        if (mid >= least) {
+          on = all;
+          if (!on) {
+            const px = src[o + 12], py = src[o + 13], pz = src[o + 14], h = 0.5 * Math.sqrt(a + b + d), pu = V[0] * px + V[4] * py + V[8] * pz + V[12], pv = V[1] * px + V[5] * py + V[9] * pz + V[13];
+            for (let q = 0; q < N && !on; q++) { const R = rects[q]; on = Math.abs(pu - R[0]) < R[2] + h && Math.abs(pv - R[1]) < R[3] + h; }
+          }
+        }
+      }
+      if (on) { if (run < 0) run = i; } else if (run >= 0) { dst.set(src.subarray(run * S, i * S), k * S); k += i - run; run = -1; }
+    }
+  }
+  return k;
+}
+
 // cullCells in two runs: what big(c) takes of each visible cell (its largest instances, from its start) first, then the
 // rest of what take(c) takes. Gives { n, big }: how many were copied, and how many of them, from dst's start, are the
 // big ones - enough for a depth pre-pass, which only needs what hides something.

@@ -374,6 +374,10 @@ function endStill() {
   let same = stillCast.length === stillLast.length;
   for (let i = 0; same && i < stillCast.length; i++) same = stillCast[i] === stillLast[i];
   if (!same) {
+    // where the set changed, the cached shadow map is drawn again: round each instance of the groups that came or went (one that
+    // came with the shadow camera's move lies in the strip that came in: hardly anything of it is left to mark)
+    const now = new Set(stillCast), was = new Set(stillLast);
+    for (const [A, B] of [[stillCast, was], [stillLast, now]]) for (const c of A) if (!B.has(c)) for (const s of c.spheres) for (let i = 0; i < s.length; i += 4) renderer.shadowMark(s[i], s[i + 1], s[i + 2], s[i + 3] - 1.5, true);
     stillW.reset();
     for (const c of stillCast) for (const [k, d] of c.parts) {
       const b = stillW.bucket(k), n = Math.min(d.length / BOX_STRIDE, b.cap - b.n);
@@ -1940,7 +1944,7 @@ function nudgeFurniture(dt, eye) {
   if (G.alive && G.pred.veh < 0) movers.push(G.pred);
   for (const p of G.remote.values()) if (p.alive && p.veh < 0 && (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2 < 625) movers.push(p);
   const moved = propsMoved; moved.length = 0;
-  if (!movers.length) { if (furnShadowAt && G.time > furnShadowAt) { furnShadowAt = 0; renderer.shadowStaticDirty = true; } return; }
+  if (!movers.length) return;
   for (const f of furniture) {
     const F = FURN[f.t], hx = F[0], hz = F[1], give = F[2];
     for (const s of movers) {
@@ -1962,12 +1966,8 @@ function nudgeFurniture(dt, eye) {
       if (!moved.includes(f)) moved.push(f);
     }
   }
-  // only the pieces bumped, and the cached shadow map not re-cast for a chair nudged indoors each frame: once, when
-  // they've been still half a second
-  if (moved.length) { renderer.patchProps(moved, false); furnShadowAt = G.time + 0.5; }
-  else if (furnShadowAt && G.time > furnShadowAt) { furnShadowAt = 0; renderer.shadowStaticDirty = true; }
+  if (moved.length) renderer.patchProps(moved);   // (only the pieces bumped, and their part of the cached shadow map)
 }
-let furnShadowAt = 0;
 
 // ---- telephone wires: sagging spans that sway in the wind, whip under a helicopter's downwash and swing from blasts ----
 const wireKicks = [], wireHelis = [];   // { x, z, t, k } recent explosions
@@ -3299,7 +3299,7 @@ function updateShoved(dt) {
     p.y = sv.from[1] + (sv.to[1] - sv.from[1]) * e + (sv.still ? 0 : Math.sin(u * Math.PI) * 0.12);
     p.yaw = sv.yaw0 + sv.kick * e;
     if (!sv.still && Math.random() < dt * 14 && u < 0.9) fx.impact(p.x, p.y + 0.1, p.z, 0, 1, 0, 1, [0.36, 0.32, 0.26]);   // dust along the drag
-    if (u >= 1) { shoved.splice(i, 1); renderer.shadowStaticDirty = true; }   // (where it came to rest: the cached shadow map re-cast)
+    if (u >= 1) shoved.splice(i, 1);
   }
   renderer.patchProps(moved);
 }
@@ -3662,7 +3662,10 @@ const extraPush = (a) => extras.cur.items.push(a);
 // map), boxes: the ids whose visibility changed, srcs: the indices of the sources run again } - for renderer.patchStatic
 function buildExtraStatic() {
   const A = extraA, push = extraPush, changed = { full: false, boxes: [], srcs: [] };
-  const run = (s) => { extras.cur = s; s.items.length = 0; s.fn(); extras.cur = null; };
+  const run = (s) => {
+    extras.cur = s; s.items.length = 0; s.fn(); extras.cur = null;
+    for (let i = 0, n = s.items.length; i < n; i++) { const a = s.items[i]; if (a[3] || a[7]) { const b = Float32Array.from(a); b[15] = -1; s.items.push(b); } }   // (a tapered box goes in twice: BOX_VS uCorner)
+  };
   if (extras.map !== map || !extras.vis || extras.vis.length !== G.visAlive.length) {
     Object.assign(extras, { map, srcs: [], byBox: new Map(), vis: G.visAlive.slice(), lampsOn: G.lampsOn, lampSrc: [] });
     extras.redo.clear();
@@ -12233,10 +12236,10 @@ function benchTable(r) {
     h += `</table><table><tr><th>View</th><th>Terrain triangles</th><th>Terrain shading</th><th>Building triangles</th><th>Building shading</th></tr>`;
     for (const v of r.views.filter((x) => x.split)) h += `<tr><td>${esc(v.view)} · ${esc(v.size)}</td><td>${ms(v.split.terrain?.geometry)}</td><td>${ms(v.split.terrain?.shading)}</td><td>${ms(v.split.static?.geometry)}</td><td>${ms(v.split.static?.shading)}</td></tr>`;
   }
-  // the trees' depth pre-pass: what it saves (the frame drawn without it, less the frame with it)
-  if (r.views.some((v) => v.cost?.foliagePre !== undefined)) {
-    h += `</table><table><tr><th>Tree pre-pass saves</th>${sizes.map((z) => `<th>${esc(z)}</th>`).join('')}</tr>`;
-    for (const n of names) h += `<tr><td>${esc(n)}</td>${sizes.map((z) => { const v = r.views.find((x) => x.view === n && x.size === z); return `<td>${v?.cost?.foliagePre !== undefined ? `${Math.round(-v.cost.foliagePre * 100) / 100} ms` : '-'}</td>`; }).join('')}</tr>`;
+  // what a way of drawing saves (the frame drawn without it, less the frame with it), and what one shadow redraw takes
+  for (const [k, head] of [['foliagePre', 'Tree pre-pass saves'], ['boxCorner', 'Boxes by three faces save'], ['recast', 'A shadow redraw takes']]) if (r.views.some((v) => v.cost?.[k] !== undefined)) {
+    h += `</table><table><tr><th>${head}</th>${sizes.map((z) => `<th>${esc(z)}</th>`).join('')}</tr>`;
+    for (const n of names) h += `<tr><td>${esc(n)}</td>${sizes.map((z) => { const v = r.views.find((x) => x.view === n && x.size === z); return `<td>${v?.cost?.[k] !== undefined ? `${Math.round(-v.cost[k] * 100) / 100} ms` : '-'}</td>`; }).join('')}</tr>`;
   }
   // a moving camera: what culling and uploading the buildings, sandbags and props again every frame adds
   if (r.views.some((v) => v.moving !== undefined)) {
