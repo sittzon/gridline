@@ -24,7 +24,7 @@ import { CommandUi } from './command.js';
 import { MatchRules } from './match-rules.js';
 import { InputQueue, absorbError, decayError } from '/fieldkit/client/predict.js';
 import { EventTimeline } from '/fieldkit/client/timeline.js';
-import { registerWorker, reloadForUpdate, installPrompt } from '/fieldkit/client/pwa.js';
+import { registerWorker, reloadForUpdate, installPrompt, pinned } from '/fieldkit/client/pwa.js';
 import { PadMenu, VirtualCursor, SelectPicker } from '/fieldkit/input/menu.js';
 import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady } from '/fieldkit/gfx/program.js';
@@ -1425,7 +1425,7 @@ function gfxLoadingLine(now) {
 let roadWorker;
 function startRoadJob(hash, bytes) {
   if (!hash || !bytes || roadJobs.has(hash) || typeof Worker === 'undefined') return;
-  try { roadWorker ||= new Worker('/js/roadtex-worker.js', { type: 'module' }); } catch { return; }
+  try { roadWorker ||= new Worker(pinned('/js/roadtex-worker.js'), { type: 'module' }); } catch { return; }
   while (roadJobs.size >= 2) roadJobs.delete(roadJobs.keys().next().value);
   roadJobs.set(hash, new Promise((done) => {
     const take = ({ data }) => { if (data.id !== hash) return; roadWorker.removeEventListener('message', take); done(data.error ? null : data); };

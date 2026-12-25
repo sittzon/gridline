@@ -53,3 +53,19 @@ test("early.js: a module that can't be had clears the build's caches and reloads
   assert.equal((await load(true, () => ({ target: {}, message: 'x is not a function', error: new Error('x') }))).reloads, 0, 'an ordinary error is not this');
   assert.equal((await load(false, () => ({ target: {}, message: "SyntaxError: Importing binding name 'X' is not found" }))).reloads, 1);
 });
+
+test("every module worker the page starts is pinned to the page's build, and what it imports imports nothing more", async () => {
+  const { readdirSync } = await import('node:fs'), { STATIC_SW } = await import('../server/static-files.js');
+  const root = new URL('../public', import.meta.url), read = (p) => readFileSync(new URL('.' + p, root + '/'), 'utf8'), started = new Set();
+  for (const f of readdirSync(new URL('./js/', root + '/'))) if (f.endsWith('.js')) for (const [, arg] of read('/js/' + f).matchAll(/new Worker\(([^;]*?), \{/g)) {
+    const m = arg.match(/^pinned\('([^']+)'\)$/);
+    assert.ok(m, `${f}: new Worker(${arg}) - give it pinned('...')`);
+    started.add(m[1]);
+  }
+  assert.deepEqual([...started].sort(), [...STATIC_SW.workers].sort());
+  const imports = (src) => [...src.matchAll(/^\s*(?:import|export)\b[^'"\n]*?(?:from\s*)?['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+  for (const w of started) for (const spec of imports(read(w))) {
+    const at = new URL(spec, 'http://x' + w).pathname, src = at.startsWith('/shared/') || at.startsWith('/fieldkit/') ? readFileSync(new URL('..' + at, import.meta.url), 'utf8') : read(at);
+    assert.deepEqual(imports(src), [], `${at}, imported by ${w}: its own imports would be asked for without a tag`);
+  }
+});

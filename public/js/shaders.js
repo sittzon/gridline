@@ -4582,7 +4582,7 @@ void main(){
   } else if (mat == 0) {     // skin
     spec = 0.2; gloss = 24.0; wetK = 0.5;
     if (uFaceOn < 0.5) alb = mix(vec3(lum), alb, 0.82) * 1.12;   // (as it was: the grade downstream is warm)
-    else { alb = mix(vec3(lum), alb, 0.97) * 1.05; spec = 0.13; gloss = 15.0; }   // the skin's own colour; a broad soft sheen, not plastic
+    else { alb = mix(vec3(lum), alb, 0.76) * 1.05; spec = 0.13; gloss = 15.0; }   // the skin's own colour, less what the warm sun and the grade add to it; a broad soft sheen, not plastic
   }
   else if (mat == 3) { spec = 0.09; gloss = 18.0; }                    // leather, rubber, patches
   else if (mat == 4) { spec = 0.45; gloss = 48.0; wetK = 0.3; }        // metal
@@ -4722,7 +4722,7 @@ void main(){
   vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * gAmbK + gAmbAdd;
   vec3 dif = vec3(max(ndl, 0.0));
   if (mat == 0) {            // subsurface: red light travels furthest round the terminator
-    vec3 wrap = vec3(0.38, 0.16, 0.09);
+    vec3 wrap = vec3(0.32, 0.19, 0.13);   // (redder, a face under a noon sun - nearly all of it at the terminator - went orange)
     dif = clamp((ndl + wrap) / (1.0 + wrap), 0.0, 1.0);
     dif *= dif * (3.0 - 2.0 * dif) * 0.25 + 0.75;
   }

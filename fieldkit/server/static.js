@@ -32,7 +32,9 @@ const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '
 //     In production the shell page is **pinned** to its build (`pin: false` leaves it as it is): its scripts and style
 //     sheets carry their content tags (`/app.js?v=<tag>`), and an import map put into it gives every module the page
 //     can import its own, so a page only ever gets the files it was built with, or none: a request for a tag this host
-//     doesn't have is a 404, never another build's file. Without it a page opened while a new build's worker took over
+//     doesn't have is a 404, never another build's file. An import map doesn't reach into a worker: `workers` names the
+//     module workers' scripts, whose own imports are given their tags in the script itself (one level: what a worker
+//     imports may import nothing more), and the page starts one at `pinned(path)` (fieldkit/client/pwa.js). Without it a page opened while a new build's worker took over
 //     ran some modules of each. (A browser without import maps asks for plain addresses, as before.) The map's hash is
 //     added to the page's Content-Security-Policy, if `headers` has one.
 // headers: extra headers on every static response and 404 (security headers)
@@ -52,6 +54,15 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     const page = files.get(swConf.shell);
     if (!page) return;
     for (const [u] of files) if (/\.(js|css)$/.test(u) && !under(u, swConf.lazy) && !under(u, swConf.bypass)) pins[u] = shortTag(cache.get(u).etag);
+    for (const u of swConf.workers || []) {
+      if (!pins[u]) continue;
+      const src = readFileSync(files.get(u), 'utf8').replace(/((?:\bfrom|\bimport)\s*)(['"])([^'"\n]+)\2/g, (all, word, q, spec) => {
+        const at = new URL(spec, `http://host${u}`).pathname;
+        return pins[at] ? `${word}${q}${at}?v=${pins[at]}${q}` : all;
+      });
+      const entry = entryOf(Buffer.from(src), '.js', true);
+      cache.set(u, entry); pins[u] = shortTag(entry.etag);
+    }
     const map = JSON.stringify({ imports: Object.fromEntries(Object.keys(pins).filter((u) => u.endsWith('.js')).sort().map((u) => [u, `${u}?v=${pins[u]}`])) });
     let html = readFileSync(page, 'utf8').replace(/(\s(?:src|href)=")(\/[^"?#]+)(?=")/g, (all, attr, u) => (Object.hasOwn(pins, u) ? `${attr}${u}?v=${pins[u]}` : all));
     // (before anything that loads a module: a map that comes after one is ignored)

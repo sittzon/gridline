@@ -123,6 +123,15 @@ test('service worker: a page only ever gets the files of the build it was opened
     assert.equal(ask(one, '/lib.js').headers['Content-Security-Policy'], headers['Content-Security-Policy'], 'every other answer as it was');
     assert.equal(ask(one, imports['/lib.js']).status, 200); assert.equal(ask(one, '/lib.js').status, 200, 'a plain address still works');
 
+    // a worker's own imports carry their tags in its script, and its tag follows them
+    writeFileSync(join(dir, 'job-worker.js'), "import { n } from './lib.js';\nimport '/app.js';\npostMessage(n);");
+    const withWorker = () => createStaticHost({ mounts: [['/', dir]], log: () => {}, headers, sw: { name: 'toy', lazy: ['/big/'], workers: ['/job-worker.js'] } });
+    const jobTag = (h) => JSON.parse(ask(h, '/').body.match(/<script type="importmap">(.*?)<\/script>/)[1]).imports['/job-worker.js'];
+    const h1 = withWorker(), job = ask(h1, jobTag(h1));
+    assert.equal(job.status, 200); assert.equal(job.body, `import { n } from '${imports['/lib.js']}';\nimport '${imports['/app.js']}';\npostMessage(n);`);
+    writeFileSync(join(dir, 'lib.js'), 'export const n = 5;'); assert.notEqual(jobTag(withWorker()), jobTag(h1), 'another library: another worker');
+    rmSync(join(dir, 'job-worker.js'));
+
     writeFileSync(join(dir, 'lib.js'), 'export const n = 2;');
     const two = make(), page2 = ask(two, '/').body;
     assert.notEqual(tagOf(page2, '/lib.js'), tagOf(page.body, '/lib.js')); assert.equal(tagOf(page2, '/app.js'), tagOf(page.body, '/app.js'), 'an unchanged file keeps its tag');

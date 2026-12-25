@@ -7,6 +7,7 @@
 // blocks at once, known by the hash the server sends with the soldiers (server/packs.js), with no map fetched at all. The page's own thread only uploads: reading each map back
 // for the encoder had cost it ~1 s in all, a freeze of ~130 ms a map through the first half minute of play.
 import { deviceClass } from '/fieldkit/gfx/device.js';
+import { pinned } from '/fieldkit/client/pwa.js';
 import { devFlag } from './devflags.js';
 
 // the format to encode in on this GPU, or null: as they are. Not on a phone or tablet unless asked for (?texc=etc2):
@@ -25,7 +26,7 @@ export class CharMaps {
   ask(op, more) {
     clearTimeout(this.idle);
     if (!this.worker) {
-      const w = this.worker = new Worker('/js/texcompress-worker.js', { type: 'module' });
+      const w = this.worker = new Worker(pinned('/js/texcompress-worker.js'), { type: 'module' });
       w.onmessage = ({ data }) => {
         const j = this.jobs.get(data.id); this.jobs.delete(data.id);
         if (!this.jobs.size) this.idle = setTimeout(() => this.stop(), IDLE);

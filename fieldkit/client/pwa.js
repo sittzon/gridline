@@ -1,6 +1,11 @@
 // The page side of the PWA: registering the service worker the static host builds, noticing a new build, and
 // reloading onto one when the server says this client is out of date.
 
+// The address of one of the page's own scripts as its build knows it (path + content tag, by the import map the static
+// host puts into a pinned page): what `new Worker` is to be given, since the map isn't applied to it. The plain path
+// where there is no map.
+export const pinned = (path) => { try { return import.meta.resolve(path); } catch { return path; } };
+
 // Register the worker and check for a new build every `every` ms. onUpdate() runs when a new worker takes over a
 // page that already had one (a deploy while it was open; not the first install): reload now, or tell the player.
 export function registerWorker({ path = '/sw.js', every = 5 * 60 * 1000, onUpdate = null } = {}) {

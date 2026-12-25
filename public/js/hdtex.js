@@ -12,6 +12,7 @@
 // compressed, 1K a quarter of both). gl.hdtex.auto: '1' once Auto has switched them on here, so the next session has
 // them from the start instead of easing them in again.
 import { HD_LAYERS } from './shaders.js';
+import { pinned } from '../../fieldkit/client/pwa.js';
 
 const KEY = 'gl.hdtex', AUTO_KEY = 'gl.hdtex.auto', AUTO_RES = '1k', CACHE = 'gl-hdtex', BASE = '/textures/hd/';
 const MB = (n) => `${Math.round(n / 1048576)} MB`;
@@ -176,7 +177,7 @@ export class HdTextures {
   async prepare(run, res, blobs) {
     const fmt = this.renderer.hdFormat(), size = res === '2k' ? 2048 : 1024;
     const n = Math.max(1, Math.min(2, (navigator.hardwareConcurrency || 2) - 2));
-    const workers = Array.from({ length: n }, () => new Worker('/js/hdtex-worker.js', { type: 'module' }));
+    const workers = Array.from({ length: n }, () => new Worker(pinned('/js/hdtex-worker.js'), { type: 'module' }));
     const out = HD_LAYERS.map(() => ({ a: null, n: null }));
     let done = 0, next = 0, failed = null;
     this.set('preparing', { done, total: blobs.length, res });

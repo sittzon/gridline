@@ -50,7 +50,9 @@ relative imports resolve the same in Node and the browser. Serve everything exce
   - `static.js`: `createStaticHost({ mounts, dev, sw, headers, log, derive })`: brotli / gzip, ETags, files made from others as the host starts (`derive`), a dev mode that reads from disk, and the generated service worker (`sw: { name, path, template, lazy, bypass, shell, pin }`). In production the shell page is pinned to its build: its scripts are asked for by content tag, through an import map put into it, so a page never runs modules of two builds while an update takes over.
   - `http.js`: `sendJson`, `requestPath` (null for a target that doesn't parse: answer 400), `clientAddress(req, { header, trustProxy })` (the client's address behind a proxy: a header it sets, e.g. `cf-connecting-ip`, or X-Forwarded-For's first entry; only an IP address, else the socket's), `fromLoopback`, `fromLocalTool(req, { header, token })` (loopback, no Origin, and the secret: loopback alone is anyone behind a proxy on the same machine), `adminRoute(req, res, { header, token, handle })` (admin commands; refuses everything without a token), `lanAddresses`.
 - `pwa/sw.js`: the service-worker template the host fills in (cache name, version = hash of every asset, the asset
-  list, `lazy` prefixes cached on first use, `bypass` prefixes left to the network, the navigation `shell`).
+  list, `lazy` prefixes cached on first use, `bypass` prefixes left to the network, the navigation `shell`,
+  `workers`: the module workers' scripts, whose own imports are pinned to this build; start them with `pwa.js`'s
+  `pinned(path)`).
 - `client/` (browser; `connection.js` also headless):
   - `connection.js`: `Connection`: connect, reconnect with backoff, resume by token, clock sync from ping / pong, jitter, delta snapshots rebuilt and confirmed. `url` option for a headless client.
   - `snapshots.js`: `SnapshotBuffer` (in tick order; `sample(renderTick)` gives the pair to interpolate).
