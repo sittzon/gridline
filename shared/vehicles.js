@@ -197,7 +197,7 @@ export const VDEF = [
     // them (its one box had reached 2.4 m, past their chests)
     hit: [[-1.5, 0, -6, 1.5, 1.15, 6, 0], [-1.5, 1.15, -6, -1.25, 2.05, 6, 0], [1.25, 1.15, -6, 1.5, 2.05, 6, 0],
       [-1.25, 1.15, 5.75, 1.25, 2.0, 6, 0], [-1.25, 1.15, -6, 1.25, 2.0, -5.75, 0], [-0.9, 1.15, 2.3, 0.9, 2.45, 4.1, 0]],
-    turret: { seat: 0, pivot: [0, 2.75, 3.2], barrel: 2.6, rate: 1.3, pitchRate: 1.0, minPitch: -0.14, maxPitch: 0.55, arc: 2.4 },   // (arc: not back over its own train)
+    turret: { seat: 0, pivot: [0, 2.75, 3.2], barrel: 2.6, rate: 1.3, pitchRate: 1.0, minPitch: -0.14, maxPitch: 0.55, arc: 2.4, ring: 3.2 },   // (arc: not back over its own train; ring: how far ahead of the hull's middle it turns, turretPoint)
     seats: [
       { w: 3, pos: [0, 2.35, 2.0], exposed: true, cam: 'turret', onTurret: true, stand: true, sit: 1.2 },
       { w: 1, pos: [0, 2.15, -4.6], exposed: true, cam: 'gun', stand: true, sit: 1.0 },
@@ -376,8 +376,17 @@ export function toWorld(x, y, z, yaw, lx, ly, lz, out = [0, 0, 0]) {
 
 export function seatWorld(v, seat, out = [0, 0, 0]) {
   const S = VDEF[v.type].seats[seat];
-  const yaw = S.onTurret ? v.turret : v.yaw;
-  return toWorld(v.x, v.y, v.z, yaw, S.pos[0], S.pos[1], S.pos[2], out);
+  if (S.onTurret) return turretPoint(v, S.pos[0], S.pos[1], S.pos[2], out);
+  return toWorld(v.x, v.y, v.z, v.yaw, S.pos[0], S.pos[1], S.pos[2], out);
+}
+// a point on the turret, given in the hull's frame as it lies laid straight ahead, turned with it: about the hull's middle,
+// or about its own ring where that stands ahead of it (turret.ring: the armoured wagon's 30 mm, 3.2 m - turned about the
+// middle, its shells had left up to 6 m from the gun and its gunner was hit where nobody stood)
+export function turretPoint(v, lx, ly, lz, out = [0, 0, 0]) {
+  const r = VDEF[v.type].turret?.ring || 0;
+  toWorld(v.x, v.y, v.z, v.turret, lx, ly, lz - r, out);
+  if (r) { out[0] -= Math.sin(v.yaw) * r; out[2] -= Math.cos(v.yaw) * r; }
+  return out;
 }
 
 // The tank's roof MG can't depress far enough to fire into its own hull (~6 deg below level: ground ~20 m out)
@@ -425,7 +434,7 @@ export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
   const d = seatAim(v, seat, yaw, pitch, [0, 0, 0]), T = VDEF[v.type].turret;
   if (T && seat === T.seat) {   // from the pivot out along the barrel (a twin's barrels in turn: alt)
     const P = T.pivot, side = T.twin ? (v.w?.[seat]?.alt ? T.twin : -T.twin) : 0;   // (v.w: a vehicle's state just resumed into may not carry it yet)
-    toWorld(v.x, v.y, v.z, v.turret, P[0] + side, P[1], P[2], out);
+    turretPoint(v, P[0] + side, P[1], P[2], out);
     out[0] += d[0] * T.barrel; out[1] += d[1] * T.barrel; out[2] += d[2] * T.barrel;
     return out;
   }

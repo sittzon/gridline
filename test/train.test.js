@@ -170,7 +170,7 @@ test('a rocket cuts the line; an engineer standing at the cut mends it', () => {
 });
 
 import { BTN } from '../shared/constants.js';
-import { seatAim, WAGON_MG } from '../shared/vehicles.js';
+import { seatAim, seatMuzzle, seatWorld, toWorld, WAGON_MG } from '../shared/vehicles.js';
 import { wrapAngle } from '../fieldkit/core/math.js';
 test('the wagons face away from the locomotive; its holders fire the 30 mm and the machine gun, never into their own train', () => {
   const game = new Game({ seed: 44, bots: 1, log: () => {}, weather: 'clear' });
@@ -203,6 +203,17 @@ test('the wagons face away from the locomotive; its holders fire the 30 mm and t
   const d = seatAim(W2, 1, W2.yaw + Math.PI, 0, [0, 0, 0]), back = wrapAngle(Math.atan2(-d[0], -d[2]) - (W2.yaw + Math.PI));
   assert.ok(Math.abs(back) >= WAGON_MG.clear - 1e-6, 'not back over the locomotive');
   assert.ok(fire(W2.yaw + Math.PI / 2, 0) > 0, 'the machine gun fires');
+});
+
+test('the 30 mm turns on its own ring: its shells leave its barrel and its gunner stands behind it, whichever way it points', () => {
+  const v = { type: VT.TRAIN_CAR, x: 40, y: 6, z: -25, yaw: 0.4, pitch: 0, turret: 0, gun: 0 }, T = VDEF[v.type].turret;
+  const ring = toWorld(v.x, v.y, v.z, v.yaw, 0, T.pivot[1], T.ring);
+  for (const a of [0, 0.7, Math.PI / 2, -T.arc, T.arc]) {
+    v.turret = v.yaw + a;
+    const m = seatMuzzle(v, 0, v.turret, 0), g = seatWorld(v, 0), d = [-Math.sin(v.turret), 0, -Math.cos(v.turret)];
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(m[i] - ring[i] - d[i] * T.barrel) < 1e-9, `the muzzle at ${a}`);
+    for (const i of [0, 2]) assert.ok(Math.abs(g[i] - ring[i] + d[i] * 1.2) < 1e-9, `the gunner at ${a}`);
+  }
 });
 
 test('no seat in a train the other side holds; its riding seats while nobody does', () => {

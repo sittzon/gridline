@@ -47,7 +47,7 @@ import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed
 import { readSelf, readEnv, readRosterEntry, readPlacement, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
 import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt, bermAt } from '/shared/constants.js';
 import {
-  VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
+  VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, turretPoint, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
   entryOf,
   CARGO_ID,
@@ -2986,9 +2986,10 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
   }
   // lamps at the train's two ends (wagon, wagon, locomotive: TRAIN_CARS) - the outer wagon's front (-z: the wagons face
   // away from the locomotive) and the locomotive's (its front, -z, the other end): a pair of headlamps lit white the way
-  // it runs, throwing its light ahead, red markers the other; the lamps between the cars stay dark
+  // it runs, throwing its light ahead, red markers the other; the lamps between the cars stay dark. (The outer wagon by the ids, a train's cars following one
+  // another: rv.car is a gunner's own wagon's alone, and by it the outer one had never lit)
   const on = night > 0.4 ? 1 : 0, ahead = (rv.vx || 0) * -Math.sin(rv.yaw) + (rv.vz || 0) * -Math.cos(rv.yaw);
-  const end = wagon ? rv.car === 0 : true, head = ahead > 0.2, lit = head ? TRAIN_LIT : TRAIN_TAIL, off = [0.6, 0.6, 0.55];
+  const end = wagon ? G.vehicles.get(rv.id + 1)?.type === VT.TRAIN_CAR : true, head = ahead > 0.2, lit = head ? TRAIN_LIT : TRAIN_TAIL, off = [0.6, 0.6, 0.55];
   if (sheet) { rv.lod = structLod(rv.x, rv.z, eye, structK()); rv.lit = on && end ? lit : null; writeTrainCar(w, rv); }
   else if (wagon) for (const sd of [-0.95, 0.95]) w.box(trM, sd, 1.75, -6.07, 0.24, 0.24, 0.08, on && end ? lit : off, on && end ? MAT.EMISSIVE : MAT.GLASS);   // (up on its end wall: its buffers stand out to 6.45 m below)
   else for (const ez of [-5.9, 5.9]) for (const sd of [-0.9, 0.9]) w.box(trM, sd, 1.55, ez, 0.25, 0.25, 0.06, on && ez < 0 ? lit : off, on && ez < 0 ? MAT.EMISSIVE : MAT.GLASS);
@@ -7892,7 +7893,7 @@ function vehicleCamera(rv, yaw, pitch) {
   let eye;
   if (S.cam === 'turret') {   // over the turret, behind it (the tank's, the APC's, the AA gun's)
     const T = VDEF[rv.type].turret, P = T?.pivot ?? [0, 2.0, 0.2], back = rv.type === VT.APC ? 7 : 8.5;
-    const pv = toWorld(rv.x, rv.y, rv.z, rv.turret, P[0], P[1], P[2], [0, 0, 0]);
+    const pv = turretPoint(rv, P[0], P[1], P[2]);
     eye = [pv[0] - d[0] * back, pv[1] + 1.7 - d[1] * back, pv[2] - d[2] * back];
   } else if (S.cam === 'flak') {   // an anti-aircraft gun (the FLAK-2, a bunker's pit gun): behind it on the level, rising and closing in as it
     // elevates, so the sky fills the view with the gun low in it - along the aim, as the turret's, it went under the gun,
@@ -9419,7 +9420,7 @@ function vehicleBody(rv, out) {
 // a point given in seat terms (seatWorld's: +z ahead) on the hull as drawn, turned with the turret for a turret seat
 function seatPointDrawn(rv, seat, lx, ly, lz, out) {
   const S = VDEF[rv.type].seats[seat], B = vehicleBody(rv, riderBody);
-  if (S.onTurret) { mat4.compose(riderTmp, 0, 0, 0, rv.turret - rv.yaw, 0, 0, 1, 1, 1); mat4.multiply(riderTmp, B, riderTmp); return mat4.transformPoint(riderTmp, lx, ly, -lz, out); }
+  if (S.onTurret) { const r = VDEF[rv.type].turret.ring || 0; mat4.compose(riderTmp, 0, 0, -r, rv.turret - rv.yaw, 0, 0, 1, 1, 1); mat4.multiply(riderTmp, B, riderTmp); return mat4.transformPoint(riderTmp, lx, ly, r - lz, out); }
   return mat4.transformPoint(B, lx, ly, -lz, out);
 }
 // where a rider's feet are on the hull as drawn (writeRider's root), for the boarding move

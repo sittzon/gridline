@@ -3403,8 +3403,9 @@ export class Renderer {
       if (!t.sheet) continue;
       if (!on) { P.use(); this.setCommon(P, this.viewProj); P.i('uSheetA', 7).i('uSheetN', 8).v2('uMask', mask, 0).f('uBackFaces', this.backFaces ? 1 : 0); }
       if (t.sheet !== on) {
+        gl.activeTexture(gl.TEXTURE7);   // (before the blank, which is made the first time a vehicle is drawn with no sheet in yet: made on unit 0 it took the shadow map's place there, and the GPU refused that frame's vehicles)
         const S = this.sheets.get(t.sheet) || this.sheetBlank(); on = t.sheet;
-        gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, S.albedo); gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, S.normal); gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, S.albedo); gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, S.normal); gl.activeTexture(gl.TEXTURE0);
       }
       if (t.stripe !== stripe) P.f('uStripe', stripe = t.stripe);
       if (t.camo !== camo) P.f('uCamo', camo = t.camo);
