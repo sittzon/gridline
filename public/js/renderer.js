@@ -153,9 +153,10 @@ const ZERO24 = new Float32Array(24), ZERO12 = new Float32Array(12);
 // prop draw distances (m): small furniture inside houses fades first, landmarks last
 // props too small or flat to cast a shadow worth its triangles (ferns alone are ~600k)
 const STRIPED = new Set(['mbtb', 'ahb', 'jpb', 'ifvb', 'flakb', 'hcb']);   // the sheet vehicles (their meshes' prefix) that wear tiger stripe (SHEET_FS uStripe): the Kessar Republic's
-const CAMO_SCALE = { sb: 0.42 };   // the pattern's scale where a tank's is wrong (SHEET_FS uCamo): the bomber, 31 m across, had looked speckled in it
+const CAMO_SCALE = { sb: 0.42, plane: 0.34 };   // the pattern's scale where a tank's is wrong (SHEET_FS uCamo): the bomber, 31 m across, had looked speckled in it; the transport is 40
 const HELD = /^(rifle|mag|gun_|att_|launcher|rocket|knife|grenade)/;   // the held weapons' meshes: a sheet of theirs has metal where a vehicle's has paint (SHEET_FS uGear)
-const STRIPED_TOO = { pb: 'pbb', gn: 'gnb', sb: 'sbb', hf: 'hfb' };   // the sheet vehicles both sides use (the boat, the nests, the strike round's bomber and heavy flak): each mesh has a second name that draws the same buffers in tiger stripe
+const PLAIN = { cable: [154, 131, 106], radar: [165, 164, 159] };   // a landmark's sheet: the colour it is all over till its maps are in (their mean): with a vehicle's blank, all paint, a radar tower stood in camouflage for the first half minute of a first load
+const STRIPED_TOO = { pb: 'pbb', gn: 'gnb', sb: 'sbb', hf: 'hfb', plane: 'planeb' };   // the sheet vehicles both sides use (the boat, the nests, the strike round's bomber and heavy flak, the transport plane): each mesh has a second name that draws the same buffers in tiger stripe
 const NO_SHADOW = new Set(['fern', 'rug', 'rug_border', 'picture', 'picture_frame', 'books', 'well_water', 'trough_water', 'shrine_icon', 'chapel_dark']);
 const PROP_DIST = { fern: 40, log: 160, stump: 110, table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, stove: 70, stove_brass: 40, dresser: 70, dresser_ware: 45, wardrobe: 80, sofa: 70, armchair: 65, rug: 50, rug_border: 40, crate: 90, sacks: 70, workbench: 70, workbench_iron: 40, picture: 45, picture_frame: 50, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260,
   lighthouse: 600, lighthouse_band: 600, lighthouse_metal: 400, lighthouse_glass: 400, windmill: 600, windmill_trim: 200, windmill_cap: 600, windmill_sails: 500, windmill_canvas: 500,
@@ -3445,7 +3446,7 @@ export class Renderer {
       if (!on) { P.use(); this.setCommon(P, vp); P.i('uSheetA', 7).i('uSheetN', 8).v2('uMask', mask, held).f('uBackFaces', this.backFaces ? 1 : 0); }
       if (t.sheet !== on) {
         gl.activeTexture(gl.TEXTURE7);   // (before the blank, which is made the first time a vehicle is drawn with no sheet in yet: made on unit 0 it took the shadow map's place there, and the GPU refused that frame's vehicles)
-        const S = this.sheets.get(t.sheet) || this.sheetBlank(t.gear); on = t.sheet;
+        const S = this.sheets.get(t.sheet) || this.sheetBlank(t.gear, t.sheet); on = t.sheet;
         gl.bindTexture(gl.TEXTURE_2D, S.albedo); gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, S.normal); gl.activeTexture(gl.TEXTURE0);
       }
       if (t.stripe !== stripe) P.f('uStripe', stripe = t.stripe);
@@ -3455,16 +3456,18 @@ export class Renderer {
     }
     if (on) this.programs.box.use();
   }
-  // plain painted steel, till a sheet's maps are in: all paint, flat, a little dull (gear: a held weapon's, black polymer)
-  sheetBlank(gear = 0) {
-    if (this._sheetBlank) return gear ? this._gearBlank : this._sheetBlank;
+  // plain painted steel, till a sheet's maps are in: all paint, flat, a little dull (gear: a held weapon's, black polymer; a landmark's
+  // sheet its own colour, PLAIN)
+  sheetBlank(gear = 0, sheet = null) {
+    if (this._sheetBlank) return this._plainBlank[sheet] || (gear ? this._gearBlank : this._sheetBlank);
     const gl = this.gl, one = (px) => {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(px));
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return t;
     };
     this._sheetBlank = { albedo: one([0, 0, 0, 182]), normal: one([128, 128, 165, 255]) };
     this._gearBlank = { albedo: one([9, 9, 10, 0]), normal: this._sheetBlank.normal };
-    return gear ? this._gearBlank : this._sheetBlank;
+    this._plainBlank = Object.fromEntries(Object.entries(PLAIN).map(([k, c]) => [k, { albedo: one([...c, 0]), normal: this._sheetBlank.normal }]));
+    return this.sheetBlank(gear, sheet);
   }
   // a sheet's map (kind: 'albedo', 'normal') as sheets.js loaded it, in place of the one there (the half-size one)
   setSheet(name, kind, img) {

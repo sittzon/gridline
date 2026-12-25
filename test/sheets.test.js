@@ -7,7 +7,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { readModels, floatsOf } from '../tools/blender/model-packs.js';
+import { readModels, floatsOf, groupOf } from '../tools/blender/model-packs.js';
 import { quantizeMesh } from '../fieldkit/assets/meshpack.js';
 import { Sheets } from '../public/js/sheets.js';
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -33,8 +33,8 @@ test('a sheet mesh carries its place on the sheet, has all three levels, and lie
     assert.ok(man.sheets[e.sheet], `${n}: sheet ${e.sheet}`);
     assert.equal(floatsOf(e), 9, n);
     const base = n.replace(/_l[12]$/, ''), far = n !== base;
-    for (const l of ['', '_l1', '_l2']) assert.equal(man.meshes[base + l]?.sheet, e.sheet, base + l);
-    assert.equal(man.packs[e.p].name, !man.sheets[e.sheet].gear ? far ? 'sheets-far' : 'sheets' : !far ? 'arms' : n.endsWith('_l1') ? 'mid' : 'far', n);   // (gear: a held weapon's, in the hands from the first moment)
+    for (const l of ['', '_l1', '_l2']) if (l !== '_l2' || !groupOf(n) || man.meshes[base + l]) assert.equal(man.meshes[base + l]?.sheet, e.sheet, base + l);   // (a landmark's ladder isn't drawn far off)
+    assert.equal(man.packs[e.p].name, groupOf(n) ? 'show-' + groupOf(n) : !man.sheets[e.sheet].gear ? far ? 'sheets-far' : 'sheets' : !far ? 'arms' : n.endsWith('_l1') ? 'mid' : 'far', n);   // (gear: a held weapon's, in the hands from the first moment; a landmark's go with its scenery)
     const V = floats(M.data(n)); let lo = 1, hi = 0;
     for (let i = 0; i < e.vc; i++) for (const k of [7, 8]) { lo = Math.min(lo, V[i * 9 + k]); hi = Math.max(hi, V[i * 9 + k]); }
     assert.ok(lo >= 0 && hi <= 1, `${n}: on the sheet (${lo}..${hi})`);
@@ -93,7 +93,7 @@ test('a vehicle both sides drive has every mesh under its second name too, on th
   const raf = globalThis.requestAnimationFrame; globalThis.requestAnimationFrame ??= (f) => setTimeout(f, 0);
   try {
     let bytes = 0;
-    for (const [one, two] of [['pb', 'pbb'], ['gn', 'gnb'], ['sb', 'sbb'], ['hf', 'hfb']]) {
+    for (const [one, two] of [['pb', 'pbb'], ['gn', 'gnb'], ['sb', 'sbb'], ['hf', 'hfb'], ['plane', 'planeb']]) {
       const names = Object.keys(man.meshes).filter((n) => n.startsWith(one + '_')), given = {};
       for (const n of names) { const e = man.meshes[n], d = M.data(n), mesh = { floats: floatsOf(e), sheet: e.sheet, verts: floats(d), idx: ints(e, d), min: e.min, max: e.max }; given[n] = mesh; bytes += quantizeMesh(mesh).data.byteLength; }
       assert.ok(names.length >= 9, `${one}: ${names.length}`);
@@ -126,4 +126,12 @@ test('a phone gets the half-size maps the build compressed; a desktop the half-s
     due(); await s.finishing;
     assert.deepEqual(got.slice(2), ['/models/a.webp', '/models/n.webp']);
   } finally { [globalThis.fetch, globalThis.createImageBitmap, globalThis.requestAnimationFrame] = real; }
+});
+
+test('a landmark has a colour of its own till its sheet is in, not a vehicle\'s paint', () => {
+  // (a vehicle's stand-in is all paint, so camouflage: the cable cars and the radar station stood in it on a first load)
+  const src = readFileSync(root + '/public/js/renderer.js', 'utf8'), plain = new Function('return ' + src.match(/^const PLAIN = (\{[^\n]*?\});/m)[1])();
+  const land = new Set(Object.entries(man.meshes).filter(([n, e]) => e.sheet && groupOf(n)).map(([, e]) => e.sheet));
+  assert.ok(land.size >= 2);
+  for (const s of land) assert.equal(plain[s]?.length, 3, `${s}: its colour in PLAIN (renderer.js)`);
 });
