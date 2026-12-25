@@ -8809,7 +8809,7 @@ function frameBody(now) {
   } catch (e) { guard.fail('view model', e); vm.reset(); vmGlass.reset(); vmPartCount = 0; charFrame.vm = null; }   // (no gun rather than half of one)
 
   pm('v.rest');
-  fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(Math.min(fx.max, PART_CAP[deviceClass()] ?? fx.max) * cpu.c.budget);
+  fx.sun = renderer.E.light; fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(Math.min(fx.max, PART_CAP[deviceClass()] ?? fx.max) * cpu.c.budget);
   // muzzle flashes (fx.flashLod): culled to their light beyond 120 m or out of view, lighter on the lighter steps
   fx.flashEye = G.camEye || null; fx.flashSeen = renderer?.planes ? flashSeen : null; fx.flashLite = (renderer?.relief || 0) >= 5 || cpu.level >= 3 || viewQuality() === 'low';
   fx.keepMax = deviceClass() === 'desktop' ? 0 : Math.max(330, Math.round(450 * cpu.c.budget));   // (a phone's kept particles: room for ~6 smoke screens at once - smoke hides soldiers from a phone's player as from anyone's)

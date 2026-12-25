@@ -188,19 +188,25 @@ export class Effects {
     }
     if (surface === SURFACE.WOOD) color = [0.53, 0.38, 0.22];
     else if (surface === SURFACE.METAL) color = [0.37, 0.38, 0.36];
-    const dust = kind === 2 ? (color || [0.72, 0.68, 0.62]) : [0.42, 0.35, 0.25];
-    for (let i = 0; i < 3; i++) {
-      this.spawn({ x, y, z, vx: nx * rnd(0.6, 2.2) + rnd(-0.4, 0.4), vy: ny * rnd(0.6, 2.2) + rnd(0, 0.6), vz: nz * rnd(0.6, 2.2) + rnd(-0.4, 0.4),
-        type: P_TYPE.SMOKE, s0: 0.1, s1: rnd(0.5, 0.9), life: rnd(0.8, 1.6), c0: dust, a: 0.55, drag: 3, grav: 0.2 });
+    const of = kind === 2 ? (color || [0.72, 0.68, 0.62]) : [0.42, 0.35, 0.25], dust = [of[0] * 0.55, of[1] * 0.56, of[2] * 0.58];   // (a puff takes about twice the light the surface it came off does: in its full colour it was near white at noon, orange off wood)
+    // the dust: a tight jet straight off the surface, gone in a third of a second, then what it leaves hanging and
+    // spreading; off the ground it's thrown up as a small spout of earth
+    const up = kind === 1 ? 1.5 : 0;
+    for (let i = 0; i < 2; i++) { const v = rnd(4, 9) * (1 - i * 0.35);
+      this.spawn({ x, y, z, vx: nx * v + rnd(-0.5, 0.5), vy: ny * v + up + rnd(-0.3, 0.6), vz: nz * v + rnd(-0.5, 0.5), type: P_TYPE.SMOKE, s0: 0.05, s1: rnd(0.26, 0.42), life: rnd(0.28, 0.45), c0: dust, a: 0.8, drag: 7, grav: kind === 1 ? -5 : 0 }); }
+    for (let i = 0; i < 2; i++) {
+      this.spawn({ x: x + nx * 0.12, y: y + ny * 0.12, z: z + nz * 0.12, vx: nx * rnd(0.5, 1.6) + rnd(-0.4, 0.4), vy: ny * rnd(0.5, 1.6) + rnd(0, 0.5), vz: nz * rnd(0.5, 1.6) + rnd(-0.4, 0.4),
+        type: P_TYPE.SMOKE, s0: 0.12, s1: rnd(0.55, 0.95), life: rnd(0.9, 1.7), c0: dust, a: 0.42, drag: 3, grav: 0.15 });
     }
     const sparks = surface === SURFACE.METAL ? 6 : surface === SURFACE.STONE ? 2 : 0;
     for (let i = 0; i < sparks; i++) {
       const v = rnd(4, 10);
       this.spawn({ x, y, z, vx: (nx + rnd(-0.6, 0.6)) * v, vy: (ny + rnd(-0.3, 0.8)) * v, vz: (nz + rnd(-0.6, 0.6)) * v, type: P_TYPE.STREAK, add: 1, s0: 0.012, life: rnd(0.08, 0.2), stretch: 0.12, c0: [6, 3.5, 1.2], grav: -9 });
     }
-    for (let i = 0; i < 3; i++) {
-      const s = rnd(0.02, 0.06);
-      this.chunk(x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, (nx + rnd(-0.5, 0.5)) * rnd(1.5, 4), rnd(1, 4), (nz + rnd(-0.5, 0.5)) * rnd(1.5, 4), surface === SURFACE.WOOD ? s * 0.5 : s, s, surface === SURFACE.WOOD ? s * 2.6 : s, kind === 2 ? (color || [0.7, 0.66, 0.6]) : [0.3, 0.24, 0.16], MAT.CONCRETE, rnd(1, 2));
+    // chips: a few crumbs and now and then a bigger one, flat and skewed (chunk's `skew`: a shard, not a cube); splinters off wood
+    for (let i = 0; i < 4; i++) {
+      const s = 0.009 + 0.032 * Math.random() ** 2.2, wood = surface === SURFACE.WOOD;
+      this.chunk(x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, (nx + rnd(-0.6, 0.6)) * rnd(1.5, 5), ny * rnd(1, 3) + rnd(0.6, 3.4), (nz + rnd(-0.6, 0.6)) * rnd(1.5, 5), wood ? s * 0.4 : s * rnd(0.9, 1.6), s * rnd(0.4, 0.8), wood ? s * rnd(2.5, 4.5) : s * rnd(0.7, 1.2), kind === 2 ? (color || [0.7, 0.66, 0.6]) : [0.3, 0.24, 0.16], MAT.CONCRETE, rnd(1, 2), wood ? 0.25 : 0.7);
     }
   }
 
@@ -210,14 +216,16 @@ export class Effects {
     this.spawn({ x, y: y + 0.5, z, type: P_TYPE.GLOW, add: 1, s0: 9 * k, s1: 4, life: 0.14, c0: [12, 9, 6] });
     for (let i = 0; i < 18; i++) {
       const a = Math.random() * Math.PI * 2, e = rnd(0.1, 1.2), v = rnd(3, 9) * k;
-      this.spawn({ x, y: y + 0.4, z, vx: Math.cos(a) * Math.cos(e) * v, vy: Math.sin(e) * v + 1, vz: Math.sin(a) * Math.cos(e) * v, type: P_TYPE.GLOW, add: 1,
-        s0: rnd(1.0, 1.8) * k, s1: rnd(2.5, 4) * k, life: rnd(0.35, 0.8), c0: [14, 6.5, 2], c1: [1.2, 0.3, 0.05], drag: 3.5, grav: 2 });
+      this.spawn({ x, y: y + 0.4, z, vx: Math.cos(a) * Math.cos(e) * v, vy: Math.sin(e) * v + 1, vz: Math.sin(a) * Math.cos(e) * v, type: i & 1 ? P_TYPE.SMOKE : P_TYPE.GLOW, add: 1,
+        s0: rnd(1.0, 1.8) * k, s1: rnd(2.5, 4) * k, life: rnd(0.35, 0.8), c0: i & 1 ? [9, 3.6, 0.8] : [14, 6.5, 2], c1: [1.2, 0.3, 0.05], drag: 3.5, grav: 2 });   // (every other one ragged-edged: a fireball of glows alone was a soft ball)
     }
+    // the smoke comes as the fire goes: a few puffs thrown out with it, the rest thickening over the next half second out of
+    // where it burnt - all there at once, they'd hidden the fireball in the first fifth of a second
     for (let i = 0; i < 22; i++) {
-      const a = Math.random() * Math.PI * 2, v = rnd(0.5, 4);
+      const a = Math.random() * Math.PI * 2, v = rnd(0.5, 4), late = i > 4;
       const g = rnd(0.07, 0.16);
       this.spawn({ x: x + rnd(-1, 1), y: y + rnd(0.3, 1.8), z: z + rnd(-1, 1), vx: Math.cos(a) * v, vy: rnd(1.5, 4.5), vz: Math.sin(a) * v, type: P_TYPE.SMOKE,
-        s0: rnd(1.2, 2.2) * k, s1: rnd(5, 9) * k, life: rnd(3.5, 7.5), c0: [g, g * 0.95, g * 0.9], c1: [g * 2.4, g * 2.3, g * 2.2], a: 0.85, drag: 1.2, grav: 0.6, fadeIn: 0.05 });
+        s0: rnd(1.2, 2.2) * k, s1: rnd(5, 9) * k, life: rnd(3.5, 7.5), c0: [g, g * 0.95, g * 0.9], c1: [g * 2.4, g * 2.3, g * 2.2], a: 0.85, drag: 1.2, grav: 0.6, fadeIn: late ? rnd(0.11, 0.17) : 0.05 });
     }
     for (let i = 0; i < 40; i++) {
       const a = Math.random() * Math.PI * 2, e = rnd(0.15, 1.4), v = rnd(10, 30);
@@ -369,9 +377,9 @@ export class Effects {
     const d = this.debris[this.debris.length - 1]; d.wp = rnd(18, 30) * (Math.random() < 0.5 ? -1 : 1); d.wy = rnd(-6, 6);
   }
 
-  chunk(x, y, z, vx, vy, vz, sx, sy, sz, color, mat, life) {
+  chunk(x, y, z, vx, vy, vz, sx, sy, sz, color, mat, life, skew = 0) {   // (skew: its box leant over by up to that much of its width each way, a shard)
     if (this.debris.length >= this.maxDebris) this.debris.shift();
-    this.debris.push({ x, y, z, vx, vy, vz, sx, sy, sz, color, mat, life, max: life, yaw: Math.random() * 6, pitch: Math.random() * 6, roll: 0, wy: rnd(-8, 8), wp: rnd(-8, 8), rest: false });
+    this.debris.push({ x, y, z, vx, vy, vz, sx, sy, sz, color, mat, life, max: life, yaw: Math.random() * 6, pitch: Math.random() * 6, roll: 0, wy: rnd(-8, 8), wp: rnd(-8, 8), rest: false, kx: skew && rnd(-skew, skew), kz: skew && rnd(-skew, skew) });
   }
 
   clearDebris() { this.debris.length = 0; }
@@ -415,9 +423,9 @@ export class Effects {
   // a cooling tower's plume: a great soft billow welling up out of the rim and drifting off downwind, growing and
   // thinning as it goes (wx, wz: the wind's travel, m/s). chimney: a chimney's thin grey trail instead
   plume(x, y, z, wx, wz, chimney = false, size = 1) {   // (size: the station's scale - its puffs with it)
-    const k = (chimney ? 0.3 : 1) * size;
-    this.spawn({ x: x + rnd(-6, 6) * k, y: y + rnd(0, 4) * k, z: z + rnd(-6, 6) * k, vx: wx * 0.7 + rnd(-0.6, 0.6), vy: rnd(3, 5) * (chimney ? 0.8 : 1), vz: wz * 0.7 + rnd(-0.6, 0.6),
-      type: P_TYPE.SMOKE, s0: (chimney ? 4 : 18) * size, s1: (chimney ? rnd(18, 26) : rnd(55, 75)) * size, life: rnd(16, 24), c0: chimney ? [0.55, 0.55, 0.54] : [0.8, 0.82, 0.85], c1: chimney ? [0.6, 0.6, 0.59] : [0.92, 0.93, 0.94], a: chimney ? 0.3 : 0.78, fadeIn: 0.1, drag: 0.15 });   // (greyer where it wells up, whitening as it spreads: against bright cloud it reads as a plume)
+    const k = (chimney ? 0.3 : 1) * size, ox = rnd(-9, 9) * k, oz = rnd(-9, 9) * k, q = chimney ? 1 : this.puffLight(ox * 1.6, 0, oz * 1.6, 9 * k);
+    this.spawn({ x: x + ox, y: y + rnd(0, 4) * k, z: z + oz, vx: wx * 0.7 + rnd(-0.6, 0.6), vy: rnd(3, 5) * (chimney ? 0.8 : 1), vz: wz * 0.7 + rnd(-0.6, 0.6),
+      type: P_TYPE.SMOKE, s0: (chimney ? 4 : 18) * size, s1: (chimney ? rnd(18, 26) : rnd(55, 75)) * size, life: rnd(16, 24), c0: chimney ? [0.55, 0.55, 0.54] : [0.36 * q, 0.375 * q, 0.4 * q], c1: chimney ? [0.6, 0.6, 0.59] : [0.5 * q, 0.51 * q, 0.52 * q], a: chimney ? 0.3 : 0.7, fadeIn: 0.1, drag: 0.15 });   // (greyer where it wells up, whitening as it spreads: against bright cloud it reads as a plume)
   }
   // a refinery's flare burning at its stack's tip: tongues of flame a few metres long licking up and leaning off downwind,
   // and dark smoke rolling off above them (wx, wz: the wind's travel, m/s). n: how many to throw now
@@ -678,17 +686,25 @@ export class Effects {
   skidDust(x, y, z, vx, vz, k) {
     this.spawn({ x, y: y + 0.15, z, vx: vx * 0.25 + rnd(-0.8, 0.8), vy: rnd(0.4, 1.4), vz: vz * 0.25 + rnd(-0.8, 0.8), type: P_TYPE.SMOKE, s0: 0.5, s1: 2.6 + k, life: rnd(1.2, 2.2), c0: [0.5, 0.44, 0.34], a: 0.4 * k, drag: 1.4 });
   }
+  // how much light a puff gets by where it lies in its cloud (its offset from the middle, r the cloud's reach): the side
+  // toward the sun and the top bright, the far side and the foot in the cloud's own shade. Its puffs alone, each shaded
+  // as a ball (PART_VS), average out to a flat white shape. sun: toward it, set each frame (main.js)
+  puffLight(ox, oy, oz, r) {
+    const S = this.sun, d = S ? (ox * S[0] + oy * S[1] + oz * S[2]) / r : 0;
+    return 0.78 + 0.34 * Math.max(-1, Math.min(1, d + (oy / r) * 0.5));
+  }
   // a smoke grenade's screen (SMOKE): one big slow puff somewhere in the cloud of radius r round (x, y, z) - flatter
   // than wide, drifting with the wind - kept whatever the effect level (keep: it hides soldiers from everyone alike), and
   // full size however near the camera (uncapped: relief's size cap had left a struggling machine seeing through it)
   smokeScreen(x, y, z, r, wind) {
-    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r * 0.9;
-    this.spawn({ x: x + Math.cos(a) * d, y: y + rnd(-0.55, 0.45) * r * 0.5, z: z + Math.sin(a) * d, vx: (wind?.[0] || 0) * 0.1 + rnd(-0.2, 0.2), vy: rnd(0.02, 0.2), vz: (wind?.[2] || 0) * 0.1 + rnd(-0.2, 0.2),
-      type: P_TYPE.SMOKE, keep: true, uncapped: true, s0: r * 0.8, s1: r * 1.35, life: rnd(5, 7), c0: [0.7, 0.71, 0.7], c1: [0.62, 0.63, 0.62], a: 0.95, drag: 0.6 });   // (few and big: see smokeScreens)
+    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r * 0.9, ox = Math.cos(a) * d, oy = rnd(-0.55, 0.45) * r * 0.5, oz = Math.sin(a) * d;
+    const k = this.puffLight(ox, oy, oz, r * 0.9);
+    this.spawn({ x: x + ox, y: y + oy, z: z + oz, vx: (wind?.[0] || 0) * 0.1 + rnd(-0.2, 0.2), vy: rnd(0.02, 0.2), vz: (wind?.[2] || 0) * 0.1 + rnd(-0.2, 0.2),
+      type: P_TYPE.SMOKE, keep: true, uncapped: true, s0: r * 0.8, s1: r * 1.35, life: rnd(5, 7), c0: [0.4 * k, 0.41 * k, 0.41 * k], c1: [0.36 * k, 0.37 * k, 0.37 * k], a: 1.6, drag: 0.6 });   // (few and big: see smokeScreens. a past 1: denser at the edges - measured, a soldier behind one or two puffs shows as little as through the brighter smoke before it; darker at 0.95 he had shown 2-3 times as well)
   }
   // the canister hissing it out: a thick jet from the ground
   smokeJet(x, y, z) {
-    this.spawn({ x, y: y + 0.1, z, vx: rnd(-0.6, 0.6), vy: rnd(1.5, 2.8), vz: rnd(-0.6, 0.6), type: P_TYPE.SMOKE, keep: true, s0: 0.3, s1: 2.4, life: rnd(1.2, 2), c0: [0.72, 0.73, 0.72], a: 0.7, drag: 1.2 });
+    this.spawn({ x, y: y + 0.1, z, vx: rnd(-0.6, 0.6), vy: rnd(1.5, 2.8), vz: rnd(-0.6, 0.6), type: P_TYPE.SMOKE, keep: true, s0: 0.3, s1: 2.4, life: rnd(1.2, 2), c0: [0.4, 0.41, 0.41], a: 0.7, drag: 1.2 });
   }
   // a hurt engine: oily dark smoke, thicker as damage grows
   damageSmoke(x, y, z, k) {
@@ -934,6 +950,7 @@ export class Effects {
       if (n >= cap) break;
       const s = d.life < 1 ? d.life : 1;
       mat4.compose(m, d.x, d.y - (1 - s) * 0.1, d.z, d.yaw, d.pitch, d.roll, d.sx, d.sy, d.sz);
+      if (d.kx) for (let k = 0; k < 3; k++) m[4 + k] += m[k] * d.kx + m[8 + k] * d.kz;
       const o = n * BOX_STRIDE;
       arr.set(m, o);
       arr[o + 16] = d.color[0]; arr[o + 17] = d.color[1]; arr[o + 18] = d.color[2]; arr[o + 19] = d.mat;

@@ -74,8 +74,10 @@ regression over 0.5 ms on the M1 and none on the Intel laptop.
 2. **Bodies make sound:** cloth and kit by gait, effort on a vault or landing, breath after a sprint, a voice when hit
    and when dying. (M)
 3. **The effects pass** in the lab's Effects tab, in order of use: muzzle flash, impacts by surface (the chips are
-   plain cubes), blasts in stages, collapse dust, vehicle fires (`wreckFire` is defined twice in `particles.js`; the
-   weaker one runs). (M)
+   plain cubes), blasts in stages, collapse dust, vehicle fires. (M) *Done 12-25:* smoke and dust lit as balls,
+   not discs; the grenade's screen, steam and bullet dust no longer flat white at noon; skewed chips and a jet of dust;
+   an explosion's fire before its smoke; the doubled `wreckFire`. *Left:* muzzle flash, collapse dust, a look at each in
+   the lab.
 4. **Rumble** on gamepads. (S)
 5. **A mix pass** on a laptop's and a phone's speakers: own weapon and near threats over everything. (S)
 

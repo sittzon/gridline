@@ -2914,6 +2914,8 @@ void main(){
 // ---------------- Particles (premultiplied; alpha & additive in one pass) ----------------
 export const PART_VS = /* glsl */ `
 ${COMMON}
+#define PUFF_SUN 0.5   // (under 1 / sqrt(2) less the 0.25 below: no corner goes dark past black)
+#define PUFF_SKY 0.7
 layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 iPos;
 layout(location=2) in vec4 iColor;
@@ -2971,7 +2973,12 @@ void main(){
   // layer per pixel was most of a frame. Scraps and leaves (cards) are still lit per pixel, with their shadow
   vLit = vec3(0.0);
   if (iParam.x < 3.5 && iParam.w <= 0.5) {
-    vec3 raw = vColor.rgb * (uAmbSky * 2.0 + uSunColor * 0.45 + uFlashAmb) + pointLights(vColor.rgb, vec3(0, 1, 0), wp) * 0.8;
+    // a puff is a ball, not a disc: lit by where on it each corner lies - the side toward the sun bright, the far one and
+    // the underside in shade, all of it darker with the sun behind it. Linear over the quad, so its two triangles agree and
+    // the pixels cost nothing more; the mean stays what it was. How much it hides is untouched (its alpha)
+    vec3 at = (wp - c) / max(size, 1e-4);
+    float toSun = dot(at, uSunDir) * PUFF_SUN + dot(normalize(uCamPos - c), uSunDir) * 0.25;
+    vec3 raw = vColor.rgb * (uAmbSky * (2.0 + at.y * PUFF_SKY) + uSunColor * 0.45 * (1.0 + toSun) + uFlashAmb) + pointLights(vColor.rgb, vec3(0, 1, 0), wp) * 0.8;
     // (a plume billowing off a cooling tower - smoke over 15 m across: nothing in a fight is - takes half the haze, as the
     // showpieces it stands over do: white on the pale haze it would vanish 400 m off)
     vLit = mix(raw, fog(raw, wp), iPos.w > 15.0 ? 0.5 : 1.0);
@@ -2996,7 +3003,7 @@ void main(){
   int type = int(vParam.x + 0.5);
   if (r > 1.0 && type != 6) discard;
   // one exit, so the point-light loop is compiled once (Direct3D inlines every call)
-  float a, sunK = 0.45, ambK = 2.0; vec3 col;
+  float a, sunK = 0.45, ambK = 2.0, lump = 1.0; vec3 col;
   bool card = type == 4 || type == 5;
   if (card) {
     // ragged scrap (4) or a leaf (5: pointed oval with a stalk and a darker midrib), solid; lit like a thin card
@@ -3017,6 +3024,7 @@ void main(){
   if (type == 0) {
     float n = vnoise(vUV * 2.2 + vParam.z * 13.0) * 0.6 + vnoise(vUV * 5.0 - vParam.z * 7.0) * 0.4;
     a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.7);
+    lump = 1.35 - 0.7 * n;   // (the noise that frays its edge shades it too: where it eats in, a hollow)
   } else if (type == 1) {
     a = pow(max(1.0 - r, 0.0), 1.6);
   } else if (type == 6) {   // a beam: brightest down its middle, fading away along it to nothing at its end
@@ -3029,12 +3037,12 @@ void main(){
   } else {
     a = smoothstep(1.0, 0.0, abs(vUV.x)) * smoothstep(1.0, 0.6, abs(vUV.y));
   }
-  a *= vColor.a;
+  a = min(a * vColor.a, 1.0);   // (a puff's own may be past 1: denser toward its edge, never more than opaque)
   col = vColor.rgb;
   }
   if (a <= 0.0) discard;   // transparent texels contribute nothing with premultiplied blending
   if (!card && vParam.w > 0.5) outColor = vec4(col * a, 0.0);
-  else if (!card) outColor = vec4(vLit * a, a);   // (lit and fogged in PART_VS)
+  else if (!card) outColor = vec4(vLit * lump * a, a);   // (lit and fogged in PART_VS)
   else {
     // smoke/dust are lit by the environment (dark at night, flashes with lightning & fire)
     vec3 lit = col * (uAmbSky * ambK + uSunColor * sunK + uFlashAmb) + pointLights(col, vec3(0, 1, 0), vWorld) * 0.8;
