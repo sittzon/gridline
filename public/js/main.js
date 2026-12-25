@@ -7921,10 +7921,11 @@ function vehicleCamera(rv, yaw, pitch, seat = G.pred.seat) {
       const m = seatMuzzle(rv, seat, yaw, pitch, [0, 0, 0]);
       { const sp = VDEF[rv.type].seats[seat].pos, lv = seatWorld(rv, seat, camSeatA), tl = seatPointDrawn(rv, seat, sp[0], sp[1], sp[2], camSeatB);
         m[0] += tl[0] - lv[0]; m[1] += tl[1] - lv[1]; m[2] += tl[2] - lv[2]; }   // the seat as drawn, on the tilted hull (the sim's muzzle is level)
-      const lift = rv.type === VT.TANK ? 0.85 : VDEF[rv.type].rail ? 2.0 : VDEF[rv.type].fixed ? 1.1 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view; an emplacement's: over the gunner's helmet
+      const top = rv.type === VT.BOMBER;   // (the bomber's top gunner: ahead of the aerial's mast, a little over his dome - 3.4 m behind the guns the mast stood in his view ahead)
+      const lift = top ? 0.4 * clamp(1 - pitch / 0.6, 0, 1) : rv.type === VT.TANK ? 0.85 : VDEF[rv.type].rail ? 2.0 : VDEF[rv.type].fixed ? 1.1 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view; an emplacement's: over the gunner's helmet
       // (an armoured wagon's machine gun: further back and up, nearer the 30 mm's view over its turret - 3.4 m behind it the
       // gunner and the wagon's wall filled the view)
-      const reach = VDEF[rv.type].rail ? WAGON_MG.barrel : 1.1, back = reach + gunBack((VDEF[rv.type].rail ? 7 : 3.4) - reach, pitch);   // (reach: from the seat, or the wagon gun's pivot, to the muzzle)
+      const reach = VDEF[rv.type].rail ? WAGON_MG.barrel : 1.1, back = reach + gunBack((VDEF[rv.type].rail ? 7 : top ? 2.3 : 3.4) - reach, pitch);   // (reach: from the seat, or the wagon gun's pivot, to the muzzle)
       eye = [m[0] - d[0] * back, m[1] - d[1] * back + lift, m[2] - d[2] * back];
     }
   } else if (S.cam === 'chin') {

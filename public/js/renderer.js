@@ -66,7 +66,7 @@ export function softCoverage(d, n, V, eye, k, hw, near, cap = 0) {
   return COVER;
 }
 const CLOTH_SIZE = [2.6, 1.6], PASSES3 = [0, 1, 2], PASSES2 = [0, 1];
-export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27, POLISH: 28, GUNSTEEL: 29, POLY: 30, ANOD: 31, LENS: 32, BRASS: 33 };   // PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info). POLISH: a glossy floor mirroring the sky (dev: the model lab's studio plate)
+export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27, POLISH: 28, GUNSTEEL: 29, POLY: 30, ANOD: 31, LENS: 32, BRASS: 33, FALLS: 34 };   // PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info). POLISH: a glossy floor mirroring the sky (dev: the model lab's studio plate)
 // the looks of a strike round's base (shared/gen/base.js), by its blocks' surface: colour and material
 const BASE_LOOK = {
   bunker: [0.46, 0.45, 0.42, 8], base: [0.6, 0.58, 0.53, 8], hangar: [0.33, 0.36, 0.27, 26], hangarRoof: [0.3, 0.32, 0.26, 26],

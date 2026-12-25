@@ -2093,7 +2093,7 @@ export function writeDam(w, D, lod, lights) {
     if (b.spill) {
       w.box(dM, 0, 0, 0, 1, 1, 1, CONC, MAT.CONCRETE, lm('dam_spill'), 0, 0, LANDMARK);
       w.box(dM, 0, 0, 0, 1, 1, 1, STEELD, MAT.PAINT, lm('dam_gate'), 0, 0, -1.5);
-      w.box(dM, 0, 0, 0, 1, 1, 1, FOAM, MAT.PAINT, lm('dam_flow'), 0, 0, LANDMARK);
+      w.box(dM, 0, 0, 0, 1, 1, 1, FOAM, MAT.FALLS, lm('dam_flow'), 0, 0, LANDMARK);
     } else {
       w.box(dM, 0, 0, 0, 1, 1, 1, CONC, MAT.CONCRETE, lm('dam_block'), 0, 0, LANDMARK);
       if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, CONC, MAT.CONCRETE, lm('dam_crest'), 0, 0, LANDMARK);
@@ -2550,7 +2550,7 @@ export function writeBalloon(w, o, col, lod) {
 }
 // The alpine summer maps' waterfall (shared/waterfall.js), from primitives: a ribbon of white water laid down its course
 // (each piece a box along it, a little off the face, widening as it falls) and the pool at its foot
-const WF_WATER = [0.95, 0.97, 0.98], WF_POOL = [0.2, 0.3, 0.32];
+const WF_WATER = [0.7, 0.74, 0.76], WF_POOL = [0.2, 0.3, 0.32];
 export function writeWaterfall(w, Q) {
   const P = Q.pts;
   for (let i = 0; i + 1 < P.length; i++) {
@@ -2566,7 +2566,7 @@ export function writeWaterfall(w, Q) {
     dM[4] = nx; dM[5] = ny; dM[6] = nz; dM[7] = 0;
     dM[8] = ax; dM[9] = ay; dM[10] = az; dM[11] = 0;
     dM[12] = (a[0] + b[0]) / 2 + nx * 0.7; dM[13] = (a[1] + b[1]) / 2 + ny * 0.7; dM[14] = (a[2] + b[2]) / 2 + nz * 0.7; dM[15] = 1;
-    w.box(dM, 0, 0, 0, width, 0.4, L + 1.2, WF_WATER, MAT.PAINT, BOX);
+    w.box(dM, 0, 0, 0, width, 0.4, L + 1.2, WF_WATER, MAT.FALLS, BOX);
   }
   const f = Q.foot;
   w.box(cylMatrix(rfM, f[0], f[1] - 0.6, f[2], f[0], f[1] + 0.35, f[2], 11), 0, 0, 0, 1, 1, 1, WF_POOL, MAT.WATER, CYL);

@@ -1700,6 +1700,17 @@ void main(){
     spec *= 1.0 - cav * 0.5;
   } else if (mat == 28) { // polished floor (dev: the model lab's studio plate): a hard, glossy sheen; the sky's reflection below
     spec = 0.9; gloss = 240.0; wetK = 0.0;
+  } else if (mat == 34) { // white water running down a chute or a cliff (the dam's spillway, the waterfall): strands of it
+    // drawn out along the fall, slower and glassier where it's thin, bursts of foam riding down with it. World space, by
+    // height, so it runs on from one piece to the next
+    vec2 ac = normalize(vec2(-n.z, n.x) + 1e-4); float fine = max(length(dWx), length(dWy));
+    float a = dot(wp.xz, ac), s = wp.y + uTime * 13.0, bend = (vnoise(vec2(a * 0.5, s * 0.05)) - 0.5) * 0.9;
+    float broad = vnoise(vec2(a * 0.9 + bend, s * 0.07)), strand = vnoise(vec2(a * 3.4 + bend * 3.0, s * 0.16 + 9.0)), froth = vnoise(vec2(a * 5.0, s * 0.8 + uTime * 2.0));
+    strand = mix(strand, 0.5, smoothstep(0.1, 0.3, fine)); froth = mix(froth, 0.5, smoothstep(0.03, 0.11, fine));
+    float white = smoothstep(0.24, 0.62, broad * 0.56 + strand * 0.38 + froth * 0.12);
+    alb *= mix(vec3(0.42, 0.55, 0.58), vec3(1.0), white) * (0.95 + 0.08 * froth);
+    n = normalize(n + vec3(ac.x, 0.0, ac.y) * (strand - 0.5) * 0.7 * (1.0 - smoothstep(0.1, 0.3, fine)));
+    spec = 0.25 * (1.0 - white * 0.7); gloss = 40.0;
   } else if (mat == 26) { // painted steel (cable cars, pumpjacks): enamel with a soft sheen, uneven where it was
     // brushed, faded by the sun; chipped through to red-oxide primer and rust on the exposed parts, rust run-off down
     // the upright faces, grime settled in the crevices (the baked occlusion). vInfo: how worn, 0 new .. 1 neglected
