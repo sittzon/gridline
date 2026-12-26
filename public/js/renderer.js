@@ -16,6 +16,7 @@ import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
 let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
 import { farGround, ringLoops } from '/shared/skirt.js';
+import { canopy, canopyTexels, terrainVerts, writeVerts, buildRing, ringHeights, RING_VEG, RING_ROAD } from './groundwork.js';
 import { straightPicture } from '/fieldkit/assets/picture.js';
 import { Rehearsal } from '/fieldkit/gfx/rehearse.js';
 import { Program, glContext, makePrograms, startPrograms, startNext, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
@@ -818,6 +819,7 @@ export class Renderer {
     this.benders = new Float32Array(16);
 
     this.programs = early?.programs || makePrograms(gl, programTable(gl), SH.withHead);
+    this.built = Renderer.groundJob?.(map) || null;   // (the ground's arrays, if the worker has them: groundwork.js)
     this.buildGeometry();
     this.bakeLeafAtlas();
     this.bakeTrees();
@@ -826,6 +828,7 @@ export class Renderer {
     this.createGroundFx();
     this.createRoadTex();
     this.buildSkirtRing();
+    this.landHash = map.hash; this.built = null;
     this.setQuality(qualityName, title);
   }
 
@@ -1610,23 +1613,12 @@ export class Renderer {
     this.bakeVegetation(); this.grassField?.dirty();
   }
 
-  // Where the vegetation stands, over the whole map (512^2, ~0.8 m a texel): r conifer canopy, g broadleaf canopy
+  // Where the vegetation stands, over the whole map (512^2, ~0.8 m a texel; groundwork.js canopy): r conifer canopy, g broadleaf canopy
   // (broadleaf and birch), b bushes. The terrain lays forest floor under it (needles, leaf litter, shade) and the
   // grass thins out beneath the trees.
   bakeVegetation() {
-    const gl = this.gl, S = mapTex(512), px = new Float32Array(S * S * 3), k = S / MAP_SIZE;
-    const splat = (x, z, r, ch, w) => {
-      const cx = (x + MAP_SIZE / 2) * k, cz = (z + MAP_SIZE / 2) * k, R = r * k;
-      for (let j = Math.max(0, Math.floor(cz - R)); j <= Math.min(S - 1, Math.ceil(cz + R)); j++)
-        for (let i = Math.max(0, Math.floor(cx - R)); i <= Math.min(S - 1, Math.ceil(cx + R)); i++) {
-          const d = Math.hypot(i + 0.5 - cx, j + 0.5 - cz) / R;
-          if (d < 1) px[(j * S + i) * 3 + ch] += w * (1 - d * d);
-        }
-    };
-    for (const t of this.map.trees) splat(t.x, t.z, t.r * 1.35, t.type === 0 ? 0 : 1, 1);
-    for (const b of this.map.bushes) splat(b.x, b.z, b.r * 1.2, 2, 0.8);
-    const out = new Uint8Array(S * S * 4);
-    for (let i = 0; i < S * S; i++) { for (let c = 0; c < 3; c++) out[i * 4 + c] = Math.min(255, px[i * 3 + c] * 255); out[i * 4 + 3] = 255; }
+    if (this.sameLand) return;
+    const gl = this.gl, S = canopyTexels(MAP_SIZE), out = (!this.map.wreck && this.built?.veg) || canopy(S, MAP_SIZE, this.map.trees, this.map.bushes);   // (a wreck flattened bushes the file still has)
     if (!this.vegTex) {
       this.vegTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.vegTex);
       gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, S, S);
@@ -1637,7 +1629,8 @@ export class Renderer {
   }
 
   setMap(map) {
-    this.map = map;
+    this.map = map; this.built = Renderer.groundJob?.(map) || null;
+    this.sameLand = !!map.hash && map.hash === this.landHash;   // (another round on the same map: only what fell or was dug is put back)
     const resized = map.size !== MAP_SIZE || map.res !== MAP_RES;
     MAP_SIZE = map.size; MAP_RES = map.res;
     if (resized) {   // a level of another size: its own terrain mesh and height texture, and map-wide textures to match
@@ -1647,6 +1640,9 @@ export class Renderer {
       gl.deleteTexture(this.vegTex); this.vegTex = null;
       gl.deleteTexture(this.fieldTex); this.bakeTerrainFields();
       gl.deleteTexture(this.fxTex); gl.deleteFramebuffer(this.fxFbo); this.createGroundFx();
+    } else {
+      this.terrainVerts = this.built?.verts || terrainVerts(map);
+      this.uploadTerrain(0, 0, MAP_RES, MAP_RES);
     }
     this.setFoliage();
     this.prepareProps();
@@ -1656,8 +1652,10 @@ export class Renderer {
     this.padData = null;   // the depot pads are rebuilt for the new map's bases
     this.createRoadTex();
     this.clearGroundFx();
-    this.buildSkirtRing();
-    this.updateTerrain(null);
+    if (!this.sameLand) this.buildSkirtRing(); else if (this.ringMoved) this.skirtHeights();
+    this.ringMoved = false;
+    this.landChanged(null);
+    this.landHash = map.hash; this.built = null; this.sameLand = false;
   }
 
   // the terrain mesh and height texture, for the current level's grid (rebuilt by setMap when a level of another
@@ -1674,8 +1672,7 @@ export class Renderer {
     if (this.heightTexF) gl.deleteTexture(this.heightTexF);
     // Terrain (dynamic: craters deform it)
     const N = MAP_RES + 1;
-    this.terrainVerts = new Float32Array(N * N * 6);
-    this.writeTerrainVerts(0, 0, MAP_RES, MAP_RES);
+    this.terrainVerts = this.built?.verts || terrainVerts(map);
     // indices grouped in square chunks (row-major), so the main pass can draw just the chunks in the view frustum;
     // neighbouring visible chunks of a row are contiguous and go out as one draw
     const CH = TERRAIN_CHUNK, NC = Math.ceil(MAP_RES / CH);
@@ -1792,23 +1789,6 @@ export class Renderer {
     return false;
   }
 
-  writeTerrainVerts(i0, j0, i1, j1) {
-    const N = MAP_RES + 1, H = this.map.heights, cell = MAP_SIZE / MAP_RES, half = MAP_SIZE / 2, tv = this.terrainVerts, sk = !!this.map.skirt;
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const k = (j * N + i) * 6;
-      tv[k] = -half + i * cell; tv[k + 1] = H[j * N + i]; tv[k + 2] = -half + j * cell;
-      let hl = H[j * N + Math.max(0, i - 1)], hr = H[j * N + Math.min(N - 1, i + 1)];
-      let hd = H[Math.max(0, j - 1) * N + i], hu = H[Math.min(N - 1, j + 1) * N + i];
-      if (sk && (i === 0 || j === 0 || i === N - 1 || j === N - 1)) {   // the edge: its neighbours out on the skirt (the ring's own normals there are worked out the same way)
-        const x = tv[k], z = tv[k + 2];
-        hl = this.map.heightAt(x - cell, z); hr = this.map.heightAt(x + cell, z); hd = this.map.heightAt(x, z - cell); hu = this.map.heightAt(x, z + cell);
-      }
-      const nx = hl - hr, ny = 2 * cell, nz = hd - hu, l = Math.hypot(nx, ny, nz);
-      tv[k + 3] = nx / l; tv[k + 4] = ny / l; tv[k + 5] = nz / l;
-    }
-  }
-
-  // Upload a deformed terrain region (grid rect) to the GPU
   // bounding spheres of terrain chunks (refreshed where craters reshape the ground)
   terrainBounds(c0, r0, c1, r1) {
     const CH = TERRAIN_CHUNK, N = MAP_RES + 1, H = this.map.heights, T = this.terrain;
@@ -1824,117 +1804,41 @@ export class Renderer {
   }
 
   // ---------- the land beyond the combat area (shared/skirt.js) ----------
-  // A ring of ground round the terrain mesh: square loops out from the map's edge - the first on the edge itself with
-  // the terrain's own vertices (2.5 m), then every 5 m to 40 m out, every 10 m to the skirt's edge, and a few wide
-  // loops on to the horizon easing to the land's general level - zipped together loop to loop, so it meets the
-  // terrain without a crack. Drawn with the terrain's shader (its road and vegetation textures the skirt's own,
-  // the map-wide fields mirrored on), in 16 sectors culled to the view; no shadow casting. A map without a skirt
-  // gets none.
+  // A ring of ground round the terrain mesh, out to the horizon (groundwork.js ringMesh), on the terrain's own edge. Drawn with the
+  // terrain's shader (its road and vegetation textures the skirt's own, the map-wide fields mirrored on), in 16 sectors culled to the
+  // view; no shadow casting. A map without a skirt gets none.
   buildSkirtRing() {
     const gl = this.gl, map = this.map, sk = map.skirt;
     if (this.ring) { gl.deleteVertexArray(this.ring.vao); gl.deleteBuffer(this.ring.vb); gl.deleteBuffer(this.ring.ib); for (const t of ['veg', 'road', 'height']) gl.deleteTexture(this.ring[t]); this.ring = null; }
     if (!sk) return;
-    const half = map.half, W = sk.width, cell = MAP_SIZE / MAP_RES;
-    const ds = [[0, cell]];
-    for (let d = 5; d <= 40; d += 5) ds.push([d, 5]);
-    for (let d = 50; d <= W; d += 10) ds.push([d, 10]);
-    for (const [d, sp] of ringLoops(W).slice(1)) ds.push([d, sp]);   // (shared/skirt.js: drawnGround reads the ground as these draw it)
-    const loops = [], pos = [];
-    for (const [d, sp] of ds) {
-      const r = half + d, m = Math.max(1, Math.round((2 * r) / sp)), idx = [], t = [];
-      for (let k = 0; k < 4 * m; k++) {
-        const side = Math.floor(k / m), u = -r + ((k % m) / m) * 2 * r;
-        const [x, z] = side === 0 ? [u, -r] : side === 1 ? [r, u] : side === 2 ? [-u, r] : [-r, -u];
-        idx.push(pos.length / 2); t.push(k / (4 * m)); pos.push(x, z);
-      }
-      loops.push({ d, idx, t });
-    }
-    const tris = [];
-    for (let l = 0; l + 1 < loops.length; l++) {   // zip: walk both loops by their share of the way round
-      const A = loops[l], B = loops[l + 1], nA = A.idx.length, nB = B.idx.length;
-      let i = 0, j = 0;
-      while (i < nA || j < nB) {
-        const ta = i < nA ? (i + 1 < nA ? A.t[i + 1] : 1) : Infinity, tb = j < nB ? (j + 1 < nB ? B.t[j + 1] : 1) : Infinity;
-        const a0 = A.idx[i % nA], b0 = B.idx[j % nB];
-        if (ta <= tb) { tris.push(a0, A.idx[(i + 1) % nA], b0); i++; } else { tris.push(a0, B.idx[(j + 1) % nB], b0); j++; }
-      }
-    }
-    const nv = pos.length / 2, verts = new Float32Array(nv * 6);
-    for (let v = 0; v < nv; v++) { verts[v * 6] = pos[v * 2]; verts[v * 6 + 2] = pos[v * 2 + 1]; }
-    // facing up (front faces as the terrain's), in 16 sectors round the middle for culling
-    const SEC = 16, bySec = Array.from({ length: SEC }, () => []);
-    for (let k = 0; k < tris.length; k += 3) {
-      const [a, b, c] = [tris[k], tris[k + 1], tris[k + 2]];
-      const ax = pos[a * 2], az = pos[a * 2 + 1], ux = pos[b * 2] - ax, uz = pos[b * 2 + 1] - az, vx = pos[c * 2] - ax, vz = pos[c * 2 + 1] - az;
-      const up = uz * vx - ux * vz > 0;
-      const cx = (ax + pos[b * 2] + pos[c * 2]) / 3, cz = (az + pos[b * 2 + 1] + pos[c * 2 + 1]) / 3;
-      const s = Math.min(SEC - 1, Math.floor(((Math.atan2(cz, cx) / (2 * Math.PI)) + 0.5) * SEC));
-      bySec[s].push(a, up ? b : c, up ? c : b);
-    }
-    const ib = new Uint32Array(tris.length), sectors = [];
-    let o = 0;
-    for (const list of bySec) { sectors.push({ off: o, count: list.length, list, x: 0, y: 0, z: 0, r: 0 }); ib.set(list, o); o += list.length; }
+    const R = this.built?.ring || buildRing(map, ringLoops(sk.width), this.far(), paintRoads), E = map.half + sk.width;
     const mkTex = (fmt, w, h, type, data, wrap = gl.CLAMP_TO_EDGE) => {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       gl.texImage2D(gl.TEXTURE_2D, 0, fmt[0], w, h, 0, fmt[1], type, data);
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, wrap], [gl.TEXTURE_WRAP_T, wrap]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
       return t;
     };
-    // the skirt's own road and vegetation rasters over its square (roadtex.js paints the roads), and its heights
-    // for the water's shores (WATER_FS uSkirtH)
-    const E = half + W, RS = 512, VS = 256, veg = new Uint8Array(VS * VS * 4), k = VS / (2 * E), acc = new Float32Array(VS * VS * 3);
-    for (const tr of sk.trees) {
-      const cx = (tr.x + E) * k, cz = (tr.z + E) * k, R = tr.r * 1.35 * k, ch = tr.type === 0 ? 0 : 1;
-      for (let j = Math.max(1, Math.floor(cz - R)); j <= Math.min(VS - 2, Math.ceil(cz + R)); j++)
-        for (let i = Math.max(1, Math.floor(cx - R)); i <= Math.min(VS - 2, Math.ceil(cx + R)); i++) {
-          const d = Math.hypot(i + 0.5 - cx, j + 0.5 - cz) / R;
-          if (d < 1) acc[(j * VS + i) * 3 + ch] += 1 - d * d;
-        }
-    }
-    for (let i = 0; i < VS * VS; i++) { for (let c = 0; c < 3; c++) veg[i * 4 + c] = Math.min(255, acc[i * 3 + c] * 255); veg[i * 4 + 3] = 255; }
-    const roads = paintRoads({ size: 2 * E, roads: [...sk.roads, ...(sk.rails || [])], town: null }, RS);   // (the railway carried on out, shared/skirt.js, as a road bed)
+    // the skirt's own road and vegetation rasters over its square, and its heights for the water's shores (WATER_FS uSkirtH). The trees'
+    // here, not from the worker: those where a showpiece stands are gone since (shared/placement.js)
     this.ring = {
-      vao: gl.createVertexArray(), verts, count: ib.length, sectors, loops, E,
-      veg: mkTex([gl.RGBA8, gl.RGBA], VS, VS, gl.UNSIGNED_BYTE, veg), road: mkTex([gl.RG8, gl.RG], RS, RS, gl.UNSIGNED_BYTE, roads),
+      ...R, vao: gl.createVertexArray(), E,
+      veg: mkTex([gl.RGBA8, gl.RGBA], RING_VEG, RING_VEG, gl.UNSIGNED_BYTE, canopy(RING_VEG, 2 * E, sk.trees, [], 1)), road: mkTex([gl.RG8, gl.RG], RING_ROAD, RING_ROAD, gl.UNSIGNED_BYTE, R.road),
       height: mkTex([gl.R16F, gl.RED], sk.n, sk.n, gl.FLOAT, sk.heights),
       plots: new Float32Array(48), ext: new Float32Array([1 / (2 * E), 1 / (2 * E), 0.5, 0.5]),
     };
     sk.plots.slice(0, 6).forEach((p, i) => this.ring.plots.set([p.x, p.z, p.ux, p.uz, p.hx, p.hz, p.crop, p.seed], i * 8));
     gl.bindVertexArray(this.ring.vao);
-    this.ring.vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.ring.vb); gl.bufferData(gl.ARRAY_BUFFER, verts.byteLength, gl.DYNAMIC_DRAW);
+    this.ring.vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.ring.vb); gl.bufferData(gl.ARRAY_BUFFER, R.verts, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
-    this.ring.ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ring.ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ib, gl.STATIC_DRAW);
+    this.ring.ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ring.ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, R.ib, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    this.skirtHeights();
   }
-  // the ring's heights and normals from the map (its skirt; the edge loop on the terrain's own edge) - again whenever
-  // the edge moves - and past the skirt easing to the land's general level toward the horizon
+  far() { const map = this.map; return (x, z, mean) => farGround(map, x, z, mean); }
+  // the ring's heights and normals again, whenever the edge moves
   skirtHeights() {
-    const R = this.ring, map = this.map, sk = map.skirt, V = R.verts, half = map.half, W = sk.width, E = half + W, cell = MAP_SIZE / MAP_RES;
-    const outer = R.loops.find((L) => L.d === W);
-    let mean = 0;
-    for (const v of outer.idx) mean += map.heightAt(V[v * 6], V[v * 6 + 2]);
-    mean /= outer.idx.length;
-    const hAt = (x, z) => farGround(map, x, z, mean);   // (shared/skirt.js: the skirt's edge straight in toward the middle, eased to a level)
-    const nv = V.length / 6;
-    for (let v = 0; v < nv; v++) V[v * 6 + 1] = hAt(V[v * 6], V[v * 6 + 2]);
-    for (const L of R.loops) {
-      const e = L.d === 0 ? cell : L.d <= 40 ? 2.5 : L.d <= W ? 5 : 30;   // (on the edge: as the terrain's own edge normals)
-      for (const v of L.idx) {
-        const x = V[v * 6], z = V[v * 6 + 2];
-        const nx = hAt(x - e, z) - hAt(x + e, z), ny = 2 * e, nz = hAt(x, z - e) - hAt(x, z + e), l = Math.hypot(nx, ny, nz);
-        V[v * 6 + 3] = nx / l; V[v * 6 + 4] = ny / l; V[v * 6 + 5] = nz / l;
-      }
-    }
-    for (const S of R.sectors) {   // bounding spheres
-      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-      for (const v of S.list) { const x = V[v * 6], y = V[v * 6 + 1], z = V[v * 6 + 2]; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
-      if (!S.list.length) { S.r = -1; continue; }
-      S.x = (x0 + x1) / 2; S.y = (y0 + y1) / 2; S.z = (z0 + z1) / 2; S.r = Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 + 1;
-    }
-    const gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, R.vb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, V);
+    const gl = this.gl, R = ringHeights(this.ring, this.map, this.far());
+    gl.bindBuffer(gl.ARRAY_BUFFER, R.vb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, R.verts);
   }
   // the ring's sectors in view, drawn with the terrain program PT as it is set up (its textures swapped for the skirt's)
   drawSkirtRing(PT) {
@@ -2036,7 +1940,8 @@ export class Renderer {
       t.wet = wet;
     }
   }
-  updateTerrain(rect) {
+  // the ground is another shape inside rect (height samples; null: all of it): what goes by it
+  landChanged(rect) {
     this.landGen = (this.landGen || 0) + 1;   // (landHides)
     if (!rect || !this.terrain) this.shadowStaticDirty = true;
     else {   // (a crater: the ground round it, at the heights it has)
@@ -2046,13 +1951,22 @@ export class Renderer {
     }
     if (this.water) this.waterTiles(rect);
     if (rect) { const c = MAP_SIZE / MAP_RES, o = MAP_SIZE / 2; this.grassField?.dirty((rect[0] - 3) * c - o, (rect[1] - 3) * c - o, (rect[2] + 3) * c - o, (rect[3] + 3) * c - o); } else this.grassField?.dirty();
-    const gl = this.gl, N = MAP_RES + 1;
+  }
+  updateTerrain(rect) {
+    this.landChanged(rect);
     const i0 = Math.max(0, (rect ? rect[0] : 0) - 1), j0 = Math.max(0, (rect ? rect[1] : 0) - 1);
     const i1 = Math.min(MAP_RES, (rect ? rect[2] : MAP_RES) + 1), j1 = Math.min(MAP_RES, (rect ? rect[3] : MAP_RES) + 1);
+    writeVerts(this.map, this.terrainVerts, i0, j0, i1, j1);
+    this.uploadTerrain(i0, j0, i1, j1);
+    if (this.ring && (i0 <= 1 || j0 <= 1 || i1 >= MAP_RES - 1 || j1 >= MAP_RES - 1)) { this.skirtHeights(); this.ringMoved = true; }   // (the edge moved: the ring meets it again)
+  }
+  // the samples i0..i1 by j0..j1 of the mesh and the height textures to the GPU, and their chunks' bounds
+  uploadTerrain(i0, j0, i1, j1) {
+    const gl = this.gl, N = MAP_RES + 1;
     this.terrainBounds(Math.floor(i0 / TERRAIN_CHUNK), Math.floor(j0 / TERRAIN_CHUNK), Math.min(this.terrain.NC - 1, Math.floor(i1 / TERRAIN_CHUNK)), Math.min(this.terrain.NC - 1, Math.floor(j1 / TERRAIN_CHUNK)));
-    this.writeTerrainVerts(i0, j0, i1, j1);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.terrain.vb);
-    for (let j = j0; j <= j1; j++) {
+    if (i0 === 0 && i1 === MAP_RES) gl.bufferSubData(gl.ARRAY_BUFFER, j0 * N * 24, this.terrainVerts, j0 * N * 6, (j1 - j0 + 1) * N * 6);
+    else for (let j = j0; j <= j1; j++) {
       const off = (j * N + i0) * 6;
       gl.bufferSubData(gl.ARRAY_BUFFER, off * 4, this.terrainVerts, off, (i1 - i0 + 1) * 6);
     }
@@ -2060,7 +1974,6 @@ export class Renderer {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, j0, N, j1 - j0 + 1, gl.RED, gl.FLOAT, this.map.heights, j0 * N);
     gl.bindTexture(gl.TEXTURE_2D, this.heightTexF);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, j0, N, j1 - j0 + 1, gl.RED, gl.FLOAT, this.map.heights, j0 * N);
-    if (this.ring && (i0 <= 1 || j0 <= 1 || i1 >= MAP_RES - 1 || j1 >= MAP_RES - 1)) this.skirtHeights();   // (the edge moved: the ring meets it again)
   }
 
   // Where blasts broke frozen water (map.iceHoles, added by deformCrater; checked at every water draw): a mask the water shader reads, 1 m a texel: 1 at a hole's middle, 1/3 at its edge (the physics' circle), 0 half

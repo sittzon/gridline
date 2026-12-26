@@ -1407,10 +1407,11 @@ const visEnv = () => {
 };
 
 // ---------------- networking ----------------
-// The road texture (roadtex.js) is painted in a worker as soon as a map file arrives, while the shaders compile, so
-// the renderer finds it done (or under way: Renderer.roadJob) instead of painting it on the main thread
-const roadJobs = new Map();   // map hash -> a promise of { S, v }
-const groundJobs = new Map();   // map hash -> a promise of the ground under its minimap (hud.buildMapImage), from the same worker after the roads
+// What a worker can do on a map file as it arrives, while the shaders compile or the last round's card is up (roadtex-worker.js): what
+// the ground is drawn from (`land`: groundwork.js, which the renderer takes in setMap), its road texture (`roads`: roadtex.js; the
+// renderer finds it done or under way, Renderer.roadJob) and the ground under the minimap (`picture`: mapimage.js, hud.buildMapImage)
+const mapJobs = new Map();   // map hash -> { land, roads, picture: promises of each (null: the page's to do), landed: land once it's here }
+const LAND_WAIT = 3000;      // ms a map waits for its `land` at most before it's set up without
 const TITLE_WARM_MAX = 1500;   // ms the title holds at most after that, warming the programs before its first frame
 const TITLE_HOLD_MAX = 6000;   // ms the title holds its frames for the shaders and roads at most (frame(): cold loads took up to ~6 s)
 const GFX_HOLD_MAX = 90000;     // past TITLE_HOLD_MAX the title holds on while the programs still come in: at most this long in all
@@ -1436,27 +1437,31 @@ function gfxLoadingLine(now) {
   document.documentElement.classList.toggle('slowGfx', left > 0 && now - G.titleHold > 8000);
 }
 let roadWorker;
-function startRoadJob(hash, bytes) {
-  if (!hash || !bytes || roadJobs.has(hash) || typeof Worker === 'undefined') return;
+function startMapJobs(hash, bytes) {
+  if (!hash || !bytes || mapJobs.has(hash) || typeof Worker === 'undefined') return;
   try { roadWorker ||= new Worker(pinned('/js/roadtex-worker.js'), { type: 'module' }); } catch { return; }
-  for (const jobs of [roadJobs, groundJobs]) while (jobs.size >= 2) jobs.delete(jobs.keys().next().value);
-  const answer = (jobs, key, value) => jobs.set(hash, new Promise((done) => {
-    const take = ({ data }) => { if (data.id !== hash || (!(key in data) && !data.error)) return; roadWorker.removeEventListener('message', take); done(data.error ? null : value(data)); };
-    roadWorker.addEventListener('message', take);
-    roadWorker.addEventListener('error', () => done(null), { once: true });   // (no module workers: painted on the page)
-  }));
-  answer(roadJobs, 'v', (d) => d); answer(groundJobs, 'ground', (d) => d.ground);
+  while (mapJobs.size >= 2) mapJobs.delete(mapJobs.keys().next().value);
+  const job = {}, done = {};
+  for (const k of ['land', 'roads', 'picture']) job[k] = new Promise((r) => { done[k] = r; });
+  const take = ({ data }) => { if (data.id !== hash) return; done[data.key](data.v); if (data.key === 'picture') roadWorker.removeEventListener('message', take); };
+  roadWorker.addEventListener('message', take);
+  roadWorker.addEventListener('error', () => { for (const k in done) done[k](null); }, { once: true });   // (no module workers: all of it on the page)
+  job.land.then((v) => { job.landed = v; });
+  mapJobs.set(hash, job);
   roadWorker.postMessage({ id: hash, bytes, base: fxBase(), water: WATER_LEVEL, looks: groundLooks() });
 }
-Renderer.roadJob = (m, S) => roadJobs.get(m.hash)?.then((r) => (r && r.S === S ? r.v : null)) ?? null;
+Renderer.roadJob = (m, S) => mapJobs.get(m.hash)?.roads.then((r) => (r && r.S === S ? r.v : null)) ?? null;
+// (taken once: play digs into the arrays)
+Renderer.groundJob = (m) => { const job = mapJobs.get(m.hash), v = job?.landed || null; if (v) job.land = job.landed = null; return v; };
+const landReady = (hash) => { const job = mapJobs.get(hash); return job && Promise.race([job.land, new Promise((done) => setTimeout(done, LAND_WAIT))]); };
 const net = new Net({
-  mapArrived: startRoadJob,
+  mapArrived: startMapJobs,
   ownScenery: TOOL_PAGE,   // (the level editor's map is another after every edit: quicker placed here than asked for)
   friends: (d) => { friendsUI.update(d); G.friendIds = friendsUI.ids; },   // (public/js/friends.js)
   device: () => deviceFacts({ gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass }),   // (the play history's sessions: shared/device.js)
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
   // menu stays live, and the renderer then starts without stalling behind the compiles
-  mapHold: (hash) => (renderer ? lobbyMapHold(hash) : shadersSettled().then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })),
+  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : shadersSettled().then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })]),
   status(state, attempt) {
     if (state === 'open') { hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is
@@ -8827,7 +8832,7 @@ function frameBody(now) {
       Object.assign(G.firstStages, G.firstStep?.ms);
     }
   }
-  if (G.mapImageDue) { G.mapImageDue = false; const m = map; Promise.resolve(groundJobs.get(m.hash)).then((px) => { groundJobs.delete(m.hash); if (m === map) { note('map image'); hud.buildMapImage(m, px); } }); }
+  if (G.mapImageDue) { G.mapImageDue = false; const m = map, job = mapJobs.get(m.hash); Promise.resolve(job?.picture).then((px) => { if (job) job.picture = null; if (m === map) { note('map image'); hud.buildMapImage(m, px); } }); }
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook((performance.now() - perfT1) / repeat);   // BF.bench(): one sample per rendered frame (back to back: the mean of its frames)
   if (lobbySwap.state === 'waiting') stepLobbySwap();
@@ -11570,8 +11575,8 @@ async function switchWatch(id, dir = 1) {
     if (st?.map?.hash) {
       hash = st.map.hash;
       await net.download(st.map);
-      startRoadJob(hash, net.files.get(hash));
-      await roadJobs.get(hash);
+      startMapJobs(hash, net.files.get(hash));
+      await mapJobs.get(hash)?.roads;
     }
   } catch { /* the switch itself fetches what's missing */ }
   if (token !== lobbySwap.token || G.inGame || !lobby.isOpen) return;
@@ -11603,7 +11608,7 @@ async function lobbyMapHold(hash) {
   if (!scene || !hash || hash === map?.hash || lobbySwap.state) return;   // (a switch of its own under way: switchWatch's)
   const token = ++lobbySwap.token;
   const wait = (p, ms) => Promise.race([p, new Promise((done) => setTimeout(done, ms))]);
-  await wait(roadJobs.get(hash), 8000);   // (started as the file arrived: net.js mapArrived)
+  await wait(mapJobs.get(hash)?.roads, 8000);   // (started as the file arrived: net.js mapArrived)
   if (token !== lobbySwap.token || lobbyScene() !== scene) return;
   const captured = await wait(new Promise((done) => { G.captureNext = () => done(captureLobbyView(scene === 'match' ? hud.el.deployMap : lobbyMap)); }), 1500);
   if (token !== lobbySwap.token) return;

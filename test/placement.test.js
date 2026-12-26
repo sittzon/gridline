@@ -46,6 +46,19 @@ test('put to use on the map, what was sent moves as what was worked out there', 
   }
 });
 
+test('places that could not be worked out are tried again, but not at every request', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
+  t.mock.method(console, 'warn', () => {});
+  const file = { bytes: new Uint8Array(8) };   // (no map: the worker throws)
+  const first = files.scenery(file);
+  assert.equal(await first, null);
+  t.mock.timers.tick(29000);
+  assert.equal(files.scenery(file), first, 'the same answer for a while');
+  file.bytes = maps.at(-1).bytes;
+  t.mock.timers.tick(1000);
+  assert.ok((await files.scenery(file))?.bytes.length > 1000, 'then worked out');
+});
+
 test('the server sends them beside the map, worked out once for everyone', async () => {
   const f = maps.at(-1), server = createServer((req, res) => files.serve(req, res, new URL(req.url, 'http://x').pathname, {}));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

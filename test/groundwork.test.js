@@ -1,0 +1,61 @@
+// What the ground is drawn from (public/js/groundwork.js): worked out in the page's worker from the map file, or by the renderer from the
+// live map - the same arrays either way.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { liveMap, groundOf } from '../shared/map.js';
+import { generateMap } from '../shared/mapgen.js';
+import { decodeMap, encodeMap } from '../shared/mapfile.js';
+import { farGround, ringLoops } from '../shared/skirt.js';
+import { levelDefinition } from '../shared/levels.js';
+import { biome } from '../shared/biomes.js';
+import { paintRoads } from '../public/js/roadtex.js';
+import { buildRing, canopy, canopyTexels, ringHeights, terrainVerts, writeVerts } from '../public/js/groundwork.js';
+
+// the worker itself, its imports as Node finds them, asked about a map file: what it sends back
+const root = new URL('..', import.meta.url).href, sent = [];
+globalThis.self = { postMessage: (m) => sent.push(m) };
+await import('data:text/javascript,' + encodeURIComponent(readFileSync(new URL('../public/js/roadtex-worker.js', import.meta.url), 'utf8')
+  .replace(/from '\/shared\//g, `from '${root}shared/`).replace(/from '\.\//g, `from '${root}public/js/`)));
+function work(bytes, looks) {
+  sent.length = 0;
+  globalThis.self.onmessage({ data: { id: 'x', bytes, base: 1024, water: 0, looks } });
+  return Object.fromEntries(sent.map((m) => [m.key, m.v]));
+}
+
+test('the worker’s ground is the live map’s, to the bit, on land and islands', () => {
+  for (const lv of ['18', '42', '99']) {
+    const bytes = encodeMap(generateMap(levelDefinition(lv))), map = liveMap(decodeMap(bytes)), B = biome(map.biome);
+    const { land, roads, picture } = work(bytes, { [map.biome]: { snow: B.snow > 0, sand: B.sand > 0, islands: !!B.terrain?.islands } });
+    assert.ok(roads.v.length && picture.length, 'the roads and the picture after it');
+    assert.deepEqual(land.verts, terrainVerts(map), `${lv}: the mesh`);
+    const S = canopyTexels(map.size), veg = canopy(S, map.size, map.trees, map.bushes);
+    assert.ok(veg.reduce((n, v, i) => n + (i % 4 < 3 && v > 0), 0) > S * S * 0.02, 'trees stand on it');
+    assert.deepEqual(land.veg, veg, `${lv}: the vegetation`);
+    assert.deepEqual(land.ring, buildRing(map, ringLoops(map.skirt.width), (x, z, mean) => farGround(map, x, z, mean), paintRoads), `${lv}: the land past the edge`);
+  }
+  const none = work(new Uint8Array(8), {});
+  assert.deepEqual(none, { land: null, roads: null, picture: null }, 'a file it can’t read: all of it left to the page');
+});
+
+test('a crater written into the mesh leaves what the whole mesh made afresh would be', () => {
+  const map = liveMap(generateMap(levelDefinition('18'))), V = terrainVerts(map), N = map.res + 1;
+  const dig = (i, j) => { for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const o = Math.min(N - 1, Math.max(0, j + b)) * N + Math.min(N - 1, Math.max(0, i + a)); map.heights[o] -= 0.7; } };
+  for (const [i, j] of [[60, 80], [1, 100]]) { dig(i, j); writeVerts(map, V, Math.max(0, i - 3), j - 3, i + 3, j + 3); }
+  assert.deepEqual(V, terrainVerts(map));
+});
+
+test('the ring meets the mesh at the edge, and faces up', () => {
+  const map = liveMap(generateMap(levelDefinition('20'))), far = (x, z, mean) => farGround(map, x, z, mean), R = buildRing(map, ringLoops(map.skirt.width), far, paintRoads);
+  const at = (v) => R.verts.subarray(v * 6, v * 6 + 6), mesh = terrainVerts(map), N = map.res + 1, cell = map.size / map.res;
+  for (const v of R.loops[0].idx) {
+    const [x, , z] = at(v), k = (Math.round((z + map.half) / cell) * N + Math.round((x + map.half) / cell)) * 6;
+    for (let c = 0; c < 6; c++) assert.ok(Math.abs(at(v)[c] - mesh[k + c]) < 1e-3, `at ${x}, ${z}`);
+  }
+  for (let i = 0; i < R.ib.length; i += 3) {
+    const [a, b, c] = [at(R.ib[i]), at(R.ib[i + 1]), at(R.ib[i + 2])];
+    assert.ok((b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) > 0);
+  }
+  assert.equal(R.sectors.reduce((n, S) => n + S.count, 0), R.ib.length);
+  const before = R.verts.slice(); ringHeights(R, map, far); assert.deepEqual(R.verts, before, 'worked out again: the same');
+});

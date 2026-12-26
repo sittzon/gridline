@@ -23,7 +23,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const FILES = [
   // netcode, prediction, the wire
-  'prediction', 'vehicle', 'wire', 'maps', 'server', 'lobby', 'rejoin', 'idle', 'savedmaps', 'startup',
+  'prediction', 'vehicle', 'wire', 'maps', 'server', 'lobby', 'rejoin', 'idle', 'savedmaps', 'startup', 'placement', 'groundwork',
   // the battle: sim and bots, movement, hits, vehicles
   'sim', 'moves', 'hitbox', 'frames', 'bounds', 'skirt', 'vehicles2', 'sling', 'helicrash', 'heliride', 'bot-rockets', 'botcover', 'wildfire', 'barrels',
   // soldiers and squads

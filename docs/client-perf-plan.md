@@ -214,19 +214,22 @@ the camera (47k), trees and their shadows (40-80k on the archipelago).
 
 ## Phase 3c: worked out by the server, or off the page's thread (built 2026-12-26)
 
-Where the scenery past the edge stands is the same for everyone, so the server works it out once and sends it beside the map (~10 KB);
-the ground under the minimap is painted in the road texture's worker (CLAUDE.md, *Where the scenery past the edge stands*).
+Where the scenery past the edge stands is the same for everyone, so the server works it out once and sends it beside the map (~10 KB).
+What the ground is drawn from, its road texture and the ground under the minimap are worked out in a worker as the map file arrives
+(CLAUDE.md, *Where the scenery past the edge stands* and *What a worker does on a map file*); the outer land's heights had been
+worked out twice at every change, and the ground's code is 2-4 times quicker besides.
 On an M1 Pro with its CPU slowed four times, a phone's settings, how long the picture stands still in all (stops over 60 ms):
 
-| | before | after |
-|---|---|---|
-| a change of map to South Gate | 1,166 ms (longest 570) | 597 ms (309) |
-| to Quiet Bend | 1,023 ms (375) | 450 ms (240) |
-| to Opus Crossing | 771 ms (400) | 406 ms (208) |
-| a load, tasks over 50 ms | 1,617 ms | 1,309 ms, the first picture ~0.22 s sooner |
+| | before | scenery and minimap | and the ground |
+|---|---|---|---|
+| a change of map to South Gate | 1,166 ms (longest 570) | 597 ms (309) | 484 ms (298) |
+| to Quiet Bend | 1,023 ms (375) | 450 ms (240) | 314 ms (219) |
+| to Opus Crossing | 771 ms (400) | 406 ms (208) | 306 ms (204) |
+| a load, tasks over 50 ms | 1,617 ms | 1,309 ms | 1,244 ms |
+| its first picture | 2.42 s | 2.20 s | 2.10 s |
 
-What's left of a change is the ground (`setMap`) and the houses' trim (`buildExtraStatic`), both by the device's own quality. Not
-measured on a phone yet.
+What's left of a change is its first frame, most of it the buildings' boxes and trim (`updateStatic`, `buildExtraStatic`), by the
+device's own quality and the meshes it has; and reading the map file (`decodeMap`, ~10 ms at full speed). Not measured on a phone yet.
 
 ## Phase 4: needs the devices
 

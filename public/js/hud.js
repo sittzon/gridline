@@ -13,8 +13,8 @@ import { WATER_LEVEL } from '/shared/map.js';
 import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
-// what the picture of the ground asks of each biome (mapimage.js, here and in the worker): whether it has snow, or sand
-export const groundLooks = () => Object.fromEntries(Object.keys(BIOMES).map((k) => { const B = biome(k); return [k, { snow: B.snow > 0, sand: B.sand > 0 }]; }));
+// what roadtex-worker.js asks of each biome (and mapimage.js here): whether it has snow, or sand, or is islands in the sea
+export const groundLooks = () => Object.fromEntries(Object.keys(BIOMES).map((k) => { const B = biome(k); return [k, { snow: B.snow > 0, sand: B.sand > 0, islands: !!B.terrain?.islands }]; }));
 import { ribbonBar, medalSvg } from './medals.js';
 import { icon } from './icons.js';
 import { levelOf, xpFor, rankOf } from '/shared/ranks.js';

@@ -19,6 +19,8 @@ const PACK = {   // off the loop's thread; browsers only offer brotli over HTTPS
   gzip: (b) => promisify(gzip)(b, { level: 6 }),
 };
 
+const SCENERY_AGAIN = 30000;   // ms
+
 export class MapFiles {
   // One store for every match on the server (server/lobby.js): the /maps/ route serves any match's file. Each match
   // holds the files it plays and has just played (hold), so another match's round change can't drop a file whose
@@ -100,15 +102,16 @@ export class MapFiles {
   }
 
   // a map's scenery, worked out in a worker the first time someone asks (~0.2 s) and kept with its file: a promise of { bytes, packed },
-  // null if it couldn't be (the page then works it out itself)
+  // null if it couldn't be (the page then works it out itself): tried again when it's asked for SCENERY_AGAIN later, not at every request
   scenery(file) {
+    if (file.failedAt && Date.now() - file.failedAt >= SCENERY_AGAIN) file.scenery = file.failedAt = null;
     return file.scenery ||= new Promise((done) => {
       const w = new Worker(new URL('./scenery-worker.js', import.meta.url), { workerData: { bytes: file.bytes } });
       w.unref();
       w.once('message', (bytes) => done({ bytes, packed: {} }));
       w.once('error', (e) => { console.warn(`[maps] scenery: ${e.message}`); done(null); });
       w.once('exit', () => done(null));
-    }).catch(() => null);
+    }).catch(() => null).then((made) => { if (!made) file.failedAt = Date.now(); return made; });
   }
 
   // answers a request under /maps/

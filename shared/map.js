@@ -10,7 +10,9 @@ import { plantSite, plantColliders } from './plant.js';
 import { refinerySite, refineryColliders } from './refinery.js';
 import { rocketSite, rocketColliders } from './rocket.js';
 import { wreckSite, wreckColliders } from './wreck.js';
-import { skirtGround, hardBound } from './skirt.js';
+import { hardBound } from './skirt.js';
+import { groundOf } from './ground.js';
+export { groundOf };
 import { framedOverlaps, nearestXZ, toLocalX, toLocalZ, toWorldX, toWorldZ, worldBounds } from './frames.js';
 
 // The standard level size, and its grid. A level can be bigger (levels.js: size; the alpine biome's 600): its map
@@ -131,37 +133,6 @@ export function segDist(x, z, a, b) {
   return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t);
 }
 
-// A map's queries over its data. Generation reads them while it builds, the live map afterwards: the same code.
-// holes: where blasts broke frozen water ([x, z, r], map.iceHoles): the ice carries nothing there
-export function groundOf(heights, MAP_SIZE, MAP_RES, iceY, holes = [], skirt = null) {
-  const N = MAP_RES + 1, CELL = MAP_SIZE / MAP_RES, HALF = MAP_SIZE / 2;
-  const fineAt = (x, z) => {
-    const gx = clamp((x + HALF) / CELL, 0, MAP_RES - 1e-4), gz = clamp((z + HALF) / CELL, 0, MAP_RES - 1e-4);
-    const i = Math.floor(gx), j = Math.floor(gz);
-    const fx = gx - i, fz = gz - j;
-    const h00 = heights[j * N + i], h10 = heights[j * N + i + 1];
-    const h01 = heights[(j + 1) * N + i], h11 = heights[(j + 1) * N + i + 1];
-    if (fx + fz <= 1) return h00 + (h10 - h00) * fx + (h01 - h00) * fz;
-    return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz);
-  };
-  // beyond the square: the skirt's ground, meeting the map's edge exactly (without one, the edge carried straight out)
-  const outAt = skirt ? skirtGround(skirt, HALF, fineAt) : null;
-  const heightAt = outAt ? (x, z) => (x >= -HALF && x <= HALF && z >= -HALF && z <= HALF ? fineAt(x, z) : outAt(x, z)) : fineAt;
-  const inHole = (x, z) => {
-    for (let i = 0; i < holes.length; i++) { const o = holes[i], dx = x - o[0], dz = z - o[1]; if (dx * dx + dz * dz < o[2] * o[2]) return true; }
-    return false;
-  };
-  const solidAt = (x, z) => { const h = heightAt(x, z); return iceY !== null && h < iceY && !inHole(x, z) ? iceY : h; };
-  const normalAt = (x, z, out = [0, 1, 0]) => {
-    const e = CELL * 0.5;
-    const dx = heightAt(x + e, z) - heightAt(x - e, z);
-    const dz = heightAt(x, z + e) - heightAt(x, z - e);
-    const l = Math.hypot(dx, 2 * e, dz);
-    out[0] = -dx / l; out[1] = (2 * e) / l; out[2] = -dz / l;
-    return out;
-  };
-  return { heightAt, solidAt, normalAt };
-}
 // metres to the nearest sample point in roadGrid (8 m cells; filled as generation lays roads and streets)
 export function roadDistIn(roadGrid) {
   return (x, z) => {

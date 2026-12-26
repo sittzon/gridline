@@ -13,51 +13,13 @@
 // client and the server agree to the bit on the height of the ground out there.
 import { fbm, mulberry32, smoothstep, lerp, clamp } from '../fieldkit/core/math.js';
 import { biome } from './biomes.js';
+import { SKIRT, skirtGround, fineGround, pastSkirt, ringLoops } from './ground.js';
+export { SKIRT, skirtGround, ringLoops };
 
-export const SKIRT = {
-  cell: 5,       // m between the skirt's height samples
-  width: 150,    // m of land beyond the map's square on every side
-  fade: 20,      // m over which the map's own edge detail fades into the skirt's coarser grid (the seam is exact)
-  margin: 12,    // the hard limit stands this far inside the skirt's outer edge
-  guard: 10,     // s outside the combat area before the server kills (on foot, any vehicle)
-};
 
 // the hard limit, for a map (live or data): the combat area's line is its playBound
 export const hardBound = (m) => (m.skirt ? m.half + m.skirt.width - SKIRT.margin : m.playBound);
 export const outsideCombat = (m, x, z) => Math.abs(x) > m.playBound || Math.abs(z) > m.playBound;
-
-// The ground beyond the map's square: the skirt's grid, bilinear, with the map's own edge (fineAt clamped onto the
-// square) faded in over SKIRT.fade so the two meet exactly at the edge. Only + and * (and comparisons): the same on
-// every engine.
-export function skirtGround(sk, half, fineAt) {
-  const C = sk.cell, E = half + sk.width, n = sk.n, H = sk.heights, top = n - 1 - 1e-6, F = SKIRT.fade;
-  const grid = (x, z) => {
-    const gx = clamp((x + E) / C, 0, top), gz = clamp((z + E) / C, 0, top);
-    const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j, o = j * n + i;
-    const a = H[o] + (H[o + 1] - H[o]) * fx, b = H[o + n] + (H[o + n + 1] - H[o + n]) * fx;
-    return a + (b - a) * fz;
-  };
-  return (x, z) => {
-    const cx = x < -half ? -half : x > half ? half : x, cz = z < -half ? -half : z > half ? half : z;
-    const dx = x - cx, dz = z - cz, d = Math.max(dx < 0 ? -dx : dx, dz < 0 ? -dz : dz);
-    const s = grid(x, z);
-    if (d >= F) return s;
-    const t = d / F, w = 1 - t * t * (3 - 2 * t);
-    return s + (fineAt(cx, cz) - grid(cx, cz)) * w;
-  };
-}
-
-// the map's own ground at (x, z) clamped into its square (its triangles, as shared/map.js groundOf reads them)
-function fineGround(heights, size, res) {
-  const N = res + 1, CELL = size / res, HALF = size / 2;
-  return (x, z) => {
-    const gx = clamp((x + HALF) / CELL, 0, res - 1e-4), gz = clamp((z + HALF) / CELL, 0, res - 1e-4);
-    const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
-    const h00 = heights[j * N + i], h10 = heights[j * N + i + 1], h01 = heights[(j + 1) * N + i], h11 = heights[(j + 1) * N + i + 1];
-    if (fx + fz <= 1) return h00 + (h10 - h00) * fx + (h01 - h00) * fz;
-    return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz);
-  };
-}
 
 const segDist = (x, z, a, b) => {
   const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / l2, 0, 1);
@@ -414,18 +376,9 @@ export function buildSkirt(D, farAt = null) {
 // archipelago, else about the edge's mean. Inside the skirt it is the map's own. mean: the skirt edge's mean height
 // (the renderer works it out from its ring's outer loop; 0 will do on the archipelago, where it isn't used)
 export function farGround(map, x, z, mean = 0) {
-  const half = map.half, W = map.skirt?.width ?? 0, E = half + W;
-  const d = Math.max(Math.abs(x), Math.abs(z)) - half;
-  if (d <= W) return map.heightAt(x, z);
-  const k = E / (d + half), t = smoothstep(W, W + 600, d), edge = map.heightAt(x * k, z * k);
-  // (a coast: the sea floor where the skirt's edge out that way is under water, the land's level where it's land)
-  const level = biome(map.biome).terrain?.islands ? -12 : map.coast ? -12 + (Math.max(1.5, mean * 0.8) + 12) * smoothstep(-1, 3, edge) : Math.max(1.5, mean * 0.8);
-  return edge * (1 - t) + level * t;
+  return Math.max(Math.abs(x), Math.abs(z)) - map.half <= (map.skirt?.width ?? 0) ? map.heightAt(x, z) : pastSkirt(map, x, z, mean, !!biome(map.biome).terrain?.islands);
 }
 
-// The ring's loops out past the skirt (buildSkirtRing in renderer.js): [distance past the square's edge, vertex
-// spacing along the loop], from the skirt's own edge (W) out to the horizon
-export const ringLoops = (W) => [[W, 10], [W + 40, 20], [W + 120, 40], [W + 300, 80], [W + 700, 160], [W + 1500, 400]];
 
 // The ground exactly as the ring draws it out there: farGround at its vertices, straight between them (its loops are
 // 20-400 m apart, so on a mountainside it can lie metres off farGround's own). Inside the skirt, the map's own. For
