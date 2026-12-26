@@ -374,6 +374,20 @@ test('governor: a measured GPU frame too long for the faster slot means no trial
   assert.equal(measured.n, 0, `never tried with the GPU frame known (${JSON.stringify(measured)})`);
 });
 
+test('governor: a better step whose measured frame leaves nothing over is not climbed to', () => {
+  // one frame at a time (serial): 5 ms of the page's work, then the GPU's. 30 fps just holds at the best step (32.8 of its 33.3 ms), with
+  // room at the next (28)
+  const heavy = { cls: 'phone', hz: 60, serial: true, out: 0.1, cpu: () => 5, gpu: (s) => 3 + 11 * s * s };
+  const policy = { steps: [[1.5, 0], [1.35, 0], [1.2, 0], [1, 0], [0.85, 0]], keep: 4, trial: 3, start: 4, inTurn: true };
+  const best = (measure) => {
+    const G = gov({ device: 'phone', policy, pins: () => ({ fps: 30 }) }); if (measure) G.gpuFrame = (i) => heavy.gpu(G.P.steps[i][0]);
+    let top = 99; run(heavy, G, 200, () => { top = Math.min(top, G.g); });
+    return top;
+  };
+  assert.equal(best(false), 0, 'unmeasured, it climbs to the best');
+  assert.equal(best(true), 1, 'measured, it stays where a fight has room');
+});
+
 test('trace: a recorded session replays to the same decisions', () => {
   const G = gov({ device: 'phone' }), rec = new TraceRecorder();
   rec.start('phone'); clock.now = 0;

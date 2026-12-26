@@ -46,8 +46,9 @@ const MSAA_STEPS = [
 ];
 export const GPU_STEPS = {
   // cpuIfLate: a phone's or tablet's browser has one frame under way at a time, so the page's work comes on top of the GPU's
-  phone: { steps: PHONE, keep: 10, trial: 7, start: 7, cpuAtGpuFloor: 3, cpuIfLate: 3 },
-  tablet: { steps: TABLET, keep: 8, trial: 5, start: 5, cpuIfLate: 3 },
+  // (inTurn says so to the governor's own sums)
+  phone: { steps: PHONE, keep: 10, trial: 7, start: 7, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true },
+  tablet: { steps: TABLET, keep: 8, trial: 5, start: 5, cpuIfLate: 3, inTurn: true },
   desktop: { steps: DESKTOP, keep: 9, trial: 7, start: 3 },
 };
 
@@ -59,6 +60,16 @@ const INTEL_D3D11 = { keep: 12, trial: 7, start: 5, steps: [
 export function gpuStepsFor(device, renderer = '') {
   if (device === 'desktop' && /\bIntel\b.*\bDirect3D11\b/i.test(renderer) && !/\b(?:Arc|SwiftShader)\b/i.test(renderer)) return INTEL_D3D11;
   return GPU_STEPS[device];
+}
+
+// What a frame at a step takes the GPU (ms), from one measured at another size (probe: { ms, px, preset, relief }, main.js
+// gpuProbe): a fifth of it fixed, the rest by the pixels (px, the step's) - an iPhone 12 mini's took 24 ms at 1907x881 and
+// ~11 at 1201x555. Null for a step with fewer effects than the one measured: what they'd save isn't known. One with
+// more takes at least this.
+const RANK = { low: 0, medium: 1, high: 2 };
+export function estimateFrame(probe, [, preset, relief = 0], px) {
+  if (!probe || !(probe.px > 0) || !(RANK[preset] >= RANK[probe.preset]) || (preset === probe.preset && relief > probe.relief)) return null;
+  return probe.ms * (0.2 + 0.8 * px / probe.px);
 }
 
 // The steps a device's own benchmarks found buy nothing. tables: the step timings of one or more runStepBench results

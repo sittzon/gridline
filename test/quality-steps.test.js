@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { GPU_STEPS, gpuStepsFor, uselessSteps } from '../public/js/quality-steps.js';
+import { GPU_STEPS, gpuStepsFor, uselessSteps, estimateFrame } from '../public/js/quality-steps.js';
 
 // the renderer's preset and relief tables, taken from its source (it only loads in a browser)
 const src = fs.readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');
@@ -92,6 +92,18 @@ test('steps a device measured no cheaper are left out, over its views and runs',
   assert.deepEqual(uselessSteps([table([20, 18, 16, 14, 12, 10, 9, 8, 7, 6])]), []);
   assert.deepEqual(uselessSteps([table([10, 30, 30, 30, 30, 30, 30, 30, 30, 30])]), defs.slice(1));
   assert.deepEqual(uselessSteps([]), []);
+});
+
+test('a frame measured at one size tells what another step takes, never for fewer effects than it was measured with', () => {
+  const probe = { ms: 24, px: 1907 * 881, preset: 'low', relief: 7 };   // (an iPhone 12 mini's, on the deploy screen)
+  const at = (step, w, h) => estimateFrame(probe, step, w * h);
+  assert.ok(Math.abs(at([1.35, 'low', 7], 1907, 881) - 24) < 0.01);
+  assert.ok(at([1.5, 'low', 7], 2119, 979) > 28 && at([1.5, 'low', 7], 2119, 979) < 29.5);
+  assert.ok(at([0.85, 'low', 7], 1201, 555) > 11 && at([0.85, 'low', 7], 1201, 555) < 13);
+  assert.ok(at([0.85, 'low', 4], 1201, 555) > 11, 'more effects: at least as much');
+  assert.equal(at([0.6, 'low', 8], 848, 391), null, 'fewer effects: not known');
+  assert.equal(estimateFrame({ ...probe, preset: 'medium', relief: 0 }, [1.35, 'low', 7], 1), null);
+  assert.equal(estimateFrame(null, [1, 'low', 7], 1), null);
 });
 
 test('a quality step leaves the frame just drawn alone: its size follows as the next one starts', async () => {

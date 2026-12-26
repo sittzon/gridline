@@ -23,7 +23,9 @@
 // The settled state is saved per device (profile) and the next session starts a step below it.
 //
 // The game supplies the tracks' meaning: apply({ fps, gpu: steps[i], gpuIndex, cpu }) runs on every change. A policy
-// may mark steps that allocate (P.alloc[i]); climbing into one waits for safe().
+// may mark steps that allocate (P.alloc[i]); climbing into one waits for safe(). gpuFrame(i): what a frame at step i takes
+// the GPU (ms), as far as the game has measured it, else null: a climb or a faster rate that can't fit isn't tried.
+// P.inTurn: the device has one frame under way at a time (Safari on an iPhone), so the page's work adds to the GPU's.
 
 import { Pacer, snapRefresh } from './pacer.js';
 import { Meter } from './meter.js';
@@ -297,8 +299,8 @@ export class QualityGovernor {
       // the game's measured GPU frame (gpuFrame(): ms, where it has a timer), at a step the trial would keep: one that
       // can't fit the faster slot is no trial - look again in a while (an Intel laptop at 30-37 ms of GPU a frame had
       // tried 60 fps again and again, each time a second of late frames)
-      const gm = (this.g >= (this.P.trial ?? 0) || pins.gpu != null) ? this.gpuFrame?.() ?? null : null;
-      if (gm != null && gm > faster * 0.85) this.next.rate = now + 20000;
+      const gm = this.gpuFrame?.(pins.gpu != null ? this.g : Math.max(this.g, this.P.trial ?? 0)) ?? null;
+      if (gm != null && gm + (this.P.inTurn ? w.work : 0) > faster * 0.85) this.next.rate = now + 20000;
       else if (w.work * (1 - this.cpuGain) ** spare < faster * 0.8) {
         return begin('rate', 4, 'headroom for a faster rate', () => {
           this.k--;
@@ -312,6 +314,10 @@ export class QualityGovernor {
     // the game says is safe: dead, a menu, the map - or, none coming, 20 s: a phone's every step up in size
     // reallocates its targets, and a player who didn't die sat at the lowest step all game)
     if (pins.gpu == null && this.g > 0 && this.can('g' + this.g)) {
+      // (measured, a better step's frame that leaves nothing over for a fight isn't tried: an iPhone climbed to one while it was
+      // quiet, 29 of its 33 ms gone, and the first explosions two seconds later came at 5 frames a second)
+      const gm = this.gpuFrame?.(this.g - 1) ?? null;
+      if (gm != null && gm + (this.P.inTurn ? w.work : 0) > slot * 0.9) { this.next['g' + this.g] = now + 20000; return; }
       const waited = now - (this.allocSince ??= now);
       if (!this.P.alloc?.[this.g - 1] || this.safe() || waited > 20000) {
         const held = this.holds(this.g - 1);

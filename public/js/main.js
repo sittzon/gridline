@@ -95,7 +95,7 @@ import { flaresAt } from '/shared/flares.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
-import { gpuStepsFor, uselessSteps } from './quality-steps.js';
+import { gpuStepsFor, uselessSteps, estimateFrame } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
@@ -7912,7 +7912,7 @@ function gpuProbe({ frames = 6, warm = 2, repeat = 4, timeout = 4000 } = {}) {
   return new Promise((resolve) => {
     const ms = [], cpu = [];
     let i = -warm;
-    const done = (r) => { clearTimeout(guard); if (G.benchHook === hook) G.benchHook = null; renderer.benchSync = false; renderer.benchRepeat = 1; resolve(r); };
+    const done = (r) => { clearTimeout(guard); if (G.benchHook === hook) G.benchHook = null; renderer.benchSync = false; renderer.benchRepeat = 1; if (r) probeSeen = { ms: r.ms - r.cpu, px: renderer.w * renderer.h, preset: r.preset, relief: r.relief, at: performance.now() }; resolve(r); };
     const med = (a) => { const s = [...a].sort((x, y) => x - y); return Math.round(s[s.length >> 1] * 100) / 100; };
     const hook = (t) => {
       if (i >= 0) { ms.push(t); cpu.push(renderer.benchCpuMs); }
@@ -10574,7 +10574,7 @@ function gpuPolicy() {
   if (settings.prefer === 'sharp' && settings.gfx === 'auto' && settings.resMode === 'auto') steps = sharpFirst(base.steps.map(noUp));
   const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n) };
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
-  P.cpuIfLate = base.cpuIfLate;
+  P.cpuIfLate = base.cpuIfLate; P.inTurn = base.inTurn;
   if (settings.prefer === 'smooth') P.keep = n - 1;                                  // any step before the frame rate drops
   if (settings.prefer === 'sharp') P.keep = Math.min(P.keep, fit(Math.round(base.steps.length * 0.45), base.steps.length, n));   // a lower rate sooner
   if (settings.prefer === 'sharp') P.rateLast = true;                               // and a faster rate tried only from the best picture
@@ -10647,7 +10647,18 @@ function noteGpuFrame() {
   for (const k in T.ms) if (k !== 'shadowStatic') { ms += T.ms[k]; n++; }
   if (n >= 4) gpuSeen = { g: gov.g, ms, at: performance.now() };
 }
-function gpuFrameHere() { return gpuSeen && gov && gpuSeen.g === gov.g && performance.now() - gpuSeen.at < 120000 ? gpuSeen.ms : null; }
+// - or, without a timer (iPhones), the last frame probe (gpuProbe, on the deploy screen or in a menu), reckoned to step i's size
+let probeSeen = null;
+function gpuFrameHere(i) {
+  const now = performance.now();
+  if (gpuSeen && gov && gpuSeen.g === i && gov.g === i && now - gpuSeen.at < 120000) return gpuSeen.ms;
+  if (!probeSeen || !gov?.P.steps[i] || now - probeSeen.at > 240000) return null;
+  const cs = cssSize(renderer.canvas), dpr = absDpr(), [w, h] = renderSize(Math.round(cs.w * dpr), Math.round(cs.h * dpr), gov.P.steps[i][0]);
+  return estimateFrame(probeSeen, gov.P.steps[i], w * h);
+}
+// a moment to remake a phone's render targets (150-400 ms): the deploy screen, a menu or the map - not the instant of a
+// death, with the fight still going on round the death cam
+const calmNow = () => !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || (!G.alive && G.overhead >= 1);
 // after each drawn frame, in game or on the title screen watching the battle (a live view like any other: the
 // governor adapts it too, so a slow title steps down rather than sitting at its first step)
 function adaptResolution(dt, workMs) {
@@ -10655,7 +10666,7 @@ function adaptResolution(dt, workMs) {
   noteGpuFrame();
   gov?.frame(dt * 1000, workMs, { hold: !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest });
   // a phone's targets fitted to a step down, once it's safe to allocate (targetScale)
-  if (gov && fitTargets() && !renderer.benchSync && !shotTest && renderer.absScale != null && renderer.maxScale > renderer.absScale * 1.001 && (!G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen)) renderer.maxScale = renderer.absScale;   // (allocated as the next frame starts: here it had cleared the one just drawn)
+  if (gov && fitTargets() && !renderer.benchSync && !shotTest && renderer.absScale != null && renderer.maxScale > renderer.absScale * 1.001 && calmNow()) renderer.maxScale = renderer.absScale;   // (allocated as the next frame starts: here it had cleared the one just drawn)
 }
 // what Auto chose, for the settings panel: "60 fps · 1412×653 · limited by the GPU"
 function autoSummary() {
