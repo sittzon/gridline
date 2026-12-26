@@ -721,7 +721,7 @@ test('autosave: unsaved work kept beside the maps, recovered as unsaved, gone on
   assert.ok(fresh.recoverable(), 'a session that never touched it leaves it be');
   fresh.open({ autosave: true });
   assert.equal(fresh.state().dirty, true); assert.equal(fresh.state().flags[1].x, f.x - 2);
-  fresh.save('recovered'); fresh.autosave();
+  fresh.save('recovered');
   assert.equal(fresh.recoverable(), null, 'saved: nothing left to recover');
 });
 

@@ -236,6 +236,7 @@ export class Doc {
       throw new Refused(`it couldn’t be saved: ${e.message}`);
     }
     Object.assign(this, { slug, key, built, disk: sha(built.bytes), savedEdits: this.edits, note: '' });
+    if (this.autosaveMine) this.autosave();   // (the work kept beside it goes at once: till the next autosave it had been offered as unsaved)
     this.rev++;
     return file;
   }
