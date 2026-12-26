@@ -2275,21 +2275,19 @@ export function writeRocketLamps(w, Q) {
   }
 }
 
-// The crashed airliner (shared/wreck.js; build_airliner in build_models.py): each piece at its place along the furrow,
-// on the lowest ground under it. Q: wreckSite's
-const AW_WHITE = [0.86, 0.86, 0.84], AW_DARK = [0.08, 0.08, 0.09], AW_LIVERY = [0.12, 0.28, 0.52], AW_WING = [0.7, 0.71, 0.73];
-export function writeWreck(w, Q, lod) {
-  LODK = lod; FAR = lod >= 2;
+// The crashed airliner (shared/wreck.js; tools/blender/landmarks/wreck.py, on a sheet of its own): each piece at its place
+// along the furrow, on the lowest ground under it. Q: wreckSite's; lods: each piece's level, in WRECK_MIDS' order
+export const WRECK_MIDS = [[WRECK.tail[0] + 5, WRECK.tail[2]], [WRECK.aft[0] + 7, WRECK.aft[2]], [WRECK.fwd[0] + 11, WRECK.fwd[2]], [WRECK.wing[0] + 3.5, (WRECK.wing[2] + WRECK.wing[3]) / 2], [WRECK.engine[0], WRECK.engine[1]]];   // (u, v)
+const AW_BAKED = [1, 1, 1];   // (the sheet's own colours)
+export function writeWreck(w, Q, lods) {
   if (MESH.aw_aft === undefined) return;
-  const W = WRECK, piece = (u, v, y, list) => {
+  const W = WRECK, piece = (name, i, u, v, y) => {
+    LODK = lods[i]; FAR = LODK >= 2;
     mat4.compose(dM, Q.x + Q.c * u + Q.s * v, y, Q.z - Q.s * u + Q.c * v, Q.yaw, 0, 0, 1, 1, 1);
-    for (const [name, col, mat, wear, lv] of list) if (MESH[name] !== undefined) w.box(dM, 0, 0, 0, 1, 1, 1, col, mat, lv ? lm(name) : MESH[name], 0, 0, wear);
+    w.box(dM, 0, 0, 0, 1, 1, 1, AW_BAKED, MAT.CONCRETE, lm(name));
   };
-  piece(W.tail[0], W.tail[2], Q.y.tail, [['aw_tail', AW_WHITE, MAT.PAINT, 0.45, 1], ['aw_tail_paint', AW_LIVERY, MAT.PAINT, 0.4], ['aw_tail_dark', AW_DARK, MAT.METAL, 0]]);
-  piece(W.aft[0], W.aft[2], Q.y.aft, [['aw_aft', AW_WHITE, MAT.PAINT, 0.45, 1], ['aw_aft_dark', AW_DARK, MAT.METAL, 0, 1], ['aw_aft_paint', AW_LIVERY, MAT.PAINT, 0.4]]);
-  piece(W.fwd[0], W.fwd[2], Q.y.fwd, [['aw_fwd', AW_WHITE, MAT.PAINT, 0.45, 1], ['aw_fwd_dark', AW_DARK, MAT.METAL, 0, 1], ['aw_fwd_paint', AW_LIVERY, MAT.PAINT, 0.4]]);
-  piece(W.wing[0], W.wing[3], Q.y.wing, [['aw_wing', AW_WING, MAT.PAINT, 0.5]]);
-  piece(W.engine[0], W.engine[1], Q.y.engine, [['aw_engine', AW_WHITE, MAT.PAINT, 0.5, 1], ['aw_engine_dark', AW_DARK, MAT.METAL, 0, 1]]);
+  piece('aw_tail', 0, W.tail[0], W.tail[2], Q.y.tail); piece('aw_aft', 1, W.aft[0], W.aft[2], Q.y.aft); piece('aw_fwd', 2, W.fwd[0], W.fwd[2], Q.y.fwd);
+  piece('aw_wing', 3, W.wing[0], W.wing[3], Q.y.wing); piece('aw_engine', 4, W.engine[0], W.engine[1], Q.y.engine);
 }
 
 // A wind turbine (shared/turbines.js; build_turbines in build_models.py): t: windFarm's { x, y, z, sea }; yaw: the

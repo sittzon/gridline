@@ -13,6 +13,7 @@ LOOK = 'vael'   # which of CAMO the pictures wear
 BAKING = False   # (dress: for the sheet)
 ROUND = 0.003   # how far an edge's light is rounded off, metres (0: as hard as it's modelled, the weapons')
 WIDE = 0.0   # metres: the open air looked for as far as this too (a landmark's rooms: what lies under a roof is known by it - the game lays no snow there)
+ROOMY = ()   # the materials a room people fight in is lined with: only the near air counts for them (WIDE has a closed room in the dark)
 
 class Net:
     def __init__(s, m): m.use_nodes = True; s.nt = m.node_tree; s.nt.nodes.clear(); s._c = None
@@ -172,7 +173,7 @@ def dress(give=None, relief=0.0016):
             if give in ('colour', 'rest'):
                 e = t.n('Emission'); m.cycles.emission_sampling = 'NONE'   # (light to read off, not to light with: as lamps, every triangle was sorted into Cycles' light tree again for each object baked from)
                 if give == 'colour': t.set(e.inputs['Color'], col)
-                else: c = t.n('CombineColor'); t.set(c.inputs[0], t.add(t.mul(paint, 1 / PAINT_MAX), t.mul(t.m('SUBTRACT', 1.0, t.geo('Backfacing')), 2.0))); t.set(c.inputs[1], rough); t.set(c.inputs[2], t.mul(t.ao(0.7, 16), t.add(0.42, t.mul(0.58, t.ao(WIDE, 24)))) if WIDE else t.ao(0.7, 16)); t.set(e.inputs['Color'], c.outputs[0])
+                else: c = t.n('CombineColor'); t.set(c.inputs[0], t.add(t.mul(paint, 1 / PAINT_MAX), t.mul(t.m('SUBTRACT', 1.0, t.geo('Backfacing')), 2.0))); t.set(c.inputs[1], rough); t.set(c.inputs[2], t.mul(t.ao(0.7, 16), t.add(0.42, t.mul(0.58, t.ao(WIDE, 24)))) if WIDE and o['mat'] not in ROOMY else t.ao(0.45 if o['mat'] in ROOMY else 0.7, 16)); t.set(e.inputs['Color'], c.outputs[0])
                 t.set(out.inputs[0], e.outputs[0])
             else:
                 p = t.n('BsdfPrincipled')

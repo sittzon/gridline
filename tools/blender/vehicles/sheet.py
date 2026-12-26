@@ -1,4 +1,4 @@
-"""What the game loads, out of a vehicle's levels and their bake: blender -b --factory-startup --python sheet.py -- <low .blend> <bake dir> <out dir> <prefix> [--size 2048] [--small 1024: the phones' maps] [--maps | --meshes] [--q 80] [--aq 60: the alphas', most of a file's size] [--unit 0.1: a weapon's, modelled ten times as large (../weapons/gun.py)] [--gear: a weapon's: its meshes named as its joints, its maps wpn_<prefix>_, the metal where a vehicle's have the paint]
+"""What the game loads, out of a vehicle's levels and their bake: blender -b --factory-startup --python sheet.py -- <low .blend> <bake dir> <out dir> <prefix> [--size 2048] [--small 1024: the phones' maps] [--maps | --meshes] [--q 80] [--ao 1: the occlusion to this power, under 1 lifts a room people fight in, its corners still the darkest] [--aq 60: the alphas', most of a file's size] [--unit 0.1: a weapon's, modelled ten times as large (../weapons/gun.py)] [--gear: a weapon's: its meshes named as its joints, its maps wpn_<prefix>_, the metal where a vehicle's have the paint]
 Meshes: a models.bin / models.json as build_models.py writes them, for append-meshes.js: <prefix>_<joint> with its _l1 and
 _l2, nine floats a vertex (pos3 normal3 ao1 uv2: `s` 9, `sheet` the prefix); the lamps and tail lights seven, as any mesh.
 Maps: veh_<prefix>_albedo.webp and _normal.webp, and _1k of each (so named whatever its size). Albedo: what isn't paint in rgb (sRGB), how much of the
@@ -51,7 +51,7 @@ def png(path, px):
     open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + part(b'IDAT', zlib.compress(rows, 1)) + part(b'IEND', b''))
 def maps():
     L = {k: np.load(os.path.join(bake, k + '.npy')).astype(np.float32) for k in ('colour', 'rest', 'normal')}; r = L['rest']; w = (r[..., 0] > 1.5).astype(np.float32); n = L['normal'] * 2 - 1
-    paint = np.clip(r[..., :1] - 2, 0, 1); a = np.concatenate([np.clip(L['colour'], 0, 1), paint, n, r[..., 1:3]], 2); del L
+    paint = np.clip(r[..., :1] - 2, 0, 1); a = np.concatenate([np.clip(L['colour'], 0, 1), paint, n, r[..., 1:2], np.clip(r[..., 2:3], 0, 1) ** opt('--ao', 1.0)], 2); del L
     while a.shape[0] > SIZE: a, w = halve(a, w)
     full, had = fill(a, w), w.mean()
     for size, tail, q in ((SIZE, '', opt('--q', 80)), (SMALL, '_1k', 86)):
