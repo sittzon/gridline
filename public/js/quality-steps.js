@@ -45,8 +45,9 @@ const MSAA_STEPS = [
   [0.5, 'low', 8], [0.42, 'low', 8],
 ];
 export const GPU_STEPS = {
-  phone: { steps: PHONE, keep: 10, trial: 7, start: 7, cpuAtGpuFloor: 3 },
-  tablet: { steps: TABLET, keep: 8, trial: 5, start: 5 },
+  // cpuIfLate: a phone's or tablet's browser has one frame under way at a time, so the page's work comes on top of the GPU's
+  phone: { steps: PHONE, keep: 10, trial: 7, start: 7, cpuAtGpuFloor: 3, cpuIfLate: 3 },
+  tablet: { steps: TABLET, keep: 8, trial: 5, start: 5, cpuIfLate: 3 },
   desktop: { steps: DESKTOP, keep: 9, trial: 7, start: 3 },
 };
 

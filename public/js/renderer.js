@@ -103,7 +103,7 @@ const VM_DEPTH = SH.VM_DEPTH;   // the weapon in hand's share of the depth buffe
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 // the smooth patch of ground round the camera (SMOOTH_GROUND in shaders.js; visual only): its half size in grid
 // cells, vertices per cell side, and the width (m) at its edge over which it eases back into the coarse mesh
-const SMOOTH_CELLS = 14, SMOOTH_SUB = 4, SMOOTH_FADE = 8;
+const SMOOTH_CELLS = 14, SMOOTH_SUB = 4, SMOOTH_FADE = 8, SMOOTH_BLOCK = 4;   // (BLOCK: cells a side of the pieces it's drawn in, those in view)
 const ZERO4 = new Float32Array(4);
 // how each prop mesh is shaded: colour (or a few variants picked per instance), material, extra meshes drawn with it
 // the pad a depot vehicle stands on, by its type (the terrain shader's uPads .w): 0 a large asphalt bay (tank, IFV, AA gun),
@@ -1760,11 +1760,12 @@ export class Renderer {
       const pv = new Float32Array(n * n * 3), pi = new Uint16Array(M * M * 6);
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = (j * n + i) * 3; pv[k] = -r + i * step; pv[k + 2] = -r + j * step; }
       let q = 0;
-      for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
+      const B = SMOOTH_BLOCK * SMOOTH_SUB, NB = M / B;   // (row by row of blocks, so a run of them in view is one draw)
+      for (let bj = 0; bj < NB; bj++) for (let bi = 0; bi < NB; bi++) for (let j = bj * B; j < (bj + 1) * B; j++) for (let i = bi * B; i < (bi + 1) * B; i++) {
         const v00 = j * n + i, v10 = v00 + 1, v01 = v00 + n, v11 = v01 + 1;
         pi[q++] = v00; pi[q++] = v01; pi[q++] = v10; pi[q++] = v11; pi[q++] = v10; pi[q++] = v01;
       }
-      const S = this.terrain.smooth = { vao: mkVAO(), count: pi.length, cells: SMOOTH_CELLS, r };
+      const S = this.terrain.smooth = { vao: mkVAO(), count: pi.length, cells: SMOOTH_CELLS, r, NB, each: B * B * 6, cell };
       S.vb = buf(pv); attr(0, 3, 12, 0); gl.disableVertexAttribArray(1);
       S.ib = buf(pi, gl.ELEMENT_ARRAY_BUFFER);
     }
@@ -1836,8 +1837,20 @@ export class Renderer {
     if (!this.smoothV[2]) return;
     const gl = this.gl, S = this.terrain.smooth;
     p.f('uHeightRes', MAP_RES).f('uMapSize', MAP_SIZE).v4('uSmooth', this.smoothV);
-    gl.bindVertexArray(S.vao); gl.drawElements(gl.TRIANGLES, S.count, gl.UNSIGNED_SHORT, 0);
-    this.stats.draws++; this.stats.tris += S.count / 3;
+    gl.bindVertexArray(S.vao);
+    // the blocks the view holds: 25k triangles all the way round, each vertex 16 reads of the heights, had been drawn whole, a tenth
+    // of a phone's frame at medium
+    const { NB, each } = S, w = SMOOTH_BLOCK * S.cell, H = this.map.heights, N = MAP_RES + 1, i0 = Math.round((this.smoothV[0] + MAP_SIZE / 2) / S.cell) - S.cells, j0 = Math.round((this.smoothV[1] + MAP_SIZE / 2) / S.cell) - S.cells;
+    for (let b = 0, from = -1; b <= NB * NB; b++) {
+      let on = false;
+      if (b < NB * NB) {
+        const bi = b % NB, bj = (b / NB) | 0; let lo = Infinity, hi = -Infinity;
+        for (let j = 0; j <= SMOOTH_BLOCK; j++) for (let i = 0, o = (j0 + bj * SMOOTH_BLOCK + j) * N + i0 + bi * SMOOTH_BLOCK; i <= SMOOTH_BLOCK; i++, o++) { const h = H[o]; if (h < lo) lo = h; if (h > hi) hi = h; }
+        on = this.sphereVisible(this.smoothV[0] - S.r + (bi + 0.5) * w, (lo + hi) / 2, this.smoothV[1] - S.r + (bj + 0.5) * w, Math.hypot(w * 0.7072, (hi - lo) / 2 + 0.3));   // (0.3: smoothed, it lies up to 12 cm off the grid)
+      }
+      if (on && from < 0) from = b;
+      else if (!on && from >= 0) { gl.drawElements(gl.TRIANGLES, (b - from) * each, gl.UNSIGNED_SHORT, from * each * 2); this.stats.draws++; this.stats.tris += (b - from) * each / 3; from = -1; }
+    }
     p.v4('uSmooth', ZERO4);
   }
   // whether a depot pad reaches the patch (then it's drawn in the pads' pass)
@@ -3051,12 +3064,15 @@ export class Renderer {
   // ---------------- render targets ----------------
   createShadowMap(size) {
     const gl = this.gl;
+    // 16 bits of depth on a phone or tablet (1 cm over the light's 700 m): the five maps are 42 MB at 2048 instead of 84, and each frame
+    // copies one of them and loads and stores another
+    this.shadowDepth = (this.shadow16 ?? deviceClass() !== 'desktop') ? gl.DEPTH_COMPONENT16 : gl.DEPTH_COMPONENT24;
     if (this.shadowTex) { gl.deleteTexture(this.shadowTex); gl.deleteFramebuffer(this.shadowFbo); }
     this.shadowSize = size;
     this.shadowC = null;   // force a shadow render into the new map
     this.shadowTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, size, size);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, this.shadowDepth, size, size);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -3070,7 +3086,7 @@ export class Renderer {
     if (this.shadowStaticTex) { gl.deleteTexture(this.shadowStaticTex); gl.deleteFramebuffer(this.shadowStaticFbo); }
     this.shadowStaticTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.shadowStaticTex);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, size, size);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, this.shadowDepth, size, size);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     this.shadowStaticFbo = gl.createFramebuffer();
@@ -3080,7 +3096,7 @@ export class Renderer {
     // the previous shadow camera's maps (static cache and full), kept while a re-cast fades in over them
     const depthTex = (filter, compare) => {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, size, size);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, this.shadowDepth, size, size);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       if (compare) { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL); }
@@ -4433,7 +4449,7 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
     gl.colorMask(false, false, false, false);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
-    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2.0, 4.0);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2.0, this.shadowDepth === gl.DEPTH_COMPONENT16 ? 1.0 : 4.0);   // (a unit is the depth's own step: 1 cm of 16 bits, next to nothing of more)
     this.boxCorner(this.shadowLight, 0, true);
     this.shadowStill(sk);   // (terrain, buildings, bags, props and what else stands still)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.shadowStaticFbo);

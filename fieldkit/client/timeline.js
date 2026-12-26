@@ -19,4 +19,8 @@ export class EventTimeline {
     if (l.length && (l[0].tick - this.lead <= renderTick || l[0].tick < staleTick || l.length > this.max)) return l.shift();
     return null;
   }
+  // whether an event next() gave is long past: older than staleTick, and not because the timeline itself lags that far (a
+  // slow connection's) but played ahead of it (it stopped) or `slack` ticks and more behind (it jumped: a page brought
+  // back from the background, its clock already at now). A game plays what lasts of such events, without the show
+  past(e, renderTick, staleTick, slack = 30) { return e.tick < staleTick && (e.tick - this.lead > renderTick || e.tick < renderTick - slack); }
 }

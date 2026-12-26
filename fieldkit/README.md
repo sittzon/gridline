@@ -57,7 +57,7 @@ relative imports resolve the same in Node and the browser. Serve everything exce
   - `connection.js`: `Connection`: connect, reconnect with backoff, resume by token, clock sync from ping / pong, jitter, delta snapshots rebuilt and confirmed. `url` option for a headless client.
   - `snapshots.js`: `SnapshotBuffer` (in tick order; `sample(renderTick)` gives the pair to interpolate).
   - `predict.js`: `InputQueue` (unconfirmed inputs: `push`, `ack(seq)`, `replay(fn)`), `absorbError` / `decayError` (the visual offset that hides a correction).
-  - `timeline.js`: `EventTimeline` (world events held until the interpolated timeline reaches them).
+  - `timeline.js`: `EventTimeline` (world events held until the interpolated timeline reaches them; `past()` tells those of a gap - a page back from the background - so a game can leave out their show).
   - `tracks.js`: `EntityTracks` and `sampleTick` (each entity interpolated between its own samples, for snapshots with interest management).
   - `pwa.js`: `registerWorker`, `reloadForUpdate` (update the worker and reload onto a new build; at most twice a minute), `installPrompt`.
 - `input/`: `devices.js` (`InputDevices`: keyboard, mouse with or without pointer lock, a game-drawn pointer, gamepad with Xbox / PlayStation names, touch stick and look drag) and `menu.js` (`PadMenu`, `VirtualCursor`: HTML menus worked by pad or by the captured mouse).

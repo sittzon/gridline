@@ -49,3 +49,12 @@ test('event timeline: plays at renderTick + lead, early when stale or overfull, 
   tl.remove((e) => e.tick % 2 === 0);
   assert.deepEqual(tl.list.map((e) => e.tick), [21, 23]);
 });
+
+test('event timeline: past() tells the events of a gap from those just reached', () => {
+  const tl = new EventTimeline({ lead: 3 }), past = (tick, render, now) => tl.past({ tick }, render, now - 60, 30);
+  assert.equal(past(1000, 1000, 1006), false, 'as it is reached');
+  assert.equal(past(985, 1000, 1006), false, 'a slow frame after it');
+  assert.equal(past(700, 1000, 1006), true, 'the page was away: the clock has jumped past it');
+  assert.equal(past(1000, 700, 1300), true, 'the timeline stopped, the event only played for its age');
+  assert.equal(past(1000, 1000, 1090), false, 'a connection a second and a half behind: every event is this old, and played as it is reached');
+});

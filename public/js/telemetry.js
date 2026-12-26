@@ -38,16 +38,14 @@ export function deviceFacts({ gpuName, deviceClass }) {
   };
 }
 
-// a fixed piece of arithmetic timed (ms, best of three): how fast this device runs scripts just now (also drawtest.js)
+// how long a fixed piece of arithmetic takes (ms): how fast this device runs scripts just now (also drawtest.js). Run for a few ms
+// from one tick of the clock to another: Safari's goes by the ms, and a phone does the piece in a third of one (it had read 0)
 export function cpuProbe() {
-  let best = Infinity, x = 1;
-  for (let k = 0; k < 3; k++) {
-    const t = performance.now();
-    for (let i = 0; i < 400000; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0;
-    best = Math.min(best, performance.now() - t);
-    if (best > 5) break;   // (a slow device: once is enough - three runs cost a phone ~40 ms in one frame)
-  }
-  return x === 0.5 ? -1 : Math.round(best * 100) / 100;   // (x read, so the loop isn't dropped)
+  const tick = () => { const a = performance.now(); let b; while ((b = performance.now()) === a); return b; };
+  let x = 1, n = 0, t = 0;
+  const t0 = tick();
+  do { for (let i = 0; i < 40000; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0; n++; } while ((t = performance.now() - t0) < 4);
+  return x === 0.5 ? -1 : Math.round(t / n * 10 * 100) / 100;   // (x read, so the loop isn't dropped)
 }
 
 export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3, onLive = () => {} } = {}) {
@@ -70,7 +68,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3, o
     probing = true;
     try { const r = await ctx.gpuProbe(); if (r) { probed = r; lastProbe = performance.now(); } } finally { probing = false; }
   }, 3000);
-  const HITCH_MAX = 20;
+  const HITCH_MAX = 40;
   let frames = 0, sumMs = 0, maxMs = 0, hitches = 0, pending = [], events = [], busy = false, stopped = false, paused = false, sent = 0, lastSend = 0, failures = 0;
   let longTasks = 0, longMs = 0;
   // Errors the page throws (window 'error', unhandled rejections): each distinct one (message and where) is sent at once

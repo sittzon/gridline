@@ -300,6 +300,18 @@ test('governor: minimum graphics can reserve CPU headroom until graphics recover
   assert.equal(pinned.c, 0);
 });
 
+test('governor: late with nothing left to give up in the picture, the page\'s own work goes down where the two add up', () => {
+  const late = { miss: true, work: 6, mid: 37, steady: 0.5, share: 1 }, quiet = { work: 4, late: 0, n: 30, longShare: 0 };
+  const one = { steps: [[0.5, 0]], keep: 0, trial: 0, start: 0 };   // (both dials pinned)
+  const G = gov({ device: 'phone', policy: { ...one, cpuIfLate: 3 } }); G.c = 0;
+  G.decide(late, 0); assert.deepEqual([G.g, G.c], [0, 3]);
+  G.decide(late, 1000); assert.equal(G.c, 3, 'and no further');
+  for (let n = 2; n <= 8 && G.c === 3; n++) G.decide(quiet, n * 1000);
+  assert.equal(G.c, 2, 'given back a level at a time when there is room');
+  const D = gov({ device: 'desktop', policy: one }), c = D.c; D.decide(late, 0); assert.equal(D.c, c, 'only where the policy says so');
+  const P = gov({ device: 'phone', policy: { ...one, cpuIfLate: 3 }, pins: () => ({ cpu: 1 }) }); P.decide(late, 0); assert.equal(P.c, 1, 'a pinned level stays');
+});
+
 test('governor: the outside-limit probe leaves CPU detail alone', () => {
   const policy = { steps: [[1, 0], [0.5, 1]], keep: 1, trial: 0, start: 0, cpuAtGpuFloor: 3 };
   for (const [start, cpu, floor] of [[0, 2, 0], [1, 3, 3]]) {

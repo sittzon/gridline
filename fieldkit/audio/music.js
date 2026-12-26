@@ -88,6 +88,7 @@ export class MusicTrack {
     this._loading = this._fetch(0).then((b) => { this.bytes = b; if (this.ctx) return this._decode(); });
   }
   get playing() { return !!this.src; }
+  get decoding() { return !!this._decoding; }
   // fade toward v (linear gain, times the manifest's gain) with time constant tau seconds
   level(v, tau = 1) {
     this.target = v;

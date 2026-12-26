@@ -1329,7 +1329,7 @@ function applySettings(changed = null) {
   input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
   if (input.toggleAim !== $('#toggleAim').checked) { input.toggleAim = $('#toggleAim').checked; input.adsLatch = false; }
   if (input.toggleRun !== $('#toggleRun').checked) { input.toggleRun = $('#toggleRun').checked; input.runLatch = false; }
-  SAVE[changed]?.();
+  SAVE[changed]?.(); note('setting: ' + changed);
   audio.setVolume(settings.volume);
   if (renderer) renderer.titleLight = settings.gfx === 'auto';   // (the title's light view is Auto's; a preset picked by hand shows there as chosen)
   if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; }   // (a patch: the static instances read only the sandbag style from the preset, and patchStatic rebuilds in full itself when that flips - 'looks changed'; medium to high had forced a full one for nothing)
@@ -6774,7 +6774,7 @@ function processEvents(renderTick) {
     // played only for being over a second old (a hidden tab coming back, a stalled timeline, a benchmark let go): what
     // lasts (craters, scorch, holes, destruction, lamps) still happens, but no particles, sounds or shake - a tab back
     // from the background had ~860 shots, 40 blasts and 2600 particles go off in one frame (a 300-370 ms hitch)
-    const quiet = e.tick < stale && e.tick - G.events.lead > renderTick;
+    const quiet = G.events.past(e, renderTick, stale);   // (the clock had jumped on by the time a page was back, so none had counted as old: a phone's first frame played 131 shots)
     note(`${quiet ? 'stale ' : ''}${EVENT_NAME[e.type] || 'event'}`);
     if (quiet && (e.type === E.SHOT || e.type === E.VFIRE || e.type === E.THROW)) {
       if (e.kind === HIT.BOX && (e.type === E.SHOT ? e.w === 0 || e.w === 3 : VW[e.w]?.kind === 'hitscan')) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
@@ -8937,7 +8937,7 @@ function frameBody(now) {
   try { guard.at('map'); if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList })); } catch (e) { guard.fail('map', e); }
   try { guard.at('deploy');
   if (!hud.el.deploy.hidden) {
-    $('#requestRevive').hidden = !canRequestRevive();
+    hud.hide($('#requestRevive'), !canRequestRevive());
     if (G.deployRequested && G.phase === 0 && (hud.selectedSpawn !== G.spawnWant || G.dropSent !== G.dropFrac)) deployNow();   // (another point picked while waiting - for a squadmate, the plane: that one instead)
     const waitInfo = waitingPanel() ?? airdropWait();
     hud.drawDeploy(hudView('deploy', { map, others, waitInfo, vehiclesList: vehList }), renderer);
@@ -10574,6 +10574,7 @@ function gpuPolicy() {
   if (settings.prefer === 'sharp' && settings.gfx === 'auto' && settings.resMode === 'auto') steps = sharpFirst(base.steps.map(noUp));
   const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n) };
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
+  P.cpuIfLate = base.cpuIfLate;
   if (settings.prefer === 'smooth') P.keep = n - 1;                                  // any step before the frame rate drops
   if (settings.prefer === 'sharp') P.keep = Math.min(P.keep, fit(Math.round(base.steps.length * 0.45), base.steps.length, n));   // a lower rate sooner
   if (settings.prefer === 'sharp') P.rateLast = true;                               // and a faster rate tried only from the best picture
@@ -12011,7 +12012,7 @@ var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   mode: () => (G.benching || G.benchHook ? 'bench' : G.inGame ? (G.alive ? 'play' : 'deploy') : 'title'),
   rebuilds: () => { const r = G.rebuilds; G.rebuilds = {}; return r; },
   raid: () => { const r = G.strike ? G.raid || { blasts: 0, blocks: 0 } : null; G.raid = null; return r; },
-  notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev), stages: slowStages() }),
+  notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev), stages: slowStages(), ...(G.menuOpen ? { menu: 1 } : G.mapOpen ? { map: 1 } : {}), ...([music, ...Object.values(cues)].some((m) => m.decoding) ? { decoding: 1 } : {}) }),   // (menu, map: what's open over the game; decoding: a piece of music being unpacked beside it)
   gpuProbe,
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
   audio: () => audio.health(performance.now()),   // (the audio thread: state, latency, voices, its clock's lag behind the wall, rebuilds)

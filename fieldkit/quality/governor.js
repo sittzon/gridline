@@ -253,6 +253,14 @@ export class QualityGovernor {
           this.restart(); this.push('gpu down');
           return;
         }
+        // nothing left to give up in the picture (the steps pinned, or at the last): what the page does itself comes off the frame
+        // next, where the two add up (P.cpuIfLate, a CPU level) - given back a level at a time once there's room
+        const c = Math.min(this.cpuMax, this.P.cpuIfLate ?? 0);
+        if (pins.cpu == null && this.c < c) {
+          this.fail('c' + (this.c + 1)); this.c = c; this.why = 'gpu-bound, nothing left in the picture'; this.lastMove = null;
+          this.restart(); this.push('cpu down');
+          return;
+        }
         track = 'rate';
       }
       if (track === 'cpu') {

@@ -42,7 +42,8 @@ html.poster #menu .panel { opacity: 0; pointer-events: none; }   /* (the menu pa
 /* the loading line (html.loading: early.js after 2 s without the title's first frame; main.js names the step in its span) */
 #loading { position: fixed; left: calc(7vw + var(--safe-l)); bottom: calc(6vh + var(--safe-b)); z-index: 2; width: min(260px, 60vw); display: flex; flex-direction: column; gap: 10px; color: var(--dim); font-size: 11px; letter-spacing: .3em; text-transform: uppercase; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .6s, visibility 0s .6s; }
 #loading i { display: block; height: 2px; background: var(--line); position: relative; overflow: hidden; }
-#loading i::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 35%; background: var(--fg); opacity: .7; animation: loadSweep 1.6s ease-in-out infinite; }
+#loading i::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 35%; background: var(--fg); opacity: .7; }
+html.loading #loading i::after { animation: loadSweep 1.6s ease-in-out infinite; }   /* (not under the game, out of sight: it had gone on for ever) */
 #loading span::after { content: "…"; }
 html.loading #loading { opacity: 1; visibility: visible; transition: opacity .6s; }
 #loading small { display: none; font-size: 10px; letter-spacing: .08em; text-transform: none; line-height: 1.4; opacity: .8; }
