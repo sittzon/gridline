@@ -17,6 +17,7 @@ let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
 import { farGround, ringLoops } from '/shared/skirt.js';
 import { straightPicture } from '/fieldkit/assets/picture.js';
+import { Rehearsal } from '/fieldkit/gfx/rehearse.js';
 import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cornerGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
@@ -707,6 +708,7 @@ const PASS_OFF = {
 export class Renderer {
   constructor(canvas, map, qualityName = 'high', title = false) {
     this.passRest = new PassRest(PASS_OFF);
+    this.smooth = new Set(); this.rehearsal = null; this.calm = true;   // (smoothed())
     this.overlay = new Float32Array(4);   // the level editor's terrain overlays (shaders.js editorOverlay)
     this.canvas = canvas;
     const early = takeEarly(canvas);
@@ -715,6 +717,7 @@ export class Renderer {
     this.gl = gl;
     this.map = map;
     MAP_SIZE = map.size; MAP_RES = map.res; FX_SIZE = mapTex(fxBase());
+    this.apple = hidesUnseen(gl);
     this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     gl.getExtension('OES_texture_float_linear');
     this.maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;
@@ -1053,6 +1056,7 @@ export class Renderer {
     this.relief = 0;
     this.viewPreset = title && this.titleLight && titlePreset(this.qualityName) !== this.qualityName ? titlePreset(this.qualityName) : null;
     this.q = this.withPost({ ...QUALITY[this.viewPreset || this.stepPreset || this.qualityName], bags: QUALITY[this.qualityName].bags });
+    this.q.msaa = this.smoothed(this.q.msaa);
     this.dynScale = 1;
     this.nightShadow = false;
     if (this.shadowSize !== this.q.shadow) this.createShadowMap(this.q.shadow);
@@ -1100,10 +1104,22 @@ export class Renderer {
     }
     M.prev.set(R); M.pos.set(p); M.fwd[0] = fx; M.fwd[1] = fy; M.fwd[2] = fz; M.has = true; M.aspect = aspect;
   }
+  // How many samples MSAA may have now, of those asked for. On an Apple device the first frame at a count stood still for 3-5 s
+  // (every program built again for it: fieldkit's rehearse.js), so a count not drawn at yet is rehearsed first, off live play
+  // (`calm`, main.js), the picture going without it - or at the best count there is - till then. Not asked for by the
+  // title's or the deploy map's lighter view, which do without (nor is it done from high over the map: no grass there, nothing near)
+  smoothed(n) {
+    if (n >= 2 && this.benchSync) this.smooth.add(n);   // (a benchmark times what it asks for)
+    const ok = n < 2 || !this.apple || this.smooth.has(n);
+    if (!this.viewPreset && (ok ? this.rehearsal : this.rehearsal?.samples !== n)) { this.rehearsal?.free(); this.rehearsal = ok ? null : new Rehearsal(this.gl, n, this.hdr ? this.gl.RGBA16F : this.gl.RGBA8); }
+    if (ok) return n;
+    return Math.max(0, ...[...this.smooth].filter((m) => m < n));
+  }
   // the preset in use (the chosen one, or the overview's) with the current relief level on top
   applyQuality() {
     const prev = this.q;
     this.q = this.withPost({ ...withRelief(QUALITY[this.viewPreset || this.stepPreset || this.qualityName], this.relief || 0, this.stepTerrainLite), bags: QUALITY[this.qualityName].bags });
+    this.q.msaa = this.smoothed(this.q.msaa);
     if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
     // (the targets follow at the next frame's own resize(), before it's drawn: the governor steps right after a frame, and
     // resized there, that frame was shown at the new step's scale - stretched, or small in a corner of a black screen)
@@ -1207,7 +1223,7 @@ export class Renderer {
     const shapeBufs = SHAPE_GEOS.map((g) => { const geo = g(); return { vb: buf(geo.verts), ib: buf(geo.idx, gl.ELEMENT_ARRAY_BUFFER), count: geo.idx.length, stride: 24 }; });
     gl.vertexAttrib1f(7, 1.0); // primitives have no baked AO
     const mkBoxVAO = (capacity, shape = 0, shareIb = null, sb = shapeBufs[shape]) => {   // shareIb: draw another list's instances with this geometry
-      const vao = mkVAO();
+      const vao = mkVAO(); vao.layout = sb.stride + (sb.quant ? 100 : 0);   // (rehearse.js)
       gl.bindBuffer(gl.ARRAY_BUFFER, sb.vb);
       if (sb.quant) {   // (a quantized Blender mesh: quantizeMesh)
         for (const [loc, n, type, off] of [[0, 3, gl.SHORT, 0], [1, 3, gl.BYTE, 8], [7, 1, gl.BYTE, 11], [8, 2, gl.UNSIGNED_SHORT, 12]]) { if (off >= sb.stride) continue; gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, true, sb.stride, off); gl.vertexAttribDivisor(loc, 0); }   // (8: its place on its texture sheet, if it has one)
@@ -3301,6 +3317,7 @@ export class Renderer {
     this.stats.draws += 2;
   }
   // TAA's reactive mask written (MASK_ON) or not by what's drawn next; the scene's framebuffer bound. Nothing without TAA
+  coverage(on, would = true) { this.gl[on ? 'enable' : 'disable'](this.gl.SAMPLE_ALPHA_TO_COVERAGE); if (this.rehearsal) this.rehearsal.coverage = would; }   // (edges by coverage under MSAA; would: with samples it would be)
   mask(on) { if (this.maskTex) this.gl.drawBuffers(on ? MASK_ON : MASK_OFF); }
   // What stands round the water mirrored in it (WATER_FS mirror): a ray a pixel through the scene's own picture, so only
   // what's on the screen - the rest is the sky, its clouds and a dark bank. The steps by preset and quality step (q.reflect:
@@ -3793,7 +3810,7 @@ export class Renderer {
     // anti-aliasing: blades thinner than ~1 px are widened and fade by coverage (alpha-to-coverage under MSAA)
     const aa = this.samples > 1, c = this.grassField.c;
     PG.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);
-    if (aa) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    this.coverage(aa);
     PG.v2('uGrassCenter', c[0], c[1]);
     gl.uniform3fv(PG.u('uBlade[0]'), this.biomePal().blade);
     PG.f('uRoot', this.grassRoot ?? 1).f('uFarRoot', this.grassFarRoot ?? 0.55).f('uGrassH', this.biomePal().grassH);
@@ -4314,6 +4331,7 @@ export class Renderer {
     // ---- main pass ----
     this.pmark('terrain');
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo);
+    if (this.rehearsal && this.calm) this.rehearsal.watch(this.samples > 1 ? this.msFbo : this.sceneFbo);
     gl.viewport(0, 0, this.w, this.h);
     gl.clearColor(0.5, 0.6, 0.7, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -4420,7 +4438,7 @@ export class Renderer {
     }
     this.pmark('foliage');
     this.cullFoliage('main');
-    if (this.samples > 1) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    this.coverage(this.samples > 1);
     // A depth pre-pass, then the shading pass at EQUAL depth: leaf cards discard their cut-outs, and a shader that may
     // discard keeps the GPU from skipping hidden pixels, so every card behind another was shaded in full (the shadow
     // taps, the lights, fog) - an Intel laptop's dearest pass in a forest. Not on Apple GPUs (vmPrepass: they skip
@@ -4441,14 +4459,14 @@ export class Renderer {
     if (!sk.foliage) this.drawFoliage(PF);
     if (vel) this.mask(false);
     gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
-    gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    this.coverage(false, false);
 
     this.pmark('grass');
     if (this.grassField.active && !sk.grass) {
       const gv = vel && !this.grassField.lite, p = this.grassField.lite ? P.grassLite : gv ? P.grassV : P.grass;
       this.grassSetup(p, cam); if (gv) { this.velSetup(p); this.mask(true); }
       this.grassField.draw(this, p, (m) => this.pmark(m)); if (gv) this.mask(false);
-      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      this.coverage(false, false);
     }
 
     const aoOn = this.q.ao && (this.postFx || POST_DEFAULTS).ao !== false && !sk.ao && !f.overhead, sun = this.planBeams(f, cam, sk), beams = sun || this.planCones(f, cam, sk);
@@ -4597,6 +4615,7 @@ export class Renderer {
       }
     }
     this.mask(false);
+    if (this.rehearsal?.end(!f.overhead)) { this.smooth.add(this.rehearsal.samples); this.applyQuality(); }   // (the targets follow with the next frame)
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.DEPTH_TEST);
 

@@ -96,6 +96,7 @@ test('atlas: a new generator rebuilds, showing the last one\'s levels (marked) u
     assert.equal((await at('/img/1.png?g=aaaa')).status, 200, 'their images still served');
     s = await until((x) => x.done === 2);
     assert.ok(s.levels.every((l) => !l.stale && l.gen === 'bbbb'));
+    for (let t = 0; t < 100 && (await readdir(out)).length > 1; t++) await new Promise((r) => setTimeout(r, 50));   // (it says done, then deletes: on a busy machine a look right after was too soon)
     assert.deepEqual(await readdir(out), ['bbbb'], 'the old build dropped once the new one is done');
     assert.equal((await at('/img/1.png?g=aaaa')).status, 404);
   } finally {

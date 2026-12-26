@@ -8954,6 +8954,7 @@ function frameBody(now) {
   const repeat = G.benchHook ? Math.max(1, renderer.benchRepeat | 0) : 1;
   guard.run('hulls', waterHulls);
   lastDrawn = frameArgs;
+  const calm = TOOL_PAGE || !(G.inGame && G.alive && !G.menuOpen); renderer.calm = calm && !G.benchHook && !G.benching;   // (off live play)
   if (!G.benchHook) guard.run('render', drawFrame, frameArgs);
   else for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
   renderer.benchHold = false;
