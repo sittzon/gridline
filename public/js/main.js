@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, QUANT_MESHES, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
+import { Renderer, FIRST_STEPS, QUANT_MESHES, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, fitBucket, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, trainGun, trainSheet, writeTrainCar, TRAIN_LIT, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, WRECK_MIDS, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
@@ -478,7 +478,7 @@ async function rebuildGraphics() {
   // the old one's soldier maps still being encoded are given up: the new one's had waited behind them, ~3 s a map, with the
   // picture gone meanwhile (26 s, a loss in a browser's first half minute), and were uploaded to textures long lost
   old.gone = true; CHARS?.maps?.stop();
-  startShaders(canvas);   // (handed to the driver again, compiling side by side while the rest is made)
+  startShaders(canvas, G.inGame);   // (handed to the driver again, compiling side by side while the rest is made; in a match every one of them)
   for (const k of Object.keys(MESH)) delete MESH[k];   // (the names point at the old renderer's shape ids)
   // (a renderer given a map stands every tree up, unburnt: those felled, charred or alight are put back as they were -
   // with its fire gone and the tree still in burns, wildfire had thrown every frame from then on and the picture stood)
@@ -1438,7 +1438,7 @@ const gfxReady = () => (renderer ? renderer.programsReady() || G.titleHoldGaveUp
 function gfxLoadingLine(now) {
   const el = document.querySelector('#loading span');
   if (!el || G.posterGone) return;
-  const all = Object.keys(renderer.programs).length, left = gfx.pending;
+  const all = Object.values(renderer.programs).filter((p) => p.begun).length, left = gfx.pending;   // (those handed over: the rest come after the first picture)
   const text = left ? `Preparing the graphics · ${all - left}/${all}` : 'Painting the roads';
   if (el.textContent !== text) el.textContent = text;
   document.documentElement.classList.toggle('slowGfx', left > 0 && now - G.titleHold > 8000);
@@ -8082,6 +8082,23 @@ function frame(now) {
 // still see where they look and walk; no weapon: it was posed for the last frame's camera), else from the last camera
 let drew = false, lastDrawn = null;
 const drawFrame = (f) => { drew = true; renderer.draw(f); };
+// the title's first picture on an Apple device a step at a time (renderer.js FIRST_STEPS), the menu live in between: true while there
+// are steps to go. Drawn by whichever comes first, the live battle or the scenery that stands in for it (renderMenu). How long each took goes with the boot telemetry's first frame (`step n`)
+function firstSteps(f) {
+  if (!renderer.apple || G.inGame) return false;
+  const S = G.firstStep ||= { n: 0, at: 0, ms: {}, sync: null }, now = performance.now(), gl = renderer.gl;
+  if (S.sync) {   // (each waits till the one before is done: queued all at once, they stop the page as one)
+    if (gl.getSyncParameter(S.sync, gl.SYNC_STATUS) !== gl.SIGNALED && now - S.at < 15000) { gl.flush(); return true; }
+    gl.deleteSync(S.sync); S.sync = null; S.ms[`step ${S.n}`] = Math.round(now - S.at);
+  }
+  if (S.n >= FIRST_STEPS.length) return false;
+  S.at = now;
+  renderer.skip = FIRST_STEPS[S.n++];
+  try { renderer.draw(f); } finally { renderer.skip = {}; }
+  S.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
+  const el = document.querySelector('#loading span'); if (el && !G.posterGone) el.textContent = `Preparing the picture · ${S.n}/${FIRST_STEPS.length + 1}`;
+  return true;
+}
 function spareFrame() {
   if (drew || !map || !renderer || !lastDrawn || glLoss.down) return;
   let cam = lastDrawn.cam;
@@ -8210,7 +8227,7 @@ function frameBody(now) {
   // one a frame, the menu still answers between them. Each one's time to the next frame goes out as telemetry
   // (`titleWarm`), so the dear ones can be found
   const slow = G.titleHoldGaveUp;
-  if (!G.inGame && !G.firstFrame && !G.titleWarmed && (slow || renderer.programsReady())) {
+  if (!G.inGame && !G.firstFrame && !G.titleWarmed && !renderer.apple && (slow || renderer.programsReady())) {   // (Apple's: firstSteps)
     const now = performance.now();
     G.titleWarm ||= now;
     renderer.resize();   // (the scene target the prewarm draws into, as the first frame will have it)
@@ -8957,12 +8974,14 @@ function frameBody(now) {
   const repeat = G.benchHook ? Math.max(1, renderer.benchRepeat | 0) : 1;
   guard.run('hulls', waterHulls);
   lastDrawn = frameArgs;
-  const calm = TOOL_PAGE || !(G.inGame && G.alive && !G.menuOpen); renderer.calm = calm && !G.benchHook && !G.benching;   // (off live play)
+  const calm = TOOL_PAGE || !(G.inGame && G.alive && !G.menuOpen); renderer.calm = calm && !G.benchHook && !G.benching; renderer.shown = !!G.firstFrame;   // (off live play; the title's first picture up)
+  if (!G.firstFrame && firstSteps(frameArgs)) { input.endFrame(); return; }
   if (!G.benchHook) guard.run('render', drawFrame, frameArgs);
   else for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
   renderer.benchHold = false;
   if (G.captureNext) { const f = G.captureNext; G.captureNext = null; f(); }   // (the frame just drawn, read before it's composited: the lobby's swap)
   // shaders not yet drawn with, drawn once off live play (renderer.prewarm), so play never meets one for the first time
+  if (G.firstFrame && !G.benchHook) renderer.moreShaders();
   if (!(G.inGame && G.alive && !G.menuOpen) && !G.benchHook && !G.benching) renderer.prewarm(true);   // (only those reported compiled: never a frame blocked on one still compiling; cheap once all are warm: programs made later, the soldiers', join the list)
   pm('render');
   if (!G.firstFrame) {
@@ -8971,6 +8990,7 @@ function frameBody(now) {
     if (G.firstProf === 1) {
       pm('rest'); G.firstProf = 2; prof.on = false; renderer.prof = null;
       G.firstStages = Object.fromEntries([...prof.acc].filter(([, v]) => v >= 0.5).sort((a, b) => b[1] - a[1]).slice(0, 16).map(([k, v]) => [k, Math.round(v * 10) / 10]));
+      Object.assign(G.firstStages, G.firstStep?.ms);
     }
   }
   if (G.mapImageDue) { G.mapImageDue = false; note('map image'); setTimeout(() => hud.buildMapImage(map), 0); }
@@ -9135,12 +9155,13 @@ function renderMenu(dt) {
   fx.update(dt, renderer.E.wind);
   dyn.n = fx.writeDebris(fitBucket(dyn.buckets[0], dyn.n + fx.debris.length).data, dyn.n, dyn.cap);
   map.flags.forEach((f, i) => { flagUniform.set([f.x, f.z, G.flags[i].owner, G.flags[i].cap], i * 4); });
-  renderer.draw({
+  const f = {
     time: G.time, dt, env: G.env, cam: { pos: eye, yaw, pitch, roll: 0, fov: 1.0 },
     dyn, dynView, still: stillFrame, vm: { buckets: [] }, vmParts: { data: VM_PARTS, count: 0 },
     parts: { data: fx.data, count: fx.count }, lights: fx.lights.slice(-12), flags: flagUniform, benders, cloths: flagCloths,
     post: { damage: 0, aberration: 0, flash: 0, health: 1, underwater: false, grain: settings.grain ? 1 : 0 },
-  });
+  };
+  if (G.firstFrame || !firstSteps(f)) renderer.draw(f);
 }
 
 let remoteStamp = 0;

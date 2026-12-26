@@ -20,18 +20,25 @@ export function checkShader(gl, sh, src) {
 // Program.onFirstUse(program): called the first time a program is used (program.name: its key in a makePrograms table)
 export class Program {
   // head(src, defines): the full source (a shared #version / precision / common block, then the defines); by default
-  // just the defines in front
-  constructor(gl, vs, fs, defines = '', head = (src, d) => d + src) {
+  // just the defines in front. later: made without a word to the driver; it compiles once start() says so, or at its first use
+  constructor(gl, vs, fs, defines = '', head = (src, d) => d + src, later = false) {
     this.gl = gl;
-    const p = gl.createProgram();
     this.src = [head(vs, defines), head(fs, defines)];
+    this.begun = null; this.checked = false;
+    this.loc = new Map();
+    this.val = new Map();   // the values set through the setters below, by location (see same())
+    if (!later) this.start();
+  }
+  start() {
+    if (this.begun) return this;
+    const gl = this.gl, p = gl.createProgram();
     this.sh = [compile(gl, gl.VERTEX_SHADER, this.src[0]), compile(gl, gl.FRAGMENT_SHADER, this.src[1])];
     gl.attachShader(p, this.sh[0]); gl.attachShader(p, this.sh[1]);
     gl.linkProgram(p);
-    this.p = p; this.checked = false;
-    this.loc = new Map();
-    this.val = new Map();   // the values set through the setters below, by location (see same())
+    this.begun = p;
+    return this;
   }
+  get p() { return this.begun || this.start().begun; }
   check() {
     if (this.checked) return;
     const gl = this.gl;
@@ -46,6 +53,7 @@ export class Program {
   // so a page can draw something lighter meanwhile and keep its menus and input live.
   ready() {
     if (this.checked) return true;
+    if (!this.begun) return false;
     const ext = (this.ksc ??= this.gl.getExtension('KHR_parallel_shader_compile') || false);
     return !ext || !!this.gl.getProgramParameter(this.p, ext.COMPLETION_STATUS_KHR);
   }
@@ -102,26 +110,36 @@ export function glContext(canvas, attrs = {}) {
   return gl;
 }
 
-// table: { name: [vertexSrc, fragmentSrc, defines?] } -> { name: Program }
-export function makePrograms(gl, table, head) {
-  return Object.fromEntries(Object.entries(table).map(([k, [vs, fs, d]]) => { const p = new Program(gl, vs, fs, d, head); p.name = k; return [k, p]; }));
+// table: { name: [vertexSrc, fragmentSrc, defines?] } -> { name: Program }. later(name): true for one the first picture can do
+// without: it's handed to the driver by startNext once that is up
+export function makePrograms(gl, table, head, later) {
+  return Object.fromEntries(Object.entries(table).map(([k, [vs, fs, d]]) => { const p = new Program(gl, vs, fs, d, head, !!later?.(k)); p.name = k; return [k, p]; }));
 }
 
 // Hand a program table to the driver at page load (before the socket opens, the map builds, ...) so it compiles
 // alongside; the renderer takes the context and programs over with takeEarly(canvas) (null: start afresh). `table` may
 // be a function of the context (gl) -> table, for programs only some GPUs use: none compiled where it isn't.
 let early = null;
-export function startPrograms(canvas, table, { head, attrs } = {}) {
+export function startPrograms(canvas, table, { head, attrs, later } = {}) {
   if (early) return;
   const gl = glContext(canvas, attrs);
   if (!gl) return;   // (the renderer reports it)
-  early = { canvas, gl, programs: makePrograms(gl, typeof table === 'function' ? table(gl) : table, head) };
+  early = { canvas, gl, programs: makePrograms(gl, typeof table === 'function' ? table(gl) : table, head, later) };
   gl.flush();
 }
-// every program of a table ready (Program.ready): a page can hold its first frame until then rather than freeze in it
+// every program of a table handed over so far ready (Program.ready): a page can hold its first frame until then rather than
+// freeze in it
 export function programsReady(programs) {
-  for (const k in programs) if (programs[k] && !programs[k].ready()) return false;
+  for (const k in programs) if (programs[k]?.begun && !programs[k].ready()) return false;
   return true;
+}
+// the ones left for later handed to the driver in the table's order, at most `most` compiling at a time (called each frame once
+// the first picture is up): how many still wait
+export function startNext(programs, most = 2) {
+  let busy = 0, left = 0;
+  for (const k in programs) if (programs[k]?.begun && !programs[k].ready() && ++busy >= most) break;
+  for (const k in programs) if (programs[k] && !programs[k].begun) { if (busy < most) { programs[k].start(); busy++; } else left++; }
+  return left;
 }
 // the early table compiled (true with nothing started, or once the renderer took it over). Until then a synchronous
 // call on the context (getParameter, a readback, the first texture uploads) waits behind every compile queued: a page

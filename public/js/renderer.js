@@ -18,7 +18,7 @@ import { biome } from '/shared/biomes.js';
 import { farGround, ringLoops } from '/shared/skirt.js';
 import { straightPicture } from '/fieldkit/assets/picture.js';
 import { Rehearsal } from '/fieldkit/gfx/rehearse.js';
-import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
+import { Program, glContext, makePrograms, startPrograms, startNext, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cornerGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
 import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cullCellsBigFirst, cellContainsInstance, refitCellBounds, cellTake, castCells, fitsSlot, shownSize, diameter, overLand, cellReach } from '/fieldkit/gfx/cull.js';
@@ -611,6 +611,10 @@ export const PROGRAMS = {
   terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
   box: [SH.BOX_VS, SH.BOX_FS],
   boxD: [SH.BOX_VS, SH.DEPTH_FS],
+  // the window panes and an optic's coated glass, which are blended: BOX_FS for that material alone. Blending makes a program
+  // another one to Metal, so drawn with `box` they had it built twice: 0.5 s of an M1-class Mac's first frame, more on a phone
+  glass: [SH.BOX_VS, SH.BOX_FS, `#define ONE_MAT ${MAT.WINDOW}\n`],
+  lens: [SH.BOX_VS, SH.BOX_FS, `#define ONE_MAT ${MAT.LENS}\n`],
   sheet: [SH.BOX_VS, SH.SHEET_FS, '#define SHEET\n'],   // vehicles with a texture sheet (drawSheets)
   tree: [SH.TREE_VS, SH.TREE_FS],
   treeD: [SH.TREE_VS, SH.TREE_FS, SHADOW],
@@ -659,7 +663,15 @@ const programTable = (gl) => {
   const own = without(PROGRAMS, hidesUnseen(gl) ? ['treeEq', 'treeEqV'] : []);
   return gpuStepsFor(deviceClass(), gpuString(gl)).steps.some((st) => st[4]) ? own : without(own, SWAY);
 };
-export const startShaders = (canvas) => startPrograms(canvas, programTable, { head: SH.withHead });
+// What the title's first picture draws with, handed over at page load; the rest once it's up (Renderer.moreShaders), so the wait for
+// it is for these alone. One left out by mistake costs a wait in the frame that uses it, no more. A phone's title is drawn at
+// the low preset
+const FIRST = ['leafGen', 'treeBake', 'needleGen', 'fieldGen', 'groundGen', 'terrain', 'terrainLite', 'terrainD', 'box', 'boxD', 'glass', 'sheet', 'tree', 'treeD', 'treeEq', 'grassBake', 'grassGust', 'grassLite', 'water', 'sky', 'clouds', 'part', 'splat', 'down', 'up', 'comp', 'flag', 'flagD', 'skin', 'skinD'];
+const FIRST_DESKTOP = ['grass', 'treeV', 'treeEqV', 'grassV', 'taa', 'ao', 'aoApply', 'partDown', 'partUp', 'rays', 'sunVis'];
+const NOT_ON_PHONES = ['beams', 'beamsApply', 'cone', 'taa'];   // (nor on tablets: made should one be used after all, TAA picked by hand)
+const laterShader = (name) => !FIRST.includes(name) && (deviceClass() !== 'desktop' || !FIRST_DESKTOP.includes(name));
+// (`all`: every one at once - the graphics made again in the middle of a match, whose next frame uses most of them; but a phone's still not those it never draws with)
+export const startShaders = (canvas, all = false) => startPrograms(canvas, programTable, { head: SH.withHead, later: all ? (name) => deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
 export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)
 
 // BF.shaderTimes(): every program compiled, linked and drawn once on its own, in a context of its own, timed to a
@@ -695,9 +707,18 @@ function copy20(dst, d, src, o) {
   dst[d + 15] = src[o + 15]; dst[d + 16] = src[o + 16]; dst[d + 17] = src[o + 17]; dst[d + 18] = src[o + 18]; dst[d + 19] = src[o + 19];
 }
 const byD2 = (a, b) => a.d2 - b.d2;
-const UP3 = [0, 1, 0];
+const UP3 = [0, 1, 0], NL_WAIT = 900;
 // the passes that can be left out of a frame (pmark's names) and the switches that do it: Renderer.draw. Not the setup,
 // the glass over the water or the composite: without those there is no picture
+// The title's first picture on an Apple device, built up over a few frames nobody sees (main.js firstSteps): what each leaves out.
+// Metal builds a program for each way it's drawn with, at its first draw there, and those of a whole frame at once stopped the page
+// for seconds. prewarm() before it only cost more: a program drawn with alone is built for that, then again for the real thing
+const LAST = { unseen: true, particles: true, rain: true, flagCloths: true, glass: true }, NO_WATER = { ...LAST, water: true };
+const NO_LAND = { ...NO_WATER, terrain: true, skirt: true, foliage: true, grass: true, sky: true, decals: true, ao: true, beams: true };
+export const FIRST_STEPS = [{ ...NO_LAND, static: true, props: true, noPrepass: true, dynamic: true, chars: true }, NO_LAND, { ...NO_LAND, terrain: false, skirt: false }, NO_WATER, LAST];
+// what a program is blended with where it's drawn, for prewarm()
+const over = (gl) => gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA), premul = (gl) => gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+const BLENDED = { water: over, glass: premul, part: premul, partUp: premul, rain: premul, lens: (gl) => gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE), aoApply: (gl) => gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE) };
 const SHADOW_OFF = { shadow: true };
 const PASS_OFF = {
   shadow: SHADOW_OFF, shadowStatic: SHADOW_OFF, shadowPart: SHADOW_OFF, shadowDyn: SHADOW_OFF, shadowFoliage: SHADOW_OFF, shadowFade: SHADOW_OFF, clouds: { clouds: true },
@@ -760,10 +781,16 @@ export class Renderer {
     this.setQuality(qualityName, title);
   }
 
+  // the programs the first picture could do without (laterShader), a couple at a time; called each frame once it's up
+  moreShaders() {
+    if (this._allBegun) return;
+    this._wanted ||= deviceClass() === 'desktop' ? this.programs : without(this.programs, NOT_ON_PHONES);
+    this._allBegun = !startNext(this._wanted);
+  }
   // every program the driver was handed has compiled (Program.ready): the title holds its first frame until then
   // instead of freezing in it, so the menu stays live while a phone compiles
   programsReady() { return this._allReady ||= programsReady(this.programs); }
-  pendingPrograms() { return Object.keys(this.programs).filter((k) => this.programs[k] && !this.programs[k].ready()); }   // (the names still compiling, for telemetry)
+  pendingPrograms() { return Object.keys(this.programs).filter((k) => this.programs[k]?.begun && !this.programs[k].ready()); }   // (the names still compiling, for telemetry)
 
   // pass marker: GPU timer + triangle/draw counts per pass (perf overlay)
   pmark(name) {
@@ -1172,7 +1199,7 @@ export class Renderer {
   // Direct3D 11: 20-30 s for `box` on a cold load), so off live play it waits for a later frame instead.
   prewarm(onlyReady = false) {
     if (!this.sceneFbo || !this.fsTri) return null;
-    const name = Object.keys(this.programs).find((k) => this.programs[k] && !this.programs[k].used && (!onlyReady || this.programs[k].ready()));
+    const name = Object.keys(this.programs).find((k) => this.programs[k]?.begun && !this.programs[k].used && (!onlyReady || this.programs[k].ready()));
     if (!name) return null;
     const p = this.programs[name];
     const gl = this.gl;
@@ -1202,7 +1229,9 @@ export class Renderer {
       attrs.push([loc, gl.getVertexAttrib(loc, gl.CURRENT_VERTEX_ATTRIB)]);
       if ([gl.UNSIGNED_INT, gl.UNSIGNED_INT_VEC2, gl.UNSIGNED_INT_VEC3, gl.UNSIGNED_INT_VEC4].includes(info.type)) gl.vertexAttribI4ui(loc, 0, 0, 0, 0); else gl.vertexAttribI4i(loc, 0, 0, 0, 0);
     }
+    const blend = BLENDED[name]; if (blend) { gl.enable(gl.BLEND); blend(gl); }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (blend) gl.disable(gl.BLEND);
     for (const [loc, v] of attrs) { if (v instanceof Int32Array) gl.vertexAttribI4i(loc, ...v); else if (v instanceof Uint32Array) gl.vertexAttribI4ui(loc, ...v); else gl.vertexAttrib4f(loc, ...v); }   // (as they were: a disabled float input keeps its value - attribute 7's AO of 1)
     gl.bindVertexArray(null);
     for (const [loc, v] of keep) gl.uniform1i(loc, v);
@@ -4375,7 +4404,10 @@ export class Renderer {
       const pads = pass === 1, ringPass = pass === 2, li = lite;
       // (lamps: the chunks, patch and ring a lamp reaches, in the variant with them; the rest without, T_NOLAMPS)
       if (ringPass ? this.lampRing !== lamps : !this.lampChunksIn(pads, lamps)) continue;
-      const PT = lamps ? (li ? P.terrainLite : P.terrain) : (li ? P.terrainLiteNL : P.terrainNL);
+      // (the variant without comes after the first picture and is drawn with once off live play first, prewarm: till then the one with
+      // them draws it all, the same to look at; at most NL_WAIT frames, should there be no such moment)
+      const NL = li ? P.terrainLiteNL : P.terrainNL, full = lamps || !(NL.used || (NL.ready() && (this.nlWait = (this.nlWait || 0) + 1) > NL_WAIT));
+      const PT = full ? (li ? P.terrainLite : P.terrain) : NL;
       PT.use(); this.setCommon(PT, this.viewProj); this.bindHeightF(PT);
       PT.i('uPuddles', wet ? 1 : 0);
       gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
@@ -4398,8 +4430,12 @@ export class Renderer {
 
     this.pmark('static');
     P.box.use(); this.setCommon(P.box, this.viewProj); P.box.f('uSway', 0);
+    // TAA's mask is written by what stands still too, as nothing, till the first picture is up: with and without it are two builds of
+    // the program to Metal, 0.6 s each. The one without comes a few frames on, off live play - not left till TAA is switched off,
+    // which may be in a fight
+    if (this.maskTex && !(this.bothMasks ||= this.shown && this.calm && (this.shownFor = (this.shownFor || 0) + 1) > 20)) { this.mask(true); P.box.v2('uMask', 0, 0); }
     if (sk.staticShade) {   // BF.bench 'staticShade': the same boxes with a trivial shader (what their pixel shading costs)
-      P.boxD.use().m4('uViewProj', this.viewProj); this.drawBoxes(P.boxD, this.staticBoxesView); P.box.use();
+      this.mask(false); P.boxD.use().m4('uViewProj', this.viewProj); this.drawBoxes(P.boxD, this.staticBoxesView); P.box.use(); this.mask(!this.bothMasks);
     } else if (!sk.static) { this.drawBoxes(P.box, this.staticBoxesView); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); this.drawBoxes(P.box, this.staticBagBoxes); }
     if (!sk.props) {
       for (const name in this.propSets) {
@@ -4412,10 +4448,11 @@ export class Renderer {
     this.pmark('dynamic');
     if (!sk.dynamic) {
       if (this.backFaces) { gl.disable(gl.CULL_FACE); P.box.f('uBackFaces', 1); }   // (the model lab: back faces shown, in magenta)
-      this.mask(true); P.box.v2('uMask', 0.5, 0); this.drawShapes(P.box, this.dynShapes); this.drawSheets(this.dynShapes, 0.5); this.mask(false);   // (what moves on its own: TAA's reactive mask)
-      this.drawShapes(P.box, this.viewShapes); this.drawSheets(this.viewShapes, 0);
+      this.mask(true); P.box.v2('uMask', 0.5, 0); this.drawShapes(P.box, this.dynShapes); this.drawSheets(this.dynShapes, 0.5);   // (what moves on its own: TAA's reactive mask)
+      if (this.bothMasks) this.mask(false); P.box.v2('uMask', 0, 0); this.drawShapes(P.box, this.viewShapes); this.drawSheets(this.viewShapes, 0);
       if (this.backFaces) { gl.enable(gl.CULL_FACE); P.box.f('uBackFaces', 0); }
     }
+    this.mask(false);
     this.boxCorner(null);
     this.pmark('chars');
     if (!sk.chars) { this.mask(true); this.programs.skin.use().v2('uMask', 0.7, 0); this.drawCharacters(f.chars, false); this.mask(false); }
@@ -4512,10 +4549,10 @@ export class Renderer {
     if (beams) this.applyBeams(beams);
 
     // window glass: see-through, premultiplied blend, no depth writes
-    if (this.glassView.count) {
+    if (this.glassView.count && !sk.glass) {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.CULL_FACE);
-      P.box.use(); this.setCommon(P.box, this.viewProj);
-      this.drawBoxes(P.box, this.glassView);
+      P.glass.use(); this.setCommon(P.glass, this.viewProj);
+      this.drawBoxes(P.glass, this.glassView);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
     this.pmark('particles');
@@ -4597,7 +4634,7 @@ export class Renderer {
         gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4);   // (pulled toward the eye: a pane lies just off its optic's body)
         gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);   // (one face of each pane: both blended, a thin disc's back and front overlapped in wedges; culling is on here already - the
         // weapon's pass turns it on and the arms turn it back on - so it's left on, not asked: gl.isEnabled is a synchronous round trip to Safari's GPU process)
-        P.box.use(); this.drawShapes(P.box, this.vmGlassShapes);
+        P.lens.use(); if (this.maskTex) P.lens.v2('uMask', 0.5, 1); this.setCommon(P.lens, this.vmViewProj); this.drawShapes(P.lens, this.vmGlassShapes);
         gl.disable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0, 0);
         gl.disable(gl.BLEND); gl.depthMask(true);
       }
@@ -4705,6 +4742,7 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     const ow = this.ow, oh = this.oh;   // the output's size, TAA or not: over the overviews TAA rests, but the canvas is still laid out for its upscale (setView) - drawn at the scene's size there, the picture filled the lower left alone, black round it
     gl.viewport(0, 0, ow, oh);   // (the canvas's lower-left part: its transform shows just that)
+    if (sk.unseen) gl.viewport(-4, -4, 1, 1);   // (FIRST_STEPS: nothing of it on the screen)
     P.comp.use();
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, taaOut ? taaOut.tex : this.sceneTex);
     const bloom = bloomLevels ? this.bloom[0] : null;

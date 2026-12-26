@@ -1171,7 +1171,11 @@ void main(){
   oMask = vec4(uMask.x, 0.0, 0.0, -uMask.y);
   vec3 n = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 wp = vWorld;
+#ifdef ONE_MAT
+  const int mat = ONE_MAT;   // (a program for one material alone, the others' code left out by the compiler: renderer.js PROGRAMS)
+#else
   int mat = int(vColor.a + 0.5);
+#endif
   // Emissive surfaces and vehicle glass do not use the sun shadow.
   float sun = 1.0;
   if (mat != 7 && mat != 10) sun = shadowAt(wp, n);

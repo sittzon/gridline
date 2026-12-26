@@ -69,3 +69,13 @@ test("every module worker the page starts is pinned to the page's build, and wha
     assert.deepEqual(imports(src), [], `${at}, imported by ${w}: its own imports would be asked for without a tag`);
   }
 });
+
+test("the programs the title's first picture waits for (renderer.js FIRST) are all programs there are, and leave some for later", () => {
+  const src = readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8'), at = src.indexOf('export const PROGRAMS = {');
+  const table = src.slice(at, src.indexOf('\n};', at)).replace(/\/\/.*$/gm, ''), names = new Set([...table.matchAll(/(?:^\s*|\], )(\w+): \[/gm)].map((m) => m[1]));
+  const list = (name) => [...new RegExp(`const ${name} = \\[([^\\]]+)\\]`).exec(src)[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
+  const first = list('FIRST'), more = list('FIRST_DESKTOP');
+  assert.ok(names.size > 40, String(names.size)); for (const n of [...first, ...more]) assert.ok(names.has(n), `${n} is no program`);
+  for (const n of ['box', 'terrain', 'comp', 'skin', 'glass']) assert.ok(first.includes(n), n);
+  assert.ok(names.size - first.length > 12, 'a phone has more than a dozen that can wait');
+});
