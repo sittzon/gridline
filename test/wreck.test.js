@@ -7,10 +7,10 @@ import { biomeOf } from '../shared/biomes.js';
 import { WRECK } from '../shared/wreck.js';
 import { createPlayerState, stepPlayer } from '../shared/sim.js';
 import { quantizeInput } from '../shared/protocol.js';
-import { DT } from '../shared/constants.js';
+import { DT, PLAYER } from '../shared/constants.js';
 
 const maps = [];
-for (let s = 1; s <= 100 && maps.length < 8; s++) if (biomeOf(s) === 'desert' || biomeOf(s) === 'countryside') { const m = createMap(s); if (m.wreck) maps.push([s, m]); }
+for (let s = 1; s <= 100 && maps.length < 12; s++) if (biomeOf(s) === 'desert' || biomeOf(s) === 'countryside') { const m = createMap(s); if (m.wreck) maps.push([s, m]); }
 
 test('the wreck: generated countryside and desert maps only', () => {
   assert.equal(createMap(1337).wreck, null, 'none on the classic map');
@@ -50,7 +50,7 @@ test('its cabins: shots stop at the hull from the side, and the torn ends open a
 });
 
 test('a soldier walks into each cabin through its torn end, onto its floor', () => {
-  for (const [seed, map] of maps.slice(0, 4)) {
+  for (const [seed, map] of maps) {
     const W = map.wreck, at = (u, v) => [W.x + W.c * u + W.s * v, W.z - W.s * u + W.c * v];
     for (const k of ['aft', 'fwd']) {
       const [u0, u1, v] = WRECK[k], from = k === 'aft' ? u1 + 4 : u0 - 4, to = k === 'aft' ? u1 - 6 : u0 + 6;
@@ -60,6 +60,20 @@ test('a soldier walks into each cabin through its torn end, onto its floor', () 
       for (let i = 0; i < 120; i++) stepPlayer(s, quantizeInput({ buttons: 0, yaw, pitch: 0, mx: 0, mz: 1, weapon: 0 }), map, DT);
       const du = (s.x - W.x) * W.c - (s.z - W.z) * W.s;
       assert.ok(du > u0 + 1 && du < u1 - 1, `${seed} ${k}: inside it (u ${du.toFixed(1)} in ${u0}..${u1})`);
+    }
+  }
+});
+
+test('no earth stands over a cabin\'s floor, its hull is in the ground all along, and its way in is a step', () => {
+  for (const [seed, map] of maps) {
+    const W = map.wreck, h = (u, v) => map.heightAt(W.x + W.c * u + W.s * v, W.z - W.s * u + W.c * v);
+    for (const k of ['aft', 'fwd']) {
+      const [u0, u1, v] = WRECK[k], floor = W.y[k] + WRECK.floor;
+      let over = -Infinity, gap = -Infinity;
+      for (let u = u0; u <= u1; u += 0.25) for (let q = -1.6; q <= 1.61; q += 0.2) { const g = h(u, v + q); over = Math.max(over, g - floor); if (Math.abs(q) < 0.5) gap = Math.max(gap, W.y[k] - WRECK.sink - g); }
+      assert.ok(over < 0.02, `${seed} ${k}: ${over.toFixed(2)} m of earth over its floor`);
+      assert.ok(gap < 0.05, `${seed} ${k}: its hull ${gap.toFixed(2)} m off the ground`);
+      for (const e of k === 'aft' ? [u0 - 0.4, u1 + 0.4] : [u0 - 0.4]) { const up = floor - Math.max(h(e, v - 1), h(e, v), h(e, v + 1)); assert.ok(up <= PLAYER.stepHeight + 0.01, `${seed} ${k}: a step of ${up.toFixed(2)} m`); }
     }
   }
 });

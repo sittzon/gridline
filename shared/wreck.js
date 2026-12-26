@@ -13,13 +13,13 @@ import { CLASSIC_SEEDS } from './levels.js';
 // its pieces in its own frame (u along the furrow, from the tail; v across it; metres): each a fuselage section [u0, u1,
 // v] (R m across, sunk `sink` m), the tail [u0, u1, v] (its fin `fin` m over the ground), the wing [u0, u1, v0, v1], the
 // engine [u, v]. Its footprint: u -pad..`len`+pad, v `v0`..`v1`. d: how far its middle may stand from the line between
-// the HQs' middles; clear: from any HQ / flag / spawn; flat: the most the ground may rise under one piece (cabin: under
-// a cabin section, so its torn ends stay open to walk into)
+// the HQs' middles; clear: from any HQ / flag / spawn; flat: the most the ground may rise under one piece; a cabin's: its
+// floor over its ground `floor`, the earth under it at most `under` over that, a step in of at most `up` (PLAYER.stepHeight)
 export const WRECK = {
   R: 2.0, sink: 0.6, fin: 9.5,
   tail: [0, 10, 1.4], aft: [12, 26, 0], fwd: [35, 54, -1.2], wing: [26, 33, -17, -3], engine: [45, 8],
   len: 56, v0: -19, v1: 11, pad: 3,
-  clear: { hq: 100, flag: 6, spawn: 16, road: 6, box: 0.6, tree: 0.6, wire: 3 }, flat: 3.2, cabin: 1.4, door: 0.9, step: 6,
+  clear: { hq: 100, flag: 6, spawn: 16, road: 6, box: 0.6, tree: 0.6, wire: 3 }, flat: 3.2, floor: 0.35, under: 0.28, up: 0.52, door: 0.9, step: 6,
   biomes: new Set(['countryside', 'desert']),
 };
 // its pieces' footprints [name, u0, u1, v0, v1] (the nose past the forward section's end)
@@ -81,11 +81,17 @@ export function wreckSite(data, heightAt) {
         for (let u = u0; u <= u1 + 0.01; u += (u1 - u0) / 4) for (let v = v0; v <= v1 + 0.01; v += (v1 - v0) / 2) { const [x, z] = at(u, v), h = heightAt(x, z); if (h < lo) lo = h; if (h > hi) hi = h; }
         ys[k] = lo;
         if (k !== 'aft' && k !== 'fwd') return hi - lo <= W.flat;
-        // a cabin: its torn ends open to walk into - the ground on the way in (3 m out, the 2 m round its axis) no more than
-        // `door` over its floor's ground, so a soldier standing gets under its roof
-        const v = W[k][2], ends = k === 'aft' ? [u0 - 1.5, u1 + 3] : [u0 - 3];
-        for (const ue of ends) for (let uu = ue; Math.abs(uu - ue) <= 3; uu += (ue < u0 ? -1 : 1)) for (const vv of [v - 1, v, v + 1]) { const [x, z] = at(uu, vv); if (heightAt(x, z) > lo + W.door) return false; }
-        return hi - lo <= W.cabin;
+        // a cabin sits by the highest ground under its floor, looked at every metre (five and three points a piece had let the
+        // earth come up through the floor on half the maps, by up to 0.9 m), its hull's bottom still in the ground all along
+        const [f0, f1, v] = W[k]; let top = -Infinity, low = Infinity;
+        for (let u = f0; u <= f1; u += 1) for (let q = -1.6; q <= 1.61; q += 0.8) { const [x, z] = at(u, v + q), h = heightAt(x, z); if (h > top) top = h; if (q > -0.9 && q < 0.9 && h < low) low = h; }
+        const y = ys[k] = top - W.under > lo ? top - W.under : lo;
+        if (low < y - W.sink) return false;
+        // its torn ends open to walk into: the ground on the way in (3 m out, the 2 m round its axis) no more than `door` over
+        // its floor's ground, so a soldier standing gets under its roof, and its floor no more than a step up at the end
+        for (const ue of k === 'aft' ? [u0 - 1.5, u1 + 3] : [u0 - 3]) for (let uu = ue; Math.abs(uu - ue) <= 3; uu += (ue < u0 ? -1 : 1)) for (const vv of [v - 1, v, v + 1]) { const [x, z] = at(uu, vv); if (heightAt(x, z) > y + W.door) return false; }
+        for (const ue of k === 'aft' ? [f0 - 0.4, f1 + 0.4] : [f0 - 0.4]) { let in_ = false; for (const vv of [v - 1, v, v + 1]) { const [x, z] = at(ue, vv); if (y + W.floor - heightAt(x, z) <= W.up) in_ = true; } if (!in_) return false; }
+        return true;
       });
       if (!ok) continue;
       best = { score, x: tx, z: tz, c, s, yaw, y: ys, at };
@@ -103,7 +109,7 @@ export function wreckColliders(Q) {
   const box = (u0, u1, v0, v1, y0, y1) => { const [ax, az] = Q.at(u0, v0), [bx, bz] = Q.at(u1, v1); out.push([Math.min(ax, bx), y0, Math.min(az, bz), Math.max(ax, bx), y1, Math.max(az, bz)]); };
   for (const k of ['aft', 'fwd']) {
     const [u0, u1, v] = W[k], g = Q.y[k], base = g - W.sink, top = base + 2 * R;
-    box(u0, u1, v - R + 0.4, v + R - 0.4, base, g + 0.35);   // (the floor: the cabin's, over the hold)
+    box(u0, u1, v - R + 0.4, v + R - 0.4, base, g + W.floor);   // (the floor: the cabin's, over the hold)
     box(u0, u1, v - R, v - R + 0.4, base, top - 0.5); box(u0, u1, v + R - 0.4, v + R, base, top - 0.5);   // (its sides)
     box(u0, u1, v - R + 0.4, v + R - 0.4, top - 0.5, top);   // (its roof)
   }
