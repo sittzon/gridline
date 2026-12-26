@@ -97,6 +97,7 @@ export const fxBase = () => (deviceClass() === 'desktop' ? 2048 : 1024);   // (m
 const SHADOW_FADE = 0.3;       // shortest fade of a re-cast shadow map in over the previous one (s): low sun, re-casting often
 const SHADOW_FADE_MAX = 1.6;   // longest: each fade lasts as long as the sun takes to move on a step, so they run into each other
 const LAMP_PASSES = [[false], [false, true], [true]];   // (renderer.terrainLamps: the terrain's variants to draw with)
+const VM_DEPTH = SH.VM_DEPTH;   // the weapon in hand's share of the depth buffer (weaponDepth)
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 // the smooth patch of ground round the camera (SMOOTH_GROUND in shaders.js; visual only): its half size in grid
 // cells, vertices per cell side, and the width (m) at its edge over which it eases back into the coarse mesh
@@ -606,6 +607,8 @@ export const PROGRAMS = {
   // and both without the lamps (T_NOLAMPS), for the ground no lamp reaches: all day, and most of it at night. The lamp
   // loop alone, never run (no lights at noon), made the terrain's shading 1-4.5 ms dearer at 1080p on an M1 Pro - 4.5 of
   // 5.9 looking out over the land beyond the map - however it was written (a loop of 4 or 12, unrolled, a single light)
+  // Made for the kind of land being played, once the map is known (landPrograms): snow, sand and rocky shores had cost a green
+  // map's ground a seventh of its shading for being in the program, never run
   terrainNL: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_NOLAMPS\n'],
   terrainLiteNL: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n#define T_NOLAMPS\n'],
   terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
@@ -626,7 +629,7 @@ export const PROGRAMS = {
   grassLite: [SH.GRASS_VS, SH.GRASS_FS, '#define G_LITE\n'],   // the low preset's floor of grass (grass.js FLOOR): the cover's every rule, fewer looks
   water: [SH.WATER_VS, SH.WATER_FS],
   sky: [SH.SKY_VS, SH.SKY_FS],
-  clouds: [SH.FS_TRI_VS, SH.CLOUD_FS],
+  clouds: [SH.FS_TRI_VS, SH.CLOUD_FS, '#define NOISE_T\n'],
   rain: [SH.RAIN_VS, SH.RAIN_FS],
   part: [SH.PART_VS, SH.PART_FS],
   partDown: [SH.FS_TRI_VS, SH.PART_DOWN_FS],   // the half-resolution particles' depth (renderer.halfParticles)
@@ -669,9 +672,10 @@ const programTable = (gl) => {
 const FIRST = ['leafGen', 'treeBake', 'needleGen', 'fieldGen', 'groundGen', 'terrain', 'terrainLite', 'terrainD', 'box', 'boxD', 'glass', 'sheet', 'tree', 'treeD', 'treeEq', 'grassBake', 'grassGust', 'grassLite', 'water', 'sky', 'clouds', 'part', 'splat', 'down', 'up', 'comp', 'flag', 'flagD', 'skin', 'skinD'];
 const FIRST_DESKTOP = ['grass', 'treeV', 'treeEqV', 'grassV', 'taa', 'ao', 'aoApply', 'partDown', 'partUp', 'rays', 'sunVis'];
 const NOT_ON_PHONES = ['beams', 'beamsApply', 'cone', 'taa'];   // (nor on tablets: made should one be used after all, TAA picked by hand)
+const LANDS = ['terrainNL', 'terrainLiteNL'];
 const laterShader = (name) => !FIRST.includes(name) && (deviceClass() !== 'desktop' || !FIRST_DESKTOP.includes(name));
 // (`all`: every one at once - the graphics made again in the middle of a match, whose next frame uses most of them; but a phone's still not those it never draws with)
-export const startShaders = (canvas, all = false) => startPrograms(canvas, programTable, { head: SH.withHead, later: all ? (name) => deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
+export const startShaders = (canvas, all = false) => startPrograms(canvas, programTable, { head: SH.withHead, later: all ? (name) => LANDS.includes(name) || deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
 export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)
 
 // BF.shaderTimes(): every program compiled, linked and drawn once on its own, in a context of its own, timed to a
@@ -726,6 +730,29 @@ const PASS_OFF = {
   flagCloths: { flagCloths: true }, decals: { decals: true }, foliage: { foliage: true, foliagePre: true }, grass: { grass: true }, grassNear: { grassNear: true }, ao: { ao: true }, beams: { beams: true },
   sky: { sky: true }, water: { water: true }, particles: { particles: true, rain: true }, viewmodel: { viewmodel: true }, post: { post: true, portrait: true }, rays: { post: true },
 };
+// (units past the 16 a fragment shader's own passes share, and past those prewarm() hands out)
+const PAD_UNIT = 30, NOISE_UNIT = 31;
+// The depot pads' index (padIndex): for each PAD_CELL m square the pads (x, z, yaw, kind each) that may reach into it, up to four, + 1
+const PAD_REACH = [5.75, 4.1, 5.2];   // m from its middle, by kind: a large bay's corner, a small one's, a helipad's rim, their crumbling edge with them (depotPad)
+export function padSquares(pads, size) {
+  const C = SH.PAD_CELL, N = Math.ceil(size / C), D = new Uint8Array(N * N * 4);
+  for (let i = 0; i * 4 < pads.length; i++) {
+    const x = pads[i * 4] + size / 2, z = pads[i * 4 + 1] + size / 2, r = PAD_REACH[pads[i * 4 + 3]] ?? PAD_REACH[0];
+    const at = (v) => Math.max(0, Math.min(N - 1, Math.floor(v / C)));
+    for (let j = at(z - r); j <= at(z + r); j++) for (let k = at(x - r); k <= at(x + r); k++) {
+      if (Math.hypot(Math.max(k * C - x, 0, x - (k + 1) * C), Math.max(j * C - z, 0, z - (j + 1) * C)) > r) continue;   // (the square's nearest point)
+      const o = (j * N + k) * 4;
+      for (let q = 0; q < 4; q++) if (!D[o + q]) { D[o + q] = i + 1; break; }
+    }
+  }
+  return D;
+}
+function noiseTable() {
+  const N = 256, f = (v) => v - Math.floor(v), h = new Uint8Array(N * N), D = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const a = f(x * 0.1031), b = f(y * 0.1031), d = a * (b + 33.33) + b * (a + 33.33) + a * (a + 33.33); h[y * N + x] = Math.round(f((a + d + b + d) * (a + d)) * 255); }   // (hash12)
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = (y * N + x) * 4, r = (x + 1) & 255, u = ((y + 1) & 255) * N; D[o] = h[y * N + x]; D[o + 1] = h[y * N + r]; D[o + 2] = h[u + x]; D[o + 3] = h[u + r]; }
+  return D;
+}
 export class Renderer {
   constructor(canvas, map, qualityName = 'high', title = false) {
     this.passRest = new PassRest(PASS_OFF);
@@ -781,8 +808,44 @@ export class Renderer {
     this.setQuality(qualityName, title);
   }
 
+  // The ground without the lamps, in the variant for this map's land (LAND in shaders.js: its snow and sand as constants, nothing of the
+  // level editor's), in place of the last map's; each is kept, so a rotation back to a land has it at once. Until it's
+  // compiled and has been drawn with off live play the one for any land draws, the same to look at (see NL_WAIT)
+  landPrograms() {
+    if (this._landMap === this.map || !this.map) return;
+    this._landMap = this.map;
+    const P = this.biomePal(), num = (v) => (+v || 0).toFixed(4), d = `#define LAND\n#define L_SNOW ${num(P.snow)}\n#define L_SNOWLINE ${num(P.snowLine)}\n#define L_SAND ${num(P.sand)}\n#define L_ROCKY ${num(P.rocky)}\n`;
+    if (d === this._land) return;
+    this._land = d; this._wanted = null; this._allBegun = false; this.nlWait = 0;
+    for (const k of LANDS) {
+      const [vs, fs, own] = PROGRAMS[k], made = this.lands ||= new Map();
+      let p = made.get(k + d);
+      if (!p) { p = new Program(this.gl, vs, fs, own + d, SH.withHead, true); p.name = k; made.set(k + d, p); }
+      this.programs[k] = p;
+    }
+  }
+  // which depot pads reach each PAD_CELL m square of the map, up to four, in their order (TERRAIN_FS depotPad)
+  padIndex(pads) {
+    const gl = this.gl, N = Math.ceil(MAP_SIZE / SH.PAD_CELL), D = padSquares(pads, MAP_SIZE);
+    if (this.padIx) gl.deleteTexture(this.padIx);
+    this.padIx = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + PAD_UNIT); gl.bindTexture(gl.TEXTURE_2D, this.padIx);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8UI, N, N); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  // hash12x4's table (NOISE_T in shaders.js): each cell's four corners
+  noiseTex() {
+    if (this._noiseT) return this._noiseT;
+    const gl = this.gl, t = this._noiseT = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + NOISE_UNIT); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 256, 256); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, noiseTable());
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    return t;
+  }
   // the programs the first picture could do without (laterShader), a couple at a time; called each frame once it's up
   moreShaders() {
+    this.landPrograms();
     if (this._allBegun) return;
     this._wanted ||= deviceClass() === 'desktop' ? this.programs : without(this.programs, NOT_ON_PHONES);
     this._allBegun = !startNext(this._wanted);
@@ -1203,7 +1266,7 @@ export class Renderer {
     if (!name) return null;
     const p = this.programs[name];
     const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, name === 'grassBake' ? this.grassField.warmFbo() : this.samples > 1 ? this.msFbo : this.sceneFbo);   // (the clumps' program writes integers)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, name === 'grassBake' ? this.grassField.warmFbo() : this.samples > 1 && !BLENDED[name] ? this.msFbo : this.sceneFbo);   // (the clumps' program writes integers; what's blended comes after the samples are put together)
     gl.viewport(0, 0, 1, 1);
     p.use();   // (Program.check: links it; marks it used)
     // every sampler on a unit of its own, nothing bound there (samplers of two kinds on one unit - all start on 0 - is
@@ -3130,13 +3193,12 @@ export class Renderer {
         console.warn('MSAA framebuffer incomplete, disabling MSAA');
         this.q.msaa = 0; return this.resize(true);
       }
-    } else {
-      this.depthRb = gl.createRenderbuffer();
-      gl.bindRenderbuffer(gl.RENDERBUFFER, this.depthRb);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.depthRb);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFbo);
+    this.depthRb = gl.createRenderbuffer();   // (with MSAA too: the scene goes on here once the samples are put together, resolveScene)
+    gl.bindRenderbuffer(gl.RENDERBUFFER, this.depthRb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.depthRb);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && this.hdr) {
       console.warn('HDR framebuffer unsupported, falling back to LDR');
       this.hdr = false; return this.resize(true);
@@ -3157,7 +3219,7 @@ export class Renderer {
       this.aoT = { tex, fbo };
     }
     this.sceneW = w; this.sceneH = h;
-    if (this.samples <= 1 && deviceClass() === 'desktop') {   // the scene's colour for the water's reflections (copyColour; with MSAA the resolve's own target serves)
+    if (deviceClass() === 'desktop') {   // the scene's colour for the water's reflections (copyColour)
       const rw = Math.max(1, w >> 1), rh = Math.max(1, h >> 1), tex = this.colorTex(rw, rh), fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       this.reflT = { tex, fbo, w: rw, h: rh };
@@ -3240,10 +3302,7 @@ export class Renderer {
     const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h;
     const [src, dst] = this.taaFlip ? [this.taaHist[1], this.taaHist[0]] : [this.taaHist[0], this.taaHist[1]];
     this.taaFlip = !this.taaFlip;
-    // the scene's depth, as a texture (the half particles' copy; the ambient occlusion's of this frame, from before the
-    // weapon, was no faster)
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, H.copyFbo);
-    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    this.copyDepth();   // (the scene's depth as a texture, the weapon's with it)
     // this frame's unjittered clip space to last frame's; a cut (a jump of over 4 m, or the first frame) starts afresh
     const cut = this.taaReset || !this.taaPos || Math.hypot(this.camPos[0] - this.taaPos[0], this.camPos[1] - this.taaPos[1], this.camPos[2] - this.taaPos[2]) > 4;
     (this.taaPos ||= new Float32Array(3)).set(this.camPos); this.taaReset = false;
@@ -3277,6 +3336,79 @@ export class Renderer {
   // one sample of each pixel), the estimate at half size, then the scene's colour multiplied by it, its alpha (the
   // open-sky mask) kept. On the medium and high presets until relief 3 (q.ao), Settings > Post effects' switch
   // (postFx.ao), BF.bench pass 'ao'. Called between the grass and the sky; leaves the scene's target bound
+  // The weapon in hand and the arms, their depth alone, before anything else of the scene is drawn: what they cover - the ground
+  // and the grass at the player's feet mostly, the dearest pixels there are - is then never shaded, on any GPU, and of the
+  // weapon's own overlapping parts only the surface seen is (each layer of sleeve, cuff and glove, drawn from both sides, had run
+  // the whole skin shader, on Intel graphics at night 7-10 ms). Their colour comes with the scene's
+  // solid things (weaponColour), at the same depth (BOX_VS and SKIN_VS are invariant, both discard alike). They have the nearest VM_DEPTH of the depth buffer to themselves
+  // (their lens has planes of its own), which nothing of the scene more than 5% past the camera's near plane reaches - so the
+  // scene's depth is still there for TAA and what else reads it at the frame's end: they had cleared it all, and TAA took
+  // everything behind them to be infinitely far off, how it moved as the player walked left out
+  weaponDepth(f, cam, aspect, sk) {
+    const gl = this.gl, P = this.programs;
+    this.vmDrawn = !sk.viewmodel && (this.vmShapes.on.length > 0 || !!(f.chars && f.chars.vm));
+    if (!this.vmDrawn) return;
+    mat4.perspective(this.vmProj, cam.vmFov || 0.95, aspect, 0.01, 10);
+    mat4.multiply(this.vmViewProj, this.vmProj, this.view);
+    gl.depthRange(0, VM_DEPTH); gl.colorMask(false, false, false, false);
+    gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
+    P.boxD.use().m4('uViewProj', this.vmViewProj).f('uSway', 0); this.drawShapes(P.boxD, this.vmShapes);
+    const { fv, C, FA, AM } = this.vmArms(f);
+    if (AM) {
+      const PD = P.skinD; PD.use().m4('uViewProj', this.vmViewProj).i('uRow', fv.row);
+      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); PD.i('uBones', 6);
+      gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, FA ? FA.albedo : C.albedo); PD.i('uAlbedo', 7);
+      gl.disable(gl.CULL_FACE); gl.bindVertexArray(AM.vao); gl.drawElements(gl.TRIANGLES, AM.count, AM.type, 0);
+      this.stats.draws++;
+    }
+    gl.colorMask(true, true, true, true); gl.depthRange(0, 1);
+  }
+  // The weapon's colour and the arms', at the depth laid down first (weaponDepth), among the solid things of the scene: before the samples are
+  // put together (resolveScene), so their edges have MSAA. What's blended over the scene after - water, smoke, rain - and
+  // the occlusion are kept off them by that depth (pastWeapon where a pass covers the whole screen)
+  weaponColour(f) {
+    const gl = this.gl, P = this.programs;
+    gl.depthRange(0, VM_DEPTH);
+    gl.enable(gl.CULL_FACE);
+    this.mask(true); if (this.maskTex) { P.box.use().v2('uMask', 0.5, 1); P.skin.use().v2('uMask', 0.5, 1); }   // (held to the camera; no mask without TAA)
+    P.box.use(); this.setCommon(P.box, this.vmViewProj);
+    this.drawShapes(P.box, this.vmShapes); this.drawSheets(this.vmShapes, 0.5, this.vmViewProj, 1);
+    const { fv, C, FA, AM } = this.vmArms(f);
+    if (AM) {   // the player's own sleeves and hands, skinned and posed onto the weapon
+      const PS = this.programs.skin; PS.use(); this.setCommon(PS, this.vmViewProj);
+      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); PS.i('uBones', 6);
+      gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, FA ? FA.albedo : C.albedo); PS.i('uAlbedo', 7);
+      gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, FA ? FA.normal : C.normal); PS.i('uNormalMap', 8);
+      const T = TEAM_KIT[fv.team] || TEAM_KIT[0];
+      PS.i('uRow', fv.row).v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band).i('uFaction', fv.team === 1 ? 1 : 0);
+      if (this.lodLive) PS.v4('uLodTint', this.highlight?.arms ? hlPulse() : this.highlight ? HL_DIM : NO_TINT);   // (not a soldier's tint left on the program)
+      PS.f('uMud', 0); gl.uniform4fv(PS.u('uMarks[0]'), NO_MARKS);   // (the player's own arms: clean)
+      PS.f('uFaceOn', faceCfg.off ? 0 : 1).v4('uFaceTone', PLAIN_FACE.tone).v4('uFacePaint', PLAIN_FACE.paint).v3('uEyeL', NO_EYE).v3('uEyeR', NO_EYE).f('uFaceMade', 0);   // (the player's own hands)
+      gl.disable(gl.CULL_FACE);
+      gl.bindVertexArray(AM.vao); gl.drawElements(gl.TRIANGLES, AM.count, AM.type, 0);
+      this.stats.draws++; this.stats.tris += AM.count / 3;
+      gl.enable(gl.CULL_FACE);
+    }
+    gl.disable(gl.CULL_FACE); gl.depthRange(0, 1);
+    this.mask(false);
+  }
+  // a pass over the whole screen kept off the weapon: its triangle at the far end of the weapon's part of the depth buffer, so only what lies past that takes it
+  pastWeapon(on) { const gl = this.gl; if (on) { gl.enable(gl.DEPTH_TEST); gl.depthRange(VM_DEPTH, VM_DEPTH); } else gl.depthRange(0, 1); }
+  // With MSAA: its samples put together, colour and depth, once everything solid and the sky are drawn, and the rest of the frame - the occlusion,
+  // the water, the panes, the smoke, the rain, none of which has edges of its own to smooth - drawn on the one sample. The
+  // scene's target is left for the occlusion there in any case, and coming back to a multisampled one had a tiled GPU (every
+  // Apple device, every phone) write it all out and read it all in again, twice: ~100 MB each way at 1885 x 1100 with 4 samples
+  resolveScene() {
+    const gl = this.gl, w = this.w, h = this.h;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.msFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.sceneFbo);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFbo);
+  }
+  // whose arms, and which: a mesh of their own once its maps are in (BF.renderer.fpOld = true: the body's, to compare)
+  vmArms(f) {
+    const fv = f.chars && f.chars.vm, C = fv && this.chars && this.chars.classes[fv.cls], FA = C && !this.fpOld && this.fpArms(C);
+    return { fv, C, FA, AM: FA || (C && C.arms) };
+  }
   // The deploy screen's soldier (docs/polish-plan.md 4a; main.js portraitSoldier): his row in the frame's soldiers and
   // his weapon's instances (portraitShapes) drawn at twice the size into a target of their own, by a camera framing him
   // and under a studio light of their own - the day's at noon, the sun from the front and a little to one side, no
@@ -3353,16 +3485,15 @@ export class Renderer {
   // none from relief 3), desktops alone, and only with water in view that isn't ice; the scene's colour and depth are
   // copied while its target is left for the occlusion. Settings > Post effects (postFx.reflect), BF.bench pass 'reflect'
   planReflect(f, sk) {
-    if (!this.q.reflect || (this.postFx || POST_DEFAULTS).reflect === false || sk.reflect || sk.water || f.overhead || this.under || !this.hdr || !this.halfPart || !this.map || (this.samples <= 1 && !this.reflT)) return 0;
+    if (!this.q.reflect || (this.postFx || POST_DEFAULTS).reflect === false || sk.reflect || sk.water || f.overhead || this.under || !this.hdr || !this.halfPart || !this.map || !this.reflT) return 0;
     if ((this.beamDevice || deviceClass()) !== 'desktop' || this.biomePal().snow > 0 || !this.waterShown(sk)) return 0;
     return this.q.reflect;
   }
-  copyColour() {   // the scene's colour copied out, for the water: a multisampled one resolved where the frame's end will resolve it again, else at half size
-    const gl = this.gl, w = this.w, h = this.h, ms = this.samples > 1, T = ms ? null : this.reflT;
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms ? this.msFbo : this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, ms ? this.sceneFbo : T.fbo);
-    if (ms) gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    else gl.blitFramebuffer(0, 0, w, h, 0, 0, w >> 1, h >> 1, gl.COLOR_BUFFER_BIT, gl.LINEAR);
-    this.reflSrc = ms ? { tex: this.sceneTex, u: w / this.sceneW, v: h / this.sceneH } : { tex: T.tex, u: (w >> 1) / T.w, v: (h >> 1) / T.h };
+  copyColour() {   // the scene's colour copied out at half size, for the water, which is drawn into it
+    const gl = this.gl, w = this.w, h = this.h, T = this.reflT;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.fbo);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w >> 1, h >> 1, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    this.reflSrc = { tex: T.tex, u: (w >> 1) / T.w, v: (h >> 1) / T.h };
   }
   // the wet tiles the view holds, into the water's index list (once a frame); whether there are any
   waterShown(sk = this.skip || {}) {
@@ -3381,7 +3512,7 @@ export class Renderer {
     const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h, E = this.E;
     if (!H || !this.aoT) return;
     this.pmark(ao ? 'ao' : beams ? 'beams' : 'water');
-    const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1), scene = this.samples > 1 ? this.msFbo : this.sceneFbo;
+    const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1), scene = this.sceneFbo;
     if (refl) this.copyColour();
     this.copyDepth();
     const Pr = this.proj;
@@ -3398,11 +3529,11 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, scene); gl.viewport(0, 0, w, h);
-    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE);   // (colour times the occlusion; alpha as it was)
+    this.pastWeapon(true); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE);   // (colour times the occlusion; alpha as it was)
     gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, this.aoT.tex);
     P.aoApply.use().i('uDepth', 12).i('uAO', 13).i2('uHalfMax', hw - 1, hh - 1).v2('uNearFar', this.nearFar[0], this.nearFar[1]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND); this.pastWeapon(false);
   }
   // Sun beams (beams.js, BEAMS_FS / BEAMS_APPLY_FS): planBeams says whether the frame has any, marchBeams works them out
   // into the half-size particles' target (free until the particles) while the scene's target is already left for the
@@ -3459,9 +3590,12 @@ export class Renderer {
     }
     gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
   }
-  copyDepth() {   // the scene's depth copied out (a multisampled one resolved to one sample of each pixel)
+  // the scene's depth copied out, once a frame: nothing drawn after the solid things writes any
+  copyDepth() {
+    if (this.depthAt === this.frameNo) return;
+    this.depthAt = this.frameNo;
     const gl = this.gl, w = this.w, h = this.h;
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.halfPart.copyFbo);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.halfPart.copyFbo);
     gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
   }
   marchBeams(plan) {   // (the depth copied, depth test and writes and blending off; leaves its own target bound)
@@ -3485,14 +3619,14 @@ export class Renderer {
     if (B && B[2] <= B[0]) return;   // (cones, none of them in view after all)
     this.pmark('beams');
     if (B) { gl.enable(gl.SCISSOR_TEST); gl.scissor(B[0] * d, B[1] * d, (B[2] - B[0]) * d, (B[3] - B[1]) * d); }
-    gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE); gl.disable(gl.DEPTH_TEST);   // (light added; alpha, the open-sky mask, as it was)
+    gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE); this.pastWeapon(true);   // (light added; alpha, the open-sky mask, as it was)
     gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
     gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, H.tex);
     P.beamsApply.use().i('uDepth', 12).i('uBeams', 13).i2('uMaxB', Math.ceil(this.w / d) - 1, Math.ceil(this.h / d) - 1).i('uDiv', d).v2('uNearFar', this.nearFar[0], this.nearFar[1])
       .v3('uCol', B ? [1, 1, 1] : [S[0], S[1] * 0.96, S[2] * 0.88]).f('uCap', B ? CONES.cap : BEAMS.cap);
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (B) gl.disable(gl.SCISSOR_TEST);
-    gl.enable(gl.DEPTH_TEST); gl.activeTexture(gl.TEXTURE0);
+    this.pastWeapon(false); gl.activeTexture(gl.TEXTURE0);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.stats.draws++;
   }
@@ -3514,12 +3648,14 @@ export class Renderer {
     }
     this.halfUsed = true;
     const H = this.halfPart, w = this.w, h = this.h, hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1);
-    const scene = this.samples > 1 ? this.msFbo : this.sceneFbo;
+    const scene = this.sceneFbo;
     const [x0, y0, x1, y1] = box;   // full-size pixels, even
-    // the scene's depth, copied (a multisampled one resolved to one sample of each pixel)
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, H.copyFbo);
-    const bx1 = Math.min(w, x1), by1 = Math.min(h, y1);   // (just the puffs' box)
-    gl.blitFramebuffer(x0, y0, bx1, by1, x0, y0, bx1, by1, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    // the scene's depth, copied
+    if (this.depthAt !== this.frameNo) {   // (the occlusion's, else just the puffs' box)
+      const bx1 = Math.min(w, x1), by1 = Math.min(h, y1);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, H.copyFbo);
+      gl.blitFramebuffer(x0, y0, bx1, by1, x0, y0, bx1, by1, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    }
     // the half target: cleared, given the farthest depth of each 2x2
     gl.bindFramebuffer(gl.FRAMEBUFFER, H.fbo);
     gl.viewport(0, 0, hw, hh);
@@ -3538,12 +3674,12 @@ export class Renderer {
     // laid over the scene
     gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
     gl.viewport(0, 0, w, h); gl.scissor(x0, y0, x1 - x0, y1 - y0);
-    gl.disable(gl.DEPTH_TEST);
+    this.pastWeapon(true);
     gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, H.depth);
     gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, H.tex); gl.activeTexture(gl.TEXTURE0);
     P.partUp.use().i('uDepth', 12).i('uHalfDepth', 13).i('uPart', 14).i2('uHalfMax', hw - 1, hh - 1).v2('uNearFar', this.nearFar[0], this.nearFar[1]);
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.disable(gl.SCISSOR_TEST); gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.SCISSOR_TEST); this.pastWeapon(false);
     // the rest, full size
     P.part.use().i('uPartSplit', 2);
     gl.bindVertexArray(this.parts.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, pc);
@@ -3582,7 +3718,8 @@ export class Renderer {
     // phones: the dome's ray march was a tenth of their frame, and clouds drift too slowly to show the slower refresh)
     const bands = size <= 512 ? 8 : 4;
     if (!D.full) { const h = Math.ceil(size / bands); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, (D.band % bands) * h, size, h); D.band = (D.band + 1) % bands; }
-    P.clouds.use(); this.setCommon(P.clouds, this.viewProj);
+    P.clouds.use(); this.setCommon(P.clouds, this.viewProj); P.clouds.i('uNoiseT', NOISE_UNIT);
+    { const t = this.noiseTex(); gl.activeTexture(gl.TEXTURE0 + NOISE_UNIT); gl.bindTexture(gl.TEXTURE_2D, t); gl.activeTexture(gl.TEXTURE0); }
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.SCISSOR_TEST); gl.enable(gl.DEPTH_TEST);
     D.full = false;
@@ -4068,7 +4205,7 @@ export class Renderer {
     this.gpu.mark(null); this.passNow = null; this.mainPass = false;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo); this.mask(false);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
-    gl.colorMask(true, true, true, true); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.cullFace(gl.BACK); gl.polygonOffset(0, 0);
+    gl.colorMask(true, true, true, true); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.depthRange(0, 1); gl.cullFace(gl.BACK); gl.polygonOffset(0, 0);
     for (const c of [gl.BLEND, gl.POLYGON_OFFSET_FILL, gl.SCISSOR_TEST, gl.SAMPLE_ALPHA_TO_COVERAGE, gl.CULL_FACE]) gl.disable(c);
   }
   render(f) {
@@ -4365,6 +4502,7 @@ export class Renderer {
     gl.clearColor(0.5, 0.6, 0.7, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     if (this.maskTex) { gl.drawBuffers(MASK_ON); gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]); gl.drawBuffers(MASK_OFF); }
+    this.pmark('viewmodel'); this.weaponDepth(f, cam, aspect, sk); this.pmark('terrain');
     // Depth first: the buildings drawn once with a shader that writes only depth, before anything is shaded - each
     // pixel then runs the costly material shader for the one surface it shows: not for every floor, partition and
     // roof layer behind a wall (they were shaded and then covered: in a town street the buildings' pass cost several
@@ -4385,7 +4523,7 @@ export class Renderer {
       this.padData = new Float32Array(96);   // (the depots: up to 24 pads, LIMITS.pads in server/mapcheck.js and the shader's uPads[24]; the cable car cabins and the jeeps parked out by buildings have none)
       const pads = (this.map.vehicleSpawns || []).filter((sp) => sp.type !== 3 && !sp.field).slice(0, 24);
       pads.forEach((sp, i) => this.padData.set([sp.x, sp.z, sp.yaw, PAD_KIND[sp.type] ?? 1], i * 4));
-      this.padCount = pads.length;
+      this.padCount = pads.length; this.padIndex(this.padData.subarray(0, pads.length * 4));
       // the chunks a pad reaches (~7 m from its centre) are drawn with the pad variant
       const R = 8;
       for (const c of this.terrain.chunks) {
@@ -4395,7 +4533,7 @@ export class Renderer {
     }
     // puddles need standing water: smoothstep(0.35, 0.8, uWet) in the shader is zero below 0.35
     const wet = (E.wet > 0.35 && !this.biomePal().snow) !== !!sk.terrainWetSwap;   // (no rain puddles on snow)   // BF.bench 'terrainWetSwap': the other variant, to compare
-    const lite = !!this.q.terrainLite !== !!sk.terrainLiteSwap;
+    const lite = !!this.q.terrainLite !== !!sk.terrainLiteSwap, ed = this.showCombatLine || this.overlay.some((v) => v > 0);   // (ed: the level editor's overlays)
     this.updateSmoothPatch();
     if (sk.terrainShade) { P.terrainD.use().m4('uViewProj', this.viewProj); this.bindHeightF(P.terrainD); gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) { this.drawTerrainChunks(null); this.drawSmoothPatch(P.terrainD); } }   // BF.bench: same triangles, trivial shading
     // (a third pass: the land beyond the combat area, the ring, with the terrain's own variant - the lite one alone
@@ -4406,7 +4544,7 @@ export class Renderer {
       if (ringPass ? this.lampRing !== lamps : !this.lampChunksIn(pads, lamps)) continue;
       // (the variant without comes after the first picture and is drawn with once off live play first, prewarm: till then the one with
       // them draws it all, the same to look at; at most NL_WAIT frames, should there be no such moment)
-      const NL = li ? P.terrainLiteNL : P.terrainNL, full = lamps || !(NL.used || (NL.ready() && (this.nlWait = (this.nlWait || 0) + 1) > NL_WAIT));
+      const NL = li ? P.terrainLiteNL : P.terrainNL, full = lamps || ed || !(NL.used || (NL.ready() && (this.nlWait = (this.nlWait || 0) + 1) > NL_WAIT));
       const PT = full ? (li ? P.terrainLite : P.terrain) : NL;
       PT.use(); this.setCommon(PT, this.viewProj); this.bindHeightF(PT);
       PT.i('uPuddles', wet ? 1 : 0);
@@ -4416,7 +4554,7 @@ export class Renderer {
       gl.uniform3fv(PT.u('uPal[0]'), this.biomePal().ground);
       gl.uniform4fv(PT.u('uOverlay'), this.overlay);   // (the level editor's; zeros in the game)
       gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, this.overlayTex()); PT.i('uEdTex', 10);
-      if (pads) gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', pads ? this.padCount : 0);
+      if (pads) gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', pads ? this.padCount : 0).i('uPadIx', PAD_UNIT); gl.activeTexture(gl.TEXTURE0 + PAD_UNIT); gl.bindTexture(gl.TEXTURE_2D, this.padIx);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
       PT.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
       gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); PT.i('uDetail', 4);
@@ -4506,16 +4644,20 @@ export class Renderer {
       this.coverage(false, false);
     }
 
-    const aoOn = this.q.ao && (this.postFx || POST_DEFAULTS).ao !== false && !sk.ao && !f.overhead, sun = this.planBeams(f, cam, sk), beams = sun || this.planCones(f, cam, sk);
-    if (sun && this.cones?.k > 0) conePlan(this.cones, { off: true }, 0);   // (day again: the lamps' cones start from nothing next time)
-    const refl = this.planReflect(f, sk);
-    if (aoOn || beams || refl) this.drawAO(aoOn, beams, refl);
+    if (this.vmDrawn) { this.pmark('viewmodel'); this.weaponColour(f); }
     this.pmark('sky');
     P.sky.use(); this.setCommon(P.sky, this.viewProj); P.sky.m4('uInvViewProj', this.invViewProj).v3('uMoonDir', E.moon);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.cloudDome.tex); P.sky.i('uClouds', 3);
     gl.depthMask(false);
     gl.bindVertexArray(this.fsTri); if (!sk.sky) gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const rehearsed = this.rehearsal?.end(!f.overhead);   // (the scene's solid part, all that's drawn with MSAA)
+    if (this.samples > 1) this.resolveScene();
 
+    const aoOn = this.q.ao && (this.postFx || POST_DEFAULTS).ao !== false && !sk.ao && !f.overhead, sun = this.planBeams(f, cam, sk), beams = sun || this.planCones(f, cam, sk);
+    if (sun && this.cones?.k > 0) conePlan(this.cones, { off: true }, 0);   // (day again: the lamps' cones start from nothing next time)
+    const refl = this.planReflect(f, sk);
+    if (aoOn || beams || refl) this.drawAO(aoOn, beams, refl);
+    gl.depthMask(false);
     this.pmark('water');
     // alpha keeps meaning "solid" for the light-shaft mask: dst.a = src.a + dst.a * (1 - src.a)
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -4579,55 +4721,8 @@ export class Renderer {
     gl.depthMask(true);
 
     this.pmark('viewmodel');
-    this.vmDrawn = !sk.viewmodel && (this.vmShapes.on.length > 0 || !!(f.chars && f.chars.vm));   // (the depth of field's aim needs the scene's depth cleared under it)
-    if (this.vmDrawn) {
-      gl.clear(gl.DEPTH_BUFFER_BIT);
-      mat4.perspective(this.vmProj, cam.vmFov || 0.95, aspect, 0.01, 10);
-      mat4.multiply(this.vmViewProj, this.vmProj, this.view);
-      gl.enable(gl.CULL_FACE);
-      // a depth pre-pass for the weapon, as for the buildings (BOX_VS is invariant, so both passes land on the same
-      // depth): its parts overlap, and each covered pixel ran the full material and every light - at night in town
-      // on Intel integrated graphics the pass took 7-10 ms against 2-3 by day. Not on Apple GPUs (vmPrepass); skip
-      // 'vmNoPrepass' leaves it out to compare. The picture is the same either way (checked: no difference past noise)
-      const vmPre = this.vmPrepass && !sk.vmNoPrepass;
-      if (vmPre) {
-        gl.colorMask(false, false, false, false);
-        P.boxD.use().m4('uViewProj', this.vmViewProj).f('uSway', 0); this.drawShapes(P.boxD, this.vmShapes);
-        gl.colorMask(true, true, true, true);   // (the scene's depth test is LEQUAL: the shading pass passes on equal depth)
-      }
-      this.mask(true); if (this.maskTex) { P.box.use().v2('uMask', 0.5, 1); this.programs.skin.use().v2('uMask', 0.5, 1); P.part.use().v2('uMask', 0.8, 1); }   // (held to the camera; no mask without TAA)
-      P.box.use(); this.setCommon(P.box, this.vmViewProj);
-      this.drawShapes(P.box, this.vmShapes); this.drawSheets(this.vmShapes, 0.5, this.vmViewProj, 1);
-      const fv = f.chars && f.chars.vm, C = fv && this.chars && this.chars.classes[fv.cls];
-      const FA = C && !this.fpOld && this.fpArms(C), AM = FA || (C && C.arms);   // (their own mesh once its maps are in; BF.renderer.fpOld = true: the body's, to compare)
-      if (AM) {   // the player's own sleeves and hands, skinned and posed onto the weapon
-        // a depth pre-pass, as the weapon's (vmPrepass: not on Apple GPUs): the arms are drawn from both sides (a sleeve is
-        // open at its cut) and their layers - sleeve, cuff, glove - overlap, so each covered pixel ran the whole skin
-        // shader again; with their depth laid first only the surface seen is shaded (SKIN_VS is invariant, so both
-        // passes land on the same depth, and both discard where the albedo's alpha does)
-        if ((this.armsPrepass ?? this.vmPrepass) && !sk.vmNoPrepass) {   // (BF.renderer.armsPrepass: this alone on or off, to compare - vmPrepass also switches the foliage's, whose program an Apple GPU doesn't have)
-          const PD = this.programs.skinD; PD.use().m4('uViewProj', this.vmViewProj).i('uRow', fv.row);
-          gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); PD.i('uBones', 6);
-          gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, FA ? FA.albedo : C.albedo); PD.i('uAlbedo', 7);
-          gl.colorMask(false, false, false, false); gl.disable(gl.CULL_FACE);
-          gl.bindVertexArray(AM.vao); gl.drawElements(gl.TRIANGLES, AM.count, AM.type, 0);
-          gl.colorMask(true, true, true, true); gl.enable(gl.CULL_FACE);
-          this.stats.draws++;
-        }
-        const PS = this.programs.skin; PS.use(); this.setCommon(PS, this.vmViewProj);
-        gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); PS.i('uBones', 6);
-        gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, FA ? FA.albedo : C.albedo); PS.i('uAlbedo', 7);
-        gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, FA ? FA.normal : C.normal); PS.i('uNormalMap', 8);
-        const T = TEAM_KIT[fv.team] || TEAM_KIT[0];
-        PS.i('uRow', fv.row).v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band).i('uFaction', fv.team === 1 ? 1 : 0);
-        if (this.lodLive) PS.v4('uLodTint', this.highlight?.arms ? hlPulse() : this.highlight ? HL_DIM : NO_TINT);   // (not a soldier's tint left on the program)
-        PS.f('uMud', 0); gl.uniform4fv(PS.u('uMarks[0]'), NO_MARKS);   // (the player's own arms: clean)
-        PS.f('uFaceOn', faceCfg.off ? 0 : 1).v4('uFaceTone', PLAIN_FACE.tone).v4('uFacePaint', PLAIN_FACE.paint).v3('uEyeL', NO_EYE).v3('uEyeR', NO_EYE).f('uFaceMade', 0);   // (the player's own hands)
-        gl.disable(gl.CULL_FACE);
-        gl.bindVertexArray(AM.vao); gl.drawElements(gl.TRIANGLES, AM.count, AM.type, 0);
-        this.stats.draws++; this.stats.tris += AM.count / 3;
-        gl.enable(gl.CULL_FACE);
-      }
+    if (this.vmDrawn && (this.vmGlassShapes.on.length || f.vmParts?.count)) {   // the weapon's own glass and its flash, over everything (weaponColour drew the rest of it)
+      gl.depthRange(0, VM_DEPTH); this.mask(true); if (this.maskTex) P.part.use().v2('uMask', 0.8, 1);
       if (this.vmGlassShapes.on.length) {   // the optics' glass (MAT.LENS): over the weapon, blended - mostly clear, the
         // coating's tint and the sky's reflection toward a grazing look; alpha kept as the scene's (the open-sky mask)
         gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);   // (BOX_FS writes premultiplied colour)
@@ -4650,17 +4745,13 @@ export class Renderer {
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, vc);
         gl.disable(gl.BLEND); gl.depthMask(true);
       }
+      gl.depthRange(0, 1);
     }
     this.mask(false);
-    if (this.rehearsal?.end(!f.overhead)) { this.smooth.add(this.rehearsal.samples); this.applyQuality(); }   // (the targets follow with the next frame)
+    if (rehearsed) { this.smooth.add(this.rehearsal.samples); this.applyQuality(); }   // (the targets follow with the next frame)
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.DEPTH_TEST);
 
-    if (this.samples > 1) {
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.msFbo);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.sceneFbo);
-      gl.blitFramebuffer(0, 0, this.w, this.h, 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    }
     const taaOut = this.taaOn ? this.taaResolve(f) : null;   // (the scene as the composite shows it: TAA's output, or the scene itself)
 
     // ---- bloom ----
@@ -4762,17 +4853,13 @@ export class Renderer {
     // the biome's and hour's mood over the grade (moodFor; BF.renderer.moodOff = true: the grade alone, to compare)
     const MD = this.moodNow = moodFor(this.map?.biome, E, this.moodNow);
     P.comp.v4('uMood', this.moodOff ? [1, 0, 0, 0] : MD.mood).v3('uMoodLo', MD.lo).v3('uMoodHi', MD.hi).v3('uMoodNight', MD.night);
-    // depth of field (post.dof: { aim, world, focus }; COMPOSITE_FS dof): the scene's depth copied as TAA copies it
-    // (after the weapon: its pixels the only ones not at 1), unless TAA has just done so; units 4
+    // depth of field (post.dof: { aim, world, focus }; COMPOSITE_FS dof): the scene's depth as a texture (copyDepth),
+    // the weapon told by its own part of it; unit 4
     const DF = post.dof, aimK = DF && this.vmDrawn ? DF.aim || 0 : 0, worldK = DF && !this.vmDrawn ? DF.world || 0 : 0;
     const dofOn = (aimK > 0.01 || worldK > 0.01) && !!this.halfPart && !this.dofOff && !compositeLite;   // (the lite composite skips it: no depth copy for nothing - a store of the depth on a tiled GPU every aimed frame)
     if (dofOn) {
       const H = this.halfPart;
-      if (!taaOut) {
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, H.copyFbo);
-        gl.blitFramebuffer(0, 0, this.w, this.h, 0, 0, this.w, this.h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      }
+      this.copyDepth(); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy); gl.activeTexture(gl.TEXTURE0);
       const Pr = this.proj, Vm = this.vmProj;
       P.comp.i('uDepthT', 4).v2('uDepthVp', this.w / this.W, this.h / this.H).v4('uDofZ', [Pr[10], Pr[14], Vm[10], Vm[14]]);

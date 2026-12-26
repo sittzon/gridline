@@ -1,3 +1,6 @@
+// The part of the depth buffer, its nearest, that the weapon in hand and the arms have to themselves (renderer.weaponDepth)
+export const VM_DEPTH = 0.05;
+export const PAD_CELL = 1.25;   // m a square of the depot pads' index (renderer.padIndex)
 // GLSL sources. All world shaders share COMMON (lighting, shadows, fog, sky, weather).
 export const NOISE = /* glsl */ `
 float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -6,10 +9,15 @@ vec2 hash22(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); p
 // hash12 of a cell's four corners (i, +x, +y, +xy) at once, the same values: hash12's p3 is (a, b, a), so its dot is
 // a(b + k) + b(a + k) + a(a + k). Direct3D's compiler (ANGLE on Windows) inlines every vnoise - BOX_FS has ~200 -
 // and works in vec4s: four scalar hash12s were ~3x the instructions, and the bulk of BOX_FS's 30 s first compile there.
+#ifdef NOISE_T   // the same from a table of 256 x 256 cells (renderer.noiseTex), over again past them: for a shader that is nearly all noise (the clouds', a third less)
+uniform highp sampler2D uNoiseT;
+vec4 hash12x4(vec2 i){ return texelFetch(uNoiseT, ivec2(i) & 255, 0); }
+#else
 vec4 hash12x4(vec2 i){
   vec4 a = fract((i.x + vec4(0, 1, 0, 1)) * .1031), b = fract((i.y + vec4(0, 0, 1, 1)) * .1031);
   vec4 d = a * (b + 33.33) + b * (a + 33.33) + a * (a + 33.33);
   a += d; return fract((a + (b + d)) * a); }   // (hash12's order: a + (b + d), not (a + b) + d: fract magnifies the last bit)
+#endif
 float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.-2.*f); vec4 h = hash12x4(i);
   return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y); }
 // value noise and its gradient (d/dp.x, d/dp.y) from the same four hashes
@@ -54,10 +62,14 @@ uniform vec3 uCelestial;   // actual sun direction (for sky glow)
 uniform vec3 uCamPos;
 uniform float uTime;
 uniform float uNight, uCloud, uWet, uRain;
+#ifdef LAND   // made for one kind of land (renderer.landPrograms): what it hasn't got isn't in the shader at all
+const float uSnow = L_SNOW, uSnowLine = L_SNOWLINE, uSand = L_SAND, uRocky = L_ROCKY;
+#else
 uniform float uSnow;       // the biome's snow cover (0 none .. 1 deep winter): ground, roofs, crowns, ledges
 uniform float uSnowLine;   // summer: the height (m) above which the peaks keep their snow (0: none)
 uniform float uSand;       // the biome's sand (0 none .. 1 desert): drifted over the flat ground, on ledges and in the corners
 uniform float uRocky;      // 1: a coast (map.coast) - its shore rock ledges and shingle, not sand
+#endif
 uniform vec4 uWind;        // dir.x, dir.z, speed, gust phase
 uniform vec4 uDrift;       // wind travel so far, integrated each frame from the eased wind: xy = dir * t, zw = dir * speed * t
                            // (never wind * uTime: every change of wind would jump everything it moves)
@@ -417,6 +429,7 @@ uniform sampler2D uFields;    // baked map-wide noise fields (FIELDGEN_FS): mead
 uniform sampler2D uVeg;       // where the vegetation stands (bakeVegetation): r conifer canopy, g broadleaf canopy, b bushes
 uniform vec4 uPads[24];        // (LIMITS.pads in server/mapcheck.js) vehicle depots: x, z, yaw, kind (renderer.js PAD_KIND: 0 large asphalt bay, 1 small, 2 helipad)
 uniform int uPadCount;
+uniform float uMapSize;
 uniform bool uPuddles;   // rain puddles (wet weather, not on snow): in every variant, switched here (a variant of their own
                          // had been one more program to compile, and measured no dearer dry on an M1: renderer.js)
 float puddleCoverage(vec2 p, float churn, float pad, float town, float rut, float slope) {
@@ -425,14 +438,17 @@ float puddleCoverage(vec2 p, float churn, float pad, float town, float rut, floa
 }
 // Depot pad decal at p: returns paint/surface colour in rgb and coverage in a. Every terrain variant has it; only the
 // chunks round the bases draw with uPadCount above 0 (a variant of their own each, these were three more programs to
-// compile: 100-450 ms apiece at first use in Safari)
+// compile: 100-450 ms apiece at first use in Safari). uPadIx: which pads reach each PAD_CELL m of the map (renderer.padIndex),
+// their numbers + 1, 0 none - going through all of an HQ's for every pixel round it was a tenth of the ground's cost there
+uniform highp usampler2D uPadIx;
 vec4 depotPad(vec2 p, float n3, float tone){
   vec4 best = vec4(0.0);
-  for (int i = 0; i < 24; i++) {
-    if (i >= uPadCount) break;
+  uvec4 ix = texelFetch(uPadIx, ivec2((p + uMapSize * 0.5) * ${1 / PAD_CELL}), 0);
+  for (int k = 0; k < 4; k++) {
+    int i = int(ix[k]) - 1;
+    if (i < 0) break;
     vec4 P = uPads[i];
     vec2 d = p - P.xy;
-    if (dot(d, d) > 49.0) continue;
     float cy = cos(P.z), sy = sin(P.z);
     vec2 q = vec2(d.x * cy - d.y * sy, -(d.x * sy + d.y * cy));      // x: vehicle right, y: vehicle forward
     float edgeN = (vnoise(p * 1.7 + float(i) * 3.1) - 0.5) * 0.35;  // crumbling edge
@@ -467,7 +483,6 @@ vec4 depotPad(vec2 p, float n3, float tone){
   }
   return best;
 }
-uniform float uMapSize;
 // ---- the HD texture pack (Settings > Graphics > HD textures, public/js/hdtex.js): photographed surfaces ----
 // Each layer is a slice of two arrays: its albedo (sRGB) and its normal's x, y (DirectX's: +x along u, +y along v)
 // with its height in blue. uHdL: per layer its mean colour (linear) and 1 / the metres one repeat covers. The ground's
@@ -1027,7 +1042,9 @@ void main(){
   } else
   lit = snowLitSh(lit, col, n, wp, snowAmt, p, sun);
   vec3 outL = fog(lit, wp);
+#ifndef LAND   // (the level editor's alone: drawn there by the ground made for any land)
   if (uOverlay.x + uOverlay.y + uOverlay.z + uOverlay.w + uLine > 0.0) outL = editorOverlay(outL, vWorld, normalize(vNormal));
+#endif
   outColor = vec4(outL, 1.0);
 }`;
 
@@ -3376,7 +3393,7 @@ vec3 viewAt(ivec2 p) {
 void main(){
   ivec2 p = ivec2(gl_FragCoord.xy) * 2;
   float d = texelFetch(uDepth, clamp(p, ivec2(0), uMax), 0).r;
-  if (d >= 0.99999) { outColor = vec4(1.0, 1e5, 1.0, 1.0); return; }
+  if (d >= 0.99999 || d < ${VM_DEPTH}) { outColor = vec4(1.0, d < 0.5 ? 0.0 : 1e5, 1.0, 1.0); return; }   // (the sky; the weapon in hand)
   vec3 P = viewAt(p);
   // the surface's normal from its neighbours, each way the nearer one (a silhouette's far side would bend it)
   vec3 r = viewAt(p + ivec2(2, 0)) - P, l = P - viewAt(p - ivec2(2, 0));
@@ -3506,11 +3523,13 @@ void main(){
     if (i >= uSteps) break;
     float u = (float(i) + n) / N;
     vec3 q = uCamPos + dir * (D * u * (0.4 + 0.6 * u));
+    float w = uAir.y > 0.0 ? mix(air.x, air.y, indoors(q)) : air.x;
+    if (w <= 0.0) continue;   // (at a clear noon only a house's air counts, and most of the way isn't in one)
     vec4 sc = uShadowMat * vec4(q, 1.0);
     if (sc.x <= 0.0 || sc.x >= 1.0 || sc.y <= 0.0 || sc.y >= 1.0 || sc.z >= 1.0) continue;   // (past the shadow map: nothing known, nothing added)
     float lit = textureLod(uShadow, sc.xyz, 0.0);
     if (lit <= 0.0) continue;
-    sum += lit * (0.4 + 1.2 * u) * (uAir.y > 0.0 ? mix(air.x, air.y, indoors(q)) : air.x);
+    sum += lit * (0.4 + 1.2 * u) * w;
   }
   outColor = vec4(vec3(sum * D / N), dist);
 }`;
@@ -4301,14 +4320,14 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 *
   return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y); }
 // Depth of field (docs/polish-plan.md 3g), in three places only: aimed, the weapon's rear and the sight's housing go soft
 // (the eye is on the target: everything of the gun nearer than ~0.85 m blurs, the more the nearer - the weapon's depth,
-// the rest of the scene is cleared to 1 under it); the killcam, the world about the killer (a thin lens's spread:
+// in the nearest VM_DEPTH of the buffer, is told by that); the killcam, the world about the killer (a thin lens's spread:
 // |z - focus| / z); the deploy and round-end soldiers in their own pass (PORTRAIT_FS). Returns the blur's radius in
 // screen heights.
 float dofCoc(vec2 u){
   float d = textureLod(uDepthT, clamp(u, 0.0, 1.0) * uDepthVp, 0.0).r, zn = d * 2.0 - 1.0;
   if (uDof.x > 0.0) {
-    if (d >= 0.99999) return 0.0;
-    float z = uDofZ.w / (zn + uDofZ.z);
+    if (d >= ${VM_DEPTH}) return 0.0;
+    float z = uDofZ.w / (d * ${(2 / VM_DEPTH).toFixed(1)} - 1.0 + uDofZ.z);
     return uDof.x * clamp(0.32 / max(z, 0.01) - 0.36, 0.0, 1.0) * uDof.w;   // (the sight's rear ~0.35 m: about half; its front past 0.85 m: sharp)
   }
   float z = d >= 0.99999 ? 1e4 : uDofZ.y / (zn + uDofZ.x);
