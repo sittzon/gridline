@@ -75,6 +75,7 @@ import { balloonAt } from '/shared/balloons.js';
 import { salvo, ARTY } from '/shared/artillery.js';
 import { jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { lightAim, NIGHT } from '/shared/searchlights.js';
+import { LIGHTHOUSE, lighthouses, beamOf } from '/shared/lighthouse.js';
 import { passStart, passPlan, shipOf, chargeOf, boatOf, SEACONVOY } from '/shared/seaconvoy.js';
 import { fightPlan, fightKill, jetIn, fightStart, DOGFIGHT } from '/shared/dogfight.js';
 import { armourBout, tankAt, ARMOUR } from '/shared/armour.js';
@@ -4604,10 +4605,6 @@ function drawSkijump(eye) {
   const lod = d < 350 ? 0 : d < 800 ? 1 : 2, lit = renderer.E.night > 0.35;
   if (w) cachedDraw('skijump', `${lod}|${lit}|${w === dyn ? 'd' : 's'}`, w, (ww) => writeSkijump(ww, Q, lod, lit), w === dyn);
 }
-// The night war behind the lines (shared/searchlights.js): at night each side's searchlights sweep the sky on the
-// server's clock (every client sees the same sweeps) - onto the enemy's fighters while they're over its half - and its
-// guns send up bursts of tracer, at the enemy's jets when they're over, else into the dark; each burst's chatter heard
-// as late as sound takes. Nothing in daylight (it fades in and out with the dusk)
 // The destroyed convoy (shared/convoy.js): one side's column shot to pieces on a road past the combat area - the game's
 // own vehicles drawn as wrecks, the burning ones' fire and smoke (a column laid out as it would stand, as the horizon's
 // plumes are), now and then a round cooking off in one, its pop heard as late as sound takes
@@ -5243,6 +5240,32 @@ function drawFlares(eye, dt) {
   }
   if (flare.acc.size > 40) flare.acc.delete(flare.acc.keys().next().value);
 }
+// The islands' lighthouses at night (shared/lighthouse.js): the lantern lit and its two beams turning, brighter as one
+// swings past the eye
+const LH = { map: null, L: [], d: [0, 0, 0] };
+function drawLighthouses(eye, dt) {
+  if (LH.map !== map) { LH.map = map; LH.L = lighthouses(map); }
+  const k = LH.L.length ? smoothstep(0.35, 0.65, renderer.E.night) : 0;
+  if (k <= 0 || window.BF?.lighthouse === false || G.benchFreeze) return;
+  const t = window.BF?.lighthouseT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, life = dt * 1.2, Q = LIGHTHOUSE;
+  for (const L of LH.L) {
+    const ex = eye[0] - L.x, ey = eye[1] - L.y, ez = eye[2] - L.z, dist = Math.hypot(ex, ey, ez);
+    if (dist > Q.far) continue;
+    const thin = k * (1 - smoothstep(Q.far * 0.7, Q.far, dist));
+    let glint = 0;
+    for (let i = 0; i < 2; i++) {
+      const d = beamOf(L, i, t, LH.d);
+      fx.beam(L.x + d[0] * 1.2, L.y, L.z + d[2] * 1.2, d[0], d[1], d[2], Q.len, life, Q.k * thin);
+      glint = Math.max(glint, smoothstep(0.985, 1, (d[0] * ex + d[2] * ez) / Math.max(1, Math.hypot(ex, ez))));
+    }
+    const out = 1.4 / Math.max(1.4, dist);   // (before the lantern's glass, which is solid)
+    fx.lantern(L.x + ex * out, L.y + ey * out, L.z + ez * out, thin, glint, 1 + dist * 0.004, life);
+  }
+}
+// The night war behind the lines (shared/searchlights.js): at night each side's searchlights sweep the sky on the
+// server's clock (every client sees the same sweeps) - onto the enemy's fighters while they're over its half - and its
+// guns send up bursts of tracer, at the enemy's jets when they're over, else into the dark; each burst's chatter heard
+// as late as sound takes. Nothing in daylight (it fades in and out with the dusk)
 function drawNightWar(eye, dt) {
   const P = night.P, k = Math.max(0, Math.min(1, (renderer.E.night - 0.45) / 0.3));
   if (!P || k <= 0 || showOff('nightwar') || G.benchFreeze) return;
@@ -8494,6 +8517,7 @@ function frameBody(now) {
   guard.run('AirWar', drawAirWar, eye, dt); spm('AirWar');
   guard.run('Flypast', drawFlypast, eye, dt); spm('Flypast');
   guard.run('NightWar', drawNightWar, eye, dt); spm('NightWar');
+  guard.run('Lighthouses', drawLighthouses, eye, dt);
   guard.run('Flares', drawFlares, eye, dt); spm('Flares');
   guard.run('Convoy', drawConvoy, eye, dt); spm('Convoy');
   guard.run('Medevac', drawMedevac, eye, dt); spm('Medevac');
@@ -11955,6 +11979,8 @@ boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(
 // ?telemetry=0 turns it off here, TELEMETRY=0 on the server for everyone)
 var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   scenery: () => sceneryChoice(),
+  // the graphics dials the player set by hand (Auto's own choices are in gov and preset): a phone at one step for minutes had to be guessed at
+  pinned: () => ({ ...(settings.gfx !== 'auto' ? { gfx: settings.gfx } : {}), ...(settings.fpsCap !== 'auto' ? { fps: settings.fpsCap } : {}), ...(settings.resMode !== 'auto' ? { res: settings.resMode } : {}), ...(settings.prefer !== 'balanced' ? { prefer: settings.prefer } : {}) }),
   ready: () => !!(renderer && map && fx && gov), busy: () => prof.on || !!G.benchHook || !!G.benching || !!window.BF?.camOverride || !!window.BF?.watch?.last?.running,
   renderer: () => renderer, gov: () => gov, cpuLevel: () => cpu.level, gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass, protocol: PROTOCOL_VERSION,
   watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),
@@ -12251,6 +12277,7 @@ window.BF = { guard, hdtex, iconSheet, vehicleCamera, get governor() { return go
   // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
+  // lighthouse: false puts the lighthouses out; lighthouseT = s turns their beams as at that moment
   // nightwar: false stops the night war behind the lines (searchlights, tracer); nightwarT = s sweeps the lights as at that moment
   // airDown(team): team's next sortie flies and loses its wingman to the flak (where the clock allows) -> when it's hit
   airDown(team = 0) {

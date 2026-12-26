@@ -60,7 +60,12 @@ function overlap(p, q) {
 const inCircle = (b, x, z, r) => d2(Math.max(b.min[0], Math.min(x, b.max[0])), Math.max(b.min[2], Math.min(z, b.max[2])), x, z) < r * r;
 
 // ---------------- the base ----------------
-export function openBase(bytes) {
+// stood: the vehicles of the map as it was saved, where a project is opened again (vehicleKey each): one that stands
+// there stays, whatever is asked of a vehicle put down today. Where the server puts the newer ones itself is worked out
+// by its code as it is now, so a project from before a change to it had them down as moved, and was refused whole when
+// one no longer passed (Hillside's transport, on ground that falls 1.4 m, once the HC-40 had grown)
+export const vehicleKey = (v) => `${v.type}/${v.team}:${v.x},${v.z},${v.yaw}`;
+export function openBase(bytes, stood = null) {
   const D = decodeMap(bytes), taken = new Set(), live = liveMap(decodeMap(bytes));
   const crates = (p, reach) => {
     const mine = D.ammo.map((a, i) => [i, dist(a.x, a.z, p.x, p.z)])
@@ -90,7 +95,7 @@ export function openBase(bytes) {
   });
   // The newer vehicles the server places itself (server/vehicle-spots.js) are edited as the map's own: a map that's
   // been edited at all carries every one of them, where they stand now, and the server then places none of its own.
-  return { bytes, hq, flag, edits, objects, roadCount: D.roads.length, streetCount: D.town?.streets.length ?? 0, live, ownSpawns: D.vehicleSpawns.length, biome: D.biome, seed: D.seed, boxCount: D.boxes.length, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
+  return { bytes, stood: stood && new Set(stood.map(vehicleKey)), hq, flag, edits, objects, roadCount: D.roads.length, streetCount: D.town?.streets.length ?? 0, live, ownSpawns: D.vehicleSpawns.length, biome: D.biome, seed: D.seed, boxCount: D.boxes.length, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
 }
 
 // edits as they were when the base was opened (nothing done, or all of it undone)
@@ -599,7 +604,7 @@ export function compile(base, edits) {
   const hull = (v, m = 0) => rectOf(v.x, v.z, VDEF[v.type].half[0] + m, VDEF[v.type].half[2] + m, v.yaw);
   const moved = edits.spawns.map((v) => {
     const o = v.from >= 0 ? base.at.spawn[v.from] : null;
-    return { v, o, placed: !o || v.x !== o.x || v.z !== o.z || v.yaw !== o.yaw || v.type !== o.type };
+    return { v, o, placed: (!o || v.x !== o.x || v.z !== o.z || v.yaw !== o.yaw || v.type !== o.type) && !base.stood?.has(vehicleKey(v)) };
   });
   let pads = 0;
   for (const { v } of moved) if (v.type !== VT.GONDOLA && !v.field) pads++;
@@ -1060,7 +1065,7 @@ export function readEdits(base, v) {
   const source = (kind) => {
     const seen = new Set();
     return (from) => {
-      if (from === -1) return from;
+      if (from === -1 || (kind === 'spawn' && Number.isInteger(from) && from >= base.ownSpawns && from >= base.at.spawn.length)) return -1;   // (one the server placed itself once, and places no more)
       if (!Number.isInteger(from) || from < 0 || from >= base.at[kind].length || seen.has(from)) refuse(`${WHAT[kind]}: not one of the base’s`);
       seen.add(from);
       return from;

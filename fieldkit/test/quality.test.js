@@ -209,6 +209,35 @@ test('governor: a browser cap whose frames come unevenly is found from its callb
   assert.equal(G.pacer.tiers().length, 1);
 });
 
+test('governor: a phone a little too slow for 30 fps is not taken for one with an outside limit', () => {
+  // 36-37 ms a frame at the best step, 20 at the lowest, paced to 30 on a 60 Hz display: the gate shows 33 ms at best
+  const D = { cls: 'phone', hz: 60, out: 0.5, serial: true, offGrid: true, cpu: () => 6, gpu: (s, e) => 14 + 18 * s * s - 1.0 * e };
+  const said = [], G = gov({ device: 'phone', onExternal: (f) => said.push(f) });
+  G.k = 1; G.g = 0;
+  const o = run(D, G, 240);
+  assert.deepEqual(said, []);
+  assert.equal(G.pacer.limit, 0);
+  assert.ok(G.log.some((l) => l.why === 'gpu-bound (probe)'), 'the probe ran');
+  assert.ok(o.fps > 29, `${o.fps} fps`);   // (26 at the best step, each frame 38 ms: none late by itself, and Auto had stayed there)
+  assert.ok(o.effect > 1 && o.changesPerMin < 8, `${o.effect} effects given up, ${o.changesPerMin} changes a minute`);
+});
+
+test('meter: frames each a little long lose frames, though none is late by itself; a hitch among good ones does not', () => {
+  const V = 1000 / 60, S = 2 * V, run = (dts) => { const m = new Meter(); let t = 0; const out = []; for (const dt of dts) { t += dt; m.push(t, dt, 5); const w = m.take(t, S, V); if (w) out.push(w); } return out; };
+  const slow = run(Array(150).fill(38)), fine = run(Array(150).fill(33.8)), one = run(Array.from({ length: 150 }, (_, i) => (i === 70 ? 180 : 33.3)));
+  assert.ok(slow.at(-1).miss && slow.at(-1).late >= 1, `38 ms: ${slow.at(-1).late} of ${slow.at(-1).n} late`);
+  assert.ok(fine.every((w) => !w.miss && w.late === 0), '33.8 ms');
+  assert.ok(one.every((w) => !w.miss && w.steadyLate === 0), 'a hitch');
+});
+
+test('governor: a phone whose frames take 24 ms whatever it draws is paced to 30 fps, not to a 42 fps limit', () => {
+  const R = rng(11), D = { cls: 'phone', hz: 60, out: 0.5, serial: true, offGrid: true, cpu: () => 3 + 2 * R(), gpu: () => 17 + 5 * R() };
+  const said = [], G = gov({ device: 'phone', onExternal: (f) => said.push(f) });
+  run(D, G, 240);
+  assert.deepEqual(said, []);
+  assert.equal(Math.round(G.fps), 30);
+});
+
 test('governor: severe overload is relieved within 2 s', () => {
   let relieved = null, win = [], t0 = 30;
   run({ ...phone, gpu: (s, e, t) => phone.gpu(s, e) * (t >= 30 ? 3 : 1) }, gov({ device: 'phone' }), 60, (t, v, dt) => {

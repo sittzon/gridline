@@ -1131,7 +1131,7 @@ export function generateMap(source = 1337) {
   // A curved sandbag wall: an arc of length L, radius R, its middle at (px, pz) bulging out along angle ang, with a
   // gentle wobble. Collision is a chain of short boxes along the arc (ends step down); the renderer lays the bags
   // along the true curve (bagWallPoint).
-  const bagWalls = [];
+  const bagWalls = [], wallRect = new Map();   // (each wall's rect in rects: tidyFlags)
   function bagWall(px, pz, y, ang, R, L, hp, seed, force = false) {
     const w = { ox: px - Math.cos(ang) * R, oz: pz - Math.sin(ang) * R, y, R, a0: ang - L / (2 * R), L, wob: 0.08 + seed * 0.1, ph: seed * 40, segs: [] };
     const pts = [];
@@ -1153,7 +1153,7 @@ export function generateMap(source = 1337) {
       w.segs.push({ id, s0: k * sl, s1: (k + 1) * sl, courses });
     }
     bagWalls.push(w);
-    rects.push(bb);
+    rects.push(bb); wallRect.set(w, bb);
   }
 
   function makeBuilding(x0, z0, w, d, y0, plan = {}) {
@@ -2081,6 +2081,7 @@ export function generateMap(source = 1337) {
     if (free[0]) { free[0].radar = true; free[0].title = 'Radar'; }
     if (free[1]) { free[1].fort = true; free[1].title = 'Fort'; }
   }
+  const crateStacks = [];   // { f, ids: the crate's box and the one on it, rect: its own in rects }
   for (const f of flags) {
     for (const b of layout.buildings || []) if (b.flag === f.name) placeHouse(b.x, b.z, b.w, b.d, f.y, b, b.annex);
     if (f.town) {   // (shared/gen/countryside.js) - the first the main one (map.town), the rest settlements of their own
@@ -2138,9 +2139,9 @@ export function generateMap(source = 1337) {
       const s = 1.05 + rng() * 0.3;
       const cx = f.x + Math.cos(ang) * dist, cz = f.z + Math.sin(ang) * dist;
       if (overlaps(cx - s / 2, cz - s / 2, cx + s / 2, cz + s / 2, 0.8)) continue;
-      addBox(cx - s / 2, f.y, cz - s / 2, cx + s / 2, f.y + s, cz + s / 2, KIND.CRATE, 60);
-      if (rng() < 0.35) addBox(cx - s / 2 + 0.1, f.y + s, cz - s / 2 + 0.1, cx + s / 2 - 0.1, f.y + 2 * s - 0.2, cz + s / 2 - 0.1, KIND.CRATE, 60);
-      rects.push([cx - s / 2, cz - s / 2, cx + s / 2, cz + s / 2]);
+      const ids = [addBox(cx - s / 2, f.y, cz - s / 2, cx + s / 2, f.y + s, cz + s / 2, KIND.CRATE, 60)], rect = [cx - s / 2, cz - s / 2, cx + s / 2, cz + s / 2];
+      if (rng() < 0.35) ids.push(addBox(cx - s / 2 + 0.1, f.y + s, cz - s / 2 + 0.1, cx + s / 2 - 0.1, f.y + 2 * s - 0.2, cz + s / 2 - 0.1, KIND.CRATE, 60));
+      rects.push(rect); crateStacks.push({ f, ids, rect });
     }
   }
   // ---------- Farms ----------
@@ -2170,6 +2171,24 @@ export function generateMap(source = 1337) {
   // fire-control post on the edge; the client draws the guns from map.battery (drawBattery in main.js)
   let battery = null;
   const clearings = [];   // [x, z, r]: ground the trees keep off
+  // **What stands where it would** (seeded maps and the Coast: any other layout without a shape
+  // stays to the byte, since the level editor's projects are built on it). The woods grow from
+  // a noise field, so where they'll stand is known before a tree does (`wooded`); what's put down outside asks for open
+  // ground, or has the trees kept off it (`glade`). Placed without asking, fences, foxholes and tank traps had stood in
+  // the middle of the woods, crates and sandbags in the middle of the road
+  const SEEDED = !!layout.shape || !!CO;
+  const glade = (x, z, r) => { if (SEEDED) clearings.push([x, z, r]); };
+  const inGlade = (x, z) => clearings.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r);
+  const wooded = (x, z) => {
+    if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner + 4) || inGlade(x, z)) return false;
+    if (B.trees.coast) { const y = heightAt(x, z); if (y > 0.7 && y < 3.2 && fbm(x * 0.03, z * 0.03, seed + 81, 2) >= 0.42) return true; }   // (palms along the beaches)
+    return !B.trees.palm && fbm(x * 0.011, z * 0.011, seed + 99, 3) >= 0.41;   // (the desert has no woods)
+  };
+  const falls = (x, z, r) => {   // how much the ground falls across a circle of r m
+    let lo = heightAt(x, z), hi = lo;
+    for (let i = 0; i < 8; i++) { const h = heightAt(x + Math.cos(i * Math.PI / 4) * r, z + Math.sin(i * Math.PI / 4) * r); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    return hi - lo;
+  };
   if (layout.battery) {
     const cb = castleBuilder({ addBox, boxes, heightAt, KIND, rects, seed, frames: freeFrames });
     battery = buildBattery({ heightAt, heights, N, CELL, HALF, rects, cb, KIND, boxes }, layout.battery);
@@ -2757,12 +2776,19 @@ export function generateMap(source = 1337) {
         const n = Math.ceil(2 * Math.PI * r / 5);
         for (let k = 0; k < n && !put; k++) {
           const a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 2 * Math.PI / n, x = f.x + Math.cos(a) * r, z = f.z + Math.sin(a) * r;
+          if (SEEDED && road && wooded(x, z) && roadDist(x, z) > 9) continue;   // (not in the woods, but beside a road through them)
           if (vehRoom(x, z, 2.6, 2.6, slope) && roadDist(x, z) >= road) put = { x, z, yaw: Math.atan2(-Math.cos(a), -Math.sin(a)) };
         }
       }
     if (!put) continue;
     vehicleSpawns.push({ team, type: 1, x: put.x, z: put.z, yaw: put.yaw, field: true, flag: true });
     rects.push([put.x - 3, put.z - 3, put.x + 3, put.z + 3]);
+    // where it does stand among trees, a way out for it: to the road if one is near, else to the flag
+    let to = [f.x, f.z], td = 25;
+    if (SEEDED) for (const r of roads) for (const q of r.pts) { const d = Math.hypot(q[0] - put.x, q[1] - put.z); if (d < td) { td = d; to = q; } }
+    const len = Math.hypot(to[0] - put.x, to[1] - put.z);
+    glade(put.x, put.z, 6);
+    for (let u = 4; u < len; u += 3) glade(put.x + (to[0] - put.x) * u / len, put.z + (to[1] - put.z) * u / len, 3.2);
   }
   // the archipelago's boats (type 4: VT.BOAT): timber jetties out into water deep enough to float them, boats moored
   // at their ends, bows to the sea. Each team's home island gets one with a boat either side of its end, facing the
@@ -2854,6 +2880,42 @@ export function generateMap(source = 1337) {
   // the cable cars' cabins: two on each line, one per haul cable (type 3: VT.GONDOLA)
   cableLines.forEach((L, line) => { for (const track of [0, 1]) vehicleSpawns.push({ team: L.team, type: 3, x: L.lo.x, z: L.lo.z, yaw: L.yaw, line, track }); });
 
+  // the sandbag arcs and crates at the flags and HQs moved round them till they're off the roads: here, with every house,
+  // road and vehicle in its place, so none of those move for it
+  if (SEEDED) {
+    const turned = (f, x, z, a) => { const c = Math.cos(a), s = Math.sin(a), dx = x - f.x, dz = z - f.z; return [f.x + dx * c - dz * s, f.z + dx * s + dz * c]; };
+    const clearAt = (own, r, m) => !rects.some((q) => q !== own && r[0] - m < q[2] && r[2] + m > q[0] && r[1] - m < q[3] && r[3] + m > q[1]) && !rectNearRoad(r[0], r[1], r[2], r[3], 0.4)
+      && !vehicleSpawns.some((v) => Math.hypot(v.x - (r[0] + r[2]) / 2, v.z - (r[1] + r[3]) / 2) < 6);
+    const TURNS = Array.from({ length: 24 }, (_, k) => (k % 2 ? 1 : -1) * Math.ceil((k + 1) / 2) * 0.13);
+    for (const [w, bb] of wallRect) {
+      if (!rectNearRoad(bb[0], bb[1], bb[2], bb[3], -0.4)) continue;
+      const mid = bagWallPoint(w, w.L / 2, 0), f = [...flags, ...hqs].find((q) => Math.hypot(q.x - mid[0], q.z - mid[1]) < 13);
+      if (!f) continue;
+      for (const a of TURNS) {
+        const [ox, oz] = turned(f, w.ox, w.oz, a), v = { ...w, ox, oz, a0: w.a0 + a }, P = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => bagWallPoint(v, k / 8 * w.L, 0));
+        const r = [Math.min(...P.map((q) => q[0])) - 0.4, Math.min(...P.map((q) => q[1])) - 0.4, Math.max(...P.map((q) => q[0])) + 0.4, Math.max(...P.map((q) => q[1])) + 0.4];
+        if (!clearAt(bb, r, 0.6)) continue;
+        w.ox = ox; w.oz = oz; w.a0 = v.a0; r.forEach((q, i) => { bb[i] = q; });
+        for (const s of w.segs) {
+          const b = boxes[s.id], Q = []; for (const u of [0, 0.5, 1]) for (const off of [-0.3, 0.3]) Q.push(bagWallPoint(w, s.s0 + (s.s1 - s.s0) * u, off));
+          b.min[0] = Math.min(...Q.map((q) => q[0])); b.max[0] = Math.max(...Q.map((q) => q[0])); b.min[2] = Math.min(...Q.map((q) => q[1])); b.max[2] = Math.max(...Q.map((q) => q[1]));
+        }
+        break;
+      }
+    }
+    for (const c of crateStacks) {
+      const [x0, z0, x1, z1] = c.rect;
+      if (!rectNearRoad(x0, z0, x1, z1, 0) && falls((x0 + x1) / 2, (z0 + z1) / 2, 0.8) < 0.5) continue;
+      for (const a of TURNS) {
+        const [x, z] = turned(c.f, (x0 + x1) / 2, (z0 + z1) / 2, a), hw = (x1 - x0) / 2, r = [x - hw, z - hw, x + hw, z + hw];
+        if (!clearAt(c.rect, r, 0.6) || falls(x, z, 0.8) > 0.4) continue;
+        for (const id of c.ids) { const b = boxes[id]; b.min[0] += r[0] - x0; b.max[0] += r[0] - x0; b.min[2] += r[1] - z0; b.max[2] += r[1] - z0; }
+        r.forEach((q, i) => { c.rect[i] = q; });
+        break;
+      }
+    }
+    for (const { rect: q } of crateStacks) glade((q[0] + q[2]) / 2, (q[1] + q[3]) / 2, 4);
+  }
   // ---------- Props & dressing (Blender meshes drawn by the client; collision boxes where they matter) ----------
   // props: { t: mesh name, x, y, z, yaw, s: scale, boxId (-1 = visual only), support: box that must survive (upper floors) }
   const props = [], vehOnly = [];
@@ -2873,10 +2935,13 @@ export function generateMap(source = 1337) {
   };
   const free = (x, z, r, m = 0.6) => !overlaps(x - r, z - r, x + r, z + r, m) && !nearRoad(x, z, r + 0.4) && !inPlot(x, z, r + 0.5);
   const claim = (x, z, rx, rz = rx) => rects.push([x - rx, z - rz, x + rx, z + rz]);
-  const ringPick = (cx, cz, r0, r1, rad, fn, tries = 30) => {
-    for (let k = 0; k < tries; k++) {
+  // ok(x, z, a, k): what else the spot is asked on a seeded map (k: which try, to ask less of the later ones)
+  const ringPick = (cx, cz, r0, r1, rad, fn, tries = 30, ok = null) => {
+    if (!SEEDED) ok = null;
+    for (let k = 0; k < (ok ? tries * 3 : tries); k++) {
       const a = prng() * Math.PI * 2, d = r0 + prng() * (r1 - r0), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
       if (heightAt(x, z) < 0.6 || !free(x, z, rad)) continue;
+      if (ok && !ok(x, z, a, k)) continue;
       return fn(x, z, a);
     }
     return null;
@@ -2897,10 +2962,10 @@ export function generateMap(source = 1337) {
       const n = 2 + Math.floor(prng() * 3);
       for (let k = 0; k < n; k++) {
         const bx = x + (k % 2) * 0.66 - 0.33, bz = z + Math.floor(k / 2) * 0.66 - 0.33;
-        prop('barrel', bx, f.y, bz, prng() * 6.28, 1, [0.3, 0.3, 0.9], 40);
+        prop('barrel', bx, SEEDED ? heightAt(bx, bz) : f.y, bz, prng() * 6.28, 1, [0.3, 0.3, 0.9], 40);   // (a small island's flag is flat 17 m out: at its height, barrels past that had hung up to 4 m in the air)
       }
-      claim(x, z, 1.0);
-    });
+      claim(x, z, 1.0); glade(x, z, 3);
+    }, 30, (x, z) => falls(x, z, 1) < 0.3 && !wooded(x, z));
     { // wreck parked along the street through town
       const cand = [];
       for (const r of roads) for (const q of r.pts) { const d = Math.hypot(q[0] - f.x, q[1] - f.z); if (d > 13 && d < 26) cand.push([q, r]); }
@@ -2909,7 +2974,7 @@ export function generateMap(source = 1337) {
         const tx = q2[0] - q1[0], tz = q2[1] - q1[1], tl = Math.hypot(tx, tz) || 1, side = prng() < 0.5 ? -1 : 1;
         const verge = Math.max(3.6, (layout.roadClearance || 0) + 2.6);
         const x = q[0] - (tz / tl) * verge * side, z = q[1] + (tx / tl) * verge * side;
-        if (overlaps(x - 2.4, z - 2.4, x + 2.4, z + 2.4, 0.3)) continue;
+        if (overlaps(x - 2.4, z - 2.4, x + 2.4, z + 2.4, 0.3) || (SEEDED && (falls(x, z, 2) > 0.9 || roadDist(x, z) < ROAD_HALF + 0.9))) continue;   // (nor on a bank, or in another road)
         const along = Math.abs(tx) > Math.abs(tz), yaw = (along ? Math.PI / 2 : 0) + (prng() < 0.5 ? 0 : Math.PI) + (prng() - 0.5) * 0.24;
         prop('car_wreck', x, heightAt(x, z), z, yaw, 1, along ? [2.25, 1.0, 1.45] : [1.0, 2.25, 1.45]);
         claim(x, z, along ? 2.3 : 1.1, along ? 1.1 : 2.3);
@@ -2919,17 +2984,21 @@ export function generateMap(source = 1337) {
     if (prng() < 0.65) ringPick(f.x, f.z, 16, 27, 3.4, (x, z) => {
       const along = prng() < 0.5, hx = along ? 3.05 : 1.22, hz = along ? 1.22 : 3.05;
       if (overlaps(x - hx, z - hz, x + hx, z + hz, 0.8)) return;
-      prop('container', x, f.y, z, (along ? 0 : Math.PI / 2) + (prng() < 0.5 ? 0 : Math.PI), 1, [hx, hz, 2.59]);
+      glade(x, z, 5);
+      prop('container', x, SEEDED ? Math.min(...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([i, j]) => heightAt(x + i * hx, z + j * hz))) : f.y, z, (along ? 0 : Math.PI / 2) + (prng() < 0.5 ? 0 : Math.PI), 1, [hx, hz, 2.59]);
       claim(x, z, hx, hz);
-    });
-    // outer defences: tank traps, wire, foxholes with a sandbag lip facing out
-    for (let k = 0; k < 4; k++) ringPick(f.x, f.z, 30, 39, 1.0, (x, z) => { prop('hedgehog', x, heightAt(x, z) - 0.05, z, prng() * 6.28, 0.9 + prng() * 0.2, [0.65, 0.65, 1.3]); claim(x, z, 0.9); });
+    }, 30, (x, z) => falls(x, z, 3) < 0.4 && !wooded(x, z));
+    // outer defences: tank traps - by the roads in, where tanks come, else on open ground - wire, and foxholes with a
+    // sandbag lip facing out over open ground; round a flag in the woods a field of fire is cut before them
+    for (let k = 0; k < 4; k++) ringPick(f.x, f.z, 30, 39, 1.0, (x, z) => { prop('hedgehog', x, heightAt(x, z) - 0.05, z, prng() * 6.28, 0.9 + prng() * 0.2, [0.65, 0.65, 1.3]); claim(x, z, 0.9); glade(x, z, 4); }, 30,
+      (x, z, a, n) => falls(x, z, 1) < 0.5 && (roadDist(x, z) < 7 || (n > 45 && !wooded(x, z))));
     for (let k = 0; k < 3; k++) ringPick(f.x, f.z, 31, 40, 3.2, (x, z, a) => {
+      for (const u of [0, 7, 14]) glade(x + Math.cos(a) * u, z + Math.sin(a) * u, u ? 8 : 6);
       dig(x, z, 3.4, 1.0);
       const px = x + Math.cos(a) * 2.6, pz = z + Math.sin(a) * 2.6;
       bagWall(px, pz, heightAt(px, pz) - 0.15, a, 2.6, 3.6, 70, prng(), true);
       claim(x, z, 3.0);
-    });
+    }, 30, (x, z, a, n) => heightAt(x, z) > 1.8 && falls(x, z, 3.4) < (n > 45 ? 1.3 : 0.8) && roadDist(x, z) > 7 && (n > 60 || (!wooded(x, z) && !wooded(x + Math.cos(a) * 9, z + Math.sin(a) * 9))));
   }
   // a 3 m fence panel centred on (x, z), running along yaw
   const fenceAt = (x, y, z, fyaw) => {
@@ -2953,14 +3022,42 @@ export function generateMap(source = 1337) {
         if (r.spans.some(([a, b]) => j >= a - 2 && j <= b + 2)) continue;   // not on a bridge
         const q = r.pts[j], q2 = r.pts[j + 1], tx = q2[0] - q[0], tz = q2[1] - q[1], tl = Math.hypot(tx, tz) || 1;
         const x = q[0] - (tz / tl) * 3.4 * side, z = q[1] + (tx / tl) * 3.4 * side, y = heightAt(x, z);
-        if (y < 0.4 || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner - 2) || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.3) || inPlot(x, z, 1) || roadDist(x, z) < ROAD_HALF + 0.6) continue;
+        if (y < 0.4 || (SEEDED && falls(x, z, 0.8) > 1.8) || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner - 2) || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.3) || inPlot(x, z, 1) || roadDist(x, z) < ROAD_HALF + 0.6) continue;
         site = { x, y, z, yaw: Math.atan2(tx, tz), links: new Set(), road: r };
         break;
       }
       nodes.push(site);
     }
     poleRuns.push({ r, nodes });
-    // a fence run on the other verge
+    // a fence run on the other verge. On a seeded map: 12-42 m along open road, panel to panel - where a meadow or a
+    // yard would be fenced in - never through a wood, across another road or up a bank (any stretch of the road had
+    // done, so a run stood among the trees or right over the road it met)
+    if (SEEDED) {
+      if (prng() >= 0.8) continue;
+      const at = [];   // the panels that could stand, every 3 m along the verge: [x, z, yaw] or null
+      let gone = 1.5;
+      for (let i = 1; i < r.pts.length; i++) {
+        const p = r.pts[i - 1], q = r.pts[i], tx = q[0] - p[0], tz = q[1] - p[1], tl = Math.hypot(tx, tz);
+        if (tl < 1e-6) continue;
+        for (; gone <= tl; gone += 3) {
+          const ux = tx / tl, uz = tz / tl, x = p[0] + ux * gone + uz * 3.6 * side, z = p[1] + uz * gone - ux * 3.6 * side, e = [[x - ux * 1.5, z - uz * 1.5], [x + ux * 1.5, z + uz * 1.5]];
+          const ok = i > 6 && i < r.pts.length - 6 && !r.spans.some(([a, b]) => i >= a - 3 && i <= b + 3) && heightAt(x, z) > 0.6
+            && !sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner) && !overlaps(x - 1.5, z - 1.5, x + 1.5, z + 1.5, 0) && !inPlot(x, z, 1.5)
+            && [[x, z], ...e].every(([ex, ez]) => roadDist(ex, ez) > ROAD_HALF + 1) && Math.abs(heightAt(...e[1]) - heightAt(...e[0])) < 1 && falls(x, z, 1.5) < 1.6
+            && !wooded(x, z) && !wooded(x + uz * 7 * side, z - ux * 7 * side);
+          at.push(ok ? [x, z, Math.atan2(ux, uz)] : null);
+        }
+        gone -= tl;
+      }
+      const runs = [];   // [first, length]
+      for (let i = 0; i < at.length; i++) if (at[i]) { let n = 1; while (at[i + n]) n++; if (n >= 4) runs.push([i, n]); i += n; }
+      if (!runs.length) continue;
+      for (let m = 0, want = 1 + Math.floor(at.length / 45); m < want && runs.length; m++) {   // (one to every ~130 m of road)
+        const [i0, n] = runs.splice(Math.floor(prng() * runs.length), 1)[0], len = Math.min(n, 6 + Math.floor(prng() * 9)), from = i0 + Math.floor(prng() * (n - len + 1));
+        for (let k = from; k < from + len; k++) { const [x, z, yaw] = at[k]; fenceAt(x, heightAt(x, z), z, yaw + (prng() - 0.5) * 0.06); glade(x, z, 3); }
+      }
+      continue;
+    }
     if (prng() < 0.8) {
       const i0 = 10 + Math.floor(prng() * Math.max(1, r.pts.length - 30));
       for (let k = 0; k < 5 + Math.floor(prng() * 4); k++) {
@@ -3486,6 +3583,7 @@ export function generateMap(source = 1337) {
     const doorAt = doors.filter((d) => d.boxId >= 0).map((d) => { const bx = boxes[d.boxId]; return [(bx.min[0] + bx.max[0]) / 2, (bx.min[2] + bx.max[2]) / 2]; });
     const inSite = (x, z, pad) => sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner + pad);
     const inTown = (x, z, pad = 0) => settlements.some((t) => Math.hypot(x - t.x, z - t.z) < t.r + pad);
+    const GLADE = { windmill: 18, chapel: 11, ruined_arch: 8, water_tower: 8, beach_hut: 5, rowboat: 3.5, lobster_pots: 3, shrine: 3, milestone: 2.5 };   // (m the trees keep off each: a windmill wants its wind)
     // the world box of t at (x, z) turned by yaw
     const foot = (t, x, z, yaw) => {
       const [mn, mx] = SIGNATURE[t];
@@ -3514,6 +3612,8 @@ export function generateMap(source = 1337) {
       p.boxId = addBox(x0, y + mn[1], z0, x1, y + mx[1], z1, KIND.PROP, 0);
       Object.assign(boxes[p.boxId], { prop: t, propObj: p, surface });
       rects.push([x0, z0, x1, z1]);
+      if (GLADE[t]) glade(x, z, GLADE[t]);
+      if (t === 'beach_hut' || t === 'rowboat') for (const u of [4, 8]) glade(x - Math.sin(yaw) * u, z - Math.cos(yaw) * u, 4);   // (the way down to the water)
       return p;
     };
     // up to n of t, each where try(k) says (returns [x, z, yaw] or null), within tries
@@ -3585,7 +3685,7 @@ export function generateMap(source = 1337) {
     }, 120);
     if (K === 'countryside' && sr() < 0.55) place('windmill', 1, () => {   // on a rise: the highest of a few tries
       let best = null;
-      for (let k = 0; k < 12; k++) { const s = open('windmill', 45)(); if (s && fits('windmill', s[0], s[1], s[2], s[3]) && (!best || heightAt(s[0], s[1]) > heightAt(best[0], best[1]))) best = s; }
+      for (let k = 0; k < 12; k++) { const s = open('windmill', 45)(); if (s && !wooded(s[0], s[1]) && fits('windmill', s[0], s[1], s[2], s[3]) && (!best || heightAt(s[0], s[1]) > heightAt(best[0], best[1]))) best = s; }
       return best;
     }, 6);
     if ((K === 'desert' && sr() < 0.75) || (K === 'countryside' && sr() < 0.35)) place('water_tower', 1, () => {
@@ -3617,13 +3717,32 @@ export function generateMap(source = 1337) {
         const x = o.x + ca * d, z = o.z + sa * d, y = heightAt(x, z);
         return y >= lo && y <= hi ? [x, z, ca, sa] : null;
       };
-      place('lighthouse', 1, () => {   // a headland: high ground with the sea close below
-        const o = pick(isles), a = sr() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
-        let d = o.r * 0.4;
-        while (d < o.r * 1.6 && heightAt(o.x + ca * (d + 8), o.z + sa * (d + 8)) > 0.2) d += 1;
-        const x = o.x + ca * d, z = o.z + sa * d;
-        return heightAt(x, z) > 2 ? [x, z, sr() * 6.28, { slope: 1.2, site: 10 }] : null;
-      }, 200);
+      // the lighthouse out on the point that has the most sea round it: every dry spot near the water, by how much of the
+      // way round is sea close by (an outset) and, for more, open sea further off (an islet in the middle of the map has
+      // sea all round it but looks out on the other islands), a little for standing higher; never inland (picked at
+      // random by its height, it had stood in the woods 40-70 m from any water). Trees keep off it and off the shore
+      // before it, so it shows from the sea.
+      const sea = (x, z) => Math.max(Math.abs(x), Math.abs(z)) > HALF || heightAt(x, z) < WATER_LEVEL, WAYS = 24, spots = [];
+      const seaAt = (x, z, r, r1 = r) => {   // the share of the ways round that are sea all along from r to r1 m off
+        let n = 0;
+        for (let i = 0; i < WAYS; i++) { const c = Math.cos(i / WAYS * Math.PI * 2), s = Math.sin(i / WAYS * Math.PI * 2); let d = r; while (d <= r1 && sea(x + c * d, z + s * d)) d += 7; if (d > r1) n++; }
+        return n / WAYS;
+      };
+      for (let z = -PLAY_BOUND; z < PLAY_BOUND; z += 3) for (let x = -PLAY_BOUND; x < PLAY_BOUND; x += 3) {
+        const h = heightAt(x, z);
+        if (h < WATER_LEVEL + 1.5 || h > WATER_LEVEL + 12 || !seaAt(x, z, 22) || hqs.some((q) => Math.hypot(q.x - x, q.z - z) < 45 * MS)) continue;
+        const out = seaAt(x, z, 34);
+        if (out >= 0.4) spots.push([x, z, Math.min(out, 0.7) + seaAt(x, z, 45, 150) * 1.5 + Math.min(h, 5) * 0.06]);
+      }
+      spots.sort((a, b) => b[2] - a[2] || a[0] - b[0] || a[1] - b[1]);
+      const at = spots.find(([x, z]) => fits('lighthouse', x, z, 0, { slope: 1.2, site: 10 }));
+      if (at) {
+        const [x, z] = at; let sx = 0, sz = 0;
+        put('lighthouse', x, z, quarter());
+        for (let i = 0; i < WAYS; i++) { const c = Math.cos(i / WAYS * Math.PI * 2), s = Math.sin(i / WAYS * Math.PI * 2); if (sea(x + c * 34, z + s * 34)) { sx += c; sz += s; } }
+        const l = Math.hypot(sx, sz) || 1;
+        for (const d of [0, 13, 24]) { const cx = x + sx / l * d, cz = z + sz / l * d; rects.push([cx - 11, cz - 11, cx + 11, cz + 11]); }   // (round it, and down to the water before it)
+      }
       place('beach_hut', between(2, 4), () => { const c = coast(1.0, 2.6); return c && [c[0] - c[2] * 3, c[1] - c[3] * 3, Math.round(faceTo(c[2], c[3]) / (Math.PI / 2)) * Math.PI / 2, { slope: 0.6, lo: 0.8 }]; }, 120);
       place('rowboat', between(2, 4), () => { const c = coast(0.35, 1.1); return c && [c[0], c[1], faceTo(c[2], c[3]) + (sr() - 0.5) * 0.6, { slope: 0.7, lo: 0.25, road: 0.3 }]; }, 150);
       for (const j of jetties) if (sr() < 0.8) place('lobster_pots', 1, () => {
@@ -3650,7 +3769,7 @@ export function generateMap(source = 1337) {
   };
   if (B.trees.palm) {
     const pr = mulberry32((seed ^ 0x7f4a7c15) >>> 0);
-    const free = (x, z, m = 1) => Math.abs(x) < PLAY_BOUND + 8 && Math.abs(z) < PLAY_BOUND + 8 && !overlaps(x - m, z - m, x + m, z + m, 1) && !nearRoad(x, z, 2.5) && !onPiste(x, z, 2) && !trees.some((t) => Math.abs(t.x - x) < 2.2 && Math.abs(t.z - z) < 2.2);
+    const free = (x, z, m = 1) => Math.abs(x) < PLAY_BOUND + 8 && Math.abs(z) < PLAY_BOUND + 8 && !inGlade(x, z) && !overlaps(x - m, z - m, x + m, z + m, 1) && !nearRoad(x, z, 2.5) && !onPiste(x, z, 2) && !trees.some((t) => Math.abs(t.x - x) < 2.2 && Math.abs(t.z - z) < 2.2);
     const palm = (x, z) => plantTree(x, z, 4, 8 + pr() * 5, 3.2 + pr() * 1.2, pr());
     if (oasis) for (let k = 0, n = 0; k < 120 && n < 24; k++) {
       const a = pr() * Math.PI * 2, d = oasis.r * (1.05 + pr() * 0.75), x = oasis.x + Math.cos(a) * d, z = oasis.z + Math.sin(a) * d;
@@ -3673,7 +3792,7 @@ export function generateMap(source = 1337) {
   // the archipelago (B.trees.coast): palms along the beaches, leaning out over the sand in loose groves. Own stream.
   if (B.trees.coast) {
     const cr = mulberry32((seed ^ 0x6b43a9b5) >>> 0);
-    const free = (x, z) => Math.abs(x) < PLAY_BOUND + 8 && Math.abs(z) < PLAY_BOUND + 8 && !overlaps(x - 1, z - 1, x + 1, z + 1, 1) && !nearRoad(x, z, 2.5) && !trees.some((t) => Math.abs(t.x - x) < 2.6 && Math.abs(t.z - z) < 2.6);
+    const free = (x, z) => Math.abs(x) < PLAY_BOUND + 8 && Math.abs(z) < PLAY_BOUND + 8 && !inGlade(x, z) && !overlaps(x - 1, z - 1, x + 1, z + 1, 1) && !nearRoad(x, z, 2.5) && !trees.some((t) => Math.abs(t.x - x) < 2.6 && Math.abs(t.z - z) < 2.6);
     for (let k = 0, n = 0; k < 9000 * AREA && n < 170 * AREA; k++) {
       const x = (cr() * 2 - 1) * (PLAY_BOUND + 8), z = (cr() * 2 - 1) * (PLAY_BOUND + 8), y = heightAt(x, z);
       if (y < 0.7 || y > 3.2 || fbm(x * 0.03, z * 0.03, seed + 81, 2) < 0.42) continue;   // the beach and just above it, in groves
@@ -3688,7 +3807,7 @@ export function generateMap(source = 1337) {
     if (y < 0.7) continue;
     if (AL && y > (B.snowLine ? B.snowLine - 10 : 60) + (fbm(x * 0.02, z * 0.02, seed + 91, 2) - 0.5) * 16) continue;   // (alpine: the treeline - bare rock and snow above it)
     if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner + 4)) continue;
-    if (clearings.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r)) continue;
+    if (inGlade(x, z)) continue;
     if (CO) { const cd = CO.coastDist(x, z); if (y < 3 || cd < 9 || (cd < 45 && rng() < 0.75 - cd / 80) || normalAt(x, z)[1] < 0.82) continue; }   // (a coast: none on the cliffs or the rock, few on the windswept clifftops)
     if (overlaps(x - 1, z - 1, x + 1, z + 1, 1) || nearRoad(x, z, 2.5) || inPlot(x, z, 3) || onPiste(x, z, 2)) continue;
     // clustering: dense forests + sparse meadow trees
@@ -3726,7 +3845,9 @@ export function generateMap(source = 1337) {
   const openGround = (x, z) => {
     if (heightAt(x, z) < 0.4 || inPlot(x, z, 1.5)) return false;
     let n = 0;
-    for (const t of trees) { const d = Math.hypot(t.x - x, t.z - z); if (d < 3.5 || (d < 10 && ++n > 2)) return false; }
+    let ways = 0;   // (the eighths of the way round with a tree within 13 m)
+    for (const t of trees) { const d = Math.hypot(t.x - x, t.z - z); if (d < 3.5 || (d < 10 && ++n > 2)) return false; if (d < 13) ways |= 1 << Math.floor((Math.atan2(t.z - z, t.x - x) / Math.PI + 1) * 3.999); }
+    if (SEEDED) { let k = 0; for (; ways; ways &= ways - 1) k++; if (k > 3 || bushes.some((q) => Math.hypot(q.x - x, q.z - z) < 1.6 + q.r * 0.6)) return false; }
     return Math.abs(heightAt(x + 1.5, z) - heightAt(x - 1.5, z)) < 1.1 && Math.abs(heightAt(x, z + 1.5) - heightAt(x, z - 1.5)) < 1.1;
   };
   const ends = [];
@@ -3834,6 +3955,19 @@ export function generateMap(source = 1337) {
     const near = (x, z, m) => { for (let i = 0; i < rw.pts.length; i += 2) { const p = rw.pts[i]; if (Math.abs(p[2] - z) < m + 4 && Math.hypot(p[0] - x, p[2] - z) < m) return true; } return false; };
     for (let i = trees.length - 1; i >= 0; i--) if (near(trees[i].x, trees[i].z, 2.6 + (trees[i].r || 2) * 0.9)) trees.splice(i, 1);
     for (let i = bushes.length - 1; i >= 0; i--) if (near(bushes[i].x, bushes[i].z, 2.4)) bushes.splice(i, 1);
+  }
+  // loose things set down on the ground as it ended up (roads graded, foxholes dug since; a flag's crates had been put
+  // at its height, past its flat ground too)
+  if (SEEDED) {
+    for (const c of crateStacks) {
+      const b = boxes[c.ids[0]], g = Math.min(heightAt(b.min[0], b.min[2]), heightAt(b.max[0], b.min[2]), heightAt(b.min[0], b.max[2]), heightAt(b.max[0], b.max[2])), dy = g - b.min[1];
+      if (Math.abs(dy) > 0.05) for (const id of c.ids) { boxes[id].min[1] += dy; boxes[id].max[1] += dy; }
+    }
+    for (const w of bagWalls) {
+      let g = Infinity; for (const u of [0, 0.25, 0.5, 0.75, 1]) { const q = bagWallPoint(w, u * w.L, 0); g = Math.min(g, heightAt(q[0], q[1])); }
+      const dy = g - 0.05 - w.y;
+      if (dy < -0.05 || dy > 0.3) { w.y += dy; for (const s of w.segs) { boxes[s.id].min[1] += dy; boxes[s.id].max[1] += dy; } }
+    }
   }
   settleStruts(boxes, bridges, heightAt);   // (struts buried since: a gorge track's fill over the gorge's lip)
   // bridge piers reach the ground under them (a later bridge's end ramp can trim the bank an earlier pier stood on)

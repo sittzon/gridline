@@ -110,6 +110,8 @@ const ZERO4 = new Float32Array(4);
 export const PAD_KIND = { 0: 0, 1: 1, 2: 2, 5: 0, 6: 0, 7: 2, 9: 1 };
 // a red barrel's vInfo (BOX_FS mat 5): the flammable sign on its side; + 0..0.9 how charred it is, burning
 export const FUEL_INFO = 77;
+// props drawn along the slope of the ground under them (propLie): half their length along their own x and z, in metres
+const LIES = { fence: { z: 1.5, shear: true }, wire: { x: 1.9, shear: true }, hedgehog: { x: 0.6, z: 0.6 }, car_wreck: { x: 0.8, z: 1.9 }, log: { x: 1.8 }, rowboat: { x: 0.7, z: 1.7 }, bench: { x: 0.7, shear: true }, trough: { x: 0.7 }, hay_cart: { x: 0.7, z: 1.2 } };
 export const PROP_LOOK = {
   // (the second, the red, is the fuel drum with a warning sign: shared/barrels.js BARREL.red, FUEL_INFO)
   barrel: { cols: [[0.22, 0.27, 0.16], [0.36, 0.13, 0.08], [0.13, 0.2, 0.3], [0.3, 0.28, 0.24]], mat: 5 },
@@ -2585,8 +2587,22 @@ export class Renderer {
     } else if (p.tilt) {   // toppling forward about the front bottom edge (local z = -pv), e.g. a shelf that lost its wall
       const pv = p.pivot || 0.18, oy = -pv * Math.sin(p.tilt), oz = -pv + pv * Math.cos(p.tilt);
       mat4.compose(m, p.x + Math.sin(p.yaw) * oz, p.y + oy, p.z + Math.cos(p.yaw) * oz, p.yaw, p.tilt, 0, p.s, p.s, p.s);
-    } else mat4.compose(m, p.x, p.y, p.z, p.yaw, 0, 0, p.s, p.s, p.s);
+    } else {
+      const lie = this.propLie(p);
+      mat4.compose(m, p.x, p.y, p.z, p.yaw, lie && !lie.shear ? -Math.atan(lie.z) : 0, lie && !lie.shear ? Math.atan(lie.x) : 0, p.s, p.s, p.s);
+      if (lie?.shear) { m[1] += lie.x * p.s; m[9] += lie.z * p.s; }   // (posts upright, rails and coils along the ground)
+    }
     return m;
+  }
+  // how a prop that lies along the ground follows its slope (LIES): the rise per metre along its own x and z, from the
+  // ground as it was the first time it's drawn. Everything had stood level, so on a slope a fence panel's or a wire
+  // coil's one end hung in the air and the other was in the ground. Look only: colliders and rails stay as they are
+  propLie(p) {
+    if (p.lie !== undefined) return p.lie;
+    const L = LIES[p.t], M = this.map;
+    if (!L || !M?.heightAt) return (p.lie = null);
+    const c = Math.cos(p.yaw), s = Math.sin(p.yaw), k = (x, z) => { const h = M.heightAt(p.x + x, p.z + z) - M.heightAt(p.x - x, p.z - z); return Math.max(-0.6, Math.min(0.6, h / (2 * Math.hypot(x, z)))); };
+    return (p.lie = { x: L.x ? k(c * L.x, -s * L.x) : 0, z: L.z ? k(s * L.z, c * L.z) : 0, shear: !!L.shear });
   }
   // one of a prop's instances (its own mesh, or one it comes `with`) into its set; at slot n when patching, else the
   // next (sl: the slots it took, kept for patchProps)

@@ -2940,30 +2940,35 @@ uniform vec3 uJit;   // this refresh's place in a texel (x, y) and in a step (z)
 // k1 the big shape's four layers, k2 its fifth and the two of the billows and ragged edges: how much of each a ray's samples can show.
 // A layer whose cells are smaller than the cloud a sample stands for is left at its mean: there it's no detail but grain, and had
 // combed the clouds' edges into dashes all along the lower sky
+// each layer finer than the last (2.03 and 3.7 times) and turned against it (37 and 63 degrees): all along one grid, firm edges showed
+// the grid as zigzag patches
+const mat2 TURN = mat2(1.621, 1.222, -1.222, 1.621), TURN2 = mat2(1.68, 3.297, -3.297, 1.68);
 vec2 cloudAt(vec3 p){ return (p.xz + uDrift.xy * 4.0 + uDrift.zw * 1.5) * 0.00042; }
 float cloudShape(vec3 p, float s){   // (s: the layers' sum about their mean) round tops, flat-ish bases
   float h = clamp((p.y - CB) / (CT - CB), 0.0, 1.0);
   return 0.5 + s - h * h * 0.55 - (1.0 - smoothstep(0.0, 0.18, h)) * 0.22; }
 float cloudDens(vec3 p, vec4 k1, vec3 k2){
   vec2 q = cloudAt(p), o = q;
-  float s = (vnoise(o) - 0.5) * 0.3733 * k1.x; o = o * 2.03 + 17.1;
-  s += (vnoise(o) - 0.5) * 0.1867 * k1.y; o = o * 2.03 + 17.1;
+  float s = (vnoise(o) - 0.5) * 0.3733 * k1.x; o = TURN * o + 17.1;
+  s += (vnoise(o) - 0.5) * 0.1867 * k1.y; o = TURN * o + 17.1;
   if (k1.z > 0.0) s += (vnoise(o) - 0.5) * 0.0933 * k1.z;
-  if (k1.w > 0.0) s += (vnoise(o * 2.03 + 17.1) - 0.5) * 0.0467 * k1.w;
-  if (k2.x > 0.0) s += (vnoise(q * 3.7 + 11.0) - 0.5) * 0.3 * k2.x;
+  if (k1.w > 0.0) s += (vnoise(TURN * o + 17.1) - 0.5) * 0.0467 * k1.w;
+  if (k2.x > 0.0) s += (vnoise(TURN2 * q + 11.0) - 0.5) * 0.3 * k2.x;
   float shape = cloudShape(p, s), thr = mix(0.5, 0.12, uCloud);
-  if (shape < thr - 0.18) return 0.0;
-  if (shape < thr + 0.23 && k2.y > 0.0) {   // (only where they can matter: a solid middle stays solid)
-    float e = (vnoise(p.xz * 0.006 + p.y * 0.004 + uDrift.xy * 0.02) - 0.5) * 0.65 * k2.y;
-    if (k2.z > 0.0) e += (vnoise(p.xz * 0.017 - p.y * 0.01) - 0.5) * 0.35 * k2.z;
+  if (shape < thr - 0.2) return 0.0;
+  if (shape < thr + 0.25 && k2.y > 0.0) {   // (only where they can matter: a solid middle stays solid)
+    // (the billows in three dimensions, a layer of cells every 170 m up: the same all the way up, they were drawn out into spikes)
+    vec2 b = TURN2 * p.xz * 0.00162 + uDrift.xy * 0.02; float y = p.y * 0.006, l = floor(y), f = y - l;
+    float e = (mix(vnoise(b + l * 17.3), vnoise(b + l * 17.3 + 17.3), f * f * (3.0 - 2.0 * f)) - 0.5) * 0.75 * k2.y;
+    if (k2.z > 0.0) e += (vnoise(TURN * p.xz * 0.0084 - p.y * vec2(0.01, 0.007)) - 0.5) * 0.35 * k2.z;
     shape -= e * 0.36;
   }
   return smoothstep(thr, thr + 0.05, shape);
 }
 // how much cloud there is toward the sun: the big shape alone, without its smallest layer
 float cloudToSun(vec3 p, vec4 k1, vec3 k2){
-  vec2 q = cloudAt(p), o = q * 2.03 + 17.1;
-  float s = (vnoise(q) - 0.5) * 0.3733 * k1.x + (vnoise(o) - 0.5) * 0.1867 * k1.y + (vnoise(o * 2.03 + 17.1) - 0.5) * 0.0933 * k1.z + (vnoise(q * 3.7 + 11.0) - 0.5) * 0.3 * k2.x;
+  vec2 q = cloudAt(p), o = TURN * q + 17.1;
+  float s = (vnoise(q) - 0.5) * 0.3733 * k1.x + (vnoise(o) - 0.5) * 0.1867 * k1.y + (vnoise(TURN * o + 17.1) - 0.5) * 0.0933 * k1.z + (vnoise(TURN2 * q + 11.0) - 0.5) * 0.3 * k2.x;
   float thr = mix(0.5, 0.12, uCloud);
   return smoothstep(thr, thr + 0.09, cloudShape(p, s));
 }

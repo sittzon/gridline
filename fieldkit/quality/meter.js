@@ -8,9 +8,9 @@ const quantile = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Ma
 export class Meter {
   constructor({ windowMs = 500, minFrames = 10, history = 8 } = {}) {
     Object.assign(this, { windowMs, minFrames, history });
-    this.frames = []; this.t0 = 0; this.hist = []; this.debt = 0;
+    this.frames = []; this.t0 = 0; this.hist = []; this.debt = 0; this.lost = 0;
   }
-  clear() { this.frames = []; this.hist = []; this.debt = 0; }
+  clear() { this.frames = []; this.hist = []; this.debt = 0; this.lost = 0; }
   // one drawn frame: dt the interval since the last drawn one (ms), work the page's own work in it (ms)
   push(now, dt, work) {
     if (!this.frames.length && !this.t0) this.t0 = now;
@@ -59,6 +59,12 @@ export class Meter {
     if (even) {
       this.debt = Math.max(-vsync, this.debt * 0.5 + W.reduce((a, f) => a + f[0], 0) - n * slot);
       if (late > spikes && this.debt <= vsync * 1.5) late = spikes;
+      // And the other way round: frames each a little long, none of them late by itself, lose frames all the same. An
+      // iPhone calls back as soon as it's done, not at the next refresh, so one a little too slow for 30 fps came every
+      // 36-38 ms, window after window: 26 fps, read as on time, and Auto stayed at the step that did it. The frames the
+      // time lost comes to (hitches apart; half of what's carried is a window's own) count as late
+      this.lost = Math.max(-vsync, this.lost * 0.5 + over);
+      if (this.lost > vsync * 1.5) late = Math.max(late, spikes + Math.round(this.lost * 0.5 / slot));
     }
     const mid = quantile(W.map((f) => f[0]), 0.5), work = quantile(W.map((f) => f[1]), 0.7);
     const steady = W.filter((f) => Math.abs(f[0] - mid) < Math.max(2, mid * 0.04)).length / n;

@@ -82,6 +82,7 @@ const summary = [...groups.values()].map((g) => {
     gpuFrameMs: median(play.map((s) => s.gpuFrameMs).filter((v) => v != null)),
     heapMB: median(play.map((s) => s.heapMB).filter((v) => v != null)), longTasksPerMin: mins ? play.reduce((a, s) => a + (s.longTasks || 0), 0) / mins : null,
     quality: [...quality].sort((a, b) => b[1] - a[1]).slice(0, 3), why: mode(play.map((s) => s.gov?.why).filter(Boolean)),
+    pinned: mode(play.map((s) => Object.entries(s.pinned || {}).map(([k, v]) => `${k} ${v}`).join(', ')).filter(Boolean)),   // (dials the player set by hand)
     refresh: [...refresh].sort((a, b) => b[1] - a[1]),   // the pacer's refresh estimate (gov.hz) over the windows
     // the worst frame's static rebuild, part by part (renderer.updateStatic's marks), median over the windows that had one
     rebuild: Object.fromEntries(['static.extra', 'static.patch', 'static.boxes', 'static.cells', 'static.upload', 'static.props', 'static.update'].map((k) => [k, median(play.map((s) => s.cpuWorst?.[k]).filter((v) => v != null))]).filter(([, v]) => v != null)),
@@ -189,7 +190,7 @@ for (const d of summary) {
   if (d.renderTop.length) console.log(`  render CPU   ${d.renderTop.map(([k, v]) => `${k.slice(2)} ${r1(v)}`).join('  ')}`);
   if (d.gpuFrameTop.length) console.log(`  GPU a frame  ${r1(d.gpuFrameMs)} ms: ${d.gpuFrameTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}   (each pass's time per frame: one that runs now and then counts that often)`);
   if (d.gpuTop.length) console.log(`  GPU passes   ${d.gpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}   (when each runs)`);
-  console.log(`  Auto chose   ${d.quality.map(([q, n]) => `${q} (${n})`).join(' · ')}${d.why ? ` · limited by ${d.why}` : ''}`);
+  console.log(`  Auto chose   ${d.quality.map(([q, n]) => `${q} (${n})`).join(' · ')}${d.why ? ` · limited by ${d.why}` : ''}${d.pinned ? ` · set by hand: ${d.pinned}` : ''}`);
   if (d.refresh.length) console.log(`  refresh      ${d.refresh.map(([h, n]) => `${h} (${n})`).join(' · ')}   (the pacer's estimate; more than one: it moved)`);
   if (d.work != null) console.log(`  frame work   the page's own ${r1(d.work)} ms a frame (p95 ${d.workP95}), started ${r1(d.late)} ms late; ${r1(d.oursPerMin)} of the ${r1(d.hitchesPerMin)} hitches/min are its own work over 50 ms - the rest of each frame is waiting on the browser and GPU`);
   if (d.gpuProbes.length) console.log(`  GPU frame    ${d.gpuProbes.map((p) => `${p.k}: ${r1(p.ms)} ms (cpu ${r1(p.cpu)}, ${p.n}×)`).join(' · ')}   (frames back to back, waited for: no GPU timer here)`);

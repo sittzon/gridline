@@ -1156,7 +1156,7 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: '987b6e36', '42@countryside': 'c251ea1a', 7: '68a355db', '99@countryside': '9ee406fd', 2024: '216959db' };   // (refreshed for a jeep at every flag, FLAG_JEEP; 2024: a railway along the front, shared/map.js RAIL - refreshed for its bed graded clear of the land and a curve required, then for its bed filled by the shore and a deck wherever the ground still falls away under it. Refreshed for seeded shapes - 1337 kept classic - and then for the land beyond the combat area: the edge hills off the finished ground, the skirt, shared/skirt.js; then for the signature props on seeded levels; then for power lines joined to the nearest pole, ended with guy wires)
+  const GOLDEN = { 1337: '987b6e36', '42@countryside': 'babe3ba2', 7: 'f57fc4f8', '99@countryside': 'a68f759c', 2024: '33c5f2b2' };   // (last for fences, foxholes, tank traps and wire kept out of the woods and off the roads, test/placing.test.js; before that refreshed for a jeep at every flag, FLAG_JEEP; 2024: a railway along the front, shared/map.js RAIL - refreshed for its bed graded clear of the land and a curve required, then for its bed filled by the shore and a deck wherever the ground still falls away under it. Refreshed for seeded shapes - 1337 kept classic - and then for the land beyond the combat area: the edge hills off the finished ground, the skirt, shared/skirt.js; then for the signature props on seeded levels; then for power lines joined to the nearest pole, ended with guy wires)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
 });
 
@@ -1424,12 +1424,16 @@ test('doors open away from whoever opens them: into the house from outside, out 
 test('desert: the oil field pipes break to explosives and tanks, never to bullets or jeeps', async () => {
   const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');
   const { damageBoxesInRadius, damageBox, resetMap, PIPE } = await import('../shared/map.js');
-  const m = createMap('42@desert');
-  const pieces = m.boxes.filter((b) => b.surface === 'pipe');
-  assert.ok(pieces.length > 20 && pieces.every((b) => b.rocketOnly && b.destructible && b.hp === PIPE.hp), 'pipe pieces: explosives only');
-  // a level piece along x, out of the ground, with open ground either side of it in z
-  const p = pieces.find((b) => b.max[0] - b.min[0] > 2 && b.max[2] - b.min[2] < 0.5 && b.min[1] > m.heightAt((b.min[0] + b.max[0]) / 2, b.min[2]) - 0.2
+  // a level piece along x, out of the ground, with open ground either side of it in z: on the first of these maps with one
+  let m, p;
+  for (const level of ['42@desert', 99, 12, '5@desert', '1@desert']) {
+    m = createMap(level);
+    const pieces = m.boxes.filter((b) => b.surface === 'pipe');
+    assert.ok(pieces.length > 20 && pieces.every((b) => b.rocketOnly && b.destructible && b.hp === PIPE.hp), 'pipe pieces: explosives only');
+    p = pieces.find((b) => b.max[0] - b.min[0] > 2 && b.max[2] - b.min[2] < 0.5 && b.min[1] > m.heightAt((b.min[0] + b.max[0]) / 2, b.min[2]) - 0.2
     && m.queryBoxes(b.min[0] - 3, b.min[1] - 2, b.min[2] - 10, b.max[0] + 3, b.max[1] + 4, b.max[2] + 10, []).every((o) => o.surface === 'pipe'));
+    if (p) break;
+  }
   assert.ok(p, 'a level pipe piece in the open');
   const x = (p.min[0] + p.max[0]) / 2, z = p.min[2] - 8;
   assert.equal(damageBox(m, p.id, 1e6).length, 0, 'a bullet does nothing');

@@ -591,6 +591,13 @@ export class Effects {
     this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.BEAM, add: 1, s0: len / 70, s1: len / 70, stretch: h, life, c0: [0.3 * k, 0.3 * k, 0.27 * k], a: 1 });
     this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.BEAM, add: 1, s0: len / 15.5, s1: len / 15.5, stretch: h, life, c0: [0.16 * k, 0.16 * k, 0.15 * k], a: 1 });
   }
+  // a lighthouse's lantern, laid again each frame (main.js drawLighthouses): lit, and glaring as a beam swings past the eye
+  // (glint 0..1); s: larger far off, so it stays a light and not a pixel
+  lantern(x, y, z, k, glint, s, life) {
+    const g = k * (0.5 + 2.5 * glint), w = 0.8 * k * glint;
+    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 2.2 * s, s1: 2.2 * s, life, c0: [2.4 * g, 2.1 * g, 1.5 * g] });
+    if (glint > 0.01) this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 9 * s, s1: 9 * s, life, c0: [w, w * 0.94, w * 0.75] });
+  }
   // an illumination flare (main.js drawFlares), laid again each frame (life: a frame's): its hard white core and the
   // glow round it in the night air (k: how bright); flareSmoke: the trail it leaves hanging over it
   flareGlow(x, y, z, k, life) {

@@ -165,7 +165,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3, o
       try { s = await watchSample(ctx.watch(), seconds); } finally { if (B) B.profShow = showWas; }
       pending.push({
         t: Math.round((performance.now() - t0) / 1000), mode: ctx.mode(), ...s, frames: takeFrames(),
-        longTasks: longTasks - lt, longTaskMs: Math.round(longMs - lm), cpuLevel: ctx.cpuLevel(), scenery: ctx.scenery?.(), preset: r.viewPreset || r.stepPreset || r.qualityName, own: r.qualityName, relief: r.relief || 0, rebuilds: ctx.rebuilds?.(), raid: ctx.raid?.() ?? undefined,   // (raid: a strike round's blasts and blocks felled in the window)
+        longTasks: longTasks - lt, longTaskMs: Math.round(longMs - lm), cpuLevel: ctx.cpuLevel(), scenery: ctx.scenery?.(), pinned: ctx.pinned?.(), preset: r.viewPreset || r.stepPreset || r.qualityName, own: r.qualityName, relief: r.relief || 0, rebuilds: ctx.rebuilds?.(), raid: ctx.raid?.() ?? undefined,   // (raid: a strike round's blasts and blocks felled in the window)
         net: ctx.net(), visible: document.visibilityState, ...(gpuFrame ? { gpuFrame } : {}), power: power(), cpuProbe: cpuProbe(), audio: safe(ctx.audio),
       });
       if (pending.length > MAX_PENDING) pending.shift();

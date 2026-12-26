@@ -15,7 +15,8 @@
 // tier when the work measured, less what the CPU levels taken would give back, fits 80% of the faster slot (a policy
 // with rateLast - the picture first - only from the best GPU step).
 // Steady intervals well over the slot with light work look like an outside limit (power saving) or a GPU holding
-// every frame: a probe at the lowest GPU step tells them apart, and an outside limit becomes the pace (pacer.limit).
+// every frame: a probe at the lowest GPU step tells them apart, by its frames and by how soon the browser calls back,
+// and an outside limit becomes the pace (pacer.limit).
 // The same probe runs when the browser never calls back faster than about the slot, though frames come unevenly
 // (iOS Low Power Mode: 30 fps, frames that take longer than that on a slowed CPU coming at 35-45 ms).
 // Holds (a menu, a map, a loading screen) drop the frames and wait a second after. Pinned tracks never move.
@@ -24,7 +25,7 @@
 // The game supplies the tracks' meaning: apply({ fps, gpu: steps[i], gpuIndex, cpu }) runs on every change. A policy
 // may mark steps that allocate (P.alloc[i]); climbing into one waits for safe().
 
-import { Pacer } from './pacer.js';
+import { Pacer, snapRefresh } from './pacer.js';
 import { Meter } from './meter.js';
 import { policyFor } from './policy.js';
 
@@ -69,6 +70,12 @@ export class QualityGovernor {
     const lo = [...iv].sort((a, b) => a - b)[Math.floor(iv.length * 0.1)], k = Math.round(lo / V);
     return lo >= slot * 0.85 && k >= 2 ? k * V : 0;
   }
+  // the interval an outside limit near `ms` would have: a whole number of refreshes (power saving) or a display's own
+  // rate; 0 when it's near neither
+  limitAt(ms) {
+    const V = this.pacer.vsync, k = Math.round(ms / V);
+    return k >= 2 && Math.abs(ms / (k * V) - 1) < 0.05 ? k * V : snapRefresh(ms);
+  }
   get state() { return { fps: this.fps, gpuIndex: this.g, gpu: this.P.steps[this.g], cpu: this.c, why: this.why, ext: this.pacer.limit ? 1000 / this.pacer.limit : 0 }; }
   nearestTier(fps) { const T = this.pacer.tiers(); return T.reduce((b, f, i) => (Math.abs(f - fps) < Math.abs(T[b] - fps) ? i : b), 0); }
   applyPins() {
@@ -101,6 +108,8 @@ export class QualityGovernor {
 
   // every display refresh, before the gate
   tick(now) {
+    if (this.probe && !(this.settle > 0) && this.calledAt) this.probe.calls.push(now - this.calledAt);   // (how soon the browser calls back at the lowest step)
+    this.calledAt = now;
     const moved = this.pacer.tick(now);
     if (moved) {   // the tiers changed: keep the frame rate nearest the one we had
       const fps = this.fpsBefore ?? 60; this.k = this.nearestTier(fps); this.trial = null; this.kept = {}; this.restart();
@@ -165,8 +174,12 @@ export class QualityGovernor {
     // the outside-limit probe: did the lowest GPU step change the pace?
     if (this.probe) {
       const p = this.probe; this.probe = null; this.g = p.g;
-      if (w.mid > p.mid * 0.88) {   // no: the browser or display sets it (a cap seen in the callbacks: its interval)
-        const iv = p.cap || p.mid;
+      // no: the browser or display sets it (a cap seen in the callbacks: its interval) - if it's a rate one sets, and the
+      // browser calls back no sooner at the lowest step either. The frames alone can't say: the gate holds them to the
+      // tier, so at 30 fps a GPU a little too slow for it (36 ms) showed 33 at best at the lowest step, "no change", and an
+      // iPhone was taken for one in power saving; and one that took 24 ms whatever it drew was held to 42 fps
+      const iv = p.cap || this.limitAt(p.mid), calls = p.calls.sort((a, b) => a - b), sooner = calls.length >= 8 && calls[Math.floor(calls.length * 0.1)] < iv * 0.85;
+      if (iv && !sooner && w.mid > p.mid * 0.88) {
         this.pacer.limit = iv; this.k = 0; this.why = `outside limit ${Math.round(1000 / iv)} fps`;
         this.onExternal?.(Math.round(1000 / iv));
         this.probeWait = 20000;
@@ -226,7 +239,7 @@ export class QualityGovernor {
       // while the CPU is the limit)
       const cap = this.pacer.limit ? 0 : this.capped(slot);
       if (!cpuBound && !this.pacer.limit && ((w.steady > 0.85 && w.mid > slot * 1.3) || cap) && w.work < w.mid * 0.5 && now - this.probedAt > this.probeWait && pins.gpu == null) {
-        this.probe = { mid: w.mid, g: this.g, cap }; this.g = this.P.steps.length - 1; this.why = 'probing for an outside limit'; this.restart(); this.push('probe');
+        this.probe = { mid: w.mid, g: this.g, cap, calls: [] }; this.g = this.P.steps.length - 1; this.why = 'probing for an outside limit'; this.restart(); this.push('probe');
         return;
       }
       if (track === 'gpu') {

@@ -97,6 +97,7 @@ export class Doc {
     const wrong = checkMap(() => decodeMap(file), key);
     if (wrong) throw new Refused(`${slug} isn’t a map the game can play: ${wrong}`);
     let note = '', from = null;
+    const stood = decodeMap(file).vehicleSpawns;
     try {
       const kept = read(projectFileOf(key, this.dir));
       if (kept) {
@@ -104,18 +105,18 @@ export class Doc {
         if (P?.format !== PROJECT.format || P.version !== PROJECT.version) throw new Refused('not a project this editor reads');
         const bytes = encodeMap(P.base);
         // a base may have what an edit put right (a flag no road reached), so it's only what it compiles to that counts
-        const base = openBase(bytes), edits = readEdits(base, P.edits);
+        const base = openBase(bytes, stood), edits = readEdits(base, P.edits);
         if (Buffer.compare(sealed(compile(base, edits), key, withEdits(rulesOf(P.base.saved), edits)), file) !== 0) throw new Refused('it no longer makes the map that’s saved');
         from = { bytes, edits, origin: readOrigin(P.origin) };
       }
     } catch (e) {
       note = `${slug}.glproject wasn’t used (${e instanceof Refused ? e.message : 'it can’t be read'}): the saved map is the starting point now`;
     }
-    this.begin(from?.bytes ?? file, { origin: from?.origin ?? { slug }, edits: from?.edits, slug, disk: sha(file), note });
+    this.begin(from?.bytes ?? file, { origin: from?.origin ?? { slug }, edits: from?.edits, slug, disk: sha(file), note, stood });
   }
-  begin(bytes, { origin, edits = null, slug = null, disk = null, note = '' }) {
+  begin(bytes, { origin, edits = null, slug = null, disk = null, note = '', stood = null }) {
     bytes = seedLand(bytes);
-    const base = openBase(bytes), start = edits ?? base.edits, rules = rulesOf(decodeMap(bytes).saved);
+    const base = openBase(bytes, stood), start = edits ?? base.edits, rules = rulesOf(decodeMap(bytes).saved);
     const key = slug ? `map:${slug}` : UNTITLED, built = this.build(base, start, key, rules);
     Object.assign(this, { base, rules, origin, slug, key, disk, note, built, edits: start, savedEdits: start, past: [], future: [], pastLabels: [], futureLabels: [], autosaved: start, tried: null });
     this.rev++;
@@ -198,14 +199,15 @@ export class Doc {
   openAutosave() {
     const file = read(this.autosaveFile);
     if (!file) throw new Refused('there’s nothing to recover');
-    let P, base, edits;
+    let P, base, edits, slug, now, stood = null;
     try {
       P = decodeMap(file);
       if (P?.format !== PROJECT.format || P.version !== PROJECT.version) throw new Error('not a project this editor reads');
-      base = encodeMap(P.base); edits = readEdits(openBase(base), P.edits);
+      slug = P.slug && isSavedMap(`map:${P.slug}`) ? P.slug : null; now = slug && read(mapFileOf(keyOf(slug), this.dir));
+      if (now) try { stood = decodeMap(now).vehicleSpawns; } catch { /* the saved map can't be read: the work kept still can */ }
+      base = encodeMap(P.base); edits = readEdits(openBase(base, stood), P.edits);
     } catch (e) { throw new Refused(`the work kept can’t be read: ${e.message}`); }
-    const slug = P.slug && isSavedMap(`map:${P.slug}`) ? P.slug : null, now = slug && read(mapFileOf(keyOf(slug), this.dir));
-    this.begin(base, { origin: readOrigin(P.origin), edits, slug, disk: now ? sha(now) : null, note: `recovered from ${new Date(P.time).toLocaleString()}: not saved yet` });
+    this.begin(base, { origin: readOrigin(P.origin), edits, slug, disk: now ? sha(now) : null, note: `recovered from ${new Date(P.time).toLocaleString()}: not saved yet`, stood });
     this.savedEdits = null;   // (unsaved work)
     this.autosaved = this.edits; this.autosaveMine = true;
   }

@@ -904,6 +904,33 @@ test('the newer vehicles the server places are edited as the map’s own', async
   assert.equal(readEdits(base, old).spawns.length, base.edits.spawns.length);
 });
 
+test('a vehicle that stands where the saved map has it stays, though one put down there today would be refused', () => {
+  const { bytes } = saveLevel('20', 'probe'), base = openBase(bytes), i = base.edits.spawns.findIndex((v) => v.type === VT.TRANSPORT), H = base.live;
+  // a place too steep for the transport and nothing else
+  let steep = null;
+  for (let x = -200; x <= 200 && !steep; x += 6) for (let z = -200; z <= 200 && !steep; z += 6) {
+    const spawns = base.edits.spawns.map((v, k) => (k === i ? { ...v, x, z } : v)), h = H.heightAt(x, z);
+    if (h < 2 || Math.abs(H.heightAt(x + 5, z) - h) > 4) continue;
+    try { compile(base, { ...base.edits, spawns }); } catch (e) { if (/too steep/.test(e.message)) steep = spawns; }
+  }
+  assert.ok(steep, 'refused there: too steep');
+  const again = openBase(bytes, steep), D = compile(again, readEdits(again, { ...base.edits, spawns: steep }));
+  assert.ok(D.vehicleSpawns.some((v) => v.type === VT.TRANSPORT && v.x === steep[i].x && v.z === steep[i].z), 'as the saved map has it, it stays');
+  assert.throws(() => compile(again, { ...again.edits, spawns: steep.map((v, k) => (k === i ? { ...v, yaw: v.yaw + 0.01 } : v)) }), /too steep/, 'moved, it answers for itself');
+});
+
+test('the maps’ own projects open, and make the maps that are saved', () => {
+  const maps = new URL('../maps/', import.meta.url), slugs = readdirSync(maps).filter((f) => f.endsWith('.glproject')).map((f) => f.slice(0, -10));
+  assert.ok(slugs.includes('hillside') && slugs.includes('opus-crossing'));
+  for (const slug of slugs) {
+    for (const f of [`${slug}.glmap`, `${slug}.glproject`]) writeFileSync(join(dir, f), readFileSync(new URL(f, maps)));
+    const doc = new Doc(dir);
+    doc.open({ slug });
+    assert.equal(doc.base.ownSpawns < doc.edits.spawns.length || doc.edits !== doc.base.edits, true, `${slug}: with its edits, not as a finished map`);
+    for (const k of ['boxes', 'props', 'trees', 'vehicleSpawns', 'flags', 'roads']) assert.deepEqual(doc.built.data[k], decodeMap(readFileSync(new URL(`${slug}.glmap`, maps)))[k], `${slug}: ${k}`);
+  }
+});
+
 test('the transport, IFV, AA gun and TOW take a painted pad; an HMG nest none', async () => {
   const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes);
   const i = base.edits.spawns.findIndex((v) => v.type === VT.TRANSPORT);
