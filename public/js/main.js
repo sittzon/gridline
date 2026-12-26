@@ -574,7 +574,7 @@ function loadShowMeshes() {
   const M = showMeshes.manifest;
   if (map) for (const [name, has] of Object.entries(LAND_SHEET)) if (has(map)) askSheet(name);
   if (!M || !showMeshes.far || !map || !renderer) return;
-  const want = showMeshes.all ? Object.values(SHOW_PACKS).flat().concat('wreck') : (SHOW_PACKS[map.biome] || SHOW_PACKS.countryside).concat(map.cableLines?.length ? 'alpine' : [], map.radars?.length ? 'desert' : [], map.wreck ? 'wreck' : []);   // (a cable car's in the Alps' pack, a radar station's in the desert's, wherever a map has one; the crashed airliner's alone)
+  const want = showMeshes.all ? Object.values(SHOW_PACKS).flat().concat('wreck') : (SHOW_PACKS[map.biome] || SHOW_PACKS.countryside).concat(map.cableLines?.length ? 'alpine' : [], map.radars?.length || map.oils?.length ? 'desert' : [], map.wreck ? 'wreck' : []);   // (a cable car's in the Alps' pack, a radar station's and an oil field's in the desert's, wherever a map has one; the crashed airliner's alone)
   for (const g of want) {
     const name = 'show-' + g;
     if (showMeshes.asked.has(name) || !M.packs?.some((p) => p.name === name)) continue;
@@ -604,7 +604,7 @@ let sheets = null;
 // those few rounds need are fetched once one of their vehicles is there (askSheet: the snapshots hold every vehicle on the
 // map, wherever it stands): 2.5 of a phone's 16 MB in most rounds. The rest are on nearly every map
 const OWN_SHEET = { [VT.BOAT]: 'pb', [VT.BOMBER]: 'sb', [VT.HFLAK]: 'sb', [VT.TRAIN_LOCO]: 'atr', [VT.TRAIN_CAR]: 'atr' }, sheetsAsked = new Set();
-const LAND_SHEET = { cable: (m) => m.cableLines?.length, radar: (m) => m.radars?.length, aw: (m) => m.wreck };   // (and a landmark's, on the maps that have it: loadShowMeshes)
+const LAND_SHEET = { cable: (m) => m.cableLines?.length, radar: (m) => m.radars?.length, aw: (m) => m.wreck, oil: (m) => m.oils?.length };   // (and a landmark's, on the maps that have it: loadShowMeshes)
 function askSheet(name) {
   if (!name || sheetsAsked.has(name)) return;
   sheetsAsked.add(name);
@@ -2047,14 +2047,13 @@ function drawWires(dt, eye) {
   }
 }
 
-// ---- the oil fields (desert; map.oils), from the Blender models (tools/blender/build_models.py: build_oilfield):
+// ---- the oil fields (desert; map.oils), from the Blender models (tools/blender/landmarks/oil.py; colours on their sheet):
 // derricks, storage tanks, pumpjacks working their wells - the walking beam rocks on its samson post, driven by the
 // turning cranks through the pitman arms (the beam's angle solved so the arms keep their length), and the horsehead
 // lifts the polished rod - and the pipe network: straight runs joined by elbows, a tee where each branch meets the
 // header, flanges, a valve on each branch, support stands under the pipe where it clears the ground
 const oilM = mat4.create(), oilB = mat4.create(), oilC = mat4.create(), pipeM = new Float32Array(16);
-const OIL_STEEL = [0.5, 0.17, 0.09], OIL_DECK = [0.33, 0.33, 0.32], OIL_HOUSE = [0.74, 0.71, 0.62], TANK_W = [0.74, 0.72, 0.66], TANK_TRIM = [0.24, 0.24, 0.23];
-const PJ_COL = [0.62, 0.46, 0.08], PJ_DARK = [0.2, 0.2, 0.19], PJ_RED = [0.48, 0.11, 0.07], PIPE_COL = [0.42, 0.4, 0.36];
+const PJ_DARK = [0.2, 0.2, 0.19], PIPE_COL = [0.42, 0.4, 0.36];
 const xformPt = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 // a matrix from basis vectors (columns X, Y, Z) and an origin
 function basis(out, X, Y, Z, T) {
@@ -2081,10 +2080,10 @@ function rod(a, b, r, col, mat = MAT.METAL, wear = 0) {   // a cylinder from a t
   basis(pipeM, RD_X, RD_Y, RD_Z, RD_T);
   dyn.box(pipeM, 0, 0, 0, r * 2, r * 2, L, col, mat, SHAPE.CYL, 0, 0, wear);
 }
-function fitting(mesh, X, Z, T, col = PIPE_COL, sy = 1) {   // a pipe fitting with its local Z along Z and X along X
+function fitting(mesh, X, Z, T, sy = 1) {   // a pipe fitting with its local Z along Z and X along X
   const Y = cross3(Z, X);
   basis(pipeM, X, [Y[0] * sy, Y[1] * sy, Y[2] * sy], Z, T);
-  dyn.box(pipeM, 0, 0, 0, 1, 1, 1, col, MAT.METAL, mesh);
+  dyn.box(pipeM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, mesh);
 }
 // The pipes' colliders (shared/map.js pipeBoxes): a stretch in pieces of at most PIPE.piece along it (a sloping
 // one's boxes hold its rise), a riser in one. Per path and stretch, its pieces as intervals [s0, s1] along it from its
@@ -2209,14 +2208,14 @@ function drawPipes(O, eye, k) {
       }
       // flanges every 6 m; support stands every 4 m along runs out of the ground (upright, whatever the grade); a valve near the header
       const X0 = Math.abs(d[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
-      for (let s = 6; s < L - 2; s += 6) if (pipeThere(pcs, s)) { const q = at(s); fitting(fm('pipe_flange', q), unit3(cross3(X0, d)), d, q); }
+      for (let s = 6; s < L - 2; s += 6) if (pipeThere(pcs, s)) { const q = at(s); fitting(fm('oil_flange', q), unit3(cross3(X0, d)), d, q); }
       if (Math.abs(d[1]) < 0.5) {
         const dh = unit3([d[0], 0, d[2]]), side = [dh[2], 0, -dh[0]];   // (so the fittings' Y - bonnets, stands - points up)
         for (let s = t0 + 1.2; s < L - t1 - 0.6; s += 4) {
           const q = at(s), g = map.heightAt(q[0], q[2]), h = q[1] - PIPE.r - g;
-          if (h > 0.12 && pipeThere(pcs, s)) fitting(fm('pipe_support', q), side, dh, [q[0], g - 0.05, q[2]], PIPE_COL, h + 0.05);
+          if (h > 0.12 && pipeThere(pcs, s)) fitting(fm('oil_support', q), side, dh, [q[0], g - 0.05, q[2]], h + 0.05);
         }
-        if (pp.tee && i === n - 1 && L > 3.2 && pipeThere(pcs, L - 1.7)) { const q = at(L - 1.7); fitting(fm('pipe_valve', q), side, dh, q, PJ_RED); }
+        if (pp.tee && i === n - 1 && L > 3.2 && pipeThere(pcs, L - 1.7)) { const q = at(L - 1.7); fitting(fm('oil_valve', q), side, dh, q); }
       }
     }
     for (let j = 1; j < n - 1; j++) {   // the elbows and couplings (gone with both pieces that meet there)
@@ -2224,7 +2223,7 @@ function drawPipes(O, eye, k) {
       const d1 = unit3(sub3(P[j], P[j - 1])), d2 = unit3(sub3(P[j + 1], P[j]));
       const Lj = Math.hypot(P[j][0] - P[j - 1][0], P[j][1] - P[j - 1][1], P[j][2] - P[j - 1][2]);
       if (S && !pipeThere(S[j - 1], Lj) && !pipeThere(S[j], 0)) continue;
-      if (elbowAt(P, j)) { fitting(fm('pipe_elbow', P[j]), d2, d1, P[j]); continue; }
+      if (elbowAt(P, j)) { fitting(fm('oil_elbow', P[j]), d2, d1, P[j]); continue; }
       const m = unit3([d1[0] + d2[0], d1[1] + d2[1], d1[2] + d2[2]]), q = P[j];
       rod([q[0] - m[0] * 0.13, q[1] - m[1] * 0.13, q[2] - m[2] * 0.13], [q[0] + m[0] * 0.13, q[1] + m[1] * 0.13, q[2] + m[2] * 0.13], PIPE.r + 0.028, PIPE_COL);
     }
@@ -2234,11 +2233,11 @@ function drawPipes(O, eye, k) {
       let hz = [0, 0, 1];
       for (let i = 1; H && i < H.pts.length; i++) { const p0 = H.pts[i - 1], p1 = H.pts[i]; if ((e[2] - p0[2]) * (e[2] - p1[2]) <= 0 && Math.abs(p1[2] - p0[2]) > 1e-6) { hz = unit3(sub3(p1, p0)); break; } }
       const ox = unit3(sub3(out, scale3(hz, dot3(out, hz))));
-      fitting(fm('pipe_tee', e), ox, hz, e);
+      fitting(fm('oil_tee', e), ox, hz, e);
     }
     const s0 = P[0], s1 = P[1], din = unit3(sub3(s1, s0)), Xs = Math.abs(din[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
     if (!pipeThere(S[0], 0)) return;
-    fitting(fm('pipe_flange', s0), unit3(cross3(Xs, din)), din, s0);
+    fitting(fm('oil_flange', s0), unit3(cross3(Xs, din)), din, s0);
     if (pp.cap) rod([s0[0] - din[0] * 0.05, s0[1] - din[1] * 0.05, s0[2] - din[2] * 0.05], [s0[0] + din[0] * 0.03, s0[1] + din[1] * 0.03, s0[2] + din[2] * 0.03], PIPE.r + 0.08, PIPE_COL);   // blind flange
   });
 }
@@ -2278,8 +2277,17 @@ function pumpBeam(ang) {
   u *= PJ_STEPS; const i = Math.min(PJ_STEPS - 1, Math.floor(u)), t = u - i;
   return pjBeam[i] + (pjBeam[i + 1] - pjBeam[i]) * t;
 }
+// a pitman arm from its crank's pin to the equaliser's (the mesh along +Z from the pin, its X the pumpjack's: oilM)
+function pitman(a, b, mesh) {
+  let zx = b[0] - a[0], zy = b[1] - a[1], zz = b[2] - a[2]; const l = Math.hypot(zx, zy, zz) || 1; zx /= l; zy /= l; zz /= l;
+  let yx = zy * oilM[2] - zz * oilM[1], yy = zz * oilM[0] - zx * oilM[2], yz = zx * oilM[1] - zy * oilM[0]; const m = Math.hypot(yx, yy, yz) || 1; yx /= m; yy /= m; yz /= m;
+  RD_X[0] = yy * zz - yz * zy; RD_X[1] = yz * zx - yx * zz; RD_X[2] = yx * zy - yy * zx;
+  RD_Y[0] = yx; RD_Y[1] = yy; RD_Y[2] = yz; RD_Z[0] = zx; RD_Z[1] = zy; RD_Z[2] = zz;
+  basis(pipeM, RD_X, RD_Y, RD_Z, a);
+  dyn.box(pipeM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, mesh);
+}
 function drawOil(eye) {
-  if (!map.oils.length || MESH.derrick === undefined) return;   // (until the models are in)
+  if (!map.oils.length || MESH.oil_derrick === undefined) return;   // (until the models are in)
   const k = structK();
   for (let i = 0; i < map.oils.length; i++) {
     const O = map.oils[i], of = map.flags.find((f) => f.id === O.flag) || map.flags[0];   // (the field lies round its flag: within 150 m)
@@ -2292,15 +2300,19 @@ function drawOil(eye) {
       for (let n = 0; n < 2; n++) {
         const c = xformTo(PJ_V, oilM, PJ_SIDE[n], 0.95, -1.9);
         mat4.compose(oilC, c[0], c[1], c[2], pj.yaw, ang, 0, 1, 1, 1);
-        dyn.box(oilC, 0, 0, 0, 1, 1, 1, PJ_RED, MAT.PAINT, sm('pumpjack_crank', lod), 0, 0, 0.6);
+        dyn.box(oilC, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('oil_crank', lod));
         xformTo(PJ_PINS[n], oilC, 0.06, 0, -0.85);
       }
       const piv = xformTo(PJ_V, oilM, 0, 3.35, 0);
       mat4.compose(oilB, piv[0], piv[1], piv[2], pj.yaw, pumpBeam(ang), 0, 1, 1, 1);
-      dyn.box(oilB, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, sm('pumpjack_beam', lod), 0, 0, 0.7);
-      for (let n = 0; n < 2; n++) rod(PJ_PINS[n], xformTo(PJ_V, oilB, PJ_SIDE[n], -0.18, -2.15), 0.07, PJ_DARK, MAT.PAINT, 0.6);   // pitman arms
-      const head = xformTo(PJ_HEAD, oilB, 0, 0, 2.4); head[1] -= 0.05;
-      rod(head, xformTo(PJ_V, oilM, 0, 1.25, 2.4), 0.03, PJ_ROD);                        // bridle and polished rod
+      dyn.box(oilB, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('oil_beam', lod));
+      for (let n = 0; n < 2; n++) pitman(PJ_PINS[n], xformTo(PJ_V, oilB, PJ_SIDE[n], -0.18, -2.15), sm('oil_pitman', lod));
+      // the bridle hangs plumb where the horsehead's arc is level with the bearing (its radius reaches to over the
+      // well); the carrier bar under it goes up and down with the head, the polished rod from it into the well
+      const bar = 2.2 + 0.79 * (xformTo(PJ_HEAD, oilB, 0, 0, 2.4)[1] - pj.y - 3.35);
+      for (let n = lod === 0 ? -1 : 0; n < 2; n += 2) rod(xformTo(PJ_HEAD, oilM, n * 0.055, 3.35, 2.4), xformTo(PJ_V, oilM, n * 0.055, bar, 2.4), lod === 0 ? 0.017 : 0.03, PJ_DARK);
+      if (lod === 0) dyn.box(oilM, 0, bar, 2.4, 0.2, 0.06, 0.08, PJ_DARK, MAT.METAL);
+      rod(xformTo(PJ_HEAD, oilM, 0, bar, 2.4), xformTo(PJ_V, oilM, 0, 1.25, 2.4), 0.022, PJ_ROD);
     }
   }
 }
@@ -2310,24 +2322,19 @@ function drawOilStill(O, eye, k) {
     if (Math.hypot(d.x - eye[0], d.z - eye[2]) > 600) continue;
     const lod = structLod(d.x, d.z, eye, k);
     mat4.compose(oilM, d.x, d.y, d.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_STEEL, MAT.METAL, sm('derrick', lod));
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_DECK, MAT.METAL, sm('derrick_deck', lod));
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_HOUSE, MAT.PLASTER, MESH.derrick_house);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('oil_derrick', lod));
   }
   for (const t of O.tanks) {
     if (Math.hypot(t.x - eye[0], t.z - eye[2]) > 520) continue;
     const lod = structLod(t.x, t.z, eye, k);
     mat4.compose(oilM, t.x, t.y + 0.2, t.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_W, MAT.METAL, sm('oil_tank', lod));
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_TRIM, MAT.METAL, sm('oil_tank_trim', lod));
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('oil_tank', lod));
   }
   for (const pj of O.pumps) {
     if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
     const lod = structLod(pj.x, pj.z, eye, k);
     mat4.compose(oilM, pj.x, pj.y, pj.z, pj.yaw, 0, 0, 1, 1, 1);
-    if (MESH.pumpjack_pad !== undefined) dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.52, 0.5, 0.46], MAT.CONCRETE, MESH.pumpjack_pad);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.4, 0.39, 0.36], MAT.PAINT, sm('pumpjack_base', lod), 0, 0, 0.8);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, sm('pumpjack_post', lod), 0, 0, 0.7);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, BAKED, MAT.CONCRETE, sm('oil_pump', lod));
   }
   drawPipes(O, eye, k);
 }

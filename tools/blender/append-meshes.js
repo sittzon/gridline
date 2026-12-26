@@ -44,7 +44,7 @@ async function cull(name, e, d) {
 }
 const culled = [];
 
-const GONE = /^(?:(?:tankb?|helib?|apcb?|aab?|thelib?|boat|at|emp)_\w+|gondola_\w+|(?:plane_(?:glass|gear|bay)|aw_\w+_(?:dark|paint))(?:_l[12])?$|(?:radome|radar_trim|radar_antenna)(?:_l[12])?$|cable_(?:station_(?:base|roof|trim|glass)|pylon|sheaves|bullwheel(?:_frame)?)(?:_l[12])?|jeepb?_(?!mg(?:box)?(?:_l[12])?$)\w+|(?:hub|tyre|rifle_steel|rifle_poly|gun_[a-z]+_(?:steel|poly|shells|brass|mag_brass)|knife_(?:blade|grip)|grenade_fuze|launcher_gear|rocket_tip)(?:_l[12])?)$/;
+const GONE = /^(?:(?:tankb?|helib?|apcb?|aab?|thelib?|boat|at|emp|pumpjack)_\w+|gondola_\w+|(?:derrick(?:_deck|_house)?|oil_tank_trim|pipe_(?:elbow|tee|flange|valve|support))(?:_l[12])?$|(?:plane_(?:glass|gear|bay)|aw_\w+_(?:dark|paint))(?:_l[12])?$|(?:radome|radar_trim|radar_antenna)(?:_l[12])?$|cable_(?:station_(?:base|roof|trim|glass)|pylon|sheaves|bullwheel(?:_frame)?)(?:_l[12])?|jeepb?_(?!mg(?:box)?(?:_l[12])?$)\w+|(?:hub|tyre|rifle_steel|rifle_poly|gun_[a-z]+_(?:steel|poly|shells|brass|mag_brass)|knife_(?:blade|grip)|grenade_fuze|launcher_gear|rocket_tip)(?:_l[12])?)$/;
 
 const args = process.argv.slice(2), r = args.indexOf('--replace'), replace = r >= 0 ? new RegExp(args.splice(r, 2)[1]) : null;
 const [into, from] = args;

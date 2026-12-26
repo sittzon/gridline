@@ -39,7 +39,7 @@ const GROUPS = [
   ['weapon', 'shotgun', 'M-12 Shotgun', /^gun_shotgun(_|$)/], ['weapon', 'pistol', 'P-9 Pistol', /^gun_pistol(_|$)/],
   ['weapon', 'holo', 'Holo sight', /^att_holo(_|$)/], ['weapon', 'reflex', 'Reflex sight', /^att_reflex(_|$)/], ['weapon', 'scope3', '3x scope', /^att_scope3(_|$)/],
   ['weapon', 'vgrip', 'Vertical grip', /^att_vgrip(_|$)/], ['weapon', 'agrip', 'Angled grip', /^att_agrip(_|$)/], ['weapon', 'supp', 'Suppressor', /^att_supp(_|$)/],
-  ['struct', 'oil', 'Oil field', /^(derrick|pumpjack|oil_tank|pipe_)/], ['struct', 'radar', 'Radar station', /^(radar|radome)/],
+  ['struct', 'oil', 'Oil field', /^oil_/], ['struct', 'radar', 'Radar station', /^(radar|radome)/],
   ['struct', 'cable', 'Cable car', /^cable_/], ['struct', 'fort', 'Fort', /^fort_/],
   // the showpieces: the round start's transport plane (writePlane) and the archipelago's carrier (writeCarrier) with its jet
   ['show', 'plane', 'Transport plane', /^plane_/], ['show', 'jet', 'Carrier jet', /^carrier_jet(_|$)/], ['show', 'carrier', 'Aircraft carrier', /^carrier_/],
