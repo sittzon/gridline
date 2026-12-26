@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { VT, createVehicle, stepVehicle, newVehEvent } from '../shared/vehicles.js';
-import { createMap, WATER_LEVEL } from '../shared/map.js';
+import { WATER_LEVEL } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { BTN, TICK_RATE } from '../shared/constants.js';
 
 const seconds = (game, s, each = () => {}) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) { each(); game.update(); } };

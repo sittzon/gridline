@@ -2,13 +2,11 @@
 // box and the pause menu's Ranks tab. Who (everyone here, or the player's friends), when (this week, this season,
 // all time), what by (XP, score per hour, win rate, K/D, kills), and optionally one map or one class. The player's own
 // row is marked, and shown under the list if they're further down. Each server ranks only those it has seen.
-import { levelLabel } from '/shared/levels.js';
+import { esc, mapName } from './page.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const SORTS = { xp: 'XP', sph: 'Score per hour', win: 'Win rate', kd: 'K/D', kills: 'Kills' };
 const WHEN = { week: 'This week', season: 'This season', all: 'All time' };
 const CLASSES = ['Rifleman', 'Medic', 'Engineer'];
-const mapName = (k) => { try { return levelLabel(/^\d+$/.test(k) ? Number(k) : k); } catch { return String(k); } };
 
 export class LeadersUI {
   // pid(): the player's key; friends(): their friends' keys (public/js/friends.js)

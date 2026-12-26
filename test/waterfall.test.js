@@ -2,7 +2,7 @@
 // steep face, its course always going down; off the railway's line and the dam's lake.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { waterfallSite, WATERFALL } from '../shared/waterfall.js';
 import { railwaySite } from '../shared/railway.js';

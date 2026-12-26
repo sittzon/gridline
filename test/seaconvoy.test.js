@@ -3,7 +3,7 @@
 // and sinks within the pass; the escorts' charges follow the hit; the same on every client; none off the archipelago.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { freighterSite } from '../shared/freighter.js';
 import { seaLane, passPlan, shipOf, chargeOf, boatOf, SEACONVOY } from '../shared/seaconvoy.js';
 

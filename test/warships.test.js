@@ -3,7 +3,7 @@
 // ships, never on them; the same on every client.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '../shared/warships.js';
 import { carrierCourses } from '../shared/carrier.js';
 

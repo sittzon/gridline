@@ -2,7 +2,7 @@
 // and comes down out past where anyone can go, on the ground or the sea; the same for every client.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { drawnGround } from '../shared/skirt.js';
 import { airWar, jetAt, downing, fallAt, downRate, AIRWAR } from '../shared/airwar.js';
 

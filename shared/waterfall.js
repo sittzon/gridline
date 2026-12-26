@@ -4,6 +4,7 @@
 
 import { drawnGround } from './skirt.js';
 import { damCovers } from './dam.js';
+import { edgeMean, sightOver } from './scenery.js';
 
 // drop: the least it falls over `run` m (steeper than ~45 degrees); out: how far past where anyone can go (hardBound) its
 // lip stands; reach: how far past the square's edge it may be; step: the search's grid; clear: from the railway's line;
@@ -16,12 +17,10 @@ export const WATERFALL = { drop: 30, run: 30, out: 30, reach: 160, step: 15, cle
 export function waterfallSite(map, { rail = null, dam = null } = {}) {
   if (map.biome !== 'alpineSummer' || !map.skirt || !map.hqs) return null;
   const W = WATERFALL, E = map.half + map.skirt.width, hb = map.hardBound ?? E;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   const eyes = map.hqs.map((h) => [h.x, map.heightAt(h.x, h.z) + 2, h.z]);
-  const sight = (a, b) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[2] - a[2]) / 8); for (let i = 1; i < n; i++) { const t = i / n; if (g(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t) > a[1] + (b[1] - a[1]) * t) return false; } return true; };
+  const sight = sightOver(g);
   const lim = E + W.reach;
   let best = null;
   for (let x = -lim; x <= lim; x += W.step) for (let z = -lim; z <= lim; z += W.step) {

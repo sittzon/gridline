@@ -7,6 +7,7 @@
 // every client sees the same raid; the flak is the client's own. Nothing reaches the fight. Never on a hospital.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean, hash } from './scenery.js';
 
 // every: a side's raid slot (s; the other side's halfway between); speed: the planes' (m/s); X: how far out from the
 // middle they set out and are gone (past any camera's far plane); lane: how far from the middle along z the formation's
@@ -19,16 +20,13 @@ import { drawnGround } from './skirt.js';
 export const BOMBERS = { every: 200, speed: 75, X: 2600, lane: 200, up: 200, clear: 220, bombs: 6, gap: 0.42, past: 70, shift: 40, keep: 40,
   g: 9.8, vic: [[0, 0, 0], [-30, -6, 34], [30, -6, 34], [0, 10, 130], [-30, 4, 164], [30, 4, 164]] };
 
-function hash(a, b, c) { const v = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return v - Math.floor(v); }
-
 // -> null (no hqs / skirt), or the field the raids are worked out on. avoid(x, z): whether a bomb landing there would
 // hit something it mustn't (the hospitals)
 export function bomberField(map, airshipY = 240, avoid = () => false) {
   if (!map.hqs || map.hqs.length < 2 || !map.skirt) return null;
   const E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  return { sides: map.hqs.map((h) => Math.sign(h.x) || 1), E, hb: map.hardBound ?? E, y: airshipY + BOMBERS.up, seed: map.seed ?? 0, mean: mean / n0,
+  const mean = edgeMean(map);
+  return { sides: map.hqs.map((h) => Math.sign(h.x) || 1), E, hb: map.hardBound ?? E, y: airshipY + BOMBERS.up, seed: map.seed ?? 0, mean,
     map, avoid, raids: new Map() };
 }
 

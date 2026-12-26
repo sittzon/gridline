@@ -3,7 +3,7 @@
 // side's slot, the same on every client.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { bomberField, bomberRaid, bomberAt, bombAt, raidStart, BOMBERS } from '../shared/bombers.js';
 
 test('each raid flies toward the enemy and lays its carpet past the enemy edge', () => {

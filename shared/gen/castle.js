@@ -15,7 +15,6 @@
 import { mulberry32, fbm, clamp, smoothstep } from '../../fieldkit/core/math.js';
 import { frameAbout, worldBounds, toWorldX, toWorldZ } from '../frames.js';
 
-export const CASTLE_STONE = [0.56, 0.54, 0.5];
 const COL = 2, HP = { block: 320, merlon: 110, rubble: 120 };
 
 export function castleBuilder(ctx) {
@@ -58,12 +57,13 @@ export function castleBuilder(ctx) {
     for (const fx of [0, 0.5, 1]) for (const fz of [0, 0.5, 1]) g = Math.min(g, groundL(F, x0 + (x1 - x0) * fx, z0 + (z1 - z0) * fz));
     return g;
   };
+  const boundsL = (F, x0, z0, x1, z1) => (F.fr < 0 ? [[F.ox + Math.min(x0, x1), 0, F.oz + Math.min(z0, z1)], [F.ox + Math.max(x0, x1), 0, F.oz + Math.max(z0, z1)]] : worldBounds(F, [Math.min(x0, x1), 0, Math.min(z0, z1)], [Math.max(x0, x1), 0, Math.max(z0, z1)]));   // a local rectangle's in the world
   const keepOut = (F, x0, z0, x1, z1, m = 0.5) => {   // its footprint into rects (world bounds)
-    const [mn, mx] = F.fr < 0 ? [[F.ox + Math.min(x0, x1), 0, F.oz + Math.min(z0, z1)], [F.ox + Math.max(x0, x1), 0, F.oz + Math.max(z0, z1)]] : worldBounds(F, [Math.min(x0, x1), 0, Math.min(z0, z1)], [Math.max(x0, x1), 0, Math.max(z0, z1)]);
+    const [mn, mx] = boundsL(F, x0, z0, x1, z1);
     rects.push([mn[0] - m, mn[2] - m, mx[0] + m, mx[2] + m]);
   };
   const clearL = (F, x0, z0, x1, z1) => {
-    const [mn, mx] = F.fr < 0 ? [[F.ox + Math.min(x0, x1), 0, F.oz + Math.min(z0, z1)], [F.ox + Math.max(x0, x1), 0, F.oz + Math.max(z0, z1)]] : worldBounds(F, [Math.min(x0, x1), 0, Math.min(z0, z1)], [Math.max(x0, x1), 0, Math.max(z0, z1)]);
+    const [mn, mx] = boundsL(F, x0, z0, x1, z1);
     clear.push([mn[0], mn[2], mx[0], mx[2]]);
   };
 

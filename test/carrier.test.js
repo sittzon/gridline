@@ -2,7 +2,7 @@
 // the combat area's line; its jets leave the deck and climb away out to sea.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { carrierCourses, carrierJet, CARRIER } from '../shared/carrier.js';
 import { farGround } from '../shared/skirt.js';

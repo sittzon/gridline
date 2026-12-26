@@ -19,7 +19,7 @@ import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4, wrapAngle } from '/fieldkit/core/math.js';
 
-const { BOX, CYL, SPH, CAP, DOME } = SHAPE;
+const { BOX, CYL, SPH, CAP } = SHAPE;
 const HALF_PI = Math.PI / 2;
 
 // Team kit: NORTH in woodland greens, SOUTH in arid tans. Colours are base tones; the CAMO
@@ -29,7 +29,7 @@ const TEAM = [
   { cloth: [0.43, 0.36, 0.25], vest: [0.36, 0.3, 0.2], helmet: [0.4, 0.34, 0.23], scarf: [0.36, 0.3, 0.22], band: [0.5, 0.26, 0.12] },
 ];
 export const TEAM_PAINT = [[0.19, 0.21, 0.15], [0.42, 0.36, 0.25]];
-const SKIN = [0.55, 0.4, 0.31], GLOVE = [0.1, 0.095, 0.085], BOOT = [0.13, 0.11, 0.09], SOLE = [0.05, 0.05, 0.045];
+const SKIN = [0.55, 0.4, 0.31], GLOVE = [0.1, 0.095, 0.085], BOOT = [0.13, 0.11, 0.09];
 const GUN = [0.04, 0.04, 0.042], GUN2 = [0.13, 0.13, 0.12], FDE = [0.33, 0.28, 0.2], OPTIC = [0.05, 0.05, 0.05];
 const TUBE = [0.2, 0.22, 0.16], BRASS = [0.55, 0.42, 0.16], ROCKETC = [0.25, 0.28, 0.2];
 // a shotgun shell's red hull; what a primary's magazine is drawn in (the M-12's is a pair of shells: tan elsewhere)
@@ -56,21 +56,10 @@ export function meshesChanged() { for (const m of LM) m.clear(); }
 // its hash, to look it up - on every call, dozens a vehicle and a held weapon a frame
 const KN = new Map();
 const kn = (p, part) => { let t = KN.get(p); if (t === undefined) KN.set(p, t = new Map()); let s = t.get(part); if (s === undefined) t.set(part, s = p + part); return s; };
-function mulInto(out, a, b) {
-  const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3], a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
-  const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11], a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
-  for (let i = 0; i < 4; i++) {
-    const b0 = b[i * 4], b1 = b[i * 4 + 1], b2 = b[i * 4 + 2], b3 = b[i * 4 + 3];
-    out[i * 4] = a00 * b0 + a10 * b1 + a20 * b2 + a30 * b3;
-    out[i * 4 + 1] = a01 * b0 + a11 * b1 + a21 * b2 + a31 * b3;
-    out[i * 4 + 2] = a02 * b0 + a12 * b1 + a22 * b2 + a32 * b3;
-    out[i * 4 + 3] = a03 * b0 + a13 * b1 + a23 * b2 + a33 * b3;
-  }
-  return out;
-}
+const mulInto = mat4.multiply;
 
 const SIDES = [-1, 1];   // hoisted loop and colour constants: a literal in a writer is a new array every call (thousands a frame)
-const C_TANKWHEEL = [0.15, 0.15, 0.13], C_OLIVE = [0.17, 0.18, 0.14], C_HUB = [0.22, 0.23, 0.18], C_LAMPOFF = [0.5, 0.5, 0.45];
+const C_LAMPOFF = [0.5, 0.5, 0.45];
 
 // Instance writer with one bucket per primitive shape. Bucket 0 (boxes) is also exposed as
 // data / n / cap so code that writes raw box instances (debris) keeps working.
@@ -152,7 +141,6 @@ export class ShapeWriter {
     b.n++;
   }
 }
-export const BoxWriter = ShapeWriter;
 
 // joint: parent * T(px,py,pz) * R(yaw,pitch,roll)
 function joint(out, parent, px, py, pz, yaw, pitch, roll) {
@@ -185,141 +173,7 @@ function solveElbow(S, H, a, b, P, out) {
 }
 
 const root = mat4.create(), hip = mat4.create(), thigh = mat4.create(), shin = mat4.create(), chest = mat4.create(), aim = mat4.create(), head = mat4.create();
-const helm = mat4.create(), aimLocal = mat4.create(), gunM = mat4.create(), magM = mat4.create(), tmp = mat4.create(), handM = mat4.create();
-const vS = [0, 0, 0], vH = [0, 0, 0], vE = [0, 0, 0], vP = [0, 0, 0];
-
-// Modern carbine in gun space: bore along -Z at y = 0.012, buttstock toward +Z, muzzle at z ~ -0.63.
-function writeRifle(w, G, magDrop = 0, detail = 1) {
-  w.box(G, 0, -0.022, 0.255, 0.042, 0.095, 0.15, GUN2, MAT.METAL, BOX, 0, -0.25);    // buttstock
-  w.box(G, 0, -0.024, 0.335, 0.045, 0.11, 0.014, SOLE, MAT.RUBBER);                  // butt pad
-  w.box(G, 0, 0.004, 0.13, 0.028, 0.028, 0.12, GUN, MAT.METAL, CYL);                 // buffer tube
-  w.box(G, 0, -0.018, 0.005, 0.046, 0.058, 0.2, GUN, MAT.METAL);                     // lower receiver
-  w.box(G, 0, 0.026, -0.03, 0.05, 0.048, 0.25, GUN, MAT.METAL);                      // upper receiver
-  w.box(G, 0, 0.052, -0.03, 0.022, 0.008, 0.25, GUN, MAT.METAL);                     // top rail
-  joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);
-  w.box(tmp, 0, -0.035, 0, 0.032, 0.085, 0.042, GUN2, MAT.RUBBER);                   // pistol grip
-  w.box(G, 0, -0.052, 0.025, 0.012, 0.005, 0.07, GUN, MAT.METAL);                    // trigger guard
-  w.box(G, 0, -0.058, -0.065, 0.032, 0.046, 0.075, GUN, MAT.METAL);                  // magwell
-  if (magDrop < 0.95) {
-    joint(magM, G, 0, -0.08 - magDrop * 0.25, -0.068, 0, 0.2, 0);
-    w.box(magM, 0, -0.045, 0, 0.026, 0.1, 0.064, FDE, MAT.METAL);                    // polymer magazine
-    joint(tmp, magM, 0, -0.095, 0.004, 0, 0.18, 0);
-    w.box(tmp, 0, -0.02, 0, 0.026, 0.05, 0.062, FDE, MAT.METAL);
-  }
-  w.box(G, 0, 0.018, -0.285, 0.056, 0.06, 0.3, GUN2, MAT.METAL, BOX, 0.08, 0);       // handguard
-  w.box(G, 0, 0.05, -0.285, 0.02, 0.008, 0.3, GUN, MAT.METAL);                       // handguard rail
-  w.box(G, 0, -0.02, -0.33, 0.026, 0.05, 0.03, GUN, MAT.METAL);                      // vertical grip stub
-  w.box(G, 0, 0.012, -0.5, 0.02, 0.02, 0.16, GUN, MAT.METAL, CYL);                   // barrel
-  w.box(G, 0, 0.03, -0.45, 0.028, 0.024, 0.024, GUN, MAT.METAL);                     // gas block
-  w.box(G, 0, 0.012, -0.605, 0.03, 0.03, 0.055, GUN, MAT.METAL, CYL);                // flash hider
-  // holographic sight: open frame so the reticle can be looked through
-  w.box(G, 0, 0.06, -0.03, 0.03, 0.014, 0.07, OPTIC, MAT.METAL);                     // mount
-  if (detail) {
-    w.box(G, 0, 0.1, -0.03, 0.044, 0.006, 0.08, OPTIC, MAT.METAL);                   // hood
-    w.box(G, 0.02, 0.083, -0.03, 0.005, 0.04, 0.08, OPTIC, MAT.METAL);
-    w.box(G, -0.02, 0.083, -0.03, 0.005, 0.04, 0.08, OPTIC, MAT.METAL);
-    w.box(G, 0.032, 0.025, -0.38, 0.016, 0.03, 0.05, OPTIC, MAT.METAL, CYL);         // weapon light
-  } else w.box(G, 0, 0.082, -0.03, 0.044, 0.04, 0.08, OPTIC, MAT.METAL);
-}
-
-// p: {x,y,z,yaw,pitch,crouch,team,walk,speed,dead(0..1),weapon,reload,fire,seated}
-// lod: the meshes' detail level (0 full, 1 mid, 2 far: build_models.py LEGACY_LODS), picked by distance in main.js
-export function writeSoldier(w, p, lod = 0) {
-  FAR = false; LODK = lod;   // (LODK had been whatever the last held weapon left)
-  if (MESH.torso !== undefined) return writeSoldierMesh(w, p);
-  const t = TEAM[p.team] || TEAM[0];
-  const die = p.dead || 0;
-  mat4.compose(root, p.x, p.y, p.z, p.yaw, -die * 1.5, die * 0.25, 1, 1, 1);
-  const crouch = p.crouch;
-  const hipY = p.seated ? 0.55 : 0.94 - crouch * 0.34 - die * 0.1;
-  const k = Math.min(1, p.speed / 5);
-  const ph = p.walk;
-  const sw = Math.sin(ph) * 0.62 * k;
-  const run = p.speed > 6.5 ? 1 : 0;
-  // ---- legs ----
-  for (let side = -1; side <= 1; side += 2) {
-    let tA = sw * side, kA = Math.max(0, Math.sin(ph + (side > 0 ? 0 : Math.PI) - 0.6)) * 0.9 * k;
-    if (crouch) { tA = side < 0 ? 1.25 : 0.25; kA = side < 0 ? 2.0 : 1.75; }
-    if (p.seated) { tA = 1.45; kA = 1.4; }
-    tA -= die * 0.2;
-    joint(thigh, root, side * 0.105, hipY, 0, 0, tA, 0);
-    seg(w, thigh, 0, 0.03, 0, 0, -0.42, 0, 0.105, 0.072, t.cloth, MAT.CAMO);
-    w.box(thigh, side * 0.08, -0.2, -0.005, 0.035, 0.13, 0.11, t.cloth, MAT.CAMO);   // cargo pocket
-    w.box(thigh, 0, -0.44, -0.06, 0.11, 0.12, 0.07, t.vest, MAT.GEAR, SPH);         // knee pad
-    joint(shin, thigh, 0, -0.44, 0, 0, -kA, 0);
-    seg(w, shin, 0, 0, 0, 0, -0.36, 0, 0.066, 0.052, t.cloth, MAT.CAMO);
-    seg(w, shin, 0, -0.33, 0.005, 0, -0.45, 0.005, 0.062, 0.06, BOOT, MAT.CLOTH, CYL); // boot upper
-    w.box(shin, 0, -0.455, -0.04, 0.095, 0.07, 0.2, BOOT, MAT.CLOTH, BOX, 0, -0.3);   // boot toe
-    w.box(shin, 0, -0.495, -0.035, 0.1, 0.025, 0.26, SOLE, MAT.RUBBER);
-  }
-  // ---- torso ----
-  const lean = crouch * 0.25 + run * 0.18 + p.pitch * 0.15;
-  joint(hip, root, 0, hipY, 0, 0, -lean + Math.sin(ph * 2) * 0.03 * k, 0);
-  w.box(hip, 0, 0.03, 0, 0.37, 0.24, 0.23, t.cloth, MAT.CAMO, SPH);                 // pelvis
-  w.box(hip, 0, 0.11, 0, 0.33, 0.05, 0.215, t.vest, MAT.GEAR, CYL);                 // belt
-  w.box(hip, 0.16, 0.06, 0.04, 0.05, 0.1, 0.11, t.vest, MAT.GEAR);                  // dump pouch
-  w.box(hip, -0.15, 0.06, 0.06, 0.05, 0.1, 0.07, t.vest, MAT.GEAR);                 // IFAK
-  w.box(hip, 0, 0.21, 0.0, 0.36, 0.26, 0.22, t.cloth, MAT.CAMO, SPH);               // abdomen
-  w.box(hip, 0, 0.39, 0.0, 0.42, 0.34, 0.23, t.cloth, MAT.CAMO, SPH);               // chest
-  // plate carrier: front & back plates, cummerbund, shoulder straps
-  w.box(hip, 0, 0.36, -0.1, 0.3, 0.32, 0.06, t.vest, MAT.GEAR, BOX, 0.1, 0);
-  w.box(hip, 0, 0.37, 0.1, 0.3, 0.33, 0.06, t.vest, MAT.GEAR, BOX, 0.1, 0);
-  w.box(hip, 0, 0.29, 0, 0.37, 0.15, 0.22, t.vest, MAT.GEAR);
-  for (const sx of SIDES) w.box(hip, sx * 0.1, 0.52, 0, 0.07, 0.03, 0.25, t.vest, MAT.GEAR);
-  for (let i = -1; i <= 1; i++) w.box(hip, i * 0.085, 0.29, -0.145, 0.07, 0.12, 0.045, t.vest, MAT.GEAR); // mag pouches
-  w.box(hip, -0.08, 0.44, -0.14, 0.09, 0.07, 0.03, t.vest, MAT.GEAR);               // admin pouch
-  w.box(hip, 0.19, 0.33, 0.04, 0.05, 0.15, 0.1, t.vest, MAT.GEAR);                  // radio
-  w.box(hip, 0.2, 0.5, 0.07, 0.01, 0.26, 0.01, GUN, MAT.METAL, BOX, 0.6, 0.6);      // radio whip
-  w.box(hip, 0, 0.34, 0.18, 0.24, 0.28, 0.1, t.vest, MAT.GEAR, BOX, 0.15, 0.1);     // hydration / assault pack
-  w.box(hip, 0, 0.6, 0, 0.1, 0.12, 0.1, SKIN, MAT.SKIN, CYL);                       // neck
-  w.box(hip, -0.215, 0.47, 0, 0.035, 0.05, 0.11, t.band, MAT.CLOTH);                // team tape
-  // ---- head ----
-  joint(head, hip, 0, 0.62, 0, 0, p.pitch * 0.6 + lean * 0.6, 0);
-  w.box(head, 0, 0.11, -0.005, 0.16, 0.22, 0.19, SKIN, MAT.SKIN, SPH);
-  w.box(head, 0, 0.105, -0.1, 0.028, 0.045, 0.03, SKIN, MAT.SKIN);                  // nose
-  w.box(head, 0, 0.045, 0.0, 0.168, 0.09, 0.18, t.scarf, MAT.CLOTH, SPH);           // shemagh over jaw
-  w.box(head, 0, -0.0, 0.0, 0.15, 0.06, 0.15, t.scarf, MAT.CLOTH, SPH); // neck wrap
-  w.box(head, 0, 0.135, -0.093, 0.15, 0.035, 0.02, OPTIC, MAT.METAL);               // ballistic glasses
-  for (const sx of SIDES) w.box(head, sx * 0.09, 0.11, 0.0, 0.04, 0.075, 0.07, t.vest, MAT.GEAR, SPH); // ear pro
-  joint(helm, head, 0, 0.165, 0.005, 0, -HALF_PI, 0);
-  w.box(helm, 0, 0, 0, 0.245, 0.27, 0.16, t.helmet, MAT.CAMO, DOME);                // helmet shell
-  w.box(helm, 0, 0, -0.072, 0.25, 0.275, 0.022, t.helmet, MAT.CAMO, CYL);           // helmet rim
-  w.box(helm, 0, 0, -0.045, 0.247, 0.272, 0.025, t.scarf, MAT.GEAR, CYL);           // helmet band
-  w.box(head, 0, 0.2, -0.13, 0.045, 0.035, 0.025, GUN, MAT.METAL);                  // NVG mount
-  // ---- arms & weapon (aim chain pivots at the shoulders and follows full pitch) ----
-  joint(chest, hip, 0, 0.5, 0, 0, lean, 0);
-  const reloadDip = p.reload ? 0.5 : 0;
-  const sprintDown = run ? 0.7 : 0;
-  mat4.compose(aimLocal, 0, 0, 0, sprintDown * 0.5, p.pitch - reloadDip - sprintDown, 0, 1, 1, 1);
-  mulInto(aim, chest, aimLocal);
-  let rh, lh; // hand targets in aim space
-  if (p.weapon === 1) {
-    joint(gunM, aim, 0.13, 0.1, -0.15, 0, 0, 0);
-    w.box(gunM, 0, 0, 0, 0.115, 0.115, 1.0, TUBE, MAT.METAL, CYL);
-    w.box(gunM, 0, 0, -0.52, 0.14, 0.14, 0.08, GUN, MAT.METAL, CYL);
-    w.box(gunM, 0, 0, 0.5, 0.15, 0.15, 0.06, GUN, MAT.METAL, CYL, -0.2, -0.2);
-    w.box(gunM, 0, -0.1, -0.05, 0.03, 0.1, 0.045, GUN, MAT.METAL);
-    w.box(gunM, -0.08, 0.04, -0.12, 0.04, 0.06, 0.12, OPTIC, MAT.METAL);
-    rh = [0.13, -0.02, -0.2]; lh = [0.11, -0.02, -0.45];
-  } else {
-    joint(gunM, aim, 0.1, -0.075, -0.24, 0, 0, 0);
-    writeRifle(w, gunM, p.reload ? 0.5 : 0, 0);
-    rh = [0.1, -0.15, -0.17]; lh = [0.088, -0.07, -0.5];
-  }
-  // hands & IK arms, solved in chest space
-  for (let side = -1; side <= 1; side += 2) {
-    const hnd = side > 0 ? rh : lh;
-    mat4.transformPoint(aimLocal, hnd[0], hnd[1], hnd[2], vH);
-    vS[0] = side * 0.205; vS[1] = -0.01; vS[2] = 0.01;
-    vP[0] = side * 0.6; vP[1] = -1; vP[2] = 0.3;
-    solveElbow(vS, vH, 0.3, 0.33, vP, vE);
-    seg(w, chest, vS[0], vS[1], vS[2], vE[0], vE[1], vE[2], 0.066, 0.052, t.cloth, MAT.CAMO);
-    seg(w, chest, vE[0], vE[1], vE[2], vH[0], vH[1], vH[2], 0.052, 0.04, t.cloth, MAT.CAMO);
-    w.box(chest, vS[0], vS[1] + 0.01, vS[2], 0.13, 0.13, 0.14, t.cloth, MAT.CAMO, SPH); // shoulder
-    joint(handM, aim, hnd[0], hnd[1], hnd[2], 0, 0, 0);
-    w.box(handM, 0, 0, 0, 0.08, 0.095, 0.1, GLOVE, MAT.CLOTH, SPH);
-  }
-}
+const aimLocal = mat4.create(), gunM = mat4.create(), magM = mat4.create(), tmp = mat4.create();
 
 // World-space muzzle position of a remote soldier (approximate, for flashes / tracers)
 // (fitted to where the AR-7's muzzle is drawn, aimed and fired from the ready: SHOULDER)
@@ -333,71 +187,6 @@ export function soldierMuzzle(p, out) {
 
 // -------- First-person viewmodel --------
 const vmRoot = mat4.create(), vmGun = mat4.create();
-export function writeViewModel(w, v) {
-  FAR = false; LODK = 0;
-  if (MESH.rifle !== undefined) return writeViewModelMesh(w, v);
-  // v: {camPos, yaw, pitch, weapon, ads(0..1), bob, bobAmt, sway[2], recoil, reload(0..1 progress or -1), switchT(0..1), sprint(0..1), team}
-  const t = TEAM[v.team] || TEAM[0];
-  mat4.compose(vmRoot, v.camPos[0], v.camPos[1], v.camPos[2], v.yaw, v.pitch, 0, 1, 1, 1);
-  const ads = v.ads, hip = 1 - ads;
-  const bx = Math.sin(v.bob) * 0.012 * v.bobAmt * (1 - ads * 0.8), by = -Math.abs(Math.cos(v.bob)) * 0.011 * v.bobAmt * (1 - ads * 0.8);
-  let ox = 0.13 * hip + bx + v.sway[0] * 0.6, oy = -0.14 * hip - 0.083 * ads + by + v.sway[1] * 0.6, oz = -0.48 * hip - 0.27 * ads + v.recoil * 0.06;
-  let yaw = v.sway[0] * 1.5 + v.sprint * 0.55, pitch = v.recoil * 0.25 - v.sprint * 0.35 + v.sway[1] * 1.2, roll = v.sprint * 0.35;
-  if (v.weapon === 1) { oy = -0.17 * hip - 0.09 * ads + by; ox = 0.2 * hip + 0.03 * ads + bx; }
-  let magDrop = 0, pose = null;
-  if (v.reload >= 0 && v.weapon === 0) {   // the rifle: the full reload (reloadPose)
-    pose = reloadPose(v.reload);
-    const g = pose.gun;
-    ox += g[0]; oy += g[1]; oz += g[2]; yaw += g[3]; pitch += g[4]; roll += g[5];
-  } else if (v.reload >= 0) {
-    const r = v.reload, e = Math.sin(Math.min(1, r) * Math.PI);
-    roll += e * 0.6; pitch -= e * 0.25; oy -= e * 0.05;
-    magDrop = rifleMagazineDrop(r);
-  }
-  oy -= v.switchT * 0.3; pitch -= v.switchT * 0.8;
-  oy -= v.sprint * 0.04;
-  joint(vmGun, vmRoot, ox, oy, oz, yaw, pitch, roll);
-  const G = vmGun;
-  if (v.weapon === 1) {
-    w.box(G, 0, 0, -0.05, 0.11, 0.11, 0.85, TUBE, MAT.METAL, CYL);
-    w.box(G, 0, 0, -0.49, 0.13, 0.13, 0.05, GUN, MAT.METAL, CYL);
-    w.box(G, 0, 0, 0.4, 0.14, 0.14, 0.06, GUN, MAT.METAL, CYL, -0.25, -0.25);
-    w.box(G, 0, -0.1, 0.05, 0.035, 0.11, 0.05, GUN, MAT.METAL);
-    w.box(G, -0.075, 0.045, -0.05, 0.03, 0.06, 0.1, OPTIC, MAT.METAL);
-    w.box(G, 0, 0.065, -0.2, 0.012, 0.02, 0.012, GUN, MAT.METAL);                     // iron sight post
-    w.box(G, 0, -0.08, -0.25, 0.024, 0.08, 0.035, GUN, MAT.METAL);                     // fore grip
-    if (v.hasRocket) {
-      w.box(G, 0, 0, -0.54, 0.07, 0.07, 0.08, [0.25, 0.28, 0.2], MAT.METAL, CYL);
-      w.box(G, 0, 0, -0.62, 0.07, 0.07, 0.1, [0.25, 0.28, 0.2], MAT.METAL, CAP, 0.85, 0.85);
-    }
-    vmArm(w, G, t, [0, -0.15, 0.06], [0.09, -0.24, 0.38], 1);
-    vmArm(w, G, t, [0, -0.13, -0.25], [-0.14, -0.26, 0.08], -1);
-  } else {
-    writeRifle(w, G, magDrop, 1);
-    w.box(G, 0, 0.083, -0.03, 0.0045, 0.0045, 0.002, [5, 0.25, 0.1], MAT.EMISSIVE, SPH); // holo reticle dot
-    const lh = magDrop;
-    vmArm(w, G, t, [0, -0.085, 0.085], [0.08, -0.2, 0.42], 1);
-    vmArm(w, G, t, [-0.004, -0.02 - lh * 0.13, -0.3 + lh * 0.22], [-0.15, -0.22, 0.02 + lh * 0.1], -1);
-  }
-  return vmGun;
-}
-// glove + fingers wrapped round a grip at `hand`, forearm & sleeve back toward `elbow`
-function vmArm(w, G, t, hand, elbow, side) {
-  const [hx, hy, hz] = hand, [ex, ey, ez] = elbow;
-  w.box(G, hx - side * 0.012, hy - 0.005, hz + 0.01, 0.06, 0.075, 0.085, GLOVE, MAT.CLOTH, SPH);            // palm
-  for (let f = 0; f < 4; f++) {
-    const fy = hy + 0.022 - f * 0.019;
-    seg(w, G, hx + side * 0.03, fy, hz - 0.005, hx + side * 0.01, fy - 0.004, hz - 0.04, 0.01, 0.009, GLOVE, MAT.CLOTH);
-  }
-  seg(w, G, hx - side * 0.03, hy + 0.025, hz + 0.01, hx - side * 0.012, hy + 0.035, hz - 0.03, 0.011, 0.01, GLOVE, MAT.CLOTH); // thumb
-  const wx = hx + (ex - hx) * 0.18, wy = hy + (ey - hy) * 0.18, wz = hz + (ez - hz) * 0.18;
-  seg(w, G, hx, hy, hz + 0.02, wx, wy, wz, 0.03, 0.034, GLOVE, MAT.CLOTH, CYL);                             // wrist
-  seg(w, G, wx, wy, wz, ex, ey, ez, 0.038, 0.05, t.cloth, MAT.CAMO);                                          // sleeve
-  const cx = wx + (ex - wx) * 0.08, cy = wy + (ey - wy) * 0.08, cz = wz + (ez - wz) * 0.08;
-  seg(w, G, wx, wy, wz, cx, cy, cz, 0.041, 0.043, t.cloth, MAT.CAMO, CYL);                                    // cuff
-  if (side < 0) seg(w, G, wx + 0.002, wy, wz, wx + (ex - wx) * 0.05, wy + (ey - wy) * 0.05, wz + (ez - wz) * 0.05, 0.036, 0.036, GUN, MAT.RUBBER, CYL); // watch
-}
-
 // muzzle point in viewmodel space -> world
 export function vmMuzzle(gunMat, weapon, out, prim = 0, att = 0) {
   const z = weapon === 1 ? -0.52 : weapon === 3 ? WEAPONS[3].muzzle * PISTOL_SCALE : primaryWith(prim, att).muzzle,   // (past a suppressor)
@@ -409,8 +198,7 @@ export function vmMuzzle(gunMat, weapon, out, prim = 0, att = 0) {
 const vRoot = mat4.create(), vTur = mat4.create(), vGun = mat4.create(), vPart = mat4.create(), vMg = mat4.create(), vSub = mat4.create();
 const vBody = mat4.create(), vSusp = mat4.create();
 const TRACKC = [0.1, 0.095, 0.085];
-const DARK = [0.07, 0.07, 0.065], TRACK = [0.1, 0.095, 0.085], RUBBER = [0.07, 0.07, 0.065], STEEL = [0.2, 0.2, 0.19], GLASSC = [0.1, 0.12, 0.14];
-const CAN = [0.18, 0.2, 0.14], ROPE = [0.3, 0.26, 0.18], CANVAS = [0.28, 0.26, 0.19];
+const DARK = [0.07, 0.07, 0.065], RUBBER = [0.07, 0.07, 0.065], GLASSC = [0.1, 0.12, 0.14];
 const LAMP = [3.5, 3.2, 2.6], TAIL = [3, 0.3, 0.2];
 const LENS = [0.42, 0.42, 0.38];
 
@@ -469,232 +257,38 @@ export function writeVehicle(w, v) {
   // (each modelled in full, plain shapes until its meshes are in)
   if (v.type === 0) {
     const K = pick(TANKS, v, '_hull');
-    if (MESH[kn(K.sheet, '_hull')] !== undefined && MESH[kn(K.sheet, '_link')] !== undefined) writeSheetTank(w, v, K, paint, A, band, dead); else writeTank(w, v, paint, A, band, dead);
+    if (MESH[kn(K.sheet, '_hull')] !== undefined && MESH[kn(K.sheet, '_link')] !== undefined) writeSheetTank(w, v, K, paint, A, band, dead); else writePlain(w, v, paint, A, dead);
   } else if (v.type === 1) {
     const K = pick(JEEPS, v, '_body');
-    if (MESH[kn(K.sheet, '_body')] !== undefined && MESH.jp_wheel !== undefined) writeSheetJeep(w, v, K, paint, A, band, dead); else writeJeep(w, v, paint, A, band, dead);
+    if (MESH[kn(K.sheet, '_body')] !== undefined && MESH.jp_wheel !== undefined) writeSheetJeep(w, v, K, paint, A, band, dead); else writePlain(w, v, paint, A, dead);
   } else {
     const K = pick(HELIS, v, '_body');
-    if (MESH[kn(K.sheet, '_body')] !== undefined && MESH[kn(K.sheet, '_trotor')] !== undefined) writeSheetHeli(w, v, K, paint, A, band, dead); else writeHeli(w, v, paint, A, band, dead);
+    if (MESH[kn(K.sheet, '_body')] !== undefined && MESH[kn(K.sheet, '_trotor')] !== undefined) writeSheetHeli(w, v, K, paint, A, band, dead); else writePlain(w, v, paint, A, dead);
   }
 }
 
-// wheel with axle along local X
-function wheel(w, parent, x, y, z, steer, spin, dia, width, tyre, tyreMat, hub, hubMat) {
-  joint(vSub, parent, x, y, z, HALF_PI + steer, 0, spin);
-  w.box(vSub, 0, 0, 0, dia, dia, width, tyre, tyreMat, CYL);
-  w.box(vSub, 0, 0, 0, dia * 0.55, dia * 0.55, width * 1.06, hub, hubMat, CYL);
-  w.box(vSub, 0, 0, 0, dia * 0.18, dia * 0.6, width * 1.08, hub, hubMat);       // spokes show rotation
-}
-
-function writeTank(w, v, paint, A, band, dead) {
-  const R = vRoot;
-  const trk = dead ? DARK : TRACK, trkM = dead ? A : MAT.RUBBER, steelM = dead ? A : MAT.METAL;
-  // hull
-  w.box(R, 0, 0.8, 0.1, 2.3, 0.75, 6.1, paint, A);                                  // hull tub between tracks
-  w.box(R, 0, 1.3, 0.45, 2.4, 0.3, 5.3, paint, A);                                  // engine deck
-  joint(vPart, R, 0, 1.06, -3.02, 0, 0.62, 0);
-  w.box(vPart, 0, 0, 0, 2.35, 0.55, 1.15, paint, A);                                // upper glacis
-  joint(vPart, R, 0, 0.55, -3.05, 0, -0.75, 0);
-  w.box(vPart, 0, 0, 0, 2.3, 0.5, 0.75, paint, A);                                  // lower nose
-  w.box(R, 0, 1.15, 3.1, 2.6, 0.5, 0.25, paint, A);                                 // rear plate
-  w.box(R, 0, 1.47, 1.9, 1.8, 0.04, 1.9, DARK, MAT.METAL);                          // engine grille
-  for (let i = 0; i < 6; i++) w.box(R, 0, 1.49, 1.1 + i * 0.32, 1.7, 0.02, 0.05, STEEL, steelM);
-  joint(vPart, R, -0.5, 1.48, -1.9, 0, -HALF_PI, 0);
-  w.box(vPart, 0, 0, 0, 0.7, 0.7, 0.08, paint, A, CYL);                             // driver hatch
-  w.box(R, -0.5, 1.53, -2.3, 0.35, 0.12, 0.08, GLASSC, dead ? A : MAT.GLASS);       // driver periscope
-  for (const sx of SIDES) {
-    // running gear: sprocket, idler, 7 road wheels, return rollers, track runs
-    w.box(R, sx * 1.45, 1.15, 0.05, 0.74, 0.05, 6.55, paint, A);                    // fender
-    for (let k = 0; k < 7; k++) wheel(w, R, sx * 1.45, 0.38, -2.45 + k * 0.82, 0, v.wheel, 0.66, 0.5, dead ? DARK : C_TANKWHEEL, steelM, dead ? DARK : RUBBER, trkM);
-    wheel(w, R, sx * 1.45, 0.66, -3.0, 0, v.wheel, 0.6, 0.52, dead ? DARK : STEEL, steelM, DARK, steelM);
-    wheel(w, R, sx * 1.45, 0.7, 3.0, 0, v.wheel, 0.68, 0.52, dead ? DARK : STEEL, steelM, DARK, steelM);
-    joint(vSub, R, sx * 1.45, 0.62, -3.05, HALF_PI, 0, 0);
-    w.box(vSub, 0, 0, 0, 0.82, 0.82, 0.62, trk, trkM, CYL);                         // front wrap
-    joint(vSub, R, sx * 1.45, 0.66, 3.03, HALF_PI, 0, 0);
-    w.box(vSub, 0, 0, 0, 0.86, 0.86, 0.62, trk, trkM, CYL);                         // rear wrap
-    w.box(R, sx * 1.45, 1.02, 0, 0.62, 0.07, 6.0, trk, trkM);                       // top run
-    w.box(R, sx * 1.45, 0.04, 0, 0.62, 0.08, 5.6, trk, trkM);                       // ground run
-    joint(vSub, R, sx * 1.45, 0.17, -2.95, 0, -0.62, 0);
-    w.box(vSub, 0, 0, 0, 0.62, 0.07, 0.62, trk, trkM);
-    joint(vSub, R, sx * 1.45, 0.19, 2.95, 0, 0.62, 0);
-    w.box(vSub, 0, 0, 0, 0.62, 0.07, 0.62, trk, trkM);
-    // moving track shoes
-    const ph = ((v.wheel * 0.33) % 0.5 + 0.5) % 0.5;
-    for (let k = 0; k < 12; k++) {
-      const z = -2.95 + k * 0.5 + ph;
-      if (z > 2.95) continue;
-      w.box(R, sx * 1.45, 1.065, z, 0.66, 0.035, 0.12, RUBBER, trkM);
-      w.box(R, sx * 1.45, -0.005, -z, 0.66, 0.035, 0.12, RUBBER, trkM);
-    }
-    // side skirts in sections, lower edge ragged from combat
-    for (let k = 0; k < 6; k++) w.box(R, sx * 1.8, 0.8 - (k % 3 === 1 ? 0.04 : 0), -2.35 + k * 0.94, 0.07, 0.62, 0.9, paint, A);
-    // smoke grenade launchers on the turret come later; tool box & tow cable on hull
-    w.box(R, sx * 1.15, 1.5, 2.55, 0.4, 0.22, 0.75, paint, A);
-    seg(w, R, sx * 1.2, 1.44, -1.2, sx * 1.2, 1.44, 1.8, 0.035, 0.035, ROPE, MAT.METAL, CYL);
+// a tank, jeep or attack helicopter till its meshes are in (the first moments of a first visit): boxes its size, its gun as it's aimed
+const PLAIN = [
+  [[0, 0.8, 0, 3.4, 1.3, 6.4]],
+  [[0, 0.75, 0, 1.95, 0.8, 4.2], [0, 1.45, -0.35, 1.7, 0.6, 0.1]],
+  [[0, 1.6, -0.6, 1.6, 1.8, 5.2], [0, 2.1, 4.0, 0.5, 0.6, 4.8]],
+];
+function writePlain(w, v, paint, A, dead) {
+  const R = vRoot, metal = dead ? A : MAT.METAL;
+  for (const b of PLAIN[v.type]) w.box(R, b[0], b[1], b[2], b[3], b[4], b[5], paint, A);
+  if (v.type === 0) {
+    tankTurretAt(v, dead);
+    w.box(vTur, 0, 0.4, 0.3, 2.5, 0.75, 3.4, paint, A);
+    joint(vGun, vTur, 0, 0.42, -1.6, 0, dead ? -0.12 : v.gun, 0); w.box(vGun, 0, 0, -2.4, 0.18, 0.18, 4.8, DARK, metal, CYL);
+    return;
   }
-  // exhausts and jerrycans
-  w.box(R, -0.75, 1.15, 3.24, 0.5, 0.22, 0.06, DARK, MAT.METAL);
-  w.box(R, 0.75, 1.15, 3.24, 0.5, 0.22, 0.06, DARK, MAT.METAL);
-  for (let i = 0; i < 2; i++) w.box(R, -0.95 + i * 0.32, 1.45, 3.05, 0.26, 0.42, 0.16, CAN, MAT.METAL);
-  if (!dead && v.lights) {
-    for (const sx of SIDES) { joint(vSub, R, sx * 1.2, 1.32, -3.25, 0, 0, 0); w.box(vSub, 0, 0, 0, 0.18, 0.18, 0.08, LAMP, MAT.EMISSIVE, CYL); }
+  if (v.type === 1) joint(vMg, R, 0, 2.08, 0.95, (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
+  else {
+    joint(vMg, R, 0, 0.8, -3.2, (v.mgYaw ?? v.yaw) - v.yaw, (v.mgPitch ?? -0.2) - v.pitch, 0);
+    joint(vPart, R, 0, 3.25, 0.2, v.rotor || 0, 0, 0);
+    w.box(vPart, 0, 0, 0, 0.36, 0.05, 11.6, DARK, metal); w.box(vPart, 0, 0, 0, 11.6, 0.05, 0.36, DARK, metal);
   }
-  // ---- turret (pops off when destroyed) ----
-  const ty = dead ? 1.68 : 1.48, tr = dead ? 0.13 : 0;
-  joint(vTur, R, 0, ty, -0.1, v.turret - v.yaw + (dead ? 0.6 : 0), tr * 0.3, tr);
-  w.box(vTur, 0, 0.38, 0.35, 2.55, 0.72, 2.5, paint, A, BOX, 0.08, 0.1);            // turret body
-  joint(vPart, vTur, 0, 0.38, -1.25, Math.PI, 0, 0);
-  w.box(vPart, 0, 0, 0, 2.55, 0.72, 0.9, paint, A, BOX, 0.42, 0.15);                // wedge front armour
-  w.box(vTur, 0, 0.4, 2.0, 2.2, 0.62, 0.9, paint, A, BOX, 0.1, 0.12);               // bustle
-  // bustle basket with kit
-  w.box(vTur, 0, 0.82, 2.25, 2.0, 0.04, 0.7, DARK, MAT.METAL);
-  w.box(vTur, 0.45, 0.95, 2.2, 0.7, 0.26, 0.55, CANVAS, MAT.CLOTH);
-  w.box(vTur, -0.5, 0.93, 2.25, 0.6, 0.22, 0.5, CAN, MAT.METAL);
-  joint(vPart, vTur, -0.1, 0.93, 1.85, HALF_PI, 0, 0);
-  w.box(vPart, 0, 0, 0, 0.26, 0.26, 1.6, CANVAS, MAT.CLOTH, CYL);                    // rolled camo net
-  // spare track links on turret sides
-  for (const sx of SIDES) for (let i = 0; i < 3; i++) w.box(vTur, sx * 1.29, 0.35, 0.0 + i * 0.32, 0.05, 0.42, 0.24, TRACK, trkM);
-  // smoke dischargers
-  for (const sx of SIDES) for (let i = 0; i < 3; i++) {
-    joint(vPart, vTur, sx * (1.05 - i * 0.12), 0.78, -0.55 - i * 0.05, sx * 0.4, -0.5, 0);
-    w.box(vPart, 0, 0, -0.12, 0.09, 0.09, 0.3, STEEL, steelM, CYL);
-  }
-  // commander's sight, hatch and roof
-  joint(vPart, vTur, 0.62, 0.92, 0.7, 0, -HALF_PI, 0);
-  w.box(vPart, 0, 0, 0, 0.62, 0.62, 0.16, paint, A, CYL);                           // cupola ring
-  w.box(vTur, -0.55, 0.9, -0.15, 0.32, 0.36, 0.38, paint, A);                        // gunner sight box
-  w.box(vTur, -0.55, 0.95, -0.35, 0.26, 0.2, 0.02, GLASSC, dead ? A : MAT.GLASS);
-  w.box(vTur, 1.0, 1.25, 1.4, 0.03, 1.4, 0.03, DARK, MAT.METAL, CYL);               // antenna
-  w.box(vTur, -1.0, 1.05, 1.6, 0.03, 1.0, 0.03, DARK, MAT.METAL, CYL);
-  w.box(vTur, 1.29, 0.62, 1.2, 0.02, 0.1, 0.4, band, MAT.CLOTH);                     // team mark
-  w.box(vTur, -1.29, 0.62, 1.2, 0.02, 0.1, 0.4, band, MAT.CLOTH);
-  // ---- main gun ----
-  joint(vGun, vTur, 0, 0.4, -1.6, 0, dead ? -0.12 : v.gun, 0);
-  const rc = v.recoil * 0.45;
-  w.box(vGun, 0, 0, 0.05, 0.9, 0.58, 0.5, paint, A, BOX, 0, 0);                      // mantlet
-  w.box(vGun, 0, 0, -2.45 + rc, 0.17, 0.17, 4.6, dead ? DARK : C_OLIVE, A, CYL, -0.45, -0.45); // tapered barrel
-  w.box(vGun, 0, 0, -1.85 + rc, 0.3, 0.3, 0.9, paint, A, CYL);                       // fume extractor
-  w.box(vGun, 0, 0, -3.3 + rc, 0.24, 0.24, 1.0, paint, A, CYL);                      // thermal sleeve
-  w.box(vGun, 0, 0, -4.68 + rc, 0.22, 0.22, 0.2, DARK, MAT.METAL, CYL);              // muzzle
-  w.box(vGun, 0, 0.17, -4.62 + rc, 0.06, 0.08, 0.08, DARK, MAT.METAL);               // muzzle reference
-  // roof MG (gunner aim, world yaw relative to turret)
-  joint(vMg, vTur, 0.62, 1.12, 0.7, (v.mgYaw ?? v.turret) - v.turret, v.mgPitch || 0, 0);
-  w.box(vMg, 0, 0, -0.45, 0.04, 0.04, 0.8, GUN, MAT.METAL, CYL);
-  w.box(vMg, 0, 0, -0.3, 0.07, 0.07, 0.35, GUN, MAT.METAL, CYL);
-  w.box(vMg, 0, -0.04, 0.08, 0.1, 0.13, 0.3, GUN, MAT.METAL);
-  w.box(vMg, 0.08, -0.06, 0.0, 0.08, 0.1, 0.14, CAN, MAT.METAL);                     // ammo can
-  w.box(vMg, 0, 0.02, 0.12, 0.6, 0.38, 0.03, paint, A, BOX, 0, 0);                    // gun shield
-}
-
-function writeJeep(w, v, paint, A, band, dead) {
-  const R = vRoot;
-  const tyre = dead ? DARK : RUBBER, tyreM = dead ? A : MAT.RUBBER, metal = dead ? A : MAT.METAL;
-  w.box(R, 0, 0.62, 0, 1.5, 0.22, 4.0, DARK, metal);                                 // ladder frame
-  w.box(R, 0, 0.93, 0.25, 1.95, 0.42, 3.5, paint, A);                                // body tub
-  joint(vPart, R, 0, 1.12, -1.45, Math.PI, 0, 0);
-  w.box(vPart, 0, 0, 0, 1.9, 0.4, 1.4, paint, A, BOX, 0.05, 0.28);                   // sloped hood
-  w.box(R, 0, 0.95, -2.12, 1.75, 0.5, 0.14, DARK, MAT.METAL);                        // grille
-  for (let i = 0; i < 6; i++) w.box(R, -0.55 + i * 0.22, 0.98, -2.2, 0.06, 0.36, 0.03, STEEL, metal);
-  for (const sx of SIDES) {
-    w.box(R, sx * 1.0, 0.98, -1.38, 0.32, 0.12, 1.1, paint, A);                      // front fender
-    w.box(R, sx * 1.0, 1.03, 1.35, 0.32, 0.12, 1.1, paint, A);                       // rear fender
-    w.box(R, sx * 0.99, 1.2, -0.3, 0.06, 0.5, 1.2, paint, A);                        // door
-    w.box(R, sx * 1.0, 1.3, -0.3, 0.02, 0.08, 0.5, band, MAT.CLOTH);                 // team mark
-    seg(w, R, sx * 0.62, 1.05, -2.35, sx * 0.62, 1.45, -2.3, 0.04, 0.04, DARK, metal, CYL); // bull bar uprights
-  }
-  seg(w, R, -0.7, 1.4, -2.32, 0.7, 1.4, -2.32, 0.04, 0.04, DARK, metal, CYL);        // bull bar
-  joint(vPart, R, 0, 1.6, -0.75, 0, 0.32, 0);
-  w.box(vPart, 0, 0, 0, 1.75, 0.55, 0.05, dead ? DARK : GLASSC, dead ? A : MAT.GLASS); // windscreen
-  w.box(vPart, 0, 0.28, 0, 1.8, 0.05, 0.08, DARK, metal);
-  w.box(vPart, -0.88, 0, 0, 0.06, 0.6, 0.08, DARK, metal);
-  w.box(vPart, 0.88, 0, 0, 0.06, 0.6, 0.08, DARK, metal);
-  // roll cage
-  for (const sx of [-0.88, 0.88]) {
-    seg(w, R, sx, 1.15, -0.1, sx, 2.1, 0.0, 0.04, 0.04, DARK, metal, CYL);
-    seg(w, R, sx, 2.1, 0.0, sx, 1.4, 1.95, 0.04, 0.04, DARK, metal, CYL);
-  }
-  seg(w, R, -0.88, 2.1, 0.0, 0.88, 2.1, 0.0, 0.04, 0.04, DARK, metal, CYL);
-  // seats, wheel, kit
-  for (const sx of [-0.45, 0.45]) {
-    w.box(R, sx, 1.08, 0.2, 0.52, 0.12, 0.5, CANVAS, MAT.CLOTH);
-    joint(vPart, R, sx, 1.38, 0.47, 0, -0.18, 0);
-    w.box(vPart, 0, 0, 0, 0.5, 0.55, 0.1, CANVAS, MAT.CLOTH);
-  }
-  joint(vPart, R, -0.45, 1.42, -0.45, 0, -0.9, 0);
-  w.box(vPart, 0, 0, 0, 0.38, 0.38, 0.04, DARK, metal, CYL);                         // steering wheel
-  joint(vPart, R, 0, 1.33, 2.05, 0, 0, 0);
-  w.box(vPart, 0, 0, 0, 0.78, 0.78, 0.26, tyre, tyreM, CYL);                         // spare tyre
-  w.box(R, 0.6, 1.35, 1.75, 0.25, 0.42, 0.16, CAN, MAT.METAL);                        // jerrycan
-  w.box(R, 0.25, 1.3, 1.6, 0.35, 0.3, 0.55, CANVAS, MAT.CLOTH);                       // duffel
-  w.box(R, -0.85, 1.9, 1.6, 0.02, 1.6, 0.02, DARK, metal, CYL);                       // whip antenna
-  if (!dead && v.lights) for (const sx of [-0.62, 0.62]) { joint(vSub, R, sx, 1.15, -2.22, 0, 0, 0); w.box(vSub, 0, 0, 0, 0.2, 0.2, 0.05, LAMP, MAT.EMISSIVE, CYL); }
-  if (!dead) { w.box(R, -0.75, 1.0, 2.02, 0.15, 0.1, 0.03, TAIL, MAT.EMISSIVE); w.box(R, 0.75, 1.0, 2.02, 0.15, 0.1, 0.03, TAIL, MAT.EMISSIVE); }
-  for (const [sx, sz] of [[-1, -1.38], [1, -1.38], [-1, 1.35], [1, 1.35]]) {
-    wheel(w, R, sx * 0.98, 0.43, sz, sz < 0 ? (v.steer || 0) : 0, v.wheel, 0.86, 0.34, tyre, tyreM, dead ? DARK : C_HUB, metal);
-  }
-  // pintle MG
-  seg(w, R, 0, 1.15, 0.95, 0, 2.05, 0.95, 0.05, 0.05, DARK, metal, CYL);
-  joint(vMg, R, 0, 2.08, 0.95, (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
-  w.box(vMg, 0, 0, -0.55, 0.045, 0.045, 0.85, GUN, MAT.METAL, CYL);
-  w.box(vMg, 0, 0, -0.98, 0.07, 0.07, 0.08, GUN, MAT.METAL, CYL);
-  w.box(vMg, 0, -0.03, 0.05, 0.12, 0.15, 0.4, GUN, MAT.METAL);
-  w.box(vMg, 0.1, -0.08, -0.02, 0.1, 0.13, 0.17, CAN, MAT.METAL);
-  w.box(vMg, 0, 0.02, -0.18, 0.55, 0.32, 0.03, paint, A);
-}
-
-function writeHeli(w, v, paint, A, band, dead) {
-  const R = vRoot;
-  const metal = dead ? A : MAT.METAL;
-  w.box(R, 0, 1.6, -0.3, 1.8, 1.65, 4.4, paint, A, SPH);                             // cabin
-  w.box(R, 0, 1.15, -0.3, 1.7, 0.6, 3.6, paint, A);                                  // belly
-  joint(vPart, R, 0, 1.45, -2.4, Math.PI, 0, 0);
-  w.box(vPart, 0, 0, -0.3, 1.5, 1.25, 1.9, paint, A, CAP, 0.5, 0.35);                // tapered nose
-  joint(vPart, R, 0, 2.05, -2.2, 0, -0.42, 0);
-  w.box(vPart, 0, 0, 0, 1.4, 0.95, 2.0, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, SPH); // canopy
-  w.box(R, 0, 2.5, 0.35, 1.3, 0.6, 2.6, paint, A, CAP);                              // engine nacelle
-  for (const sx of SIDES) {
-    joint(vPart, R, sx * 0.55, 2.55, 1.55, 0, 0, 0);
-    w.box(vPart, 0, 0, 0, 0.35, 0.35, 0.25, DARK, metal, CYL);                        // exhaust
-  }
-  w.box(R, 0, 2.1, 4.0, 0.7, 0.7, 4.8, paint, A, CYL, 0.55, 0.45);                   // tapered tail boom
-  joint(vPart, R, 0, 2.95, 6.15, 0, 0.3, 0);
-  w.box(vPart, 0, 0, 0, 0.12, 1.6, 1.0, paint, A, BOX, 0, 0.4);                       // fin
-  w.box(R, 0, 2.15, 5.7, 2.1, 0.07, 0.55, paint, A, BOX, 0.35, 0);                    // stabiliser
-  for (const sx of SIDES) {
-    seg(w, R, sx * 1.05, 0.08, -2.2, sx * 1.05, 0.08, 1.4, 0.06, 0.06, DARK, metal, CYL); // skids
-    seg(w, R, sx * 1.05, 0.08, -2.2, sx * 1.05, 0.3, -2.5, 0.06, 0.06, DARK, metal, CYL);
-    seg(w, R, sx * 1.05, 0.08, -1.3, sx * 0.8, 1.0, -1.3, 0.05, 0.05, DARK, metal, CYL);
-    seg(w, R, sx * 1.05, 0.08, 0.6, sx * 0.8, 1.0, 0.6, 0.05, 0.05, DARK, metal, CYL);
-    w.box(R, sx * 1.25, 1.3, -0.5, 1.2, 0.09, 0.75, paint, A, BOX, 0, 0);             // stub wing
-    joint(vPart, R, sx * 1.55, 1.08, -0.5, 0, 0, 0);
-    w.box(vPart, 0, 0, 0, 0.4, 0.4, 1.3, DARK, metal, CYL);                           // rocket pod
-    w.box(vPart, 0, 0, -0.66, 0.36, 0.36, 0.03, [0.02, 0.02, 0.02], metal, CYL);
-    w.box(R, sx * 0.88, 1.9, -0.6, 0.03, 0.12, 1.0, band, MAT.CLOTH);                 // team mark
-    w.box(R, sx * 0.9, 1.75, 0.3, 0.03, 0.9, 1.1, DARK, metal);                       // door frame
-  }
-  if (!dead) { w.box(R, 0, 0.75, -1.0, 0.12, 0.08, 0.12, [3, 0.2, 0.1], MAT.EMISSIVE, SPH); }
-  // chin gun turret
-  joint(vMg, R, 0, 0.8, -3.2, (v.mgYaw ?? v.yaw) - v.yaw, (v.mgPitch ?? -0.2) - v.pitch, 0);
-  w.box(vMg, 0, 0, 0, 0.45, 0.42, 0.45, DARK, metal, SPH);
-  w.box(vMg, 0, 0, -0.6, 0.06, 0.06, 0.9, GUN, MAT.METAL, CYL);
-  w.box(vMg, 0, 0, -1.05, 0.09, 0.09, 0.08, GUN, MAT.METAL, CYL);
-  // main rotor
-  joint(vPart, R, 0, 3.0, 0.2, 0, -HALF_PI, 0);
-  w.box(vPart, 0, 0, 0, 0.22, 0.22, 0.55, DARK, metal, CYL);                          // mast
-  joint(vPart, R, 0, 3.25, 0.2, 0, 0, 0);
-  w.box(vPart, 0, 0, 0, 0.5, 0.2, 0.5, DARK, metal, SPH);                             // hub
-  const blades = dead ? 2 : 4;
-  for (let b = 0; b < blades; b++) {
-    joint(vMg, vPart, 0, 0.05, 0, v.rotor + (b / blades) * Math.PI * 2, dead ? -0.3 : 0.03, 0);
-    w.box(vMg, 0, 0, -3.0, 0.36, 0.045, 5.6, DARK, metal, BOX, 0.2, 0.3);
-  }
-  // tail rotor
-  joint(vPart, R, 0.3, 2.95, 6.3, 0, 0, 0);
-  for (let b = 0; b < 2; b++) {
-    joint(vMg, vPart, 0, 0, 0, 0, v.rotor * 1.7 + b * HALF_PI, 0);
-    w.box(vMg, 0, 0, 0, 0.04, 1.4, 0.18, DARK, metal);
-  }
+  w.box(vMg, 0, 0, -0.55, 0.07, 0.07, 1.0, DARK, metal, CYL);
 }
 
 // =====================================================================================
@@ -726,14 +320,9 @@ function meshArm(w, side, wristW, t) {
 
 // combat knife in hand space: handle along the grip axis (local Y), blade out past the thumb (+Y)
 const knifeM = mat4.create();
-const BLADE = [0.42, 0.42, 0.4], HANDLE = [0.07, 0.07, 0.065];
+const BLADE = [0.42, 0.42, 0.4];
 function knife(w, hand) {
   joint(knifeM, hand, 0, 0, 0, 0, -HALF_PI, 0);          // local Z -> hand +Y
-  if (MESH.knife === undefined) {
-    w.box(knifeM, 0, 0, -0.005, 0.026, 0.032, 0.12, HANDLE, MAT.RUBBER, CYL);
-    w.box(knifeM, 0, 0.004, 0.15, 0.005, 0.032, 0.17, BLADE, MAT.METAL, BOX, 0.3, 0.92); // blade tapering to the point
-    return;
-  }
   w.box(knifeM, 0, 0, 0, 1, 1, 1, BLADE, MAT.METAL, FAR ? MESH.knife_l2 ?? MESH.knife : lm('knife'));
 }
 
@@ -813,19 +402,11 @@ function pistolMesh(w, G0, magDrop = 0, pose = null) {
   mat4.compose(pistolSc, 0, 0, 0, 0, 0, 0, PISTOL_SCALE, PISTOL_SCALE, PISTOL_SCALE);
   const G = mat4.multiply(pistolS, G0, pistolSc);
   if (pose) magDrop = pose.mag === 'w' ? pose.depth : 1;   // (out of the well: dropped, or in the hand below)
-  if (MESH.gun_pistol !== undefined) {
-    w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, FAR ? MESH.gun_pistol_l2 ?? MESH.gun_pistol : lm('gun_pistol'));
-    if (LODK === 0 && !FAR && MESH.gun_pistol_stamps !== undefined) w.box(G, 0, 0, 0, 1, 1, 1, STAMP, MAT.GUNSTEEL, MESH.gun_pistol_stamps);
-  } else {
-    w.box(G, 0, 0.009, -0.035, 0.03, 0.028, 0.19, GUN, MAT.ANOD);                 // slide
-    w.box(G, 0, -0.012, -0.03, 0.028, 0.018, 0.16, GUN2, MAT.POLY);               // frame
-    joint(tmp, G, 0, -0.068, 0.07, 0, -0.3, 0);
-    w.box(tmp, 0, 0, 0, 0.03, 0.095, 0.042, GUN2, MAT.POLY);                       // grip, raked back
-  }
+  w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, FAR ? MESH.gun_pistol_l2 ?? MESH.gun_pistol : lm('gun_pistol'));
+  if (LODK === 0 && !FAR && MESH.gun_pistol_stamps !== undefined) w.box(G, 0, 0, 0, 1, 1, 1, STAMP, MAT.GUNSTEEL, MESH.gun_pistol_stamps);
   if (magDrop < 0.95 && !FAR) {
     joint(magM, G, 0, -0.04 - magDrop * 0.21, 0.062 + magDrop * 0.065, 0, -0.3, 0);   // (along the grip's rake, out of its foot)
-    if (MESH.gun_pistol_mag !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, GUN, MAT.GUNSTEEL, lm('gun_pistol_mag'));
-    else if (magDrop > 0.02) w.box(magM, 0, -0.045, 0, 0.024, 0.09, 0.036, GUN, MAT.ANOD);
+    w.box(magM, 0, 0, 0, 1, 1, 1, GUN, MAT.GUNSTEEL, lm('gun_pistol_mag'));
   }
   joint(tmp, G, 0, -0.045, 0.062, 0, -0.32, 0);
   joint(gripM, tmp, 0, -0.055, 0, 0, 0, 0);                                        // the right hand round the grip (2 cm lower than a rifle's: the web of the hand under the slide)
@@ -834,8 +415,7 @@ function pistolMesh(w, G0, magDrop = 0, pose = null) {
     const h = pose.hand; joint(foreM, G, h[0], h[1], h[2], h[3], h[4], h[5]);
     if (pose.mag === 'h' && !FAR) {
       joint(magM, foreM, 0.0, 0.05, -0.01, 0, -0.3, 0);
-      if (MESH.gun_pistol_mag !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, GUN, MAT.GUNSTEEL, lm('gun_pistol_mag'));
-      else w.box(magM, 0, -0.045, 0, 0.024, 0.09, 0.036, GUN, MAT.ANOD);
+      w.box(magM, 0, 0, 0, 1, 1, 1, GUN, MAT.GUNSTEEL, lm('gun_pistol_mag'));
     }
   }
 }
@@ -990,8 +570,7 @@ function reloadMag(w, G, pose, magName = 'mag') {
 }
 
 // prim: the primary (PRIMARIES): the AR-7, or a model of its own (gun_<id>, gun_<id>_mag, the DMR's gun_dmr_scope -
-// tools/blender/weapons/guns.py, the M-12 in sidearms.py - on the AR-7's anchors); until those have loaded, the AR-7 changed to
-// show it (look: longer or shorter, a box magazine and folded bipod, a scope). noScope: a first-person view aimed down
+// tools/blender/weapons/guns.py, the M-12 in sidearms.py - on the AR-7's anchors). noScope: a first-person view aimed down
 // the sights, which looks through the scope (main.js draws its view) rather than at it
 // a primary's attachments (primaryWith: OPTICS, GRIPS, MUZZLES; build_attachments in build_models.py) at its anchors: the
 // optic on the sight line (none while a magnifying one is looked through: noScope), a grip under the handguard just
@@ -1020,37 +599,24 @@ function opticGlass(gw, G, prim, att, noScope) {
 function lensDisc(gw, G, z, d) { gw.box(G, 0, 0.083, z, d, d, 0.0008, LENS_SCOPE, MAT.LENS, CYL, 0, 0, 1); }   // (box()'s cylinder runs along Z, down the bore; info 1: a scope's lens, MAT.LENS's darker, more reflective glass)
 const LENS_HOLO = [0.42, 0.3, 0.34], LENS_REFLEX = [0.22, 0.4, 0.36], LENS_SCOPE = [0.3, 0.33, 0.38];   // (the coatings' tints: a holo's bronze-pink, a reflex's green, a scope's faint cool blue)
 function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false, att = 0) {
-  const P = PRIMARIES[prim] || PRIMARIES[0], gun = prim ? 'gun_' + P.id : null;
-  if (gun && MESH[gun] !== undefined) { drawAttachments(w, G, prim, att, noScope); return primaryMesh(w, G, magDrop, pose, gun, noScope); }
-  if (MESH.rifle !== undefined) drawAttachments(w, G, 0, att, noScope);   // (the AR-7's model has no sight of its own: att_holo by default)
-  const look = P.look, L = look?.len ?? 1;
+  drawAttachments(w, G, prim, att, noScope);   // (the AR-7's model has no sight of its own: att_holo by default)
+  if (prim) return primaryMesh(w, G, magDrop, pose, 'gun_' + (PRIMARIES[prim] || PRIMARIES[0]).id, noScope);
+  joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);
+  joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);               // pistol grip axis (right hand)
   if (FAR) {   // distant: receiver + barrel + mag as three boxes
-    w.box(G, 0, 0.0, -0.1 * L, 0.05, 0.09, 0.62 * L, GUN, MAT.ANOD);
-    w.box(G, 0, 0.02, -0.52 * L, 0.025, 0.025, 0.26 * L, GUN, MAT.ANOD);
-    if (magDrop < 0.95) w.box(G, 0, look?.drum ? -0.09 : -0.1, -0.06, look?.drum ? 0.07 : 0.03, look?.drum ? 0.11 : 0.14, look?.drum ? 0.11 : 0.06, FDE, MAT.POLY);
-    joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);
-    joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);
+    w.box(G, 0, 0.0, -0.1, 0.05, 0.09, 0.62, GUN, MAT.ANOD);
+    w.box(G, 0, 0.02, -0.52, 0.025, 0.025, 0.26, GUN, MAT.ANOD);
+    if (magDrop < 0.95) w.box(G, 0, -0.1, -0.06, 0.03, 0.14, 0.06, FDE, MAT.POLY);
     return;
   }
-  w.box(G, 0, 0, 0, 1, 1, L, GUN, MAT.ANOD, lm('rifle'));
-  if (LODK === 0 && MESH.rifle_marks !== undefined) { w.box(G, 0, 0, 0, 1, 1, L, MARK_W, MAT.PAINT, MESH.rifle_marks, 0, 0, 0.15); w.box(G, 0, 0, 0, 1, 1, L, STAMP, MAT.GUNSTEEL, MESH.rifle_stamps); }   // (the markings: full detail only)
-  if (look?.bipod) for (const sx of SIDES) w.box(G, sx * 0.016, -0.012, -0.47 * L, 0.009, 0.009, 0.2, GUN, MAT.ANOD, CYL);   // legs folded along the barrel
-  if (look?.scope && !noScope) {
-    w.box(G, 0, 0.094, -0.05, 0.032, 0.032, 0.25, GUN, MAT.ANOD, CYL);            // the tube
-    w.box(G, 0, 0.098, -0.2, 0.046, 0.046, 0.07, GUN, MAT.ANOD, CYL);             // the objective bell
-    w.box(G, 0, 0.068, -0.05, 0.02, 0.022, 0.12, GUN, MAT.ANOD);                  // its mount
-  }
+  w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.ANOD, lm('rifle'));
+  if (LODK === 0 && MESH.rifle_marks !== undefined) { w.box(G, 0, 0, 0, 1, 1, 1, MARK_W, MAT.PAINT, MESH.rifle_marks, 0, 0, 0.15); w.box(G, 0, 0, 0, 1, 1, 1, STAMP, MAT.GUNSTEEL, MESH.rifle_stamps); }   // (the markings: up close alone)
   if (pose) reloadMag(w, G, pose);
   else if (magDrop < 0.95) {
     joint(magM, G, 0, -0.08 - magDrop * 0.25, -0.068, 0, 0.2, 0);
-    if (look?.drum) w.box(magM, 0, -0.045, 0, 0.07, 0.1, 0.11, FDE, MAT.POLY);   // a 100-round box
-    else {
-      w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.POLY, lm('mag'));   // (its levels: build_models.py WEAPON_LODS)
-      if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
-    }
+    w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.POLY, lm('mag'));   // (its levels: build_models.py WEAPON_LODS)
+    if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
   }
-  joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);
-  joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);               // pistol grip axis (right hand)
 }
 
 // p.far (set by the caller beyond ~55 m): skip the small parts nobody can see at that range
@@ -1075,7 +641,22 @@ function primaryMesh(w, G, magDrop, pose, gun, noScope) {
   joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);
 }
 
-function writeSoldierMesh(w, p) {
+// till the first mesh pack is in: a plain figure as tall as he stands, where he is, so nobody is unseen
+function standIn(w, p) {
+  const t = TEAM[p.team] || TEAM[0], lying = p.prone || (p.dead || 0) > 0.5, h = p.seated ? 1.35 : 1.8 - (p.crouch || 0) * 0.6;
+  mat4.compose(root, p.x, p.y + (lying ? 0.2 : 0), p.z, p.yaw, lying ? -HALF_PI : 0, 0, 1, 1, 1);
+  const y = lying ? -0.9 : 0;
+  w.box(root, 0, y + (h - 0.25) / 2, 0, 0.44, h - 0.25, 0.3, t.cloth, MAT.CAMO);
+  w.box(root, 0, y + h - 0.13, 0, 0.22, 0.26, 0.24, t.helmet, MAT.CAMO, SPH);
+  if (!lying) w.box(root, 0.12, h - 0.5, -0.35, 0.05, 0.1, 0.8, GUN, MAT.METAL);
+}
+
+// A soldier in the build's plain meshes: drawn until the characters are in and past 63 of them in a frame
+// p: {x,y,z,yaw,pitch,crouch,prone,team,walk,speed,dead(0..1),weapon,reload,seated,far}
+// lod: the meshes' detail level (0 full, 1 mid, 2 far: build_models.py LEGACY_LODS), picked by distance in main.js
+export function writeSoldier(w, p, lod = 0) {
+  FAR = false; LODK = lod;   // (LODK had been whatever the last held weapon left)
+  if (MESH.torso === undefined) return standIn(w, p);
   const t = TEAM[p.team] || TEAM[0], far = !!p.far;
   const die = p.dead || 0;
   const prone = p.prone && !die ? 1 : 0;
@@ -1347,9 +928,12 @@ export const VM_BODY = { landY: 0.5, landP: 1.4, lean: 0.36, wallZ: 0.1, wallX: 
 // or swung the elbow out, and the user found the foregrip hold looked right)
 const FP_WRIST_R = [0.03, 0.05, 0.06];   // (the firing hand's wrist on the grip, the launcher's and the knife's: gripM)
 export const FP_SUPPORT = { handle: { ar7: [0.01, -0.36] }, support: [-0.03, -0.06, 0.065], fire: [0.077, -0.0301, 0.0847] };
-function writeViewModelMesh(w, v) {
+// v: {camPos, yaw, pitch, weapon, ads(0..1), bob, bobAmt, sway[2], recoil, reload(0..1 progress or -1), switchT(0..1), sprint(0..1), team}
+export function writeViewModel(w, v) {
+  FAR = false; LODK = 0;
   const t = TEAM[v.team] || TEAM[0];
   mat4.compose(vmRoot, v.camPos[0], v.camPos[1], v.camPos[2], v.yaw, v.pitch, 0, 1, 1, 1);
+  if (MESH.rifle === undefined) { joint(vmGun, vmRoot, 0.13 * (1 - v.ads), -0.14, -0.48, 0, 0, 0); w.box(vmGun, 0, 0, -0.1, 0.05, 0.08, 0.8, GUN, MAT.METAL); return vmGun; }   // (the first mesh pack not in yet)
   const ads = v.ads, hip = 1 - ads;
   const bx = Math.sin(v.bob) * 0.012 * v.bobAmt * (1 - ads * 0.8), by = -Math.abs(Math.cos(v.bob)) * 0.011 * v.bobAmt * (1 - ads * 0.8);
   let ox = 0.13 * hip + bx + v.sway[0] * 0.6, oy = -0.14 * hip - 0.083 * ads + by + v.sway[1] * 0.6, oz = -0.48 * hip - 0.27 * ads + v.recoil * 0.06;

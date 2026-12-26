@@ -229,4 +229,3 @@ export class Ragdoll {
     }
   }
 }
-export const RAG_POINTS = N;

@@ -1,7 +1,7 @@
 // Gridline's sounds, synthesised on the engine's audio core (fieldkit/audio/core.js: the graph, the voice limit and the
 // positional chains): gunfire, explosions, impacts, UI, footsteps, engines, weather and ambience.
 import { SURFACE } from '/shared/constants.js';
-import { AudioCore } from '/fieldkit/audio/core.js';
+import { AudioCore, steer, steerTo, placeAt } from '/fieldkit/audio/core.js';
 // the recorded bullet hit for each SURFACE (sounds.json)
 // the distant one-shots' budget: perMin a minute on average, up to burst at once; near: metres under which one counts half
 const FAR_BOOMS = { perMin: 36, burst: 6, near: 700 };
@@ -1160,10 +1160,9 @@ export class Audio extends AudioCore {
       this.skidNode = { g, bp, pan };
     }
     const k = this.skidNode, p = k.pan;
-    if (p.positionX) { p.positionX.setTargetAtTime(pos[0], t, 0.05); p.positionY.setTargetAtTime(pos[1], t, 0.05); p.positionZ.setTargetAtTime(pos[2], t, 0.05); }
-    else p.setPosition(pos[0], pos[1], pos[2]);
-    k.g.gain.setTargetAtTime(level * 0.55, t, level > 0.05 ? 0.06 : 0.18);
-    k.bp.frequency.setTargetAtTime(700 + level * 600, t, 0.1);
+    steerTo(p, pos, t, 0.05);
+    steer(k.g.gain, level * 0.55, t, level > 0.05 ? 0.06 : 0.18);
+    steer(k.bp.frequency, 700 + level * 600, t, 0.1);
   }
 
   // aux: the tank's turret angle (its traverse motor whines while it turns)
@@ -1187,8 +1186,7 @@ export class Audio extends AudioCore {
     }
     e.frame = frame;
     const pan = e.pan;
-    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.05); pan.positionY.setTargetAtTime(pos[1], t, 0.05); pan.positionZ.setTargetAtTime(pos[2], t, 0.05); }
-    else pan.setPosition(pos[0], pos[1], pos[2]);
+    steerTo(pan, pos, t, 0.05);
     const dt = Math.min(0.1, Math.max(0, t - e.last)); e.last = t;
     if (type === 2 || type === 7) return this._updateHeli(e, throttle, rotor, t);
     const D = Audio.ENGINE[type];
@@ -1210,30 +1208,30 @@ export class Audio extends AudioCore {
     e.rpm += (target - e.rpm) * Math.min(1, dt * (target > e.rpm ? 5 : 9));
     const fire = e.rpm / 60 * D.pulsesPerRev;
     const L = e.load, rpmN = (e.rpm - D.idle) / (D.red - D.idle);
-    e.src.playbackRate.setTargetAtTime(fire / e.F0, t, 0.03);
-    e.sub.playbackRate.setTargetAtTime(fire * 0.5 / e.F0, t, 0.03);
-    e.muffler.frequency.setTargetAtTime(D.muffler[0] + (D.muffler[1] - D.muffler[0]) * (0.25 * rpmN + 0.75 * L * (0.4 + 0.6 * rpmN)), t, 0.05);
-    e.pre.gain.setTargetAtTime(1.0 + L * D.drive, t, 0.05);
-    e.intakeF.frequency.setTargetAtTime(500 + fire * 3, t, 0.05);
-    e.intake.gain.setTargetAtTime(0.003 + L * 0.04 * (0.3 + rpmN), t, 0.08);
-    e.road.gain.setTargetAtTime(Math.min(1, v / 18) * (type === 1 ? 0.35 : type === 4 ? 0.6 : 0.2), t, 0.15);
-    e.roadF.frequency.setTargetAtTime(type === 4 ? 420 + v * 40 : 160 + v * 12, t, 0.2);   // (a boat: the hull hissing through the water)
+    steer(e.src.playbackRate, fire / e.F0, t, 0.03);
+    steer(e.sub.playbackRate, fire * 0.5 / e.F0, t, 0.03);
+    steer(e.muffler.frequency, D.muffler[0] + (D.muffler[1] - D.muffler[0]) * (0.25 * rpmN + 0.75 * L * (0.4 + 0.6 * rpmN)), t, 0.05);
+    steer(e.pre.gain, 1.0 + L * D.drive, t, 0.05);
+    steer(e.intakeF.frequency, 500 + fire * 3, t, 0.05);
+    steer(e.intake.gain, 0.003 + L * 0.04 * (0.3 + rpmN), t, 0.08);
+    steer(e.road.gain, Math.min(1, v / 18) * (type === 1 ? 0.35 : type === 4 ? 0.6 : 0.2), t, 0.15);
+    steer(e.roadF.frequency, type === 4 ? 420 + v * 40 : 160 + v * 12, t, 0.2);   // (a boat: the hull hissing through the water)
     if (e.clank) {
-      e.clank.playbackRate.setTargetAtTime(Math.max(0.05, v * 2.2 / e.clankF0), t, 0.05);
+      steer(e.clank.playbackRate, Math.max(0.05, v * 2.2 / e.clankF0), t, 0.05);
       // the recorded tracks (tank_tracks: links, pins and sprocket, recorded near walking pace) over the synthesised knock,
       // which drops back under them
       const rec = this._engineLoop(e, 'tank_tracks', Math.min(1, v / 2.5) * 1.3, 0.55 + Math.min(1, v / 8) * 0.6, t);
-      e.clankG.gain.setTargetAtTime(Math.min(1, v / 2.5) * 0.8 * (rec ? 0.35 : 1), t, 0.1);   // (the knock buffer is quieter than the old pinged one)
+      steer(e.clankG.gain, Math.min(1, v / 2.5) * 0.8 * (rec ? 0.35 : 1), t, 0.1);   // (the knock buffer is quieter than the old pinged one)
     }
     // exhaust rasp: the same pulses, but only their hard edges, opening up under load
-    e.rasp.playbackRate.setTargetAtTime(fire / e.F0, t, 0.03);
-    e.raspG.gain.setTargetAtTime((0.3 + 0.7 * L) * (0.45 + 0.55 * rpmN) * D.rasp[1], t, 0.06);   // a diesel clatters even at idle
-    e.growlG.gain.setTargetAtTime(D.growl[1] * (0.5 + 0.5 * L), t, 0.06);
+    steer(e.rasp.playbackRate, fire / e.F0, t, 0.03);
+    steer(e.raspG.gain, (0.3 + 0.7 * L) * (0.45 + 0.55 * rpmN) * D.rasp[1], t, 0.06);   // a diesel clatters even at idle
+    steer(e.growlG.gain, D.growl[1] * (0.5 + 0.5 * L), t, 0.06);
     // turbocharger: spools up behind the throttle, sighs off when it is lifted (the jeep's dumps audibly)
     e.boost += ((L * (0.35 + 0.65 * rpmN)) - e.boost) * Math.min(1, dt * (L > e.boost ? 1.6 : 3.5));
     const tf = D.turbo[0] + (D.turbo[1] - D.turbo[0]) * e.boost;
-    e.turbo.frequency.setTargetAtTime(tf, t, 0.08); e.turboF.frequency.setTargetAtTime(tf * 1.02, t, 0.08);
-    e.turboG.gain.setTargetAtTime(e.boost * e.boost * D.turbo[2], t, 0.1);
+    steer(e.turbo.frequency, tf, t, 0.08); steer(e.turboF.frequency, tf * 1.02, t, 0.08);
+    steer(e.turboG.gain, e.boost * e.boost * D.turbo[2], t, 0.1);
     if (type === 1 && e.prevLoad > 0.6 && L < e.prevLoad - 0.012 && e.boost > 0.45 && t - (e.lastDump || 0) > 1.2) {
       e.lastDump = t;
       this._noise(e.out, t, 0.3, { type: 'bandpass', freq: 3400, q: 1.2, sweepTo: 1500, gain: 0.16 * e.boost, attack: 0.01, decay: 0.3 });
@@ -1241,15 +1239,15 @@ export class Audio extends AudioCore {
     e.prevLoad = L;
     if (e.squealG) {
       // tracks: pins squeal as the links work, more in a turn (heard through the throttle fighting the speed)
-      e.squealG.gain.setTargetAtTime(Math.min(1, v / 3) * (0.08 + 0.11 * Math.min(1, Math.abs(L - Math.min(1, v / 9)))), t, 0.2);
-      e.squeal.playbackRate.setTargetAtTime(0.75 + Math.min(1, v / 11) * 0.5, t, 0.2);
+      steer(e.squealG.gain, Math.min(1, v / 3) * (0.08 + 0.11 * Math.min(1, Math.abs(L - Math.min(1, v / 9)))), t, 0.2);
+      steer(e.squeal.playbackRate, 0.75 + Math.min(1, v / 11) * 0.5, t, 0.2);
       // turret traverse: an electric whine that rises with the slew rate, a clunk as the drive stops
       let dA = aux - (e.auxPrev ?? aux); e.auxPrev = aux;
       dA = Math.atan2(Math.sin(dA), Math.cos(dA));
       const rate = dt > 0 ? Math.abs(dA) / dt : 0;
       e.slew += (Math.min(1, rate / 0.5) - e.slew) * Math.min(1, dt * 8);
-      e.trav.frequency.setTargetAtTime(170 + e.slew * 190, t, 0.05);
-      e.travG.gain.setTargetAtTime(e.slew > 0.03 ? 0.012 + e.slew * 0.035 : 0, t, 0.06);
+      steer(e.trav.frequency, 170 + e.slew * 190, t, 0.05);
+      steer(e.travG.gain, e.slew > 0.03 ? 0.012 + e.slew * 0.035 : 0, t, 0.06);
       if (e.slewWas > 0.25 && e.slew < 0.06) this._metal(e.out, t, [220, 370], 0.12, 0.08);
       e.slewWas = e.slewWas > 0.25 && e.slew >= 0.06 ? e.slewWas : e.slew;
     }
@@ -1257,12 +1255,12 @@ export class Audio extends AudioCore {
       // boat: the gear whine at the pinion's mesh rate (14 teeth a crank turn), the bubbling is loudest idling and off the plane, and the
       // hull slaps the swell more often and harder the faster it goes
       const gf = fire / D.pulsesPerRev * 14;
-      e.gw.frequency.setTargetAtTime(gf, t, 0.03); e.gwF.frequency.setTargetAtTime(gf * 1.5, t, 0.05);
-      e.gearG.gain.setTargetAtTime((0.004 + 0.022 * L) * (0.3 + 0.7 * rpmN), t, 0.08);
-      e.bubG.gain.setTargetAtTime(0.5 * Math.max(0, 1 - v / 10) * (0.6 + 0.4 * L), t, 0.15);
+      steer(e.gw.frequency, gf, t, 0.03); steer(e.gwF.frequency, gf * 1.5, t, 0.05);
+      steer(e.gearG.gain, (0.004 + 0.022 * L) * (0.3 + 0.7 * rpmN), t, 0.08);
+      steer(e.bubG.gain, 0.5 * Math.max(0, 1 - v / 10) * (0.6 + 0.4 * L), t, 0.15);
       // the recorded hull (boat_hull: water rushing past, slaps and spray, planing): in with speed
       this._engineLoop(e, 'boat_hull', Math.min(1, Math.max(0, v - 1.5) / 12) * 3, 0.8 + Math.min(1, v / 24) * 0.4, t);
-      e.bub.playbackRate.setTargetAtTime(0.8 + 0.6 * rpmN, t, 0.1);
+      steer(e.bub.playbackRate, 0.8 + 0.6 * rpmN, t, 0.1);
       if (v > 3 && t >= e.slapAt) {
         const k = Math.min(1, v / 20);
         e.slapAt = t + (0.9 - 0.55 * k) * (0.6 + Math.random() * 0.8);
@@ -1272,12 +1270,12 @@ export class Audio extends AudioCore {
     }
     if (e.whine) {
       // jeep: transfer-case whine with road speed, stones thrown up off the dirt
-      e.whine.frequency.setTargetAtTime(280 + v * 42, t, 0.08);
-      e.whineG.gain.setTargetAtTime(Math.min(1, v / 9) * (0.006 + 0.01 * L), t, 0.1);
-      e.gravelG.gain.setTargetAtTime(Math.min(1, v / 14) * 0.16, t, 0.2);
-      e.gravel.playbackRate.setTargetAtTime(0.6 + Math.min(1, v / 20) * 0.9, t, 0.2);
+      steer(e.whine.frequency, 280 + v * 42, t, 0.08);
+      steer(e.whineG.gain, Math.min(1, v / 9) * (0.006 + 0.01 * L), t, 0.1);
+      steer(e.gravelG.gain, Math.min(1, v / 14) * 0.16, t, 0.2);
+      steer(e.gravel.playbackRate, 0.6 + Math.min(1, v / 20) * 0.9, t, 0.2);
     }
-    e.out.gain.setTargetAtTime(D.gain * (0.45 + 0.35 * L + 0.2 * rpmN), t, 0.1);
+    steer(e.out.gain, D.gain * (0.45 + 0.35 * L + 0.2 * rpmN), t, 0.1);
   }
   _makeEngine(type) {
     const ctx = this.ctx, D = Audio.ENGINE[type];
@@ -1404,20 +1402,20 @@ export class Audio extends AudioCore {
   _updateHeli(e, throttle, rotor, t) {
     const spin = Math.max(0, rotor) / 30;                     // 0..1 of full rotor speed
     const T = e.tandem, bladePass = rotor / (Math.PI * 2) * (T ? 2.2 : 4);   // 4 blades; the tandem's three, turning ~3/4 as fast
-    e.src.playbackRate.setTargetAtTime(Math.max(0.02, bladePass / e.F0), t, 0.08);
-    if (e.src2) e.src2.playbackRate.setTargetAtTime(Math.max(0.02, bladePass * 1.018 / e.F0), t, 0.08);   // (the rear rotor, a hair off: they beat)
+    steer(e.src.playbackRate, Math.max(0.02, bladePass / e.F0), t, 0.08);
+    if (e.src2) steer(e.src2.playbackRate, Math.max(0.02, bladePass * 1.018 / e.F0), t, 0.08);   // (the rear rotor, a hair off: they beat)
     // the recorded blades (heli_blades: their slap and chop at a hover, played faster and slower with the rotor) over the
     // synthesised slap, which drops back under them
     const rec = this._engineLoop(e, 'heli_blades', spin * spin * (1.2 + Math.max(0, throttle) * 0.6) * (T ? 0.8 : 1), Math.max(0.2, spin) * (T ? 0.62 : 1), t);
-    e.slapG.gain.setTargetAtTime(spin * spin * (0.7 + throttle * 0.5) * (rec ? 0.45 : 1) * (T ? 1.1 : 1), t, 0.1);
-    e.slapF.frequency.setTargetAtTime((T ? 380 + spin * 620 : 500 + spin * 900) + throttle * 600, t, 0.1);
-    e.tur.frequency.setTargetAtTime(250 + spin * 1500, t, 0.3);
-    e.tur2.frequency.setTargetAtTime(380 + spin * 2400, t, 0.3);
-    e.turG.gain.setTargetAtTime(0.02 + spin * 0.03, t, 0.3);
-    e.hissG.gain.setTargetAtTime(spin * 0.12, t, 0.3);
-    e.tail.frequency.setTargetAtTime(Math.max(5, bladePass * 4.5), t, 0.1);
-    e.tailG.gain.setTargetAtTime(T ? 0 : spin * 0.1, t, 0.2);
-    e.out.gain.setTargetAtTime(Math.min(1, 0.15 + spin) * 1.1, t, 0.2);
+    steer(e.slapG.gain, spin * spin * (0.7 + throttle * 0.5) * (rec ? 0.45 : 1) * (T ? 1.1 : 1), t, 0.1);
+    steer(e.slapF.frequency, (T ? 380 + spin * 620 : 500 + spin * 900) + throttle * 600, t, 0.1);
+    steer(e.tur.frequency, 250 + spin * 1500, t, 0.3);
+    steer(e.tur2.frequency, 380 + spin * 2400, t, 0.3);
+    steer(e.turG.gain, 0.02 + spin * 0.03, t, 0.3);
+    steer(e.hissG.gain, spin * 0.12, t, 0.3);
+    steer(e.tail.frequency, Math.max(5, bladePass * 4.5), t, 0.1);
+    steer(e.tailG.gain, T ? 0 : spin * 0.1, t, 0.2);
+    steer(e.out.gain, Math.min(1, 0.15 + spin) * 1.1, t, 0.2);
   }
   // a recorded loop playing inside an engine's voice (the manifest's loop sounds: tank_tracks, heli_blades, boat_hull):
   // made the first time it's wanted and the file is there, then held at this gain and playback rate; stopped with the
@@ -1432,8 +1430,8 @@ export class Audio extends AudioCore {
       e.sources.push(src);
       L = (e.loops ||= {})[id] = { g, src };
     }
-    L.g.gain.setTargetAtTime(gain, t, 0.12);
-    L.src.playbackRate.setTargetAtTime(rate, t, 0.1);
+    steer(L.g.gain, gain, t, 0.12);
+    steer(L.src.playbackRate, rate, t, 0.1);
     return true;
   }
   // The transport plane of a round start's pass (main.js drawPlanes): four turboprops heard from far off. Each propeller's
@@ -1467,15 +1465,14 @@ export class Audio extends AudioCore {
     }
     e.frame = frame;
     const pan = e.pan;
-    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.05); pan.positionY.setTargetAtTime(pos[1], t, 0.05); pan.positionZ.setTargetAtTime(pos[2], t, 0.05); }
-    else pan.setPosition(pos[0], pos[1], pos[2]);
+    steerTo(pan, pos, t, 0.05);
     const k = doppler;
-    for (const p of e.props) p.o.frequency.setTargetAtTime(68 * (1 + p.det) * k, t, 0.05);
-    e.hum.frequency.setTargetAtTime(136 * k, t, 0.05);
-    e.whine.frequency.setTargetAtTime(1900 * k, t, 0.05);
-    e.roarF.frequency.setTargetAtTime(240 * k, t, 0.1);
-    e.air.frequency.setTargetAtTime(Math.max(350, 6000 * Math.exp(-dist / 350)), t, 0.1);   // the air dulls it far off
-    e.out.gain.setTargetAtTime(level, t, 0.3);
+    for (const p of e.props) steer(p.o.frequency, 68 * (1 + p.det) * k, t, 0.05);
+    steer(e.hum.frequency, 136 * k, t, 0.05);
+    steer(e.whine.frequency, 1900 * k, t, 0.05);
+    steer(e.roarF.frequency, 240 * k, t, 0.1);
+    steer(e.air.frequency, Math.max(350, 6000 * Math.exp(-dist / 350)), t, 0.1);   // the air dulls it far off
+    steer(e.out.gain, level, t, 0.3);
   }
   // the air war's fighters going over (main.js drawAirWar): a jet's roar - the low rumble, the tearing edge over it, a
   // turbine's whine - shifted by its approach (doppler), its top taken off by the distance. Called every frame a pair is
@@ -1499,13 +1496,12 @@ export class Audio extends AudioCore {
     }
     e.frame = frame;
     const pan = e.pan;
-    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.05); pan.positionY.setTargetAtTime(pos[1], t, 0.05); pan.positionZ.setTargetAtTime(pos[2], t, 0.05); }
-    else pan.setPosition(pos[0], pos[1], pos[2]);
-    e.lowF.frequency.setTargetAtTime(280 * doppler, t, 0.08);
-    e.tearF.frequency.setTargetAtTime(1500 * doppler, t, 0.08);
-    e.whine.frequency.setTargetAtTime(2600 * doppler, t, 0.08);
-    e.air.frequency.setTargetAtTime(Math.max(300, 7000 * Math.exp(-dist / 500)), t, 0.1);
-    e.out.gain.setTargetAtTime(1.6, t, 0.3);
+    steerTo(pan, pos, t, 0.05);
+    steer(e.lowF.frequency, 280 * doppler, t, 0.08);
+    steer(e.tearF.frequency, 1500 * doppler, t, 0.08);
+    steer(e.whine.frequency, 2600 * doppler, t, 0.08);
+    steer(e.air.frequency, Math.max(300, 7000 * Math.exp(-dist / 500)), t, 0.1);
+    steer(e.out.gain, 1.6, t, 0.3);
   }
   // the alpine dam's spillway (main.js drawDam): water pouring down its chute and crashing at its foot - a steady
   // roar, heard far up the valley, its top taken off by the distance. Called every frame it's drawn, pruned with the engines
@@ -1526,10 +1522,9 @@ export class Audio extends AudioCore {
     }
     e.frame = frame;
     const pan = e.pan;
-    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.2); pan.positionY.setTargetAtTime(pos[1], t, 0.2); pan.positionZ.setTargetAtTime(pos[2], t, 0.2); }
-    else pan.setPosition(pos[0], pos[1], pos[2]);
-    e.air.frequency.setTargetAtTime(Math.max(300, 6000 * Math.exp(-dist / 300)), t, 0.3);
-    e.out.gain.setTargetAtTime(0.9, t, 0.5);
+    steerTo(pan, pos, t, 0.2);
+    steer(e.air.frequency, Math.max(300, 6000 * Math.exp(-dist / 300)), t, 0.3);
+    steer(e.out.gain, 0.9, t, 0.5);
   }
   // an avalanche past the skirt (main.js drawAvalanche): the deep roar of the snow pouring down and a hiss of powder
   // over it, k: how hard it's running (0..1); kept to something over ~250 Hz at a distance, so a laptop's speakers carry
@@ -1554,10 +1549,9 @@ export class Audio extends AudioCore {
     }
     e.frame = frame;
     const pan = e.pan;
-    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.3); pan.positionY.setTargetAtTime(pos[1], t, 0.3); pan.positionZ.setTargetAtTime(pos[2], t, 0.3); }
-    else pan.setPosition(pos[0], pos[1], pos[2]);
-    e.air.frequency.setTargetAtTime(Math.max(750, 5000 * Math.exp(-dist / 900)), t, 0.3);
-    e.out.gain.setTargetAtTime(2.2 * k, t, 0.8);
+    steerTo(pan, pos, t, 0.3);
+    steer(e.air.frequency, Math.max(750, 5000 * Math.exp(-dist / 900)), t, 0.3);
+    steer(e.out.gain, 2.2 * k, t, 0.8);
   }
   // the freight train on the viaduct past the skirt (main.js drawRailway): wheels drumming on the rail joints, the diesel's
   // low thrum, its top taken off by the distance. Called every frame the train's near, pruned with the engines.
@@ -1587,18 +1581,17 @@ export class Audio extends AudioCore {
     }
     if (run) {   // (the armoured train's: under way or standing)
       const k = Math.min(1, run.speed / 7);
-      e.lfo.frequency.setTargetAtTime(Math.max(0.3, run.speed / 4.5), t, 0.3);
-      e.lfoG.gain.setTargetAtTime(0.25 * k, t, 0.3);
-      e.eng.frequency.setTargetAtTime(38 + 16 * k, t, 0.6);
-      e.engG.gain.setTargetAtTime(0.14 + 0.12 * k, t, 0.5);
-      e.sqG.gain.setTargetAtTime(2 * (run.brake || 0), t, 0.15);   // (a narrow band of noise: it needs the gain to be heard)
+      steer(e.lfo.frequency, Math.max(0.3, run.speed / 4.5), t, 0.3);
+      steer(e.lfoG.gain, 0.25 * k, t, 0.3);
+      steer(e.eng.frequency, 38 + 16 * k, t, 0.6);
+      steer(e.engG.gain, 0.14 + 0.12 * k, t, 0.5);
+      steer(e.sqG.gain, 2 * (run.brake || 0), t, 0.15);   // (a narrow band of noise: it needs the gain to be heard)
     }
     e.frame = frame;
     const pan = e.pan;
-    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.2); pan.positionY.setTargetAtTime(pos[1], t, 0.2); pan.positionZ.setTargetAtTime(pos[2], t, 0.2); }
-    else pan.setPosition(pos[0], pos[1], pos[2]);
-    e.air.frequency.setTargetAtTime(Math.max(250, 5000 * Math.exp(-dist / 300)), t, 0.3);
-    e.out.gain.setTargetAtTime(0.8, t, 0.5);
+    steerTo(pan, pos, t, 0.2);
+    steer(e.air.frequency, Math.max(250, 5000 * Math.exp(-dist / 300)), t, 0.3);
+    steer(e.out.gain, 0.8, t, 0.5);
   }
   // a jet going off a carrier's catapult at full afterburner, far off (main.js drawCarrier: played once the sound has
   // come that far): a tearing roar that swells and rolls away, its top taken off by the distance
@@ -1683,7 +1676,7 @@ export class Audio extends AudioCore {
     if (!this._live() || !this.brown || !this._farOk(dist)) return;
     const ctx = this.ctx, t = ctx.currentTime;
     const { out, pan } = this._voiceOut(kind === 'flak' ? 150 : 250);   // (a gun's or a shell's: heavy, it carries further)
-    if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+    placeAt(pan, pos);
     // (the air takes the top off with distance; flak's sharp crack bursting high in the open keeps more of it - dulled as
     // hard as the guns' booms, it was all thump under 150 Hz, which a laptop's or phone's speakers can't play)
     const flak = kind === 'flak', air = ctx.createBiquadFilter(); air.type = 'lowpass';
@@ -1714,7 +1707,7 @@ export class Audio extends AudioCore {
     if (!this._live() || !this.brown || !this._farOk(dist)) return;
     const ctx = this.ctx, t = ctx.currentTime;
     const { out, pan } = this._voiceOut(120);
-    if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+    placeAt(pan, pos);
     const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(750, 3800 * Math.exp(-dist / 900)); air.connect(out);
     out.gain.value = 2.2;
     for (let i = 0; i < n; i++) {   // (each pop's bark in the middle of the range, where any speaker plays it: at 1 km they had sat at the wind's level)
@@ -1727,7 +1720,7 @@ export class Audio extends AudioCore {
     if (!this._live() || !this.brown) return;
     const ctx = this.ctx, t = ctx.currentTime;
     const { out, pan } = this._voiceOut(120);
-    if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+    placeAt(pan, pos);
     const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(300, 5000 * Math.exp(-dist / 400)); air.connect(out);
     out.gain.value = 1.4;
     this._noise(air, t, 7, { type: 'lowpass', freq: 380, q: 0.5, gain: 0.9, attack: 0.9, decay: 7, sweepTo: 160, buffer: this.brown });   // the rumble
@@ -1774,7 +1767,7 @@ export class Audio extends AudioCore {
     if (!this._live() || !this.brown || !this._farOk(dist, 0.2)) return;   // (a salvo's twelve: a fifth each)
     const ctx = this.ctx, t = ctx.currentTime;
     const { out, pan } = this._voiceOut(150);
-    if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+    placeAt(pan, pos);
     const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(800, 6000 * Math.exp(-dist / 900)); air.connect(out);
     out.gain.value = 1.8;
     this._noise(air, t, 1.4, { type: 'bandpass', freq: 1100, q: 0.7, gain: 1.2, attack: 0.02, decay: 1.4, sweepTo: 420 });   // the roar tearing away
@@ -1785,7 +1778,7 @@ export class Audio extends AudioCore {
     if (!this._live() || !this.brown) return;
     const ctx = this.ctx, t = ctx.currentTime + dist / 343, D = 30;
     const { out, pan } = this._voiceOut(300);
-    if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+    placeAt(pan, pos);
     const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(400, 6000 * Math.exp(-dist / 500)); air.connect(out);
     out.gain.value = 1.6;
     this._noise(air, t, D, { type: 'lowpass', freq: 140, q: 0.6, gain: 1.4, attack: 2.5, decay: D, buffer: this.brown });            // the rumble

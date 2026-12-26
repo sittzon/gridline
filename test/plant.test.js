@@ -2,7 +2,8 @@
 // past the combat area away from the HQs, over dry ground; solid, its colliders in the live map.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap, liveMap } from '../shared/map.js';
+import { liveMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { decodeMap } from '../shared/mapfile.js';
 import { readSavedMap } from '../server/library.js';

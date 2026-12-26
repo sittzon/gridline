@@ -9,8 +9,10 @@
 // Box ids never move, because looks hang off them (sandbag bulges, tiles): a removed box stays as a dead, buried
 // one in map.dormant and new ones go at the end.
 import { buildSkirt } from '../../shared/skirt.js';
-import { KIND, ROAD_HALF, landmarks, liveMap, roadDistIn, pavedDistIn, settleStruts } from '../../shared/map.js';
+import { KIND, ROAD_HALF, landmarks, liveMap, roadDistIn, pavedDistIn } from '../../shared/map.js';
+import { settleStruts } from '../../shared/gen/roads.js';
 import { BRUSHES, pins, stroke, spline, bridgesOn, grade, followLand } from './roads.js';
+import { ground } from './brush.js';
 import { decodeMap } from '../../shared/mapfile.js';
 import { FLAG } from '../../shared/constants.js';
 import { VT, VDEF } from '../../shared/vehicles.js';
@@ -359,23 +361,12 @@ function degOf(p) {
 }
 
 // ---------------- the ground ----------------
-function ground(D, H) {
-  const N = D.res + 1, C = D.cell, half = D.half, cl = (v) => Math.max(0, Math.min(D.res, v));
-  return {
-    // as the game's heightAt: each cell two triangles
-    at(x, z) {
-      const gx = Math.max(0, Math.min(D.res - 1e-4, (x + half) / C)), gz = Math.max(0, Math.min(D.res - 1e-4, (z + half) / C));
-      const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
-      const a = H[j * N + i], b = H[j * N + i + 1], c = H[(j + 1) * N + i], d = H[(j + 1) * N + i + 1];
-      return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
-    },
-    verts(x0, z0, x1, z1, fn) {
-      for (let j = cl(Math.floor((z0 + half) / C)); j <= cl(Math.ceil((z1 + half) / C)); j++)
-        for (let i = cl(Math.floor((x0 + half) / C)); i <= cl(Math.ceil((x1 + half) / C)); i++) fn(j * N + i, -half + i * C, -half + j * C);
-    },
-  };
+// what stands in a new road's or street's way: every box but the dead ones, scatter (it makes way) and what the edits moved
+function standingIn(D, base, edits, bury) {
+  const dormant = new Set(D.dormant), scatterBox = new Set([...D.trees.map((t) => t.boxId), ...D.props.filter((p) => p.support < 0 && SCATTER.has(p.t)).map((p) => p.boxId)]);
+  const aside = new Set(Object.keys(edits.at).flatMap((uid) => { const o = base.objects.byUid.get(uid); return o && o.kind !== 'house' ? o.boxes : []; }));
+  return D.boxes.filter((b) => !dormant.has(b.id) && !bury.has(b.id) && !scatterBox.has(b.id) && !aside.has(b.id));
 }
-
 function inField(D, x, z) {
   return D.plots.some((p) => {
     const a = x - p.x, b = z - p.z;
@@ -409,7 +400,7 @@ export function compile(base, edits) {
   paving(D, base, edits, away);
   const live = liveRoads(D, base);
   houses(D, { ...base, live }, edits, away);
-  placeMarks(D, base, edits, { away, refuse, own: (t, uid) => { t[OWNER] = uid; return t; }, sample: (x, z) => sample(D, D.heights, x, z), openBase });
+  placeMarks(D, base, edits, { away, refuse, own: (t, uid) => { t[OWNER] = uid; return t; }, sample: G.at, openBase });
   const changed = { flags: [], hqs: [] };
   edits.hqs.forEach((h, i) => { const o = base.at.hq[i]; if (h.x !== o.x || h.z !== o.z) changed.hqs.push({ ...h, i, old: D.hqs[i] }); });
   edits.flags.forEach((f, i) => {
@@ -472,7 +463,7 @@ export function compile(base, edits) {
       s.y = G0.at(s.x, s.z);
       const R = s.outer + D.cell, r = s.inner;
       let lo = Infinity, hi = -Infinity;
-      G0.verts(s.x - r, s.z - r, s.x + r, s.z + r, (n, x, z) => {
+      G0.verts([s.x - r, s.z - r, s.x + r, s.z + r], (n, x, z) => {
         if (d2(x, z, s.x, s.z) > r * r) return;
         const h = G0.at(x, z);
         lo = Math.min(lo, h); hi = Math.max(hi, h);
@@ -484,9 +475,9 @@ export function compile(base, edits) {
       for (const b of D.boxes) {
         if (!standing(b) || soft.has(b.id) || !inCircle(b, s.x, s.z, R)) continue;
         if (inCircle(b, s.x, s.z, r)) refuse(`${s.what}: ${blocker(D, b)} in the way`);
-        G0.verts(b.min[0], b.min[2], b.max[0], b.max[2], (n) => pinned.add(n));
+        G0.verts([b.min[0], b.min[2], b.max[0], b.max[2]], (n) => pinned.add(n));
       }
-      G0.verts(s.x - R, s.z - R, s.x + R, s.z + R, (n, x, z) => {
+      G0.verts([s.x - R, s.z - R, s.x + R, s.z + R], (n, x, z) => {
         if (pinned.has(n)) return;
         const t = Math.max(0, Math.min(1, (dist(x, z, s.x, s.z) - r) / (s.outer - r))), w = 1 - t * t * (3 - 2 * t);
         if (w > 0) D.heights[n] += (s.y - D.heights[n]) * w;
@@ -659,7 +650,7 @@ export function compile(base, edits) {
   for (const i of away.drop.ammo) lostAmmo.add(i);
   away.apply();
   if (lostAmmo.size) D.ammo = D.ammo.filter((_, i) => !lostAmmo.has(i));
-  applyPaint(D, edits.paint, { bury, roadDist: liveRoads(D, base).roadDist, ground: (x, z) => sample(D, D.heights, x, z), standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)) });
+  applyPaint(D, edits.paint, { bury, roadDist: liveRoads(D, base).roadDist, ground: ground(D).at, standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)) });
   // a box knows its prop as that very object, whatever was copied on the way
   const propOf = new Map(D.props.filter((p) => p.boxId >= 0).map((p) => [p.boxId, p]));
   for (const b of D.boxes) {
@@ -698,9 +689,7 @@ function groundAndRoads(D, base, edits, away) {
     D.roads = kept;
   }
   if (!edits.strokes.length && !edits.roads.length) return;
-  const dormant = new Set(D.dormant), scatterBox = new Set([...D.trees.map((t) => t.boxId), ...D.props.filter((p) => p.support < 0 && SCATTER.has(p.t)).map((p) => p.boxId)]);
-  const aside = new Set(Object.keys(edits.at).flatMap((uid) => { const o = base.objects.byUid.get(uid); return o && o.kind !== 'house' ? o.boxes : []; }));
-  const standing = D.boxes.filter((b) => !dormant.has(b.id) && !bury.has(b.id) && !scatterBox.has(b.id) && !aside.has(b.id));
+  const standing = standingIn(D, base, edits, bury);
   const H0 = D.heights.slice();
   if (edits.strokes.length) {
     const held = pins(D, standing), natural = decodeMap(base.bytes).heights;
@@ -767,8 +756,8 @@ function groundAndRoads(D, base, edits, away) {
     n++;
   }
   // what stands loose on the ground follows it where strokes and roads changed it
-  const G0 = (x, z) => sample(D, H0, x, z), G = (x, z) => sample(D, D.heights, x, z), lifted = new Set();
-  settleStruts(D.boxes, D.bridges, G);   // (a bridge's struts on the ground as it is now: shared/map.js)
+  const G0 = ground(D, H0).at, G = ground(D).at, lifted = new Set();
+  settleStruts(D.boxes, D.bridges, G);   // (a bridge's struts on the ground as it is now)
   const follow = (list, k, idsOf) => list.forEach((e, i) => {
     if (away.drop[k]?.has(i)) return;
     const dy = G(e.x, e.z) - G0(e.x, e.z);
@@ -930,11 +919,9 @@ function paving(D, base, edits, away) {
     D.roadPts = D.roadPts.filter((p) => !lose.has(p.join()));
     D.town.streets = D.town.streets.filter((st) => !gone.has(st));
   }
-  const dormant = new Set(D.dormant), scatterBox = new Set([...D.trees.map((t) => t.boxId), ...D.props.filter((p) => p.support < 0 && SCATTER.has(p.t)).map((p) => p.boxId)]);
-  const aside = new Set(Object.keys(edits.at).flatMap((uid) => { const o = base.objects.byUid.get(uid); return o && o.kind !== 'house' ? o.boxes : []; }));
-  const standing = D.boxes.filter((b) => !dormant.has(b.id) && !bury.has(b.id) && !scatterBox.has(b.id) && b.kind !== KIND.BRIDGE && !aside.has(b.id));
-  const town = D.town, ground = (x, z) => sample(D, D.heights, x, z);
-  const hits = (x, z, h) => (b) => b.min[0] < x + h && b.max[0] > x - h && b.min[2] < z + h && b.max[2] > z - h && b.max[1] > ground(x, z) + 0.2;
+  const standing = standingIn(D, base, edits, bury).filter((b) => b.kind !== KIND.BRIDGE);
+  const town = D.town, at = ground(D).at;
+  const hits = (x, z, h) => (b) => b.min[0] < x + h && b.max[0] > x - h && b.min[2] < z + h && b.max[2] > z - h && b.max[1] > at(x, z) + 0.2;
   for (const s of edits.streets) {
     const name = `new street ${s.uid.slice(7)}`, pts = spline(s.ctrl), h = s.half;
     if (pts.some(([x, z]) => Math.hypot(x - town.x, z - town.z) > town.r + 6)) refuse(`${name}: it leaves the town (a road goes further)`);
@@ -952,13 +939,6 @@ function paving(D, base, edits, away) {
     D.town.streets.push(st);
     D.roadPts.push(...st.pts.map((p) => p.slice()));
   }
-}
-function sample(D, H, x, z) {
-  const N = D.res + 1, C = D.cell, half = D.half;
-  const gx = Math.max(0, Math.min(D.res - 1e-4, (x + half) / C)), gz = Math.max(0, Math.min(D.res - 1e-4, (z + half) / C));
-  const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
-  const a = H[j * N + i], b = H[j * N + i + 1], c = H[(j + 1) * N + i], d = H[(j + 1) * N + i + 1];
-  return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
 }
 
 // moved houses, and the catalogue's put down: their parts appended after everything the base has, ids and all

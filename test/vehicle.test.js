@@ -8,7 +8,8 @@ import { C, S, Writer, Reader, writeInput, readSelf, quantizeInput, readEnv } fr
 import { PROTOCOL_VERSION, DT, BTN, PLAYER } from '../shared/constants.js';
 import { createPlayerState, copyPlayerState, stepPlayer } from '../shared/sim.js';
 import { VT, VDEF, parkedPush, wirePose, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent } from '../shared/vehicles.js';
-import { createMap, deformCrater } from '../shared/map.js';
+import { deformCrater } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { snapshotVehicles } from './snapshot.js';
 
 class FakeWS extends EventEmitter {

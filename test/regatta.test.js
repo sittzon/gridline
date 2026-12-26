@@ -2,7 +2,7 @@
 // the carriers' lane and the wind farm; each yacht sails round the course without a jump.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { drawnGround } from '../shared/skirt.js';
 import { carrierCourses } from '../shared/carrier.js';

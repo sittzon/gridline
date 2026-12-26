@@ -3,7 +3,7 @@
 // clock, the slew within its bounds.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { excavatorSite, excavatorPose, EXCAVATOR } from '../shared/excavator.js';
 import { solarSite } from '../shared/solar.js';

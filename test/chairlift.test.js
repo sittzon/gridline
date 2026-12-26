@@ -2,7 +2,7 @@
 // uphill from its valley station; every chair going round continuously, its seat over the snow along the line.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { drawnGround } from '../shared/skirt.js';
 import { skijumpSite } from '../shared/skijump.js';

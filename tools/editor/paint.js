@@ -2,7 +2,8 @@
 // generator's own: a tree is a trunk collider as the generator makes one, a prop is a copy of one the generator placed
 // (its collider, its scale), so the game sees nothing it hasn't seen. Scattering is seeded by the stroke, so the same
 // stroke always gives the same trees.
-import { generateMap, KIND, SIGNATURE } from '../../shared/map.js';
+import { KIND, SIGNATURE } from '../../shared/map.js';
+import { generateMap } from '../../shared/mapgen.js';
 import { mulberry32 } from '../../fieldkit/core/math.js';
 import { levelDefinition } from '../../shared/levels.js';
 

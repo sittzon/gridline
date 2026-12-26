@@ -9,7 +9,8 @@ import { request } from 'node:http';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { Game } from '../server/game.js';
-import { createMap, generateMap, liveMap, deformCrater } from '../shared/map.js';
+import { liveMap, deformCrater } from '../shared/map.js';
+import { createMap, generateMap } from '../shared/mapgen.js';
 import { encodeMap, decodeMap } from '../shared/mapfile.js';
 import { C, S, E, Writer, Reader, readWelcome, readMapOffer, mapReady, mapPath } from '../shared/protocol.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
@@ -183,7 +184,7 @@ test('GET /maps/<hash>.glmap: the named bytes, compressed as asked, and nothing 
 });
 
 // Every flag has a jeep near it (FLAG_JEEP): a depot's, a forward one or one parked out at the flag
-import { FLAG_JEEP } from '../shared/map.js';
+import { FLAG_JEEP } from '../shared/mapgen.js';
 test('a jeep at every flag', () => {
   for (const seed of [1337, 4, 11, 19, 44, 58]) {
     const m = generateMap(seed);

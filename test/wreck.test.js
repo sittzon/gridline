@@ -2,7 +2,7 @@
 // of the flags, HQs and roads; its fuselage pieces shells a soldier walks into through their torn ends.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { WRECK } from '../shared/wreck.js';
 import { createPlayerState, stepPlayer } from '../shared/sim.js';

@@ -5,6 +5,7 @@
 
 import { farGround } from './skirt.js';
 import { carrierCourses } from './carrier.js';
+import { edgeMean } from './scenery.js';
 
 // hub: the hub's height over the ground (the tower's top), R: the rotor's radius; land / sea: the rows - `out` m past
 // the skirt's edge (land) or past the carriers' line (sea), `n` turbines `gap` m apart along the side, staggered `zig`
@@ -20,9 +21,7 @@ export function windFarm(map) {
   const T = TURBINES, sea = !!(map.biome === 'islands'), land = map.biome === 'countryside';
   if ((!sea && !land) || !map.skirt) return [];
   const E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   let side, D;
   if (sea) { const c = carrierCourses(map)[0]; if (!c) return []; side = c.side; D = c.D + T.sea.out; }
   else { side = map.plant ? -map.plant.side : (map.hqs?.[0]?.z ?? 0) > 0 ? -1 : 1; D = E + T.land.out; }

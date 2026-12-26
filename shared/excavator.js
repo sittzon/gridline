@@ -8,6 +8,7 @@ import { drawnGround } from './skirt.js';
 import { solarSite } from './solar.js';
 import { refineryCovers } from './refinery.js';
 import { rocketCovers } from './rocket.js';
+import { edgeMean } from './scenery.js';
 
 // out: how far past the skirt's edge it stands (on an x side); span: within that of the middle along z; clear: how far
 // its reach (r) keeps from the refinery's and launch site's parts; slew: how far either way its boom swings (radians)
@@ -21,9 +22,7 @@ export function excavatorSite(map) {
   if (map.biome !== 'desert' || !map.skirt || !map.hqs) return null;
   const X = EXCAVATOR, E = map.half + map.skirt.width, solar = solarSite(map);
   const side = solar ? -solar.side : 1, x = side * (E + X.out);
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [px, pz] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(px, pz); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (px, pz) => drawnGround(map, px, pz, mean);
   const clash = (px, pz) => (map.refinery && refineryCovers(map.refinery, px, pz, X.clear + X.r)) || (map.rocket && rocketCovers(map.rocket, px, pz, X.clear + X.r));
   let best = null;

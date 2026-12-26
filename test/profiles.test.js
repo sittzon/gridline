@@ -10,8 +10,6 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createProfiles, checkProof, checkMove, cleanDoc } from '../server/profiles.js';
 import { encodeCode, parseCode, normalCode, newCode, seedOf } from '../shared/profile-code.js';
-import { qrMatrix } from '../fieldkit/client/qr.js';
-import { qrMatrix as mocapQr } from '../tools/mocap/qr.js';
 import { C, S, Writer, Reader, readMapOffer, mapReady, writeJoin, writeLongStr, readLongStr, proofMessage, moveMessage } from '../shared/protocol.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
 import { keyPair, sign, publicKey } from '../fieldkit/core/ed25519.js';
@@ -41,10 +39,6 @@ test('profile codes: round trips, forgiving typing, typos caught, one key per co
   assert.deepEqual(seedOf(code), seedOf(code.toLowerCase()));
   assert.notDeepEqual(seedOf(code), seedOf(newCode()));
   assert.equal(seedOf(code).length, 32);
-});
-
-test('the game’s QR encoder is the mocap tool’s', () => {
-  for (const t of ['http://192.168.1.20:8080/#profile=K7QM-2XPA-9RTV-HC', 'https://gridline.example.com/#profile=0000-0000-0000-00']) assert.deepEqual(qrMatrix(t), mocapQr(t));
 });
 
 test('a proof holds only for its key, its server and its nonce', () => {

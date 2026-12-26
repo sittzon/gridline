@@ -3,6 +3,7 @@
 // the enemy's flak bursting round them while they're over its half. Nothing they do reaches the fight. Scenery only:
 // where each jet is comes from the map and the server's clock (jetAt), so every client sees the same sorties; the flak
 // is the client's own (main.js drawAirWar).
+import { edgeMean, hash } from './scenery.js';
 
 // out: how far past the skirt's edge a sortie starts, turns and ends; r: its turn's radius beyond the enemy's edge (its
 // two legs cross the battlefield that far either side of the sortie's line); speed (m/s); every: a side's sorties'
@@ -17,17 +18,14 @@ export const AIRWAR = { out: 500, r: 150, speed: 140, every: 110, lane: 60, up: 
   down: [0.18, 0.3], hit: [0.05, 0.35], sink: [12, 4.5], keep: 80,
   colors: [[0.36, 0.42, 0.5], [0.52, 0.47, 0.36]] };
 
-function hash(a, b, c) { const v = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return v - Math.floor(v); }
-
 // -> null (no HQs), or { E (the skirt's edge), y (their height), dur (s: a sortie, first leg to last), sides: [team 0's
 // x side, team 1's] }
 export function airWar(map, airshipY = 240) {
   if (!map.hqs || map.hqs.length < 2 || !map.skirt) return null;
   const A = AIRWAR, E = map.half + map.skirt.width, L = 2 * (E + A.out);
   const dur = (2 * L + Math.PI * A.r) / A.speed;   // (s: a sortie)
-  let mean = 0, n0 = 0;   // (the edge's mean height: the ground out past it as drawn, where a downed jet comes down)
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  return { E, y: airshipY + A.up, dur, L, sides: map.hqs.map((h) => Math.sign(h.x) || 1), seed: map.seed ?? 0, mean: mean / n0, hb: map.hardBound ?? E };
+  const mean = edgeMean(map);   // (the edge's mean height: the ground out past it as drawn, where a downed jet comes down)
+  return { E, y: airshipY + A.up, dur, L, sides: map.hqs.map((h) => Math.sign(h.x) || 1), seed: map.seed ?? 0, mean, hb: map.hardBound ?? E };
 }
 
 // team's jet (wing 0: the leader, 1: the wingman) t s into the server's clock -> null (no sortie under way), or { x, y,

@@ -7,6 +7,7 @@
 // reaches the battle.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean, hashInt } from './scenery.js';
 
 // every: s a slot (one fight a slot); entry / fight / exit: s flying in straight, circling, flying out; v: m/s; R: the
 // circle's radius (m), sway: how much it breathes; out: its middle past the square's edge (m), along: within that of the
@@ -19,23 +20,16 @@ import { drawnGround } from './skirt.js';
 export const DOGFIGHT = { every: 150, entry: 14, fight: 64, exit: 16, v: 105, R: 270, sway: 45, out: 290, along: 150, lift: 150, bob: 28, gap: 26,
   lag: 1.2, close: 0.12, swap: 0.35, burst: 2.6, on: 1.0, reach: 0.4, keep: 60, g: 7, drag: 0.2, miss: 0.45 };
 
-function hash(a, b, c) {
-  let h = Math.imul((a | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((b | 0) + 0x632be5ab, 0xc2b2ae35) ^ Math.imul((c | 0) + 0x27d4eb2f, 0x165667b1);
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
-}
 const ease = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k));
 
 // -> { sites: [south's, north's] ({ cx, cy, cz, side }), mean, seed, hb, map } (null without HQs)
 export function dogfightField(map) {
   if (!map.hqs || map.hqs.length < 2) return null;
   const D = DOGFIGHT, half = map.half, E = half + (map.skirt?.width ?? 0);
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const mid = (map.hqs[0].x + map.hqs[1].x) / 2;
   const sites = [-1, 1].map((side) => {
-    const cx = mid + (hash(map.seed ?? 0, side + 2, 5) * 2 - 1) * D.along, cz = side * (half + D.out);
+    const cx = mid + (hashInt(map.seed ?? 0, side + 2, 5) * 2 - 1) * D.along, cz = side * (half + D.out);
     let hi = 0;
     for (let a = 0; a < 24; a++) for (const r of [0, 0.5, 1, 1.15]) { const R = (D.R + D.sway + D.gap) * r, x = cx + Math.cos(a / 24 * Math.PI * 2) * R, z = cz + Math.sin(a / 24 * Math.PI * 2) * R; hi = Math.max(hi, ground(map, x, z, mean)); }
     return { cx, cy: hi + D.lift, cz, side };
@@ -47,7 +41,7 @@ function ground(map, x, z, mean) { return Math.max(0, Math.max(Math.abs(x), Math
 // slot n's fight -> { n, S (its site), s (+1 counter-clockwise, -1 clockwise, seen from above), a (the team behind at
 // first), th0 (the angle the one ahead starts at) }
 export function fightPlan(F, n) {
-  return { n, S: F.sites[hash(F.seed, n, 1) < 0.5 ? 0 : 1], s: hash(F.seed, n, 2) < 0.5 ? 1 : -1, a: hash(F.seed, n, 3) < 0.5 ? 0 : 1, th0: hash(F.seed, n, 4) * Math.PI * 2 };
+  return { n, S: F.sites[hashInt(F.seed, n, 1) < 0.5 ? 0 : 1], s: hashInt(F.seed, n, 2) < 0.5 ? 1 : -1, a: hashInt(F.seed, n, 3) < 0.5 ? 0 : 1, th0: hashInt(F.seed, n, 4) * Math.PI * 2 };
 }
 // how far round the circle the first one behind trails the other at u s into the fight (rad; < 0: the other is behind)
 export function lagAt(u) {
@@ -83,7 +77,7 @@ function placeAt(P, team, u, out) {   // the circle, and the straight lines in a
 export function fightKill(F, P, goes) {
   const D = DOGFIGHT, T = D.fight, map = F.map;
   for (const [killer, w0, w1] of [[P.a, 0.3, 0.42], [1 - P.a, 0.8, 0.95]]) {
-    if (hash(F.seed, P.n, 6 + killer) < D.miss || !goes(killer)) continue;   // (its chance: it gets the shot `1 - miss` of the time, if its side goes)
+    if (hashInt(F.seed, P.n, 6 + killer) < D.miss || !goes(killer)) continue;   // (its chance: it gets the shot `1 - miss` of the time, if its side goes)
     const victim = 1 - killer, p = [0, 0, 0], q = [0, 0, 0];
     for (let u = w0 * T; u <= w1 * T; u += 0.25) {
       placeAt(P, victim, u, p); placeAt(P, victim, u + 0.05, q);

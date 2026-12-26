@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { HELI_BOARD } from '../server/bots.js';
 import { TICK_RATE } from '../shared/constants.js';
-import { VT, VDEF } from '../shared/vehicles.js';
+import { VT  } from '../shared/vehicles.js';
 import { mulberry32 } from '../fieldkit/core/math.js';
 
 const seconds = (game, s, each = () => {}) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) { each(); game.update(); } };

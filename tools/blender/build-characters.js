@@ -30,7 +30,6 @@ function run(cmd, args, log) {
   });
 }
 
-const align = (blob) => { while (blob.length % 4) blob.push(0); };
 
 // one manifest's meshes and clips copied onto the new bin: entries rewritten with the new offsets
 export function merge(out, pieces, order = ORDER) {

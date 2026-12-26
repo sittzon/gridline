@@ -2,7 +2,7 @@
 // clear of the power station, the wind farm and the railway.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { castleSite, CASTLE } from '../shared/castle.js';
 import { railwaySite } from '../shared/railway.js';

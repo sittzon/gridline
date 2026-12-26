@@ -3,7 +3,7 @@
 import { BTN, PROJ, KW, BOOM, PLAYER, STRIKE } from './constants.js';
 import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../fieldkit/core/math.js';
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
-import { trainPlace, wagonGunMasked } from './train.js';
+import { trainPlace, wagonGunMasked, pushOff } from './train.js';
 import { SLING, stepSling, slungMass, loadedFly } from './sling.js';
 
 export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9, TRAIN_LOCO: 10, TRAIN_CAR: 11, BOMBER: 12, FLAKPIT: 13, HFLAK: 14, CONTAINER: 15 };
@@ -1031,8 +1031,7 @@ export function heliPush(s, v, radius = 0.35, height = 1.8) {
   const dx = s.x - v.x, dz = s.z - v.z, lx = dx * rx + dz * rz, lz = dx * fx + dz * fz;
   const ox = D.half[0] + radius - Math.abs(lx), oz = D.half[2] + radius - Math.abs(lz);
   if (ox <= 0 || oz <= 0) return false;
-  if (ox < oz) { const k = Math.sign(lx || 1) * ox; s.x += rx * k; s.z += rz * k; const vn = s.vx * rx + s.vz * rz; if (vn * k < 0) { s.vx -= rx * vn; s.vz -= rz * vn; } }
-  else { const k = Math.sign(lz || 1) * oz; s.x += fx * k; s.z += fz * k; const vn = s.vx * fx + s.vz * fz; if (vn * k < 0) { s.vx -= fx * vn; s.vz -= fz * vn; } }
+  if (ox < oz) pushOff(s, rx, rz, Math.sign(lx || 1) * ox); else pushOff(s, fx, fz, Math.sign(lz || 1) * oz);
   return true;
 }
 
@@ -1058,8 +1057,7 @@ export function boatSolid(s, v, radius = 0.35, height = 1.8, dt = 0) {
     s.x += (v.vx || 0) * dt; s.z += (v.vz || 0) * dt;
     return true;
   }
-  if (ox < Math.min(ozF, ozA)) { const k = Math.sign(lx || 1) * ox; s.x += rx * k; s.z += rz * k; const vn = s.vx * rx + s.vz * rz; if (vn * k < 0) { s.vx -= rx * vn; s.vz -= rz * vn; } }
-  else { const k = ozF < ozA ? ozF : -ozA; s.x += fx * k; s.z += fz * k; const vn = s.vx * fx + s.vz * fz; if (vn * k < 0) { s.vx -= fx * vn; s.vz -= fz * vn; } }
+  if (ox < Math.min(ozF, ozA)) pushOff(s, rx, rz, Math.sign(lx || 1) * ox); else pushOff(s, fx, fz, ozF < ozA ? ozF : -ozA);
   return true;
 }
 

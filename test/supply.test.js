@@ -3,7 +3,7 @@
 // never jumping, never nearer the map than the loop's tip; none on the archipelago.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { supplySites, truckAt, columnTime, columnStart, SUPPLY } from '../shared/supply.js';
 
 test('a dump behind each HQ and a column in and out', () => {

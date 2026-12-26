@@ -2,7 +2,7 @@
 // without a jump, always well over the ground, circling up in a thermal and gliding down to the next.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { drawnGround } from '../shared/skirt.js';
 import { gliderFlights, gliderAt, GLIDERS } from '../shared/paragliders.js';

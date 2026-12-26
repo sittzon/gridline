@@ -3,7 +3,8 @@
 // both sides, the artillery battery - and that it passes the saved-map check, as maps/coast.glmap must.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateMap, liveMap, KIND } from '../shared/map.js';
+import { liveMap, KIND } from '../shared/map.js';
+import { generateMap } from '../shared/mapgen.js';
 import { levelDefinition } from '../shared/levels.js';
 import { encodeMap, decodeMap } from '../shared/mapfile.js';
 import { saveLevel } from '../tools/save-map.js';

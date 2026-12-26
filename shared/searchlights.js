@@ -5,6 +5,7 @@
 // own (main.js drawNightWar).
 
 import { drawnGround } from './skirt.js';
+import { edgeMean } from './scenery.js';
 
 // out: how far past the skirt's edge the posts stand; lights / guns: each side's, along z from its HQ's (m); len: a
 // beam's reach (m); sweep: how far either side of straight at the enemy a light swings (radians) and how long a swing
@@ -17,9 +18,7 @@ export const NIGHT = { out: 45, lights: [-130, -15, 110], guns: [-70, 60], len: 
 export function nightPosts(map) {
   if (!map.hqs || map.hqs.length < 2 || !map.skirt) return null;
   const N = NIGHT, E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const at = (side, hz, dz) => { const x = side * (E + N.out), z = hz + dz; return { x, y: Math.max(0, drawnGround(map, x, z, mean)), z }; };
   return [0, 1].map((team) => {
     const hq = map.hqs[team], side = Math.sign(hq.x) || (team ? 1 : -1);

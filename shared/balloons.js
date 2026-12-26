@@ -4,6 +4,7 @@
 // the map and the server's clock (balloonAt), so every client sees the same; nothing collides with them.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean, stream } from './scenery.js';
 
 // n: balloons; speed (m/s along the way); out: how far past the skirt's edge they lift off and land; spread: how far
 // either side of the valley's line they fly (m); clear: their cruise over the highest ground under any balloon's way;
@@ -13,21 +14,13 @@ export const BALLOONS = { n: 5, speed: 3.2, out: 60, spread: 140, clear: 80, sta
   biomes: new Set(['alpineSummer']),
   colors: [[[0.85, 0.12, 0.1], [0.98, 0.85, 0.2]], [[0.1, 0.3, 0.75], [0.95, 0.95, 0.95]], [[0.15, 0.6, 0.3], [0.98, 0.7, 0.1]], [[0.6, 0.15, 0.6], [0.98, 0.55, 0.15]], [[0.95, 0.45, 0.05], [0.15, 0.2, 0.55]]] };
 
-// a small seeded stream (the map's seed and a salt): the same on every client
-function stream(seed, salt) {
-  let a = (Math.floor(seed * 2654435761) ^ (salt * 40503)) >>> 0;
-  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-
 // -> [] (none here), or one flight a balloon: { x0, z0, x1, z1 (lift-off and landing), g0, g1 (the ground there), y
 // (its cruise), len, fly (s aloft), T (s: a flight and its rest), prof (the ground under its way every 5 m), phase, col }
 export function balloonFlights(map) {
   const B = BALLOONS;
   if (!B.biomes.has(map.biome) || !map.skirt || !map.hqs || map.hqs.length < 2) return [];
   const E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   const rnd = stream(map.seed ?? 0, 433);
   // the valley's line through both HQs, carried on past the skirt either way; which way they drift from the seed

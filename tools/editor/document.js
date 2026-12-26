@@ -4,7 +4,7 @@
 //                            gives that .glmap byte for byte; otherwise the .glmap is opened as a base of its own.
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, unlinkSync, readdirSync, statSync, mkdirSync } from 'node:fs';
-import { generateMap } from '../../shared/map.js';
+import { generateMap } from '../../shared/mapgen.js';
 import { encodeMap, decodeMap } from '../../shared/mapfile.js';
 import { BIOMES, biomeOf } from '../../shared/biomes.js';
 import { BASE_MAPS, SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName, seededLevel } from '../../shared/levels.js';

@@ -3,7 +3,7 @@
 // and dies down; the same on every client; none on the archipelago.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { villageSite, villageSalvo, villageStart, houseFire, VILLAGE } from '../shared/village.js';
 
 test('a village on the front past the edge, shelled in turn, its struck houses burning a while', () => {

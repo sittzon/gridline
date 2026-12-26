@@ -12,6 +12,7 @@ import { join, extname, resolve, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync, brotliCompressSync, gzip as gzipAsync, brotliCompress as brotliAsync, constants as zc } from 'node:zlib';
 import { createHash } from 'node:crypto';
+import { lean } from './lean.js';
 
 export const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -44,7 +45,9 @@ const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '
 // derive: files made from others, [{ url, from: [paths], replaces: [urls], make: () => bytes }]: served at `url` (always
 //   compressed), made when the host starts (dev: when asked for, and again when one of `from` changes). `replaces` are
 //   the URLs clients no longer need: still served, but not compressed. One that can't be made is left out.
-export function createStaticHost({ mounts, dev = false, sw = null, headers = {}, log = console.log, cacheDir = null, derive = [] }) {
+// leanScripts: production sends the scripts without their comments and indentation (lean.js; line numbers as they are). Dev sends
+//   them as they're written.
+export function createStaticHost({ mounts, dev = false, sw = null, headers = {}, log = console.log, cacheDir = null, derive = [], leanScripts = true }) {
   const swPath = sw?.path || '/sw.js';
   const swConf = sw && { template: SW_TEMPLATE, lazy: [], bypass: ['/ws', '/api', '/healthz'], shell: '/index.html', ...sw };
   const cache = new Map(), devCache = new Map();
@@ -56,7 +59,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     for (const [u] of files) if (/\.(js|css)$/.test(u) && !under(u, swConf.lazy) && !under(u, swConf.bypass)) pins[u] = shortTag(cache.get(u).etag);
     for (const u of swConf.workers || []) {
       if (!pins[u]) continue;
-      const src = readFileSync(files.get(u), 'utf8').replace(/((?:\bfrom|\bimport)\s*)(['"])([^'"\n]+)\2/g, (all, word, q, spec) => {
+      const src = read(files.get(u)).toString('utf8').replace(/((?:\bfrom|\bimport)\s*)(['"])([^'"\n]+)\2/g, (all, word, q, spec) => {
         const at = new URL(spec, `http://host${u}`).pathname;
         return pins[at] ? `${word}${q}${at}?v=${pins[at]}${q}` : all;
       });
@@ -94,7 +97,13 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     return out;
   }
   const derived = new Map(derive.map((d) => [d.url, d])), stamp = (d) => Math.max(...d.from.map((f) => statSync(f).mtimeMs));
-  const loadFile = (abs, compress = true) => entryOf(readFileSync(abs), extname(abs), compress && COMPRESSIBLE.has(extname(abs)));
+  // a file's bytes as they're sent
+  function read(abs) {
+    const body = readFileSync(abs);
+    if (dev || !leanScripts || extname(abs) !== '.js') return body;
+    try { return Buffer.from(lean(body.toString('utf8'))); } catch (e) { log(`[http] ${abs} sent with its comments: ${e.message}`); return body; }
+  }
+  const loadFile = (abs, compress = true) => entryOf(read(abs), extname(abs), compress && COMPRESSIBLE.has(extname(abs)));
   function entryOf(body, ext, compress) {
     const sha = createHash('sha1').update(body);
     const entry = { body, type: MIME[ext] || 'application/octet-stream', etag: `"${sha.copy().digest('base64url').slice(0, 16)}"` };
@@ -167,7 +176,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
       // a file kept compressed both ways is kept only so: a client that takes neither (rare: tools, old proxies) is
       // sent it from disk (the uncompressed copies were ~31 MB of a game's resident memory)
       // (likewise a large file that doesn't compress: pictures, opt-in downloads)
-      if (entry.body.length > 64 * 1024 && ((entry.br && entry.gz) || !squeeze)) { entry.path = abs; entry.size = entry.body.length; entry.body = null; }
+      if (entry.body.length > 64 * 1024 && ((entry.br && entry.gz) || !squeeze)) { if (extname(abs) === '.js') entry.make = () => read(abs); else { entry.path = abs; entry.size = entry.body.length; } entry.body = null; }
       cache.set(url, entry);
       done += size;
       if (slow && !tty && cacheHits === hits) log(`[http] compressed ${url} (${mb(size)} → br ${mb(entry.br.length)}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
@@ -234,7 +243,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     let body = f.body;
     if (f.br && /\bbr\b/.test(ae)) { body = f.br; h['Content-Encoding'] = 'br'; }
     else if (f.gz && /\bgzip\b/.test(ae)) { body = f.gz; h['Content-Encoding'] = 'gzip'; }
-    if (!body && f.make) body = f.make();   // (a derived file, kept compressed only: made again)
+    if (!body && f.make) body = f.make();   // (a derived file or a script, kept compressed only: made again)
     if (!body) {   // (kept compressed only: from disk)
       h['Content-Length'] = f.size;
       res.writeHead(200, h);

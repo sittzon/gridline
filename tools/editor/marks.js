@@ -4,7 +4,8 @@
 // map, as a catalogue house is (houses.js). The ground comes with it cell for cell, raised or lowered to meet the
 // map's at its middle, and is blended back over RING metres; what stands there refuses it, trees and scatter make
 // way. It doesn't turn (its pipes, gates and stairs are laid along the grid).
-import { generateMap, landmarks, KIND } from '../../shared/map.js';
+import { landmarks, KIND } from '../../shared/map.js';
+import { generateMap } from '../../shared/mapgen.js';
 import { encodeMap } from '../../shared/mapfile.js';
 import { boxTo, buildingTo, doorTo, propTo, lampTo } from '../../shared/placed.js';
 import { mapRefs } from './refs.js';

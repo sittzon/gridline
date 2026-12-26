@@ -59,6 +59,12 @@ export function coastField(polys, ext, cell = 2.5, band = 48) {
 
 // The coast's shape for a layout: coastShape(x, z, land) is the ground there given the generator's rolling land, and
 // coastDist(x, z) the signed distance to the (roughened) coastline
+// whether (x, z) is inside the polygon P (by parity)
+function inside(P, x, z) {
+  let c = false;
+  for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; if ((a[1] <= z) !== (b[1] <= z) && x < a[0] + (z - a[1]) / (b[1] - a[1]) * (b[0] - a[0])) c = !c; }
+  return c;
+}
 export function makeCoast(C, seed) {
   const polys = C.polys.map((p) => loop(p.pts, 4));
   const ext = C.ext ?? 520, F = coastField(polys, ext, 2.5, C.hills ? 150 : 48);   // (hills inland want the distance further in)
@@ -66,10 +72,7 @@ export function makeCoast(C, seed) {
   const raw = (x, z) => {   // bilinear over the field; out past it, far inland or far out to sea
     const u = (x + ext) / F.cell, v = (z + ext) / F.cell;
     if (u < 0 || v < 0 || u >= F.n - 1 || v >= F.n - 1) {
-      const P = polys[0];   // (the mainland: in or out by parity alone)
-      let c = 0;
-      for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; if ((a[1] <= z) !== (b[1] <= z) && x < a[0] + (z - a[1]) / (b[1] - a[1]) * (b[0] - a[0])) c++; }
-      return c & 1 ? F.band : -F.band;
+      return inside(polys[0], x, z) ? F.band : -F.band;   // (the mainland: in or out alone)
     }
     const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j, o = j * F.n + i;
     return lerp(lerp(F.D[o], F.D[o + 1], fu), lerp(F.D[o + F.n], F.D[o + F.n + 1], fu), fv);
@@ -84,10 +87,7 @@ export function makeCoast(C, seed) {
       const P = polys[k];
       let d = Infinity;
       for (let i = 0; i < P.length; i += 2) d = Math.min(d, Math.hypot(P[i][0] - x, P[i][1] - z));
-      // (inside: the polygon itself)
-      let c = 0;
-      for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; if ((a[1] <= z) !== (b[1] <= z) && x < a[0] + (z - a[1]) / (b[1] - a[1]) * (b[0] - a[0])) c++; }
-      const s = c & 1 ? d : -d;
+      const s = inside(P, x, z) ? d : -d;
       if (s > bd) { bd = s; best = tops[k]; }
     }
     return best;

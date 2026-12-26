@@ -94,8 +94,9 @@ const json = (res, code, obj) => {
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...NOSNIFF });
   res.end(JSON.stringify(obj));
 };
+const QR = fileURLToPath(new URL('../../fieldkit/client/qr.js', import.meta.url));   // (the QR code's drawing: the engine's own)
 async function sendFile(res, name) {
-  const body = await readFile(join(HERE, name));
+  const body = await readFile(name === 'qr.js' ? QR : join(HERE, name));
   res.writeHead(200, { 'Content-Type': TYPES[extname(name)], 'Cache-Control': 'no-store', ...NOSNIFF });
   res.end(body);
 }

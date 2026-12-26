@@ -2,7 +2,7 @@
 // open water behind the HQ the container port isn't behind, its flare out over the sea away from the map.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { drawnGround } from '../shared/skirt.js';
 import { oilrigSite, OILRIG } from '../shared/oilrig.js';

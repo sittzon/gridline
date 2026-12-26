@@ -11,11 +11,11 @@
 // The concrete is indestructible boxes (surface 'bunker'), each casemate's in a frame turned to face its stretch of
 // sea (shared/frames.js); the guns, their shields and barrels and the cupola are the client's (map.battery: drawBattery
 // in main.js), over ghost colliders where they're solid. Server-side, deterministic like all generation.
-import { smoothstep, clamp } from '../../fieldkit/core/math.js';
+import { smoothstep  } from '../../fieldkit/core/math.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ } from '../frames.js';
 
 export function buildBattery(ctx, A) {
-  const { heightAt, heights, N, CELL, HALF, rects, cb, KIND, boxes } = ctx;
+  const { heightAt, heights, N, CELL, HALF, rects, cb, boxes } = ctx;
   const { frameOf, fixed, lowestL, keepOut } = cb;
   const out = { team: A.team, guns: [], posts: [] };
   // ground edits: a node grid over the land (heights), each node a world point

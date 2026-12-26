@@ -3,7 +3,7 @@
 // every client; on every biome.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { dogfightField, fightPlan, fightKill, jetIn, lagAt, DOGFIGHT } from '../shared/dogfight.js';
 
 test('a dogfight past the edge: circling, firing in bursts, now and then one shot down out of reach', () => {

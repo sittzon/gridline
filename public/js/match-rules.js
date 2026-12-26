@@ -4,13 +4,10 @@
 // rules (server/lobby.js setRules checks and applies it, a new first map built off the loop), and the server sends the
 // match's rules back to everyone in S.MATCH (net.match.rules): what the form shows is always the server's. Everyone
 // else in the lobby sees the same form, read only; once the countdown starts it locks.
-import { levelLabel } from '/shared/levels.js';
 import { biome } from '/shared/biomes.js';
 import { STRIKE } from '/shared/constants.js';
+import { $, esc, mapName } from './page.js';
 
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const label = (key) => { try { return levelLabel(key); } catch { return String(key).toUpperCase(); } };
 const MAPS_WAIT = 700;   // ms after the last map ticked before the list goes to the server (each change can load a map)
 
 export class MatchRules {
@@ -98,8 +95,8 @@ export class MatchRules {
     box.hidden = !on;
     if (!on) return;
     const fits = (l) => this.mode !== 'strike' || l.size == null || l.size >= STRIKE.size;   // (strike: 600 m maps alone; a saved map not read yet is offered, the server checks it)
-    const listed = (this.levels || []).filter(fits).map((l) => ({ key: l.key, name: label(l.key), land: l.biome ? biome(l.biome).name : 'saved map' }));
-    const seeds = this.extra.filter((k) => !listed.some((l) => String(l.key) === String(k))).map((k) => ({ key: k, name: label(k), land: 'seed' }));
+    const listed = (this.levels || []).filter(fits).map((l) => ({ key: l.key, name: mapName(l.key), land: l.biome ? biome(l.biome).name : 'saved map' }));
+    const seeds = this.extra.filter((k) => !listed.some((l) => String(l.key) === String(k))).map((k) => ({ key: k, name: mapName(k), land: 'seed' }));
     box.querySelector('.maps').innerHTML = [...listed, ...seeds].map((l) => `<label class="row"><input type="checkbox" data-key="${esc(String(l.key))}"${this.picked.has(String(l.key)) ? ' checked' : ''}${this.locked ? ' disabled' : ''}> ${esc(l.name)} <small>${esc(l.land.toLowerCase())}</small></label>`).join('');
     for (const c of box.querySelectorAll('input[type=checkbox]')) c.onchange = () => {
       if (c.checked) this.picked.add(c.dataset.key); else this.picked.delete(c.dataset.key);

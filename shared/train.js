@@ -163,6 +163,19 @@ export function trainStart(map, rw) {
 
 // A car's hull is solid to soldiers on foot, and a wagon's deck inside its armoured walls can be stood on and ridden
 // (as a boat's: boatSolid in vehicles.js); the server for everyone, the client for its own soldier. Returns true if s moved.
+// a soldier (s) moved k m along (nx, nz), out of what's solid, and no longer going into it (the train's cars, and the
+// vehicles': shared/vehicles.js)
+export function pushOff(s, nx, nz, k) {
+  s.x += nx * k; s.z += nz * k;
+  const vn = s.vx * nx + s.vz * nz;
+  if (vn * k < 0) { s.vx -= nx * vn; s.vz -= nz * vn; }
+}
+// whether a soldier on foot (s) stands on one of the train's cars: over it, up off the rails. The server's judge of who holds the
+// train (game.js aboard) and the client's word of it alike
+export function standsOnCar(s, v) {
+  const R = TRAIN.car[v.type], dx = s.x - v.x, dz = s.z - v.z, lx = dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw), lz = -dx * Math.sin(v.yaw) - dz * Math.cos(v.yaw);
+  return Math.abs(lx) < R.w / 2 + 0.2 && Math.abs(lz) < R.l / 2 + 0.2 && s.y > v.y + 0.7 && s.y < v.y + R.top + 1.5;
+}
 export function trainSolid(s, v, radius = 0.35, height = 1.8, dt = 0) {
   const R = TRAIN.car[v.type];
   if (!R || !v.alive || s.veh >= 0) return false;
@@ -187,7 +200,6 @@ export function trainSolid(s, v, radius = 0.35, height = 1.8, dt = 0) {
     }
     if (s.y >= top - 0.25) return false;   // over its walls (stepping in)
   }
-  if (ox < oz) { const k = Math.sign(lx || 1) * ox; s.x += rx * k; s.z += rz * k; const vn = s.vx * rx + s.vz * rz; if (vn * k < 0) { s.vx -= rx * vn; s.vz -= rz * vn; } }
-  else { const k = Math.sign(lz || 1) * oz; s.x += fx * k; s.z += fz * k; const vn = s.vx * fx + s.vz * fz; if (vn * k < 0) { s.vx -= fx * vn; s.vz -= fz * vn; } }
+  if (ox < oz) pushOff(s, rx, rz, Math.sign(lx || 1) * ox); else pushOff(s, fx, fz, Math.sign(lz || 1) * oz);
   return true;
 }

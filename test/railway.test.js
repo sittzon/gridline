@@ -2,7 +2,7 @@
 // of anyone's reach (in the mountains opposite the dam); the train crossing one way, gone a while, crossing back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { railwaySite, trainAt, RAILWAY } from '../shared/railway.js';
 
 test('a viaduct behind an HQ, out of reach', () => {

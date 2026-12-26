@@ -6,6 +6,7 @@
 
 import { drawnGround } from './skirt.js';
 import { SKIJUMP } from './skijump.js';
+import { edgeMean } from './scenery.js';
 
 // sides: where across the ski jump's hill (m to its right; its masts stand at +-24, its judges at +28) the line may run; foot / head: where its stations stand along
 // the hill (m from the inrun's top: down the hill past the landing, up the hill behind the start); span: the most
@@ -21,9 +22,7 @@ export const CHAIRLIFT = { sides: [-52, -70, 52, 70], foot: SKIJUMP.run + 85, he
 export function chairliftSite(map, jump) {
   if (!jump || !map.skirt) return null;
   const C = CHAIRLIFT, E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   const at = (u, v) => [jump.x + jump.dx * u + jump.dz * v, jump.z + jump.dz * u - jump.dx * v];
   // a line from (x0, z0) up to (x1, z1): towers every `span` m, raised where a chair hanging under either rope would come

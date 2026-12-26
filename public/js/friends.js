@@ -7,8 +7,8 @@
 // address): the page that opens it redeems the token once it's connected, and the two are friends at once.
 import { SQUAD_NAMES, TEAM_NAMES } from '/shared/constants.js';
 import { drawQr } from '/fieldkit/client/qr.js';
+import { esc, copyNow } from './page.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const ago = (t) => {
   if (!t) return 'not seen here yet';
   const m = (Date.now() - t) / 60000;
@@ -157,18 +157,6 @@ export class FriendsUI {
     if (op === 'remove' || op === 'block') this.open.delete(pid);
     this.act({ op, pid });
   }
-}
-
-// copied in the tap itself (as the Profile card does: public/js/profile-card.js)
-function copyNow(text) {
-  const t = document.createElement('textarea');
-  t.value = text; t.readOnly = true;
-  t.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px';
-  document.body.append(t);
-  let ok = false;
-  try { t.focus(); t.select(); t.setSelectionRange(0, text.length); ok = document.execCommand('copy'); } catch { ok = false; }
-  t.remove();
-  return ok;
 }
 
 // An invite in the address (#invite=<token>, after the #): taken out of it at once, redeemed once connected

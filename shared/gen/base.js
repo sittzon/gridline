@@ -29,6 +29,19 @@ export const BASE = { r0: 30, r1: 240, step: 6, margin: 4, slope: 5, minTargets:
 export function strikeLayout(data, team) {
   const map = liveMap(data), hq = data.hqs[team], foe = data.hqs[1 - team], rnd = mulberry32((data.seed ^ 0x5bd1e995 ^ (team * 0x9e3779b9)) >>> 0);
   const placed = [], targets = [], tmp = [];
+  // what grows and stands loose where something is built taken away: the trees and bushes `on` says are in its way (a tree's trunk
+  // collider kept dead, dormant: no id moves) and the loose props
+  const clearAway = (on, x0, z0, x1, z1) => {
+    for (const t of data.trees) if (on(t) && t.boxId != null) data.dormant.push(t.boxId);
+    data.trees = data.trees.filter((t) => !on(t));
+    // and the loose props whose collider reaches into the rectangle (by their box: a prop's middle may lie just outside)
+    const gone = new Set();
+    for (const q of map.queryBoxes(x0 - 0.5, -50, z0 - 0.5, x1 + 0.5, 300, z1 + 0.5, tmp)) if (q.kind === KIND.PROP && q.propObj && map.alive[q.id]) { gone.add(q.id); map.alive[q.id] = 0; }
+    for (const p of data.props) if (on(p) && p.boxId >= 0) gone.add(p.boxId);
+    for (const id of gone) { const b = data.boxes[id]; delete b.prop; delete b.propObj; data.dormant.push(id); }
+    data.props = data.props.filter((p) => !on(p) && !gone.has(p.boxId));
+    data.bushes = data.bushes.filter((b) => !on(b));
+  };
   const bound = data.playBound - 10;
   const add = (x0, y0, z0, x1, y1, z1, kind, hp, surface, span) => {
     const id = data.boxes.length;
@@ -151,17 +164,8 @@ export function strikeLayout(data, team) {
       const c = w / 2;
       for (let k = 0; k < 6; k++) B(c - 0.8 + k * 0.05, c - 0.8 + k * 0.05, c + 0.8 - k * 0.05, c + 0.8 - k * 0.05, k === 0 ? g : y0 + k * 3, y0 + (k + 1) * 3, KIND.WALL, 110, k % 2 ? 'mastWhite' : 'mast', 0);
     }
-    // the trees and bushes on its footprint taken away (a tree's trunk collider kept dead, dormant: no id moves)
     const on = (q) => q.x > site.x0 - 1.5 && q.x < site.x1 + 1.5 && q.z > site.z0 - 1.5 && q.z < site.z1 + 1.5;
-    for (const t of data.trees) if (on(t) && t.boxId != null) data.dormant.push(t.boxId);
-    data.trees = data.trees.filter((t) => !on(t));
-    // and the loose props whose collider reaches into it (by their box: a prop's middle may lie just outside)
-    const gone = new Set();
-    for (const q of map.queryBoxes(site.x0 - 0.5, -50, site.z0 - 0.5, site.x1 + 0.5, 300, site.z1 + 0.5, tmp)) if (q.kind === KIND.PROP && q.propObj && map.alive[q.id]) { gone.add(q.id); map.alive[q.id] = 0; }
-    for (const p of data.props) if (on(p) && p.boxId >= 0) gone.add(p.boxId);
-    for (const id of gone) { const b = data.boxes[id]; delete b.prop; delete b.propObj; data.dormant.push(id); }
-    data.props = data.props.filter((p) => !on(p) && !gone.has(p.boxId));
-    data.bushes = data.bushes.filter((b) => !on(b));
+    clearAway(on, site.x0, site.z0, site.x1, site.z1);
     targets.push({ kind: K.kind, x: site.cx, z: site.cz, y: y0, o: site.o, w: K.w, d: K.d, boxes: ids, value: K.value });   // (y: its floor)
   }
   // ---- the AA bunkers (phase 4): STRIKE.bunkers round the base, spread round it from the side facing the enemy, each
@@ -273,6 +277,26 @@ export function strikeLayout(data, team) {
     }
     return y;
   };
+  // the ground's nodes (free: node -> how much more than the others it gives way, 0 all alike) lowered until the ground,
+  // triangle by triangle, keeps under every sample ([cell i, j, fx, fz, how high]) -> the lowest of them after
+  const sinkUnder = (pts, free, passes) => {
+    for (let pass = 0; pass < passes; pass++) {
+      let worst = 0;
+      for (const [i, j, fx, fz, lim] of pts) {
+        const tri = fx + fz <= 1 ? [[j * N + i, 1 - fx - fz], [j * N + i + 1, fx], [(j + 1) * N + i, fz]] : [[(j + 1) * N + i + 1, fx + fz - 1], [(j + 1) * N + i, 1 - fx], [j * N + i + 1, 1 - fz]];
+        const e = tri.reduce((s, [k, w]) => s + heights[k] * w, 0) - lim;
+        if (e <= 1e-4) continue;
+        worst = Math.max(worst, e);
+        const own = tri.filter(([k, w]) => free.has(k) && w > 1e-3), give = ([k, w]) => (free.get(k) ? w * free.get(k) : 1), sw = own.reduce((s, q) => s + q[1] * give(q), 0);
+        if (own.reduce((s, [, w]) => s + w, 0) > 0.05) for (const q of own) heights[q[0]] -= e * give(q) / sw;
+        else for (const [k] of tri) heights[k] -= e;   // (no node of its own here: what's round it gives way)
+      }
+      if (worst <= 1e-4) break;
+    }
+    let low = Infinity;
+    for (const k of free.keys()) low = Math.min(low, heights[k]);
+    return low;
+  };
   // the ground shaped into the earth banked against a box or round bunker (bermAt): the grid's nodes outside it raised to
   // the bank over the levelled pad; those under it (hidden by its floors and walls) as high as they may be while the
   // ground stays under its floors, its pit's and the way between, and at its front door's threshold - the ground runs in
@@ -326,22 +350,7 @@ export function strikeLayout(data, team) {
       const [x, z] = frame(cx, cz, o, W, D)(u, v), gx = (x + half) / cell, gz = (z + half) / cell, i = Math.floor(gx), j = Math.floor(gz);
       pts.push([i, j, gx - i, gz - j, y0 + top]);
     }
-    for (let pass = 0; pass < 600; pass++) {
-      let worst = 0;
-      for (const [i, j, fx, fz, lim] of pts) {
-        const tri = fx + fz <= 1 ? [[j * N + i, 1 - fx - fz], [j * N + i + 1, fx], [(j + 1) * N + i, fz]] : [[(j + 1) * N + i + 1, fx + fz - 1], [(j + 1) * N + i, 1 - fx], [j * N + i + 1, 1 - fz]];
-        const e = tri.reduce((s, [k, w]) => s + heights[k] * w, 0) - lim;
-        if (e <= 1e-4) continue;
-        worst = Math.max(worst, e);
-        const own = tri.filter(([k, w]) => free.has(k) && w > 1e-3), sw = own.reduce((s, [k, w]) => s + w * w * free.get(k), 0);
-        if (own.reduce((s, [, w]) => s + w, 0) > 0.05) for (const [k, w] of own) heights[k] -= e * w * free.get(k) / sw;
-        else for (const [k] of tri) heights[k] -= e;   // (no node under it here: the bank gives way)
-      }
-      if (worst <= 1e-4) break;
-    }
-    let low = Infinity;
-    for (const k of free.keys()) low = Math.min(low, heights[k]);
-    return low;
+    return sinkUnder(pts, free, 600);
   };
   // a hill bunker's tunnel back into the slope (BUNKER.hill.tunnel): the stairs worked out from the ground behind it (the
   // ground or its mound, whichever's higher, over its way), the ground's two rows of nodes inside its walls (its corner on
@@ -368,30 +377,16 @@ export function strikeLayout(data, team) {
     const exit = u, end = exit - T.land;
     const floorAt = (q) => q >= -T.flat ? y0 + 0.05 : q <= exit ? top : steps.find(([a, b]) => q >= a - 1e-6 && q <= b + 1e-6)[2];
     // the ground's nodes inside its walls (free) and the samples it must keep under: its floor, the landing and a metre on
-    const free = new Set(), pts = [];
-    const ix = (q) => Math.floor((q + half) / cell);
+    const free = new Map(), pts = [];
     for (let uu = end - 2.5; uu <= 0.5; uu += 0.25) for (let vv = va - T.wall + 0.05; vv <= vb + T.wall - 0.05; vv += 0.25) {
       const [x, z] = P(uu, vv), gx = (x + half) / cell, gz = (z + half) / cell;
-      if (Math.abs(gx - Math.round(gx)) < 0.02 && Math.abs(gz - Math.round(gz)) < 0.02) free.add(Math.round(gz) * N + Math.round(gx));
+      if (Math.abs(gx - Math.round(gx)) < 0.02 && Math.abs(gz - Math.round(gz)) < 0.02) free.set(Math.round(gz) * N + Math.round(gx), 0);
     }
     for (let uu = end - 1; uu <= 0.01; uu += 0.25) for (let vv = va + 0.05; vv <= vb - 0.04; vv += 0.25) {
       const [x, z] = P(uu, vv), gx = (x + half) / cell, gz = (z + half) / cell, i = Math.floor(gx), j = Math.floor(gz);
       pts.push([i, j, gx - i, gz - j, floorAt(Math.max(uu, end)) - 0.03]);
     }
-    for (let pass = 0; pass < 200; pass++) {
-      let worst = 0;
-      for (const [i, j, fx, fz, lim] of pts) {
-        const tri = fx + fz <= 1 ? [[j * N + i, 1 - fx - fz], [j * N + i + 1, fx], [(j + 1) * N + i, fz]] : [[(j + 1) * N + i + 1, fx + fz - 1], [(j + 1) * N + i, 1 - fx], [j * N + i + 1, 1 - fz]];
-        const e = tri.reduce((s, [k, w]) => s + heights[k] * w, 0) - lim;
-        if (e <= 1e-4) continue;
-        worst = Math.max(worst, e);
-        const own = tri.filter(([k, w]) => free.has(k) && w > 1e-3), sw = own.reduce((s, [, w]) => s + w, 0);
-        for (const [k] of sw > 0.05 ? own : tri) heights[k] -= e / (sw > 0.05 ? sw : 1);
-      }
-      if (worst <= 1e-4) break;
-    }
-    let low = Infinity;
-    for (const k of free) low = Math.min(low, heights[k]);
+    const low = sinkUnder(pts, free, 200);
     // the earth put back: strips along v beside its walls, and over its roof (from the roof up), a metre along u at a time
     const now = (uu, vv) => hAt(heights, ...P(uu, vv)), cover = [];
     const fl = (q) => q >= -T.flat ? y0 + 0.05 : steps.find(([a, b]) => q >= a - 1e-6 && q <= b + 1e-6)?.[2] ?? top;
@@ -585,14 +580,7 @@ export function strikeLayout(data, team) {
     // (and thinned past that, every other tree to bunkerThin m, from the middle of the bunker: open sky over it all)
     const mx = (rx0 + rx1) / 2, mz = (rz0 + rz1) / 2;
     const on = (q) => (q.x > rx0 - 1.5 && q.x < rx1 + 1.5 && q.z > rz0 - 1.5 && q.z < rz1 + 1.5) || (q.r !== undefined && (Math.hypot(q.x - gx, q.z - gz) < STRIKE.bunkerSky + (q.r || 2) || Math.hypot(q.x - mx, q.z - mz) < STRIKE.bunkerSky + 4 || (Math.hypot(q.x - mx, q.z - mz) < STRIKE.bunkerThin && ((Math.round(q.x * 7 + q.z * 13) & 1) === 0))));
-    for (const t of data.trees) if (on(t) && t.boxId != null) data.dormant.push(t.boxId);
-    data.trees = data.trees.filter((t) => !on(t));
-    const gone = new Set();
-    for (const q of map.queryBoxes(rx0 - 0.5, -50, rz0 - 0.5, rx1 + 0.5, 300, rz1 + 0.5, tmp)) if (q.kind === KIND.PROP && q.propObj && map.alive[q.id]) { gone.add(q.id); map.alive[q.id] = 0; }
-    for (const p of data.props) if (on(p) && p.boxId >= 0) gone.add(p.boxId);
-    for (const id of gone) { const b = data.boxes[id]; delete b.prop; delete b.propObj; data.dormant.push(id); }
-    data.props = data.props.filter((p) => !on(p) && !gone.has(p.boxId));
-    data.bushes = data.bushes.filter((b) => !on(b));
+    clearAway(on, rx0, rz0, rx1, rz1);
   }
   if (flags.length) { for (const f of oldFlags) for (const id of [f.baseId, f.poleId]) if (id >= 0) data.dormant.push(id); data.flags = flags; }
   else data.flags = oldFlags;

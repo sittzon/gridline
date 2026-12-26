@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { passPath, rampAt } from '../shared/flyover.js';
 import { PASS, AIRDROP_SPAWN, TICK_RATE } from '../shared/constants.js';
 import { mulberry32 } from '../fieldkit/core/math.js';
@@ -121,7 +121,7 @@ test('a dead soldier who picks the Airdrop with no plane coming calls one, and j
 });
 
 test('the two sides\' planes pass well apart, and every side keeps a drop zone', async () => {
-  const { createMap } = await import('../shared/map.js');
+  const { createMap } = await import('../shared/mapgen.js');
   const { passPath } = await import('../shared/flyover.js');
   for (const seed of [1337, 7, 18, 28, 42, 84, 99]) {
     const map = createMap(seed), P = [0, 1].map((t) => passPath(map, t)), a = {}, b = {};

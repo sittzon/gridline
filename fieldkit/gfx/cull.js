@@ -14,7 +14,7 @@ export function sphereVisible(P, x, y, z, r) {
   return true;
 }
 
-const GRID_N = 128, GRID_HALF = 64, CELL_OF = new Int32Array(GRID_N * GRID_N).fill(-1);   // (buildCells' table: -1 between calls)
+const GRID_N = 128, GRID_HALF = 64, CELL_OF = new Int32Array(GRID_N * GRID_N).fill(-1);   // (buildSizedCells' table: -1 between calls)
 
 function instanceRadius(data, o) {
   const ax = data[o], ay = data[o + 1], az = data[o + 2];
@@ -49,53 +49,8 @@ export function refitCellBounds(cell, data, stride) {
   finishCellBounds(cell);
 }
 
-// Sort `n` instances of `stride` floats (a column-major 4x4 transform first: axes at 0-2, 4-6, 8-10, translation at
-// 12-14) into square cells of `cell` metres on x/z. data is reordered in place (cell by cell); the cells come back
-// with their run of instances (off, n) and a bounding sphere (c, r) round the instances' own bounding spheres.
-// out: a Float32Array (at least n * stride) to sort into instead - data is then left as it was (no copy back, no
-// new array: the caller's scratch stays scratch; a rebuild after every destruction in a fight)
-// perm (optional, an Int32Array of n): filled with each instance's index in the sorted output, so a caller can find
-// and change one instance later without sorting again.
-export function buildCells(data, n, stride, cell = 32, out = null, perm = null) {
-  // a bucket sort: there are few cells and many instances (a comparison sort over 30k instances was most of a
-  // static rebuild); stable, so instances keep their order within a cell
-  // (a cell's number from a table over the 128 x 128 cells round the origin - a Map lookup per instance was most of
-  // the sort; one beyond it falls back on the Map)
-  const S = stride, slot = new Int32Array(n), index = new Map(), counts = [], keys = [], touched = [];
-  for (let i = 0; i < n; i++) {
-    const cz = Math.floor(data[i * S + 14] / cell), cx = Math.floor(data[i * S + 12] / cell), k = cz * 4096 + cx;
-    let c;
-    if (cx >= -GRID_HALF && cx < GRID_HALF && cz >= -GRID_HALF && cz < GRID_HALF) {
-      const t = (cz + GRID_HALF) * GRID_N + cx + GRID_HALF;
-      c = CELL_OF[t];
-      if (c < 0) { c = CELL_OF[t] = counts.length; touched.push(t); keys.push(k); counts.push(0); }
-    } else {
-      c = index.get(k);
-      if (c === undefined) { c = counts.length; index.set(k, c); keys.push(k); counts.push(0); }
-    }
-    slot[i] = c; counts[c]++;
-  }
-  for (const t of touched) CELL_OF[t] = -1;
-  const order = keys.map((_, c) => c).sort((a, b) => keys[a] - keys[b]), rank = new Int32Array(counts.length), cells = [], next = new Int32Array(counts.length);
-  let off = 0;
-  for (const c of order) { rank[c] = cells.length; next[c] = off; cells.push({ key: keys[c], off, n: counts[c], min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }); off += counts[c]; }
-  const sorted = out || new Float32Array(n * S);
-  for (let i = 0; i < n; i++) {
-    const c = slot[i], o = i * S, di = next[c]++, d = di * S, b = cells[rank[c]];
-    if (perm) perm[i] = di;
-    for (let q = 0; q < S; q++) sorted[d + q] = data[o + q];
-    includeInstance(b, data, o);
-  }
-  for (const k of cells) finishCellBounds(k);
-  if (!out) data.set(sorted.subarray(0, n * S));
-  return { sorted, cells };
-}
-
-// Order each cell's instances by size, largest first, and note their sizes: c.sizes, the instances' bounding diameters
-// in that order (descending), so a cull can take only the part of a cell that's big enough to see from where it stands
-// (cullCells' take, cellTake). Largest first also draws a cell's big occluders before what they hide. n: the instances
-// in `sorted`; perm (buildCells' output, each input's slot) is updated to the new slots. measure(data, o): an
-// instance's size (default: its bounding diameter; shownSize: what it covers, so a thin piece counts as thin).
+// An instance's size, for buildSizedCells' measure(data, o): its bounding diameter (the default), or shownSize, what it
+// covers, so a thin piece counts as thin
 export const diameter = (data, o) => 2 * instanceRadius(data, o);
 // the side of the square an instance covers at most: the root of its two longest axes' product (a 0.6 m sill 5 cm
 // thick counts as 0.17 m, a 1 m cube as 1 m)
@@ -106,41 +61,18 @@ export function shownSize(data, o) {
   const top = Math.max(a, b, c), mid = a + b + c - top - Math.min(a, b, c);
   return Math.sqrt(Math.sqrt(top * mid));
 }
-// (each instance's sort key packs its size's float32 bits, inverted so larger sorts first, above its index in the cell,
-// into one exactly-held double: a native numeric sort of a Float64Array, no comparator - a comparator sort of a JS array
-// and a subarray per instance were most of a static rebuild's cell step, worst in engines that sort in script)
-const SIZE_BITS = new Float32Array(1), SIZE_U32 = new Uint32Array(SIZE_BITS.buffer), IDX_SPAN = 2 ** 21;
-export function sortCellsBySize(sorted, cells, stride, n, perm = null, measure = diameter) {
-  const S = stride, to = perm ? new Int32Array(n) : null;
-  let tmp = new Float32Array(0), keys = new Float64Array(0);
-  for (const c of cells) {
-    const m = c.n;
-    if (m > IDX_SPAN) throw new Error('sortCellsBySize: too many instances in one cell');
-    if (keys.length < m) keys = new Float64Array(m * 2);
-    if (tmp.length < m * S) tmp = new Float32Array(m * S * 2);
-    for (let i = 0; i < m; i++) {
-      SIZE_BITS[0] = measure(sorted, (c.off + i) * S);   // (sizes are >= 0: their float32 bits order as the sizes do)
-      keys[i] = (0xffffffff - SIZE_U32[0]) * IDX_SPAN + i;
-    }
-    const ks = keys.subarray(0, m).sort();
-    const sizes = c.sizes = new Float32Array(m);
-    for (let j = 0; j < m; j++) {
-      const k = ks[j], i = k % IDX_SPAN;
-      SIZE_U32[0] = 0xffffffff - (k - i) / IDX_SPAN; sizes[j] = SIZE_BITS[0];
-      const from = (c.off + i) * S, at = j * S;
-      for (let q = 0; q < S; q++) tmp[at + q] = sorted[from + q];
-      if (to) to[c.off + i] = c.off + j;
-    }
-    sorted.set(tmp.subarray(0, m * S), c.off * S);
-  }
-  if (perm) for (let i = 0; i < n; i++) perm[i] = to[perm[i]];
-}
-// buildCells and sortCellsBySize in one: each instance's cell and size worked out from data as it stands, the order
-// found on indices alone (a radix sort by size over all of them, then dealt into the cells: size descending, ties in
-// input order, as sortCellsBySize's keys sort), and the instances copied once, straight into `out` - the pair copies
-// every instance three times (into the cells, out to a scratch array by size, back again) and sorts each cell.
-// Gives the same sorted data, cells (off, n, c, r, sizes) and perm as buildCells then sortCellsBySize; c.sizes are views
-// into one array. out: required (n * stride at least); perm: optional, as buildCells'
+const SIZE_BITS = new Float32Array(1), SIZE_U32 = new Uint32Array(SIZE_BITS.buffer);
+// Sort `n` instances of `stride` floats (a column-major 4x4 transform first: axes at 0-2, 4-6, 8-10, translation at 12-14)
+// into square cells of `cell` metres on x/z, straight into `out` (n * stride floats at least; data is left as it is). The
+// cells come back with their run of instances (off, n), a bounding sphere (c, r) round the instances' own bounding spheres,
+// and their sizes: each cell's instances are in order of size, largest first (ties in input order), and c.sizes holds the
+// sizes in that order (views into one array), so a cull can take only the part of a cell that's big enough to see from
+// where it stands (cullCells' take, cellTake). Largest first also draws a cell's big occluders before what they hide.
+// perm (optional, an Int32Array of n): filled with each instance's index in `out`, so a caller can find and change one
+// instance later without sorting again. measure(data, o): an instance's size.
+// A bucket sort, since there are few cells and many instances (a comparison sort over 30k instances was most of a static
+// rebuild): each instance's cell - from a table over the 128 x 128 cells round the origin, a Map for one beyond it - and
+// size worked out from data as it stands, the order found on indices alone, and each instance copied once
 const SC = { slot: new Int32Array(0), order: new Int32Array(0), tmp: new Int32Array(0), ks: new Uint32Array(0), cnt: new Int32Array(65536) };   // (scratch, kept between calls)
 export function buildSizedCells(data, n, stride, cell = 32, out, perm = null, measure = diameter) {
   const S = stride;
@@ -166,7 +98,7 @@ export function buildSizedCells(data, n, stride, cell = 32, out, perm = null, me
   for (const c of corder) { next[c] = off; cells.push(byC[c] = { key: keys[c], off, n: counts[c], min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }); off += counts[c]; }
   // the order without comparisons: every instance's size key (its float32 bits inverted, so larger first) radix-sorted
   // over all of them at once in two stable 16-bit passes, then dealt into the cells in that order (stable again) - so
-  // each cell's run is size descending with ties in input order, as sortCellsBySize's keys sort them. A native sort
+  // each cell's run is size descending with ties in input order. A native sort
   // per cell had been most of a rebuild's cell step
   const ks = SC.ks.length >= n ? SC.ks : (SC.ks = new Uint32Array(Math.ceil(n * 1.2))), a = SC.order, b2 = SC.tmp.length >= n ? SC.tmp : (SC.tmp = new Int32Array(Math.ceil(n * 1.2)));
   for (let i = 0; i < n; i++) { SIZE_BITS[0] = measure(data, i * S); ks[i] = 0xffffffff - SIZE_U32[0]; a[i] = i; }

@@ -2,7 +2,7 @@
 // T = { turns 0..3, px, pz (pivot), dx, dy, dz }. One turn is +90 degrees of yaw: (x, z) -> (z, -x) about the pivot.
 // Every function returns new objects and never changes what it's given. Boxes stay axis-aligned and spans stay
 // low..high, so whatever is stored low end first is re-ordered here: wall indices, stair direction, roof ends, hinge.
-const spin = (x, z, k) => (k === 1 ? [z, -x] : k === 2 ? [-x, -z] : k === 3 ? [-z, x] : [x, z]);
+export const spin = (x, z, k) => (k === 1 ? [z, -x] : k === 2 ? [-x, -z] : k === 3 ? [-z, x] : [x, z]);
 const WALL = [[0, -1], [0, 1], [-1, 0], [1, 0]];   // which way each wall of a house faces
 const flipAxis = (a, T) => (T.turns % 2 ? (a === 'x' ? 'z' : 'x') : a);
 const revX = (T) => T.turns === 1 || T.turns === 2;   // what ran up +x now runs down

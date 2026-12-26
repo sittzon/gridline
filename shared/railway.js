@@ -4,6 +4,7 @@
 // runs (railwaySite) and where the train is (trainAt); nothing collides with them.
 
 import { farGround } from './skirt.js';
+import { edgeMean } from './scenery.js';
 
 // out: how far past the skirt's edge the line runs (along z, behind an HQ); half: how far it runs either way along the
 // side (m: past any far plane); span: an arch's length; deck: the rails' height over the valley floor under the
@@ -21,9 +22,7 @@ export function railwaySite(map) {
   const R = RAILWAY;
   if (!R.biomes.has(map.biome) || !map.skirt || !map.hqs) return null;
   const E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => farGround(map, x, z, mean);
   const alpine = /^alpine/.test(map.biome);
   // which side: in the mountains the other from the dam; else whichever's land behind its HQ lies lower

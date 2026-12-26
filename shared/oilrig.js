@@ -5,6 +5,7 @@
 
 import { drawnGround } from './skirt.js';
 import { portSite } from './port.js';
+import { edgeMean } from './scenery.js';
 
 // out: how far past the skirt's edge it stands (on the x side behind an HQ); span: within that of the middle along z;
 // step: how finely its z is looked for; deep: the most the sea floor under its footprint may rise to (it stands in open
@@ -18,9 +19,7 @@ export function oilrigSite(map) {
   if (map.biome !== 'islands' || !map.skirt || !map.hqs) return null;
   const O = OILRIG, E = map.half + map.skirt.width, port = portSite(map);
   const side = port ? -port.side : 1, x = side * (E + O.out);
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [px, pz] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(px, pz); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (px, pz) => drawnGround(map, px, pz, mean);
   // where along z: the deepest water under its footprint, nearer the middle when it's all deep (from the seed's lean)
   const lean = ((map.seed ?? 0) * 37 % 7) / 7 - 0.5;

@@ -2,7 +2,7 @@
 // drifting down as they burn, always well over the ground; the same for every client.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { flareField, flareLaunch, flaresAt, FLARES } from '../shared/flares.js';
 import { drawnGround } from '../shared/skirt.js';
 

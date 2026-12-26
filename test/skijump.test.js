@@ -2,7 +2,7 @@
 // the telescope; its track never under the ground, its lip just over the slope, a landing hill falling away below.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { skijumpSite, inrunProfile, SKIJUMP } from '../shared/skijump.js';
 import { telescopeSite } from '../shared/telescope.js';

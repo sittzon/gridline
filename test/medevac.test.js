@@ -3,7 +3,7 @@
 // of the ground on the way, within a sortie's slot - and how often it flies following the side's losses.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { drawnGround } from '../shared/skirt.js';
 import { medevacSites, sortieAt, sortieTime, sortieStart, medevacRate, MEDEVAC } from '../shared/medevac.js';
 

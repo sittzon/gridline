@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Game } from '../server/game.js';
 import { Wildfire, FIRE } from '../server/wildfire.js';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { C, S, Writer, Reader, readWelcome, mapReady } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, KW, BOOM } from '../shared/constants.js';
 import { mulberry32 } from '../fieldkit/core/math.js';

@@ -9,6 +9,7 @@ import { drawnGround } from './skirt.js';
 import { carrierCourses } from './carrier.js';
 import { portSite } from './port.js';
 import { oilrigSite } from './oilrig.js';
+import { edgeMean, hash } from './scenery.js';
 
 // out: how far past the skirt's edge the patrol's middle may lie (m), along: how far from its HQ's z, step: the search's
 // grid; a / b: the patrol's half length along x and its turns' radius (an oval, its straights along x: in toward the map and out); deep: the most
@@ -19,16 +20,12 @@ import { oilrigSite } from './oilrig.js';
 export const WARSHIPS = { out: [300, 900], along: 260, step: 25, a: 160, b: 70, deep: -6, keep: 90, speed: 6, ships: 2,
   every: 42, ripple: 1.1, guns: 4, flight: 16, spread: 90, near: 28, elev: 0.16 };
 
-function hash(a, b, c, d) { const v = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719 + d * 4.581) * 43758.5453; return v - Math.floor(v); }
-
 // -> null (not the archipelago, or no room), or [team 0's patrol, team 1's], each { team, side, x, z (its middle), P
 // (its length round, m), dir (1 or -1: which way round) }
 export function warshipCourses(map) {
   if (map.biome !== 'islands' || !map.skirt || !map.hqs || map.hqs.length < 2) return null;
   const W = WARSHIPS, E = map.half + map.skirt.width, hb = map.hardBound ?? E;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   const lanes = carrierCourses(map).map((C) => Math.abs(C.D)), port = portSite(map), rig = oilrigSite(map);
   const P = 4 * W.a + 2 * Math.PI * W.b;

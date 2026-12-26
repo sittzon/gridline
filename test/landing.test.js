@@ -3,7 +3,7 @@
 // off and out again within the side's slot, clear of the carriers' lanes; none on land maps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { drawnGround } from '../shared/skirt.js';
 import { carrierCourses } from '../shared/carrier.js';
 import { landingSites, craftAt, troopAt, craftTimes, waveTime, waveStart, LANDING } from '../shared/landing.js';

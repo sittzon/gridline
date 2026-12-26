@@ -9,6 +9,7 @@
 
 import { carrierCourses } from './carrier.js';
 import { farGround } from './skirt.js';
+import { hashInt } from './scenery.js';
 
 // out: the lane past the second carrier's line (m), step / most: how far it steps out where the sea is too shallow and
 // how far at most; deep: the sea under its ships must be deeper than this; X: how far out along x a pass begins and ends
@@ -21,11 +22,6 @@ import { farGround } from './skirt.js';
 export const SEACONVOY = { out: 330, step: 30, most: 700, deep: -8, X: 1600, speed: 6.5, every: 720, gap: 240, lead: 300, beam: 140,
   hit: 0.35, chance: 0.75, coast: 22, settle: 170, plunge: 55, list: 0.3, trim: 0.09, charges: 10, dc: 25, dcGap: 3.2 };
 
-function hash(a, b, c) {
-  let h = Math.imul((a | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((b | 0) + 0x632be5ab, 0xc2b2ae35) ^ Math.imul((c | 0) + 0x27d4eb2f, 0x165667b1);
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
-}
 const ease = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k));
 
 // clear(z): whether a lane along x at z keeps off the other showpieces (the client's). -> null (not the archipelago, or
@@ -49,10 +45,10 @@ export function passStart(n) { return n * SEACONVOY.every; }
 // pass n -> { n, team, dir (+1: toward +x), hit: null, or { ship (0-2), tau (s into the pass it strikes), x, z } }.
 // goes(enemy): whether the enemy's submarine attacks this one (the client's goesOn)
 export function passPlan(L, n, goes = () => true) {
-  const S = SEACONVOY, team = ((n % 2) + 2) % 2, dir = hash(L.seed, n, 1) < 0.5 ? 1 : -1;
+  const S = SEACONVOY, team = ((n % 2) + 2) % 2, dir = hashInt(L.seed, n, 1) < 0.5 ? 1 : -1;
   const P = { n, team, dir, hit: null };
-  if (hash(L.seed, n, 2) >= S.chance || !goes(1 - team)) return P;
-  const ship = Math.floor(hash(L.seed, n, 3) * 3), xh = (hash(L.seed, n, 4) * 2 - 1) * S.X * S.hit;
+  if (hashInt(L.seed, n, 2) >= S.chance || !goes(1 - team)) return P;
+  const ship = Math.floor(hashInt(L.seed, n, 3) * 3), xh = (hashInt(L.seed, n, 4) * 2 - 1) * S.X * S.hit;
   const tau = (xh * dir + S.X + S.lead + ship * S.gap) / S.speed;   // (when that freighter reaches xh)
   P.hit = { ship, tau, x: xh, z: L.z };
   return P;
@@ -89,9 +85,9 @@ export function shipOf(L, P, k, tau, o = {}) {
 export function chargeOf(L, P, i) {
   const S = SEACONVOY, H = P.hit;
   if (!H) return null;
-  const tau = H.tau + S.dc + i * S.dcGap + hash(P.n, i, 5) * 1.2;
-  const ahead = (i % 2 ? 1 : -1) * 60 + (hash(P.n, i, 6) - 0.5) * 120;
-  return { tau, x: H.x + P.dir * (120 + i * 18) + ahead * 0.3, z: L.z + L.side * (S.beam * 0.5 + (hash(P.n, i, 7) - 0.5) * 90) };
+  const tau = H.tau + S.dc + i * S.dcGap + hashInt(P.n, i, 5) * 1.2;
+  const ahead = (i % 2 ? 1 : -1) * 60 + (hashInt(P.n, i, 6) - 0.5) * 120;
+  return { tau, x: H.x + P.dir * (120 + i * 18) + ahead * 0.3, z: L.z + L.side * (S.beam * 0.5 + (hashInt(P.n, i, 7) - 0.5) * 90) };
 }
 // the lifeboats (j 0-1) of pass P's stricken freighter `u` s after it was struck -> null, or o: { x, z, yaw }: lowered
 // at `30 + 8 j` s from where it lost its way, pulling away toward the map at 1.6 m/s, gone a minute after it sinks

@@ -5,6 +5,7 @@
 // light is the client's (main.js drawFlares) and lights nothing in the fight.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean, hash } from './scenery.js';
 
 // every: one goes up every that many s on average (each a little early or late); burn: how long it burns once it's
 // open (s); out: how far from the skirt's edge it goes up (m: a little inside, out past the guard's reach, to out past
@@ -13,16 +14,13 @@ import { drawnGround } from './skirt.js';
 // the ground under it it may come down (it gutters out over the last 20 m before)
 export const FLARES = { every: 4, burn: 40, out: [-60, 320], h: [220, 320], rise: 3.5, sink: 4.2, drift: 2.2, fade: 6, low: 35 };
 
-function hash(a, b, c) { const v = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return v - Math.floor(v); }
-
 // -> null (no skirt), or { E (the skirt's edge), hb, mean, seed, wx, wz (the drift) }
 export function flareField(map) {
   if (!map.skirt || !map.size) return null;
   const E = map.half + map.skirt.width, seed = map.seed ?? 0;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
+  const mean = edgeMean(map);
   const a = hash(seed, 5, 5) * Math.PI * 2;
-  return { E, hb: map.hardBound ?? E, mean: mean / n0, seed, wx: Math.cos(a) * FLARES.drift, wz: Math.sin(a) * FLARES.drift, map };
+  return { E, hb: map.hardBound ?? E, mean, seed, wx: Math.cos(a) * FLARES.drift, wz: Math.sin(a) * FLARES.drift, map };
 }
 
 // flare k: when it goes up (s on the server's clock) and from where -> { t0, x, y (the ground), z, h }

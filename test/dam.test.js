@@ -2,7 +2,7 @@
 // area behind one HQ, its toe out past the line, its crest a valley's width; its reservoir behind it, never toward the map.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { damSite, lakeStrips, DAM } from '../shared/dam.js';
 

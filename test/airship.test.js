@@ -2,7 +2,7 @@
 // high over the map from the map and the clock alone, far out of reach.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { airshipCourse, airshipAt, AIRSHIP } from '../shared/airship.js';
 
 test('where it flies: a figure 8 high over the map at an even pace, nose first, the same for everyone, always in sight', () => {

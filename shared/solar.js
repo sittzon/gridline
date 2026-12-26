@@ -4,6 +4,7 @@
 // it out from the map (solarSite) and turn the mirrors (heliostatNormal); nothing collides with it.
 
 import { farGround } from './skirt.js';
+import { edgeMean } from './scenery.js';
 
 // out: how far past the skirt's edge the tower stands (behind an HQ, on its x side); H: the receiver's middle over the
 // tower's foot; r0 / r1: the field's inner and outer radius; ring: the rings' spacing, gap: the heliostats' along a
@@ -16,9 +17,7 @@ export const SOLAR = { out: 250, H: 123, r0: 48, r1: 225, ring: 15, gap: 14, piv
 export function solarSite(map, avoid = () => false) {
   if (map.biome !== 'desert' || !map.skirt || !map.hqs) return null;
   const S = SOLAR, E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => farGround(map, x, z, mean);
   // which side: the HQ side whose field lies flatter and drier
   let best = null;

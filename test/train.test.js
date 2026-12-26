@@ -3,7 +3,8 @@
 // and the flag squares, carried on past the edge; the classic map, the archipelago and the alps get none.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap, RAIL } from '../shared/map.js';
+import { RAIL } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 
 test('the railway: a graded line along the front, its track in breakable pieces', () => {
   for (const seed of [2024, 44, 43]) {

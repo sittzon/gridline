@@ -2,7 +2,7 @@
 // of anyone's reach, apart from each other and from the other showpieces, the same for every client.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { plumeSites, PLUMES } from '../shared/plumes.js';
 
 test('some maps have fires burning on the horizon, out of reach', () => {

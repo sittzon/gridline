@@ -2,7 +2,7 @@
 // the side away from the refinery; solid, its colliders in the live map; its flight climbs away from the map.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { rocketSite, launchPath, ROCKET } from '../shared/rocket.js';
 

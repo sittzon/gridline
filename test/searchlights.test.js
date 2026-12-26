@@ -2,7 +2,7 @@
 // own HQ, out of reach; the lights sweeping over the enemy's side, up into the sky, the same on every client.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { nightPosts, lightAim, NIGHT } from '../shared/searchlights.js';
 
 test('searchlights and guns behind each side, sweeping over the enemy', () => {

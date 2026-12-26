@@ -3,7 +3,7 @@
 // client; none on the archipelago.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { paradropField, raid, planeAt, jumperAt, PARADROP } from '../shared/paradrop.js';
 
 test('each raid flies toward the enemy and drops its stick behind the enemy lines', () => {

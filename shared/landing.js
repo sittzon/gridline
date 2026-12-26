@@ -7,6 +7,7 @@
 // craftAt, troopAt), so every client sees the same landing; the shellfire is the client's own. Nothing reaches the fight.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean } from './scenery.js';
 
 // band: how far past the square's edge the island's ground may lie (m); craft: a wave's boats, gap: m between them
 // abreast, stagger: s between one setting out and the next; X: how far out from the middle a craft sets out (past any
@@ -26,9 +27,7 @@ export const LANDING = { band: [10, 150], craft: 3, gap: 17, stagger: 4, X: 2000
 export function landingSites(map, lanes = [], clear = () => true) {
   if (map.biome !== 'islands' || !map.skirt || !map.hqs || map.hqs.length < 2) return [null, null];
   const L = LANDING, half = map.half, E = half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   // the islands off the north and south edges: land past the square, grouped
   const isles = [];

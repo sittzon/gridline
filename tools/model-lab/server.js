@@ -28,7 +28,7 @@ import { DEFAULT_ROTATION } from '../../server/rotation.js';
 import { parseLevelKey, isSavedMap } from '../../shared/levels.js';
 import { biome } from '../../shared/biomes.js';
 import { TICK_RATE } from '../../shared/constants.js';
-import { generateMap } from '../../shared/map.js';
+import { generateMap } from '../../shared/mapgen.js';
 import { strikeLayout } from '../../shared/gen/base.js';
 import { runChecks } from './checks.js';
 import { readModels } from '../blender/model-packs.js';

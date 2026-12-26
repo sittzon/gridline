@@ -3,18 +3,13 @@
 // out, a jeep rolled over, a tank's turret blown off - some still burning, their ammunition cooking off now and then.
 // Scenery only: where it lies comes from the map alone (convoySite), so every client sees the same wrecks; it's drawn
 // with the game's own vehicles as wrecks, and its fires are the client's (main.js drawConvoy); nothing reaches the fight.
+import { stream } from './scenery.js';
 
 // near / far: the stretch of road it may lie on, m past the square's edge (the combat line is 12 m inside it; the guard's
 // 10 s don't reach `near` on foot, and past `far` the skirt ends); gap: from one vehicle to the next along the road (m);
 // n: how many vehicles; ditch: how far off the road's line a vehicle that left it lies (m); clear: how far from the
 // skirt's farmsteads; slope: the steepest ground (rise over run) it lies on; kinds: the vehicle types it's made of (VT: tank 0, jeep 1, APC 5, AA gun 6)
 export const CONVOY = { near: 62, far: 138, gap: [13, 19], n: [5, 7], ditch: [2.5, 5.5], clear: 30, slope: 0.3, kinds: [5, 1, 0, 5, 1, 6, 1, 0] };
-
-// a small seeded stream (the map's seed and a salt): the same numbers on every client
-function stream(seed, salt) {
-  let a = (Math.floor(seed * 2654435761) ^ (salt * 40503)) >>> 0;
-  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
 
 // the vehicle's tilt on the ground under it (as vehicles.js groundTilt: pitch nose up, roll right side up)
 function tilt(map, x, z, yaw, L, W) {

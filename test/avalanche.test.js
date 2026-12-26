@@ -3,7 +3,7 @@
 // round its top, the same on every client; none off the alpine winter maps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { avalancheSites, avalancheAt, avalancheStart, siteOf, along, shellAt, AVALANCHE } from '../shared/avalanche.js';
 
 test('slopes past the skirt, each run downhill to a stop within its slot', () => {

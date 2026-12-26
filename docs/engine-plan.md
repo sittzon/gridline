@@ -119,7 +119,7 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
    `glContext`, `makePrograms`, `startPrograms` / `takeEarly` (the table compiles at page load; Gridline's `PROGRAMS`
    stays in `renderer.js`); `device.js` - `RES_TARGET`, `deviceClass`, `resScale`, `presetDensity`, `renderSize`;
    `gputimer.js` - `GpuTimer`; `geometry.js` - the unit primitives (cube, lathe, cylinder, sphere, capsule, dome,
-   pillow); `cull.js` - `extractPlanes`, `sphereVisible`, `buildCells` / `cullCells` (the 32 m static cells);
+   pillow); `cull.js` - `extractPlanes`, `sphereVisible`, `buildSizedCells` / `cullCells` (the 32 m static cells);
    `adaptive.js` - `AdaptiveQuality`, which `dynRes` in `main.js` now is, with Gridline's floors per relief level and
    the touch 30 fps fallback passed in. The relief ladder (`RELIEF`, `withRelief`) and the quality presets stay
    Gridline's. The fading shadow cache is woven through `render()` (its passes, casters and textures) and stays

@@ -2,7 +2,7 @@
 // over the land all the way while aloft, high over the battle at the cruise; landed and packed away between flights.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { drawnGround } from '../shared/skirt.js';
 import { balloonFlights, balloonAt, BALLOONS } from '../shared/balloons.js';

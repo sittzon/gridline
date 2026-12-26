@@ -2,7 +2,7 @@
 // heliostats clear of the refinery and the launch site, each mirror turned to send the sun up to the receiver.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { solarSite, heliostatNormal, SOLAR } from '../shared/solar.js';
 import { refineryCovers } from '../shared/refinery.js';

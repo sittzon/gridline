@@ -87,8 +87,6 @@ export const BTN = {
 export const CHUTE = { arm: 8, openVy: -24, openAgl: 25, sink: 5, spill: 8.5, brake: 8, glide: 7, accel: 5 };
 export const LEAN = { side: 0.38, drop: 0.07, rate: 5, speed: 0.6, roll: 0.24, probe: 0.14 };
 
-export const WEAPON = { RIFLE: 0, LAUNCHER: 1, KNIFE: 2 };
-
 // Soldier classes (server-side abilities): rifleman tops up nearby squadmates' ammo, medic heals, revives and throws
 // first aid kits (KIT), engineer repairs a friendly vehicle they stand at, tools out (repairReach; still, not firing or aiming). SQUAD_SPAWN: spawn ids >= this are "on teammate (id - SQUAD_SPAWN)".
 export const CLASS = { RIFLEMAN: 0, MEDIC: 1, ENGINEER: 2 };
@@ -209,34 +207,34 @@ export const SLOT_ORDER = [0, 3, 1, 2];
 // Primary weapons (docs/aaa-plan.md Stage 2, class loadouts): what fills slot 0, picked on the deploy screen from the
 // class's LOADOUTS and carried as s.prim (weaponIn: slot 0 is PRIMARIES[s.prim], the others WEAPONS). 0 is the AR-7
 // itself. sound: how its shot is made from the rifle's recordings (audio.js _rifleShot: rate below 1 a bigger gun,
-// weight the chest thump's share); kw: its kill-feed id (KW_NAMES); look: how the held rifle is changed to show it
-// (models.js, drawn until its model gun_<id> has loaded); fore: the support hand's place along the gun (its handguard or
+// weight the chest thump's share); kw: its kill-feed id (KW_NAMES); fore: the support hand's place along the
+// gun (its handguard or
 // foregrip), muzzle: the muzzle's (gun space, -z ahead); adsSpeed: of the aiming pace; zoom: the field of view aimed (0.62).
 export const PRIMARIES = [
-  { ...WEAPONS[0], id: 'ar7', short: 'AR-7', role: 'Rifle', kw: 0, sound: { rate: 1, weight: 1 }, look: null, fore: -0.3, muzzle: -0.64, under: -0.018 },
+  { ...WEAPONS[0], id: 'ar7', short: 'AR-7', role: 'Rifle', kw: 0, sound: { rate: 1, weight: 1 }, fore: -0.3, muzzle: -0.64, under: -0.018 },
   {
     name: 'C-5 Carbine', id: 'carbine', short: 'C-5', role: 'Carbine', kind: 'hitscan', interval: 60 / 720, mag: 30, reserve: 180, reload: 1.9,
     dmgNear: 23, dmgFar: 14, nearRange: 16, farRange: 55, range: 300, headMul: 2.0,
     spreadHip: 0.024, spreadAds: 0.0045, spreadMove: 0.028, bloom: 0.0075, bloomMax: 0.05, bloomDecay: 0.14,
-    recoil: 0.011, auto: true, blockDmg: 5, kw: 13, sound: { rate: 1.08, weight: 0.9 }, look: { len: 0.82 }, fore: -0.27, muzzle: -0.5, under: -0.016, fixedGrip: true,
+    recoil: 0.011, auto: true, blockDmg: 5, kw: 13, sound: { rate: 1.08, weight: 0.9 }, fore: -0.27, muzzle: -0.5, under: -0.016, fixedGrip: true,
   },
   {
     name: 'KM-9 LMG', id: 'lmg', short: 'KM-9', role: 'Light machine gun', kind: 'hitscan', interval: 60 / 720, mag: 100, reserve: 300, reload: 4.6,
     dmgNear: 24, dmgFar: 18, nearRange: 25, farRange: 75, range: 350, headMul: 1.8,
     spreadHip: 0.045, spreadAds: 0.0055, spreadMove: 0.05, bloom: 0.006, bloomMax: 0.06, bloomDecay: 0.1,
-    recoil: 0.013, auto: true, blockDmg: 8, adsSpeed: 0.8, kw: 14, sound: { rate: 0.88, weight: 1.4 }, look: { len: 1.12, drum: true, bipod: true }, fore: -0.36, muzzle: -0.76, under: -0.023,
+    recoil: 0.013, auto: true, blockDmg: 8, adsSpeed: 0.8, kw: 14, sound: { rate: 0.88, weight: 1.4 }, fore: -0.36, muzzle: -0.76, under: -0.023,
   },
   {
     name: 'SR-3 DMR', id: 'dmr', short: 'SR-3', role: 'Marksman rifle', kind: 'hitscan', interval: 0.24, mag: 10, reserve: 70, reload: 2.4,
     dmgNear: 44, dmgFar: 38, nearRange: 40, farRange: 140, range: 450, headMul: 2.3,
     spreadHip: 0.05, spreadAds: 0.0012, spreadMove: 0.05, bloom: 0.02, bloomMax: 0.05, bloomDecay: 0.18,
-    recoil: 0.032, auto: false, blockDmg: 10, zoom: 0.4, kw: 15, sound: { rate: 0.82, weight: 1.25 }, look: { len: 1.18, scope: true }, fore: -0.34, muzzle: -0.86, under: -0.017, fixedOptic: true,
+    recoil: 0.032, auto: false, blockDmg: 10, zoom: 0.4, kw: 15, sound: { rate: 0.82, weight: 1.25 }, fore: -0.34, muzzle: -0.86, under: -0.017, fixedOptic: true,
   },
   {
     name: 'PX-9 SMG', id: 'smg', short: 'PX-9', role: 'Submachine gun', kind: 'hitscan', interval: 60 / 900, mag: 32, reserve: 192, reload: 1.7,
     dmgNear: 21, dmgFar: 10, nearRange: 10, farRange: 35, range: 200, headMul: 1.8,
     spreadHip: 0.02, spreadAds: 0.006, spreadMove: 0.018, bloom: 0.006, bloomMax: 0.045, bloomDecay: 0.16,
-    recoil: 0.009, auto: true, blockDmg: 4, zoom: 0.72, kw: 16, sound: { rate: 1.22, weight: 0.7 }, look: { len: 0.66 }, fore: -0.2, muzzle: -0.335, under: -0.02, fixedGrip: true,
+    recoil: 0.009, auto: true, blockDmg: 4, zoom: 0.72, kw: 16, sound: { rate: 1.22, weight: 0.7 }, fore: -0.2, muzzle: -0.335, under: -0.02, fixedGrip: true,
   },
   {
     // a semi-automatic, magazine-fed 12 gauge: pellets (8) fly in a cone of pelletSpread round the aimed (and bloomed)
@@ -245,7 +243,7 @@ export const PRIMARIES = [
     name: 'M-12 Shotgun', id: 'shotgun', short: 'M-12', role: 'Combat shotgun', kind: 'hitscan', interval: 0.26, mag: 8, reserve: 40, reload: 2.6,
     pellets: 8, pelletSpread: 0.042, dmgNear: 15, dmgFar: 3, nearRange: 7, farRange: 30, range: 70, headMul: 1.4, vehMul: 0.2,
     spreadHip: 0.01, spreadAds: 0.004, spreadMove: 0.02, bloom: 0.004, bloomMax: 0.02, bloomDecay: 0.2,
-    recoil: 0.045, auto: false, blockDmg: 3, zoom: 0.74, kw: 17, sound: { rate: 0.72, weight: 1.9 }, look: { len: 0.92 }, fore: -0.3, muzzle: -0.64, under: -0.033,
+    recoil: 0.045, auto: false, blockDmg: 3, zoom: 0.74, kw: 17, sound: { rate: 0.72, weight: 1.9 }, fore: -0.3, muzzle: -0.64, under: -0.033,
   },
 ];
 // Attachments (docs/aaa-plan.md Stage 2): an optic, a grip and a muzzle device on the primary, picked per primary on the

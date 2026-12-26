@@ -13,6 +13,7 @@
 // along the side within `along` of the middle (out at 140+ m: nearer, its 110 m towers dwarfed the fighting); scale: the
 // whole station drawn at this size (the models are a real station's)
 import { farGround } from './skirt.js';
+import { edgeMean } from './scenery.js';
 
 export const PLANT = {
   scale: 1,
@@ -25,14 +26,11 @@ export const PLANT = {
 // along the side away from the HQs (they keep their x halves), its footprint (hx by hz m either side of its middle)
 // over the flattest dry ground d0-d1 m past the combat area's line, within `along` m of the middle along the side.
 // -> null, or { side, cx, cz, at(lx, lz) -> [x, z] (its frame: local x along the side, world x * -side, so it reads the
-// same way round from the map; local +z toward the map), low(x, z, r) (the lowest ground in r m), yaw (mat4.compose's
+// same way round from the map; local +z toward the map), low(x, z, r) and high(x, z, r) (the lowest and highest ground in r m), yaw (mat4.compose's
 // for that frame) }. The ground is as drawn: past the skirt its edge eased toward the mean of its outer loop (farGround)
 export function edgeSite(map, { d0, d1, step, along, hx, hz, sides = [1, -1], cxs = null }) {   // (sides / cxs: only those - the refinery's, where the oil field's export line leaves)
   const pb = map.playBound ?? map.half;
-  const E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const ground = (x, z) => farGround(map, x, z, mean);
   let best = null;
   const mids = cxs || Array.from({ length: Math.floor(2 * along / 25) + 1 }, (_, i) => -along + i * 25);
@@ -48,8 +46,8 @@ export function edgeSite(map, { d0, d1, step, along, hx, hz, sides = [1, -1], cx
   }
   if (!best) return null;
   const { side, cx, cz } = best;
-  const low = (x, z, r) => { let m = Infinity; for (let a = 0; a < 16; a++) for (const k of [0, 0.6, 1]) m = Math.min(m, ground(x + Math.cos(a / 16 * Math.PI * 2) * r * k, z + Math.sin(a / 16 * Math.PI * 2) * r * k)); return m; };
-  return { side, cx, cz, at: (lx, lz) => [cx - side * lx, cz - side * lz], low, ground, yaw: side > 0 ? Math.PI : 0 };
+  const spots = (x, z, r, pick, m) => { for (let a = 0; a < 16; a++) for (const k of [0, 0.6, 1]) m = pick(m, ground(x + Math.cos(a / 16 * Math.PI * 2) * r * k, z + Math.sin(a / 16 * Math.PI * 2) * r * k)); return m; };
+  return { side, cx, cz, at: (lx, lz) => [cx - side * lx, cz - side * lz], low: (x, z, r) => spots(x, z, r, Math.min, Infinity), high: (x, z, r) => spots(x, z, r, Math.max, -Infinity), ground, yaw: side > 0 ? Math.PI : 0 };
 }
 
 // -> null (not the countryside), or { side, x, z (its middle), yaw, scale, parts: [{ kind, x, y (its foundation's

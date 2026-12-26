@@ -1,6 +1,6 @@
 // A map's fingerprint: a hash over everything generation produces (terrain, every box, props, roads, trees, flags,
 // fields, power lines, lamps). Refactors of the generator must keep these identical (test/sim.test.js).
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 
 function fnv(h, s) { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
 const r = (v) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);

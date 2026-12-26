@@ -2,7 +2,7 @@
 // ground, the same on every client; none on the archipelago.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { convoySite, CONVOY } from '../shared/convoy.js';
 
 test('a wrecked convoy on a road past the combat area, on the ground', () => {

@@ -3,6 +3,7 @@
 // clients work it out from the map (telescopeSite) and turn it (pointing); nothing collides with it.
 
 import { farGround } from './skirt.js';
+import { edgeMean } from './scenery.js';
 
 // d0 / d1: how far past the skirt's edge it may stand; along: within that of the middle along the side; r: the pad's
 // radius; axis: the elevation axis's height over the pad; D: the dish across; hold / slew: how long it holds a target
@@ -13,9 +14,7 @@ export const TELESCOPE = { d0: 40, d1: 360, along: 500, step: 20, r: 22, axis: 3
 export function telescopeSite(map) {
   if (!/^alpine/.test(map.biome || '') || !map.skirt || !map.hqs) return null;
   const T = TELESCOPE, E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => farGround(map, x, z, mean);
   const ring = (x, z, r) => { let lo = Infinity, hi = -Infinity; for (let a = 0; a < 12; a++) for (const k of [0.5, 1]) { const h = g(x + Math.cos(a / 12 * Math.PI * 2) * r * k, z + Math.sin(a / 12 * Math.PI * 2) * r * k); lo = Math.min(lo, h); hi = Math.max(hi, h); } return [lo, hi]; };
   let best = null;

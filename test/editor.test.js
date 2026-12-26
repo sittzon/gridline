@@ -519,7 +519,7 @@ test('a container turns to any angle: its box framed, the game plays it, and a b
 });
 
 test('masts move and turn to any angle; fields move and turn; sandbags and car wrecks turn to any angle', async () => {
-  const { liveMap, bagWallPoint, TOWER, TOWER_FEET, towerCorner } = await import('../shared/map.js');
+  const { liveMap, bagWallPoint, TOWER, TOWER_FEET } = await import('../shared/map.js'), { towerCorner } = await import('../shared/mapgen.js');
   const { toWorldX, toWorldZ } = await import('../shared/frames.js');
   const { bytes, key } = saveLevel('1337', 'moves'), base = openBase(bytes), B = decodeMap(bytes);
   const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
@@ -917,9 +917,31 @@ test('the transport, IFV, AA gun and TOW take a painted pad; an HMG nest none', 
   assert.ok(applyOp(base, base.edits, { do: 'set', kind: 'spawn', i: h, field: false }).spawns[h].field, 'an HMG nest keeps none');
 });
 
+test('a bridge the editor builds over the sea lets boats under, as the generator\'s do', async () => {
+  const { bridgesOn } = await import('../tools/editor/roads.js'), { BOAT_CLEAR, BRIDGE_DECK } = await import('../shared/gen/roads.js');
+  const { generateMap } = await import('../shared/mapgen.js'), { levelDefinition } = await import('../shared/levels.js'), { ground } = await import('../tools/editor/brush.js');
+  const D = generateMap(levelDefinition('42')), old = D.bridges.reduce((a, b) => (a.piers.length > b.piers.length ? a : b)), g = ground(D);
+  // the same crossing again, 12 m beside the generated one, from dry ground to dry ground
+  const [ax, az] = old.a, [bx, bz] = old.b, L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L, at = (s) => [ax + ux * s - uz * 12, az + uz * s + ux * 12];
+  let s0 = L / 2, s1 = L / 2;
+  while (g.at(...at(s0)) < 1.2) s0 -= 2;
+  while (g.at(...at(s1)) < 1.2) s1 += 2;
+  const pts = []; for (let s = s0 - 10; s <= s1 + 10; s += 2) pts.push(at(s));
+  const addBox = (x0, y0, z0, x1, y1, z1, kind, hp) => { const b = { id: D.boxes.length, min: [x0, y0, z0], max: [x1, y1, z1], kind, hp, maxHp: hp, destructible: hp > 0, building: -1, color: null }; D.boxes.push(b); return b; };
+  const { bridges } = bridgesOn(D, pts, addBox);
+  assert.ok(bridges.length > 0, 'a bridge');
+  let over = 0;
+  for (const br of bridges) for (const [id, i] of br.deck.map((id, i) => [id, i])) {
+    const b = D.boxes[id], x = (b.min[0] + b.max[0]) / 2, z = (b.min[2] + b.max[2]) / 2;
+    if (g.at(x, z) >= BOAT_CLEAR.water) continue;
+    over++; assert.ok(b.min[1] >= BOAT_CLEAR.under - 0.35, `section ${i}: its underside ${b.min[1].toFixed(2)} m over the water`);
+  }
+  assert.ok(over > 2, 'with water a boat floats on under it');
+});
+
 test('a bridge the editor builds high over a gorge stands on struts to its walls, by the generator\'s rule', async () => {
   const { bridgesOn } = await import('../tools/editor/roads.js');
-  const { generateMap, settleStruts, STRUT } = await import('../shared/map.js');
+  const { generateMap } = await import('../shared/mapgen.js'), { settleStruts, STRUT } = await import('../shared/gen/roads.js');
   const { levelDefinition } = await import('../shared/levels.js');
   const { ground } = await import('../tools/editor/brush.js');
   const D = generateMap(levelDefinition('21'));   // (alpine summer: a gorge 72 m deep under its generated bridge)

@@ -2,7 +2,7 @@
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { BARREL } from '../shared/barrels.js';
 import { concealment } from '../shared/grass.js';
-import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, PLAYER } from '../shared/constants.js';
+import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, PLAYER } from '../shared/constants.js';
 import { KIND, WATER_LEVEL } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VW, VDEF, seatWorld, entryOf, toWorld, distToVehicle, isHeli, isAir, bombFall, PLANE, HELI_CEILING } from '../shared/vehicles.js';
@@ -606,11 +606,7 @@ export class BotBrain {
         let wantYaw = Math.atan2(-dx, -dz), jump = 0;
         if (g.tick < this.detourUntil) wantYaw = this.detourYaw;
         if (g.tick > this.stuckCheck) {
-          if (Math.hypot(dx, dz) > 2 && this.stuckOnFoot()) {
-            this.detourUntil = g.tick + TICK_RATE * (0.8 + Math.random());
-            this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
-            jump = BTN.JUMP;
-          }
+          if (Math.hypot(dx, dz) > 2 && this.stuckOnFoot()) jump = this.sidestep();
           this.lastPos[0] = s.x; this.lastPos[1] = s.z; this.lastPos[2] = s.y;
           this.stuckCheck = g.tick + TICK_RATE;
         }
@@ -727,11 +723,7 @@ export class BotBrain {
       else if (Math.random() < 0.01) this.pickGoal();
       if (s.mag[0] < weaponIn(s, 0).mag * 0.4 && s.reserve[0] > 0) buttons |= BTN.RELOAD;
       if (g.tick > this.stuckCheck) {
-        if (mz > 0 && this.stuckOnFoot()) {
-          this.detourUntil = g.tick + TICK_RATE * (0.8 + Math.random());
-          this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
-          buttons |= BTN.JUMP;
-        }
+        if (mz > 0 && this.stuckOnFoot()) buttons |= this.sidestep();
         this.lastPos[0] = s.x; this.lastPos[1] = s.z; this.lastPos[2] = s.y;
         this.stuckCheck = g.tick + TICK_RATE;
       }
@@ -825,6 +817,12 @@ export class BotBrain {
     }
     return out.sort((a, b) => Math.hypot(a[0] - s.x, a[1] - s.z) - Math.hypot(b[0] - s.x, b[1] - s.z));
   }
+  // stuck: off to one side for a second or so, with a hop -> the button for it
+  sidestep() {
+    this.detourUntil = this.g.tick + TICK_RATE * (0.8 + Math.random());
+    this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
+    return BTN.JUMP;
+  }
   // walking, but hardly anywhere since the last look a second ago (lastPos). Climbing is getting somewhere: up steep
   // ground (SLOPE) a soldier gains ~0.6 m of height a second and only ~0.5 m along, and taken for stuck a bot turned
   // off half-way up a bank and slid back down, over and over
@@ -917,11 +915,7 @@ export class BotBrain {
     if (g.tick > this.stuckCheck) {
       if (up && this.stuckOnFoot()) jump = BTN.JUMP;
       else if (j.kind === 'base' && !j.spots && this.stuckOnFoot()) j.spots = this.besideBox(g.map.boxes[j.id]);
-      else if (this.stuckOnFoot()) {
-        this.detourUntil = g.tick + TICK_RATE * (0.8 + Math.random());
-        this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
-        jump = BTN.JUMP;
-      }
+      else if (this.stuckOnFoot()) jump = this.sidestep();
       this.lastPos[0] = s.x; this.lastPos[1] = s.z; this.lastPos[2] = s.y;
       this.stuckCheck = g.tick + TICK_RATE;
     }

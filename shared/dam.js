@@ -8,6 +8,7 @@
 // 80-110 m. The dam stands where that's narrowest for its height, `d0`-`d1` m past the edge.
 
 import { farGround } from './skirt.js';
+import { edgeMean } from './scenery.js';
 
 // d0 / d1 / step: how far past the map's edge it may stand (m); H: its height over the valley floor, the tallest that
 // fits in wMax m of crest; block: the wall's sections (m along the crest), keyed `key` m into the slopes at each end;
@@ -83,10 +84,7 @@ export function damCovers(D, x, z, pad = 6) {
 export function lakeStrips(map, D) {
   const C = DAM.cell, nx = Math.ceil(DAM.reach / C), nz = Math.ceil(2 * DAM.wide / C), y = D.lake.y;
   // the skirt edge's mean height, as the renderer's ring has it (skirtHeights' level past the skirt)
-  const E = map.half + map.skirt.width;
-  let mean = 0, n = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n++; }
-  mean /= n;
+  const mean = edgeMean(map);
   const wx = (i) => D.x + D.side * i * C, wz = (j) => -DAM.wide + j * C;   // (cell i, j's near corner)
   const wet = new Uint8Array(nx * nz), seen = new Uint8Array(nx * nz), under = (i, j) => {
     const x0 = wx(i), x1 = wx(i + 1), z0 = wz(j), z1 = wz(j + 1);

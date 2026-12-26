@@ -5,6 +5,7 @@
 // server's clock (avalancheAt), so every client sees the same. Nothing reaches the fight.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean, hash, sightOver } from './scenery.js';
 
 // out: how far past where anyone can go (hardBound) its top may be at least, and its course never comes nearer than
 // `keep`; reach: how far past the square's edge its top may be; step: the search's grid; run / drop: the least fall over
@@ -18,22 +19,18 @@ import { drawnGround } from './skirt.js';
 export const AVALANCHE = { out: 40, keep: 30, reach: 420, step: 30, run: 50, drop: 32, pace: 10, flat: 0.45, most: 900, least: 170, apart: 350, sites: 3, cloud: 30, seen: 0.6, facing: 0.35,
   every: 330, shells: [0, 0.9, 1.6, 2.8], spread: 45, release: 4.5, accel: 4.5, vmax: 40, ease: 140, settle: 40 };
 
-function hash(a, b, c) { const v = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return v - Math.floor(v); }
-
 // clear(x, z, r): whether a footprint of r there keeps off the other showpieces. -> [] (not alpine winter, or no slope
 // fit), or up to `sites` sites, each { pts: [[x, y, z], ...] (its course from the top down, on the ground as drawn), cum
 // (m along it to each point), L (its length), drop (m), mean (the edge's mean height: drawnGround's) }
 export function avalancheSites(map, clear = () => true) {
   if (map.biome !== 'alpineWinter' || !map.skirt || !map.hqs) return [];
   const A = AVALANCHE, E = map.half + map.skirt.width, hb = map.hardBound ?? E;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   const eyes = [...map.hqs, ...(map.flags || [])].map((h) => [h.x, map.heightAt(h.x, h.z) + 2, h.z]);   // (from where the fighting is)
   // (the ground as it stands: the map's own inside the square - its valley walls hide what's behind them - drawn past it)
   const solid = (x, z) => Math.max(Math.abs(x), Math.abs(z)) < map.half ? map.heightAt(x, z) : g(x, z);
-  const sight = (a, b) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[2] - a[2]) / 8); for (let i = 1; i < n; i++) { const t = i / n; if (solid(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t) > a[1] + (b[1] - a[1]) * t + 1) return false; } return true; };
+  const sight = sightOver(solid, 1);
   const course = (x, z) => {   // down the steepest way from (x, z), a pace at a time, till the ground eases
     const pts = [[x, g(x, z), z]];
     let y = pts[0][1];

@@ -6,6 +6,7 @@
 // same; nothing collides with it, the server never thinks about it.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean, hash } from './scenery.js';
 
 // d0 / d1: how far past the skirt's edge a battery may stand; along: within that of its HQ's z; step: the search's
 // grid; guns, gap: how many and how far apart (m, in a line across the line of fire); flat: the most its ground may
@@ -20,9 +21,7 @@ export const ARTY = { d0: 40, d1: 320, along: 260, step: 20, guns: 4, gap: 16, f
 export function artillerySites(map, clear = () => true) {
   if (!map.skirt || !map.hqs || map.hqs.length < 2 || map.biome === 'islands') return [null, null];
   const A = ARTY, E = map.half + map.skirt.width, hb = map.hardBound ?? E;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   const half = (A.guns - 1) * A.gap / 2 + 12;
   return [0, 1].map((team) => {
@@ -47,7 +46,6 @@ export function artillerySites(map, clear = () => true) {
 }
 
 // a hash of (seed, salvo, gun, k) -> 0..1: where a shell falls, the same on every client
-function hash(a, b, c, d) { const v = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719 + d * 4.581) * 43758.5453; return v - Math.floor(v); }
 
 // team's salvo n: when its guns fire (s on the server's clock) and where each shell lands round the target (the enemy's
 // battery: { x, z, keep } - keep: the least |x| a shell lands at, past where anyone can go), -> { at: [fire time of each gun], land: [[x, z] each], t: [land time each] }

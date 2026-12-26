@@ -2,7 +2,7 @@
 // battlefield (under the enemy's flak while over its half), alternating with the other side's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { airWar, jetAt, AIRWAR } from '../shared/airwar.js';
 
 test('sorties cross the battlefield high up, alternating sides, without a jump', () => {

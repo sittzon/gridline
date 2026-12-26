@@ -10,7 +10,7 @@ import { QualityGovernor, deviceProfile } from '../../../quality/index.js';
 import { renderSize, deviceClass } from '../../../gfx/device.js';
 import { FrameProfiler } from '../../../devtools/profiler.js';
 import { lerp, lerpAngle } from '../../../core/math.js';
-import { TICK_MS, SNAPSHOT_EVERY, E, BTN, ARENA, BLOCKS, rayBlocks } from '../shared/game.js';
+import { TICK_MS, E, BTN, ARENA, BLOCKS, rayBlocks } from '../shared/game.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#view'), g = canvas.getContext('2d');

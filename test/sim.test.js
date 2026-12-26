@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { seededLevel, levelDefinition } from '../shared/levels.js';
 import { mulberry32 } from '../fieldkit/core/math.js';
 import { MapFiles } from '../server/maps.js';
@@ -366,7 +366,7 @@ test('classes: medic heals and revives, engineer repairs, squad spawn lands next
 });
 
 test('bridges: roads cross water on supported decks vehicles can drive on; destroyed piers drop the span', async () => {
-  const { BRIDGE_CLEAR, damageBox, supportCosts } = await import('../shared/map.js');
+  const { damageBox, supportCosts } = await import('../shared/map.js'), { BRIDGE_CLEAR } = await import('../shared/gen/roads.js');
   const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');
   const m = createMap(1337);
   assert.ok(m.bridges.length > 0, 'roads over the river get bridges');
@@ -1172,7 +1172,7 @@ test('biomes: every generated level has one from its seed (only built ones are p
 });
 
 test('a bridge high over a gorge stands on struts raking out to its walls, not on piers from the floor', async () => {
-  const { supportCosts, settleStructures, destroyBox, STRUT } = await import('../shared/map.js');
+  const { supportCosts, settleStructures, destroyBox } = await import('../shared/map.js'), { STRUT } = await import('../shared/gen/roads.js');
   const m = createMap(levelDefinition('21'));   // (alpine summer: a 75 m span 72 m over the gorge's floor)
   const br = m.bridges.reduce((a, b) => (Math.max(...a.tops) > Math.max(...b.tops) ? a : b));
   assert.ok(br.piers.length > 0 && br.piers.every((id) => m.boxes[id].strut), 'every support of the high bridge is a strut');
@@ -1279,7 +1279,6 @@ test('alpine winter: frozen water carries soldiers, vehicles and bullets (no bui
 });
 
 test('cable cars: one up to each mast, clear of the ground all the way, cabins that ride them and can be boarded', async () => {
-  const { CABLE } = await import('../shared/map.js');
   const { VT, VDEF, gondolaCycle, gondolaPlace, stepVehicle, createVehicle } = await import('../shared/vehicles.js');
   for (const lvl of ['133@alpineWinter', '12@alpineWinter', '1337@alpineWinter', '7@alpineWinter', '8@alpineWinter', '2024@alpineWinter']) {
     const m = createMap(lvl);

@@ -7,13 +7,11 @@
 // there). In the desktop app the code is the app's own, shown only on its own pages (public/js/profile.js canSeeCode).
 import { profile } from './profile.js';
 import { drawQr } from '/fieldkit/client/qr.js';
-import { levelLabel } from '/shared/levels.js';
+import { esc, mapName, copyNow } from './page.js';
 
 const CLASSES = ['Rifleman', 'Medic', 'Engineer'];
 const COUNT_NAMES = { heads: 'Headshots', knife: 'Knife kills', vehicles: 'Vehicles destroyed', revives: 'Revives', healed: 'Health given', repaired: 'Repairs', resupplies: 'Ammo given', spots: 'Spots', masts: 'Masts toppled' };
-const mapName = (k) => { try { return levelLabel(/^\d+$/.test(k) ? Number(k) : k); } catch { return String(k); } };
 
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 let last = { at: 0, data: null };
 const ui = { reveal: false, qr: false, use: false, renew: false, msg: '' };   // shared by the title's card and the menu's
 let current = { name: '', home: false };
@@ -103,20 +101,6 @@ function wire(card) {
   for (const b of card.querySelectorAll('[data-act]')) b.addEventListener('click', (e) => { e.preventDefault(); act(b.dataset.act, card); });
   const input = card.querySelector('[data-in="code"]');
   input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); act('useGo', card); } e.stopPropagation(); });
-}
-
-// Copy text in the tap that asked for it, the old way: a selected text field and the browser's own copy command. It
-// works where navigator.clipboard doesn't - a page over plain http (a LAN game: the clipboard API is for secure pages
-// only) and iPhones - and leaves the page as it was. -> false if the browser refused
-function copyNow(text) {
-  const t = document.createElement('textarea');
-  t.value = text; t.readOnly = true;
-  t.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px';   // (16px: iOS doesn't zoom to it)
-  document.body.append(t);
-  let ok = false;
-  try { t.focus(); t.select(); t.setSelectionRange(0, text.length); ok = document.execCommand('copy'); } catch { ok = false; }
-  t.remove();
-  return ok;
 }
 
 // the title's "Played before?": the card open at its code entry

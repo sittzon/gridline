@@ -4,6 +4,7 @@
 // (skijumpSite); nothing collides with it.
 
 import { farGround } from './skirt.js';
+import { edgeMean } from './scenery.js';
 
 // the inrun: `run` m long in plan, falling at `deg` to the knee, then the take-off table's last `table` m at `tdeg`; its
 // lip `lip` m over the ground; the top of its tower `tower` m over the ground there; the hill falling at least `fall` m
@@ -27,9 +28,7 @@ export function inrunProfile() {
 export function skijumpSite(map, telescope = null) {
   if (map.biome !== 'alpineWinter' || !map.skirt || !map.hqs) return null;
   const S = SKIJUMP, E = map.half + map.skirt.width, prof = inrunProfile(), drop = -prof[prof.length - 1][1];
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => farGround(map, x, z, mean);
   const sides = telescope ? [-telescope.side, telescope.side] : [1, -1];   // (away from the telescope if it can)
   let best = null;

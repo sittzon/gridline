@@ -2,7 +2,6 @@
 // run. Movement is deterministic (the same inputs give the same positions on both), so the client predicts its own
 // player and the server's snapshots only correct it; shooting is decided by the server alone.
 import { clamp } from '../../../core/math.js';
-import { Writer } from '../../../wire/codec.js';
 
 export const VERSION = 2;          // bump on any change to the messages or to step(): an old client is told to reload
 export const TICK_RATE = 60, TICK_MS = 1000 / TICK_RATE, DT = 1 / TICK_RATE;

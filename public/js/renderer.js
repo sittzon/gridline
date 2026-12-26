@@ -753,6 +753,27 @@ function noiseTable() {
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = (y * N + x) * 4, r = (x + 1) & 255, u = ((y + 1) & 255) * N; D[o] = h[y * N + x]; D[o + 1] = h[y * N + r]; D[o + 2] = h[u + x]; D[o + 3] = h[u + r]; }
   return D;
 }
+// what the geometry is made with: a vertex array bound, a buffer filled, a float attribute pointed at the buffer bound
+const makers = (gl) => ({
+  mkVAO: () => { const v = gl.createVertexArray(); gl.bindVertexArray(v); return v; },
+  buf: (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; },
+  attr: (loc, size, stride, off, div = 0) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(loc, div); },
+});
+// an S x S map of one byte a texel into tex (made if there's none), smooth and clamped
+function uploadMask(gl, tex, S, data) {
+  tex ||= gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+// a tree's instance into D at o, with `share` of its cards
+function putTree(D, o, t, share) {
+  D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15);   // (how burnt, in whole steps over the seed's fraction: TREE_VS)
+  D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fall > 0 ? t.fallDir : 1 - share;   // (a standing tree's last: the share of its cards left out)
+}
 export class Renderer {
   constructor(canvas, map, qualityName = 'high', title = false) {
     this.passRest = new PassRest(PASS_OFF);
@@ -1272,7 +1293,7 @@ export class Renderer {
     // every sampler on a unit of its own, nothing bound there (samplers of two kinds on one unit - all start on 0 - is
     // an error that skips the draw); their values are put back after
     const SAMPLERS = new Set([gl.SAMPLER_2D, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_ARRAY, gl.INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_2D]);
-    const keep = [], max = gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS);
+    const keep = [], max = this.maxUnits ??= gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS);
     let unit = 16;
     for (let i = 0, n = gl.getProgramParameter(p.p, gl.ACTIVE_UNIFORMS); i < n; i++) {
       const info = gl.getActiveUniform(p.p, i);
@@ -1280,7 +1301,7 @@ export class Renderer {
       const base = info.name.replace(/\[0\]$/, '');
       for (let e = 0; e < info.size && unit < max; e++) {   // (an array of samplers: each element its own unit)
         const loc = gl.getUniformLocation(p.p, info.size > 1 ? `${base}[${e}]` : info.name);
-        if (loc) { keep.push([loc, gl.getUniform(p.p, loc)]); gl.uniform1i(loc, unit++); }
+        if (loc) { keep.push(loc); gl.uniform1i(loc, unit++); }   // (a program never drawn with: all of them still on unit 0)
       }
     }
     // integer vertex inputs (the soldiers' bone indices) need integer generic values with no array behind them
@@ -1297,7 +1318,7 @@ export class Renderer {
     if (blend) gl.disable(gl.BLEND);
     for (const [loc, v] of attrs) { if (v instanceof Int32Array) gl.vertexAttribI4i(loc, ...v); else if (v instanceof Uint32Array) gl.vertexAttribI4ui(loc, ...v); else gl.vertexAttrib4f(loc, ...v); }   // (as they were: a disabled float input keeps its value - attribute 7's AO of 1)
     gl.bindVertexArray(null);
-    for (const [loc, v] of keep) gl.uniform1i(loc, v);
+    for (const loc of keep) gl.uniform1i(loc, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return name;
   }
@@ -1306,9 +1327,7 @@ export class Renderer {
   buildGeometry() {
     const gl = this.gl, map = this.map;
     this.grassField = new GrassField(gl);
-    const mkVAO = () => { const v = gl.createVertexArray(); gl.bindVertexArray(v); return v; };
-    const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
-    const attr = (loc, size, stride, off, div = 0) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(loc, div); };
+    const { mkVAO, buf, attr } = makers(gl);
 
     this.buildTerrain();
 
@@ -1645,9 +1664,7 @@ export class Renderer {
   // size loads)
   buildTerrain() {
     const gl = this.gl, map = this.map;
-    const mkVAO = () => { const v = gl.createVertexArray(); gl.bindVertexArray(v); return v; };
-    const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
-    const attr = (loc, size, stride, off, div = 0) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(loc, div); };
+    const { mkVAO, buf, attr } = makers(gl);
     if (this.terrain) {
       const T = this.terrain;
       gl.deleteVertexArray(T.vao); gl.deleteVertexArray(T.vaoFull); gl.deleteBuffer(T.vb); gl.deleteBuffer(T.ib); gl.deleteBuffer(T.ibFull);
@@ -2062,14 +2079,7 @@ export class Renderer {
         if (v > data[j * S + i]) data[j * S + i] = v;
       }
     }
-    if (!this.iceTex) this.iceTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.iceTex);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, data);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.iceTex = uploadMask(gl, this.iceTex, S, data);
   }
 
   // Foam round what stands in the water (3e): the boxes crossing the waterline - bridge piers and struts, jetty piles,
@@ -2099,14 +2109,7 @@ export class Renderer {
         if (v > data[j * S + i]) data[j * S + i] = v;
       }
     }
-    if (!this.contactTex) this.contactTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.contactTex);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, data);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.contactTex = uploadMask(gl, this.contactTex, S, data);
   }
 
   // A bake's program, taken out of the table (it is freed after the bake). Compiled at page load with the rest; a
@@ -2255,11 +2258,13 @@ export class Renderer {
   }
   // 16x anisotropic filtering on the mipmapped textures seen at grazing angles (ground detail, soldiers, leaves): no
   // measurable cost over 8x (BF.bench, M1 Pro), and the ground and uniforms stay sharp further out
-  setAniso(n = 16) {
+  setAniso(n = 16, only = null) {   // (only: one texture just made)
     const gl = this.gl, ext = gl.getExtension('EXT_texture_filter_anisotropic');
     if (!ext) return;
-    const a = this.anisoLevel = Math.min(n, gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
-    for (const t of this.anisoTex || []) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameterf(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, a); }
+    // (asked once: an answer from the GPU's process waits for all it has been given to do, and asked again for each vehicle's
+    // map as it came in, it had held the page ~120 ms a load on an M1)
+    const a = this.anisoLevel = Math.min(n, this._maxAniso ??= gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
+    for (const t of only ? [only] : this.anisoTex || []) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameterf(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, a); }
   }
 
   // ---------------- ground FX (tracks / scorch / churn) ----------------
@@ -2454,8 +2459,7 @@ export class Renderer {
     { if (!this.sortedBuf || this.sortedBuf.length < n * S) this.sortedBuf = new Float32Array(Math.ceil(n * 1.1) * S);   // (kept: sorted into, not made anew per rebuild)
       if (!sl.perm || sl.perm.length < n) { sl.perm = new Int32Array(Math.ceil(n * 1.1)); sl.cellOf = new Int32Array(Math.ceil(n * 1.1)); }
       // largest first in each cell, by what each covers (a thin piece counts as thin): cullStatic takes only what's big
-      // enough to see (sizeMeasure 'diameter': by bounding sphere, the cautious measure, to compare). buildSizedCells:
-      // buildCells then sortCellsBySize in one, the same result with one copy of each instance and no sort per cell
+      // enough to see (sizeMeasure 'diameter': by bounding sphere, the cautious measure, to compare)
       this.cellMeasure = this.sizeMeasure === 'diameter' ? diameter : shownSize;
       const own = this.cellMeasure, tk = 1 / (TRIM_K[this.qualityName] || 1);
       this.trimMeasure = tk < 1 ? (d, o) => { const v = own(d, o); return v < TRIM_SIZE ? v * tk : v; } : own;
@@ -2568,10 +2572,13 @@ export class Renderer {
   boxLook(b, L) {
     const S = BOX_STRIDE, m = this.lookM || (this.lookM = mat4.create()), map = this.map;
     const f = b.fr === undefined ? null : map.frames[b.fr], lo = f ? b.lmin : b.min, hi = f ? b.lmax : b.max;   // a turned building's box: its own box, turned (shared/frames.js)
-    if (b.kind === KIND.GLASS) {
+    const put = (r, g, bl, mat) => {   // (as a plain box of one colour)
       mat4.compose(m, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, 0, 0, 0, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
       if (f) matrixToWorld(m, f);
-      L.inst.set(m, b.id * S); L.inst.set([0.55, 0.62, 0.6, MAT.WINDOW + (f ? turnCode(f) : 0)], b.id * S + 16);
+      L.inst.set(m, b.id * S); L.inst.set([r, g, bl, mat + (f ? turnCode(f) : 0)], b.id * S + 16);
+    };
+    if (b.kind === KIND.GLASS) {
+      put(0.55, 0.62, 0.6, MAT.WINDOW);
       return 3;
     }
     if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || b.railDeck) return 0;   // (railDeck: the railway's deck slabs, drawn along the line by drawTrack) trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
@@ -2580,9 +2587,7 @@ export class Renderer {
       const c = this.writeBags(b, tmp, 0, m);
       L.bags.set(b.id, tmp.slice(0, c * S));
       // and its plain box, for far off (cullStatic, BAG_FAR)
-      mat4.compose(m, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, 0, 0, 0, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
-      if (f) matrixToWorld(m, f);
-      L.inst.set(m, b.id * S); L.inst.set([0.56, 0.5, 0.35, MAT.SANDBAG + (f ? turnCode(f) : 0)], b.id * S + 16);
+      put(0.56, 0.5, 0.35, MAT.SANDBAG);
       return 2;
     }
     const data = L.inst, n = b.id;
@@ -3933,7 +3938,7 @@ export class Renderer {
   setSheet(name, kind, img) {
     const gl = this.gl, S = this.sheets.get(name) || { ...this.sheetBlank() }, old = S[kind];
     S[kind] = this.uploadMap(img, kind === 'albedo');
-    (this.anisoTex ||= []).push(S[kind]); this.setAniso();
+    (this.anisoTex ||= []).push(S[kind]); this.setAniso(16, S[kind]);
     if (old !== this.sheetBlank()[kind]) { this.anisoTex = this.anisoTex.filter((t) => t !== old); gl.deleteTexture(old); }
     this.sheets.set(name, S);
   }
@@ -4078,9 +4083,7 @@ export class Renderer {
   }
   // a tree's instance in a mesh's list, with `share` of its cards
   layTree(m, t, share) {
-    const D = m.data, o = m.count++ * TREE_STRIDE;
-    D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15);   // (how burnt, in whole steps over the seed's fraction: TREE_VS)
-    D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fall > 0 ? t.fallDir : 1 - share;   // (a standing tree's last: the share of its cards left out)
+    putTree(m.data, m.count++ * TREE_STRIDE, t, share);
   }
   // the size on screen a tree needs to be among the `budget` largest (trees, or bushes) in view: the cut
   foliageCut(V, n, bush, budget) {
@@ -4117,10 +4120,7 @@ export class Renderer {
           if (Math.abs(t.x - cx) > R + t.h || Math.abs(t.z - cz) > R + t.h) continue;
           if (f.type === 3 && (t.x - cam[0]) ** 2 + (t.z - cam[2]) ** 2 > maxD * maxD) continue;
         }
-        const m = toNear ? near : far;
-        const D = m.data, o = (toNear ? nn++ : nf++) * TREE_STRIDE;
-        D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15);   // (how burnt, in whole steps over the seed's fraction: TREE_VS)
-        D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fall > 0 ? t.fallDir : 0;
+        putTree(toNear ? near.data : far.data, (toNear ? nn++ : nf++) * TREE_STRIDE, t, 1);
       }
       }
       near.scount = nn; far.scount = nf;

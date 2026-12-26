@@ -3,7 +3,7 @@
 // winched up before the slot ends; the fighter's run dives at it from over the battlefield; none on the archipelago.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { drawnGround } from '../shared/skirt.js';
 import { kiteSites, kiteAt, kiteStart, fighterAt, observerAt, KITE } from '../shared/kiteballoon.js';
 

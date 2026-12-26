@@ -3,7 +3,7 @@
 // ends; the side pressing hits more; the same on every client; none on the archipelago.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { armourSite, armourBout, tankAt, ARMOUR } from '../shared/armour.js';
 
 test('a tank clash past the edge: bouts of tanks rolling up, trading fire and pulling back', () => {

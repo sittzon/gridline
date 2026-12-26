@@ -22,8 +22,7 @@ export const SKIRT = {
   guard: 10,     // s outside the combat area before the server kills (on foot, any vehicle)
 };
 
-// the combat area's line and the hard limit, for a map (live or data)
-export const combatBound = (m) => m.playBound;
+// the hard limit, for a map (live or data): the combat area's line is its playBound
 export const hardBound = (m) => (m.skirt ? m.half + m.skirt.width - SKIRT.margin : m.playBound);
 export const outsideCombat = (m, x, z) => Math.abs(x) > m.playBound || Math.abs(z) > m.playBound;
 

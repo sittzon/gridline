@@ -2,7 +2,7 @@
 // end of the oil field's export line; solid, its colliders in the live map; its flare's tip over its stack.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { refinerySite, exportLine, REFINERY } from '../shared/refinery.js';
 

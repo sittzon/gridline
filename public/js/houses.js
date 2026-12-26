@@ -28,14 +28,7 @@ function houseDetailAt(map) {
   const boxAt = (deps, x0, y0, z0, x1, y1, z1, col, mat, info = 0) => put(deps, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0), col, mat, info);
   // a beam from p0 to p1 with a tx x tz section, its x side facing `face`
   const beam = (deps, p0, p1, tx, tz, col, mat, face = null) => {
-    const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2], L = Math.hypot(dx, dy, dz) || 1e-3;
-    const yx = dx / L, yy = dy / L, yz = dz / L;
-    let xx, xy, xz;
-    if (face) { const k = face[0] * yx + face[1] * yy + face[2] * yz; xx = face[0] - k * yx; xy = face[1] - k * yy; xz = face[2] - k * yz; }
-    else { const [rx, ry] = Math.abs(yy) > 0.9 ? [1, 0] : [0, 1]; xx = ry * yz; xy = -rx * yz; xz = rx * yy - ry * yx; }
-    const xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
-    const zx = xy * yz - xz * yy, zy = xz * yx - xx * yz, zz = xx * yy - xy * yx;
-    seg.set([xx * tx, xy * tx, xz * tx, 0, dx, dy, dz, 0, zx * tz, zy * tz, zz * tz, 0, (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2, 1]);
+    mat4.between(seg, p0, p1, tx, tz, face);
     const a = new Float32Array(BOX_STRIDE); a.set(seg); a.set([...col, mat], 16); out.push({ deps, a });
   };
 

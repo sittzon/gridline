@@ -8,7 +8,7 @@ import { createPlayerState, resetLoadout, stepPlayer, pelletDirection, shotSeed 
 import { Game } from '../server/game.js';
 import { TICK_RATE } from '../shared/constants.js';
 import { Writer, Reader, writeSelf, readSelf, quantizeInput } from '../shared/protocol.js';
-import { PRIMARIES, LOADOUTS, primaryFor, weaponIn, WEAPONS, BTN, DT, CLASS, KW, KW_NAMES, SLOT, SLOT_ORDER, GRENADE, OPTICS, GRIPS, MUZZLES, attByte, attParts, attachFor, primaryWith } from '../shared/constants.js';
+import { PRIMARIES, LOADOUTS, primaryFor, weaponIn, WEAPONS, BTN, DT, CLASS, KW, KW_NAMES, SLOT, SLOT_ORDER, GRENADE, OPTICS, GRIPS, attByte, attParts, attachFor, primaryWith } from '../shared/constants.js';
 
 test('each class has three or four primaries of its own, the first the default; anything else falls back to it', () => {
   for (const c of [CLASS.RIFLEMAN, CLASS.MEDIC, CLASS.ENGINEER]) {

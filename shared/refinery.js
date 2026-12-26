@@ -34,10 +34,9 @@ export function refinerySite(map) {
   const fix = ex ? { sides: [ex.side], cxs: [ex.x + ex.side * R.inlet[0]] } : {};
   const site = edgeSite(map, { d0: R.d0, d1: R.d1, step: R.step, along: R.along, hx: 140, hz: 50, ...fix });
   if (!site) return null;
-  const { side, cx, cz, at, low, ground } = site, F = R.foot, parts = [];
+  const { side, cx, cz, at, low, high } = site, F = R.foot, parts = [];
   // each part stands on the highest ground under it (the dunes would bury it otherwise), on a concrete plinth down to
   // the lowest (`foot`): y is its model's foot (its own foundation F m tall), pr the plinth's half-size
-  const high = (x, z, r) => { let m = -Infinity; for (let a = 0; a < 16; a++) for (const k of [0, 0.6, 1]) m = Math.max(m, ground(x + Math.cos(a / 16 * Math.PI * 2) * r * k, z + Math.sin(a / 16 * Math.PI * 2) * r * k)); return m; };
   const put = (kind, lx, lz, r, extra = {}) => { const [x, z] = at(lx, lz); parts.push({ kind, x, z, y: high(x, z, r) + 0.2 - F, foot: low(x, z, r) - F, pr: r, ...extra }); };
   for (const [lx, lz, s] of R.columns) put('column', lx, lz, R.COL[0] * s + 2, { s, r: R.COL[0] * s, h: R.COL[1] * s });
   for (const [lx, lz] of R.spheres) put('sphere', lx, lz, R.SPH[0], { s: 1, r: R.SPH[0], h: R.SPH[1] + R.SPH[0] });

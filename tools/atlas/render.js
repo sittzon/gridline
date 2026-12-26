@@ -4,7 +4,8 @@
 import { deflateSync } from 'node:zlib';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { generateMap, liveMap, WATER_LEVEL, landmarks, SIGNATURE } from '../../shared/map.js';
+import { liveMap, WATER_LEVEL, landmarks, SIGNATURE } from '../../shared/map.js';
+import { generateMap } from '../../shared/mapgen.js';
 import { levelDefinition, levelLabel, isSavedMap, savedMapName } from '../../shared/levels.js';
 import { decodeMap, encodeMap } from '../../shared/mapfile.js';
 import { strikeLayout } from '../../shared/gen/base.js';

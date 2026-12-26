@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });   // (the browser's absolute imports)
 const { RoomLight, W, PER, FLOOR, STEP, half } = await import('../public/js/roomlight.js');
-const { generateMap, liveMap } = await import('../shared/map.js');
+const { liveMap } = await import('../shared/map.js'), { generateMap } = await import('../shared/mapgen.js');
 const { toWorldX, toWorldZ } = await import('../shared/frames.js');
 
 const map = liveMap(generateMap(1337)), turned = liveMap(generateMap(28));

@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });   // (the browser's absolute imports)
 globalThis.window ??= globalThis;
 const { padSquares, Renderer, PAD_KIND } = await import('../public/js/renderer.js'), SH = await import('../public/js/shaders.js');
-const { generateMap } = await import('../shared/map.js');
+const { generateMap } = await import('../shared/mapgen.js');
 
 const at = (D, size, x, z) => { const N = Math.ceil(size / SH.PAD_CELL), o = (Math.floor((z + size / 2) / SH.PAD_CELL) * N + Math.floor((x + size / 2) / SH.PAD_CELL)) * 4; return [...D.slice(o, o + 4)].filter(Boolean).map((v) => v - 1); };
 

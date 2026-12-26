@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { promisify } from 'node:util';
 import { brotliCompress, gzip, constants as zc } from 'node:zlib';
-import { generateMap, liveMap } from '../shared/map.js';
+import { liveMap } from '../shared/map.js';
+import { generateMap } from '../shared/mapgen.js';
 import { encodeMap, decodeMap } from '../shared/mapfile.js';
 import { strikeLayout } from '../shared/gen/base.js';
 

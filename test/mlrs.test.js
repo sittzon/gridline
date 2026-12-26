@@ -3,7 +3,7 @@
 // archipelago.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { mlrsSites, mlrsSalvo, rocketAt, MLRS } from '../shared/mlrs.js';
 
 test('launchers behind each HQ, salvos into the enemy rear', () => {

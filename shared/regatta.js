@@ -5,17 +5,12 @@
 
 import { drawnGround } from './skirt.js';
 import { carrierCourses } from './carrier.js';
+import { edgeMean, stream } from './scenery.js';
 
 // n: yachts; out: the course's middle past the carriers' line (its first carrier's: the wind farm's side); a: half its
 // straights' length, b: its turns' radius; lane: how far apart the yachts sail abreast (m, either side of the line);
 // speed (m/s); gap: between yachts along the course (m); deep: the sea floor under it at least this far down
 export const REGATTA = { n: 6, out: 135, a: 300, b: 45, lane: 9, speed: 5.5, gap: 70, deep: -3, along: 220 };
-
-// a small seeded stream (the map's seed and a salt): the same on every client
-function stream(seed, salt) {
-  let a = (Math.floor(seed * 2654435761) ^ (salt * 40503)) >>> 0;
-  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
 
 // -> null (not the archipelago, or no open water), or { cx, cz (its middle), dir (1: round it counter-clockwise from
 // above), len (m a lap), yachts: [{ off (m along the course at t 0), lane (m across), col (index) }] }
@@ -23,10 +18,7 @@ export function regattaCourse(map) {
   if (map.biome !== 'islands' || !map.skirt) return null;
   const R = REGATTA, C = carrierCourses(map)[0];
   if (!C) return null;
-  const E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   const rnd = stream(map.seed ?? 0, 727), cz = C.side * (C.D + R.out), want = (rnd() * 2 - 1) * R.along;
   let cx = null;

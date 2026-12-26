@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mat4 } from '../core/math.js';
-import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds, sortCellsBySize, cellTake, fitsSlot, shownSize, cullCellsBigFirst, overLand, cellReach, castCells, buildSizedCells } from '../gfx/cull.js';
+import { extractPlanes, sphereVisible, cullCells, cellContainsInstance, refitCellBounds, cellTake, diameter, fitsSlot, shownSize, cullCellsBigFirst, overLand, cellReach, castCells, buildSizedCells } from '../gfx/cull.js';
+import { plainSizedCells } from './cells-ref.js';
 import { cubeGeometry, cornerGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry } from '../gfx/geometry.js';
 import { renderSize, resScale } from '../gfx/device.js';
 import { snapRefresh } from '../quality/pacer.js';
@@ -29,11 +30,10 @@ test('cells: instances grouped by cell, culled whole, runs copied in order', () 
   const S = 20, pts = [[5, 5], [70, 5], [6, 6], [-40, 10], [71, 4]], n = pts.length;
   const data = new Float32Array(n * S);
   pts.forEach(([x, z], i) => { const o = i * S; data[o] = data[o + 5] = data[o + 10] = 1; data[o + 15] = 1; data[o + 12] = x; data[o + 14] = z; data[o + 16] = i; });
-  const { sorted, cells } = buildCells(data, n, S, 32);
+  const { sorted, cells } = buildSizedCells(data, n, S, 32, new Float32Array(n * S));
   assert.equal(cells.length, 3);
   assert.deepEqual(cells.map((c) => c.n).sort(), [1, 2, 2]);
   for (const c of cells) for (let j = c.off; j < c.off + c.n; j++) assert.equal(Math.floor(sorted[j * S + 12] / 32), Math.floor(c.c[0] / 32), 'a cell holds its own instances');
-  assert.deepEqual([...data], [...sorted], 'data reordered in place');
   const dst = new Float32Array(n * S);
   const all = cullCells(cells, sorted, dst, S, () => true);
   assert.equal(all, n); assert.deepEqual([...dst], [...sorted]);
@@ -46,7 +46,7 @@ test('cells: perm says where each instance landed', () => {
   const S = 20, pts = [[5, 5], [70, 5], [6, 6], [-40, 10], [71, 4]], n = pts.length;
   const data = new Float32Array(n * S);
   pts.forEach(([x, z], i) => { const o = i * S; data[o + 12] = x; data[o + 14] = z; data[o + 16] = i; });
-  const perm = new Int32Array(n), { sorted } = buildCells(data, n, S, 32, new Float32Array(n * S), perm);
+  const perm = new Int32Array(n), { sorted } = buildSizedCells(data, n, S, 32, new Float32Array(n * S), perm);
   for (let i = 0; i < n; i++) assert.equal(sorted[perm[i] * S + 16], i, `instance ${i} is at perm[${i}]`);
   assert.equal(new Set(perm).size, n, 'one slot each');
 });
@@ -56,8 +56,7 @@ test('cells: sorted by size, largest first; perm follows; only what is big enoug
   const S = 20, boxes = [[5, 0.1], [6, 4], [7, 0.5], [70, 2], [8, 1]], n = boxes.length;
   const data = new Float32Array(n * S);
   boxes.forEach(([x, w], i) => { const o = i * S; data[o] = data[o + 5] = data[o + 10] = w; data[o + 15] = 1; data[o + 12] = x; data[o + 14] = 5; data[o + 16] = i; });
-  const perm = new Int32Array(n), { sorted, cells } = buildCells(data, n, S, 32, new Float32Array(n * S), perm);
-  sortCellsBySize(sorted, cells, S, n, perm);
+  const perm = new Int32Array(n), { sorted, cells } = buildSizedCells(data, n, S, 32, new Float32Array(n * S), perm);
   for (let i = 0; i < n; i++) assert.equal(sorted[perm[i] * S + 16], i, `instance ${i} is still at perm[${i}]`);
   const near = cells.find((c) => c.n === 4);
   assert.deepEqual([...near.sizes].map((v) => +(v / Math.sqrt(3)).toFixed(2)), [4, 1, 0.5, 0.1], 'largest first');
@@ -79,8 +78,7 @@ test('cells: shownSize counts a thin piece as thin and a flat one by its face', 
   assert.ok(Math.abs(shownSize(box(2, 0, 0.5), 0) - 1) < 1e-6, 'a flat panel: its face');
   const S = 20, data = new Float32Array(2 * S);
   data.set(box(4, 0.05, 0.05), 0); data.set(box(0.5, 0.5, 0.5), S); data[15] = data[S + 15] = 1;
-  const { sorted, cells } = buildCells(data, 2, S, 32);
-  sortCellsBySize(sorted, cells, S, 2, null, shownSize);
+  const { sorted } = buildSizedCells(data, 2, S, 32, new Float32Array(2 * S), null, shownSize);
   assert.equal(sorted[0], 0.5, 'the half-metre cube shows more than the 4 m rod');
 });
 
@@ -92,7 +90,7 @@ test('cells: a patched piece can reach a different cell without being culled', (
     data[o + 12] = x;
     data[o + 15] = 1;
   }
-  const { sorted, cells: [cell, other] } = buildCells(data, 3, S);
+  const { sorted, cells: [cell, other] } = buildSizedCells(data, 3, S, 32, new Float32Array(3 * S));
   const original = { c: cell.c.slice(), r: cell.r };
   const otherCenter = other.c;
   const moved = sorted.subarray(S, 2 * S);
@@ -133,8 +131,7 @@ test('snapRefresh: an interval snaps to the nearest display rate within 5%, else
   assert.equal(snapRefresh(13.5), 1000 / 75, 'the nearest: 75 Hz, not 72');
 });
 
-test('buildSizedCells: the same sorted instances, cells, sizes and perm as buildCells then sortCellsBySize', async () => {
-  const { buildSizedCells } = await import('../gfx/cull.js');
+test('buildSizedCells: the same sorted instances, cells, sizes and perm as the plain way of it (cells-ref.js)', () => {
   const S = 20, n = 5000, data = new Float32Array(n * S);
   let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
   for (let i = 0; i < n; i++) {
@@ -143,11 +140,10 @@ test('buildSizedCells: the same sorted instances, cells, sizes and perm as build
     data[o + 12] = (rnd() - 0.5) * 900; data[o + 13] = rnd() * 20; data[o + 14] = (rnd() - 0.5) * 900; data[o + 15] = 1; data[o + 16] = i;
   }
   for (const measure of [undefined, shownSize]) {
-    const p1 = new Int32Array(n), a = buildCells(data, n, S, 32, new Float32Array(n * S), p1);
-    sortCellsBySize(a.sorted, a.cells, S, n, p1, measure);
+    const a = plainSizedCells(data, n, S, 32, measure || diameter);
     const p2 = new Int32Array(n), b = buildSizedCells(data, n, S, 32, new Float32Array(n * S), p2, measure);
     assert.deepEqual([...b.sorted], [...a.sorted]);
-    assert.deepEqual([...p2], [...p1]);
+    assert.deepEqual([...p2], [...a.perm]);
     assert.equal(b.cells.length, a.cells.length);
     a.cells.forEach((c, i) => { const d = b.cells[i]; assert.equal(d.off, c.off); assert.equal(d.n, c.n); assert.deepEqual(d.c, c.c); assert.equal(d.r, c.r); assert.deepEqual([...d.sizes], [...c.sizes]); });
   }
@@ -174,7 +170,7 @@ test('cells in two runs: the big ones first, and a near cell\'s small ones tried
   put(data, 0, 0, 0, -10, 4); put(data, 1, 1, 0, -10, 0.05); put(data, 2, 1, 0, -30, 0.05); put(data, 3, 0, 0, -31, 2);
   put(data, 4, 0, 0, 10, 0.5);   // behind the camera
   put(data, 5, 60, 0, -70, 1);   // another cell
-  const { sorted, cells } = buildCells(data, n, S, 64); sortCellsBySize(sorted, cells, S, n);
+  const { sorted, cells } = buildSizedCells(data, n, S, 64, new Float32Array(n * S));
   const dst = new Float32Array(n * S), P = planes(), cam = [0, 0, 0], ids = (a, b) => [...Array(b - a)].map((_, k) => dst[(a + k) * S + 16]).sort();
   const all = cullCellsBigFirst(cells, sorted, dst, S, () => true, (c) => c.n, (c) => cellTake(c, [0, 0, 500], 1000, 1.5) && c.sizes.filter((s) => s > 3).length);
   assert.deepEqual([all.n, all.big], [6, 2]);

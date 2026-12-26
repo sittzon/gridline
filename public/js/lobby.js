@@ -8,14 +8,11 @@
 // The list comes from GET /api/matches (public matches only; never a code), polled while the lobby is open.
 import { JOIN } from '/shared/protocol.js';
 import { kbd } from './hud.js';
-import { levelLabel } from '/shared/levels.js';
 import { biome } from '/shared/biomes.js';
+import { $, esc, mapName } from './page.js';
 
 const POLL_MS = 3000;
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const $ = (s) => document.querySelector(s);
 const hhmm = (t) => (typeof t === 'number' ? `${String(Math.floor(t)).padStart(2, '0')}:${String(Math.floor((t % 1) * 60)).padStart(2, '0')}` : '--:--');
-const label = (key) => { try { return levelLabel(key); } catch { return String(key).toUpperCase(); } };
 
 export class LobbyScreen {
   // hooks: watched() -> the match the title's viewer is in (net.match), watch(id), deploy(join), back()
@@ -76,14 +73,14 @@ export class LobbyScreen {
         return `<button data-id="${m.id}" class="${m.id === this.selected ? 'on' : ''}${full ? ' full' : ''}${m.id === this.loadingId ? ' loading' : ''}">`
           + `<span class="mname">${esc(m.name)}${m.commander ? ` <small class="cmd">${esc(m.commander)} [CMD]</small>` : ''}</span>`
           + `<span class="mtag">${m.humans}/${m.maxPlayers}${m.bots ? ` +${m.bots} bots` : ''}</span>`
-          + `<span class="mmap">${m.roundsToWin ? `${m.series[0]}–${m.series[1]} of ${m.roundsToWin} · ` : ''}${esc(label(m.level))} · ${esc(biome(m.biome).name.toLowerCase())}</span>`
+          + `<span class="mmap">${m.roundsToWin ? `${m.series[0]}–${m.series[1]} of ${m.roundsToWin} · ` : ''}${esc(mapName(m.level))} · ${esc(biome(m.biome).name.toLowerCase())}</span>`
           + `<span class="mscore">${m.phase === 2 ? (m.starting ? 'STARTING' : 'IN LOBBY') : m.phase === 1 ? 'ROUND OVER' : `<i class="n">${t[0]}</i> · <i class="s">${t[1]}</i>`}</span>`
           + `</button>`;
       }).join('') || '<p class="none">No matches running</p>';
       for (const b of el.querySelectorAll('button')) b.onclick = () => this.pick(Number(b.dataset.id));
     }
     const sel = rows.find((m) => m.id === this.selected);
-    $('#lobbySheet').textContent = sel?.level !== undefined ? `SHEET ${label(sel.level)} · ${hhmm(sel.time)}` : '';
+    $('#lobbySheet').textContent = sel?.level !== undefined ? `SHEET ${mapName(sel.level)} · ${hhmm(sel.time)}` : '';
     const btn = $('#lobbyJoin');
     btn.disabled = !sel || (sel.humans >= sel.maxPlayers);
     btn.innerHTML = sel && sel.humans >= sel.maxPlayers ? 'FULL' : `JOIN MATCH ${kbd('Enter')}`;

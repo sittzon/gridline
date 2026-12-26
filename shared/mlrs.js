@@ -6,6 +6,7 @@
 // clock and the seed (mlrsSalvo, rocketAt), so every client sees the same salvos. Nothing reaches the fight.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean, hash } from './scenery.js';
 
 // d0 / d1: how far past the skirt's edge the launchers may stand; along: within that of their HQ's z; step: the
 // search's grid; gap: m between the two; flat: the most the ground under them may rise and fall; clear: the radius kept
@@ -17,17 +18,13 @@ import { drawnGround } from './skirt.js';
 export const MLRS = { d0: 40, d1: 300, along: 260, step: 20, gap: 14, flat: 3, clear: 30, every: 75, rockets: 12, ripple: 0.45, speed: 95,
   arc: 0.32, spread: [90, 45], past: 120, elev: 0.9 };
 
-function hash(a, b, c, d) { const v = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719 + d * 4.581) * 43758.5453; return v - Math.floor(v); }
-
 // -> [team 0's, team 1's] (null where it has none: the archipelago, or no room), each { team, side, x, z (the middle),
 // yaw (mat4.compose's: the pods, local -Z, toward the enemy), units: [{ x, y, z }], mean }.
 // clear(x, z, r): whether a footprint of r there keeps off the other showpieces
 export function mlrsSites(map, clear = () => true) {
   if (!map.skirt || !map.hqs || map.hqs.length < 2 || map.biome === 'islands') return [null, null];
   const M = MLRS, E = map.half + map.skirt.width, hb = map.hardBound ?? E;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   return [0, 1].map((team) => {
     const hq = map.hqs[team], side = Math.sign(hq.x) || (team ? 1 : -1);

@@ -9,8 +9,10 @@ import { smoothstep, fbm } from '../../fieldkit/core/math.js';
 export const BRUSHES = ['raise', 'lower', 'smooth', 'flatten', 'restore', 'noise', 'erode', 'ramp'];
 const TALUS = 0.7;   // erode: the steepest a slope is left (rise over run: 35 degrees)
 
-export function ground(D) {
-  const N = D.res + 1, C = D.cell, half = D.half, H = D.heights;
+// a map's ground (or H, another height grid of its size): its height at a place, as the game's heightAt has it (each cell
+// two triangles), and its vertices round a point (each) or in a rectangle [x0, z0, x1, z1] and a cell round it (verts)
+export function ground(D, H = D.heights) {
+  const N = D.res + 1, C = D.cell, half = D.half, cl = (v) => Math.max(0, Math.min(D.res, v));
   return {
     N, C, half,
     at(x, z) {
@@ -23,6 +25,10 @@ export function ground(D) {
       const i0 = Math.max(0, Math.floor((x - R + half) / C)), i1 = Math.min(D.res, Math.ceil((x + R + half) / C));
       const j0 = Math.max(0, Math.floor((z - R + half) / C)), j1 = Math.min(D.res, Math.ceil((z + R + half) / C));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) fn(j * N + i, -half + i * C, -half + j * C, i, j);
+    },
+    verts(r, fn) {
+      for (let j = cl(Math.floor((r[1] + half) / C)); j <= cl(Math.ceil((r[3] + half) / C)); j++)
+        for (let i = cl(Math.floor((r[0] + half) / C)); i <= cl(Math.ceil((r[2] + half) / C)); i++) fn(j * N + i, -half + i * C, -half + j * C, i, j);
     },
   };
 }

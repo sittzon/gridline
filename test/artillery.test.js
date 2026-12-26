@@ -3,7 +3,7 @@
 // lands past where anyone can go, round the other side's battery.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
 import { artillerySites, salvo, ARTY } from '../shared/artillery.js';
 

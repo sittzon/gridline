@@ -2,25 +2,25 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
   BONUS, STRIKE,
-  BUNKER, KW_NAMES,
+  KW_NAMES
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import { passPath, rampAt, jumpTime } from '../shared/flyover.js';
 import { carrierCourses } from '../shared/carrier.js';
 import { cleanDevice } from '../shared/device.js';
 import {
-  createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift,
+  createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift
 } from '../shared/sim.js';
 import {
   VT, VW, VDEF, SEATS_MAX, CARGO_ID, isHeli, isPlane, isAir, PLANE, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
-  entryOf,
+  entryOf
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
 import { attackerFor, placeholderTargets, integrityOf, bombPoint, stickPoints, boxVolume, strikeLevel } from './strike.js';
-import { trainStart, trainStep, trainPlace, trainSolid, railCut, TRAIN_CARS, TRAIN } from '../shared/train.js';
+import { trainStart, trainStep, trainPlace, trainSolid, standsOnCar, railCut, TRAIN_CARS, TRAIN } from '../shared/train.js';
 import { SLING, liftY, stepFall, containerUnder } from '../shared/sling.js';
 import { toLocalX, toLocalZ } from '../shared/frames.js';
 import { around, clearOfVehicles, frontYaw, lookOut } from '../shared/lookout.js';
@@ -2581,9 +2581,7 @@ export class Game {
     const s = p.s;
     if (s.veh >= 0) { const v = this.vehicles[s.veh]; return !!v && !!VDEF[v.type].rail && v.line === line; }
     for (const v of this.vehicles) {
-      if (!VDEF[v.type].rail || v.line !== line || !v.alive) continue;
-      const R = TRAIN.car[v.type], dx = s.x - v.x, dz = s.z - v.z, lx = dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw), lz = -dx * Math.sin(v.yaw) - dz * Math.cos(v.yaw);
-      if (Math.abs(lx) < R.w / 2 + 0.2 && Math.abs(lz) < R.l / 2 + 0.2 && s.y > v.y + 0.7 && s.y < v.y + R.top + 1.5) return true;
+      if (VDEF[v.type].rail && v.line === line && v.alive && standsOnCar(s, v)) return true;
     }
     return false;
   }

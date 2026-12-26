@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import https from 'node:https';
 import { ClockSync } from '../tools/mocap/clock.js';
 import { createMocap } from '../tools/mocap/server.js';
-import { qrMatrix } from '../tools/mocap/qr.js';
+import { qrMatrix } from '../fieldkit/client/qr.js';
 
 test('mocap: the clock offset comes from the quickest pings', () => {
   const c = new ClockSync();
@@ -418,7 +418,7 @@ test('mocap: the desk and phone pages get every module they import', async () =>
   const importsOf = async (file, seen = new Set()) => {
     if (seen.has(file)) return seen;
     seen.add(file);
-    const src = await rf(new URL(file, dir), 'utf8');
+    const src = await rf(new URL(file === 'qr.js' ? '../../fieldkit/client/qr.js' : file, dir), 'utf8');   // (the QR code's drawing is the engine's)
     for (const m of src.matchAll(/(?:import|from)\s*\(?\s*['"]\.\/([\w-]+\.js)['"]/g)) await importsOf(m[1], seen);
     for (const m of src.matchAll(/new Worker\('([\w-]+\.js)'/g)) await importsOf(m[1], seen);
     return seen;
@@ -436,7 +436,7 @@ test('mocap: the desk and phone pages get every module they import', async () =>
 });
 
 // ----- a steadier calibration: bones held, each camera's lag, joints weighed, lenses remembered -----
-import { estimateOffsets, jointWeights, learnLens, lensMemory } from '../tools/mocap/calib.js';
+import { learnLens, lensMemory } from '../tools/mocap/calib.js';
 
 test('mocap: two cameras: with the bones held, the lens widths come out right', () => {
   for (const seed of [6, 9]) {

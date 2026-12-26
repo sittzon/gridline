@@ -2,7 +2,7 @@
 // wind farm, out of anyone's reach.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { freighterSite } from '../shared/freighter.js';
 import { windFarm } from '../shared/turbines.js';
 import { carrierCourses } from '../shared/carrier.js';

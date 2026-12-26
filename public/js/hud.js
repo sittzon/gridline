@@ -18,12 +18,12 @@ import { levelOf, xpFor, rankOf } from '/shared/ranks.js';
 // one set of timings for what moves (style.css's --t-fast / --t / --t-slow are the panels'): toasts in and out, the
 // round-end card's numbers counting, the tickets counting down
 export const MOTION = { count: 1.1, tickets: 6 };
-import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, MEDALS } from '/shared/constants.js';
+import { FLAG, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, MEDALS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
+import { $, esc } from './page.js';
 // what a squadmate's vehicle is called in the deploy list ("In Anna's tank"), by type (shared/vehicles.js VT)
 const MATE_RIDES = ['tank', 'jeep', 'helicopter', 'cable car', 'patrol boat', 'IFV', 'AA gun', 'transport helicopter', 'HMG nest', 'TOW launcher'];
 
-const $ = (s) => document.querySelector(s);
 const CLASS_NAMES = ['Rifleman', 'Medic', 'Engineer'];
 export const TEAM_CSS = ['#4aa3ff', '#ff7a2e'];
 // a lattice mast glyph: tapering legs, two cross braces and a dot for the beacon
@@ -40,6 +40,11 @@ const NO_DASH = [];
 // parse it again (a CSS parser context on its heap, ~1000 a second as the overlay switched between two fonts per flag).
 // The context's state resets with its size and comes back with restore(): fontLost() after either
 export function setFont(ctx, f) { if (ctx.glFont !== f) { ctx.font = f; ctx.glFont = f; } }
+// text outlined in black, legible against sky and grass alike; and the four corners of a bracket round (x, y), s out to each
+function inked(ctx, t, x, y, col) { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(t, x, y); ctx.fillStyle = col; ctx.fillText(t, x, y); }
+function bracket(ctx, x, y, s) {
+  for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(x + i * s, y + j * s * 0.5); ctx.lineTo(x + i * s, y + j * s); ctx.lineTo(x + i * s * 0.5, y + j * s); }
+}
 export function fontLost(ctx) { ctx.glFont = null; }
 function cableLine(ctx, a, b, col, w, cabins = []) {
   canvasState(ctx);
@@ -140,7 +145,6 @@ const markColor = (kind, order) => order ? '#f2c14e' : kind === CALLOUT.DANGER ?
 const MARK_GLYPH = ['◇', '!', '+', '⚒', '➤', '⛨', '✚', '▤', '◉', '⌂'];
 const NEUTRAL = '#d8d8d8';
 const ownerCss = (o) => (o < 0 ? NEUTRAL : TEAM_CSS[o]);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // map grid reference: 10 m squares, easting + northing (2 digits each), like a field map ("4417")
 export function gridRef(x, z) {
   const e = Math.floor((x + MAP_SIZE / 2) / 10), n = Math.floor((MAP_SIZE / 2 - z) / 10);
@@ -506,7 +510,7 @@ export class Hud {
   // and a mark on the ground under the hook, with what's left to do (LOWER 3 m RIGHT); carrying one, the ground where
   // it would land if let go now - green safe, amber damaged, red wrecked - and FIRE's hold to let go filling round it
   drawSlingSight(ctx, g, renderer, pt, S) {
-    const txt = (t, x, y, c) => { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(t, x, y); ctx.fillStyle = c; ctx.fillText(t, x, y); };
+    const txt = (t, x, y, c) => inked(ctx, t, x, y, c);
     setFont(ctx, '800 13px system-ui, sans-serif'); ctx.textAlign = 'center';
     if (!S.carry) {
       const col = S.ready ? '#5ee07a' : '#f2c14e';
@@ -517,7 +521,7 @@ export class Hud {
       }
       if (renderer.project(S.x, S.y, S.z, pt)) {
         const s = 20; ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath();
-        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(pt.x + sx * s, pt.y + sy * s * 0.5); ctx.lineTo(pt.x + sx * s, pt.y + sy * s); ctx.lineTo(pt.x + sx * s * 0.5, pt.y + sy * s); }
+        bracket(ctx, pt.x, pt.y, s);
         ctx.stroke();
         txt(`${S.foe ? 'ENEMY ' : ''}${S.name}`, pt.x, pt.y - s - 8, col);
         txt(S.ready ? 'HOOK READY' : S.cue, pt.x, pt.y + s + 18, col);
@@ -568,8 +572,7 @@ export class Hud {
     if (!seen) {
       const t = g.time - (B.away ?? -1e9) < 2.2 ? 'BOMBS AWAY' : B.reload ? `BAY RELOADING · ${Math.ceil(B.reload)} S` : B.on ? `ON TARGET · ${B.on.name}` : `BOMBSIGHT · ${B.look}`;
       setFont(ctx, '800 13px system-ui, sans-serif'); ctx.textAlign = 'center';
-      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(t, innerWidth / 2, innerHeight / 2 + 48);
-      ctx.fillStyle = t === 'BOMBS AWAY' ? '#ff8a3d' : col; ctx.fillText(t, innerWidth / 2, innerHeight / 2 + 48);
+      inked(ctx, t, innerWidth / 2, innerHeight / 2 + 48, t === 'BOMBS AWAY' ? '#ff8a3d' : col);
     } else {
       const x = pt.x, y = pt.y;
       ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, 14, 0, 7);
@@ -581,12 +584,12 @@ export class Hud {
       else if (B.on) lines.push([`ON TARGET · ${B.on.name}`, col]);
       else lines.push([`${B.left} BOMB${B.left === 1 ? '' : 'S'} · NO TARGET UNDER THE STICK`, col]);
       setFont(ctx, '800 13px system-ui, sans-serif'); ctx.textAlign = 'center';
-      lines.forEach(([t, c], i) => { const ly = y + 44 + i * 17; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.strokeText(t, x, ly); ctx.fillStyle = c; ctx.fillText(t, x, ly); });
+      lines.forEach(([t, c], i) => inked(ctx, t, x, y + 44 + i * 17, c));
     }
     // the target it straddles: a bracket over it
     if (B.on && !B.reload && renderer.project(B.on.x, B.on.y + 4, B.on.z, pt)) {
       const s = 18; ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath();
-      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(pt.x + sx * s, pt.y + sy * s * 0.5); ctx.lineTo(pt.x + sx * s, pt.y + sy * s); ctx.lineTo(pt.x + sx * s * 0.5, pt.y + sy * s); }
+      bracket(ctx, pt.x, pt.y, s);
       ctx.stroke();
     }
   }
@@ -795,7 +798,7 @@ export class Hud {
         ctx.globalAlpha = Math.min(1, left / 3) * (0.75 + 0.25 * Math.sin(g.time * 6));
         ctx.strokeStyle = '#ff8a3d'; ctx.lineWidth = aboard ? 2.5 : 2;
         ctx.beginPath();
-        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.moveTo(pt.x + sx * s, pt.y + sy * s * 0.5); ctx.lineTo(pt.x + sx * s, pt.y + sy * s); ctx.lineTo(pt.x + sx * s * 0.5, pt.y + sy * s); }
+        bracket(ctx, pt.x, pt.y, s);
         ctx.stroke();
         setFont(ctx, '700 11px system-ui, sans-serif'); ctx.fillStyle = '#ff8a3d'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)';
         // named only where it clears the names already drawn (nearest the crosshair first): a base's targets far off overlap

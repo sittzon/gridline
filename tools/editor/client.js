@@ -603,7 +603,6 @@ function fillPicked() {
 }
 
 // ---------------- doing things ----------------
-const atOf = (p) => itemOf(p)?.at ?? { dx: 0, dz: 0, turns: 0 };
 // a house turns to any angle in whole degrees (at.deg); R and the Turn button turn it a quarter, its knob freely
 const degOf = (at) => at?.deg ?? (at?.turns ?? 0) * 90;
 const quarter = (deg, by) => (((Math.round(deg / 90) + (by > 0 ? 1 : -1)) * 90) % 360 + 360) % 360;

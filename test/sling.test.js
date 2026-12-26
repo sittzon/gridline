@@ -308,7 +308,8 @@ test('a bot in a jeep the enemy lifts bails out once it is high enough for its p
 // ---- containers: boxes of the map that the HC-40 lifts, carries and sets down ----
 import { CARGO_ID } from '../shared/vehicles.js';
 import { E, S, readPlacement } from '../shared/protocol.js';
-import { createMap, resetMap, destroyBox, KIND } from '../shared/map.js';
+import { resetMap, destroyBox, KIND } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { MapFiles } from '../server/maps.js';
 const boxMaps = new MapFiles();
 // a battle with the first side's transport hovering over a container, and everything sent to all kept in `sent`

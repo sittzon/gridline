@@ -50,7 +50,6 @@ const DOC = {
   // NONE (removed, or a request declined) or BLOCKED; merged entry by entry, the newer kept
   friends: (v) => !!v && typeof v === 'object' && !Array.isArray(v),
 };
-export const DOC_FIELDS = Object.keys(DOC);
 export const FRIEND = 1, NONE = 0, BLOCKED = 2, MAX_FRIENDS = 200;
 // the four hex characters shown after a name (Magnus·a3f9): the key's first two bytes, as the client shows them
 export const tagOf = (pid) => Buffer.from(pid, 'base64url').subarray(0, 2).toString('hex');

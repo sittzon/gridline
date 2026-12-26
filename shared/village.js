@@ -8,6 +8,7 @@
 // burns from the server's clock (villageSalvo, houseFire), so every client sees the same. Nothing reaches the fight.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean, stream, hash, sightOver } from './scenery.js';
 
 // d0 / d1: how far past the square's edge its middle may stand (m; the skirt's edge is 150 out, hardBound 138);
 // along: within that of the front's line (the HQs' middle x); step: the search's grid; street: its street's length;
@@ -21,12 +22,6 @@ import { drawnGround } from './skirt.js';
 export const VILLAGE = { d0: 165, d1: 330, along: 200, step: 15, street: 130, houses: [10, 14], setback: [9, 12], flat: 3.5, level: 12, seen: 0.5,
   every: 30, shells: [3, 5], ripple: 0.8, spread: 5, stray: 0.3, wide: 70, catch: 0.4, burn: [100, 200], rise: 20, fade: 50, smoulder: 0.35 };
 
-function hash(a, b, c) { const v = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return v - Math.floor(v); }
-function stream(seed, salt) {
-  let a = (Math.floor(seed * 2654435761) ^ (salt * 40503)) >>> 0;
-  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-
 // clear(x, z, r): whether a footprint of r there keeps off the other showpieces (the client's). -> null (none: the
 // archipelago, or no room), or { x, z (its middle), side (+1 / -1: past which edge, along z), ux, uz (its street's way),
 // mean, houses: [{ x, y (its floor: the lowest ground under it), z, yaw (its front to the street: mat4.compose's), L
@@ -35,14 +30,12 @@ function stream(seed, salt) {
 export function villageSite(map, clear = () => true) {
   if (!map.skirt || !map.hqs || map.hqs.length < 2 || map.biome === 'islands') return null;
   const V = VILLAGE, E = map.half + map.skirt.width, half = map.half, seed = map.seed ?? 0;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   const mid = (map.hqs[0].x + map.hqs[1].x) / 2;
   const eyes = [...map.hqs, ...(map.flags || [])].map((h) => [h.x, map.heightAt(h.x, h.z) + 2, h.z]);
   const solid = (x, z) => Math.max(Math.abs(x), Math.abs(z)) < half ? map.heightAt(x, z) : g(x, z);
-  const sight = (a, b) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[2] - a[2]) / 8); for (let i = 1; i < n; i++) { const t = i / n; if (solid(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t) > a[1] + (b[1] - a[1]) * t + 1) return false; } return true; };
+  const sight = sightOver(solid, 1);
   // its street: along x (broadside to the battlefield), turned a little from the seed
   const ang = (hash(seed, 41, 7) - 0.5) * 0.5, ux = Math.cos(ang), uz = Math.sin(ang);
   const cands = [];

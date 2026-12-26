@@ -12,7 +12,7 @@
 //   node tools/model-lab/checks.js --resolved [--only <s>]  the notes marked fixed, with what was done
 //     (default: the assets with findings or feedback; --all: every one; --feedback: only those the user wrote about.
 //     The user's ratings, tags, notes and screenshots from the lab, out/notes.json, are printed under the findings.)
-import { loadChars, measureGait } from './gait.js';
+import { measureGait } from './gait.js';
 import { readModels } from '../blender/model-packs.js';
 import { readNotes, readResolved, resolveNote, reopenNote } from './notes.js';
 import { readFileSync } from 'node:fs';

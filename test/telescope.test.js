@@ -2,7 +2,7 @@
 // slews between targets on the clock, holding each a while, always above the horizon.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { telescopeSite, pointing, TELESCOPE } from '../shared/telescope.js';
 
 test('a telescope on every alpine map, high up past the skirt', () => {

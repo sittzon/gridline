@@ -6,7 +6,7 @@
 //     level: a seed or seed@biome       slug: a-z, 0-9 and dashes; the name follows it
 //   e.g. npm run save-map -- 18 south-gate   ->  maps/south-gate.glmap, played with LEVELS=map:south-gate
 import { writeFileSync, renameSync, linkSync, unlinkSync, mkdirSync } from 'node:fs';
-import { generateMap } from '../shared/map.js';
+import { generateMap } from '../shared/mapgen.js';
 import { encodeMap, decodeMap } from '../shared/mapfile.js';
 import { SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName } from '../shared/levels.js';
 import { checkMap } from '../server/mapcheck.js';

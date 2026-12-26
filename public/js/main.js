@@ -2,9 +2,9 @@
 import { Renderer, FIRST_STEPS, QUANT_MESHES, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, fitBucket, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, trainGun, trainSheet, writeTrainCar, TRAIN_LIT, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, WRECK_MIDS, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, fitBucket, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, trainGun, trainSheet, writeTrainCar, TRAIN_LIT, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, WRECK_MIDS, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
 import { Ragdoll, ragPoints } from './ragdoll.js';
-import { loadCharacters, loadFullLevel, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG } from './characters.js';
+import { loadCharacters, loadFullLevel, Rig, animate, armIK, footIK, settleBody, woundedLayer, blendFromPose, writePalette, boneMat, WHEEL_GRIP, FP_GRIP, FP_GRIP_LONG, sub as sub3, norm as unit3, cross as cross3, dot as dot3, xf as xformPt } from './characters.js';
 import { CharMaps, charMapFormat } from './charmaps.js';
 import { Sheets } from './sheets.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
@@ -13,7 +13,7 @@ import { Voices } from './voices.js';
 import { houseDetail } from './houses.js';
 import { CONES } from './beams.js';
 import { selectLights } from './lights.js';
-import { runBench, runStepBench, runReport, runLightTest, measureHere, testViews, FLOOR_CONFIGS, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
+import { runBench, runStepBench, runReport, runLightTest, measureHere, testViews, FLOOR_CONFIGS, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS  } from './bench.js';
 import { startTelemetry, telemetryWanted, deviceFacts } from './telemetry.js';
 import { cssSize } from './layout.js';
 import { HdTextures } from './hdtex.js';
@@ -36,21 +36,21 @@ import { around, frontYaw, lookOut } from '/shared/lookout.js';
 import { profile as playerProfile, takeCodeFromAddress } from './profile.js';
 import { FriendsUI, takeInviteFromAddress } from './friends.js';
 import { LeadersUI } from './leaders.js';
-import { trainSolid, railCut, railPieceAt, TRAIN } from '/shared/train.js';
+import { trainSolid, standsOnCar, railCut, railPieceAt, TRAIN } from '/shared/train.js';
 import { BARREL, propSeed, isFuel } from '/shared/barrels.js';
-import { CABLE, PIPE, RAIL, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
+import { PIPE, RAIL, pipeProfile, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, impactSurface, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early.js no longer takes a SyntaxError for a stale cache
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift, fenceAhead } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, readPlacement, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt, bermAt } from '/shared/constants.js';
+import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt  } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, turretPoint, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
-  groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
+  groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
   entryOf,
-  CARGO_ID,
+  CARGO_ID
 } from '/shared/vehicles.js';
 import { SLING as CARGO, liftY, containerUnder } from '/shared/sling.js';
 import { writeTarget, writeRadarHead, targetSig, floorOf } from './targets.js';
@@ -111,8 +111,8 @@ import { MusicTrack } from '/fieldkit/audio/music.js';
 import { icon, iconSheet } from './icons.js';
 import { wireUiSounds } from './uisound.js';
 import { xpOf } from '/shared/ranks.js';
+import { esc, $ } from './page.js';
 
-const $ = (s) => document.querySelector(s);
 const canvas = $('#gl');
 const hud = new Hud();
 const audio = new Audio();
@@ -738,6 +738,7 @@ const moverReach = (type) => { const h = VDEF[type]?.half; return h ? Math.hypot
 function drawSoldier(p, key) {
   if (renderer?.taaOn && !p.portrait && !p.shadowOnly) noteMover(key, p.x, p.y + 0.9, p.z, p.yaw || 0, 0.95);
   if (!CHARS || charFrame.rows >= 63 || window.BF?.primitiveSoldiers) {   // row 63: first-person arms
+    if (p.shadowOnly) return;   // (these meshes can't be kept to the shadow map: our own stood in front of our eyes)
     // the primitive soldier (before the characters have loaded, or past 63 in a frame): its meshes' level by distance,
     // as the characters' (soldierLod's bands; it had been 13k triangles at any distance)
     const e = G.camEye || [p.x, p.y, p.z], d = Math.hypot(p.x - e[0], p.y - e[1], p.z - e[2]), k = cpu.c.lodK;
@@ -2055,16 +2056,13 @@ function drawWires(dt, eye) {
 const oilM = mat4.create(), oilB = mat4.create(), oilC = mat4.create(), pipeM = new Float32Array(16);
 const OIL_STEEL = [0.5, 0.17, 0.09], OIL_DECK = [0.33, 0.33, 0.32], OIL_HOUSE = [0.74, 0.71, 0.62], TANK_W = [0.74, 0.72, 0.66], TANK_TRIM = [0.24, 0.24, 0.23];
 const PJ_COL = [0.62, 0.46, 0.08], PJ_DARK = [0.2, 0.2, 0.19], PJ_RED = [0.48, 0.11, 0.07], PIPE_COL = [0.42, 0.4, 0.36];
-const xformPt = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 // a matrix from basis vectors (columns X, Y, Z) and an origin
 function basis(out, X, Y, Z, T) {
   out[0] = X[0]; out[1] = X[1]; out[2] = X[2]; out[3] = 0; out[4] = Y[0]; out[5] = Y[1]; out[6] = Y[2]; out[7] = 0;
   out[8] = Z[0]; out[9] = Z[1]; out[10] = Z[2]; out[11] = 0; out[12] = T[0]; out[13] = T[1]; out[14] = T[2]; out[15] = 1;
   return out;
 }
-const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], scale3 = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const scale3 = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 // a frame whose Z runs along d (any X square to it)
 function along(d) { const Z = unit3(d), ref = Math.abs(Z[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], X = unit3(cross3(ref, Z)); return [X, cross3(Z, X), Z]; }
 const RD_X = [0, 0, 0], RD_Y = [0, 0, 0], RD_Z = [0, 0, 0], RD_T = [0, 0, 0];
@@ -2532,7 +2530,6 @@ function bunkerBlocks(b) {
   for (const id of b.boxes) { const q = map.boxes[id]; if (!q) continue; (map.alive[id] ? live : dead).push(q.min[0], q.min[1], q.min[2], q.max[0], q.max[1], q.max[2]); }
   return dead.length ? { dead, live } : null;
 }
-const bkC = new Float32Array(3);
 function bunkerPieceGone(K, M, cx, cy, cz, sx, sy, sz) {
   const x = M[0] * cx + M[4] * cy + M[8] * cz + M[12], y = M[1] * cx + M[5] * cy + M[9] * cz + M[13], z = M[2] * cx + M[6] * cy + M[10] * cz + M[14];
   const ex = (Math.abs(M[0]) * sx + Math.abs(M[4]) * sy + Math.abs(M[8]) * sz) / 2, ey = (Math.abs(M[1]) * sx + Math.abs(M[5]) * sy + Math.abs(M[9]) * sz) / 2, ez = (Math.abs(M[2]) * sx + Math.abs(M[6]) * sy + Math.abs(M[10]) * sz) / 2;
@@ -3483,9 +3480,9 @@ function resetWorldState() {
   G.staticDirty = true;   // (patched where it can be: updateStatic falls back to a rebuild in full when it can't)
 }
 
-// file: the map the server built, as it sent it. Without one (the title screen's scenery while the server's offline)
-// the level is generated here, and nothing is ever played on that.
-function initWorld(level, file = null) {
+// file: the map the server built, as it sent it. Without one (the title screen's scenery while the server's offline,
+// offlineWorld) the level is generated here, and nothing is ever played on that.
+function initWorld(level, file = null, createMap = null) {
   const first = !renderer;
   const data = file ? decodeMap(file.bytes) : null;
   map = data ? liveMap(data) : createMap(level);
@@ -3567,8 +3564,12 @@ function initWorld(level, file = null) {
   // the regatta and the freighter)
   const courses = carrierCourses(map), lanes = courses.map((C) => C.side * C.D);   // (worked out once here: three times, it had been ~5 ms of a map's load)
   carriers.map = map; carriers.list = courses.map((C) => ({ C, pose: {}, jet: {}, args: {}, launched: -1, wakeAcc: 0 }));
-  med.S = medevacSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
-    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8))
+  // (rear: whether r m round (x, z) is clear of the showpieces and of what's been laid out behind the lines so far: each piece
+  // added to it as the next is placed)
+  let rear = (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
+    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8));
+  const also = (f) => { const was = rear; rear = (x, z, r) => was(x, z, r) && f(x, z, r); };
+  med.S = medevacSites(map, (x, z, r) => rear(x, z, r)
     && !lanes.some((D) => Math.abs(z - D) < r + 40)
     && !(navy.C || []).some((C) => C && Math.abs(x - C.x) < WARSHIPS.a + WARSHIPS.b + r && Math.abs(z - C.z) < WARSHIPS.b + r)
     && !(regatta.Q && Math.abs(x - regatta.Q.cx) < REGATTA.a + REGATTA.b + r && Math.abs(z - regatta.Q.cz) < REGATTA.b + r)
@@ -3577,30 +3578,23 @@ function initWorld(level, file = null) {
     && !(port.Q && Math.sign(x) === port.Q.side && Math.abs(x) > Math.abs(port.Q.shipX) - 40 - r));
   med.hist.length = 0; med.prev = null; med.amb.length = 0; med.boat.length = 0;
   // each side's rocket artillery (shared/mlrs.js) behind its HQ, clear of the batteries, the convoy and the hospitals
-  rkt.S = mlrsSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
-    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20)));
+  also((x, z, r) => !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20)));
+  rkt.S = mlrsSites(map, rear);
   rkt.prev = null; rkt.acc.clear();
   // each side's supply column (shared/supply.js): its dump behind the HQ and its way in, clear of the launchers too
-  sup.S = supplySites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
-    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20))
-    && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25));
+  also((x, z, r) => !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25));
+  sup.S = supplySites(map, rear);
   sup.fire = 0;
   // each side's observation balloon (shared/kiteballoon.js) on its winch behind the HQ, clear of the rear's others
-  kite.S = kiteSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
-    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20))
-    && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25) && !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40));
+  also((x, z, r) => !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40));
+  kite.S = kiteSites(map, rear);
   kite.prev = null; kite.lorry = [null, null];
   // the burning village on the front (shared/village.js), past the north or south edge on the front's line, clear of the rest
-  vil.Q = villageSite(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
-    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20))
-    && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25) && !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40)
-    && !kite.S.some((S) => S && Math.hypot(x - S.winch.x, z - S.winch.z) < r + 60) && !horizon.list.some((p) => Math.hypot(x - p.x, z - p.z) < r + 60)
+  also((x, z, r) => !kite.S.some((S) => S && Math.hypot(x - S.winch.x, z - S.winch.z) < r + 60));
+  vil.Q = villageSite(map, (x, z, r) => rear(x, z, r) && !horizon.list.some((p) => Math.hypot(x - p.x, z - p.z) < r + 60)
     && !(map.skirt?.farms || []).some((f) => Math.hypot(x - f.x, z - f.z) < r + 20));
   // the tank clash on the front (shared/armour.js), past the other edge from the village where it can, clear of the rest
-  clash.Q = armourSite(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
-    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20))
-    && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25) && !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40)
-    && !kite.S.some((S) => S && Math.hypot(x - S.winch.x, z - S.winch.z) < r + 60) && !(vil.Q && vil.Q.houses.some((H) => Math.hypot(x - H.x, z - H.z) < r + 20))
+  clash.Q = armourSite(map, (x, z, r) => rear(x, z, r) && !(vil.Q && vil.Q.houses.some((H) => Math.hypot(x - H.x, z - H.z) < r + 20))
     && !(map.skirt?.farms || []).some((f) => Math.hypot(x - f.x, z - f.z) < r + 15), vil.Q ? vil.Q.side : 0);
   // the convoy at sea (shared/seaconvoy.js): its lane far out beyond the second carrier's, clear of the freighter
   // aground, the regatta, the hospital ships and the landings' runs in
@@ -3802,7 +3796,7 @@ function defineExtraSources(src, A, push) {
     // piers: the collider is one slab; what's drawn is a timber trestle on a stone footing - three posts, X-bracing
     // between the outer ones, a cap beam the width of the deck with knee braces out to its ends
     const across = (o, y, along, cx, cz) => [cx + rx * o + (dx / L) * along, y, cz + rz * o + (dz / L) * along];
-    const timber = (p0, p1, th, col) => { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(p0, p1, th, th); a2.set(segM); a2[3] = a2[7] = 0; a2[11] = 3; a2.set([...col, MAT.TIMBER], 16); push(a2); };
+    const timber = (p0, p1, th, col) => { const a2 = new Float32Array(BOX_STRIDE); mat4.between(segM, p0, p1, th, th); a2.set(segM); a2[3] = a2[7] = 0; a2[11] = 3; a2.set([...col, MAT.TIMBER], 16); push(a2); };
     for (const pid of br.piers) {
       if (!A(pid)) continue;
       const p = map.boxes[pid], cx = (p.min[0] + p.max[0]) / 2, cz = (p.min[2] + p.max[2]) / 2, y0 = p.min[1], y1 = p.max[1];
@@ -3813,7 +3807,7 @@ function defineExtraSources(src, A, push) {
         const ext = (o, y, t, along = 0) => [tx + rx * o + lx * t + (dx / L) * along, ty + ly * t + y, tz + rz * o + lz * t + (dz / L) * along];
         const a0 = -0.2, a1 = len + (p.strutFoot ? 0.6 : 0.2);   // (pieces overlap their neighbours; the foot runs into the rock)
         if (br.concrete) {
-          const conc = (p0, p1, sx, sz, col) => { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(p0, p1, sx, sz); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.CONCRETE], 16); push(a2); };
+          const conc = (p0, p1, sx, sz, col) => { const a2 = new Float32Array(BOX_STRIDE); mat4.between(segM, p0, p1, sx, sz); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.CONCRETE], 16); push(a2); };
           for (const o of [-0.8, 0.8]) conc(ext(o, 0, a0), ext(o, 0, a1), 0.7, 0.7, [0.47, 0.46, 0.43]);
           if (Math.floor(ty / 6) !== Math.floor(fy / 6)) conc(ext(-0.8, 0, len / 2), ext(0.8, 0, len / 2), 0.4, 0.5, [0.45, 0.44, 0.41]);   // a tie between the columns every 6 m of height
           if (p.strutTop) conc(ext(-w / 2 + 0.2, -0.45, 0), ext(w / 2 - 0.2, -0.45, 0), 0.6, 1.0, [0.5, 0.49, 0.46]);   // cap beam under the deck
@@ -3834,7 +3828,7 @@ function defineExtraSources(src, A, push) {
       const foot = Math.max(y0 + 0.5, WATER_LEVEL + 0.45);
       { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, cx, (y0 + foot) / 2, cz, yaw, 0, 0, 2.7, foot - y0, 1.3); a2.set(m); a2.set([0.42, 0.42, 0.38, MAT.STONE], 16); push(a2); }
       if (br.concrete) {   // two cast columns under a cap beam the width of the deck, chamfered by a narrower top course
-        const conc = (p0, p1, tx, tz, col) => { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(p0, p1, tx, tz); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.CONCRETE], 16); push(a2); };
+        const conc = (p0, p1, tx, tz, col) => { const a2 = new Float32Array(BOX_STRIDE); mat4.between(segM, p0, p1, tx, tz); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.CONCRETE], 16); push(a2); };
         for (const o of [-0.8, 0.8]) conc(across(o, foot - 0.1, 0, cx, cz), across(o, y1 - 0.75, 0, cx, cz), 0.7, 0.7, [0.47, 0.46, 0.43]);
         conc(across(-w / 2 + 0.2, y1 - 0.45, 0, cx, cz), across(w / 2 - 0.2, y1 - 0.45, 0, cx, cz), 0.6, 1.0, [0.5, 0.49, 0.46]);
         conc(across(-1.4, y1 - 0.85, 0, cx, cz), across(1.4, y1 - 0.85, 0, cx, cz), 0.25, 0.85, [0.47, 0.46, 0.43]);
@@ -3947,13 +3941,13 @@ function defineExtraSources(src, A, push) {
         }
       }
       const pt = (u) => { const ang = Math.PI * u, x = -Math.cos(ang) * (L / 2 - T / 2), y = spring + Math.sin(ang) * (ra - T / 2); return [cx + (along ? x : 0), cy + y, cz + (along ? 0 : x)]; };
-      for (let i = 0; i < 10; i++) { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(pt(i / 10), pt((i + 1) / 10), 0.11, 0.11); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.TIMBER], 16); push(a2); }
+      for (let i = 0; i < 10; i++) { const a2 = new Float32Array(BOX_STRIDE); mat4.between(segM, pt(i / 10), pt((i + 1) / 10), 0.11, 0.11); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.TIMBER], 16); push(a2); }
       // a moulded surround in the house's own render on both faces of the wall, following the arch down to the
       // springing: a shade lighter than the wall, like a painted architrave (not a brick arch on a plaster house)
       const nrm = along ? [0, 0, 1] : [1, 0, 0], arc = (u, sd) => { const ang = Math.PI * u, x = -Math.cos(ang) * (L / 2 + 0.05), y = spring + Math.sin(ang) * (ra + 0.05);
         return [cx + (along ? x : 0) + nrm[0] * sd * 0.215, cy + y, cz + (along ? 0 : x) + nrm[2] * sd * 0.215]; };
       for (const sd of [-1, 1]) for (let i = 0; i < 28; i++) {
-        const a2 = new Float32Array(BOX_STRIDE); beamMatrix(arc(i / 28, sd), arc((i + 1) / 28, sd), 0.05, 0.16, nrm); a2.set(segM); a2[3] = a2[7] = 0;
+        const a2 = new Float32Array(BOX_STRIDE); mat4.between(segM, arc(i / 28, sd), arc((i + 1) / 28, sd), 0.05, 0.16, nrm); a2.set(segM); a2[3] = a2[7] = 0;
         a2[11] = 1000 + (bld?.y0 ?? 0); a2.set([Math.min(1, wallCol[0] * 1.18), Math.min(1, wallCol[1] * 1.18), Math.min(1, wallCol[2] * 1.18), MAT.PLASTER], 16); push(a2);
       }
       const jh = spring + H / 2;                                                          // jambs up to the springing
@@ -3999,7 +3993,7 @@ function defineExtraSources(src, A, push) {
     } else if (l.kind === 'street') {   // tall post, a swan-neck arm out over the road, a flat lantern
       add(l.x, l.y + 0.35, l.z, 0.3, 0.7, 0.3, [0.32, 0.31, 0.29], MAT.CONCRETE);
       add(l.x, l.y + 2.7, l.z, 0.15, 5.4, 0.15, [0.17, 0.2, 0.18], MAT.METAL);
-      const a2 = new Float32Array(BOX_STRIDE); beamMatrix([l.x, l.y + 5.3, l.z], [at[0], at[1] + 0.35, at[2]], 0.08, 0.08); a2.set(segM); a2[3] = a2[7] = 0; a2.set([0.17, 0.2, 0.18, MAT.METAL], 16); push(a2);
+      const a2 = new Float32Array(BOX_STRIDE); mat4.between(segM, [l.x, l.y + 5.3, l.z], [at[0], at[1] + 0.35, at[2]], 0.08, 0.08); a2.set(segM); a2[3] = a2[7] = 0; a2.set([0.17, 0.2, 0.18, MAT.METAL], 16); push(a2);
       add(at[0], at[1] + 0.3, at[2], 0.5, 0.14, 0.32, [0.15, 0.17, 0.15], MAT.METAL);
       add(at[0], at[1] + 0.2, at[2], 0.4, 0.06, 0.24, glow([3.2, 3.05, 2.6]), glowM());
     } else if (l.kind === 'wall') {   // bracket lamp beside the door
@@ -4734,8 +4728,7 @@ function drawConvoy(eye, dt) {
     if (v.cook && (v.next -= dt) <= 0) {   // a round cooking off
       v.next = 20 + Math.random() * 60;
       fx.cookOff(v.x, v.y + v.top, v.z);
-      const pos = [v.x, v.y + 2, v.z];
-      setTimeout(() => audio.distantBoom(pos, d, 'flak'), d / 343 * 1000);
+      boomLater(v.x, v.y + 2, v.z, d, 'flak');
     }
   }
 }
@@ -4898,9 +4891,7 @@ function drawParadrop(eye, dt) {
           drop.flak += dt * 4;
           for (; drop.flak >= 1; drop.flak--) {
             const ahead = Math.random() * 2, x = o.x + o.vx * ahead + (Math.random() - 0.5) * 110, y = o.y + (Math.random() - 0.4) * 60, z = o.z + (Math.random() - 0.5) * 110;
-            const fd = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
-            if (fd < 2400) fx.flakBurst(x, y, z);
-            if (fd < 1800 && Math.random() < 0.6) { const pos = [x, y, z]; setTimeout(() => audio.distantBoom?.(pos, fd, 'flak'), fd / 343 * 1000); }
+            flakAt(x, y, z, eye, 0.6);
           }
         }
       }
@@ -4972,9 +4963,7 @@ function drawBombers(eye, dt) {
           bmb.flak += dt * 6;
           for (; bmb.flak >= 1; bmb.flak--) {
             const ahead = Math.random() * 2.5, x = cx + vx * ahead + (Math.random() - 0.5) * 150, y = cy + (Math.random() - 0.4) * 70, z = cz + (Math.random() - 0.5) * 130;
-            const fd = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
-            if (fd < 2600) fx.flakBurst(x, y, z);
-            if (fd < 1800 && Math.random() < 0.5) { const pos = [x, y, z]; setTimeout(() => audio.distantBoom?.(pos, fd, 'flak'), fd / 343 * 1000); }
+            flakAt(x, y, z, eye, 0.5);
           }
         }
       }
@@ -4992,7 +4981,7 @@ function drawBombers(eye, dt) {
         if (at <= prev || at > t) continue;
         const [x, y, z, , sea, , j] = h, d = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
         if (d < 3000) { if (sea) fx.shellSplash(x, 0, z); else fx.shellBurst(x, y, z); }
-        if (d < 2600 && j % 2 === 0) { const pos = [x, y, z]; setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000); }
+        if (d < 2600 && j % 2 === 0) boomLater(x, y, z, d, 'burst');
       }
     }
   }
@@ -5054,7 +5043,7 @@ function drawKites(eye, dt) {
     if (!jump && prev < hit && t >= hit && d < 2600) {
       mat4.compose(chM, o.x, o.y, o.z, o.yaw, o.pitch, 0, 1, 1, 1);
       fx.cookOff(o.x, o.y - 2, o.z); fx.shellBurst(o.x, o.y, o.z);
-      const pos = [o.x, o.y, o.z]; setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+      boomLater(o.x, o.y, o.z, d, 'burst');
     }
     // the fighter's run, its guns
     const f = kiteFighterAt(S, tau, kite.f);
@@ -5108,7 +5097,7 @@ function drawAvalanche(eye, dt) {
     if (prev >= at || t < at) continue;
     const p = avalancheShell(map, S, n, k, aval.sh), d = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
     if (d < 3500) fx.shellBurst(p[0], p[1], p[2]);
-    if (d < 3000) { const pos = [p[0], p[1], p[2]]; setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000); }
+    if (d < 3000) boomLater(p[0], p[1], p[2], d, 'burst');
   }
   const o = avalancheAt(S, t - t0, aval.o);
   if (o.stage === 'flow') {
@@ -5185,8 +5174,7 @@ function drawLanding(eye, dt) {
           const y = drawnGround(map, x, z, S.mean), fd = Math.hypot(x - eye[0], z - eye[2]);
           if (fd > 2400) continue;
           if (y > 0.2) fx.shellBurst(x, y, z); else fx.shellSplash(x, 0, z);
-          const pos = [x, Math.max(0, y), z];
-          if (fd < 2000) setTimeout(() => audio.distantBoom?.(pos, fd, 'burst'), fd / 343 * 1000);
+          if (fd < 2000) boomLater(x, Math.max(0, y), z, fd, 'burst');
         }
       }
     }
@@ -5240,10 +5228,7 @@ function drawMlrs(eye, dt) {
             rkt.acc.set(key, last);
           }
         } else if (rkt.o.landed && live && prev < V.at[k] + rkt.o.T && V.at[k] + rkt.o.T <= t) {   // it comes down
-          const d = Math.hypot(lx - eye[0], lz - eye[2]);
-          if (d < 2400) fx.shellBurst(lx, ly, lz);
-          const pos = [lx, ly, lz];
-          if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+          shellLands(lx, ly, lz, eye);
         }
       }
     }
@@ -5322,10 +5307,7 @@ function drawSupply(eye, dt) {
         if (!o) continue;
         const a = Math.random() * Math.PI * 2, r = 18 + Math.random() * 45, x = o.x + Math.cos(a) * r, z = o.z + Math.sin(a) * r;
         if (Math.max(Math.abs(x), Math.abs(z)) < map.half + 60) continue;   // (never near where anyone can go: nothing there may look like a hit in play)
-        const y = Math.max(0, drawnGround(map, x, z, S.mean)), fd = Math.hypot(x - eye[0], z - eye[2]);
-        if (fd < 2400) fx.shellBurst(x, y, z);
-        const pos = [x, y, z];
-        if (fd < 3000) setTimeout(() => audio.distantBoom?.(pos, fd, 'burst'), fd / 343 * 1000);
+        shellLands(x, Math.max(0, drawnGround(map, x, z, S.mean)), z, eye);
       }
     }
   }
@@ -5432,10 +5414,8 @@ function drawAirWar(eye, dt) {
         }
       }
       if (live && prev < D.tCrash && D.tCrash <= t) {   // down: a fireball where it hits, its wreck burning a while on the horizon
-        const [cx, cy, cz] = D.crash, cd = Math.hypot(cx - eye[0], cz - eye[2]);
-        if (cd < 2400) fx.shellBurst(cx, cy, cz);
-        const pos = [cx, cy, cz];
-        if (cd < 3000) setTimeout(() => audio.distantBoom?.(pos, cd, 'burst'), cd / 343 * 1000);
+        const [cx, cy, cz] = D.crash;
+        shellLands(cx, cy, cz, eye);
         horizon.list.push({ x: cx, y: cy, z: cz, k: 0.45, acc: 0, fire: 0, warm: fx.clears || 0, until: G.time + 150, boost: 4, from: G.time });
       }
     }
@@ -5462,9 +5442,7 @@ function drawAirWar(eye, dt) {
       air.flak += dt * 5;
       for (; air.flak >= 1; air.flak--) {
         const ahead = Math.random() * 1.6, x = lead.x + lead.vx * ahead + (Math.random() - 0.5) * 90, y = lead.y + (Math.random() - 0.5) * 50, z = lead.z + lead.vz * ahead + (Math.random() - 0.5) * 90;
-        const fd = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
-        if (fd < 2400) fx.flakBurst(x, y, z);
-        if (fd < 1800 && Math.random() < 0.6) { const pos = [x, y, z]; setTimeout(() => audio.distantBoom?.(pos, fd, 'flak'), fd / 343 * 1000); }
+        flakAt(x, y, z, eye, 0.6);
       }
     }
   }
@@ -5492,16 +5470,11 @@ function drawArtillery(eye) {
         const since = t - S.at[k];
         if (since >= 0 && since < 1.6) arty.recoil[k] = since < 0.08 ? since / 0.08 * 0.9 : 0.9 * Math.max(0, 1 - (since - 0.08) / 1.4);
         if (live && prev < S.at[k] && S.at[k] <= t) {   // a gun fires
-          const mz = muzzleOf(A, k, arty.mz), d = Math.hypot(mz[0] - eye[0], mz[2] - eye[2]);
-          if (d < 2200) fx.gunFlash(mz[0], mz[1], mz[2], mz[3], mz[4], mz[5]);
-          const pos = [mz[0], mz[1], mz[2]];
-          if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'gun'), d / 343 * 1000);
+          gunFires(muzzleOf(A, k, arty.mz), eye);
         }
         if (live && prev < S.t[k] && S.t[k] <= t) {   // a shell lands
-          const [lx, lz] = S.land[k], ly = Math.max(0, drawnGround(map, lx, lz, A.mean)), d = Math.hypot(lx - eye[0], lz - eye[2]);
-          if (d < 2200) fx.shellBurst(lx, ly, lz);
-          const pos = [lx, ly, lz];
-          if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+          const [lx, lz] = S.land[k];
+          shellLands(lx, Math.max(0, drawnGround(map, lx, lz, A.mean)), lz, eye);
         }
       }
     }
@@ -5599,17 +5572,11 @@ function drawWarships(eye, dt) {
         const g = k % 2, since = t - S.at[k];
         if (since >= 0 && since < 1.2) navy.recoil[j][g] = since < 0.06 ? since / 0.06 * 1.2 : 1.2 * Math.max(0, 1 - (since - 0.06) / 1.0);
         if (live && prev < S.at[k] && S.at[k] <= t) {   // a gun fires
-          const mz = warshipMuzzle(o, g, navy.aims[j][g], navy.mz), d = Math.hypot(mz[0] - eye[0], mz[2] - eye[2]);
-          if (d < 2200) fx.gunFlash(mz[0], mz[1], mz[2], mz[3], mz[4], mz[5]);
-          const pos = [mz[0], mz[1], mz[2]];
-          if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'gun'), d / 343 * 1000);
+          gunFires(warshipMuzzle(o, g, navy.aims[j][g], navy.mz), eye);
         }
         if (live && prev < S.t[k] && S.t[k] <= t) {   // a shell falls into the sea round its target, where that is as it lands
           const q = E ? shipAt(E, S.target, S.t[k], navy.tq) : { x: -C.x, z: C.z };
-          const lx = q.x + S.off[k][0], lz = q.z + S.off[k][1], d = Math.hypot(lx - eye[0], lz - eye[2]);
-          if (d < 2200) fx.shellSplash(lx, 0, lz);
-          const pos = [lx, 0, lz];
-          if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+          shellLands(q.x + S.off[k][0], 0, q.z + S.off[k][1], eye, true);
         }
       }
     }
@@ -5784,6 +5751,28 @@ function drawFlypast(eye, dt) {
     audio.jetRoar?.('flypast', F.v, 343 / Math.max(120, 343 - closing), d * 0.7, G.frame);
   }
 }
+// The war past the edge seen and heard: a boom from (x, y, z), d off, as late as sound takes (far: heard as though that much
+// further off); a shell or a wreck coming down (a burst, a column of water at sea); a gun going off (mz: its muzzle, then
+// the way it points)
+function boomLater(x, y, z, d, kind, far = 1) {
+  const pos = [x, y, z];
+  setTimeout(() => audio.distantBoom?.(pos, d * far, kind), d / 343 * 1000);
+}
+function shellLands(x, y, z, eye, sea = false) {
+  const d = Math.hypot(x - eye[0], z - eye[2]);
+  if (d < 2400) { if (sea) fx.shellSplash(x, 0, z); else fx.shellBurst(x, y, z); }
+  if (d < 3000) boomLater(x, y, z, d, 'burst');
+}
+function flakAt(x, y, z, eye, heard) {   // (heard: the share of the bursts whose crump is played)
+  const d = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
+  if (d < 2400) fx.flakBurst(x, y, z);
+  if (d < 1800 && Math.random() < heard) boomLater(x, y, z, d, 'flak');
+}
+function gunFires(mz, eye) {
+  const d = Math.hypot(mz[0] - eye[0], mz[2] - eye[2]);
+  if (d < 2400) fx.gunFlash(mz[0], mz[1], mz[2], mz[3], mz[4], mz[5]);
+  if (d < 3000) boomLater(mz[0], mz[1], mz[2], d, 'gun');
+}
 // The war past the edge follows the score (shared/momentum.js): each side's lead on tickets (BF.momentum(l) forces team
 // 0's, -l team 1's), and whether a side goes on a salvo or sortie - decided once, the first time it's asked (a shell in
 // the air still lands if the score turns), kept a while
@@ -5938,10 +5927,8 @@ function drawVillage(eye, dt) {
       if (m < 0 || !go(team, m)) continue;
       for (const s of villageSalvo(Q, team, m, vil.sv)) {
         if (!(prev < s.t && s.t <= t)) continue;
-        const H = s.house >= 0 ? Q.houses[s.house] : null, y = H ? H.y + 0.5 + Math.random() * 3 : Math.max(0, drawnGround(map, s.x, s.z, Q.mean)), d = Math.hypot(s.x - eye[0], s.z - eye[2]);
-        if (d < 2400) fx.shellBurst(s.x, y, s.z);
-        const pos = [s.x, y, s.z];
-        if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+        const H = s.house >= 0 ? Q.houses[s.house] : null, y = H ? H.y + 0.5 + Math.random() * 3 : Math.max(0, drawnGround(map, s.x, s.z, Q.mean));
+        shellLands(s.x, y, s.z, eye);
       }
     }
   }
@@ -6012,9 +5999,8 @@ function drawClash(eye, dt) {
       const s = P.shots[j];
       if (p0 < s.t && s.t <= tau) {
         tankAt(Q, s.team, s.k, s.t, P, o);
-        const L = Q.lanes[s.team][s.k], dx = L.dir, mz = [o.x + dx * 6.1, o.y + 2.2, o.z], d = Math.hypot(mz[0] - eye[0], mz[2] - eye[2]);
-        if (d < 2400) fx.gunFlash(mz[0], mz[1], mz[2], dx, 0.02, 0);
-        if (d < 3000) setTimeout(() => audio.distantBoom?.(mz, d, 'gun'), d / 343 * 1000);
+        const dx = Q.lanes[s.team][s.k].dir;
+        gunFires([o.x + dx * 6.1, o.y + 2.2, o.z, dx, 0.02, 0], eye);
       }
       const ta = s.t + A.flight;
       if (p0 < ta && ta <= tau) {
@@ -6026,8 +6012,7 @@ function drawClash(eye, dt) {
           else if (s.hit) fx.cookOff(x, y, z);
           else fx.tankMiss(x, y, z);
         }
-        const pos = [x, y, z];
-        if (d < 3000 && (s.hit || d < 1200)) setTimeout(() => audio.distantBoom?.(pos, d, s.kill ? 'burst' : 'flak'), d / 343 * 1000);
+        if (d < 3000 && (s.hit || d < 1200)) boomLater(x, y, z, d, s.kill ? 'burst' : 'flak');
       }
     }
   }
@@ -6102,10 +6087,8 @@ function drawDogfight(eye, dt) {
       if (d < 2600) { fx.flakBurst(x, y, z); fx.cookOff(x, y - 1, z); }
     }
     if (ptau < tc && tc <= tau) {   // down: a fireball where it hits (a column of water at sea), its wreck burning on the horizon
-      const [x, y, z] = K.crash, d = Math.hypot(x - eye[0], z - eye[2]);
-      if (d < 2600) { if (K.sea) fx.shellSplash(x, 0, z); else fx.shellBurst(x, y, z); }
-      const pos = [x, y, z];
-      if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+      const [x, y, z] = K.crash;
+      shellLands(x, y, z, eye, K.sea);
       if (!K.sea) horizon.list.push({ x, y, z, k: 0.4, acc: 0, fire: 0, warm: fx.clears || 0, until: G.time + 150, boost: 4, from: G.time });
     }
   }
@@ -6167,16 +6150,14 @@ function drawSeaConvoy(eye, dt) {
     if (ptau < H.tau && H.tau <= tau) {   // the torpedo strikes: a column of water at its side, fire
       const q = shipOf(L, P, H.ship, H.tau + 0.01, o), x = q.x, z = q.z - L.side * 10, d = Math.hypot(x - eye[0], z - eye[2]);
       if (d < 2600) { fx.shellSplash(x, 0, z); fx.shellSplash(x + 8, 0, z); fx.shellBurst(x, 4, q.z); fx.cookOff(x, 8, q.z); }
-      const pos = [x, 0, z];
-      if (d < 3200) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+      if (d < 3200) boomLater(x, 0, z, d, 'burst');
     }
     for (let i = 0; i < S.charges; i++) {   // the escorts' depth charges: a hump of white water and a dull boom
       const c = chargeOf(L, P, i);
       if (!(ptau < c.tau && c.tau <= tau)) continue;
       const d = Math.hypot(c.x - eye[0], c.z - eye[2]);
       if (d < 2600) fx.shellSplash(c.x, -1.5, c.z);
-      const pos = [c.x, 0, c.z];
-      if (d < 3000 && i % 2 === 0) setTimeout(() => audio.distantBoom?.(pos, d * 1.3, 'burst'), d / 343 * 1000);
+      if (d < 3000 && i % 2 === 0) boomLater(c.x, 0, c.z, d, 'burst', 1.3);
     }
   }
   const warm = sea.warm !== (fx.clears || 0) && !G.benchFreeze;
@@ -6872,9 +6853,7 @@ function processEvents(renderTick) {
       const m = [0, 0, 0];
       if (rp) soldierMuzzle(rp, m); else { m[0] = e.x; m[1] = e.y; m[2] = e.z; }
       if (e.pellet) {   // a shotgun's other pellets: where each lands (the first pellet's event made the report)
-        if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
-        if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
-        if (e.kind === HIT.PLAYER) { const d = dirTo(m, e); bloodSpray(e.x, e.y, e.z, ...d, 0.6); faceHitAt(e.x, e.y, e.z, 0.5, ...d); }
+        roundStruck(m, e, 0.6, 0.5);
         continue;
       }
       if (e.w === 2) {   // knife stab
@@ -6894,9 +6873,7 @@ function processEvents(renderTick) {
         const GW = e.w === 3 ? WEAPONS[3] : primaryWith(rp?.prim || 0, rp?.att || 0);
         if (rp) rp.shotN = (rp.shotN || 0) + 1;
         if ((!rp || rp.shotN % 4 === 1) && e.w === 0 && !GW?.pellets) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);   // every 4th round is a tracer (no shot: pellets)
-        if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
-        if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
-        if (e.kind === HIT.PLAYER) { const d = dirTo(m, e); bloodSpray(e.x, e.y, e.z, ...d); faceHitAt(e.x, e.y, e.z, 0.8, ...d); }
+        roundStruck(m, e);
         audio.shot(m, 0, false, GW?.sound);
         if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
@@ -6947,12 +6924,9 @@ function processEvents(renderTick) {
       else mastLanded(t);
     } else if (e.type === E.EXPLODE && quiet) {   // (only what it leaves behind)
       const water = map.solidAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;
-      if (e.rect) renderer.updateTerrain(e.rect);
-      if (e.cr > 0) { renderer.splat(e.x, e.z, e.cr * 1.3, e.cr * 1.3, Math.random() * 6, 0, 0.9, 0); renderer.splat(e.x, e.z, e.cr * 0.9, e.cr * 0.9, 0, 0, 0, 1); }
-      else if (!water && e.y - map.heightAt(e.x, e.z) < 2) renderer.splat(e.x, e.z, 1.6, 1.6, 0, 0, 0.6, 0);
+      blastMarks(e, water);
       G.lastBlast = [e.x, e.z];
       if (e.t === BOOM.BOMB) bombHit(e);
-      if (!water) scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE || e.t === BOOM.BOMB ? 4.5 : 3.6);
     } else if (e.type === E.EXPLODE) {
       const bomb = e.t === BOOM.BOMB;
       if (bomb) bombHit(e);
@@ -6967,9 +6941,7 @@ function processEvents(renderTick) {
         if (e.t === BOOM.BARREL) fx.cookOff(e.x, e.y + 0.6, e.z);   // (its fuel: a fireball and burning drops flung out)
         if (e.t === BOOM.VEHICLE) { fx.explosion(e.x, e.y + 1, e.z, true); fx.light(e.x, e.y + 2, e.z, 40, 1, 0.5, 0.2, 60, 0.8); }
       }
-      if (e.rect) renderer.updateTerrain(e.rect);
-      if (e.cr > 0) { renderer.splat(e.x, e.z, e.cr * 1.3, e.cr * 1.3, Math.random() * 6, 0, 0.9, 0); renderer.splat(e.x, e.z, e.cr * 0.9, e.cr * 0.9, 0, 0, 0, 1); }
-      else if (!water && e.y - map.heightAt(e.x, e.z) < 2) renderer.splat(e.x, e.z, 1.6, 1.6, 0, 0, 0.6, 0);
+      blastMarks(e, water);
       if (bomb) audio.bombBlast([e.x, e.y, e.z]); else if (e.t === BOOM.VEHICLE) audio.vehicleExplosion([e.x, e.y, e.z]); else audio.explosion([e.x, e.y, e.z], e.t !== BOOM.GRENADE);
       const eye = camEye();
       const d = Math.hypot(e.x - eye[0], e.y - eye[1], e.z - eye[2]);
@@ -6980,7 +6952,6 @@ function processEvents(renderTick) {
       scareBirds(e.x, e.z, 150);
       wireKicks.push({ x: e.x, z: e.z, t: 0, k: e.t === BOOM.GRENADE ? 0.6 : 1 });
       if (!water) {
-        scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE || bomb ? 4.5 : 3.6);
         if (G.alive && d < 30) G.suppress = Math.min(1, G.suppress + (1 - d / 30) * 0.7);
         if (d < 160) G.shocks.push({ x: e.x, y: e.y + 1, z: e.z, t: 0, k: e.t === BOOM.GRENADE ? 0.6 : 1 });
         G.heat.push({ x: e.x, y: e.y + 1.5, z: e.z, r: 4, t: 0, life: 2.2 });
@@ -7275,44 +7246,65 @@ function shotTestFire(part, n) {
     if (all || part === 'audio') { audio.shot(m, 0, false, primaryWith(0, 0).sound); audio.impact([tx, ty, tz], HIT.TERRAIN, SURFACE.SOFT, true); }
   }
 }
-async function runShotTest({ secs = 2.5, warm = 0.5, every = 3, burst = 4, rounds = 2, rest = 1, progress = null, partial = null, fixed = false } = {}) {
-  if (!G.inGame || !G.alive) throw new Error('deploy first: the shot test fires in front of the soldier');
+// ---------------- what the tests on the device share ----------------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function testReady(why) {
+  if (!G.inGame || !G.alive) throw new Error(`deploy first${why ? `: ${why}` : ''}`);
   if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
-  const spot = fixed ? await testSpot('meadow') : null, unstage = spot ? stageTest(spot) : null;
-  // each part runs for a time, not a count of frames (an iPhone draws ~20 a second: by frames it took minutes)
-  const got = Object.fromEntries(SHOT_PARTS.map((p) => [p, []])), total = rounds * SHOT_PARTS.length;
-  const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
-  const r1 = (v) => Math.round(v * 10) / 10, sum = (a) => a.reduce((x, y) => x + y, 0);
-  const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(sum(s) / (s.length || 1)), p95: r1(s[Math.floor(s.length * 0.95)] || 0), max: r1(s[s.length - 1] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
-  const summary = (done) => {
-    const parts = Object.fromEntries(SHOT_PARTS.map((p) => [p, stat(got[p])])), base = parts.none.mean;
-    for (const p of SHOT_PARTS) parts[p].extra = r1(parts[p].mean - base);
-    return { size: `${renderer.w}x${renderer.h}`, preset: drawnPreset(), relief: renderer.relief || 0, burst, every, secs, done, free: true, spot: spotInfo(spot), parts };
-  };
+}
+const r1 = (v) => Math.round(v * 10) / 10;
+const noFrames = (parts) => Object.fromEntries(parts.map((p) => [p, []]));
+// a part's frames (ms each) summed up
+function frameStat(a) {
+  const s = [...a].sort((x, y) => x - y), at = (q) => r1(s[Math.floor(s.length * q)] || 0);
+  return { mean: r1(s.reduce((x, y) => x + y, 0) / (s.length || 1)), p50: at(0.5), p95: at(0.95), max: r1(s[s.length - 1] || 0), over50: s.filter((v) => v > 50).length, n: s.length };
+}
+// Each part drawn for `secs` s, after `warm` s to settle, `rounds` times over (every other round backwards, unless `back` is
+// false), its frames' lengths into got[part]. The frames run free of the pacer (paced, a part's cost under the slot's slack never
+// showed: at 30 an iPhone's every part read 33.3 ms) and the parts by time, not frames (an iPhone draws ~20 a second: by frames
+// it took minutes). before(part), each(part, s into it) every frame, end(part) as it ends, after(round) between rounds.
+async function runParts(parts, got, { secs, warm, rounds, rest = 0, back = true, progress, before, each, end, after }) {
   let step = 0;
-  shotTest = { part: null, free: true };   // (the frames run free of the pacer: paced, a part's cost under the slot's slack never showed)
+  shotTest = { part: null, free: true };
   try {
-    if (spot) await new Promise((r) => setTimeout(r, 2000));   // (the view settles: culling, the cached shadow, what streams in)
     for (let round = 0; round < rounds; round++) {
-      const order = round % 2 ? [...SHOT_PARTS].reverse() : SHOT_PARTS;
-      for (const part of order) {
-        shotTest.part = part; progress?.(++step, total, part);
-        let last = 0, k = 0;
+      for (const part of back && round % 2 ? [...parts].reverse() : parts) {
+        shotTest.part = part; progress?.(++step, rounds * parts.length, part); before?.(part);
+        let last = 0;
         const t0 = performance.now();
         await new Promise((res) => {
           G.benchHook = () => {
             const t = performance.now(), el = (t - t0) / 1000;
             if (el > warm && last) got[part].push(t - last);
             last = t;
-            if (part !== 'none' && k++ % every === 0) shotTestFire(part, burst);
+            each?.(part, el);
             if (el >= warm + secs) { G.benchHook = null; res(); }
           };
         });
-        await wait(rest);   // (the particles and the flash die down before the next part)
+        end?.(part);
+        if (rest) await sleep(rest * 1000);
       }
-      if (round < rounds - 1) partial?.(summary(`${round + 1}/${rounds}`));
+      if (round < rounds - 1) after?.(round + 1);
     }
-  } finally { G.benchHook = null; shotTest = null; unstage?.(); }
+  } finally { G.benchHook = null; shotTest = null; }
+}
+async function runShotTest({ secs = 2.5, warm = 0.5, every = 3, burst = 4, rounds = 2, rest = 1, progress = null, partial = null, fixed = false } = {}) {
+  testReady('the shot test fires in front of the soldier');
+  const spot = fixed ? await testSpot('meadow') : null, unstage = spot ? stageTest(spot) : null;
+  // each part runs for a time, not a count of frames (an iPhone draws ~20 a second: by frames it took minutes)
+  const got = noFrames(SHOT_PARTS);
+  const summary = (done) => {
+    const parts = Object.fromEntries(SHOT_PARTS.map((p) => [p, frameStat(got[p])])), base = parts.none.mean;
+    for (const p of SHOT_PARTS) parts[p].extra = r1(parts[p].mean - base);
+    return { size: `${renderer.w}x${renderer.h}`, preset: drawnPreset(), relief: renderer.relief || 0, burst, every, secs, done, free: true, spot: spotInfo(spot), parts };
+  };
+  let k = 0;
+  try {
+    if (spot) await sleep(2000);   // (the view settles: culling, the cached shadow, what streams in)
+    await runParts(SHOT_PARTS, got, { secs, warm, rounds, rest, progress,   // (the rest: the particles and the flash die down before the next part)
+      before: () => { k = 0; }, each: (part) => { if (part !== 'none' && k++ % every === 0) shotTestFire(part, burst); },
+      after: (round) => partial?.(summary(`${round}/${rounds}`)) });
+  } finally { unstage?.(); }
   return summary('all');
 }
 // the shot test's own box on screen (the game's notices come and go with the fight's)
@@ -7349,16 +7341,19 @@ function addressTest(name, label, start) {
     Promise.resolve(start(Math.round(played))).finally(() => { addressBusy = false; });
   }, 1000);
 }
+// a test's end in the box (say(r): what it found, in a line) and in the console
+function testDone(label, run, say, secs = 15) {
+  return run.then((r) => {
+    shotTestBox(`${label} DONE · ${say(r)}`);
+    setTimeout(() => shotTestBox(''), secs * 1000);
+    console.log(label.toLowerCase(), r);
+  }).catch((e) => { shotTestBox(`${label} FAILED: ${e.message}`); console.warn(label.toLowerCase(), e); });
+}
+const dearest = (r) => Object.entries(r.parts).filter(([p]) => p !== 'none').sort((a, b) => b[1].extra - a[1].extra).slice(0, 3).map(([p, v]) => `${p} +${v.extra} ms`).join(' · ');
 addressTest('shottest', 'SHOT TEST', (played) => {
   shotTestBox('SHOT TEST: ABOUT A MINUTE · THE CAMERA GOES TO ITS OWN SPOT');
   const send = (r) => telemetry?.bench({ source: 'shottest', kind: 'shots', result: { ...r, played } });
-  return runShotTest({ fixed: true, progress: (i, n, part) => shotTestBox(`SHOT TEST ${i}/${n} · ${part}`), partial: send }).then((r) => {
-    send(r);
-    const worst = Object.entries(r.parts).filter(([p]) => p !== 'none').sort((a, b) => b[1].extra - a[1].extra).slice(0, 3).map(([p, v]) => `${p} +${v.extra} ms`).join(' · ');
-    shotTestBox(`SHOT TEST DONE · ${worst}`);
-    setTimeout(() => shotTestBox(''), 15000);
-    console.log('shot test', r);
-  }).catch((e) => { shotTestBox(`SHOT TEST FAILED: ${e.message}`); console.warn('shot test', e); });
+  return testDone('SHOT TEST', runShotTest({ fixed: true, progress: (i, n, part) => shotTestBox(`SHOT TEST ${i}/${n} · ${part}`), partial: send }), (r) => { send(r); return dearest(r); });
 });
 // ---------------- the blast test (BF.blastTest(), or ?blasttest in the address: once, 6 s after deploying) ----------
 // The shot test's counterpart for what an explosion and a building's collapse cost the frame, part by part: in play an
@@ -7426,61 +7421,29 @@ function blastTestFire(part, spot) {
   if (all || part === 'shadow') { renderer.shadowStaticDirty = true; renderer.shadowMoved = true; }
 }
 async function runBlastTest({ secs = 3, warm = 0.5, every = 0.6, rounds = 2, rest = 1.5, progress = null, partial = null, fixed = false } = {}) {
-  if (!G.inGame || !G.alive) throw new Error('deploy first: the blast test sets blasts off in front of the soldier');
-  if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
-  const got = Object.fromEntries(BLAST_PARTS.map((p) => [p, []])), total = rounds * BLAST_PARTS.length;
-  shotTest = { part: null, free: true };   // (the frames run free of the pacer: paced at 30, an iPhone's every part read 33.3 ms)
-  let spot = null, unstage = null;
-  try { spot = fixed ? await testSpot('house') : null; unstage = spot ? stageTest(spot) : null; } catch (e) { shotTest = null; throw e; }
-  const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
-  const r1 = (v) => Math.round(v * 10) / 10, sum = (a) => a.reduce((x, y) => x + y, 0);
-  const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(sum(s) / (s.length || 1)), p95: r1(s[Math.floor(s.length * 0.95)] || 0), max: r1(s[s.length - 1] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
+  testReady('the blast test sets blasts off in front of the soldier');
+  const got = noFrames(BLAST_PARTS), spot = fixed ? await testSpot('house') : null, unstage = spot ? stageTest(spot) : null;
+  const showAgain = () => { if (blastHidden) { for (const id of blastHidden) G.visAlive[id] = 1; blastHidden = null; G.staticDirty = true; } };   // (the blocks the destroy part hid)
   const summary = (done) => {
-    const parts = Object.fromEntries(BLAST_PARTS.map((p) => [p, stat(got[p])])), base = parts.none.mean;
+    const parts = Object.fromEntries(BLAST_PARTS.map((p) => [p, frameStat(got[p])])), base = parts.none.mean;
     for (const p of BLAST_PARTS) parts[p].extra = r1(parts[p].mean - base);
     // (where it ran, and how many blocks the destroy part found there: none in a bare HQ yard)
     return { size: `${renderer.w}x${renderer.h}`, preset: drawnPreset(), relief: renderer.relief || 0, every, secs, done, free: true, blocks: blastBlocks, fell: blastFell, spot: spotInfo(spot), parts };
   };
-  let step = 0;
+  let fired = -1;
   blastBlocks = 0; blastFell = 0;
   try {
-    if (spot) await new Promise((r) => setTimeout(r, 2000));   // (the view settles: culling, the cached shadow, what streams in)
-    for (let round = 0; round < rounds; round++) {
-      const order = round % 2 ? [...BLAST_PARTS].reverse() : BLAST_PARTS;
-      for (const part of order) {
-        shotTest.part = part; progress?.(++step, total, part);
-        let last = 0, fired = -1;
-        const t0 = performance.now();
-        await new Promise((res) => {
-          G.benchHook = () => {
-            const t = performance.now(), el = (t - t0) / 1000;
-            if (el > warm && last) got[part].push(t - last);
-            last = t;
-            if (part !== 'none' && el > warm * 0.5 && Math.floor(el / every) !== fired) { fired = Math.floor(el / every); blastTestFire(part, spot); }
-            if (el >= warm + secs) { G.benchHook = null; res(); }
-          };
-        });
-        if (blastHidden) { for (const id of blastHidden) G.visAlive[id] = 1; blastHidden = null; G.staticDirty = true; }   // (the blocks shown again)
-        await wait(rest);   // (the particles, smoke and shake die down before the next part)
-      }
-      if (round < rounds - 1) partial?.(summary(`${round + 1}/${rounds}`));
-    }
-  } finally {
-    G.benchHook = null; shotTest = null; unstage?.();
-    if (blastHidden) { for (const id of blastHidden) G.visAlive[id] = 1; blastHidden = null; G.staticDirty = true; }
-  }
+    if (spot) await sleep(2000);   // (the view settles: culling, the cached shadow, what streams in)
+    await runParts(BLAST_PARTS, got, { secs, warm, rounds, rest, progress,   // (the rest: the particles, smoke and shake die down before the next part)
+      before: () => { fired = -1; }, end: showAgain, after: (round) => partial?.(summary(`${round}/${rounds}`)),
+      each: (part, el) => { if (part !== 'none' && el > warm * 0.5 && Math.floor(el / every) !== fired) { fired = Math.floor(el / every); blastTestFire(part, spot); } } });
+  } finally { unstage?.(); showAgain(); }
   return summary('all');
 }
 addressTest('blasttest', 'BLAST TEST', (played) => {
   shotTestBox('BLAST TEST: ABOUT A MINUTE AND A HALF · THE CAMERA GOES TO ITS OWN SPOT');
   const send = (r) => telemetry?.bench({ source: 'blasttest', kind: 'blasts', result: { ...r, played } });
-  return runBlastTest({ fixed: true, progress: (i, n, part) => shotTestBox(`BLAST TEST ${i}/${n} · ${part}`), partial: send }).then((r) => {
-    send(r);
-    const worst = Object.entries(r.parts).filter(([p]) => p !== 'none').sort((a, b) => b[1].extra - a[1].extra).slice(0, 3).map(([p, v]) => `${p} +${v.extra} ms`).join(' · ');
-    shotTestBox(`BLAST TEST DONE · ${worst}`);
-    setTimeout(() => shotTestBox(''), 15000);
-    console.log('blast test', r);
-  }).catch((e) => { shotTestBox(`BLAST TEST FAILED: ${e.message}`); console.warn('blast test', e); });
+  return testDone('BLAST TEST', runBlastTest({ fixed: true, progress: (i, n, part) => shotTestBox(`BLAST TEST ${i}/${n} · ${part}`), partial: send }), (r) => { send(r); return dearest(r); });
 });
 // ---------------- the pass test (BF.passTestHere(), or ?passtest in the address: once, 6 s after deploying) ----------
 // What each render pass costs at a view - run from the address the meadow of the tests' own views (stageTest: the same
@@ -7491,14 +7454,13 @@ addressTest('blasttest', 'BLAST TEST', (played) => {
 // telemetry (kind 'passes', with blocks: 'paired' and each pass's spread); the box on screen shows the dearest.
 const PASS_TEST = [...BENCH_PASSES.filter((p) => p !== 'composite2'), 'viewmodel', 'grassNear', 'lights', 'terrainShade', 'staticShade'];
 async function runPassTest({ frames = 4, warm = 2, repeat = 4, blocks = 'paired', rounds = 3, fixed = false } = {}) {
-  if (!G.inGame || !G.alive) throw new Error('deploy first: the pass test times the view in front of the soldier');
-  if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  testReady('the pass test times the view in front of the soldier');
   const c = renderer.cam, spot = fixed ? await testSpot('meadow') : null;
   const unstage = stageTest(spot || { cam: { pos: c.pos, yaw: c.yaw, pitch: c.pitch } }, true);
   if (!spot) G.envOverride = unstage.env;   // (here: the hour and weather as they are)
   renderer.benchSync = true; renderer.benchRepeat = repeat; renderer.skip = {};
   try {
-    if (spot) await new Promise((r) => setTimeout(r, 2000));   // (the view settles: culling, the cached shadow, what streams in)
+    if (spot) await sleep(2000);   // (the view settles: culling, the cached shadow, what streams in)
     const row = (await measureHere({ G, renderer, setEnv: () => {} }, { here: null }, PASS_TEST, frames, warm, blocks, rounds)).here;   // (paired blocks: each pass off beside the whole frame, measureHere)
     return { ...row, preset: drawnPreset(), own: renderer.qualityName, relief: renderer.relief || 0, step: renderer.stepPreset ?? null, repeat, blocks, spot: spotInfo(spot) };
   } finally {
@@ -7507,13 +7469,10 @@ async function runPassTest({ frames = 4, warm = 2, repeat = 4, blocks = 'paired'
 }
 addressTest('passtest', 'PASS TEST', (played) => {
   shotTestBox('PASS TEST: ABOUT 90 S · THE CAMERA GOES TO ITS OWN SPOT');
-  return runPassTest({ fixed: true }).then((r) => {
+  return testDone('PASS TEST', runPassTest({ fixed: true }), (r) => {
     telemetry?.bench({ source: 'passtest', kind: 'passes', result: { ...r, played } });
-    const top = Object.entries(r.cost).filter(([p]) => !p.endsWith('Shade')).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([p, v]) => `${p} ${v}`).join(' · ');
-    shotTestBox(`PASS TEST DONE · frame ${r.frame} ms · ${top}`);
-    setTimeout(() => shotTestBox(''), 20000);
-    console.log('pass test', r);
-  }).catch((e) => { shotTestBox(`PASS TEST FAILED: ${e.message}`); console.warn('pass test', e); });
+    return `frame ${r.frame} ms · ${Object.entries(r.cost).filter(([p]) => !p.endsWith('Shade')).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([p, v]) => `${p} ${v}`).join(' · ')}`;
+  }, 20);
 });
 // ---------------- the frame test (BF.frameTest(), or ?frametest in the address: once, 6 s after deploying) ---------
 // Where a phone's frame goes outside the game's code and the 3D drawing: the pass test had an iPhone's GPU drawing a
@@ -7538,11 +7497,10 @@ const FRAME_GROUPS = {
 const FRAME_PX = { px50: Math.SQRT1_2, px25: 0.5 };
 const FRAME_TEST = ['normal', 'noOverlay', 'noMinimap', 'noHud', 'floor', 'floorNoHud', ...Object.keys(FRAME_GROUPS)];
 async function runFrameTest({ secs = 3, warm = 0.6, rounds = 2, rest = 0.4, progress = null, fixed = false } = {}) {
-  if (!G.inGame || !G.alive) throw new Error('deploy first');
-  if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  testReady();
   const spot = fixed ? await testSpot('meadow') : null, unstage = spot ? stageTest(spot) : null;
-  if (spot) await new Promise((r) => setTimeout(r, 2000));   // (the view settles)
-  const got = Object.fromEntries(FRAME_TEST.map((p) => [p, []])), total = rounds * FRAME_TEST.length;
+  if (spot) await sleep(2000);   // (the view settles)
+  const got = noFrames(FRAME_TEST);
   const ov = hud.el.overlay, mini = hud.el.mini, hudEl = document.getElementById('hud'), drawOverlay = hud.drawOverlay;
   const baseScale = renderer.absScale, sizes = {};
   const set = (c) => {
@@ -7557,38 +7515,15 @@ async function runFrameTest({ secs = 3, warm = 0.6, rounds = 2, rest = 0.4, prog
     hudEl.style.visibility = noHud ? 'hidden' : '';
     renderer.skip = c === 'floor' || c === 'floorNoHud' ? { ...FLOOR_CONFIGS.all } : FRAME_GROUPS[c] ? { ...FRAME_GROUPS[c] } : {};
   };
-  shotTest = { part: null, free: true };
-  const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
-  let step = 0;
-  try {
-    for (let round = 0; round < rounds; round++) {
-      for (const c of round % 2 ? [...FRAME_TEST].reverse() : FRAME_TEST) {
-        progress?.(++step, total, c); set(c);
-        let last = 0; const t0 = performance.now();
-        await new Promise((res) => {
-          G.benchHook = () => {
-            const t = performance.now(), el = (t - t0) / 1000;
-            if (el > warm && last) got[c].push(t - last);
-            last = t;
-            if (el >= warm + secs) { G.benchHook = null; res(); }
-          };
-        });
-        await wait(rest);
-      }
-    }
-  } finally { G.benchHook = null; shotTest = null; set('normal'); unstage?.(); }
-  const r1 = (v) => Math.round(v * 10) / 10;
-  const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(s.reduce((x, y) => x + y, 0) / (s.length || 1)), p50: r1(s[s.length >> 1] || 0), p95: r1(s[Math.floor(s.length * 0.95)] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
-  return { size: `${renderer.w}x${renderer.h}`, canvas: `${renderer.gl.canvas.width}x${renderer.gl.canvas.height}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: drawnPreset(), relief: renderer.relief || 0, terrainLite: !!renderer.q?.terrainLite, pace: gov?.state?.fps ?? null, hz: gov ? Math.round(1000 / gov.pacer.vsync) : null, sizes, spot: spotInfo(spot), parts: Object.fromEntries(FRAME_TEST.map((c) => [c, stat(got[c])])) };
+  try { await runParts(FRAME_TEST, got, { secs, warm, rounds, rest, progress, before: set }); } finally { set('normal'); unstage?.(); }
+  return { size: `${renderer.w}x${renderer.h}`, canvas: `${renderer.gl.canvas.width}x${renderer.gl.canvas.height}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: drawnPreset(), relief: renderer.relief || 0, terrainLite: !!renderer.q?.terrainLite, pace: gov?.state?.fps ?? null, hz: gov ? Math.round(1000 / gov.pacer.vsync) : null, sizes, spot: spotInfo(spot), parts: Object.fromEntries(FRAME_TEST.map((c) => [c, frameStat(got[c])])) };
 }
 addressTest('frametest', 'FRAME TEST', (played) => {
   shotTestBox('FRAME TEST: ABOUT 2 MIN · THE CAMERA GOES TO ITS OWN SPOT');
-  return runFrameTest({ fixed: true, progress: (i, n, c) => shotTestBox(`FRAME TEST ${i}/${n} · ${c}`) }).then((r) => {
+  return testDone('FRAME TEST', runFrameTest({ fixed: true, progress: (i, n, c) => shotTestBox(`FRAME TEST ${i}/${n} · ${c}`) }), (r) => {
     telemetry?.bench({ source: 'frametest', kind: 'frames', result: { ...r, played } });
-    shotTestBox(`FRAME TEST DONE · ${Object.entries(r.parts).map(([c, v]) => `${c} ${v.mean}`).join(' · ')}`);
-    setTimeout(() => shotTestBox(''), 20000);
-    console.log('frame test', r);
-  }).catch((e) => { shotTestBox(`FRAME TEST FAILED: ${e.message}`); console.warn('frame test', e); });
+    return Object.entries(r.parts).map(([c, v]) => `${c} ${v.mean}`).join(' · ');
+  }, 20);
 });
 // ---------------- the trace test (?tracetest in the address: once, 6 s after deploying) ----------------------------
 // For a GPU trace taken from outside the page (Instruments' Metal System Trace on an iPhone): the same switches as the
@@ -7618,10 +7553,9 @@ function traceTagFrame() {
   gl.flush();
 }
 async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, only = null, progress = null, fixed = false } = {}) {
-  if (!G.inGame || !G.alive) throw new Error('deploy first');
-  if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  testReady();
   const spot = fixed ? await testSpot('meadow') : null, unstage = spot ? stageTest(spot) : null;
-  if (spot) await new Promise((r) => setTimeout(r, 2000));   // (the view settles)
+  if (spot) await sleep(2000);   // (the view settles)
   const ov = hud.el.overlay, drawOverlay = hud.drawOverlay, hudEl = document.getElementById('hud'), touchEl = document.getElementById('touch');
   const kids = [...hudEl.children].filter((e) => e.id && !e.hidden && getComputedStyle(e).display !== 'none').map((e) => e.id);
   const HUD = ['noOverlay', 'noMinimap', 'noTouch', 'noHud', 'noHudAll', ...kids.map((id) => `hide:${id}`)];
@@ -7644,28 +7578,10 @@ async function runTraceTest({ secs = 4, warm = 0.5, rounds = 2, only = null, pro
   };
   const legend = list.map((c) => `${TRACE_TAG_BASE + all.indexOf(c)}=${c}`).join(' ');
   console.log('trace test tags', legend);
-  shotTest = { part: null, free: true };
-  let step = 0;
   try {
-    for (let round = 0; round < rounds; round++) {
-      for (const c of list) {
-        progress?.(++step, rounds * list.length, c, TRACE_TAG_BASE + all.indexOf(c)); set(c);
-        let last = 0; const t0 = performance.now();
-        await new Promise((res) => {
-          G.benchHook = () => {
-            traceTagFrame();
-            const t = performance.now(), el = (t - t0) / 1000;
-            if (el > warm && last) got[c].push(t - last);
-            last = t;
-            if (el >= warm + secs) { G.benchHook = null; res(); }
-          };
-        });
-      }
-    }
-  } finally { G.benchHook = null; shotTest = null; traceTag.n = 0; set('normal'); traceTag.n = 0; unstage?.(); }
-  const r1 = (v) => Math.round(v * 10) / 10;
-  const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(s.reduce((x, y) => x + y, 0) / (s.length || 1)), p50: r1(s[s.length >> 1] || 0), n: s.length }; };
-  return { tagBase: TRACE_TAG_BASE, tags: Object.fromEntries(list.map((c) => [TRACE_TAG_BASE + all.indexOf(c), c])), size: `${renderer.w}x${renderer.h}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: drawnPreset(), relief: renderer.relief || 0, pace: gov?.state?.fps ?? null, parts: Object.fromEntries(list.map((c) => [c, stat(got[c])])) };
+    await runParts(list, got, { secs, warm, rounds, back: false, before: set, each: traceTagFrame, progress: (n, of, c) => progress?.(n, of, c, TRACE_TAG_BASE + all.indexOf(c)) });
+  } finally { set('normal'); traceTag.n = 0; unstage?.(); }
+  return { tagBase: TRACE_TAG_BASE, tags: Object.fromEntries(list.map((c) => [TRACE_TAG_BASE + all.indexOf(c), c])), size: `${renderer.w}x${renderer.h}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: drawnPreset(), relief: renderer.relief || 0, pace: gov?.state?.fps ?? null, parts: Object.fromEntries(list.map((c) => [c, frameStat(got[c])])) };
 }
 // ?tracetest runs every setting twice, 4 s each; ?tracetest=normal,noPrepass&hold=2&rounds=40 only those, in turn
 if (hasDevFlag('tracetest')) {
@@ -7684,6 +7600,19 @@ if (hasDevFlag('tracetest')) {
 function addHitDecal(x, y, z, nx, ny, nz) {
   const b = boxUnder(x, y, z, nx, ny, nz);
   if (b) addDecal(x, y, z, nx, ny, nz, 0.07 + Math.random() * 0.03, 0, b.id);
+}
+// where a round from m struck (e: an E.SHOT): dust and chips, the hole, or blood and the face of whoever it hit
+function roundStruck(m, e, blood = 1, wince = 0.8) {
+  if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
+  if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
+  if (e.kind === HIT.PLAYER) { const d = dirTo(m, e); bloodSpray(e.x, e.y, e.z, ...d, blood); faceHitAt(e.x, e.y, e.z, wince, ...d); }
+}
+// what an explosion leaves on the ground: its crater, the earth churned round it and the scorch
+function blastMarks(e, water) {
+  if (e.rect) renderer.updateTerrain(e.rect);
+  if (e.cr > 0) { renderer.splat(e.x, e.z, e.cr * 1.3, e.cr * 1.3, Math.random() * 6, 0, 0.9, 0); renderer.splat(e.x, e.z, e.cr * 0.9, e.cr * 0.9, 0, 0, 0, 1); }
+  else if (!water && e.y - map.heightAt(e.x, e.z) < 2) renderer.splat(e.x, e.z, 1.6, 1.6, 0, 0, 0.6, 0);
+  if (!water) scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE || e.t === BOOM.BOMB ? 4.5 : 3.6);
 }
 // soot on walls around a blast: rays fanned out horizontally and down
 function scorchAround(x, y, z, R) {
@@ -8483,30 +8412,30 @@ function frameBody(now) {
     const S = inVeh.susp;
     if (S && inVeh.type === VT.JEEP) { eye = [eye[0], eye[1] + S.h * 0.7, eye[2]]; pitch += S.p * 0.35; roll += S.r * 0.4; }
   }
+  // from the overview (k 0) down to the shot c (k 1): altitude falls along a log curve, the ground point closing in with it
+  // -> how far along it is, eased
+  const dive = (c, k, fov) => {
+    const sm = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
+    const u = sm(0, 1, k), hi = eye, a0 = Math.max(1, hi[1] - c.pos[1]), K = 6;
+    const alt = Math.pow(a0 + K, 1 - u) * Math.pow(K, u) - K, f = alt / a0;   // a0 -> 0, f 1 -> 0
+    eye = [c.pos[0] + (hi[0] - c.pos[0]) * f, c.pos[1] + alt, c.pos[2] + (hi[2] - c.pos[2]) * f];
+    yaw = lerpAngle(yaw, c.yaw, sm(0.3, 0.95, u)); pitch = lerp(pitch, c.pitch, sm(0.45, 1, u));
+    deathFov = lerp(deathFov || fov, c.fov, sm(0.2, 0.9, u));
+    G.overhead = Math.min(G.overhead, clamp(alt / 400, 0, 1));
+    return u;
+  };
   // ---- just joined from the title screen: rise from the title's last shot to the overview (the watch flight's curve, backwards) ----
   if (!G.alive && G.inGame && G.fromTitle) {
     const T = G.fromTitle, c = T.cam;
     T.k = Math.min(1, T.k + dt / TITLE_DUR);
-    const sm = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
-    const u = sm(0, 1, 1 - T.k), hi = eye, a0 = Math.max(1, hi[1] - c.pos[1]), K = 6;   // u: 1 at the title's shot, 0 at the overview
-    const alt = Math.pow(a0 + K, 1 - u) * Math.pow(K, u) - K, f = alt / a0;
-    eye = [c.pos[0] + (hi[0] - c.pos[0]) * f, c.pos[1] + alt, c.pos[2] + (hi[2] - c.pos[2]) * f];
-    yaw = lerpAngle(yaw, c.yaw, sm(0.3, 0.95, u)); pitch = lerp(pitch, c.pitch, sm(0.45, 1, u));
-    deathFov = lerp(deathFov || c.fov, c.fov, sm(0.2, 0.9, u));
-    G.overhead = Math.min(G.overhead, clamp(alt / 400, 0, 1));
+    dive(c, 1 - T.k, c.fov);   // (1 at the title's shot, 0 at the overview)
     if (T.k >= 1) { G.fromTitle = null; if (!G.deployRequested && !G.watching) hud.showDeploy(true); }   // over the overview: the deploy screen
   } else G.fromTitle = null;
   // ---- dead, spectating from the deploy screen: fly from the overview down to the spectator camera and back ----
   // (the deploy dive's curve: altitude falls along a log curve, the ground point closing in with it)
   if (!G.alive && G.inGame && (G.watching || G.watchK > 0)) {
     G.watchK = clamp((G.watchK || 0) + (G.watching ? dt : -dt) / WATCH_DUR, 0, 1);
-    const c = spectateCam(dt, G.team), sm = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
-    const u = sm(0, 1, G.watchK), hi = eye, a0 = Math.max(1, hi[1] - c.pos[1]), K = 6;
-    const alt = Math.pow(a0 + K, 1 - u) * Math.pow(K, u) - K, f = alt / a0;   // a0 -> 0, f 1 -> 0
-    eye = [c.pos[0] + (hi[0] - c.pos[0]) * f, c.pos[1] + alt, c.pos[2] + (hi[2] - c.pos[2]) * f];
-    yaw = lerpAngle(yaw, c.yaw, sm(0.3, 0.95, u)); pitch = lerp(pitch, c.pitch, sm(0.45, 1, u)); roll *= 1 - u;
-    deathFov = lerp(deathFov || (settings.fov * Math.PI) / 180, c.fov, sm(0.2, 0.9, u));
-    G.overhead = Math.min(G.overhead, clamp(alt / 400, 0, 1));
+    roll *= 1 - dive(spectateCam(dt, G.team), G.watchK, (settings.fov * Math.PI) / 180);
     if (!G.watching && G.watchK === 0) hud.showDeploy(true);   // back over the overview: the deploy screen again
   }
   if (spectating) {
@@ -9473,7 +9402,7 @@ function fallingBody(o, dt) {
 }
 
 // soldiers sitting in or standing at exposed seats
-const riderPos = [0, 0, 0], riderMg = [0, 0, 0], wheelM0 = mat4.create(), wheelM1 = mat4.create(), wheelM = mat4.create(), wheelR = [0, 0, 0], wheelL = [0, 0, 0];
+const riderPos = [0, 0, 0], riderMg = [0, 0, 0], wheelM1 = mat4.create(), wheelM = mat4.create(), wheelR = [0, 0, 0], wheelL = [0, 0, 0];
 const riderBody = mat4.create(), riderRoot = mat4.create(), riderTmp = mat4.create();
 // The hull as writeVehicle draws it (the model's frame: forward is -z): its ground tilt, the tank's suspension, the
 // jeep body on its springs, the boat's bob and roll, a cabin's sway. Riders, their hands and the gun cameras go
@@ -10352,20 +10281,9 @@ function hqPole(h, t) {
 // standing, rotating about its base while it falls, or lying draped over the ground profile it landed on.
 const MAST_TEAM = [[0.15, 0.27, 0.52], [0.66, 0.26, 0.07]];
 const MAST_RED = [0.6, 0.15, 0.1], MAST_WHITE = [0.8, 0.8, 0.76], segM = new Float32Array(16), mastA = [0, 0, 0], mastB = [0, 0, 0], mastL = [0, 0, 0, 0, 0];
-function beam(p0, p1, th, col, mat = MAT.METAL) { beamMatrix(p0, p1, th, th); dyn.raw(segM, col, mat); }
+function beam(p0, p1, th, col, mat = MAT.METAL) { mat4.between(segM, p0, p1, th, th); dyn.raw(segM, col, mat); }
 // a round line from p0 to p1, th across (shape: SHAPE.CYL, or SHAPE.CAP with rounded ends): cords and straps seen up close
-function rope(p0, p1, th, col, mat = MAT.CLOTH, shape = SHAPE.CYL) { beamMatrix(p0, p1, th, th); dyn.raw(segM, col, mat, shape); }
-// segM = a unit box stretched from p0 to p1 with a thx x thz cross-section (beams, braces, lattice members)
-function beamMatrix(p0, p1, thx, thz, face = null) {   // face: the direction the box's x side should look (else any)
-  const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2], L = Math.hypot(dx, dy, dz) || 1e-3;
-  const yx = dx / L, yy = dy / L, yz = dz / L;
-  let xx, xy, xz;
-  if (face) { const k = face[0] * yx + face[1] * yy + face[2] * yz; xx = face[0] - k * yx; xy = face[1] - k * yy; xz = face[2] - k * yz; }
-  else { const [rx, ry] = Math.abs(yy) > 0.9 ? [1, 0] : [0, 1]; xx = ry * yz; xy = -rx * yz; xz = rx * yy - ry * yx; }
-  const xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
-  const zx = xy * yz - xz * yy, zy = xz * yx - xx * yz, zz = xx * yy - xy * yx;
-  segM.set([xx * thx, xy * thx, xz * thx, 0, dx, dy, dz, 0, zx * thz, zy * thz, zz * thz, 0, (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2, 1]);
-}
+function rope(p0, p1, th, col, mat = MAT.CLOTH, shape = SHAPE.CYL) { mat4.between(segM, p0, p1, th, th); dyn.raw(segM, col, mat, shape); }
 function writeTowers(eye) {
   for (const t of map.towers) {
     const mc = MAST_TEAM[t.team] || MAST_RED;   // banded in its team's colour: whose mast it is shows from across the map
@@ -10486,12 +10404,7 @@ function currentCapture(s) {
 // the server judges it (game.js aboard): in one of its cars, or standing on one
 function aboardTrain(s, line) {
   if (s.veh >= 0) { const v = G.vehicles.get(s.veh); return !!v && !!VDEF[v.type].rail && v.line === line; }
-  for (const v of G.vehicles.values()) {
-    const R = TRAIN.car[v.type];
-    if (!R || !v.alive || (v.line ?? 0) !== line) continue;
-    const dx = s.x - v.x, dz = s.z - v.z, lx = dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw), lz = -dx * Math.sin(v.yaw) - dz * Math.cos(v.yaw);
-    if (Math.abs(lx) < R.w / 2 + 0.2 && Math.abs(lz) < R.l / 2 + 0.2 && s.y > v.y + 0.7 && s.y < v.y + R.top + 1.5) return true;
-  }
+  for (const v of G.vehicles.values()) if (VDEF[v.type].rail && v.alive && (v.line ?? 0) === line && standsOnCar(s, v)) return true;
   return false;
 }
 
@@ -11447,7 +11360,7 @@ function strap(a, b, sag, sw, swing, ch) {
     slQ[0] = u * u * a[0] + 2 * u * t * slC[0] + t * t * b[0]; slQ[1] = u * u * a[1] + 2 * u * t * slC[1] + t * t * b[1]; slQ[2] = u * u * a[2] + 2 * u * t * slC[2] + t * t * b[2];
     // (the webbing's broad side away from the chest)
     slF[0] = (slP[0] + slQ[0]) / 2 - ch[12]; slF[1] = 0; slF[2] = (slP[2] + slQ[2]) / 2 - ch[14];
-    beamMatrix(slP, slQ, S.th, S.w, slF); dyn.raw(segM, S.col, MAT.CLOTH, SHAPE.BOX);   // (its thin side along slF)
+    mat4.between(segM, slP, slQ, S.th, S.w, slF); dyn.raw(segM, S.col, MAT.CLOTH, SHAPE.BOX);   // (its thin side along slF)
     slP[0] = slQ[0]; slP[1] = slQ[1]; slP[2] = slQ[2];
   }
 }
@@ -11994,11 +11907,9 @@ function drawContours(time = performance.now() / 1000) {
   g.globalAlpha = 1;
 }
 addEventListener('resize', () => drawContours());
-const contourMotion = { reduce: matchMedia('(prefers-reduced-motion: reduce)').matches, last: 0 };
-(function animateContours(now) {
-  if (!contourMotion.reduce && !document.hidden && now - contourMotion.last > 140 && !$('#menu').hidden) { contourMotion.last = now; drawContours(now / 1000); }
-  requestAnimationFrame(animateContours);
-})(0);
+const contourMotion = { reduce: matchMedia('(prefers-reduced-motion: reduce)').matches };
+// (a timer, not a frame callback of its own: that one woke 60 times a second all through play to find the menu hidden)
+setInterval(() => { if (!contourMotion.reduce && !document.hidden && !$('#menu').hidden) drawContours(); }, 140);
 // The desktop app (electron/): its game window's preload says so (gridlineApp). Its button on the title picks a server
 // (the app's connect window): "Change server" over a server's own title, and alone, as the title's one way on, on the
 // app's home - its own page host with no game server behind it, shown until a server is picked: nothing to watch or
@@ -12060,7 +11971,9 @@ startSpectating();
   $('#mapLine').textContent = `SHEET ${levelLabel(s.level ?? s.seed ?? 1337)} · ${hh} · ${sky}${wind}`;
   if (G.round === null && typeof s.time === 'number') { G.menuHour = s.time; G.env.time = s.time; G.env.rain = rain; G.env.cloud = cloud; G.env.wet = rain; }
   if (PLAY_ON_LOAD) openLobby();
-}).catch(() => { $('#serverInfo').textContent = APP_HOME ? 'Not connected to a server' : 'Server offline — retrying…'; if (!map) initWorld(1337); });
+}).catch(() => { $('#serverInfo').textContent = APP_HOME ? 'Not connected to a server' : 'Server offline — retrying…'; if (!map) offlineWorld(); });
+// (the map generator is loaded for this alone: every player had been sent it, a sixth of the game's code, and it never ran)
+async function offlineWorld() { const { createMap } = await import('/shared/mapgen.js'); if (!map) initWorld(1337, null, createMap); }
 
 // The server runs a different protocol (a new build): the engine updates the service worker and reloads onto the new
 // build (title screen or in game), at most two tries a minute so a client newer than its server doesn't loop.
@@ -12236,7 +12149,6 @@ async function runBenchSuite(kind = 'quick') {
   }
 }
 function benchTable(r) {
-  const esc = (v) => String(v).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   const sizes = [...new Set(r.views.map((v) => v.size))], names = [...new Set(r.views.map((v) => v.view))];
   const costs = (v) => Object.entries(v.cost || {}).filter(([k]) => !SUB_TESTS.includes(k)).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, ms]) => `${k} ${ms}`).join(', ');
   const costSizes = sizes.filter((z) => r.views.some((v) => v.size === z && Object.keys(v.cost || {}).length));

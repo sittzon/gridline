@@ -161,6 +161,22 @@ export const mat4 = {
     out[12] = x; out[13] = y; out[14] = z; out[15] = 1;
     return out;
   },
+  // a unit box stretched from p0 to p1, tx by tz across, into out (beams, braces, ropes, straps); face: the direction its x side
+  // looks (else any)
+  between(out, p0, p1, tx, tz, face = null) {
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2], L = Math.hypot(dx, dy, dz) || 1e-3;
+    const yx = dx / L, yy = dy / L, yz = dz / L;
+    let xx, xy, xz;
+    if (face) { const k = face[0] * yx + face[1] * yy + face[2] * yz; xx = face[0] - k * yx; xy = face[1] - k * yy; xz = face[2] - k * yz; }
+    else if (Math.abs(yy) > 0.9) { xx = 0; xy = -yz; xz = yy; }
+    else { xx = yz; xy = 0; xz = -yx; }
+    const xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
+    out[0] = xx * tx; out[1] = xy * tx; out[2] = xz * tx; out[3] = 0;
+    out[4] = dx; out[5] = dy; out[6] = dz; out[7] = 0;
+    out[8] = (xy * yz - xz * yy) * tz; out[9] = (xz * yx - xx * yz) * tz; out[10] = (xx * yy - xy * yx) * tz; out[11] = 0;
+    out[12] = (p0[0] + p1[0]) / 2; out[13] = (p0[1] + p1[1]) / 2; out[14] = (p0[2] + p1[2]) / 2; out[15] = 1;
+    return out;
+  },
   transformPoint(m, x, y, z, out = [0, 0, 0]) {
     out[0] = m[0] * x + m[4] * y + m[8] * z + m[12];
     out[1] = m[1] * x + m[5] * y + m[9] * z + m[13];

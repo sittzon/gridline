@@ -6,6 +6,7 @@
 // the enemy's shells that now and then fall round it are the client's own. Nothing reaches the fight.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean } from './scenery.js';
 
 // near: how far past the square's edge the dump stands (m: its turning loop reaches ~23 m nearer, still past where the
 // guard's 10 s reach on foot); along: within that
@@ -25,10 +26,8 @@ function ease(x) { return x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x); }
 // clear(x, z, r): whether a point keeps off the other showpieces
 export function supplySites(map, clear = () => true) {
   if (!map.skirt || !map.hqs || map.hqs.length < 2 || map.biome === 'islands') return [null, null];
-  const U = SUPPLY, half = map.half, E = half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const U = SUPPLY, half = map.half;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   return [0, 1].map((team) => {
     const hq = map.hqs[team], side = Math.sign(hq.x) || (team ? 1 : -1);

@@ -2,7 +2,7 @@
 // work ship to quay on the clock without jumping.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMap } from '../shared/map.js';
+import { createMap } from '../shared/mapgen.js';
 import { portSite, spreaderAt, PORT } from '../shared/port.js';
 
 test('a port on the archipelago, behind an HQ, out of reach, stacked', () => {

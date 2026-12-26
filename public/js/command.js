@@ -3,11 +3,9 @@
 // command when the commander has left or hands it on (Y accept, N decline). The server answers each command with a
 // chat line to the commander alone and announces what was done to everyone.
 import { TEAM_NAMES, TEAM_WORD_RE, teamOfWord } from '/shared/constants.js';
-import { levelLabel } from '/shared/levels.js';
 import { kbd } from './hud.js';
+import { $, esc, mapName } from './page.js';
 
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const HOURS = { dawn: 6, morning: 9, noon: 12, afternoon: 15.5, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 const WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard', 'snow', 'sand'];
 export const CHAT_HELP = '/time 06:30 · /weather storm · /bots 0–100 · /map next|<map> · /reset · /teams · /kick /mute /team /handover <name> · /public · /private · /code · /end · /accept · /decline';
@@ -65,8 +63,7 @@ export class CommandUi {
   async loadLevels() {
     if (this.levels) return;
     try { this.levels = ((await (await fetch('/api/matches', { cache: 'no-store' })).json()).levels || []).filter((l) => !l.saved); } catch { this.levels = []; }   // (a saved map not read yet can't be switched to mid-match: a commander's command never reads a file)
-    const label = (k) => { try { return levelLabel(k); } catch { return String(k); } };
-    $('#mcMap').innerHTML = '<option value="next">Next in rotation</option>' + this.levels.map((l) => `<option value="${esc(JSON.stringify(l.key))}">${esc(label(l.key))}</option>`).join('');
+    $('#mcMap').innerHTML = '<option value="next">Next in rotation</option>' + this.levels.map((l) => `<option value="${esc(JSON.stringify(l.key))}">${esc(mapName(l.key))}</option>`).join('');
   }
   confirm(btn, ask, act) {
     if (this.armed.get(btn)) { clearTimeout(this.armed.get(btn).t); btn.textContent = this.armed.get(btn).text; this.armed.delete(btn); act(); return; }

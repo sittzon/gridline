@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { Game } from '../server/game.js';
-import { C, S, Writer, Reader, writeInput, quantizeInput, SnapshotBaselines, ackMessage, mapReady } from '../shared/protocol.js';
+import { C, S, Writer, writeInput, quantizeInput, SnapshotBaselines, ackMessage, mapReady } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, BTN } from '../shared/constants.js';
 import { mulberry32 } from '../fieldkit/core/math.js';
 

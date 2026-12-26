@@ -4,6 +4,7 @@
 
 import { drawnGround } from './skirt.js';
 import { plantCovers } from './plant.js';
+import { edgeMean } from './scenery.js';
 
 // d0 / d1: how far past the skirt's edge it may stand (any side); along: within that of the middle along the side;
 // clear: how far from the railway's line, the power station and the wind turbines; r: the footprint's radius (its
@@ -20,9 +21,7 @@ export const CASTLE = { d0: 60, d1: 300, along: 450, step: 25, clear: 60, r: 34,
 export function castleSite(map, { rail = null, plant = null, turbines = [] } = {}) {
   if (map.biome !== 'countryside' || !map.skirt || !map.hqs || map.coast) return null;   // (a coast has its own ruined castle, inside the combat area)
   const C = CASTLE, E = map.half + map.skirt.width;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);   // (the ground as the ring draws it: its far loops are tens of metres apart)
   // a clear line of sight from (ax, ay, az) to (bx, by, bz): over the ground all the way, and over the viaduct's deck
   const sight = (ax, ay, az, bx, by, bz) => {

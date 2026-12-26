@@ -4,6 +4,7 @@
 // same place; nothing collides with them, the server never thinks about them.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean, stream } from './scenery.js';
 
 // n: how many; thermals: each one's loop of them; r: a thermal's circle (m, from..to); v: airspeed (m/s); turns: whole
 // turns circling in each thermal (from..to) on top of the part turn the way in and out need; leg: how far apart a loop's
@@ -16,20 +17,12 @@ export const GLIDERS = {
   colors: [[[0.95, 0.42, 0.05], [0.98, 0.85, 0.2]], [[0.1, 0.35, 0.85], [0.92, 0.92, 0.95]], [[0.85, 0.08, 0.2], [0.2, 0.2, 0.25]], [[0.15, 0.7, 0.35], [0.98, 0.9, 0.3]], [[0.55, 0.15, 0.75], [0.95, 0.5, 0.75]]],
 };
 
-// a small seeded stream (the map's seed and a salt): the same numbers on the server and every client
-function stream(seed, salt) {
-  let a = (Math.floor(seed * 2654435761) ^ (salt * 40503)) >>> 0;
-  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-
 // -> [] (none here), or one flight a glider: { col, T (s a loop), segs: [{ t0, t1, kind: 'turn' | 'glide', ... }] }
 export function gliderFlights(map) {
   const G = GLIDERS;
   if (!G.biomes.has(map.biome) || !map.skirt || !map.hqs) return [];
-  const E = map.half + map.skirt.width, lim = map.half + G.out;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const lim = map.half + G.out;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   let floor = Infinity;
   for (const h of map.hqs) floor = Math.min(floor, map.heightAt(h.x, h.z));

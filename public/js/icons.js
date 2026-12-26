@@ -130,8 +130,6 @@ function body(def) {
 }
 const escAttr = (t) => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
-// does this kind have an icon for that id
-export const hasIcon = (kind, id) => !!SETS[kind]?.[id];
 export function icon(kind, id, { cls = '', title = '', h = 16 } = {}) {
   const def = SETS[kind]?.[id];
   if (!def) return '';

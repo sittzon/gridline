@@ -172,15 +172,14 @@ function fromRT(out, q, qo, t, to) {
   out[12] = t[to]; out[13] = t[to + 1]; out[14] = t[to + 2]; out[15] = 1;
   return out;
 }
-const v3 = (x = 0, y = 0, z = 0) => [x, y, z];
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+export const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const len = (a) => Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);   // (not Math.hypot: slower, and its result boxed: the IK calls it thousands of times a frame)
-const norm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const norm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+export const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+export const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const col = (m, i) => [m[i * 4], m[i * 4 + 1], m[i * 4 + 2]];
 const pos = (m) => [m[12], m[13], m[14]];
-const xf = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+export const xf = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 // the same into `o` (alias-safe: each reads all it needs before writing)
 const subTo = (o, a, b) => { o[0] = a[0] - b[0]; o[1] = a[1] - b[1]; o[2] = a[2] - b[2]; return o; };
 const normTo = (o, a) => { const l = len(a) || 1; o[0] = a[0] / l; o[1] = a[1] / l; o[2] = a[2] / l; return o; };
@@ -1235,7 +1234,6 @@ export function footIK(rig, y0, ground, normal, k) {
 // ground, then each foot and hand set by two-bone IK onto the ground under it where that leaves the slope's plane
 // (ground(x, z, y) -> height: the land or a box's top, as for footIK). k: how much (0..1, eased in by the caller)
 const SETTLE = { most: 0.35, trunk: 0.08 };   // (m: the most a limb is moved off its plane; how far the trunk keeps over the ground)
-const _st = { p: V(), q: V(), m: M() };
 export function settleBody(rig, y0, ground, normal, k) {
   if (k <= 0.001) return;
   const I = rig.index, P = rig.world[I.pelvis], px = P[12], pz = P[14];
@@ -1295,8 +1293,6 @@ export function settleBody(rig, y0, ground, normal, k) {
   }
 }
 
-// world position of a bone (e.g. for the weapon anchor)
-export function bonePos(rig, name) { return pos(rig.world[rig.index[name]]); }
 export function boneMat(rig, name) { return rig.world[rig.index[name]]; }
 
 // skinning palette: per bone the top 3 rows of world * invBind (12 floats) into out at offset
@@ -1313,4 +1309,3 @@ export function writePalette(rig, out, off) {   // (straight into out: only the 
     }
   }
 }
-export { xf };

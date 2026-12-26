@@ -12,6 +12,28 @@
 // layer's envelope gain was tried too and wasn't exact - a reused gain's automation put a click of up to -37 dB on a
 // noise layer's onset - so layers are made afresh)
 const CHAIN_REUSE = 30;
+// A running voice's setting (an AudioParam) steered toward v, as setTargetAtTime does, but only when what's wanted has changed: called
+// every frame for every engine there is, most of the ~30 settings a voice has were told the value they had, and the audio thread
+// keeps and works through each. A thousandth (a pitch off by under two cents) is no change.
+export function steer(param, v, t, tau) {
+  const was = param.steered;
+  if (was !== undefined && Math.abs(v - was) <= Math.abs(was) * 1e-3 + 1e-5) return;
+  param.steered = v; param.setTargetAtTime(v, t, tau);
+}
+// the same for where a voice is heard from: a PannerNode moved to pos, 1 cm and more
+export function steerTo(pan, pos, t, tau) {
+  if (!pan.positionX) return pan.setPosition(pos[0], pos[1], pos[2]);   // (an old browser)
+  const was = pan.steered || (pan.steered = [NaN, NaN, NaN]);
+  if (Math.abs(pos[0] - was[0]) < 0.01 && Math.abs(pos[1] - was[1]) < 0.01 && Math.abs(pos[2] - was[2]) < 0.01) return;
+  was[0] = pos[0]; was[1] = pos[1]; was[2] = pos[2];
+  pan.positionX.setTargetAtTime(pos[0], t, tau); pan.positionY.setTargetAtTime(pos[1], t, tau); pan.positionZ.setTargetAtTime(pos[2], t, tau);
+}
+// a new voice put in its place
+export function placeAt(pan, pos) {
+  if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; }
+  else pan.setPosition(pos[0], pos[1], pos[2]);
+}
+
 export class AudioCore {
   // maxVoices: how many sounds may play at once, placed in the world / without a position / background ones (beyond
   // that new ones are dropped; the looping voices a subclass counts in loopLoad() take places from the first two);
@@ -183,7 +205,7 @@ export class AudioCore {
     const out = h.out; out.gain.value = gain;
     if (pos) {
       const pan = h.pan;
-      if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+      placeAt(pan, pos);
       h.lp.frequency.value = Math.max(700, 18000 * Math.exp(-d / (70 * air)));
       h.send.gain.value = Math.min(0.9, 0.15 + d / (120 * air));
       if (echo) h.es.gain.value = echo * Math.min(1, 0.4 + d / 150) * 4 / Math.max(4, d * 1.1);

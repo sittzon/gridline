@@ -34,8 +34,7 @@ export function rocketSite(map, refinery = null) {
   const sides = refinery ? [-refinery.side] : [1, -1];
   const site = edgeSite(map, { d0: R.d0, d1: R.d1, step: R.step, along: R.along, hx: 95, hz: 65, sides });
   if (!site) return null;
-  const { side, cx, cz, at, low, ground } = site, F = R.foot, parts = [];
-  const high = (x, z, r) => { let m = -Infinity; for (let a = 0; a < 16; a++) for (const k of [0, 0.6, 1]) m = Math.max(m, ground(x + Math.cos(a / 16 * Math.PI * 2) * r * k, z + Math.sin(a / 16 * Math.PI * 2) * r * k)); return m; };
+  const { side, cx, cz, at, low, high } = site, F = R.foot, parts = [];
   // each part on the highest ground under it, on a plinth down to the lowest (as the refinery's)
   const put = (kind, lx, lz, r, extra = {}) => { const [x, z] = at(lx, lz); parts.push({ kind, x, z, y: high(x, z, r) + 0.2 - F, foot: low(x, z, r) - F, pr: r, s: 1, ...extra }); };
   put('pad', R.mount[0], R.mount[1], 30, { L: 60, D: 60 });

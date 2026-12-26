@@ -31,7 +31,7 @@ export function faceOf(key) {
   let f = cache.get(key);
   if (f) return f;
   const r = rng(hashKey(key ?? 0) ^ 0x5eed);
-  const sym = () => r() * 2 - 1, bell = () => (r() + r() + r()) / 1.5 - 1;   // (-1..1, most near the middle)
+  const bell = () => (r() + r() + r()) / 1.5 - 1;   // (-1..1, most near the middle)
   // paint: about two in five wear it; style 1 stripes, 2 blotches, 3 a band across the eyes, 4 smears under the eyes
   const painted = r() < 0.42, style = painted ? 1 + Math.floor(r() * 4) : 0;
   f = {

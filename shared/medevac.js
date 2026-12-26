@@ -7,6 +7,7 @@
 // goesOn, from the tickets the snapshots carry). Nothing collides with it, nothing reaches the fight.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean } from './scenery.js';
 
 // pick: how far past the square's edge its landing zone may lie (m: the convoy's `near` - the guard's 10 s don't reach
 // it on foot - out to the skirt's middle); d0 / d1: how far past the skirt's edge its hospital may stand; along: within
@@ -37,9 +38,7 @@ export function medevacSites(map, clear = () => true) {
   if (!map.skirt || !map.hqs || map.hqs.length < 2) return [null, null];
   if (map.biome === 'islands') return seaSites(map, clear);
   const M = MEDEVAC, E = map.half + map.skirt.width, hb = map.hardBound ?? E, half = map.half;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   const level = (x, z, r, h) => {   // (dry and level within r: -> the ground at its middle, or null)
     let lo = Infinity, hi = -Infinity;
@@ -85,9 +84,7 @@ export function medevacSites(map, clear = () => true) {
 // hover } - pad the helideck, lz the hover point over the boat (lz.y: the hover's height; the sea is at 0)
 function seaSites(map, clear) {
   const M = MEDEVAC, Q = M.sea, E = map.half + map.skirt.width, hb = map.hardBound ?? E, half = map.half;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   return [0, 1].map((team) => {
     const hq = map.hqs[team], side = Math.sign(hq.x) || (team ? 1 : -1);

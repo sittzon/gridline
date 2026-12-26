@@ -17,7 +17,7 @@ test('early.js runs as a plain script before the modules', () => {
 });
 
 test('the road texture painted from the map file (the worker) is the live map’s, texel for texel', async () => {
-  const { generateMap, liveMap } = await import('../shared/map.js');
+  const { liveMap } = await import('../shared/map.js'), { generateMap } = await import('../shared/mapgen.js');
   const { encodeMap, decodeMap } = await import('../shared/mapfile.js');
   const { paintRoads, roadKey, roadTexSize } = await import('../public/js/roadtex.js');
   for (const level of [1337, 18]) {
@@ -78,4 +78,25 @@ test("the programs the title's first picture waits for (renderer.js FIRST) are a
   assert.ok(names.size > 40, String(names.size)); for (const n of [...first, ...more]) assert.ok(names.has(n), `${n} is no program`);
   for (const n of ['box', 'terrain', 'comp', 'skin', 'glass']) assert.ok(first.includes(n), n);
   assert.ok(names.size - first.length > 12, 'a phone has more than a dozen that can wait');
+});
+
+// (fieldkit/server/lean.js: production sends the scripts without their comments)
+test('every script the page is sent without its comments still parses, and the shaders say the same', async () => {
+  const { registerHooks } = await import('node:module'), { readdirSync } = await import('node:fs'), { join } = await import('node:path'), { pathToFileURL } = await import('node:url');
+  const { lean } = await import('../fieldkit/server/lean.js'), { STATIC_MOUNTS, ROOT } = await import('../server/static-files.js');
+  const Async = Object.getPrototypeOf(async () => {}).constructor;
+  const body = (s) => s.replace(/^(?:import|export) (?:[\w$*]+(?:, )?)?(?:\{[^}]*\}|\* as [\w$]+|\*)? ?(?:from ?)?(?:'[^']+'|"[^"]+")?;/gm, '').replace(/^export (default )?/gm, (m, d) => (d ? '_ = ' : '')).replace(/import\.meta/g, '({})');
+  let n = 0;
+  for (const [, dir] of STATIC_MOUNTS) for (const f of readdirSync(dir, { recursive: true })) if (f.endsWith('.js')) {
+    const src = readFileSync(join(dir, f), 'utf8'), sent = lean(src); n++;
+    assert.equal(sent.split('\n').length, src.split('\n').length, `${f}: as many lines`);
+    assert.doesNotThrow(() => new Async(body(src)), `${f} as written (this test's own reading of it)`); assert.doesNotThrow(() => new Async(body(sent)), `${f} as sent`);
+  }
+  assert.ok(n > 120, `${n} scripts`);
+  const at = pathToFileURL(join(ROOT, 'public/js/shaders.js')).href;
+  registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(ROOT + s).href : s, c), load: (u, c, next) => (u === `${at}?sent` ? { format: 'module', shortCircuit: true, source: lean(readFileSync(new URL(u.split('?')[0]), 'utf8')) } : next(u, c)) });
+  globalThis.window ??= globalThis;
+  const A = await import(at), B = await import(`${at}?sent`), said = (t) => t.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => ' ' + m.replace(/[^\n]/g, '')).replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').trim();
+  let texts = 0; for (const k of Object.keys(A)) if (typeof A[k] === 'string') { assert.equal(said(B[k]), said(A[k]), k); texts++; } else if (typeof A[k] !== 'function') assert.deepEqual(B[k], A[k], k);
+  assert.ok(texts > 40, `${texts} shaders`);
 });

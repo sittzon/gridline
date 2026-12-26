@@ -2,8 +2,10 @@
 // boxes and metadata it was built with and is given a frame (shared/frames.js) - onto ground levelled under it and
 // blended back over RING metres; trees and scatter under it make way, the rest round it follows the ground. A new
 // house is one the unchanged generator built alone on an empty level, lifted out.
-import { generateMap, KIND, ROAD_HALF } from '../../shared/map.js';
+import { ROAD_HALF } from '../../shared/map.js';
+import { generateMap } from '../../shared/mapgen.js';
 import { mapRefs } from './refs.js';
+import { ground } from './brush.js';
 import { boxTo, buildingTo, doorTo, propTo, lampTo } from '../../shared/placed.js';
 import { frameAbout, worldBounds, toWorldX, toWorldZ, toLocalX, toLocalZ } from '../../shared/frames.js';
 
@@ -48,8 +50,8 @@ export function catalogueHouse(kind, seed, biome) {
 }
 
 const union = (rs) => rs.reduce((a, r) => [Math.min(a[0], r[0]), Math.min(a[1], r[1]), Math.max(a[2], r[2]), Math.max(a[3], r[3])]);
-const grow = (r, m) => [r[0] - m, r[1] - m, r[2] + m, r[3] + m];
-const meets = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+export const grow = (r, m) => [r[0] - m, r[1] - m, r[2] + m, r[3] + m];
+export const meets = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 const within = (r, x, z) => x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3];
 const boxRect = (b) => [b.min[0], b.min[2], b.max[0], b.max[2]];
 // a house's pose: { dx, dz, deg } (whole degrees of yaw; a quarter turn is 90, as shared/placed.js's turns), as a frame
@@ -79,21 +81,6 @@ export function shapeOf(buildings, boxes) {
   return { rects, bounds: union(boxes.map(boxRect)), y0: buildings[0].y0, top: Math.max(...boxes.map((b) => b.max[1])), px: Math.round((r[0] + r[2]) / 2), pz: Math.round((r[1] + r[3]) / 2) };
 }
 
-function grid(D, H) {
-  const N = D.res + 1, C = D.cell, half = D.half, cl = (v) => Math.max(0, Math.min(D.res, v));
-  return {
-    at(x, z) {
-      const gx = Math.max(0, Math.min(D.res - 1e-4, (x + half) / C)), gz = Math.max(0, Math.min(D.res - 1e-4, (z + half) / C));
-      const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
-      const a = H[j * N + i], b = H[j * N + i + 1], c = H[(j + 1) * N + i], d = H[(j + 1) * N + i + 1];
-      return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
-    },
-    verts(r, fn) {
-      for (let j = cl(Math.floor((r[1] + half) / C)); j <= cl(Math.ceil((r[3] + half) / C)); j++)
-        for (let i = cl(Math.floor((r[0] + half) / C)); i <= cl(Math.ceil((r[2] + half) / C)); i++) fn(j * N + i, -half + i * C, -half + j * C);
-    },
-  };
-}
 function samples(r, fn, step = 1) {
   for (let x = r[0]; ; x = Math.min(r[2], x + step)) {
     for (let z = r[1]; ; z = Math.min(r[3], z + step)) { fn(x, z); if (z >= r[3]) break; }
@@ -107,7 +94,7 @@ function samples(r, fn, step = 1) {
 export function placeHouses(D, moves, { away, live, spawns, refuse, isHouseBox }) {
   if (!moves.length) return;
   const { bury, drop } = away;
-  const H0 = D.heights.slice(), G0 = grid(D, H0), G1 = grid(D, D.heights);
+  const H0 = D.heights.slice(), G0 = ground(D, H0), G1 = ground(D, D.heights);
   const placed = moves.map((m) => {
     const f = frameOf(m.o, m.at);
     return { ...m, f, bounds: boundsOf(corners(f, m.o.bounds)) };
@@ -203,7 +190,7 @@ export function placeHouses(D, moves, { away, live, spawns, refuse, isHouseBox }
   // a wire hung on a house that has moved comes down
   D.powerSpans = D.powerSpans.filter((s) => !s.boxes.some((id) => moving.has(id)));
 
-  const G2 = grid(D, D.heights);
+  const G2 = ground(D, D.heights);
   for (const p of placed) {
     let hi = -Infinity, lo = Infinity;
     for (const r of p.o.rects) samplesOf(p.f, r, (x, z) => { const h = G2.at(x, z) - p.y; hi = Math.max(hi, h); lo = Math.min(lo, h); });

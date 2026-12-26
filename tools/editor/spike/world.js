@@ -3,7 +3,8 @@
 //   edits  { at: { uid: { dx, dz, turns } }, gone: [uid], added: [a house from the catalogue] }
 // compile(base, edits) gives the data the game loads. Nothing is generated again, so an edit can only change what
 // compile says it changes; undo is the previous edits; moving back is exact.
-import { liveMap, createMap, ROAD_HALF, KIND } from '../../../shared/map.js';
+import { liveMap, ROAD_HALF, KIND } from '../../../shared/map.js';
+import { createMap } from '../../../shared/mapgen.js';
 import { mapRefs } from './refs.js';
 import { buildingTo, boxTo, doorTo, propTo, lampTo, rect } from './transform.js';
 

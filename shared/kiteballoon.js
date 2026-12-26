@@ -7,6 +7,7 @@
 // timing from the server's clock (kiteAt, fighterAt, observerAt), so every client sees the same. Nothing reaches the fight.
 
 import { drawnGround } from './skirt.js';
+import { edgeMean, hash } from './scenery.js';
 
 // d0 / d1: how far past the skirt's edge its winch may stand; along: within that of its HQ's z; step: the search's grid;
 // flat: the most the ground round the lorry may rise and fall; clear: the radius kept off the other showpieces; alt: the
@@ -20,17 +21,13 @@ import { drawnGround } from './skirt.js';
 export const KITE = { d0: 20, d1: 240, along: 240, step: 20, flat: 4, clear: 26, alt: 170, lean: 26, every: 240, at: 50, run: 120, dive: 110,
   from: 900, fire: 2.6, pass: 24, fall: 1.2, burn: 30, refill: 95, climb: 2.2, jump: [1.0, 2.2], free: 2.4, sink: 5.2, drift: 2.5, stay: 20 };
 
-function hash(a, b, c) { const v = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453; return v - Math.floor(v); }
-
 // -> [team 0's, team 1's] (null where it has none: the archipelago, or no room), each { team, side, winch: { x, y, z },
 // wx, wz (the wind's way: unit), yaw (its nose into the wind: mat4.compose's), mean }. clear(x, z, r): whether a footprint
 // of r there keeps off the other showpieces
 export function kiteSites(map, clear = () => true) {
   if (!map.skirt || !map.hqs || map.hqs.length < 2 || map.biome === 'islands') return [null, null];
   const K = KITE, E = map.half + map.skirt.width, hb = map.hardBound ?? E, seed = map.seed ?? 0;
-  let mean = 0, n0 = 0;
-  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
-  mean /= n0;
+  const mean = edgeMean(map);
   const g = (x, z) => drawnGround(map, x, z, mean);
   const a = hash(seed, 5, 13) * Math.PI * 2, wx = Math.cos(a), wz = Math.sin(a);
   return [0, 1].map((team) => {

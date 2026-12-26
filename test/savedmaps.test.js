@@ -10,7 +10,7 @@ import { saveLevel } from '../tools/save-map.js';
 import { checkMap, LIMITS } from '../server/mapcheck.js';
 import { loadSavedMaps, MAX_FILE } from '../server/library.js';
 import { Game } from '../server/game.js';
-import { generateMap } from '../shared/map.js';
+import { generateMap } from '../shared/mapgen.js';
 import { encodeMap, decodeMap } from '../shared/mapfile.js';
 import { levelDefinition, levelLabel, parseLevelKey, savedMapName } from '../shared/levels.js';
 
