@@ -4625,7 +4625,7 @@ def export_class_clips(cls, own, blob, manifest, bones):
 def far_from_bin(old, entry, rig):
     """the far level as it was written (mesh_arrays: game axes, scaled; joints and weights per vertex) back in Blender's
     armature space with a vertex group per bone: the contact points a full build solves the clips on"""
-    lod = entry['lods'][-1]; scale = entry['scale']; bones = [b.name for b in rig.data.bones]
+    lod = entry['lods'][2]; scale = entry['scale']; bones = [b.name for b in rig.data.bones]   # (not the last: a level for tiny soldiers may follow it, tiny_levels.py)
     v = np.frombuffer(old, dtype=np.uint8, count=lod['vc'] * 32, offset=lod['vo']).reshape(-1, 32)
     pos = v[:, :12].copy().view('<f4').reshape(-1, 3); jo = v[:, 24:28]; we = v[:, 28:32]
     me = bpy.data.meshes.new('far_contact')
