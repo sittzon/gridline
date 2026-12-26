@@ -25,6 +25,7 @@ export class Program {
     this.gl = gl;
     this.src = [head(vs, defines), head(fs, defines)];
     this.begun = null; this.checked = false;
+    this.info = this.inputs = null;   // once learn() has asked: its uniforms ({ name, size, type } each) and vertex inputs ({ name, type, loc })
     this.loc = new Map();
     this.val = new Map();   // the values set through the setters below, by location (see same())
     if (!later) this.start();
@@ -43,6 +44,7 @@ export class Program {
     if (this.checked) return;
     const gl = this.gl;
     if (!gl.getProgramParameter(this.p, gl.LINK_STATUS)) {
+      if (gl.isContextLost?.()) return;   // (nothing answers then, and nothing is drawn: whoever makes the graphics again makes the programs again)
       checkShader(gl, this.sh[0], this.src[0]); checkShader(gl, this.sh[1], this.src[1]);
       throw new Error('Link failed: ' + gl.getProgramInfoLog(this.p));
     }
@@ -64,8 +66,28 @@ export class Program {
   u(name) {
     if (!this.checked) this.check();
     let l = this.loc.get(name);
-    if (l === undefined) { l = this.gl.getUniformLocation(this.p, name); this.loc.set(name, l); }
+    if (l === undefined) { l = this.info && !/\[[1-9]/.test(name) ? null : this.gl.getUniformLocation(this.p, name); this.loc.set(name, l); }   // (one it hasn't got: known without asking once learn() has been)
     return l;
+  }
+  // Every uniform's place, and the vertex inputs, asked for at once, while the driver has nothing else to do. Where WebGL runs in
+  // another process and an answer waits its turn (Safari), asked at the first draw instead they'd wait for whatever was drawn with
+  // just before to be built
+  learn() {
+    if (this.info) return this;
+    this.check(); if (!this.checked) return this;
+    const gl = this.gl, info = [];
+    for (let i = 0, n = gl.getProgramParameter(this.p, gl.ACTIVE_UNIFORMS); i < n; i++) {
+      const u = gl.getActiveUniform(this.p, i);
+      if (!u) continue;
+      info.push(u);
+      const l = this.loc.get(u.name) ?? gl.getUniformLocation(this.p, u.name);
+      this.loc.set(u.name, l);
+      if (u.name.endsWith('[0]')) this.loc.set(u.name.slice(0, -3), l);   // (an array goes by either name)
+    }
+    this.inputs = [];
+    for (let i = 0, n = gl.getProgramParameter(this.p, gl.ACTIVE_ATTRIBUTES); i < n; i++) { const a = gl.getActiveAttrib(this.p, i); if (a) this.inputs.push({ name: a.name, type: a.type, loc: gl.getAttribLocation(this.p, a.name) }); }
+    this.info = info;
+    return this;
   }
   // A program keeps its uniforms' values, so a setter given the value its uniform already holds makes no GL call: most of
   // a frame's uniform calls had been just that (a game measured ~480 of ~770 a frame), each a trip through the browser's

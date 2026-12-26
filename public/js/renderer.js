@@ -19,6 +19,7 @@ import { farGround, ringLoops } from '/shared/skirt.js';
 import { canopy, canopyTexels, terrainVerts, writeVerts, buildRing, ringHeights, RING_VEG, RING_ROAD } from './groundwork.js';
 import { straightPicture } from '/fieldkit/assets/picture.js';
 import { Rehearsal } from '/fieldkit/gfx/rehearse.js';
+import { BuildPace } from '/fieldkit/gfx/buildpace.js';
 import { Program, glContext, makePrograms, startPrograms, startNext, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cornerGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
@@ -720,9 +721,17 @@ const UP3 = [0, 1, 0], NL_WAIT = 900;
 // The title's first picture on an Apple device, built up over a few frames nobody sees (main.js firstSteps): what each leaves out.
 // Metal builds a program for each way it's drawn with, at its first draw there, and those of a whole frame at once stopped the page
 // for seconds. prewarm() before it only cost more: a program drawn with alone is built for that, then again for the real thing
-const LAST = { unseen: true, particles: true, rain: true, flagCloths: true, glass: true }, NO_WATER = { ...LAST, water: true };
+// Only the first touches the canvas, the composite built for it there: a frame that draws on it is presented, and Safari's page stands
+// still for that until all of the frame is built
+const WHOLE = { unseen: true, offCanvas: true }, LAST = { ...WHOLE, particles: true, rain: true, flagCloths: true, glass: true }, NO_WATER = { ...LAST, water: true };
 const NO_LAND = { ...NO_WATER, terrain: true, skirt: true, foliage: true, grass: true, sky: true, decals: true, ao: true, beams: true };
-export const FIRST_STEPS = [{ ...NO_LAND, static: true, props: true, noPrepass: true, dynamic: true, chars: true }, NO_LAND, { ...NO_LAND, terrain: false, skirt: false }, NO_WATER, LAST];
+export const FIRST_STEPS = [{ ...NO_LAND, offCanvas: false, static: true, props: true, noPrepass: true, dynamic: true, chars: true }, NO_LAND, { ...NO_LAND, terrain: false, skirt: false }, NO_WATER, LAST, WHOLE];
+// How much there is to build in each of them, and for a program drawn with by itself: the ms
+// Metal took on an M1 Pro, every shader new to it (BuildPace goes by their proportions: a phone takes longer for them all)
+export const STEP_WORK = [350, 706, 572, 318, 177, 420];
+export const BUILD_WORK = { box: 650, terrain: 390, terrainLite: 304, terrainNL: 296, terrainLiteNL: 222, skin: 190, water: 165, sheet: 145, comp: 120, tree: 110, flag: 105, part: 105, grass: 83, glass: 80, lens: 72, grassBake: 66, grassLite: 55 };
+const UPLOAD_TURN = 60, SMALL_WORK = 30, LOT = 100;   // (any other program's; and how much warmSome() hands over together)
+
 // what a program is blended with where it's drawn, for prewarm()
 const over = (gl) => gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA), premul = (gl) => gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 const DOME_FIRST = 6;   // looks a new cloud dome is drawn with (drawCloudDome)
@@ -791,6 +800,7 @@ export class Renderer {
     this.map = map;
     MAP_SIZE = map.size; MAP_RES = map.res; FX_SIZE = mapTex(fxBase());
     this.apple = hidesUnseen(gl);
+    this.pace = new BuildPace(gl); this.waiting = [];   // (what's being built, waited for without stopping the page: main.js firstSteps, restBehindPoster; and who waits meanwhile, idle)
     this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     gl.getExtension('OES_texture_float_linear');
     this.maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;
@@ -870,13 +880,59 @@ export class Renderer {
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     return t;
   }
-  // the programs the first picture could do without (laterShader), a couple at a time; called each frame once it's up
-  moreShaders() {
+  // the programs the first picture could do without (laterShader), a couple at a time; called each frame once it's up; or all at once
+  moreShaders(all = false) {
     this.landPrograms();
     if (this._allBegun) return;
     this._wanted ||= deviceClass() === 'desktop' ? this.programs : without(this.programs, NOT_ON_PHONES);
-    this._allBegun = !startNext(this._wanted);
+    this._allBegun = !startNext(this._wanted, all ? Infinity : 2);
   }
+  // the uniforms of the programs compiled so far asked for (Program.learn), `ms` of it at a time: true while there are more
+  learnSome(ms = 6) {
+    const t = performance.now();
+    for (const k in this.programs) { const p = this.programs[k]; if (!p?.begun || p.info || !p.ready()) continue; if (performance.now() - t > ms) return true; p.learn(); }
+    return false;
+  }
+  // programs never drawn with yet, drawn with once (prewarm): a big one alone, small ones a few together, many where the device has them
+  // from the last visit; their work given to `pace`. False when there was none
+  warmSome() {
+    let work = 0;
+    for (let name; work < (this.pace.quick() ? LOT * 8 : LOT) && (name = this.prewarm(true));) work += BUILD_WORK[name] || SMALL_WORK;
+    if (work) this.pace.begin(work);
+    return work > 0;
+  }
+  // What the settings in use will want beside that, built as warmSome() does: the box program without TAA's mask (bothMasks) and the
+  // edges' samples (Rehearsal), a whole frame nobody sees drawn for each. False once one has brought nothing new; the rehearsal goes
+  // on in the frames that are seen, for what comes into view later
+  rehearseSome(f) {
+    let work = 0;
+    if (this.maskTex && !this.bothMasks) { this.bothMasks = true; work = BUILD_WORK.box; }
+    if (this.rehearsal) this.rehearsal.rest = 0; else if (!work) return false;
+    this.skip = WHOLE;
+    try { this.draw(f); } finally { this.skip = {}; }
+    for (const p of this.rehearsal?.met || []) work += BUILD_WORK[Object.keys(this.programs).find((k) => this.programs[k]?.begun === p)] || SMALL_WORK;
+    if (work) this.pace.begin(work);
+    return work > 0;
+  }
+  // Resolves when nothing is being built, for whatever sends the GPU a lot (meshes, textures): sent while Safari's other process
+  // builds, it fills the way there and the page waits for the build after all. Only while the rest is built behind the poster
+  // (`gentle`: main.js restBehindPoster), those who wait having UPLOAD_TURN ms between two lots of shaders
+  idle() {
+    if (!this.gentle || performance.now() < (this.turn || 0) || this.pace.done()) return Promise.resolve();
+    return new Promise((go) => { this.waiting.push(go); setTimeout(go, 3000); });
+  }
+  letIn() { this.turn = performance.now() + UPLOAD_TURN; for (const go of this.waiting.splice(0)) go(); }
+  // The next of what's left to build, `pace` allowing: everything compiled first, all at once - that goes on beside the page, and
+  // asking whether it's done doesn't hold it up, where a draw made meanwhile would wait for all of it - then each drawn with. True
+  // when it handed something over or waits for something; allWarm(): nothing left to come
+  buildSome() {
+    if (!this.pace.done()) return true;
+    if (this.waiting.length) this.letIn();
+    if (performance.now() < (this.turn || 0)) return true;
+    this.moreShaders(true);
+    return !programsReady(this.programs) || this.learnSome() || this.warmSome();
+  }
+  allWarm() { return !!this._allBegun && !Object.values(this.programs).some((p) => p?.begun && !p.used); }
   // every program the driver was handed has compiled (Program.ready): the title holds its first frame until then
   // instead of freezing in it, so the menu stays live while a phone compiles
   programsReady() { return this._allReady ||= programsReady(this.programs); }
@@ -1058,7 +1114,7 @@ export class Renderer {
   // the characters' classes uploaded (meshes, the first-person arms' stand-ins, maps), a breath between each
   async uploadCharClasses(data) {
     const gl = this.gl;
-    const breath = () => new Promise(requestAnimationFrame);
+    const breath = () => new Promise(requestAnimationFrame).then(() => this.idle());
     const tex = (img, srgb) => { const t = this.uploadMap(img, srgb); (this.anisoTex ||= []).push(t); return t; };
     const classes = {};
     for (const [name, c] of Object.entries(data.classes)) {
@@ -1301,21 +1357,20 @@ export class Renderer {
     const SAMPLERS = new Set([gl.SAMPLER_2D, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_ARRAY, gl.INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_2D]);
     const keep = [], max = this.maxUnits ??= gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS);
     let unit = 16;
-    for (let i = 0, n = gl.getProgramParameter(p.p, gl.ACTIVE_UNIFORMS); i < n; i++) {
-      const info = gl.getActiveUniform(p.p, i);
-      if (!info || !SAMPLERS.has(info.type)) continue;
+    for (const info of p.learn().info || []) {
+      if (!SAMPLERS.has(info.type)) continue;
       const base = info.name.replace(/\[0\]$/, '');
       for (let e = 0; e < info.size && unit < max; e++) {   // (an array of samplers: each element its own unit)
-        const loc = gl.getUniformLocation(p.p, info.size > 1 ? `${base}[${e}]` : info.name);
+        const loc = p.u(info.size > 1 ? `${base}[${e}]` : info.name);
         if (loc) { keep.push(loc); gl.uniform1i(loc, unit++); }   // (a program never drawn with: all of them still on unit 0)
       }
     }
     // integer vertex inputs (the soldiers' bone indices) need integer generic values with no array behind them
     gl.bindVertexArray(this.fsTri);
     const INTS = new Set([gl.INT, gl.INT_VEC2, gl.INT_VEC3, gl.INT_VEC4, gl.UNSIGNED_INT, gl.UNSIGNED_INT_VEC2, gl.UNSIGNED_INT_VEC3, gl.UNSIGNED_INT_VEC4]), attrs = [];
-    for (let i = 0, n = gl.getProgramParameter(p.p, gl.ACTIVE_ATTRIBUTES); i < n; i++) {
-      const info = gl.getActiveAttrib(p.p, i), loc = info && gl.getAttribLocation(p.p, info.name);
-      if (!info || loc < 0 || !INTS.has(info.type) || gl.getVertexAttrib(loc, gl.VERTEX_ATTRIB_ARRAY_ENABLED)) continue;
+    for (const { type, loc } of p.inputs || []) {
+      const info = { type };
+      if (loc < 0 || !INTS.has(type) || gl.getVertexAttrib(loc, gl.VERTEX_ATTRIB_ARRAY_ENABLED)) continue;
       attrs.push([loc, gl.getVertexAttrib(loc, gl.CURRENT_VERTEX_ATTRIB)]);
       if ([gl.UNSIGNED_INT, gl.UNSIGNED_INT_VEC2, gl.UNSIGNED_INT_VEC3, gl.UNSIGNED_INT_VEC4].includes(info.type)) gl.vertexAttribI4ui(loc, 0, 0, 0, 0); else gl.vertexAttribI4i(loc, 0, 0, 0, 0);
     }
@@ -1520,7 +1575,7 @@ export class Renderer {
       const p = name.split('_')[0];   // (its glass and lamps too, which lie on no sheet)
       if (STRIPED_TOO[p]) { const n = STRIPED_TOO[p] + name.slice(p.length); ids[n] = this.shapeBufs.length; this.shapeRadius[ids[n]] = this.shapeRadius[id]; this.shapeBufs.push({ ...this.shapeBufs[id], stripe: mesh.sheet ? 1 : 0 }); fresh.push(n); }
       if (performance.now() - batchStart > 4) {
-        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame); await this.idle();
         batchStart = performance.now();
       }
     }
@@ -4534,7 +4589,8 @@ export class Renderer {
     this.mask(false);
     this.boxCorner(null);
     this.pmark('chars');
-    if (!sk.chars) { this.mask(true); this.programs.skin.use().v2('uMask', 0.7, 0); this.drawCharacters(f.chars, false); this.mask(false); }
+    if (!sk.chars && f.chars?.list.length && this.chars) { this.mask(true); this.programs.skin.use().v2('uMask', 0.7, 0);   // (used only to be drawn with: marked used before the soldiers were in, prewarm had passed it by, and it was built in the middle of the title or of play)
+      this.drawCharacters(f.chars, false); this.mask(false); }
 
     this.pmark('flagCloths');
     gl.disable(gl.CULL_FACE);
@@ -4814,9 +4870,9 @@ export class Renderer {
     // sprinting: twice the turn's smear, 2.5x the streak ahead, and the clear middle narrower (55% -> 32% of the half-screen)
     P.comp.m4('uReproj', MB ? MB.reproj : ID4).v4('uMotion', [MB ? MB.k * mk * (1 + run) : 0, MB ? MB.radial * mk * (1 + 1.5 * run) : 0, 0.55 - 0.23 * run, 1.15 - 0.25 * run]);
     gl.uniform4fv(P.comp.u('uHeat[0]'), post.heat || ZERO24); gl.uniform4fv(P.comp.u('uShock[0]'), post.shocks || ZERO12);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!sk.offCanvas) gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (sk.composite2) gl.drawArrays(gl.TRIANGLES, 0, 3);   // BF.bench(): drawn twice, the difference is its cost (it can't be left out: it's what the readback waits on)
-    if (this.portraitReq && !sk.portrait) this.drawPortrait(f, ow, oh);
+    if (this.portraitReq && !sk.portrait && !sk.offCanvas) this.drawPortrait(f, ow, oh);
     gl.bindVertexArray(null);
     this.pmark(null);
     // BF.bench(): wait for the whole frame. A pixel of the final image depends on every pass before it, so reading it

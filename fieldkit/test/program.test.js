@@ -30,3 +30,17 @@ test('makePrograms leaves out what the first picture can do without; startNext h
   g.done.add(P.c.p); assert.equal(startNext(P, 2), 1); assert.ok(P.e.begun); assert.equal(P.f.begun, null);
   g.done.add(P.d.p).add(P.e.p); assert.equal(startNext(P, 2), 0); assert.ok(P.f.begun); assert.equal(g.calls.length, 6);
 });
+
+test('learn asks for every uniform and vertex input once; after it nothing is asked again, not even what the program has not got', () => {
+  const g = context(); let asked = 0;
+  const U = [{ name: 'uA', size: 1, type: 5 }, { name: 'uL[0]', size: 4, type: 6 }];
+  Object.assign(g, { ACTIVE_UNIFORMS: 7, ACTIVE_ATTRIBUTES: 8, getProgramParameter: (p, what) => (what === 7 ? 2 : what === 8 ? 1 : true), getActiveUniform: (p, i) => U[i],
+    getActiveAttrib: () => ({ name: 'aPos', type: 9 }), getAttribLocation: () => 3, getUniformLocation: (p, name) => { asked++; return /^u(A|L(\[[0-3]\])?)$/.test(name) ? { name } : null; } });
+  const p = new Program(g, 'v', 'f').learn();
+  assert.equal(asked, 2); assert.deepEqual(p.info, U); assert.deepEqual(p.inputs, [{ name: 'aPos', type: 9, loc: 3 }]);
+  assert.equal(p.u('uA').name, 'uA'); assert.equal(p.u('uL'), p.u('uL[0]')); assert.equal(p.u('uGone'), null); assert.equal(asked, 2);
+  assert.equal(p.u('uL[2]').name, 'uL[2]'); p.u('uL[2]'); assert.equal(asked, 3, 'a later element of an array: asked for, once');
+  p.learn(); assert.equal(asked, 3);
+  const lost = new Program(Object.assign(context(), { getProgramParameter: () => null, getShaderParameter: () => null, isContextLost: () => true }), 'v', 'f');
+  assert.equal(lost.learn().info, null, 'the context lost meanwhile: no complaint about the shaders');
+});

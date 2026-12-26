@@ -15,7 +15,7 @@ let ids = 0; const idOf = new WeakMap(), id = (o) => { if (!o) return 0; let n =
 
 export class Rehearsal {
   constructor(gl, samples, colour = gl.RGBA8, depth = gl.DEPTH_COMPONENT24, most = 1) {
-    Object.assign(this, { gl, samples, most, seen: new Set(), quiet: 0, rest: 0, took: 0, drawn: 0, coverage: false, own: null });
+    Object.assign(this, { gl, samples, most, seen: new Set(), quiet: 0, rest: 0, took: 0, drawn: 0, coverage: false, own: null, met: [] });   // (met: the programs drawn with in this frame's rehearsing, WebGL's own)
     const rb = (format) => { const b = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, b); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, format, 4, 4); return b; };
     const was = stateOf(gl).fbo ?? null;
     this.colour = rb(colour); this.depth = rb(depth); this.fbo = gl.createFramebuffer();
@@ -25,7 +25,7 @@ export class Rehearsal {
   }
   watch(scene) {
     const gl = this.gl, S = stateOf(gl);
-    this.end(); this.took = 0; this.drawn = 0;
+    this.end(); this.took = 0; this.drawn = 0; this.met.length = 0;
     if (this.rest-- > 0) return;
     this.own = {};
     for (const k in COUNT) {
@@ -37,7 +37,7 @@ export class Rehearsal {
         if (this.took >= this.most) return;
         const cover = this.coverage && !S.on.get(gl.SAMPLE_ALPHA_TO_COVERAGE), key = `${id(S.program)}:${S.vao?.layout ?? 0}:${S.on.get(gl.BLEND) ? S.blend : 0}:${S.colorMask}:${this.coverage}:${a[0]}`;
         if (this.seen.has(key)) return;
-        this.seen.add(key); this.took++;
+        this.seen.add(key); this.took++; this.met.push(S.program);
         const vp = S.viewport;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.viewport(0, 0, 4, 4); if (cover) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
         a[COUNT[k]] = Math.min(a[COUNT[k]], 3); if (k.endsWith('Instanced')) a[a.length - 1] = 1;

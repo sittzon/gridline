@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, FIRST_STEPS, QUANT_MESHES, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
+import { Renderer, FIRST_STEPS, STEP_WORK, QUANT_MESHES, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, fitBucket, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, holdFrame, carryOf, carryPace, holdBlade, SHOULDER, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, trainGun, trainSheet, writeTrainCar, TRAIN_LIT, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, HC, writePlane, writeCarrier, writeCarrierJet, writeDam, writePlant, writePlantLamps, writeRefinery, writeRefineryLive, writeRocket, writeRocketLamps, writeWreck, WRECK_MIDS, writeTurbine, writeTurbineHead, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE, meshesChanged, VM_THROW_GO } from './models.js';
@@ -7948,18 +7948,40 @@ const drawFrame = (f) => { drew = true; renderer.draw(f); };
 // are steps to go. Drawn by whichever comes first, the live battle or the scenery that stands in for it (renderMenu). How long each took goes with the boot telemetry's first frame (`step n`)
 function firstSteps(f) {
   if (!renderer.apple || G.inGame) return false;
-  const S = G.firstStep ||= { n: 0, at: 0, ms: {}, sync: null }, now = performance.now(), gl = renderer.gl;
-  if (S.sync) {   // (each waits till the one before is done: queued all at once, they stop the page as one)
-    if (gl.getSyncParameter(S.sync, gl.SYNC_STATUS) !== gl.SIGNALED && now - S.at < 15000) { gl.flush(); return true; }
-    gl.deleteSync(S.sync); S.sync = null; S.ms[`step ${S.n}`] = Math.round(now - S.at);
-  }
+  const S = G.firstStep ||= { n: 0, ms: {} }, pace = renderer.pace;
+  if (!pace.done()) return true;   // (each waits till the one before is done: queued all at once, they stop the page as one)
+  if (!S.n && renderer.learnSome(30)) return true;
+  if (S.n) S.ms[`step ${S.n}`] = Math.round(pace.ms);
   if (S.n >= FIRST_STEPS.length) return false;
-  S.at = now;
   renderer.skip = FIRST_STEPS[S.n++];
   try { renderer.draw(f); } finally { renderer.skip = {}; }
-  S.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
-  const el = document.querySelector('#loading span'); if (el && !G.posterGone) el.textContent = `Preparing the picture · ${S.n}/${FIRST_STEPS.length + 1}`;
+  pace.begin(STEP_WORK[S.n - 1], true);   // (the menu isn't in yet)
+  const el = document.querySelector('#loading span'); if (el && !G.posterGone) el.textContent = `Preparing the picture · ${S.n}/${FIRST_STEPS.length}`;
   return true;
+}
+// The rest of the shaders, once that first picture is whole: built behind the poster, which stays up over it - the menu's in - for as
+// long as that takes, with nothing drawn meanwhile. Built one a frame with the battle running, each had stopped the picture: the
+// title's first five seconds on an iPhone were 0.4-1.2 s apiece of standing still. True while it goes on; the match list
+// opened, a match joined or REST_MAX passed, the picture comes at once and warmShaders goes on with what's left
+const REST_MAX = 8000;
+function restBehindPoster(f) {
+  const S = G.firstStep;
+  if (!S || S.over) return false;
+  const now = performance.now();
+  if (!S.rest) { S.rest = now; S.over = renderer.pace.quick(); if (S.over) return false; renderer.gentle = true; }   // (kept from the last visit: the picture at once)
+  if (!G.inGame && !lobby.isOpen && !G.posterGone && now - S.rest < REST_MAX) {
+    if (renderer.buildSome() || !renderer.allWarm() || renderer.rehearseSome(f)) return true;
+  }
+  S.over = true; S.ms.rest = Math.round(now - S.rest); renderer.gentle = false; renderer.letIn();
+  if (renderer.allWarm()) boot('all shaders built');
+  return false;
+}
+// The shaders left for later compiled, and off live play (`calm`) drawn with once (renderer.prewarm), so play never meets one for the
+// first time: only those reported compiled, never a frame blocked on one still compiling; cheap once all are warm (programs made
+// later join them)
+function warmShaders(calm) {
+  renderer.moreShaders();
+  if (calm) renderer.prewarm(true);
 }
 function spareFrame() {
   if (drew || !map || !renderer || !lastDrawn || glLoss.down) return;
@@ -8838,18 +8860,17 @@ function frameBody(now) {
   guard.run('hulls', waterHulls);
   lastDrawn = frameArgs;
   const calm = TOOL_PAGE || !(G.inGame && G.alive && !G.menuOpen); renderer.calm = calm && !G.benchHook && !G.benching; renderer.shown = !!G.firstFrame;   // (off live play; the title's first picture up)
-  if (!G.firstFrame && firstSteps(frameArgs)) { input.endFrame(); return; }
+  if (G.firstFrame ? restBehindPoster(frameArgs) : firstSteps(frameArgs)) { input.endFrame(); return; }
   if (!G.benchHook) guard.run('render', drawFrame, frameArgs);
   else for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
   renderer.benchHold = false;
   if (G.captureNext) { const f = G.captureNext; G.captureNext = null; f(); }   // (the frame just drawn, read before it's composited: the lobby's swap)
-  // shaders not yet drawn with, drawn once off live play (renderer.prewarm), so play never meets one for the first time
-  if (G.firstFrame && !G.benchHook) renderer.moreShaders();
-  if (!(G.inGame && G.alive && !G.menuOpen) && !G.benchHook && !G.benching) renderer.prewarm(true);   // (only those reported compiled: never a frame blocked on one still compiling; cheap once all are warm: programs made later, the soldiers', join the list)
+  if (G.firstFrame && !G.benchHook) warmShaders(!(G.inGame && G.alive && !G.menuOpen) && !G.benching);
   pm('render');
+  if (G.firstStep?.over && !G.posterGone) posterOut();   // (the live picture is under it)
   if (!G.firstFrame) {
     G.firstFrame = true; boot('first frame rendered');
-    posterOut();
+    if (G.firstStep) menuIn(); else posterOut();   // (restBehindPoster: the poster stays)
     if (G.firstProf === 1) {
       pm('rest'); G.firstProf = 2; prof.on = false; renderer.prof = null;
       G.firstStages = Object.fromEntries([...prof.acc].filter(([, v]) => v >= 0.5).sort((a, b) => b[1] - a[1]).slice(0, 16).map(([k, v]) => [k, Math.round(v * 10) / 10]));
@@ -8981,13 +9002,16 @@ function weatherEffects(eye, dt) {
 // the title's poster (#poster, faded in by early.js) gives way to the battle once a frame of it is drawn: the live view's
 // first frame, or the offline scenery's (renderMenu) when no live view comes within a few seconds. Faded out two frames
 // on, so the frame under it is on screen, not still being presented, then removed
+function menuIn() {   // (the menu's panel, which waits for the first picture: style.css)
+  document.documentElement.classList.remove('poster', 'loading');
+  document.documentElement.classList.add('ready');
+}
 function posterOut(now = 0) {
   const p = document.getElementById('poster');
   if (G.posterGone) return;
   if (now && (G.posterSince ||= now) && now - G.posterSince < 4000) return;   // (the offline scenery: give the live view its chance)
   G.posterGone = true;
-  document.documentElement.classList.remove('poster', 'loading');   // (the menu's panel comes in as the poster goes: style.css)
-  document.documentElement.classList.add('ready');
+  menuIn();
   if (!p) return;
   if (!p.classList.contains('in')) { p.remove(); return; }
   requestAnimationFrame(() => requestAnimationFrame(() => {

@@ -56,9 +56,10 @@ test('Rehearsal: each kind of draw into the scene once more into its own target,
   leanState(g); const r = new Rehearsal(g, 4), box = { n: 'box' }, tree = { n: 'tree' }, A = { layout: 24 }, B = { layout: 112 };
   assert.equal(g.fbo, null, 'the target bound before is back');
   let done = false, frames = 0;
-  const frame = () => { frames++; g.bindFramebuffer(40, 'shadow'); r.watch('scene'); g.useProgram(tree); g.drawArrays(4, 0, 30); g.bindFramebuffer(40, 'scene'); g.viewport(0, 0, 800, 600);
+  const met = [], frame = () => { frames++; g.bindFramebuffer(40, 'shadow'); r.watch('scene'); g.useProgram(tree); g.drawArrays(4, 0, 30); g.bindFramebuffer(40, 'scene'); g.viewport(0, 0, 800, 600);
     g.useProgram(box); g.bindVertexArray(A); g.drawElementsInstanced(4, 36, 1, 0, 50); g.drawElementsInstanced(4, 36, 1, 0, 9); g.bindVertexArray(B); g.drawElementsInstanced(4, 18, 1, 0, 2); g.useProgram(tree); r.coverage = true; g.drawArrays(4, 0, 300); r.coverage = false; g.enable(7); g.useProgram(box); g.drawArrays(4, 0, 2); g.disable(7); done = r.end(); };
-  while (!done && frames < 200) frame();
+  while (!done && frames < 200) { frame(); met.push(...r.met.map((p) => p.n)); }
+  assert.deepEqual(met, ['box', 'box', 'tree', 'box'], 'and it tells which programs it drew with, frame by frame');
   const warm = drawn.filter((d) => d[0] === 'warm');
   assert.deepEqual(warm.map((d) => d.slice(2)), [['box', false, 4, 3, 1, 0, 1], ['box', false, 4, 3, 1, 0, 1], ['tree', true, 4, 0, 3], ['box', false, 4, 0, 2]], 'three corners and one instance of each kind, coverage on where it will be');
   assert.ok(warm.every((d) => d[1] === '0,0,4,4')); assert.ok(done && frames > 50 && frames < 80, String(frames));

@@ -31,6 +31,7 @@ export class Sheets {
     for (const [name, S] of gearFirst) for (const kind of ['albedo', 'normal']) {
       try {
         const img = await this.map(S, kind);
+        await renderer.idle?.();   // (not into the middle of a shader being built)
         if (renderer.gone) return;
         renderer.setSheet(name, kind, img);
         if (img.finish) late.push([name, kind, img.finish]);
