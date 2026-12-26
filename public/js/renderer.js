@@ -723,7 +723,8 @@ const NO_LAND = { ...NO_WATER, terrain: true, skirt: true, foliage: true, grass:
 export const FIRST_STEPS = [{ ...NO_LAND, static: true, props: true, noPrepass: true, dynamic: true, chars: true }, NO_LAND, { ...NO_LAND, terrain: false, skirt: false }, NO_WATER, LAST];
 // what a program is blended with where it's drawn, for prewarm()
 const over = (gl) => gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA), premul = (gl) => gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-const BLENDED = { water: over, glass: premul, part: premul, partUp: premul, rain: premul, lens: (gl) => gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE), aoApply: (gl) => gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE) };
+const DOME_FIRST = 6;   // looks a new cloud dome is drawn with (drawCloudDome)
+const BLENDED = { clouds: (gl) => gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA), water: over, glass: premul, part: premul, partUp: premul, rain: premul, lens: (gl) => gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE), aoApply: (gl) => gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE) };
 const SHADOW_OFF = { shadow: true };
 const PASS_OFF = {
   shadow: SHADOW_OFF, shadowStatic: SHADOW_OFF, shadowPart: SHADOW_OFF, shadowDyn: SHADOW_OFF, shadowFoliage: SHADOW_OFF, shadowFade: SHADOW_OFF, clouds: { clouds: true },
@@ -3626,20 +3627,31 @@ export class Renderer {
       const tex = this.colorTex(size, size), fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-      D = this.cloudDome = { tex, fbo, size, band: 0, full: true };
+      D = this.cloudDome = { tex, fbo, size, band: 0, n: 0, full: true };
     }
+    // another hour or weather at once (another match, a new round, the console): the clouds as they were lit then mustn't linger
+    const E = this.E, now = D.now, light = E.sunColor[1] + E.ambSky[1] * 4;
+    if (now && !skip && (Math.abs(light - now.light) > 0.12 * Math.max(light, now.light) || Math.abs(E.cloud - now.cloud) > 0.06)) D.full = true;
     if (skip && !D.full) return;
+    if (D.full || !D.band) D.now = { light, cloud: E.cloud };
     gl.bindFramebuffer(gl.FRAMEBUFFER, D.fbo);
     gl.viewport(0, 0, size, size);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-    // a band of it a frame: a quarter, an eighth on the small domes (the low preset and the lighter relief steps -
-    // phones: the dome's ray march was a tenth of their frame, and clouds drift too slowly to show the slower refresh)
-    const bands = size <= 512 ? 8 : 4;
+    // an eighth of it a frame: clouds drift too slowly to show it (on phones the march was a tenth of a frame)
+    const bands = 8;
     if (!D.full) { const h = Math.ceil(size / bands); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, (D.band % bands) * h, size, h); D.band = (D.band + 1) % bands; }
     P.clouds.use(); this.setCommon(P.clouds, this.viewProj); P.clouds.i('uNoiseT', NOISE_UNIT);
     { const t = this.noiseTex(); gl.activeTexture(gl.TEXTURE0 + NOISE_UNIT); gl.bindTexture(gl.TEXTURE_2D, t); gl.activeTexture(gl.TEXTURE0); }
-    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(this.fsTri);
+    // each time round looks at other places in its texels and steps and is laid over the ones before, a sixth of it: the clouds' edges
+    // come out as the mean of a dozen looks for the price of one. A new dome takes DOME_FIRST at once
+    gl.enable(gl.BLEND); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    const lay = (share) => { const k = D.n; P.clouds.v3('uJit', [(0.5 + k * 0.7549) % 1 - 0.5, (0.5 + k * 0.5698) % 1 - 0.5, (0.125 + k * 0.6180) % 1]); gl.blendColor(0, 0, 0, share); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+    if (D.full) for (let i = 1; i <= DOME_FIRST; i++, D.n++) lay(1 / i);
+    else { lay(this.hdr ? 1 / 6 : 1 / 3); if (D.band === 0) D.n++; }   // (band has moved on already: 0 is the last of a round)
+    gl.disable(gl.BLEND);
     gl.disable(gl.SCISSOR_TEST); gl.enable(gl.DEPTH_TEST);
+    if (D.full) D.band = 0;
     D.full = false;
   }
 

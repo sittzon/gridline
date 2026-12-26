@@ -2935,39 +2935,65 @@ ${COMMON}
 in vec2 vUV;
 out vec4 outColor;
 const float CB = 1100.0, CT = 1900.0, SIGMA = 0.009;
-// coarse: the big shapes only (light samples); fine adds billows and ragged edges, but only where the coarse shape is
-// near the edge - clear sky and solid cores skip it
-float cloudDens(vec3 p, bool fine){
-  vec2 q = (p.xz + uDrift.xy * 4.0 + uDrift.zw * 1.5) * 0.00042;
+const int CLOUD_STEPS = 16;
+uniform vec3 uJit;   // this refresh's place in a texel (x, y) and in a step (z): each is laid over the last ones (drawCloudDome), so they average out
+// k1 the big shape's four layers, k2 its fifth and the two of the billows and ragged edges: how much of each a ray's samples can show.
+// A layer whose cells are smaller than the cloud a sample stands for is left at its mean: there it's no detail but grain, and had
+// combed the clouds' edges into dashes all along the lower sky
+vec2 cloudAt(vec3 p){ return (p.xz + uDrift.xy * 4.0 + uDrift.zw * 1.5) * 0.00042; }
+float cloudShape(vec3 p, float s){   // (s: the layers' sum about their mean) round tops, flat-ish bases
   float h = clamp((p.y - CB) / (CT - CB), 0.0, 1.0);
-  float shape = fbm2(q) * 0.7 + vnoise(q * 3.7 + 11.0) * 0.3;
-  shape -= h * h * 0.55 + (1.0 - smoothstep(0.0, 0.18, h)) * 0.22;         // round tops, flat-ish bases
-  float thr = mix(0.5, 0.12, uCloud);
-  if (fine) {
-    if (shape < thr - 0.14) return 0.0;
-    shape -= (vnoise(p.xz * 0.006 + p.y * 0.004 + uDrift.xy * 0.02) * 0.65 + vnoise(p.xz * 0.017 - p.y * 0.01) * 0.35 - 0.5) * 0.26;
+  return 0.5 + s - h * h * 0.55 - (1.0 - smoothstep(0.0, 0.18, h)) * 0.22; }
+float cloudDens(vec3 p, vec4 k1, vec3 k2){
+  vec2 q = cloudAt(p), o = q;
+  float s = (vnoise(o) - 0.5) * 0.3733 * k1.x; o = o * 2.03 + 17.1;
+  s += (vnoise(o) - 0.5) * 0.1867 * k1.y; o = o * 2.03 + 17.1;
+  if (k1.z > 0.0) s += (vnoise(o) - 0.5) * 0.0933 * k1.z;
+  if (k1.w > 0.0) s += (vnoise(o * 2.03 + 17.1) - 0.5) * 0.0467 * k1.w;
+  if (k2.x > 0.0) s += (vnoise(q * 3.7 + 11.0) - 0.5) * 0.3 * k2.x;
+  float shape = cloudShape(p, s), thr = mix(0.5, 0.12, uCloud);
+  if (shape < thr - 0.18) return 0.0;
+  if (shape < thr + 0.23 && k2.y > 0.0) {   // (only where they can matter: a solid middle stays solid)
+    float e = (vnoise(p.xz * 0.006 + p.y * 0.004 + uDrift.xy * 0.02) - 0.5) * 0.65 * k2.y;
+    if (k2.z > 0.0) e += (vnoise(p.xz * 0.017 - p.y * 0.01) - 0.5) * 0.35 * k2.z;
+    shape -= e * 0.36;
   }
-  return smoothstep(thr, thr + 0.09, shape);
+  return smoothstep(thr, thr + 0.05, shape);
+}
+// how much cloud there is toward the sun: the big shape alone, without its smallest layer
+float cloudToSun(vec3 p, vec4 k1, vec3 k2){
+  vec2 q = cloudAt(p), o = q * 2.03 + 17.1;
+  float s = (vnoise(q) - 0.5) * 0.3733 * k1.x + (vnoise(o) - 0.5) * 0.1867 * k1.y + (vnoise(o * 2.03 + 17.1) - 0.5) * 0.0933 * k1.z + (vnoise(q * 3.7 + 11.0) - 0.5) * 0.3 * k2.x;
+  float thr = mix(0.5, 0.12, uCloud);
+  return smoothstep(thr, thr + 0.09, cloudShape(p, s));
 }
 void main(){
   vec2 v = vUV * 2.0 - 1.0;
+  float texel = dFdx(vUV.x) * 3.14159;   // the angle a texel covers
   if (dot(v, v) > 1.0) { outColor = vec4(0.0); return; }
-  vec3 d = cloudDomeDir(vUV);
+  vec3 d = cloudDomeDir(vUV + uJit.xy * texel / 3.14159);
   float dy = max(d.y, 0.035);
   float t0 = min((CB - uCamPos.y) / dy, 30000.0), t1 = min((CT - uCamPos.y) / dy, 32000.0);
-  const int N = 8;
-  float dt = (t1 - t0) / float(N), T = 1.0;
+  // low down a ray runs kilometres through the layer: more steps there
+  int n = int(clamp((t1 - t0) / 300.0, 8.0, float(CLOUD_STEPS)));
+  float dt = (t1 - t0) / float(n), T = 1.0;
   vec3 acc = vec3(0.0);
   float sd = max(dot(d, uCelestial), 0.0), day = 1.0 - uNight;
   vec3 lit = uAmbSky * 2.3 + uSunColor * 0.5, dark = uAmbSky * 0.62 + uAmbGnd * 0.15;
-  dark = mix(dark, skyColor(d) * 0.7, 0.45 * day);   // (the shaded undersides take the sky's own colour that way: warm low down at sunset, not a blue patch in it)
-  float t = t0 + dt * (0.25 + 0.5 * hash12(vUV * 811.0));   // jittered start against banding (the sky softens the grain)
-  for (int i = 0; i < N; i++) {
+  dark = mix(dark, (skyColor(d) - uFlashAmb * 0.6) * 0.7, 0.45 * day);   // (the shaded undersides take the sky's own colour that way: warm low down at sunset, not a blue patch in it)
+  // where in its steps a texel starts: each of a 2 x 2 block a quarter further on, all of them further on each refresh
+  ivec2 px = ivec2(gl_FragCoord.xy) & 1;
+  float t = t0 + dt * fract(uJit.z + 0.25 * float(px.x ^ px.y) + 0.5 * float(px.y));
+  // (a sample stands for its step, or for the stretch of cloud its texel covers that far off, shared by the refreshes laid together)
+  float per = max(dt, t0 * texel / dy) * 0.2;
+  vec4 k1 = 1.0 - smoothstep(0.45, 1.1, per * vec4(0.00042, 0.00085, 0.00173, 0.00351));
+  vec3 k2 = 1.0 - smoothstep(0.45, 1.1, per * vec3(0.00155, 0.006, 0.017));
+  for (int i = 0; i < n; i++) {
     vec3 p = uCamPos + d * t;
-    float dn = cloudDens(p, true);
+    float dn = cloudDens(p, k1, k2);
     if (dn > 0.01) {
       float h = (p.y - CB) / (CT - CB);
-      float toSun = cloudDens(p + uSunDir * 180.0, false) * 1.5;
+      float toSun = cloudToSun(p + uSunDir * 180.0, k1, k2) * 1.5;
       float light = exp(-toSun * 2.4) * (1.0 - exp(-dn * 4.0) * 0.35);                           // self-shadow, a little powder
       light *= 0.45 + 0.55 * smoothstep(0.0, 0.7, h);                                            // the bases sit in their own shade
       vec3 col = mix(dark, lit, clamp(light + pow(sd, 6.0) * 0.5 * day * (1.0 - dn * 0.5), 0.0, 1.4));
@@ -3019,8 +3045,8 @@ void main(){
       c += vec3(0.9, 0.92, 1.0) * smoothstep(0.9990, 0.9994, md) * 3.0 * uNight * clear;
       c += vec3(0.12, 0.15, 0.25) * pow(max(md, 0.0), 30.0) * uNight;
     }
-    vec2 cu = cloudDomeUV(d), ct = 0.7 / vec2(textureSize(uClouds, 0));   // four taps: smooths the march's jitter grain
-    vec4 cl = (texture(uClouds, cu + vec2(ct.x, ct.y)) + texture(uClouds, cu + vec2(-ct.x, ct.y)) + texture(uClouds, cu + vec2(ct.x, -ct.y)) + texture(uClouds, cu - ct)) * 0.25;
+    vec2 cu = cloudDomeUV(d), ct = 0.5 / vec2(textureSize(uClouds, 0));   // four taps, half a texel off each way: the march's 2 x 2 pattern averages out over them (one tap: its edges shimmer)
+    vec4 cl = (texture(uClouds, cu + ct) + texture(uClouds, cu + vec2(-ct.x, ct.y)) + texture(uClouds, cu + vec2(ct.x, -ct.y)) + texture(uClouds, cu - ct)) * 0.25;
     float cov = cl.a * smoothstep(0.0, 0.1, d.y);           // thinning into the haze at the horizon
     c = c * (1.0 - cov) + (cl.rgb + uFlashAmb * 1.5 * cl.a) * smoothstep(0.0, 0.1, d.y);
     sky = 1.0 - cov * 0.8;
