@@ -67,7 +67,7 @@ relative imports resolve the same in Node and the browser. Serve everything exce
 - `quality/`: the quality governor (`index.js` exports it all). `governor.js` `QualityGovernor`: three tracks - the
   frame-rate tier, a CPU level (the game's, 0..cpuLevels), a GPU step (the policy's list of [scale, effect level]) - moved
   one at a time by what limits the frame, each step up a trial with backoff; holds, pins, an outside-limit probe;
-  `apply(state)` is the game's, and `gpuFrame(i)`, if it can: a frame's measured GPU time at step i, so a step or a rate that can't fit isn't tried (`P.inTurn`: the page's work adds to it). `pacer.js` `Pacer` (refresh estimate - `fitRefresh`, the frame times fitted to each common rate's grid - even tiers, the frame gate), `meter.js` (pressure
+  `apply(state)` is the game's, and `gpuFrame(i)`, if it can: a frame's measured GPU time at step i, so a step or a rate that can't fit isn't tried (`P.inTurn`: the page's work adds to it). `pacer.js` `Pacer` (refresh estimate - `fitRefresh`, the frame times fitted to each common rate's grid - even tiers, the frame gate, and for a policy's `inTurn` devices its due times held on the display's refreshes), `meter.js` (pressure
   windows: late share, never a mean), `policy.js` (default step lists per device class), `profile.js` (the settled state
   per device, `gpuName`), `trace.js` (`TraceRecorder`, `replay`), `sim.js` (a modelled device for tests and benches).
   Use: `tick(now)` every rAF, `if (!shouldDraw(now)) return`, then `frame(dt, work, { hold })` after the frame.

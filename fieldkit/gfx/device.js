@@ -21,6 +21,7 @@ export function ceilScale(cls = deviceClass(), targets = RES_TARGET, ceilings = 
 // document until a full GC - and this is asked many times a frame)
 let coarsePointer = null;
 export function deviceClass() {
+  if (typeof matchMedia === 'undefined') return 'desktop';   // (Node: the tests)
   if (!(coarsePointer ||= matchMedia('(pointer: coarse)')).matches) return 'desktop';   // primary pointer: touch laptops stay desktops
   return Math.min(screen.width, screen.height) < 600 ? 'phone' : 'tablet';
 }

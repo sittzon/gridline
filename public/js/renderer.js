@@ -257,11 +257,25 @@ export const RELIEF = [
   // everyone else: a gameplay floor, docs/adaptive-plan.md decision 2)
   { scaleFloor: 0.45 },                                                         // 8: let the render resolution go below 60% (dynRes: effects go first)
 ];
-export function withRelief(base, level, terrainLite = false) {
+// Phones' and tablets': the same end, in another order. What a preset loses first there is what costs most and shows least on a small,
+// dense screen - the multisampling (FXAA stays), the shadows cast every frame, the smooth ground - and what makes medium
+// look like medium goes last: the dense grass close by and the occlusion. (An iPhone 12 mini at 1218x563: medium 30 ms of the 33 a
+// frame has at 30 fps, medium in the order above at level 3 ~21, the grass gone and the soft contact shades with it.)
+export const RELIEF_TOUCH = [
+  null,
+  { rays: 0, bloomDrop: 1, msaaMax: 0, shadowEvery: 2, partCap: 0.3, beamsMax: 0, reflectMax: 0 },   // 1: no multisampling, shadows every other frame, no light shafts, no screen-filling smoke (a smoke grenade's is never capped)
+  { smoothGround: false, grassNearK: 0.65, bushK: 0.85, lodK: 0.7 },                                   // 2: the coarse ground all the way in, a smaller dense grass field, nearer foliage detail
+  { ao: false, grassK: 0.8 },                                                                          // 3: no ambient occlusion
+  { shadowMax: 1024, softShadow: false, grassNearK: 0.45, grassK: 0.6, shortFade: true },              // 4: cheaper shadows, nearer grass
+  { grassNearK: 0, terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },                       // 5: no dense grass, lite terrain shading, a coarser cloud dome
+  ...RELIEF.slice(6),
+];
+export const reliefTable = (cls = deviceClass()) => (cls === 'desktop' ? RELIEF : RELIEF_TOUCH);
+export function withRelief(base, level, terrainLite = false, table = reliefTable()) {
   const q = { ...base }, even = (v) => Math.max(0, Math.round(v / 2) * 2);
   if (terrainLite) q.terrainLite = true;
-  for (let i = 1; i <= level && i < RELIEF.length; i++) {
-    const r = RELIEF[i];
+  for (let i = 1; i <= level && i < table.length; i++) {
+    const r = table[i];
     if (r.rays !== undefined) q.rays = r.rays;
     if (r.bloomDrop) q.bloomLevels = Math.max(3, q.bloomLevels - r.bloomDrop);
     if (r.msaaMax !== undefined) q.msaa = Math.min(q.msaa, r.msaaMax);

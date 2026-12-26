@@ -95,7 +95,7 @@ import { flaresAt } from '/shared/flares.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
-import { gpuStepsFor, uselessSteps, estimateFrame } from './quality-steps.js';
+import { gpuStepsFor, uselessSteps, estimateFrame, SHARP_MORE } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
@@ -10571,7 +10571,7 @@ function gpuPolicy() {
   }
   // Sharpness, with both dials on Auto: the resolution held and the effects given up first - down the effects at the
   // top resolution, then down the resolutions at the lightest effects - so climbing back, the resolution comes first
-  if (settings.prefer === 'sharp' && settings.gfx === 'auto' && settings.resMode === 'auto') steps = sharpFirst(base.steps.map(noUp));
+  if (settings.prefer === 'sharp' && settings.gfx === 'auto' && settings.resMode === 'auto') steps = sharpFirst([...(SHARP_MORE[deviceClass()] || []), ...base.steps].map(noUp));
   const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n) };
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
   P.cpuIfLate = base.cpuIfLate; P.inTurn = base.inTurn;
@@ -10619,7 +10619,7 @@ function startGovernor() {
     safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
     gpuFrame: gpuFrameHere,
     pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
-    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${device === 'desktop' ? 3 : 2}` }),   // (steps2: the phone list grew to its 1080p ceiling; 3: the desktop's got TAA)
+    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${{ desktop: 3, phone: 4 }[device] || 2}` }),   // (a number for each list: the desktop's got TAA at 3, the phone's medium at 1218x563 at 4)
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
     // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
     onExternal: (fps) => {

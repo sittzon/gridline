@@ -83,9 +83,12 @@ export function fitRefresh(stamps) {
   return isRate(out) ? out : 0;
 }
 
+const WAITS = 0.9;   // (gate, lock: up to this share of the slot spent, a callback before the due refresh waits for it. Modelled from 20 to 34 ms a frame, the best of 0 to 1)
 export class Pacer {
-  constructor({ maxFps = 60, minFps = 29.5, vsync = 1000 / 60, fractionalCap = false } = {}) {
-    Object.assign(this, { maxFps, minFps, vsync, fractionalCap });
+  constructor({ maxFps = 60, minFps = 29.5, vsync = 1000 / 60, fractionalCap = false, lock = false } = {}) {
+    Object.assign(this, { maxFps, minFps, vsync, fractionalCap, lock });   // (lock: hold the due times on the display's refreshes: see gate)
+    this.refreshAt = null; this.astray = 0; this.turned = false;   // a refresh's time, as last seen; the last callback was turned away
+    this.busy = 0;   // how long after a drawn frame the next callback comes (ms, evened out)
     this.limit = 0;   // an outside limit's frame interval (ms), 0: none
     this.fitted = false;   // the last window's estimate came from the grid fit
     this.window = [];      // the last window's intervals in order (ms, for telemetry)
@@ -183,13 +186,37 @@ export class Pacer {
   // was too tight: Chromium on a 120 Hz Mac delivers a refresh now and then 1.6-2.3 ms early, then the next one late -
   // intervals of 6.7 and 10.3 ms round 8.3 - so the frame waited a refresh, came 25 ms after the last and the next
   // 8 ms after it: at a steady 60 fps, 3-6% of frames read late and the governor stepped the picture down for nothing.)
+  //
+  // lock (a policy's inTurn: Safari on an iPhone): there the callback after a drawn frame comes as soon as the page is
+  // free again, 22-35 ms on and anywhere between two refreshes, while the one after a callback turned away comes at a
+  // refresh (82% of a recorded phone's within 4 ms of one; of the others no more than chance). So those tell where the
+  // refreshes are (follow), and the due times are held on them: wherever the first frame's callback happened to come,
+  // they had lain anywhere, up to half a refresh off, and the callback at the right refresh was turned away by a ms or
+  // two and the frame drawn a refresh late - half of all late frames at 30 fps, at any size of picture. And a callback
+  // well before the due refresh waits for it (it comes on time then), so a frame's work always starts at a refresh and
+  // has the same time to reach the screen: modelled with frames of 24 +- 3.5 ms, 92% of them stay up two refreshes, from 77%, and callbacks a refresh late go from 12% to 1.
   gate(now, fps) {
     if (!(fps > 0)) return true;
-    const iv = 1000 / fps;
-    if (now < this.due - this.vsync * 0.5) { this.calls.push(now); return false; }
+    const iv = 1000 / fps, V = this.vsync, k = iv / V, locked = this.lock && !this.limit && k > 1.5 && Math.abs(k - Math.round(k)) < 0.03;
+    if (this.turned) this.follow(now);
+    else if (this.drawnAt && now - this.drawnAt < 100) this.busy += (now - this.drawnAt - this.busy) * 0.1;
+    // (frames that take nearly the whole slot have no time to wait: begun late, more of them miss the refresh they're for)
+    const waits = locked && this.refreshAt != null && this.busy < iv * WAITS;
+    this.turned = now < this.due - (waits ? Math.min(V * 0.5, Math.max(4, V * 0.3)) : V * 0.5);
+    if (this.turned) { this.calls.push(now); return false; }
     this.note(now, iv);
     this.due = now - this.due > iv ? now + iv : this.due + iv;
+    if (locked && this.refreshAt != null) this.due -= this.offRefresh(this.due);
     return true;
+  }
+  // how far a time is from the nearest refresh (ms, after it positive)
+  offRefresh(t) { const e = t - this.refreshAt; return e - Math.round(e / this.vsync) * this.vsync; }
+  // a callback at a refresh: the time kept follows it, evened out; a callback far from it twice in a row starts it afresh
+  follow(now) {
+    if (this.refreshAt == null || now - this.refreshAt > 20000) { this.refreshAt = now; this.astray = 0; return; }
+    const e = this.offRefresh(now);
+    if (Math.abs(e) < this.vsync * 0.3) { this.refreshAt = now - e * 0.6; this.astray = 0; }
+    else if (++this.astray >= 2) { this.refreshAt = now; this.astray = 0; }
   }
   // What came before each late frame, for telemetry (takePace): a drawn frame more than a third of a refresh past
   // its slot is late, and the callbacks since the last drawn one tell why - 'gate': the gate turned one away that

@@ -36,7 +36,7 @@ export class QualityGovernor {
     apply = () => {}, onExternal = null, profile = null, now = () => performance.now(), pacer = null, safe = () => true, gpuFrame = null } = {}) {
     this.P = policy || policyFor(device);
     Object.assign(this, { device, cpuMax: cpuLevels, cpuGain, pins, apply, onExternal, profile, clock: now, safe, gpuFrame });
-    this.pacer = pacer || new Pacer({ maxFps, minFps, fractionalCap });
+    this.pacer = pacer || new Pacer({ maxFps, minFps, fractionalCap, lock: !!this.P.inTurn });
     this.meter = new Meter();
     this.k = 0;                  // the tier: index into pacer.tiers()
     this.g = this.P.start ?? 0;  // the GPU step: index into P.steps (0 the best)
@@ -315,9 +315,10 @@ export class QualityGovernor {
     // reallocates its targets, and a player who didn't die sat at the lowest step all game)
     if (pins.gpu == null && this.g > 0 && this.can('g' + this.g)) {
       // (measured, a better step's frame that leaves nothing over for a fight isn't tried: an iPhone climbed to one while it was
-      // quiet, 29 of its 33 ms gone, and the first explosions two seconds later came at 5 frames a second)
+      // quiet, 29 of its 33 ms gone, and the first explosions two seconds later came at 5 frames a second. One frame at a time, a
+      // fifth of the slot stays free: past it frames miss the refresh they're for now and then, see Pacer.gate)
       const gm = this.gpuFrame?.(this.g - 1) ?? null;
-      if (gm != null && gm + (this.P.inTurn ? w.work : 0) > slot * 0.9) { this.next['g' + this.g] = now + 20000; return; }
+      if (gm != null && gm + (this.P.inTurn ? w.work : 0) > slot * (this.P.inTurn ? 0.8 : 0.9)) { this.next['g' + this.g] = now + 20000; return; }
       const waited = now - (this.allocSince ??= now);
       if (!this.P.alloc?.[this.g - 1] || this.safe() || waited > 20000) {
         const held = this.holds(this.g - 1);

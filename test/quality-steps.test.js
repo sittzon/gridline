@@ -8,14 +8,15 @@ import { GPU_STEPS, gpuStepsFor, uselessSteps, estimateFrame } from '../public/j
 // the renderer's preset and relief tables, taken from its source (it only loads in a browser)
 const src = fs.readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');
 const grab = (re) => src.match(re)[0].replace(/^export /, '');
-const { QUALITY, withRelief } = new Function(`${grab(/export const QUALITY = \{[\s\S]*?\n\};/)}\n${grab(/export const RELIEF = \[[\s\S]*?\n\];/)}\n${grab(/export function withRelief[\s\S]*?\n}\n/)}\nreturn { QUALITY, withRelief };`)();
+const { QUALITY, withRelief, reliefTable } = new Function(`${grab(/export const QUALITY = \{[\s\S]*?\n\};/)}\n${grab(/export const RELIEF = \[[\s\S]*?\n\];/)}\nconst deviceClass = () => 'desktop';\n${grab(/export const RELIEF_TOUCH = \[[\s\S]*?\n\];/)}\n${grab(/export const reliefTable = .*/)}\n${grab(/export function withRelief[\s\S]*?\n}\n/)}\nreturn { QUALITY, withRelief, reliefTable };`)();
 
 const intelRenderer = 'ANGLE (Intel, Intel(R) Graphics (0x00007D45) Direct3D11 vs_5_0 ps_5_0, D3D11)';
 const intelDesktop = gpuStepsFor('desktop', intelRenderer);
 
 for (const [cls, P] of Object.entries({ ...GPU_STEPS, intelDesktop })) {
+  const table = reliefTable(cls in GPU_STEPS ? cls : 'desktop');
   test(`quality steps (${cls}): every step changes something, the list only gets lighter`, () => {
-    const look = ([res, preset, relief, terrainLite, up = 0]) => JSON.stringify({ ...withRelief(QUALITY[preset], relief, terrainLite), res, up });
+    const look = ([res, preset, relief, terrainLite, up = 0]) => JSON.stringify({ ...withRelief(QUALITY[preset], relief, terrainLite, table), res, up });
     for (let i = 1; i < P.steps.length; i++) {
       assert.notEqual(look(P.steps[i]), look(P.steps[i - 1]), `step ${i} is the same as ${i - 1}`);
       assert.ok(P.steps[i][0] <= P.steps[i - 1][0], `step ${i} renders more pixels than ${i - 1}`);
@@ -25,7 +26,7 @@ for (const [cls, P] of Object.entries({ ...GPU_STEPS, intelDesktop })) {
   });
 
   test(`quality steps (${cls}): Auto can select each lite shader at a fixed resolution`, () => {
-    const effects = P.steps.map(([, preset, relief, terrainLite]) => withRelief(QUALITY[preset], relief, terrainLite));
+    const effects = P.steps.map(([, preset, relief, terrainLite]) => withRelief(QUALITY[preset], relief, terrainLite, table));
     assert.ok(!effects[0].compositeLite && !effects[0].terrainLite);
     assert.ok(effects.every((q) => !q.compositeLite || q.terrainLite), 'keep sharpening until at least the lite terrain step');
     for (const shader of ['compositeLite', 'terrainLite']) {
@@ -94,16 +95,25 @@ test('steps a device measured no cheaper are left out, over its views and runs',
   assert.deepEqual(uselessSteps([]), []);
 });
 
-test('a frame measured at one size tells what another step takes, never for fewer effects than it was measured with', () => {
+test('a frame measured at one step tells what another takes, by its pixels and its effects', () => {
   const probe = { ms: 24, px: 1907 * 881, preset: 'low', relief: 7 };   // (an iPhone 12 mini's, on the deploy screen)
-  const at = (step, w, h) => estimateFrame(probe, step, w * h);
-  assert.ok(Math.abs(at([1.35, 'low', 7], 1907, 881) - 24) < 0.01);
-  assert.ok(at([1.5, 'low', 7], 2119, 979) > 28 && at([1.5, 'low', 7], 2119, 979) < 29.5);
-  assert.ok(at([0.85, 'low', 7], 1201, 555) > 11 && at([0.85, 'low', 7], 1201, 555) < 13);
-  assert.ok(at([0.85, 'low', 4], 1201, 555) > 11, 'more effects: at least as much');
-  assert.equal(at([0.6, 'low', 8], 848, 391), null, 'fewer effects: not known');
-  assert.equal(estimateFrame({ ...probe, preset: 'medium', relief: 0 }, [1.35, 'low', 7], 1), null);
+  const at = (step, w, h) => estimateFrame(probe, step, w * h), near = (v, want, by) => assert.ok(Math.abs(v - want) < by, `${v} for ${want}`);
+  near(at([1.35, 'low', 7], 1907, 881), 24, 0.01);
+  near(at([0.8625, 'low', 7], 1218, 563), 13, 1.5);    // (and what it measured at the others)
+  near(at([1, 'low', 7], 1413, 652), 17, 2);
+  near(at([0.8625, 'medium', 0], 1218, 563), 30, 2.5);
+  for (let i = 1; i <= 8; i++) assert.ok(at([1, 'medium', i], 1413, 652) <= at([1, 'medium', i - 1], 1413, 652), `medium ${i}`);
+  assert.equal(at([1, 'high', 0], 1413, 652), null);
   assert.equal(estimateFrame(null, [1, 'low', 7], 1), null);
+});
+
+test('a phone gets medium at a middling size before any more pixels, and its grass and occlusion before its multisampling', () => {
+  const P = GPU_STEPS.phone, touch = ([, preset, relief]) => withRelief(QUALITY[preset], relief, false, reliefTable('phone'));
+  const at = P.steps.filter((s) => s[0] === 0.8625).map(touch);
+  assert.ok(P.steps.every((s) => s[0] <= 1.04));
+  const last = (f) => at.findLastIndex(f);
+  assert.ok(last((q) => q.msaa > 0) < last((q) => q.ao) && last((q) => q.ao) < last((q) => q.grassNear > 0), 'multisampling, occlusion, then the dense grass');
+  assert.equal(P.steps[P.keep][0], 0.8625, 'no fewer pixels for the sake of 60 fps');
 });
 
 test('a quality step leaves the frame just drawn alone: its size follows as the next one starts', async () => {

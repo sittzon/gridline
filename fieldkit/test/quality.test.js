@@ -375,8 +375,8 @@ test('governor: a measured GPU frame too long for the faster slot means no trial
 });
 
 test('governor: a better step whose measured frame leaves nothing over is not climbed to', () => {
-  // one frame at a time (serial): 5 ms of the page's work, then the GPU's. 30 fps just holds at the best step (32.8 of its 33.3 ms), with
-  // room at the next (28)
+  // one frame at a time (serial): 5 ms of the page's work, then the GPU's. 30 fps just holds at the best step (32.8 of its 33.3 ms), a
+  // fifth of the slot is free from the third on (28 and 23.8)
   const heavy = { cls: 'phone', hz: 60, serial: true, out: 0.1, cpu: () => 5, gpu: (s) => 3 + 11 * s * s };
   const policy = { steps: [[1.5, 0], [1.35, 0], [1.2, 0], [1, 0], [0.85, 0]], keep: 4, trial: 3, start: 4, inTurn: true };
   const best = (measure) => {
@@ -385,7 +385,34 @@ test('governor: a better step whose measured frame leaves nothing over is not cl
     return top;
   };
   assert.equal(best(false), 0, 'unmeasured, it climbs to the best');
-  assert.equal(best(true), 1, 'measured, it stays where a fight has room');
+  assert.equal(best(true), 2, 'measured, it stays where a fight has room');
+});
+
+test('pacer: held on the display\'s refreshes, a phone\'s frames reach the screen two refreshes apart', () => {
+  // Safari on an iPhone, 60 Hz at 30 fps: after a drawn frame the next callback comes at the next refresh, or as soon as the
+  // frame is handed on if that's later; after one turned away, at the next refresh. A frame shows at the first refresh after it's done.
+  // One in a hundred takes 10-40 ms more, and the due times start again from wherever the callback after it comes
+  const V = 1000 / 60;
+  const show = (lock, ms, seed) => {
+    const R = rng(seed), g = () => (R() + R() + R() + R() + R() + R() - 3) / 0.7071, p = new Pacer({ lock }), shown = [];
+    let now = 1000 + R() * V, last = 0, late = 0;
+    for (let i = 0; i < 6000; i++) {
+      p.tick(now);
+      if (p.gate(now, 30)) {
+        if (now - last > 33.4 + V * 0.35) late++;
+        last = now;
+        const done = now + Math.max(8, ms + 3 * g() + (R() < 0.01 ? 10 + 30 * R() : 0));
+        shown.push(Math.max((shown.at(-1) ?? 0) + 1, Math.ceil(done / V)));
+        now = Math.max((Math.floor(now / V) + 1) * V + 2 * R(), done);
+      } else now = (Math.floor(now / V + 1e-9) + 1) * V + 2.5 * R();
+    }
+    const d = shown.slice(50).map((b, i, a) => (i ? b - a[i - 1] : 2));
+    return { even: d.filter((x) => x === 2).length / d.length, late: late / shown.length };
+  };
+  const mean = (lock, ms, k) => [1, 2, 3, 4].reduce((a, s) => a + show(lock, ms, s)[k], 0) / 4;
+  assert.ok(mean(true, 24, 'even') > 0.93 && mean(true, 24, 'even') > mean(false, 24, 'even') + 0.03, `${mean(false, 24, 'even')} -> ${mean(true, 24, 'even')}`);
+  assert.ok(mean(true, 24, 'late') < 0.02 && mean(false, 24, 'late') > 0.04, `${mean(false, 24, 'late')} -> ${mean(true, 24, 'late')}`);
+  for (const ms of [14, 20, 28, 32]) assert.ok(mean(true, ms, 'even') > mean(false, ms, 'even') - 0.03, `no worse at ${ms} ms`);
 });
 
 test('trace: a recorded session replays to the same decisions', () => {

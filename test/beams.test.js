@@ -12,7 +12,7 @@ const { BEAMS, CONES, beamSteps, beamSun, openAir, houseNear, beamPlan, coneBudg
 const { lampHead } = await import('../shared/map.js');
 const { mat4 } = await import('../fieldkit/core/math.js');
 const src = readFileSync(root + '/public/js/renderer.js', 'utf8'), grab = (re) => src.match(re)[0].replace(/^export /, '');
-const { QUALITY, withRelief } = new Function(`${grab(/export const QUALITY = \{[\s\S]*?\n\};/)}\n${grab(/export const RELIEF = \[[\s\S]*?\n\];/)}\n${grab(/export function withRelief[\s\S]*?\n}\n/)}\nreturn { QUALITY, withRelief };`)();
+const { QUALITY, withRelief } = new Function(`${grab(/export const QUALITY = \{[\s\S]*?\n\};/)}\n${grab(/export const RELIEF = \[[\s\S]*?\n\];/)}\nconst deviceClass = () => 'desktop';\n${grab(/export const RELIEF_TOUCH = \[[\s\S]*?\n\];/)}\n${grab(/export const reliefTable = .*/)}\n${grab(/export function withRelief[\s\S]*?\n}\n/)}\nreturn { QUALITY, withRelief };`)();
 
 const NOON = { sun: [0.2, 0.85, 0.4], cloud: 0.1, night: 0, golden: 0, fog: 0.0026 }, LOW = { ...NOON, sun: [0.95, 0.15, 0.2], golden: 0.75 };
 const frame = (o = {}) => ({ steps: 16, div: 2, sun: 1, open: 0, room: 0, fov: 1.0, off: false, ...o });

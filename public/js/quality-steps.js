@@ -5,14 +5,9 @@
 // stays for what isn't an effect (sandbag style). The fourth field can enable lite terrain before the weather cuts. The
 // fifth, up: TAA in place of MSAA, the picture shown at `scale` but drawn that many times smaller a side.
 //
-// Phones (docs/adaptive-plan.md, render pixels per CSS pixel on an iPhone 12 in brackets): P9 shafts and 2x MSAA, P8
-// grass, full terrain shading and bloom [2.0], P7 today's Low [2.0], P6 today's Low [1.67], P5 readability (shadows
-// and clouds kept, the rest light) [1.67], P4 the same [1.42 - today's 100%], P3 minimum effects [1.42], P2 [1.2],
-// P1 [1.0] - the floor, at 60 and at 30 alike. (P0, 0.48 of the budget [0.8], went: an iPhone 12 mini sat there
-// at 30 fps, 678x313, too soft to see by, and a quarter of the pixels had saved it only ~3 ms of a 27 ms frame - its
-// GPU frame hardly follows the pixels down there; relief 8 is no further effect, only that resolution.) A phone's list starts higher, up to its ceiling of 1080p's
-// worth of pixels (1.5, at up to 3 device pixels per CSS pixel: RES_CEILING): an iPhone held 30 fps at 1413x652 with
-// pixels to spare while Auto sat at 678x313. Tablets keep the list without them. Desktops: DESKTOP below.
+// Tablets: docs/adaptive-plan.md. No step under 0.6 of the budget on a phone: an iPhone 12 mini sat at 0.48 at 30 fps, 678x313, too
+// soft to see by, and a quarter of the pixels had saved it only ~3 ms of a 27 ms frame - its GPU frame hardly follows the
+// pixels down there. A phone's own list: PHONE. Desktops: DESKTOP.
 //
 // keep: the worst step allowed before the frame rate drops a tier; trial: where a faster rate is tried and a slower
 // one starts; start: a first run's step. Steps whose upgrade reallocates (MSAA or shadow map size) are
@@ -21,7 +16,15 @@ const TABLET = [
   [1.2, 'medium', 0], [1.2, 'medium', 3], [1.2, 'low', 0], [1.0, 'low', 0], [1.0, 'low', 4],
   [0.85, 'low', 4], [0.85, 'low', 7], [0.72, 'low', 7], [0.6, 'low', 7], [0.48, 'low', 8],
 ];
-const PHONE = [[1.5, 'medium', 0], [1.35, 'medium', 0], ...TABLET.slice(0, -1)];   // (to 0.6 of the budget: TABLET's 0.48 below it left out)
+// A phone's: medium at a middling size before any more pixels (1462x675 at the top on an iPhone 12 mini, then 1218x563: the user's
+// call, after low at 1907x881 and 2119x979 - on a screen that small the grass and the shading show, the pixels don't), the
+// effects given up there one level at a time (renderer.js RELIEF_TOUCH), and only then fewer pixels.
+const PHONE = [
+  [1.035, 'medium', 0], [0.8625, 'medium', 0], [0.8625, 'medium', 1], [0.8625, 'medium', 2], [0.8625, 'medium', 3], [0.8625, 'medium', 4],
+  [0.8625, 'medium', 5], [0.8625, 'low', 7], [0.72, 'low', 7], [0.6, 'low', 7],
+];
+// what Auto preferring sharpness may ask for beyond them
+export const SHARP_MORE = { phone: [[1.35, 'medium', 0], [1.2, 'medium', 0]] };
 // A desktop's: MSAA at full size, then TAA drawing 1/1.25 and 1/1.5 a side with every effect kept, before any effect goes.
 // Timed on an M1 Pro (1920x937; town / field / high, ms): full size drawn at 1/1.5 with every effect 6.9 / 7.2 / 8.0, where
 // 80% with FXAA and MSAA and fewer beams (MSAA_STEPS' fourth) took 6.9 / 7.5 / 8.8. How much each flickers with the view
@@ -47,7 +50,8 @@ const MSAA_STEPS = [
 export const GPU_STEPS = {
   // cpuIfLate: a phone's or tablet's browser has one frame under way at a time, so the page's work comes on top of the GPU's
   // (inTurn says so to the governor's own sums)
-  phone: { steps: PHONE, keep: 10, trial: 7, start: 7, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true },
+  // keep, a phone's: no fewer pixels than 1218x563 for the sake of 60 fps - 30 there instead
+  phone: { steps: PHONE, keep: 7, trial: 5, start: 5, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true },
   tablet: { steps: TABLET, keep: 8, trial: 5, start: 5, cpuIfLate: 3, inTurn: true },
   desktop: { steps: DESKTOP, keep: 9, trial: 7, start: 3 },
 };
@@ -62,14 +66,18 @@ export function gpuStepsFor(device, renderer = '') {
   return GPU_STEPS[device];
 }
 
-// What a frame at a step takes the GPU (ms), from one measured at another size (probe: { ms, px, preset, relief }, main.js
-// gpuProbe): a fifth of it fixed, the rest by the pixels (px, the step's) - an iPhone 12 mini's took 24 ms at 1907x881 and
-// ~11 at 1201x555. Null for a step with fewer effects than the one measured: what they'd save isn't known. One with
-// more takes at least this.
-const RANK = { low: 0, medium: 1, high: 2 };
+// What a frame at a step takes the GPU (ms), reckoned from one measured at another (probe: { ms, px, preset, relief }, main.js
+// gpuProbe). By the pixels (px, the step's): as half a million more of them, the part that doesn't follow them - 40 probes of an
+// iPhone 12 mini at low, relief 7: 10 ms at 848x391, 12.5 at 1201x555, 17.5 at 1413x652, 21-24 at 1907x881, 32 at 2119x979.
+// By the effects (COST, a phone's: the lightest 1): low's and medium's ends from the same probes (12-15 ms and 30 at
+// 1218x563), what lies between by each step's time on an M1 Pro. Null for a preset without figures.
+const COST = {
+  low: [1.55, 1.5, 1.5, 1.5, 1.4, 1.15, 1.05, 1, 1],
+  medium: [2.2, 1.77, 1.61, 1.43, 1.27, 1.06, 1.03, 1, 1],
+};
 export function estimateFrame(probe, [, preset, relief = 0], px) {
-  if (!probe || !(probe.px > 0) || !(RANK[preset] >= RANK[probe.preset]) || (preset === probe.preset && relief > probe.relief)) return null;
-  return probe.ms * (0.2 + 0.8 * px / probe.px);
+  const a = COST[probe?.preset]?.[probe.relief || 0], b = COST[preset]?.[relief];
+  return a && b && probe.px > 0 ? probe.ms * (b / a) * (px + 5e5) / (probe.px + 5e5) : null;
 }
 
 // The steps a device's own benchmarks found buy nothing. tables: the step timings of one or more runStepBench results
