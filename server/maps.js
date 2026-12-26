@@ -1,6 +1,7 @@
 // The maps this server built, as files (shared/mapfile.js) for its clients to play on: GET /maps/<hash>.glmap,
 // named by what's in them, so a cached copy is never out of date. Only maps the server built are here: the route
-// reads no disk and takes nothing from the request but which of them.
+// reads no disk and takes nothing from the request but which of them. Beside each, GET /maps/<hash>.scenery: where the scenery
+// past its edge stands (shared/placement.js), worked out here once for everyone.
 import { createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { promisify } from 'node:util';
@@ -12,7 +13,7 @@ import { strikeLayout } from '../shared/gen/base.js';
 
 const BUILT = 8;   // levels' encoded maps kept by key: one played before is decoded (~20 ms), not generated again
 const KEEP = 3;   // files no match holds, kept as well, newest first (a download may still be running after a round change)
-const ROUTE = /^\/maps\/([0-9a-f]{24})\.glmap$/;
+const ROUTE = /^\/maps\/([0-9a-f]{24})\.(glmap|scenery)$/;
 const PACK = {   // off the loop's thread; browsers only offer brotli over HTTPS, so a game on the LAN gets gzip
   br: (b) => promisify(brotliCompress)(b, { params: { [zc.BROTLI_PARAM_QUALITY]: 5, [zc.BROTLI_PARAM_SIZE_HINT]: b.length } }),
   gzip: (b) => promisify(gzip)(b, { level: 6 }),
@@ -61,6 +62,7 @@ export class MapFiles {
       if (!this.built.has(key)) {
         const file = this.remember(key, bytes);
         if (!file.packed.br) { const br = file.packed.br = PACK.br(file.bytes); br.catch(() => { if (file.packed.br === br) file.packed.br = null; }); }   // compressed before the clients ask
+        this.scenery(file);   // (and its scenery placed)
       }
       done();
     });
@@ -97,12 +99,25 @@ export class MapFiles {
     return kept || file;
   }
 
+  // a map's scenery, worked out in a worker the first time someone asks (~0.2 s) and kept with its file: a promise of { bytes, packed },
+  // null if it couldn't be (the page then works it out itself)
+  scenery(file) {
+    return file.scenery ||= new Promise((done) => {
+      const w = new Worker(new URL('./scenery-worker.js', import.meta.url), { workerData: { bytes: file.bytes } });
+      w.unref();
+      w.once('message', (bytes) => done({ bytes, packed: {} }));
+      w.once('error', (e) => { console.warn(`[maps] scenery: ${e.message}`); done(null); });
+      w.once('exit', () => done(null));
+    }).catch(() => null);
+  }
+
   // answers a request under /maps/
   async serve(req, res, pathname, headers = {}) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, headers); return res.end(); }
-    const file = this.files.get(ROUTE.exec(pathname)?.[1]);
+    const [, hash, kind] = ROUTE.exec(pathname) || [], map = this.files.get(hash), file = map && kind === 'scenery' ? await this.scenery(map) : map;
     if (!file) { res.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store', ...headers }); return res.end('Not found'); }
-    const h = { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000, immutable', Vary: 'Accept-Encoding', ...headers };
+    // (the scenery's name is its map's, not its own contents': a new build may place it otherwise)
+    const h = { 'Content-Type': 'application/octet-stream', 'Cache-Control': kind === 'scenery' ? 'no-store' : 'public, max-age=31536000, immutable', Vary: 'Accept-Encoding', ...headers };
     const accepts = req.headers['accept-encoding'] || '';
     const enc = /\bbr\b/.test(accepts) ? 'br' : /\bgzip\b/.test(accepts) ? 'gzip' : null;
     let body = file.bytes;

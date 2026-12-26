@@ -54,10 +54,8 @@ export function landingSites(map, lanes = [], clear = () => true) {
         if (Math.abs(x) > E + 200) break;   // (out past the skirt: open sea)
         if (g(x, z) > -L.depth - (s < L.clearWater ? 0 : 1) || !clear(x, z)) return null;
       }
-      // its run's times: s from every 2 m out to the beach (as it slows in), out to X - |bx|
-      const len = L.X - Math.abs(bx), tab = new Float32Array(Math.ceil(len / 2) + 2);
-      for (let i = 1; i < tab.length; i++) tab[i] = tab[i - 1] + 2 / speed((i - 0.5) * 2);
-      boats.push({ z, bx, len, tab });
+      // (its run: out to X - |bx|)
+      boats.push({ z, bx, len: L.X - Math.abs(bx) });
     }
     return { team, side, cx: I.cx, cz: I.cz, mean, boats, map };
   };
@@ -72,12 +70,15 @@ function speed(s) {
   return (L.vNear + (L.vFar - L.vNear) * e) * Math.min(1, 0.12 + s / L.run);
 }
 // s m out -> the time it takes from there to the beach (s), and back
-function timeAt(b, s) { const f = Math.max(0, Math.min(b.tab.length - 1.001, s / 2)), i = Math.floor(f); return b.tab[i] + (b.tab[i + 1] - b.tab[i]) * (f - i); }
+// (tab: s from every 2 m out to the beach, as a craft slows in, the same for every one of them; a craft's as far out as its run)
+const tab = new Float32Array(Math.ceil(LANDING.X / 2) + 2), last = (b) => Math.ceil(b.len / 2) + 1;
+for (let i = 1; i < tab.length; i++) tab[i] = tab[i - 1] + 2 / speed((i - 0.5) * 2);
+function timeAt(b, s) { const f = Math.max(0, Math.min(last(b) - 0.001, s / 2)), i = Math.floor(f); return tab[i] + (tab[i + 1] - tab[i]) * (f - i); }
 function outAt(b, t) {
-  let lo = 0, hi = b.tab.length - 1;
-  if (t >= b.tab[hi]) return hi * 2;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (b.tab[m] <= t) lo = m; else hi = m; }
-  return (lo + (t - b.tab[lo]) / (b.tab[hi] - b.tab[lo])) * 2;
+  let lo = 0, hi = last(b);
+  if (t >= tab[hi]) return hi * 2;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (tab[m] <= t) lo = m; else hi = m; }
+  return (lo + (t - tab[lo]) / (tab[hi] - tab[lo])) * 2;
 }
 
 // a craft's times: [run in, ramp down at, ramp up at, backed off at, turned at, gone at] (s after it set out)

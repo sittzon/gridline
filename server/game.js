@@ -8,7 +8,7 @@ import {
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import { passPath, rampAt, jumpTime } from '../shared/flyover.js';
-import { carrierCourses } from '../shared/carrier.js';
+import { carrierAt, carrierCourses } from '../shared/carrier.js';
 import { cleanDevice } from '../shared/device.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift
@@ -2650,7 +2650,7 @@ export class Game {
     const out = (this.carrierBox ||= []);
     out.length = 0;
     for (const C of this.carrierList) {
-      const o = C.at(rt / TICK_RATE, carrierPose), s = C.side;   // (local x -> world z * side, local z -> world x * -side: as mat4.compose turns it)
+      const o = carrierAt(C, rt / TICK_RATE, carrierPose), s = C.side;   // (local x -> world z * side, local z -> world x * -side: as mat4.compose turns it)
       for (const [x0, y0, z0, x1, y1, z1] of CARRIER_SOLID) {
         const xa = o.x - s * z0, xb = o.x - s * z1, za = o.z + s * x0, zb = o.z + s * x1;
         out.push([Math.min(xa, xb), o.y + y0, Math.min(za, zb), Math.max(xa, xb), o.y + y1, Math.max(za, zb)]);

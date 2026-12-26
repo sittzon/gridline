@@ -7,7 +7,7 @@
 //
 import { farGround } from './skirt.js';
 
-// Where each is is worked out from the map and the server's clock alone (carrierCourses(map)[i].at(t), t the server tick in
+// Where each is is worked out from the map and the server's clock alone (carrierAt(carrierCourses(map)[i], t), t the server tick in
 // seconds), so every client draws it in the same place without a byte on the wire. Only the archipelago has them: two, one each side.
 
 // off: how far past the skirt's edge its line runs (m, < 0 inside it; out to offMax in `step`s where land would show
@@ -41,19 +41,20 @@ function course(map, side, D, i) {
   const { seen, X, hidden, speed } = CARRIER;
   const T1 = 2 * seen / speed, T = T1 + 2 * (X - seen) / hidden;   // (in view at speed; then out to X, round and back in, hurrying)
   const phase = ((map.seed ?? 0) * 7.31 + i * T * 0.05) % T;   // (each map's somewhere else along its line at a given time; sailing opposite ways, the two pass the map at about the same time, ~20 s apart)
-  const C = { side, D, T, phase, jetOff: i * CARRIER.every / 2 };
-  C.at = (t, o = {}) => {
-    const u = (((t + phase) % T) + T) % T;
-    let x, v;
-    if (u < T1) { x = -seen + u * speed; v = speed; }
-    else { x = seen + (u - T1) * hidden; v = hidden; if (x > X) x -= 2 * X; }   // (past X: on round from the far end, unseen)
-    o.x = side * x; o.z = side * D;
-    o.hx = side; o.hz = 0; o.yaw = Math.atan2(-side, 0); o.vx = side * v; o.vz = 0;
-    // the swell: a slow pitch and roll (visual)
-    o.pitch = Math.sin(t * 0.21) * 0.004; o.roll = Math.sin(t * 0.17 + 1.3) * 0.006; o.y = Math.sin(t * 0.31) * 0.15;
-    return o;
-  };
-  return C;
+  return { side, D, T, phase, jetOff: i * CARRIER.every / 2 };
+}
+// where carrier C is at t (s, the server's clock)
+export function carrierAt({ side, D, T, phase }, t, o = {}) {
+  const { seen, X, hidden, speed } = CARRIER, T1 = 2 * seen / speed;
+  const u = (((t + phase) % T) + T) % T;
+  let x, v;
+  if (u < T1) { x = -seen + u * speed; v = speed; }
+  else { x = seen + (u - T1) * hidden; v = hidden; if (x > X) x -= 2 * X; }   // (past X: on round from the far end, unseen)
+  o.x = side * x; o.z = side * D;
+  o.hx = side; o.hz = 0; o.yaw = Math.atan2(-side, 0); o.vx = side * v; o.vz = 0;
+  // the swell: a slow pitch and roll (visual)
+  o.pitch = Math.sin(t * 0.21) * 0.004; o.roll = Math.sin(t * 0.17 + 1.3) * 0.006; o.y = Math.sin(t * 0.31) * 0.15;
+  return o;
 }
 
 // The jet of launch k (every CARRIER.every s) at t: null before it's on the catapult or once it's gone; else where it
@@ -62,13 +63,13 @@ const jo = {}, cr = {};
 export function carrierJet(C, t, out = {}) {
   const k = Math.floor((t + C.jetOff + CARRIER.hold) / CARRIER.every), tl = k * CARRIER.every - C.jetOff, tau = t - tl;   // (the launch at tl; it sits there `hold` s first)
   if (tau < -CARRIER.hold || tau > CARRIER.fly) return null;
-  const c = C.at(Math.min(t, tl + runTime()), cr);   // (the carrier as the jet leaves the deck: after that it flies free)
+  const c = carrierAt(C, Math.min(t, tl + runTime()), cr);   // (the carrier as the jet leaves the deck: after that it flies free)
   const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
   const local = (lx, ly, lz, o) => { o.x = c.x + cy * lx + sy * lz; o.z = c.z - sy * lx + cy * lz; o.y = c.y + ly; return o; };   // (hull frame -> world, as mat4.compose's yaw)
   const [cx, cyy, cz] = CARRIER_CAT, T = runTime();
   if (tau <= T) {   // on the deck: held, then shot down the catapult
     const s = tau > 0 ? 0.5 * CARRIER.accel * tau * tau : 0;
-    if (tau < 0) C.at(t, c);   // (holding: the carrier moves on under it)
+    if (tau < 0) carrierAt(C, t, c);   // (holding: the carrier moves on under it)
     local(cx, cyy, cz - s, out);
     out.yaw = c.yaw; out.pitch = 0; out.roll = 0; out.tau = tau; out.speed = tau > 0 ? CARRIER.accel * tau : 0;
     return out;

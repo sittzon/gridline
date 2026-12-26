@@ -29,7 +29,7 @@ import { PadMenu, VirtualCursor, SelectPicker } from '/fieldkit/input/menu.js';
 import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
-import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
+import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd, groundLooks } from './hud.js';
 import { renderProfileCards, openCodeEntry } from './profile-card.js';
 import { FrameGuard, retryWhenBack } from './guard.js';
 import { around, frontYaw, lookOut } from '/shared/lookout.js';
@@ -58,49 +58,39 @@ import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep, spr
 import { levelLabel } from '/shared/levels.js';
 import { devFlag, hasDevFlag } from './devflags.js';
 import { passPath, jumpTime } from '/shared/flyover.js';
-import { carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
-import { damCovers, lakeStrips, DAM } from '/shared/dam.js';
-import { plantCovers } from '/shared/plant.js';
-import { refineryCovers } from '/shared/refinery.js';
-import { rocketCovers, ROCKET } from '/shared/rocket.js';
+import { carrierAt, carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
+import { DAM } from '/shared/dam.js';
+import { ROCKET } from '/shared/rocket.js';
 import { TURBINES } from '/shared/turbines.js';
 import { wreckPieces, wreckCovers, WRECK } from '/shared/wreck.js';
-import { windFarm } from '/shared/turbines.js';
-import { telescopeSite, pointing, TELESCOPE } from '/shared/telescope.js';
-import { freighterSite } from '/shared/freighter.js';
-import { airshipCourse, airshipAt } from '/shared/airship.js';
-import { railwaySite, trainAt, RAILWAY } from '/shared/railway.js';
-import { portSite, PORT } from '/shared/port.js';
-import { skijumpSite } from '/shared/skijump.js';
-import { solarSite, SOLAR } from '/shared/solar.js';
-import { castleSite, CASTLE } from '/shared/castle.js';
-import { gliderFlights, gliderAt } from '/shared/paragliders.js';
-import { plumeSites } from '/shared/plumes.js';
-import { oilrigSite, OILRIG } from '/shared/oilrig.js';
-import { excavatorSite, excavatorPose } from '/shared/excavator.js';
-import { chairliftSite } from '/shared/chairlift.js';
-import { regattaCourse, yachtAt, REGATTA } from '/shared/regatta.js';
-import { waterfallSite } from '/shared/waterfall.js';
-import { balloonFlights, balloonAt } from '/shared/balloons.js';
-import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
-import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
-import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
-import { convoySite } from '/shared/convoy.js';
-import { seaLane, passStart, passPlan, shipOf, chargeOf, boatOf, SEACONVOY } from '/shared/seaconvoy.js';
-import { dogfightField, fightPlan, fightKill, jetIn, fightStart, DOGFIGHT } from '/shared/dogfight.js';
-import { armourSite, armourBout, tankAt, ARMOUR } from '/shared/armour.js';
-import { villageSite, villageSalvo, houseFire, VILLAGE } from '/shared/village.js';
-import { supplySites, truckAt, columnStart, columnTime, SUPPLY } from '/shared/supply.js';
-import { mlrsSites, mlrsSalvo, rocketAt, MLRS } from '/shared/mlrs.js';
-import { landingSites, craftAt, troopAt, waveStart, waveTime, LANDING } from '/shared/landing.js';
+import { pointing } from '/shared/telescope.js';
+import { airshipAt } from '/shared/airship.js';
+import { trainAt, RAILWAY } from '/shared/railway.js';
+import { PORT } from '/shared/port.js';
+import { SOLAR } from '/shared/solar.js';
+import { gliderAt } from '/shared/paragliders.js';
+import { excavatorPose } from '/shared/excavator.js';
+import { yachtAt } from '/shared/regatta.js';
+import { balloonAt } from '/shared/balloons.js';
+import { salvo, ARTY } from '/shared/artillery.js';
+import { jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
+import { lightAim, NIGHT } from '/shared/searchlights.js';
+import { passStart, passPlan, shipOf, chargeOf, boatOf, SEACONVOY } from '/shared/seaconvoy.js';
+import { fightPlan, fightKill, jetIn, fightStart, DOGFIGHT } from '/shared/dogfight.js';
+import { armourBout, tankAt, ARMOUR } from '/shared/armour.js';
+import { villageSalvo, houseFire, VILLAGE } from '/shared/village.js';
+import { truckAt, columnStart, columnTime, SUPPLY } from '/shared/supply.js';
+import { mlrsSalvo, rocketAt, MLRS } from '/shared/mlrs.js';
+import { craftAt, troopAt, waveStart, waveTime, LANDING } from '/shared/landing.js';
 import { paradropField, raid as paraRaid, planeAt as raidPlaneAt, jumperAt, PARADROP } from '/shared/paradrop.js';
 import { bomberField, bomberRaid, bomberAt, bombAt, BOMBERS } from '/shared/bombers.js';
-import { kiteSites, kiteStart, kiteAt, fighterAt as kiteFighterAt, observerAt, KITE } from '/shared/kiteballoon.js';
-import { avalancheSites, avalancheStart, siteOf, along as avalancheAlong, avalancheAt, shellAt as avalancheShell, AVALANCHE } from '/shared/avalanche.js';
-import { medevacSites, sortieAt, sortieStart, sortieTime, medevacRate, MEDEVAC } from '/shared/medevac.js';
-import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
+import { kiteStart, kiteAt, fighterAt as kiteFighterAt, observerAt, KITE } from '/shared/kiteballoon.js';
+import { avalancheStart, siteOf, along as avalancheAlong, avalancheAt, shellAt as avalancheShell, AVALANCHE } from '/shared/avalanche.js';
+import { sortieAt, sortieStart, sortieTime, medevacRate, MEDEVAC } from '/shared/medevac.js';
+import { shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
 import { lead as ticketLead, pressRate, burnRate, goes } from '/shared/momentum.js';
-import { flareField, flaresAt } from '/shared/flares.js';
+import { placeScenery, settleScenery, skyHeight, SCENERY_V } from '/shared/placement.js';
+import { flaresAt } from '/shared/flares.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
@@ -1420,6 +1410,7 @@ const visEnv = () => {
 // The road texture (roadtex.js) is painted in a worker as soon as a map file arrives, while the shaders compile, so
 // the renderer finds it done (or under way: Renderer.roadJob) instead of painting it on the main thread
 const roadJobs = new Map();   // map hash -> a promise of { S, v }
+const groundJobs = new Map();   // map hash -> a promise of the ground under its minimap (hud.buildMapImage), from the same worker after the roads
 const TITLE_WARM_MAX = 1500;   // ms the title holds at most after that, warming the programs before its first frame
 const TITLE_HOLD_MAX = 6000;   // ms the title holds its frames for the shaders and roads at most (frame(): cold loads took up to ~6 s)
 const GFX_HOLD_MAX = 90000;     // past TITLE_HOLD_MAX the title holds on while the programs still come in: at most this long in all
@@ -1448,17 +1439,19 @@ let roadWorker;
 function startRoadJob(hash, bytes) {
   if (!hash || !bytes || roadJobs.has(hash) || typeof Worker === 'undefined') return;
   try { roadWorker ||= new Worker(pinned('/js/roadtex-worker.js'), { type: 'module' }); } catch { return; }
-  while (roadJobs.size >= 2) roadJobs.delete(roadJobs.keys().next().value);
-  roadJobs.set(hash, new Promise((done) => {
-    const take = ({ data }) => { if (data.id !== hash) return; roadWorker.removeEventListener('message', take); done(data.error ? null : data); };
+  for (const jobs of [roadJobs, groundJobs]) while (jobs.size >= 2) jobs.delete(jobs.keys().next().value);
+  const answer = (jobs, key, value) => jobs.set(hash, new Promise((done) => {
+    const take = ({ data }) => { if (data.id !== hash || (!(key in data) && !data.error)) return; roadWorker.removeEventListener('message', take); done(data.error ? null : value(data)); };
     roadWorker.addEventListener('message', take);
-    roadWorker.addEventListener('error', () => done(null), { once: true });   // (no module workers: the renderer paints it)
-    roadWorker.postMessage({ id: hash, bytes, base: fxBase() });
+    roadWorker.addEventListener('error', () => done(null), { once: true });   // (no module workers: painted on the page)
   }));
+  answer(roadJobs, 'v', (d) => d); answer(groundJobs, 'ground', (d) => d.ground);
+  roadWorker.postMessage({ id: hash, bytes, base: fxBase(), water: WATER_LEVEL, looks: groundLooks() });
 }
 Renderer.roadJob = (m, S) => roadJobs.get(m.hash)?.then((r) => (r && r.S === S ? r.v : null)) ?? null;
 const net = new Net({
   mapArrived: startRoadJob,
+  ownScenery: TOOL_PAGE,   // (the level editor's map is another after every edit: quicker placed here than asked for)
   friends: (d) => { friendsUI.update(d); G.friendIds = friendsUI.ids; },   // (public/js/friends.js)
   device: () => deviceFacts({ gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass }),   // (the play history's sessions: shared/device.js)
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
@@ -3504,134 +3497,41 @@ function initWorld(level, file = null, createMap = null) {
   G.visAlive = map.alive.slice();
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
   G.holds = (map.railways || []).map(() => ({ owner: -1, cap: 0, contested: false }));   // (the armoured train's, on each railway)
-  dam.D = map.dam;   // the alpine maps' dam (shared/dam.js; liveMap found it and made it solid): its reservoir's water, and the land past the edge's trees under them go
-  if (dam.D) dam.D.strips = lakeStrips(map, dam.D);
-  if (dam.D && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !damCovers(dam.D, t.x, t.z) || map.heightAt(t.x, t.z) > dam.D.lake.y + 1);
-  plant.P = map.plant;   // the countryside maps' power station (shared/plant.js; liveMap found it and made it solid): the land past the edge's trees on it go
-  if (plant.P && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !plantCovers(plant.P, t.x, t.z));
-  refinery.Q = map.refinery;   // the desert maps' refinery (shared/refinery.js; liveMap found it and made it solid): the land past the edge's trees on it go
-  if (refinery.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !refineryCovers(refinery.Q, t.x, t.z));
+  // Where the scenery past the edge stands (shared/placement.js): as the server worked it out and sent it beside the map, else here
+  let S = null;
+  if (file?.scenery) try { S = decodeMap(file.scenery); } catch (e) { console.warn('Gridline: the scenery sent with the map', e); }
+  if (S?.v !== SCENERY_V) S = placeScenery(map);
+  settleScenery(map, S);
   if (map.wreck) map.bushes = map.bushes.filter((b) => !wreckCovers(map.wreck, b.x, b.z, 1.5));   // (the crashed airliner flattened the bushes it came down on)
-  port.Q = portSite(map);   // the archipelago's container port (shared/port.js)
-  regatta.Q = regattaCourse(map);   // the archipelago's sailing regatta (shared/regatta.js), out between the carriers' lane and the wind farm
-  oilrig.Q = oilrigSite(map); oilrig.acc = 0;   // the archipelago's offshore oil platform (shared/oilrig.js), behind the other HQ
-  digger.Q = excavatorSite(map); digger.acc = 0;   // the desert maps' bucket-wheel excavator (shared/excavator.js), behind the HQ the solar tower isn't
-  if (digger.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - digger.Q.x, t.z - digger.Q.z) > 75);
-  rail.Q = railwaySite(map);   // the viaduct past the skirt and its train (shared/railway.js)
-  if (rail.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.x - rail.Q.x) > 6);
-  horizon.list = plumeSites(map).map((p) => ({ ...p, acc: 0, fire: 0, warm: -1 }));   // the fires burning out past the skirt (shared/plumes.js), their smoke on the horizon
-  balloons.F = balloonFlights(map);   // the alpine summer maps' hot-air balloons (shared/balloons.js), drifting up the valley
-  gliders.F = gliderFlights(map);   // the alpine summer maps' paragliders (shared/paragliders.js)
-  airship.C = airshipCourse(map);   // the airship crossing the sky (shared/airship.js)
-  wreckShip.Q = freighterSite(map);   // the archipelago's freighter run aground (shared/freighter.js)
-  scope.S = telescopeSite(map);   // the alpine maps' radio telescope (shared/telescope.js), up on a summit past the skirt
-  jump.Q = skijumpSite(map, scope.S);   // the alpine winter maps' ski jump (shared/skijump.js), the other side from it
-  if (jump.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => { const u = (t.x - jump.Q.x) * jump.Q.dx + (t.z - jump.Q.z) * jump.Q.dz, v = (t.x - jump.Q.x) * jump.Q.dz - (t.z - jump.Q.z) * jump.Q.dx; return !(u > -15 && u < 230 && Math.abs(v) < 34); });
-  lift.L = chairliftSite(map, jump.Q);   // the alpine winter maps' chairlift beside the ski jump (shared/chairlift.js)
-  if (lift.L && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => { const p0 = lift.L.pts[0], u = (t.x - p0.x) * lift.L.dx + (t.z - p0.z) * lift.L.dz, v = (t.x - p0.x) * lift.L.dz - (t.z - p0.z) * lift.L.dx; return !(u > -10 && u < lift.L.len + 10 && Math.abs(v) < 9); });
-  if (scope.S && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - scope.S.x, t.z - scope.S.z) > TELESCOPE.r + 14);
-  farm.list = windFarm(map);   // the wind farms on the horizon (shared/turbines.js): countryside and the archipelago
-  if (map.skirt) for (const t of farm.list) if (!t.sea) map.skirt.trees = map.skirt.trees.filter((tr) => Math.hypot(tr.x - t.x, tr.z - t.z) > 9);
-  falls.Q = waterfallSite(map, { rail: rail.Q, dam: dam.D }); falls.acc = 0;   // the alpine summer maps' waterfall (shared/waterfall.js)
-  if (falls.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !falls.Q.pts.some((p) => Math.hypot(t.x - p[0], t.z - p[2]) < 8));
-  castle.Q = castleSite(map, { rail: rail.Q, plant: plant.P, turbines: farm.list });   // the countryside maps' castle (shared/castle.js), on a hill past the skirt in sight of an HQ
-  if (castle.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - castle.Q.x, t.z - castle.Q.z) > CASTLE.r + 14);
-  rocket.Q = map.rocket; rocket.t0 = null;   // the desert maps' launch site (shared/rocket.js), its rocket back on the mount
-  if (rocket.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !rocketCovers(rocket.Q, t.x, t.z));
-  // the desert maps' solar power tower (shared/solar.js), behind an HQ, its field clear of the refinery and launch site
-  solar.Q = solarSite(map, (x, z, p) => (refinery.Q && refineryCovers(refinery.Q, x, z, p)) || (rocket.Q && rocketCovers(rocket.Q, x, z, p)));
-  if (solar.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - solar.Q.x, t.z - solar.Q.z) > SOLAR.r1 + 8);
-  // the war past the edge - the artillery duel (shared/artillery.js), each side's battery behind its own HQ, and the
-  // destroyed convoy (shared/convoy.js) on a road in the skirt - clear of every showpiece above
-  const clearOf = (x, z, r) => {
-    const near = (px, pz, pr) => Math.hypot(x - px, z - pz) < r + pr;
-    if (dam.D && damCovers(dam.D, x, z, r)) return false;
-    if (plant.P && plantCovers(plant.P, x, z, r)) return false;
-    if (refinery.Q && refineryCovers(refinery.Q, x, z, r)) return false;
-    if (rocket.Q && rocketCovers(rocket.Q, x, z, r)) return false;
-    if (solar.Q && near(solar.Q.x, solar.Q.z, SOLAR.r1 + 10)) return false;
-    if (digger.Q && near(digger.Q.x, digger.Q.z, 80)) return false;
-    if (castle.Q && near(castle.Q.x, castle.Q.z, 50)) return false;
-    if (rail.Q && Math.abs(x - rail.Q.x) < r + 15) return false;
-    if (scope.S && near(scope.S.x, scope.S.z, 35)) return false;
-    if (farm.list.some((t) => near(t.x, t.z, 30))) return false;
-    if (jump.Q) for (let u = -20; u <= 260; u += 40) if (near(jump.Q.x + jump.Q.dx * u, jump.Q.z + jump.Q.dz * u, 40)) return false;
-    if (lift.L && lift.L.pts.some((p) => near(p.x, p.z, 20))) return false;
-    if (falls.Q && falls.Q.pts.some((p) => near(p[0], p[2], 20))) return false;
-    return true;
-  };
-  arty.A = artillerySites(map, clearOf);
-  aval.S = avalancheSites(map, clearOf); aval.prev = null;   // the alpine winter maps' avalanches (shared/avalanche.js), on slopes clear of the rest
-  arty.prev = null;
-  navy.C = warshipCourses(map); navy.prev = null; pulse.d.clear(); flypast.t0 = null; air.down.clear(); air.prev = null;   // the archipelago's naval duel (shared/warships.js): each side's destroyers offshore behind its HQ
-  convoy.Q = convoySite(map, clearOf); convoy.V = null; convoy.warm = -1;   // the destroyed convoy on a road past the combat area (shared/convoy.js)
-  if (convoy.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !convoy.Q.cars.some((c) => Math.hypot(t.x - c.x, t.z - c.z) < 6));
-  // each side's field hospital and its medevac's landing zone (shared/medevac.js), clear of the batteries and the convoy too
-  // (on the archipelago its hospital ship, clear of the carriers' lanes, the destroyers' patrols, the port, the oil rig,
-  // the regatta and the freighter)
-  const courses = carrierCourses(map), lanes = courses.map((C) => C.side * C.D);   // (worked out once here: three times, it had been ~5 ms of a map's load)
-  carriers.map = map; carriers.list = courses.map((C) => ({ C, pose: {}, jet: {}, args: {}, launched: -1, wakeAcc: 0 }));
-  // (rear: whether r m round (x, z) is clear of the showpieces and of what's been laid out behind the lines so far: each piece
-  // added to it as the next is placed)
-  let rear = (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
-    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8));
-  const also = (f) => { const was = rear; rear = (x, z, r) => was(x, z, r) && f(x, z, r); };
-  med.S = medevacSites(map, (x, z, r) => rear(x, z, r)
-    && !lanes.some((D) => Math.abs(z - D) < r + 40)
-    && !(navy.C || []).some((C) => C && Math.abs(x - C.x) < WARSHIPS.a + WARSHIPS.b + r && Math.abs(z - C.z) < WARSHIPS.b + r)
-    && !(regatta.Q && Math.abs(x - regatta.Q.cx) < REGATTA.a + REGATTA.b + r && Math.abs(z - regatta.Q.cz) < REGATTA.b + r)
-    && !(wreckShip.Q && Math.hypot(x - wreckShip.Q.x, z - wreckShip.Q.z) < r + 80)
-    && !(oilrig.Q && Math.hypot(x - oilrig.Q.x, z - oilrig.Q.z) < r + OILRIG.r)
-    && !(port.Q && Math.sign(x) === port.Q.side && Math.abs(x) > Math.abs(port.Q.shipX) - 40 - r));
-  med.hist.length = 0; med.prev = null; med.amb.length = 0; med.boat.length = 0;
-  // each side's rocket artillery (shared/mlrs.js) behind its HQ, clear of the batteries, the convoy and the hospitals
-  also((x, z, r) => !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20)));
-  rkt.S = mlrsSites(map, rear);
-  rkt.prev = null; rkt.acc.clear();
-  // each side's supply column (shared/supply.js): its dump behind the HQ and its way in, clear of the launchers too
-  also((x, z, r) => !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25));
-  sup.S = supplySites(map, rear);
-  sup.fire = 0;
-  // each side's observation balloon (shared/kiteballoon.js) on its winch behind the HQ, clear of the rear's others
-  also((x, z, r) => !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40));
-  kite.S = kiteSites(map, rear);
-  kite.prev = null; kite.lorry = [null, null];
-  // the burning village on the front (shared/village.js), past the north or south edge on the front's line, clear of the rest
-  also((x, z, r) => !kite.S.some((S) => S && Math.hypot(x - S.winch.x, z - S.winch.z) < r + 60));
-  vil.Q = villageSite(map, (x, z, r) => rear(x, z, r) && !horizon.list.some((p) => Math.hypot(x - p.x, z - p.z) < r + 60)
-    && !(map.skirt?.farms || []).some((f) => Math.hypot(x - f.x, z - f.z) < r + 20));
-  // the tank clash on the front (shared/armour.js), past the other edge from the village where it can, clear of the rest
-  clash.Q = armourSite(map, (x, z, r) => rear(x, z, r) && !(vil.Q && vil.Q.houses.some((H) => Math.hypot(x - H.x, z - H.z) < r + 20))
-    && !(map.skirt?.farms || []).some((f) => Math.hypot(x - f.x, z - f.z) < r + 15), vil.Q ? vil.Q.side : 0);
-  // the convoy at sea (shared/seaconvoy.js): its lane far out beyond the second carrier's, clear of the freighter
-  // aground, the regatta, the hospital ships and the landings' runs in
-  sea.L = seaLane(map, (z) => !(wreckShip.Q && Math.abs(z - wreckShip.Q.z) < 120) && !(regatta.Q && Math.abs(z - regatta.Q.cz) < REGATTA.b + 120)); sea.n = -1; sea.prev = null;
-  dog.F = dogfightField(map); dog.n = -1; dog.prev = null;   // the dogfight over the north or south edge (shared/dogfight.js)
-  clash.plans.clear(); clash.prev = null; clash.v.length = 0; clash.acc.length = 0; clash.fl.length = 0;
-  if (clash.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !clash.Q.lanes.some((ls) => ls.some((L) => Math.abs(t.z - L.z - ARMOUR.spread / 4) < ARMOUR.spread / 4 + 6 && (t.x - L.fx) * -L.dir > -ARMOUR.back - 8 && (t.x - L.fx) * -L.dir < ARMOUR.rear + 8)));
-  vil.prev = null; vil.fire.length = 0; vil.acc.length = 0; vil.fl.length = 0; vil.next = 0;
-  if (vil.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !vil.Q.houses.some((H) => Math.hypot(t.x - H.x, t.z - H.z) < Math.max(H.L, H.D) / 2 + (H.church ? 9 : 5)));
-  if (map.skirt) for (const S of sup.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.z - S.dump.z) > 14 || Math.sign(t.x) !== S.side || Math.abs(t.x) < Math.abs(S.dump.x) - 30);
-  if (map.skirt) for (const S of med.S) if (S && !S.sea) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - S.lz.x, t.z - S.lz.z) > 22 && medLocal(S, t.x, t.z, med.lp).some((v, i) => i ? v < -18 || v > 18 : v < -20 || v > 62));
-  night.P = nightPosts(map); night.next = null; flare.F = flareField(map);   // (the night's illumination flares, shared/flares.js)   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
-  air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;
-  // the archipelago's amphibious landings (shared/landing.js): an outlying island's beaches, each side's run in clear of
-  // the carriers' lanes, the destroyers' patrols, the regatta, the freighter, the port and the oil rig
-  surf.S = landingSites(map, lanes, (x, z) => {
-    for (const C of navy.C || []) if (C && Math.abs(x - C.x) < WARSHIPS.a + WARSHIPS.b + 40 && Math.abs(z - C.z) < WARSHIPS.b + 40) return false;
-    if (regatta.Q && Math.abs(x - regatta.Q.cx) < REGATTA.a + REGATTA.b + 40 && Math.abs(z - regatta.Q.cz) < REGATTA.b + 40) return false;
-    if (wreckShip.Q && Math.hypot(x - wreckShip.Q.x, z - wreckShip.Q.z) < 110) return false;
-    if (med.S.some((S) => S && S.ship && Math.abs(x - S.ship.x) < 40 && Math.abs(z - S.ship.z) < 110)) return false;   // (the hospital ships)
-    if (oilrig.Q && Math.hypot(x - oilrig.Q.x, z - oilrig.Q.z) < OILRIG.r + 40) return false;
-    if (port.Q && Math.sign(x) === port.Q.side && Math.abs(x) > Math.abs(port.Q.shipX) - 60 && Math.abs(z) < 300) return false;
-    return true;
-  });
-  surf.fire = 0;
-  drop.F = paradropField(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); drop.flak = 0;
-  // the bomber raids on the enemy's rear (shared/bombers.js), high over the airship; never a bomb on a hospital
-  bmb.F = bomberField(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240, (x, z) => med.S.some((S) => S && (S.sea ? Math.abs(x - S.ship.x) < 60 && Math.abs(z - S.ship.z) < 110
-    : Math.hypot(x - S.pad.x, z - S.pad.z) < 110 || Math.hypot(x - S.lz.x, z - S.lz.z) < 50))); bmb.prev = null; bmb.flak = 0;   // the paradrop raids behind the enemy's lines (shared/paradrop.js)   // the air war (shared/airwar.js): over the airship
-  if (map.skirt) for (const A of arty.A) if (A) map.skirt.trees = map.skirt.trees.filter((t) => !(Math.abs(t.x - A.x) < 12 && Math.abs(t.z - A.z) < ARTY.guns * ARTY.gap / 2 + 12));
+  // the solid showpieces (liveMap found them)
+  dam.D = map.dam; if (dam.D) dam.D.strips = S.strips;   // (its reservoir's water)
+  plant.P = map.plant; refinery.Q = map.refinery;
+  rocket.Q = map.rocket; rocket.t0 = null;   // (its rocket back on the mount)
+  // and the rest, each piece's state as a round finds it
+  port.Q = S.port; regatta.Q = S.regatta; oilrig.Q = S.oilrig; oilrig.acc = 0; digger.Q = S.excavator; digger.acc = 0;
+  rail.Q = S.railway; horizon.list = S.plumes.map((p) => ({ ...p, acc: 0, fire: 0, warm: -1 }));
+  balloons.F = S.balloons; gliders.F = S.gliders; airship.C = S.airship; wreckShip.Q = S.freighter; scope.S = S.telescope;
+  jump.Q = S.skijump; lift.L = S.chairlift; farm.list = S.turbines; falls.Q = S.waterfall; falls.acc = 0; castle.Q = S.castle; solar.Q = S.solar;
+  arty.A = S.artillery; arty.prev = null; aval.S = S.avalanches; aval.prev = null;
+  navy.C = S.warships; navy.prev = null; pulse.d.clear(); flypast.t0 = null; air.down.clear(); air.prev = null;
+  convoy.Q = S.convoy; convoy.V = null; convoy.warm = -1;
+  carriers.map = map; carriers.list = S.carriers.map((C) => ({ C, pose: {}, jet: {}, args: {}, launched: -1, wakeAcc: 0 }));
+  med.S = S.medevac; med.hist.length = 0; med.prev = null; med.amb.length = 0; med.boat.length = 0;
+  rkt.S = S.mlrs; rkt.prev = null; rkt.acc.clear();
+  sup.S = S.supply; sup.fire = 0;
+  kite.S = S.kites; kite.prev = null; kite.lorry = [null, null];
+  vil.Q = S.village; vil.prev = null; vil.fire.length = 0; vil.acc.length = 0; vil.fl.length = 0; vil.next = 0;
+  clash.Q = S.armour; clash.plans.clear(); clash.prev = null; clash.v.length = 0; clash.acc.length = 0; clash.fl.length = 0;
+  sea.L = S.seaLane; sea.n = -1; sea.prev = null;
+  dog.F = S.dogfight; dog.n = -1; dog.prev = null;
+  night.P = S.night; night.next = null; flare.F = S.flares;
+  const sky = skyHeight(map, S);
+  air.W = S.airwar; air.flak = 0;
+  surf.S = S.landing; surf.fire = 0;
+  drop.F = paradropField(map, sky); drop.flak = 0;
+  // (never a bomb on a hospital)
+  bmb.F = bomberField(map, sky, (x, z) => med.S.some((M) => M && (M.sea ? Math.abs(x - M.ship.x) < 60 && Math.abs(z - M.ship.z) < 110
+    : Math.hypot(x - M.pad.x, z - M.pad.z) < 110 || Math.hypot(x - M.lz.x, z - M.lz.z) < 50))); bmb.prev = null; bmb.flak = 0;
   try {
     if (renderer) renderer.setMap(map);
     else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.setPostFx(settings.post); renderer.stageMark = pm; hdtex.attach(renderer); boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
@@ -4595,7 +4495,7 @@ function drawCarrier(eye, dt) {
   for (const K of carriers.list) drawOneCarrier(K, t, eye, dt);
 }
 function drawOneCarrier(K, t, eye, dt) {
-  const C = K.C, o = C.at(t, K.pose);
+  const C = K.C, o = carrierAt(C, t, K.pose);
   const d = Math.hypot(o.x - eye[0], o.z - eye[2]);
   if (d > 1700) return;   // (past the far plane)
   const a = K.args;
@@ -4743,9 +4643,7 @@ function drawConvoy(eye, dt) {
 // to the landing zone behind its HQ and back, its rotor wash, a smoke marker popped at the landing zone as it comes in,
 // its sound; the hospital's helipad and ward tents, the ambulances. Where it is from the server's clock, so every
 // client sees the same flights; how often it flies from the tickets its side lost of late (med.hist, medevacRate)
-const med = { S: [null, null], o: [{}, {}], v: [null, null], hist: [], prev: null, lp: [0, 0], amb: [], boat: [], smoke: [0, 0], wash: [0, 0] };
-// a point in a hospital's own frame: [across (its tents' way), along (toward the landing zone)]
-function medLocal(S, x, z, out) { const dx = x - S.pad.x, dz = z - S.pad.z; out[0] = dx * -S.dz + dz * S.dx; out[1] = dx * S.dx + dz * S.dz; return out; }
+const med = { S: [null, null], o: [{}, {}], v: [null, null], hist: [], prev: null, amb: [], boat: [], smoke: [0, 0], wash: [0, 0] };
 function medWorld(S, a, b) { return [S.pad.x - S.dz * a + S.dx * b, S.pad.z + S.dx * a + S.dz * b]; }
 function medLost(team) {   // the tickets a side lost over the last two minutes (as the snapshots have it)
   const h = med.hist;
@@ -8929,7 +8827,7 @@ function frameBody(now) {
       Object.assign(G.firstStages, G.firstStep?.ms);
     }
   }
-  if (G.mapImageDue) { G.mapImageDue = false; note('map image'); setTimeout(() => hud.buildMapImage(map), 0); }
+  if (G.mapImageDue) { G.mapImageDue = false; const m = map; Promise.resolve(groundJobs.get(m.hash)).then((px) => { groundJobs.delete(m.hash); if (m === map) { note('map image'); hud.buildMapImage(m, px); } }); }
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook((performance.now() - perfT1) / repeat);   // BF.bench(): one sample per rendered frame (back to back: the mean of its frames)
   if (lobbySwap.state === 'waiting') stepLobbySwap();
@@ -12446,7 +12344,7 @@ window.BF = { guard, hdtex, iconSheet, vehicleCamera, get governor() { return go
   // dam: false hides the alpine maps' dam; damAt(): where it stands and how far
   damAt() { const D = dam.D; if (!D) return 'no dam on this map'; const e = G.camEye || [0, 0, 0]; return { x: D.x, z: D.deepZ, crest: Math.round(D.crest), height: Math.round(D.crest - D.floor), length: D.zR - D.zL, dist: Math.round(Math.hypot(D.x - e[0], D.deepZ - e[2])) }; },
   // carrier: false hides the archipelago's carriers; carrierT: s, draws them (and their jets) at that moment; carrierAt(i): where carrier i (0, 1) is now and how far
-  carrierAt(i = 0) { const C = carriers.list[i]?.C; if (!C) return 'no carrier on this map'; const o = C.at(BF.carrierT ?? (G.renderTick ?? 0) / TICK_RATE, {}); const e = G.camEye || [0, 0, 0]; return { x: Math.round(o.x), z: Math.round(o.z), yaw: +o.yaw.toFixed(2), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; },
+  carrierAt(i = 0) { const C = carriers.list[i]?.C; if (!C) return 'no carrier on this map'; const o = carrierAt(C, BF.carrierT ?? (G.renderTick ?? 0) / TICK_RATE, {}); const e = G.camEye || [0, 0, 0]; return { x: Math.round(o.x), z: Math.round(o.z), yaw: +o.yaw.toFixed(2), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; },
   // passPlane: the transport plane's pass flown again now for a side (visual only: nobody can jump from it); at: s already flown
   smokeAt(x, z) { if (!map) return 'no game'; G.smokes.push({ x, y: map.heightAt(x, z), z, tick: G.renderTick ?? net.serverTick() }); return 'popped'; },   // (dev: a smoke grenade's screen there, drawn here only - smokeScreens)
   passPlane(team = 0, at = 0) { if (!G.passes) return 'no game'; G.passes[team] = { tick0: (G.renderTick ?? net.serverTick()) - at * TICK_RATE }; const P = passAt(team, (G.renderTick ?? 0))?.P; return P ? `${P.dur.toFixed(0)} s, the ramp open ${P.drop[0].toFixed(1)}-${P.drop[1].toFixed(1)} s, ${P.alt.toFixed(0)} m up` : 'no path'; },

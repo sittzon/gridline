@@ -4,11 +4,12 @@
 // The map handshake is here too: the server names the map it built (S.MAP), this downloads that file (or has it
 // already) and confirms (C.MAP), and only then come WELCOME and the world. The client never generates the map.
 import { Connection } from '/fieldkit/client/connection.js';
-import { C, S, Writer, writeInput, writeJoin, readMatch, readWelcome, ackMessage, readMapOffer, mapReady, mapPath, writeLongStr, readLongStr, proofMessage } from '/shared/protocol.js';
+import { C, S, Writer, writeInput, writeJoin, readMatch, readWelcome, ackMessage, readMapOffer, mapReady, mapPath, sceneryPath, writeLongStr, readLongStr, proofMessage } from '/shared/protocol.js';
 import { profile } from './profile.js';
 import { PROTOCOL_VERSION, TICK_RATE, SNAPSHOT_EVERY } from '/shared/constants.js';
 
 const KEEP_MAPS = 2;       // files kept in memory: the title screen's is the join's, a round restarts on the same one
+const SCENERY_MS = 2500;   // the scenery's places not here by then are worked out on the page
 const STALL_MS = 15000;    // a download with nothing arriving for this long is started over
 const RETRY_MS = [1000, 2000, 4000, 8000];
 
@@ -20,6 +21,7 @@ export class Net extends Connection {
     });
     this.name = 'Soldier';
     this.files = new Map();        // hash -> the file's bytes
+    this.sceneries = new Map();    // hash -> where that map's scenery stands, as the server worked it out (sceneryOf)
     this.downloads = new Map();    // hash -> the download under way (the title screen's and the join's are one)
     this.offer = null;             // the map the server named last
     this.loading = false;          // between S.MAP and WELCOME: the world stands still
@@ -64,8 +66,8 @@ export class Net extends Connection {
     if (!this.spectate) this.withPid = '';   // (the friend was joined: the next join is the player's own choice)
     this.sendDoc();
     if (!this.spectate) try { localStorage.setItem('gl.profile.joined', '1'); } catch { /* none */ }   // (the title's "Played before?" is for a profile that never joined)
-    const { hash } = this.offer;
-    return { ...readWelcome(r), map: { hash, bytes: this.files.get(hash) } };
+    const { hash, scenery } = this.offer;
+    return { ...readWelcome(r), map: { hash, bytes: this.files.get(hash), scenery } };
   }
   ackMessage(tick) { return ackMessage(tick); }
   pingMessage() { return new Writer(16).u8(C.PING).f64(performance.now()).u16(Math.round(this.rtt)).bytes(); }
@@ -98,6 +100,7 @@ export class Net extends Connection {
     const ws = this.ws;
     this.offer = offer; this.loading = true;
     const wanted = () => this.offer === offer && this.ws === ws;   // not overtaken by a round change or a new socket
+    const scenery = this.sceneryOf(offer.hash);
     for (let fails = 0; !this.files.has(offer.hash); fails++) {
       try {
         await this.download(offer);
@@ -113,6 +116,7 @@ export class Net extends Connection {
     // meanwhile would freeze the page behind them); the server sends nothing of the world until the confirmation
     this.h.mapArrived?.(offer.hash, this.files.get(offer.hash));   // (the page can start on it: main.js paints its road texture in a worker)
     if (this.h.mapHold) { await this.h.mapHold(offer.hash); if (!wanted()) return; }
+    offer.scenery = await scenery; if (!wanted()) return;   // (it left with the map, a hundredth of its size: here long before)
     const bytes = this.files.get(offer.hash);
     this.files.delete(offer.hash); this.files.set(offer.hash, bytes);   // the newest
     while (this.files.size > KEEP_MAPS) this.files.delete(this.files.keys().next().value);
@@ -129,13 +133,29 @@ export class Net extends Connection {
         .then((f) => (f?.hash === m.hash && f.bytes.length === m.size ? this.files.set(m.hash, f.bytes) : this.fetchMap(m)))
         .finally(() => this.downloads.delete(m.hash));
       job.catch(() => {});
+      this.sceneryOf(m.hash, early.scenery);
       this.downloads.set(m.hash, job);
     }).catch(() => {});
   }
   // a map named ahead of its round (the next battlefield, during the round-end card): downloaded quietly, so the
   // round change finds it here and only builds the world
   prefetchMap(offer) { if (offer?.hash && !this.files.has(offer.hash)) this.download(offer).catch(() => {}); }
+  // Where a map's scenery stands, as the server worked it out (shared/placement.js): asked for beside the map, a few KB. A promise of its
+  // bytes, or null - no answer in SCENERY_MS, or a server without it - and the page works it out itself (main.js initWorld)
+  sceneryOf(hash, asked) {   // (asked: the request under way, early.js)
+    if (this.h.ownScenery) return Promise.resolve(null);
+    let job = this.sceneries.get(hash);
+    if (!job) {
+      const late = new Promise((done) => setTimeout(done, SCENERY_MS, null)), sent = (asked || fetch(sceneryPath(hash), { cache: 'no-store' })).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => b && new Uint8Array(b)).catch(() => null);
+      job = Promise.race([sent, late]);
+      this.sceneries.set(hash, job);
+      job.then((b) => { if (!b && this.sceneries.get(hash) === job) this.sceneries.delete(hash); });   // (asked again the next time)
+      while (this.sceneries.size > KEEP_MAPS) this.sceneries.delete(this.sceneries.keys().next().value);
+    }
+    return job;
+  }
   download(offer) {
+    this.sceneryOf(offer.hash);
     let job = this.downloads.get(offer.hash);
     if (!job) {
       job = this.fetchMap(offer).finally(() => this.downloads.delete(offer.hash));

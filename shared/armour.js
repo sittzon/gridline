@@ -64,7 +64,7 @@ export function armourSite(map, clear = () => true, avoid = 0) {
     const dir = team ? -dir0 : dir0;
     return { z: best.z + (k - (A.tanks - 1) / 2) * A.spread + (team ? A.spread / 3 : 0), fx: best.x - dir * A.sep / 2, dir };
   }));
-  return Object.defineProperty({ x: best.x, z: best.z, side: best.side, mean, lanes }, 'map', { value: map });   // (the map not enumerable: kept out of comparisons and printing)
+  return { x: best.x, z: best.z, side: best.side, mean, lanes, map };
 }
 
 // bout b's plan (worked out once a bout; press: [team 0 presses, team 1 presses]) -> { b, shots: [{ t (s into the bout),

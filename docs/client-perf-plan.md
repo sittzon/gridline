@@ -212,6 +212,22 @@ the table (the town 19,300 -> 14,000 boxes). **What it's worth on a phone isn't 
 counts: the soldiers' far level (2.4-3k triangles for one 16 pixels tall; 35-50k at an HQ), the full-detail tank beside
 the camera (47k), trees and their shadows (40-80k on the archipelago).
 
+## Phase 3c: worked out by the server, or off the page's thread (built 2026-12-26)
+
+Where the scenery past the edge stands is the same for everyone, so the server works it out once and sends it beside the map (~10 KB);
+the ground under the minimap is painted in the road texture's worker (CLAUDE.md, *Where the scenery past the edge stands*).
+On an M1 Pro with its CPU slowed four times, a phone's settings, how long the picture stands still in all (stops over 60 ms):
+
+| | before | after |
+|---|---|---|
+| a change of map to South Gate | 1,166 ms (longest 570) | 597 ms (309) |
+| to Quiet Bend | 1,023 ms (375) | 450 ms (240) |
+| to Opus Crossing | 771 ms (400) | 406 ms (208) |
+| a load, tasks over 50 ms | 1,617 ms | 1,309 ms, the first picture ~0.22 s sooner |
+
+What's left of a change is the ground (`setMap`) and the houses' trim (`buildExtraStatic`), both by the device's own quality. Not
+measured on a phone yet.
+
 ## Phase 4: needs the devices
 
 | What | Why it waits |
@@ -233,6 +249,13 @@ the camera (47k), trees and their shadows (40-80k on the archipelago).
 - **Particles as typed arrays:** 0.7 ms at 4,200 particles on a desktop, but phones stop at 1,500.
 - **Skipping `softCover` (D9):** the loop is cheap; its answer was wrong (item 3).
 - **Unchanged from the old audit, small:** D11, E7, G3, G4, H2, H3. **G1** (deploying to production) is yours.
+
+- **On the GPU at a phone's settings (2026-12-26, M1 Pro, 1201x555 on low):** the weapon and arms drawn once instead of twice (nothing),
+  a shorter look-up of the sun's shadow (nothing at a phone's settings, ~1% on High, and hard-edged patches on paving), the trees'
+  bark from a texture and their shade a card (1-2%), the markers' canvas drawn in WebGL (nothing in Safari's engine).
+- **The page's own work in play:** ~2 ms a frame there with 31 bots, the largest single part (picking the trees) 0.17 ms.
+- **The road texture sent by the server:** 32-63 KB to save 24-48 ms of a worker nobody waits for.
+- **The map's picture sent by the server:** 200-700 KB; it's painted in the worker instead.
 
 ## Order
 

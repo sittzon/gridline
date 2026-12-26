@@ -1,5 +1,6 @@
 // HUD: DOM widgets + 2D canvas overlays (flag markers, name tags, damage arcs, minimap, deploy map).
-import { biome } from '/shared/biomes.js';
+import { groundPixels, imageSize } from './mapimage.js';
+import { BIOMES, biome } from '/shared/biomes.js';
 import { cssSize } from './layout.js';
 import { deviceClass } from '/fieldkit/gfx/device.js';
 import { devFlag } from './devflags.js';
@@ -12,6 +13,8 @@ import { WATER_LEVEL } from '/shared/map.js';
 import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
+// what the picture of the ground asks of each biome (mapimage.js, here and in the worker): whether it has snow, or sand
+export const groundLooks = () => Object.fromEntries(Object.keys(BIOMES).map((k) => { const B = biome(k); return [k, { snow: B.snow > 0, sand: B.sand > 0 }]; }));
 import { ribbonBar, medalSvg } from './medals.js';
 import { icon } from './icons.js';
 import { levelOf, xpFor, rankOf } from '/shared/ranks.js';
@@ -221,27 +224,13 @@ export class Hud {
   cls(el, name, on) { const c = (el._cls ||= {}); if (c[name] !== on) { c[name] = on; el.classList.toggle(name, on); } }
   hide(el, on) { if (el._hid !== on) { el._hid = on; el.hidden = on; } }
 
-  buildMapImage(map) {
+  // px: its ground as the worker painted it (main.js mapArrived; mapimage.js), else painted here
+  buildMapImage(map, px = null) {
     MAP_SIZE = map.size; MAP_RES = map.res; PLAY_BOUND = map.playBound;
-    const N = MAP_RES + 1, S = Math.round(512 * MAP_SIZE / 400 / 16) * 16;   // (the same detail a metre on a bigger level)
-    const c = document.createElement('canvas'); c.width = c.height = S;
-    const g = c.getContext('2d');
-    const img = g.createImageData(S, S), snow = (biome(map.biome).snow || 0) > 0, sand = (biome(map.biome).sand || 0) > 0;
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const wx = (x / S - 0.5) * MAP_SIZE, wz = (y / S - 0.5) * MAP_SIZE;
-      const h = map.heightAt(wx, wz);
-      const n = map.normalAt(wx, wz);
-      const shade = 0.55 + 0.45 * Math.max(0, n[0] * -0.5 + n[1] * 0.7 + n[2] * -0.5);
-      let r, gg, b;
-      if (h < WATER_LEVEL) { r = 40; gg = 80; b = 92; }
-      else if (n[1] < 0.75) { r = sand ? 124 : 110; gg = sand ? 96 : 105; b = sand ? 74 : 98; }
-      else if (sand) { const t = Math.min(1, h / 40); r = 176 + t * 30; gg = 148 + t * 26; b = 104 + t * 22; }   // sand
-      else if (snow) { const t = Math.min(1, h / 60); r = 196 + t * 30; gg = 200 + t * 28; b = 208 + t * 26; }   // under snow
-      else { const t = Math.min(1, h / 30); r = 70 + t * 50; gg = 92 + t * 30; b = 52 + t * 30; }
-      const o = (y * S + x) * 4;
-      img.data[o] = r * shade; img.data[o + 1] = gg * shade; img.data[o + 2] = b * shade; img.data[o + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
+    const S = imageSize(MAP_SIZE), c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d'), looks = groundLooks();
+    if (px?.length !== S * S * 4) px = groundPixels(map, S, { water: WATER_LEVEL, ...looks[map.biome] });
+    g.putImageData(new ImageData(px, S, S), 0, 0);
     // trees
     g.fillStyle = 'rgba(25,45,20,0.55)';
     for (const t of map.trees) { g.beginPath(); g.arc((t.x / MAP_SIZE + 0.5) * S, (t.z / MAP_SIZE + 0.5) * S, 1.6, 0, 7); g.fill(); }
@@ -272,7 +261,6 @@ export class Hud {
       g.closePath(); g.fill();
     }
     this.mapImg = c;
-    void N;
   }
 
   initFlags(map) {

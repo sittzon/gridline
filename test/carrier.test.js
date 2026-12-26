@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMap } from '../shared/mapgen.js';
 import { biomeOf } from '../shared/biomes.js';
-import { carrierCourses, carrierJet, CARRIER } from '../shared/carrier.js';
+import { carrierAt, carrierCourses, carrierJet, CARRIER } from '../shared/carrier.js';
 import { farGround } from '../shared/skirt.js';
 
 const islandSeeds = [];
@@ -22,7 +22,7 @@ test('both lines out at sea, past the combat area\'s line', () => {
     assert.equal(Cs[0].side, -Cs[1].side, `${seed}: one each side of the map`);
     for (const C of Cs)
     for (let t = 0; t < C.T; t += 1) {
-      const o = C.at(t);
+      const o = carrierAt(C, t);
       assert.ok(Math.max(Math.abs(o.x), Math.abs(o.z)) - 45 > map.playBound + 40 && Math.max(Math.abs(o.x), Math.abs(o.z)) >= edge + CARRIER.off - 1, `${seed}: ${o.x.toFixed(0)}, ${o.z.toFixed(0)} too near at ${t} s`);
       for (const [dx, dz] of [[0, 0], [o.hx * 150, o.hz * 150], [-o.hx * 150, -o.hz * 150]]) {   // bow, middle, stern
         const g = farGround(map, o.x + dx, o.z + dz);   // (the ground as drawn out there)
@@ -36,19 +36,19 @@ test('it passes close, in view most of the time; out of sight it comes round', (
   const map = createMap(islandSeeds[0]), C = carrierCourses(map)[1];
   let near = 0;
   for (let t = 0; t < C.T; t += 1) {
-    const o = C.at(t);
+    const o = carrierAt(C, t);
     if (Math.abs(o.x) <= CARRIER.seen) near++;
     else assert.ok(Math.abs(o.x) - 160 - map.hardBound > 1000, `hurrying only ~1 km past anyone (${o.x.toFixed(0)})`);
   }
   assert.ok(near / C.T > 0.85, `in view ${(100 * near / C.T).toFixed(0)}% of the time`);
-  const a = C.at(C.T - 0.5), b = C.at(C.T + 0.5);   // (where it comes round: far past any camera's far plane, 1500 m)
+  const a = carrierAt(C, C.T - 0.5), b = carrierAt(C, C.T + 0.5);   // (where it comes round: far past any camera's far plane, 1500 m)
   for (const o of [a, b]) if (Math.abs(o.x) > CARRIER.X - 50) assert.ok(Math.abs(o.x) - 160 - map.hardBound > 1500);
 });
 
 test('the two are in view together most of the time', () => {
   const Cs = carrierCourses(createMap(islandSeeds[0]));
   let both = 0;
-  for (let t = 0; t < Cs[0].T; t += 1) if (Cs.every((C) => Math.abs(C.at(t).x) <= CARRIER.seen)) both++;
+  for (let t = 0; t < Cs[0].T; t += 1) if (Cs.every((C) => Math.abs(carrierAt(C, t).x) <= CARRIER.seen)) both++;
   assert.ok(both / Cs[0].T > 0.75, `both in view ${(100 * both / Cs[0].T).toFixed(0)}% of the time`);
 });
 
@@ -70,7 +70,7 @@ test('the carriers are solid on the server: a vehicle inside one is wrecked, sho
   assert.equal(g.carrierBoxes().length, 8, 'two carriers, four solid parts each');
   // a moment when the nearer one is abreast of the map
   const near = (C) => C.D === Math.min(...g.carrierList.map((q) => q.D));
-  for (let k = 0; k < 400 && Math.abs(g.carrierList.find(near).at(g.tick / 20).x) > 150; k++) g.tick += 20;
+  for (let k = 0; k < 400 && Math.abs(carrierAt(g.carrierList.find(near), g.tick / 20).x) > 150; k++) g.tick += 20;
   const boxes = g.carrierBoxes(), i0 = g.carrierList.findIndex(near) * 4;
   // a shot fired at the first carrier's hull from the combat area's line stops on it
   const hull = boxes[i0], cx = (hull[0] + hull[3]) / 2, s = Math.sign(hull[2] + hull[5]), cz = s > 0 ? hull[2] + 10 : hull[5] - 10;   // (10 m inside its near side: within reach)

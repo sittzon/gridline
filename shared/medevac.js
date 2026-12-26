@@ -162,3 +162,6 @@ export function sortieAt(S, tau, o = {}) {
 }
 // a whole sortie's length (s)
 export function sortieTime(S) { return 2 * MEDEVAC.spin + 2 * legTime(S) + MEDEVAC.load; }
+
+// a point in a hospital's own frame: [across (its tents' way), along (toward the landing zone)]
+export function medLocal(S, x, z, out) { const dx = x - S.pad.x, dz = z - S.pad.z; out[0] = dx * -S.dz + dz * S.dx; out[1] = dx * S.dx + dz * S.dz; return out; }
