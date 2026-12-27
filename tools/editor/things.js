@@ -3,14 +3,16 @@
 // and the land they leave stays as it is. A radio mast is built again where it's put (its feet on the ground there,
 // its eight fall paths draped over the ground they'd land on, the same boxes); a field is data (its rectangle moved and
 // turned, the ground under it as it is). Cable cars don't move: their pylon clearances were worked out over the land
-// round them. Containers, car wrecks, sandbags, fields and masts turn to any angle (at.deg); the rest by quarters.
-// A wire hung on something moved comes down.
+// round them. Containers, car wrecks, barbed wire, sandbags, fields, fences,
+// lights, telephone poles and masts turn to any angle (at.deg); the rest by quarters. A wire hung on something moved comes down, but for
+// a telephone pole's: those go with it (pieces.js rehang; `hung`, not in a project from before that).
 import { ROAD_HALF, KIND, landmarks, TOWER, TOWER_FEET, WATER_LEVEL, towerLay, towerHalf, bagWallPoint } from '../../shared/map.js';
 import { towerCorner, towerStanding } from '../../shared/mapgen.js';
 import { boxTo, propTo, lampTo, point, spin } from '../../shared/placed.js';
 import { frameAbout, worldBounds, toWorldX, toWorldZ } from '../../shared/frames.js';
 import { ground } from './brush.js';
 import { grow, meets } from './houses.js';
+import { fenceBox } from './pieces.js';
 
 const CELL = 2.5;
 // how each kind moves: step (metres), turns (quarter turns: things with axis-aligned colliders), carry (its ground)
@@ -79,12 +81,39 @@ function bagsAt(D, wi, deg, px, pz, at, dy) {
   }
   return { w, boxes };
 }
+// a light, telephone pole, fence panel or coil of wire carried by f (the turn about its pivot, then the move) and lifted by dy: its boxes
+// where they stand then, and its list entries turned
+function slimAt(D, o, f, dy) {
+  const boxes = new Map(), entries = [], yawOf = new Map();
+  const go = (e) => ({ ...e, x: toWorldX(f, e.x, e.z), y: e.y + dy, z: toWorldZ(f, e.x, e.z) }), way = (u, v) => [f.c * u - f.s * v, f.s * u + f.c * v];
+  for (const i of o.lists.props ?? []) { const p = D.props[i], yaw = p.yaw + f.yaw; entries.push(['props', i, { ...go(p), yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)) }]); if (p.t === 'fence') yawOf.set(p.boxId, [entries.at(-1)[2], yaw]); }
+  for (const i of o.lists.fences ?? []) { const e = go(D.fences[i]); [e.ux, e.uz] = way(e.ux, e.uz); entries.push(['fences', i, e]); }
+  for (const i of o.lists.lamps ?? []) { const l = go(D.lamps[i]); [l.ax, l.az] = way(l.ax, l.az); entries.push(['lamps', i, l]); }
+  for (const id of o.boxes) {
+    const b = D.boxes[id], panel = yawOf.get(id);
+    if (panel) { boxes.set(id, { ...b, ...fenceBox(panel[0].x, panel[0].y, panel[0].z, panel[1]) }); continue; }
+    const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2, dx = toWorldX(f, cx, cz) - cx, dz = toWorldZ(f, cx, cz) - cz;
+    boxes.set(id, { ...b, min: [b.min[0] + dx, b.min[1] + dy, b.min[2] + dz], max: [b.max[0] + dx, b.max[1] + dy, b.max[2] + dz] });
+  }
+  return { boxes, entries };
+}
 // a box turned by a placed thing's frame: its own box (lifted by dy) kept local, its world bounds worked out
 function framed(b, p) {
   const lmin = [b.min[0], b.min[1] + p.T.dy, b.min[2]], lmax = [b.max[0], b.max[1] + p.T.dy, b.max[2]], [min, max] = worldBounds(p.f, lmin, lmax);
   return { ...b, lmin, lmax, min, max };
 }
-export function moveThings(D, moves, { away, live, refuse, H0 }) {
+// a box that has a frame already (a block of the castle's walls, running any way), carried by a quarter turn and a move: its frame is
+// carried with it, a new one for the boxes moved together that shared it (frames: old index -> new)
+function carriedBox(D, b, T, frames) {
+  if (b.fr === undefined) return boxTo(b, T);
+  if (!frames.has(b.fr)) {
+    const f = D.frames[b.fr], [ox, oz] = point(f.ox, f.oz, T), [c, s] = spin(f.c, f.s, T.turns), yaw = f.yaw + T.turns * Math.PI / 2;
+    frames.set(b.fr, D.frames.push({ ...f, ox, oz, c, s, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)) }) - 1);
+  }
+  const fr = frames.get(b.fr), lmin = [b.lmin[0], b.lmin[1] + T.dy, b.lmin[2]], lmax = [b.lmax[0], b.lmax[1] + T.dy, b.lmax[2]], [min, max] = worldBounds(D.frames[fr], lmin, lmax);
+  return { ...b, fr, lmin, lmax, min, max };
+}
+export function moveThings(D, moves, { away, live, refuse, H0, hung = true }) {
   if (!moves.length) return;
   const { bury, drop } = away, G0 = ground(D, H0), G = ground(D, D.heights);
   const moving = new Set(moves.flatMap(({ o }) => o.boxes));
@@ -106,7 +135,9 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
     // a container turns to any angle (at.deg): a quarter turn is a turn as for the rest, anything between gets a frame
     const deg = at.deg ?? (at.turns ?? 0) * 90, quarter = deg % 90 === 0;
     const T = { turns: quarter ? deg / 90 : 0, px, pz, dx: quarter ? at.dx : 0, dz: quarter ? at.dz : 0, dy: 0 };
-    const f = quarter || o.kind !== 'prop' ? null : frameAbout(deg * Math.PI / 180, px, pz, at.dx, at.dz);   // (sandbags and fields turn as data)
+    // (a light, a pole, a fence panel and a coil of wire turn as data: a round foot, a box worked out again round it, or none)
+    const t0 = o.kind === 'prop' && o.lists.props?.length === 1 ? D.props[o.lists.props[0]].t : '', slim = o.kind === 'lamp' || ['fence', 'wire', 'tpole'].includes(t0);
+    const f = quarter || slim || o.kind !== 'prop' ? null : frameAbout(deg * Math.PI / 180, px, pz, at.dx, at.dz);   // (sandbags and fields turn as data)
     const spin = !quarter || o.kind === 'bags' || o.kind === 'field' ? deg : 0;   // turned by its own data, not by the quarter-turn path
     if (spin) { T.turns = 0; T.dx = at.dx; T.dz = at.dz; }
     const home = [o.x0, o.z0, o.x1, o.z1], [a, b] = point(home[0], home[1], T), [c, d] = point(home[2], home[3], T);
@@ -134,10 +165,11 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
     } else {
       T.dy = G0.at(cx + at.dx, cz + at.dz) - G0.at(cx, cz);
       if (G0.at(cx + at.dx, cz + at.dz) < 0.3) refuse(`${what}: in the water`);
-      if (!['wire', 'lamp', 'field'].includes(o.kind) && live.roadDist(cx + at.dx, cz + at.dz) < ROAD_HALF) refuse(`${what}: on a road`);
+      if (t0 !== 'wire' && !['wire', 'lamp', 'field'].includes(o.kind) && live.roadDist(cx + at.dx, cz + at.dz) < ROAD_HALF) refuse(`${what}: on a road`);
       if (live.pavedDist(cx + at.dx, cz + at.dz) < -0.5 && o.kind === 'tree') refuse(`${what}: on paving`);
     }
     const p = { o, T, r, f, carry: !!rule.carry, deg: spin, px, pz };
+    if (slim && !quarter) p.slim = slimAt(D, o, frameAbout(deg * Math.PI / 180, px, pz, at.dx, at.dz), T.dy);
     if (o.kind === 'mast') p.mast = mastAt(D, o.lists.towers[0], cx + at.dx, cz + at.dz, G, deg);
     if (o.kind === 'bags' && spin) p.bags = bagsAt(D, o.lists.bagWalls[0], spin, px, pz, at, T.dy);
     placed.push(p);
@@ -147,7 +179,7 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
   for (const p of placed) {
     for (const id of p.o.boxes) {
       if (p.mast && !p.mast.feet.has(id)) continue;   // (a mast: its feet; the lattice stands above, its fall paths lie dormant)
-      const b = p.mast?.boxes.get(id) ?? p.bags?.boxes.get(id) ?? (p.f ? framed(D.boxes[id], p) : boxTo(D.boxes[id], p.T)), rb = [b.min[0] + 0.02, b.min[2] + 0.02, b.max[0] - 0.02, b.max[2] - 0.02];
+      const b = p.mast?.boxes.get(id) ?? p.bags?.boxes.get(id) ?? p.slim?.boxes.get(id) ?? (p.f ? framed(D.boxes[id], p) : boxTo(D.boxes[id], p.T)), rb = [b.min[0] + 0.02, b.min[2] + 0.02, b.max[0] - 0.02, b.max[2] - 0.02];
       const over = (q) => meets([q.min[0], q.min[2], q.max[0], q.max[2]], rb) && q.max[1] > b.min[1] + 0.05 && q.min[1] < b.max[1] - 0.05;
       const yields = p.carry || !foliage(p.o);
       const hit = standing.find((q) => !(yields && scatter.has(q.id)) && !bury.has(q.id) && q.kind !== KIND.FENCE && over(q));
@@ -193,6 +225,7 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
     const { o, T, f } = p;
     if (p.mast) { for (const [id, b] of p.mast.boxes) D.boxes[id] = b; D.towers[o.lists.towers[0]] = p.mast.t; continue; }
     if (p.bags) { for (const [id, b] of p.bags.boxes) D.boxes[id] = b; D.bagWalls[o.lists.bagWalls[0]] = p.bags.w; continue; }
+    if (p.slim) { for (const [id, b] of p.slim.boxes) D.boxes[id] = b; for (const [k, i, e] of p.slim.entries) D[k][i] = e; continue; }
     if (o.kind === 'field') {   // its rectangle moved and turned about its middle
       const i = o.lists.plots[0], q = D.plots[i], yaw = p.deg * Math.PI / 180, c = Math.cos(yaw), s = -Math.sin(yaw);
       D.plots[i] = Object.assign(Object.create(Object.getPrototypeOf(q)), q, { x: q.x + T.dx, z: q.z + T.dz, ux: c * q.ux - s * q.uz, uz: s * q.ux + c * q.uz });
@@ -211,7 +244,8 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
       continue;
     }
     const L = o.lists, mv = (e) => { const [x, z] = point(e.x, e.z, T); e.x = x; e.z = z; if (e.y !== undefined) e.y += T.dy; };
-    for (const id of o.boxes) D.boxes[id] = boxTo(D.boxes[id], T);
+    const frames = new Map();
+    for (const id of o.boxes) D.boxes[id] = carriedBox(D, D.boxes[id], T, frames);
     for (const i of L.trees ?? []) mv(D.trees[i]);
     for (const i of L.bushes ?? []) mv(D.bushes[i]);
     for (const i of L.ammo ?? []) mv(D.ammo[i]);
@@ -226,5 +260,5 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
     if (o.special === 'fort') { const F = landmarks(D.fort)[o.index]; P(F); [...F.towers, ...F.stairs, ...F.gates, ...F.gates.flatMap((g) => g.doors)].forEach(P); }
     if (o.special === 'radar') { const R = landmarks(D.radar)[o.index]; P(R.dome); P(R.dish); R.aerials.forEach(P); }
   }
-  D.powerSpans = D.powerSpans.filter((s) => !s.boxes.some((id) => moving.has(id)));
+  D.powerSpans = D.powerSpans.filter((s) => !s.boxes.some((id) => moving.has(id) && !(hung && D.boxes[id].prop === 'tpole')));
 }

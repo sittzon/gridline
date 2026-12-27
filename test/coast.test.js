@@ -3,7 +3,9 @@
 // both sides, the artillery battery - and that it passes the saved-map check, as maps/coast.glmap must.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { liveMap, KIND } from '../shared/map.js';
+import { liveMap, KIND, boxTop, treadTop } from '../shared/map.js';
+import { createPlayerState, stepPlayer } from '../shared/sim.js';
+import { BTN } from '../shared/constants.js';
 import { generateMap } from '../shared/mapgen.js';
 import { levelDefinition } from '../shared/levels.js';
 import { encodeMap, decodeMap } from '../shared/mapfile.js';
@@ -53,21 +55,57 @@ test('coast: the harbour has both sides\' boats, the battery its guns', () => {
   }
 });
 
-test('coast: the outlook can be reached from the sea: a jetty in deep water, a stair up to the top', () => {
+test('coast: the outlook can be reached from the sea: a jetty in deep water', () => {
   const O = levelDefinition('coast-base').outlook, J = O.landing, L = Math.hypot(J.ax, J.az), ux = J.ax / L, uz = J.az / L;
   const ex = J.x + ux * (J.L - 2), ez = J.z + uz * (J.L - 2);
   const deck = map.queryBoxes(ex - 0.2, 1.3, ez - 0.2, ex + 0.2, 1.6, ez + 0.2, []).filter((b) => b.max[1] > 1.4 && b.max[1] < 1.6);
   assert.ok(deck.length > 0, 'the jetty\'s deck at its end');
   assert.ok(map.heightAt(ex + uz * 4, ez - ux * 4) < -1.3, 'water deep enough for a boat alongside its end');
-  // the switchback: every step of every flight stands (a tread at its height, a box or the rock), and the last landing
-  // comes out on the stack's top
-  for (const f of O.stair.flights) for (let k = 0; k < f.n; k++) {
-    const a = (k + 0.5) * f.run, x = f.x + Math.cos(f.dir) * a, z = f.z + Math.sin(f.dir) * a, tread = f.y0 + f.rise * (k + 1);
-    const step = map.queryBoxes(x - 0.05, tread - 0.1, z - 0.05, x + 0.05, tread - 0.02, z + 0.05, []).length > 0;
-    assert.ok(step || Math.abs(map.heightAt(x, z) - tread) < 0.45, `step ${k} of a flight at ${tread.toFixed(1)} m`);
+});
+
+test('coast: the outlook\'s stair has a clear way up and down, a smooth slope under fine treads, out of the ground at its foot', () => {
+  const S = levelDefinition('coast-base').outlook.stair, X = (a) => S.x + S.dir * a, Z = (b) => S.z + S.into * b, mid = S.wall + (S.band - S.wall) / 2, top = S.y + S.flights * S.H;
+  // the way by the middle of every flight and landing, or `off` to one side of it: hugging the parapet, hugging the wall
+  const way = (off) => {
+    const P = [[X(-1.9), Z(mid + off)]];
+    for (let k = 0; k < S.flights; k++) { const e = k % 2 ? -S.land / 2 : S.L + S.land / 2; P.push([X(e), Z(k * S.band + mid + off)], [X(e), Z(k + 1 < S.flights ? (k + 1) * S.band + mid + off : S.flights * S.band + 0.9)]); }
+    return P;
+  };
+  const walk = (P, y, buttons) => {
+    const p = createPlayerState(), inp = { buttons: 0, weapon: 0, yaw: 0, pitch: 0, mx: 0, mz: 0 };
+    let ticks = 0, jolt = 0;
+    p.alive = 1; [p.x, p.z] = P[0]; p.y = y;
+    for (let i = 0; i < 60; i++) stepPlayer(p, inp, map, 1 / 60);
+    inp.mz = 1; inp.buttons = buttons;
+    for (const [x, z] of P.slice(1)) for (let n = 0; Math.hypot(p.x - x, p.z - z) > 0.3; n++, ticks++) {
+      assert.ok(n < 300, `caught at ${[p.x, p.y, p.z].map((v) => v.toFixed(2))} on the way to ${x.toFixed(1)}, ${z.toFixed(1)}`);
+      const was = [p.x, p.y, p.z];
+      inp.yaw = Math.atan2(-(x - p.x), -(z - p.z));
+      stepPlayer(p, inp, map, 1 / 60);
+      jolt = Math.max(jolt, Math.abs(p.y - was[1]) - Math.hypot(p.x - was[0], p.z - was[2]) * 0.8);
+      assert.ok(p.onGround, 'never off his feet');
+    }
+    return { p, secs: ticks / 60, jolt };
+  };
+  for (const off of [0, -0.7, 0.7]) for (const run of [0, BTN.SPRINT]) {
+    const up = walk(way(off), 4, run), down = walk(way(off).reverse(), top + 0.5, run);
+    assert.ok(Math.abs(up.p.y - top) < 0.3, `up on the stack (${up.p.y.toFixed(2)})`);
+    assert.ok(down.p.y < 3.2, `down on the rock shelf (${down.p.y.toFixed(2)})`);
+    for (const w of [up, down]) { assert.ok(w.secs < 9, `${w.secs.toFixed(1)} s`); assert.ok(w.jolt < 0.2, `no step over 20 cm (${w.jolt.toFixed(2)})`); }
   }
-  const last = O.stair.landings.at(-1), tx = last.x + Math.cos(last.dir) * (last.len + 2.5), tz = last.z + Math.sin(last.dir) * (last.len + 2.5);
-  assert.ok(map.heightAt(tx, tz) > last.y - 0.6 && map.heightAt(tx, tz) < last.y + 1.5, 'the stair comes out on the top');
+  // its treads are fine ones, each under the slope's height by no more than half a rise; the lowest comes out of the ground
+  const flight = map.boxes.filter((b) => b.stair && b.ramp && b.ramp.ya !== b.ramp.yb);
+  assert.ok(flight.length > 30);
+  let low = Infinity;
+  for (const b of flight) for (let x = b.min[0] + 0.02; x < b.max[0]; x += 0.05) {
+    const z = (b.min[2] + b.max[2]) / 2, t = treadTop(b, x, z);
+    assert.ok(Math.abs(t - boxTop(b, x, z)) < 0.13, 'the treads on the slope');
+    low = Math.min(low, t);
+  }
+  assert.ok(low < map.heightAt(X(-0.9), Z(mid)) + 0.1, `the lowest tread at the ground (${low.toFixed(2)} m, the ground ${map.heightAt(X(-0.9), Z(mid)).toFixed(2)})`);
+  // a shot down onto a flight meets its slope, not the box round its section
+  const b = flight[20], x = (b.min[0] + b.max[0]) / 2, z = (b.min[2] + b.max[2]) / 2, hit = map.raycast(x, top + 5, z, 0, -1, 0, 40);
+  assert.ok(Math.abs(top + 5 - hit.t - boxTop(b, x, z)) < 0.02, 'shots meet the slope');
 });
 
 test('coast: it passes the saved-map check (server/mapcheck.js: the schema, ids, limits, every flag routable)', () => {

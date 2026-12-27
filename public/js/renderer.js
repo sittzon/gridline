@@ -2752,7 +2752,7 @@ export class Renderer {
       put(0.55, 0.62, 0.6, MAT.WINDOW);
       return 3;
     }
-    if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || b.railDeck) return 0;   // (railDeck: the railway's deck slabs, drawn along the line by drawTrack) trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
+    if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || b.railDeck || b.ramp) return 0;   // (a ramp: the outlook's stair, drawn by drawStair in main.js; railDeck: the railway's deck slabs, drawn along the line by drawTrack) trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
     if (b.kind === KIND.SANDBAG && L.bagsOn) {   // low preset: plain boxes
       const tmp = this.bagTmp || (this.bagTmp = new Float32Array(this.staticBags.capacity * S));
       const c = this.writeBags(b, tmp, 0, m);
@@ -4128,6 +4128,7 @@ export class Renderer {
     if (this.lodLive && (p === this.programs.box || p.isBox || p === this.programs.sheet)) {
       const hl = this.highlight;
       if (hl) p.v4('uLodTint', hl.shape === target.shape && (this.dynShapes.at.get(target.shape) === target || this.vmShapes.at.get(target.shape) === target) ? hlPulse() : HL_DIM);
+      else if (this.assetTint) p.v4('uLodTint', this.leafy ? NO_TINT : this.assetTint);
       else if (this.lodView && target === this.staticBoxesView) p.v4('uLodTint', this.lodBoxTint);   // (buildings: by size on screen, BOX_FS)
       else this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, count);
     }
@@ -4438,7 +4439,10 @@ export class Renderer {
     f.cellsOf = f.list;
     return f.cells;
   }
+  // (noFoliage: the level editor's view without trees, bushes, ferns and grass)
+  showFoliage(on) { if (!!this.noFoliage === !on) return; this.noFoliage = !on; this.shadowStaticDirty = true; }
   drawFoliage(p, shadow = false) {   // (shadow: the instances cullFoliage('shadow') laid)
+    if (this.noFoliage) return;
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.leafTex); p.i('uLeafTex', 3);
     for (const f of this.foliage) {
@@ -4498,7 +4502,9 @@ export class Renderer {
     // keeps a stale one; the game never turns it on
     // the model lab's highlight (null, { shape }: a mesh's instances, { cls }: a soldier class's bodies, { arms }: the
     // first-person arms) tints through the same uniform
-    this.lodLive = !!(this.lodEver ||= !!this.lodView || !!this.highlight);
+    // the level editor's assets marked out (assetTint: a colour and how much of it, null) go through it too: everything but ferns, trees,
+    // grass and the ground
+    this.lodLive = !!(this.lodEver ||= !!this.lodView || !!this.highlight || !!this.assetTint);
     // f.cullEye (the editor's player camera, culling for another view): the eye whose back faces are culled
     this.cullEye = f.cullEye ? [f.cullEye[0], f.cullEye[1], f.cullEye[2], 1] : null;
     this.cullEyeLive ||= !!this.cullEye; this.mainPass = false;
@@ -4772,7 +4778,7 @@ export class Renderer {
     // the grass's clumps that came into its rings, and the wind over it (grass.js)
     { const gc = f.grassCenter || cam.pos, x = gc[0], z = gc[gc.length === 2 ? 1 : 2]; this.grassFlags = f.flags;
       this.pmark('grassBake');
-      if (!sk.grass) this.grassField.prepare(this, [x, z], { high: cam.pos[1] - this.map.heightAt(cam.pos[0], cam.pos[2]), near: sk.grassNear ? 0 : this.q.grassNear, n: this.q.grass, floor: f.overhead ? 0 : this.grassFloor ?? FLOOR.n }); }
+      if (!sk.grass && !this.noFoliage) this.grassField.prepare(this, [x, z], { high: cam.pos[1] - this.map.heightAt(cam.pos[0], cam.pos[2]), near: sk.grassNear ? 0 : this.q.grassNear, n: this.q.grass, floor: f.overhead ? 0 : this.grassFloor ?? FLOOR.n }); }
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
 
     // ---- main pass ----
@@ -4859,9 +4865,11 @@ export class Renderer {
     if (!sk.props) {
       for (const name in this.propSets) {
         const set = this.propSets[name];
+        if ((this.leafy = name === 'fern') && this.noFoliage) continue;
         P.box.f('uSway', name === 'fern' ? 1 : 0); this.drawBoxes(P.box, set);
         if (set.lv) { this.drawBoxes(P.box, set.lv.s1); this.drawBoxes(P.box, set.lv.s2); }
       }
+      this.leafy = false;
       P.box.f('uSway', 0);
     }
     this.pmark('dynamic');
@@ -4920,7 +4928,7 @@ export class Renderer {
     this.coverage(false, false);
 
     this.pmark('grass');
-    if (this.grassField.active && !sk.grass) {
+    if (this.grassField.active && !sk.grass && !this.noFoliage) {
       const gv = vel && !this.grassField.lite, p = this.grassField.lite ? P.grassLite : gv ? P.grassV : P.grass;
       this.grassSetup(p, cam); if (gv) { this.velSetup(p); this.mask(true); }
       this.grassField.draw(this, p, (m) => this.pmark(m)); if (gv) this.mask(false);

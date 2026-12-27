@@ -416,8 +416,20 @@ export function liveMap(data) {
 export function boxTop(b, x, z) {
   const R = b.ramp;
   if (!R) return b.max[1];
-  const t = clamp(((R.alongX ? x : z) - R.ua) / (R.ub - R.ua), -0.5, 1.5);
+  const past = b.kind === KIND.BRIDGE ? 0.5 : 0;   // (a stair's slope is its whole flight's, level past its ends: switchStair in gen/castle.js)
+  const t = clamp(((R.alongX ? x : z) - R.ua) / (R.ub - R.ua), -past, 1 + past);
   return R.ya + (R.yb - R.ya) * t;
+}
+// a section of a stair (its box `stair` with a `ramp`: switchStair in gen/castle.js) is walked as a slope and drawn as
+// treads: how many this one has (each at the slope's height at its middle), and the top of the one at (x, z)
+export const TREAD = 0.2;
+export function treadsOf(b) {
+  const R = b.ramp, i = R.alongX ? 0 : 2, len = b.max[i] - b.min[i];
+  return Math.max(1, Math.round(Math.abs((R.yb - R.ya) / (R.ub - R.ua)) * len / TREAD));
+}
+export function treadTop(b, x, z) {
+  const i = b.ramp.alongX ? 0 : 2, n = treadsOf(b), w = (b.max[i] - b.min[i]) / n, u = b.min[i] + (clamp(Math.floor(((i ? z : x) - b.min[i]) / w), 0, n - 1) + 0.5) * w;
+  return boxTop(b, u, u);
 }
 
 const nearTmp = [0, 0];
@@ -604,7 +616,7 @@ export function deformCrater(map, x, z, radius, depth) {
 // Reset destruction state (new round)
 // Where a lamp's light is: the head of a post or street light (on its arm), a wall lamp, a room's bulb
 export function lampHead(l) {
-  if (l.kind === 'post') return [l.x, l.y + 3.9, l.z + 0.7];
+  if (l.kind === 'post') return [l.x + l.ax * 0.7, l.y + 3.9, l.z + l.az * 0.7];
   if (l.kind === 'street') return [l.x + l.ax * 1.5, l.y + 5.1, l.z + l.az * 1.5];
   if (l.kind === 'wall') return [l.x + l.ax * 0.18, l.y, l.z + l.az * 0.18];
   return [l.x, l.y, l.z];
@@ -621,9 +633,9 @@ export function rayLamp(map, ox, oy, oz, dx, dy, dz, maxT, skip = null) {
     const l = lamps[i];
     if (skip?.has(i) || !map.alive[l.boxId]) continue;
     const g = LAMP_GLASS[l.kind] || LAMP_GLASS.room, k = l.kind;   // (lampHead, inline: no array a lamp a shot, nothing kept on the map's data)
-    const cx = k === 'street' ? l.x + l.ax * 1.5 : k === 'wall' ? l.x + l.ax * 0.18 : l.x;
+    const cx = k === 'post' ? l.x + l.ax * 0.7 : k === 'street' ? l.x + l.ax * 1.5 : k === 'wall' ? l.x + l.ax * 0.18 : l.x;
     const cy = (k === 'post' ? l.y + 3.9 : k === 'street' ? l.y + 5.1 : l.y) + g[0];
-    const cz = k === 'post' ? l.z + 0.7 : k === 'street' ? l.z + l.az * 1.5 : k === 'wall' ? l.z + l.az * 0.18 : l.z;
+    const cz = k === 'post' ? l.z + l.az * 0.7 : k === 'street' ? l.z + l.az * 1.5 : k === 'wall' ? l.z + l.az * 0.18 : l.z;
     const px = cx - ox, py = cy - oy, pz = cz - oz, along = px * dx + py * dy + pz * dz;   // cheap reject: off the ray by more than the glass
     if (along < -0.5 || along > bestT + 0.5) continue;
     const qx = px - dx * along, qy = py - dy * along, qz = pz - dz * along;

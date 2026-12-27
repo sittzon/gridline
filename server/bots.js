@@ -2,7 +2,7 @@
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { BARREL } from '../shared/barrels.js';
 import { concealment } from '../shared/grass.js';
-import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, PLAYER } from '../shared/constants.js';
+import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, BEACON_SPAWN, PASS, AIRDROP_SPAWN, AIRSHIP_SPAWN, SHIP_JUMP, CHUTE, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, PLAYER } from '../shared/constants.js';
 import { KIND, WATER_LEVEL } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VW, VDEF, seatWorld, entryOf, toWorld, distToVehicle, isHeli, isAir, bombFall, PLANE, HELI_CEILING } from '../shared/vehicles.js';
@@ -346,6 +346,10 @@ export class BotBrain {
       this.dropRoll = drop.tick0;
       if (Math.random() < PASS.bots) { this.p.spawnChoice = AIRDROP_SPAWN; this.p.dropAt = Math.random(); return; }   // (anywhere along the drop zone)
     }
+    if (this.g.airshipOpen()) {   // (the airship over the battlefield, or nearly: some jump from it)
+      if (this.shipRoll !== this.p.respawnTick) { this.shipRoll = this.p.respawnTick; this.byShip = Math.random() < SHIP_JUMP.bots; }   // (once a death)
+      if (this.byShip) { this.p.spawnChoice = AIRSHIP_SPAWN; return; }
+    }
     const pts = this.g.spawnPoints(this.p.team);
     if (!pts.length) {   // (a strike round's attacker with no bunker held: the airdrop, or the squad's beacon)
       this.p.spawnChoice = AIRDROP_SPAWN; this.p.dropAt = Math.random();
@@ -474,6 +478,11 @@ export class BotBrain {
     const s0 = this.p.s, home = s0.veh < 0 && s0.alive ? this.homeward(s0.x, s0.z) : null;
     if (home) { this.yaw = Math.atan2(-(home[0] - s0.x), -(home[1] - s0.z)); mx = 0; mz = 1; buttons &= ~(BTN.CROUCH | BTN.PRONE); }   // (on foot at the line: straight back in)
     this.yaw = wrapAngle(this.yaw);
+    if (s0.chute && s0.chute !== 2) {   // falling free: his parachute opened at a height of his own
+      this.openAt ??= CHUTE.bot[0] + Math.random() * (CHUTE.bot[1] - CHUTE.bot[0]);
+      buttons &= ~BTN.JUMP;
+      if (s0.chute === 1 && s0.y - this.g.map.groundAt(s0.x, s0.z, s0.y) < this.openAt) buttons |= BTN.JUMP;
+    } else this.openAt = null;
     // at an ammo crate and short of anything: reload to resupply (crates only refill on the reload button)
     const s = this.p.s;
     if (s.reserve[0] < weaponIn(s, 0).reserve || s.reserve[1] < WEAPONS[1].reserve) {

@@ -4,12 +4,13 @@
 // points at something, every string is from a set or a pattern. Checked once, before the server listens.
 //
 // A new field in generateMap's data goes into the schema too (test/savedmaps.test.js saves a map of every biome).
-import { liveMap, supportCosts, KIND, TOWER_BREAKS } from '../shared/map.js';
+import { liveMap, supportCosts, KIND, TOWER_BREAKS, BRIDGE_HALF } from '../shared/map.js';
+import { BRIDGE_WIDEST } from '../shared/gen/roads.js';
 import { BIOMES } from '../shared/biomes.js';
-import { FLAG } from '../shared/constants.js';
+import { FLAG, TEAM_NAMES } from '../shared/constants.js';
 import { VT, VDEF } from '../shared/vehicles.js';
 import { SAVED_VERSION, LEVEL_RULES, STRIKE_RULES, savedMapName } from '../shared/levels.js';
-import { routeToFlag } from './routes.js';
+import { routeToFlag, roadBreak } from './routes.js';
 import { worldBounds } from '../shared/frames.js';
 import { SKIRT } from '../shared/skirt.js';
 
@@ -86,7 +87,7 @@ function schemaFor(D) {
   const P2 = tuple(C, C), P3 = tuple(C, Y, C), RGB = tuple(num(0, 4), num(0, 4), num(0, 4)), RECT = tuple(C, C, C, C), WALL = int(0, 3);
   const spot = { x: C, y: Y, z: C }, N = D.size / 2.5 + 1;
   const FR = int(0, (Array.isArray(D.frames) ? D.frames.length : 0) - 1);   // a turned building's frame (shared/frames.js)
-  const bridge = obj({ a: P2, b: P2, deck: Bs(2, 1000), piers: Bs(0, 2000), tops: list(Y, 2, 1000), edge: list(Y, 3, 1001), concrete: bool }, { stone: bool });
+  const bridge = obj({ a: P2, b: P2, deck: Bs(2, 1000), piers: Bs(0, 2000), tops: list(Y, 2, 1000), edge: list(Y, 3, 1001), concrete: bool }, { stone: bool, half: num(BRIDGE_HALF, BRIDGE_WIDEST) });   // (half: a wider deck's, set in the level editor)
   const stair = obj({ along: AXIS, up: DIR, s0: C, run: num(0.1, 2), rise: num(0.05, 2), steps: int(1, 24), vWall: C, vOpen: C, y: Y, ids: Bs(1, 24), floor: int(0, 1), rect: RECT });
   const seconds = tuple(num(1, 300), num(1, 300));
   let yes = null;
@@ -159,7 +160,7 @@ function schemaFor(D) {
     roads: list(obj({ from: text(ROAD_END), to: text(ROAD_END), pts: list(P2, 2, 3000), spans: list(tuple(int(0, 2999), int(0, 2999)), 0, 100), infantry: bool, bridges: list(bridge, 0, 100) }, { track: bool, ring: bool, path: bool }), 0, 300),
     bridges: list(bridge, 0, 100),
     roadPts: list(P2, 0, 60000),
-    props: list(obj({ t: oneOf(PROPS), ...spot, yaw: ANG, s: num(0.05, 8), boxId: B_, support: B_ }, { postId: B, tilt: num(-3.2, 3.2), pivot: num(-2, 2) }), 0, 20000),
+    props: list(obj({ t: oneOf(PROPS), ...spot, yaw: ANG, s: num(0.05, 8), boxId: B_, support: B_ }, { postId: B, tilt: num(-3.2, 3.2), pivot: num(-2, 2), look: int(0, 3) }), 0, 20000),
     powerSpans: list(obj({ a: tuple(C, Y, C, ANG, num(0, 5)), b: tuple(C, Y, C, ANG, num(0, 5)), boxes: Bs(2, 2) }, { into: int(0, count('buildings') - 1), town: bool, cable: bool, guy: bool }), 0, 3000),
     plots: list(obj({ x: C, z: C, ux: UNIT, uz: UNIT, hx: num(1, 120), hz: num(1, 120), crop: int(0, 3), fence: int(0, 2), farm: int(0, 64), seed: FRAC }), 0, LIMITS.plots),
     farms: list(obj({ x: C, z: C, flag: int(-1, count('flags') - 1) }), 0, 64),
@@ -249,12 +250,12 @@ function agree(D, key) {
   D.boxes.forEach((b, i) => {   // a turned building's boxes: all of them in its frame, their world bounds the frame's
     const at = `boxes[${i}]`, bld = b.building >= 0 ? D.buildings[b.building] : null;
     if ((b.fr !== undefined) !== (b.lmin !== undefined) || (b.lmin !== undefined) !== (b.lmax !== undefined)) no(`${at}: fr, lmin and lmax go together`);
-    const own = !bld && (b.prop === 'container' || b.prop === 'car_wreck');   // turned to any angle in the editor: a frame of its own (a container shoved by blasts: moveBox carries it)
+    const own = !bld && (b.prop === 'container' || b.prop === 'car_wreck' || b.kind === KIND.AMMO);   // turned to any angle in the editor: a frame of its own (a container shoved by blasts: moveBox carries it)
     const foot = !bld && b.tower !== undefined && b.foot !== undefined;   // a turned mast's fundaments: its four share a frame
-    const free = !bld && (b.surface === 'castle' || b.surface === 'bunker' || b.surface === 'metal');   // a base map's ruins and battery (shared/gen/castle.js): turned to any angle, frames of their own
+    const free = !bld && (b.surface === 'castle' || b.surface === 'bunker' || b.surface === 'metal' || b.surface === 'wood' || b.surface === 'post');   // a base map's ruins and battery (shared/gen/castle.js), a jetty the level editor put down: turned to any angle, frames of their own
     if (b.fr !== (bld ? bld.fr : undefined) && !((own || foot || free) && b.fr !== undefined)) no(`${at}.fr: not its building’s frame`);
     if (b.fr === undefined) return;
-    if (own) { if (frameUsers[b.fr] !== 1) no(`${at}.fr: a container’s frame is its own`); }
+    if (own) { if (frameUsers[b.fr] !== 1) no(`${at}.fr: a container’s or an ammo crate’s frame is its own`); }
     else if (foot) { if (frameUsers[b.fr] !== 4) no(`${at}.fr: a mast’s fundaments’ frame is theirs alone`); }
     else if (free) { if (frameUsers[b.fr] < 1) no(`${at}.fr: unused`); }
     else if (b.ramp || b.shove || b.propObj || b.tower !== undefined) no(`${at}: a box that moves, ramps or falls as a mast can’t be turned`);
@@ -302,8 +303,13 @@ function plays(fresh) {
   const m = liveMap(fresh), cost = supportCosts(m);
   for (const id of m.support.ids) if (m.alive[id] && cost[id] === 255) no(`boxes[${id}]: nothing holds it up (it would fall at the first blast)`);
   m.hqs.forEach((h, team) => {
-    for (const f of m.flags) for (const driving of [true, false]) {
-      if (!routeToFlag(m, h.x, h.z, f, driving)) no(`roads: bots can’t ${driving ? 'drive' : 'walk'} from team ${team}’s HQ to flag ${f.name}${driving && f.foot ? '’s nearest vehicle road' : ''}`);
+    for (const driving of [true, false]) {
+      const lost = m.flags.filter((f) => !routeToFlag(m, h.x, h.z, f, driving));
+      if (!lost.length) continue;
+      const names = lost.map((f) => f.name), at = roadBreak(m, h.x, h.z, driving);
+      const to = names.length === m.flags.length && names.length > 1 ? 'any flag' : names.length > 1 ? `flags ${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : `flag ${names[0]}${driving && lost[0].foot ? '’s nearest vehicle road' : ''}`;
+      const gap = at && (at.gap < 10 ? at.gap.toFixed(1) : Math.round(at.gap));
+      throw Object.assign(new Wrong(`roads: bots can’t ${driving ? 'drive' : 'walk'} from ${TEAM_NAMES[team][0]}${TEAM_NAMES[team].slice(1).toLowerCase()}’s HQ to ${to}${at ? `: the way there breaks off at x ${Math.round(at.x)}, z ${Math.round(at.z)}, ${gap} m from the next road` : ''}`), { place: at && [at.x, at.z] });
     }
   });
 }
@@ -312,7 +318,8 @@ function plays(fresh) {
 const printable = (s) => String(s).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?').slice(0, 300);
 
 // null, or what's wrong. decode() gives the file's data afresh each time (a live map writes into its own).
-export function checkMap(decode, key) {
+// found: an object to be told where it is, if it's somewhere ({ place: [x, z] })
+export function checkMap(decode, key, found = null) {
   try {
     const D = decode();
     schemaFor(D)(D);
@@ -320,6 +327,7 @@ export function checkMap(decode, key) {
     plays(decode());
     return null;
   } catch (e) {
+    if (found && e.place) found.place = e.place;
     return printable(e instanceof Wrong ? e.toString() : `can’t be read (${e.message})`);
   }
 }

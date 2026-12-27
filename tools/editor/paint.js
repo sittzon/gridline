@@ -6,6 +6,7 @@ import { KIND, SIGNATURE } from '../../shared/map.js';
 import { generateMap } from '../../shared/mapgen.js';
 import { mulberry32 } from '../../fieldkit/core/math.js';
 import { levelDefinition } from '../../shared/levels.js';
+import { BARREL, lookOf } from '../../shared/barrels.js';
 
 const TREES = ['Pine', 'Broadleaf', 'Birch', null, 'Palm', 'Acacia'];
 const PROPS = ['rock_a', 'rock_b', 'rock_c', 'log', 'stump', 'fern', 'barrel', 'hay', 'hedgehog', 'car_wreck', 'container', 'well', ...Object.keys(SIGNATURE)];
@@ -14,7 +15,11 @@ const NAMES = { rock_a: 'Rock', rock_b: 'Boulder', rock_c: 'Rocks', car_wreck: '
 // what can be painted: tree:<type>, bush, or a prop
 export const PAINTS = [...TREES.map((n, t) => n && { key: `tree:${t}`, name: n }).filter(Boolean), { key: 'bush', name: 'Bush' },
   ...PROPS.map((t) => ({ key: t, name: NAMES[t] ?? t[0].toUpperCase() + t.slice(1).replace(/_/g, ' ') }))];
+// a barrel's looks (PROP_LOOK.barrel's colours): the red one burns and goes up (shared/barrels.js). 'barrel' alone takes one by where it stands
+export const BARREL_LOOKS = ['Green barrel', 'Red barrel: explodes', 'Blue barrel', 'Grey barrel'];
+{ const i = PAINTS.findIndex((p) => p.key === 'barrel'); PAINTS[i].name = 'Barrels, mixed'; PAINTS.splice(i, 0, ...[BARREL.red, 0, 2, 3].map((k) => ({ key: `barrel:${k}`, name: BARREL_LOOKS[k] }))); }
 const KEYS = new Set(PAINTS.map((p) => p.key));
+const barrelLook = (what) => (what.startsWith('barrel:') ? Number(what.slice(7)) : undefined);
 
 // a prop as the generator places one: its fields, and its collider relative to it
 let library = null;
@@ -66,9 +71,9 @@ export function applyPaint(D, paint, { bury, roadDist, ground, standing }) {
       return;
     }
     if (what === 'bush') { D.bushes.push({ x, y, z, h: 0.7 + rnd() * 1.1, r: 0.8 + rnd() * 1.0, type: 3, seed: rnd() }); return; }
-    const tpl = propTemplate(what);
+    const look = barrelLook(what), t = look === undefined ? what : 'barrel', tpl = propTemplate(t);
     if (!tpl) return;
-    const p = { t: what, x, y, z, ...tpl.fields, boxId: -1, support: -1 };
+    const p = { t, x, y, z, ...tpl.fields, boxId: -1, support: -1, ...(look !== undefined && { look }) };
     const turns = yawTurn % 4;
     if (p.yaw !== undefined) p.yaw += turns * Math.PI / 2;
     if (tpl.box) {
@@ -101,7 +106,8 @@ export function applyPaint(D, paint, { bury, roadDist, ground, standing }) {
       const near = (e) => s.pts.some(([x, z]) => (e.x - x) ** 2 + (e.z - z) ** 2 < s.r * s.r);
       if (s.what === 'all' || s.what.startsWith('tree:')) D.trees = D.trees.filter((t) => { if (!near(t) || (s.what !== 'all' && s.what !== `tree:${t.type}`)) return true; bury.add(t.boxId); return false; });
       if (s.what === 'all' || s.what === 'bush') D.bushes = D.bushes.filter((b) => !near(b));
-      if (s.what === 'all' || PROPS.includes(s.what)) D.props = D.props.filter((p) => { if (p.support >= 0 || !PROPS.includes(p.t) || (s.what !== 'all' && p.t !== s.what) || !near(p)) return true; if (p.boxId >= 0) bury.add(p.boxId); return false; });
+      const look = barrelLook(s.what), t = look === undefined ? s.what : 'barrel';
+      if (t === 'all' || PROPS.includes(t)) D.props = D.props.filter((p) => { if (p.support >= 0 || !PROPS.includes(p.t) || (t !== 'all' && p.t !== t) || (look !== undefined && lookOf(p) !== look) || !near(p)) return true; if (p.boxId >= 0) bury.add(p.boxId); return false; });
       continue;
     }
     // scatter: about `density` a hundred square metres over the stroke, seeded by the stroke

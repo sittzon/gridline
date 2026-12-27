@@ -199,25 +199,26 @@ function hillsideLevel() {
 // clifftop (scenery). Its terrain is the generator's coast (shape.coast, shared/gen/coast.js): polys the land's
 // outlines (the mainland first, reaching far past the map; top the cliff's height over the sea), cuts the ways down
 // through the cliffs to the shore (x, z its foot, dir inland, len, w, top).
-// A switchback stair up a cliff face: `flights` flights of `steps` steps (rise x run) zigzagging along the face, each
-// band `gap` m further in than the last, a landing at each turn. From its foot (x, z, its tread y0), the first flight
-// along (ax, az), in toward (nx, nz). Gives the coast cuts that shelve each flight and landing into the rock, and the
-// flights and landings for the builder (shared/gen/castle.js switchStair) to lay its steps and parapets on.
-function switchback({ x, z, ax, az, nx, nz, flights = 3, steps = 12, rise = 0.43, run = 0.5, gap = 2.6, y0 = 1.4, w = 1.6 }) {
-  const L = steps * run, H = steps * rise, cuts = [], fl = [], lands = [];
+// The way cut into the outlook's cliff for its switchback stair (shared/gen/castle.js switchStair builds the stair itself,
+// OUTLOOK_STAIR below): `flights` shelves zigzagging up the face, each band `gap` m further in than the last, with a
+// level place at each turn. From its foot (x, z, at y0), the first along (ax, az), in toward (nx, nz)
+function switchbackCuts({ x, z, ax, az, nx, nz, flights = 3, L = 6, H = 5.16, gap = 2.6, y0 = 1.4, w = 1.6 }) {
+  const cuts = [];
   for (let k = 0; k < flights; k++) {
     const bx = x + nx * gap * k, bz = z + nz * gap * k, fwd = k % 2 ? -1 : 1, sx = bx + (fwd < 0 ? ax * L : 0), sz = bz + (fwd < 0 ? az * L : 0);
     const dir = Math.atan2(az * fwd, ax * fwd), yk = y0 + k * H;
-    fl.push({ x: sx, z: sz, dir, n: steps, y0: yk, w, rise, run });
     cuts.push({ x: sx, z: sz, dir, len: L, w: w + 0.8, foot: yk - 0.3, top: yk + H - 0.3, side: 2.5, sea: -3, end: 4 });
-    // the landing beyond its top: from its band in to the next one (or on in to the top of the face)
     const ex = sx + ax * fwd * (L + w / 2 + 0.2), ez = sz + az * fwd * (L + w / 2 + 0.2);
-    lands.push({ x: ex, z: ez, dir: Math.atan2(nz, nx), len: k + 1 < flights ? gap : gap * 0.8, y: yk + H, w: w + 0.4 });
     cuts.push({ x: ex - nx * 0.8, z: ez - nz * 0.8, dir: Math.atan2(nz, nx), len: gap + 0.8, w: w + 1.2, foot: yk + H - 0.05, top: yk + H - 0.05, side: 2.5, sea: -3, end: k + 1 < flights ? 4 : 0.8 });
   }
-  return { cuts, stair: { flights: fl, landings: lands } };
+  return cuts;
 }
-const OUTLOOK_STAIR = switchback({ x: 112.5, z: -184.6, ax: -1, az: 0, nx: 0, nz: -1, y0: 2.6 });   // (its foot on the rock shelf by the landing, its upper flights notched into the face)
+const OUTLOOK_CUTS = switchbackCuts({ x: 112.5, z: -184.6, ax: -1, az: 0, nx: 0, nz: -1, y0: 2.6 });
+// The outlook's stair on that shelf: `flights` flights of `steps` steps climbing `H` m over `L` m each, to and fro along x
+// (the first from x toward dir), each `band` m deeper into the cliff (into: along z) than the one below it, whose outer
+// wall its own parapet stands on; `land` m of landing at each turn. (x, z) the first flight's foot at the outer face of
+// its parapet, y the height it starts from, `sunk` more steps down into the ground there
+const OUTLOOK_STAIR = { x: 113.1, z: -183.55, dir: -1, into: -1, y: 2.6, flights: 3, steps: 26, H: 5.16, L: 7, band: 2.6, wall: 0.35, land: 1.9, sunk: 3 };
 
 function coastLevel() {
   const base = seededLevel('coast-base', 5101, 'countryside', 600, true);
@@ -253,7 +254,7 @@ function coastLevel() {
         { x: -150, z: -186, dir: Math.PI / 2, len: 40, w: 5, top: 17, side: 1.2 },
         { x: 80, z: 52, dir: Math.PI, len: 150, w: 20, top: 24, foot: 0.5, sea: 0.12, side: 0.7 },
         { x: 138, z: 150, dir: Math.PI, len: 40, w: 5, top: 18, side: 1.2 },
-        ...OUTLOOK_STAIR.cuts,   // (the outlook's switchback stair up from its landing: a shelf cut for each flight and landing)
+        ...OUTLOOK_CUTS,   // (the outlook's switchback stair up from its landing: a shelf cut for each flight and landing)
       ],
     },
     flags: [
@@ -278,12 +279,12 @@ function coastLevel() {
       barbican: { x: 5, z: -80, gw: 1.7, axis: 'z', wing: 7 },
     },
     // the outlook on its sea stack (flag C): the old round watch tower, its door toward the footbridge; an observation
-    // tower of the last war on the seaward side; the rock-cut stair (its foot, its way up, steps: as the stack's cut
-    // above) up from the landing, a concrete jetty out into the bay with a hand crane, a hut on the rock shelf
+    // tower of the last war on the seaward side; the stair up the face (OUTLOOK_STAIR)
+    // from the landing, a concrete jetty out into the bay with a hand crane, a hut on the rock shelf
     outlook: {
       flag: 'C', x: 94, z: -211, R: 4.5, door: 1.63, hi: -0.6,
       obs: { x: 112, z: -202 },
-      stair: OUTLOOK_STAIR.stair,
+      stair: OUTLOOK_STAIR,
       landing: { x: 113.5, z: -179.5, ax: 0.5, az: 0.87, L: 22 }, crane: true, hut: { x: 119, z: -183.5 },
     },
     // the harbour's jetties: from the cove's beach (x, z) out along (ax, az) into water deep enough to moor, a patrol

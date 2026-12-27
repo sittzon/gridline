@@ -73,8 +73,8 @@ test('bots leave a helicopter alone while it is aloft, or flown by a bot', () =>
   } finally { HELI_BOARD.chance = chance; restore(); }
 });
 
-test('bailing out high: the parachute arms, opens on the way down (the stance byte\'s bit 5) and lands its soldier unhurt', async () => {
-  const { CHUTE } = await import('../shared/constants.js');
+test('bailing out high: the parachute arms, opens when jump is pressed - not by the jump still held from the climb - and lands its soldier unhurt; left shut it is a death', async () => {
+  const { BTN } = await import('../shared/constants.js');
   const { game, pilot, heli, x, z, restore } = setup(5);
   try {
     for (const p of game.players.values()) if (p !== pilot) p.bot = null;   // (nobody else moving or shooting)
@@ -82,19 +82,26 @@ test('bailing out high: the parachute arms, opens on the way down (the stance by
     Object.assign(heli, { y: g + 60, onGround: 0 });
     game.syncOccupant(pilot, heli);
     game.leaveVehicle(pilot, true);
-    assert.equal(pilot.s.chute, 1, 'armed: falling free');
+    assert.equal(pilot.s.chute, 3, 'armed: falling free');
+    let seq = pilot.lastSeq || 0; const press = (buttons) => { pilot.inputs.length = 0; pilot.inputs.push({ seq: ++seq, buttons, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 0, renderTick: game.tick }); };
     let opened = -1, t = 0, minY = Infinity, health = pilot.health;
     seconds(game, 25, () => {
       t++;
       const s = pilot.s;
       if (s.chute === 2 && opened < 0) { opened = t; minY = s.y - game.map.heightAt(s.x, s.z); }
-      pilot.inputs.length = 0;
+      if (t === 20) assert.notEqual(s.chute, 2, 'the key held as he left opens nothing');
+      press(t < 20 || (t > 40 && t < 50) ? BTN.JUMP : 0);
     });
     assert.ok(opened > 0, 'it opened');
-    assert.ok(minY > CHUTE.openAgl - 1, `well above the ground when it opened (${minY.toFixed(0)} m)`);
+    assert.ok(minY > 40, `well above the ground when it opened (${minY.toFixed(0)} m)`);
     assert.equal(pilot.s.chute, 0, 'packed away once down');
     assert.ok(pilot.s.onGround && pilot.alive, 'on the ground, alive');
     assert.equal(pilot.health, health, 'unhurt');
+    // never opened: a death
+    Object.assign(heli, { x, z, y: g + 60, onGround: 0, alive: true, vx: 0, vy: 0, vz: 0 }); pilot.s.veh = heli.id; pilot.s.seat = 0; heli.occ[0] = pilot.id;
+    game.syncOccupant(pilot, heli); game.leaveVehicle(pilot, true);
+    seconds(game, 6, () => press(0));
+    assert.ok(!pilot.alive, 'left shut');
     // low: nothing to arm (a hop out of a hovering helicopter)
     const { game: g2, pilot: p2, heli: h2, x: x2, z: z2, restore: r2 } = setup(6);
     r2();

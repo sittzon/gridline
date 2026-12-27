@@ -73,6 +73,23 @@ export function routeToFlag(map, x, z, flag, driving) {
   return null;
 }
 
+// Where the way from (x, z) breaks off, for a map no route is found on: of all the roads that can be got to, the place nearest one
+// that can't. { x, z, gap: how far to that one }, or null where nothing's cut off (or no road is there to start on)
+export function roadBreak(map, x, z, driving) {
+  const { nodes } = graphs.get(map) ?? roadGraph(map), open = (e) => !(driving && e.infantry) && !e.decks.some((id) => !map.alive[id]);
+  let start = -1, nearest = Infinity;
+  nodes.forEach(({ point, edges }, i) => { const d = Math.hypot(x - point[0], z - point[1]); if (d < nearest && edges.some(open)) { nearest = d; start = i; } });
+  if (start < 0) return null;
+  const got = new Set([start]), todo = [start];
+  while (todo.length) for (const e of nodes[todo.pop()].edges) if (open(e) && !got.has(e.to)) { got.add(e.to); todo.push(e.to); }
+  let best = null;
+  nodes.forEach(({ point: p, edges }, i) => {
+    if (got.has(i) || !edges.some(open)) return;
+    for (const k of got) { const q = nodes[k].point, gap = Math.hypot(p[0] - q[0], p[1] - q[1]); if (!best || gap < best.gap) best = { x: q[0], z: q[1], gap }; }
+  });
+  return best;
+}
+
 // the node of a vehicle road (one with an edge vehicles take) nearest a foot-only flag; -1 with none
 function parkNode(map, flag) {
   const { nodes, parks } = graphs.get(map) ?? roadGraph(map);

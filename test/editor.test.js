@@ -9,8 +9,9 @@ import { join } from 'node:path';
 import { connect } from 'node:net';
 import { request } from 'node:http';
 import { saveLevel } from '../tools/save-map.js';
-import { openBase, applyOp, compile, readEdits, Refused, roadFit, streetFit } from '../tools/editor/model.js';
+import { openBase, applyOp, compile, readEdits, Refused, roadFit, streetFit, VER } from '../tools/editor/model.js';
 import { Doc, projectFileOf } from '../tools/editor/document.js';
+import { refresh } from '../tools/editor/refresh.js';
 import { createEditor, TOKEN_HEADER, TOKEN } from '../tools/editor/server.js';
 import { checkMap } from '../server/mapcheck.js';
 import { loadSavedMaps } from '../server/library.js';
@@ -432,6 +433,44 @@ test('a map’s own road made editable: the same line and junctions, then its po
   assert.throws(() => applyOp(base, e, { do: 'adopt', kind: 'road', uid: `base:${i}` }), /no such road/);
 });
 
+test('a road’s end joins the roads laid after it too: at a junction they keep, or part of the way along one', () => {
+  // (Twin Outlet, 2026-12-27: an HQ's road drawn over with its end dragged half a metre, then the two others at that junction drawn over:
+  // the end had nothing to join, stopped short of them, and no bot could drive from the HQ - "bots can't drive from team 1's HQ to flag A")
+  const dir2 = mkdtempSync(join(tmpdir(), 'gridline-joins-'));
+  try {
+    const doc = new Doc(dir2);
+    doc.open({ seed: 40, biome: 'islands', size: 600 });
+    const R = doc.base.live.roads, at = (a, b) => R.findIndex((r) => r.from === a && r.to === b), J = R[at('~J9', '~J5')].pts[0];
+    // (two roads run from the HQ to ~J8 and one on from there: one of them drawn on past it to ~J9 in their place)
+    doc.edit({ do: 'adopt', kind: 'road', uid: `base:${at('H1', '~J8')}` });
+    for (const uid of [`base:${R.findLastIndex((r) => r.from === 'H1')}`, `base:${at('~J8', '~J9')}`]) doc.edit({ do: 'remove', kind: 'road', uid });
+    const end = [Math.round(J[0]), Math.round(J[1])], ctrl = [doc.edits.roads[0].ctrl[0], [160, -90], [159, -76], [157, -68], [147, -56], end];
+    doc.edit({ do: 'set', kind: 'road', uid: 'road:0', ctrl });
+    for (const b of ['~J5', '~J10']) doc.edit({ do: 'adopt', kind: 'road', uid: `base:${at('~J9', b)}` });
+    assert.ok(Math.hypot(end[0] - J[0], end[1] - J[1]) > 0.1, 'dragged a little off it');
+    assert.equal(doc.built.wrong, null);
+    assert.ok(doc.built.data.roads.some((r) => r.from === 'H1' && r.to === '~J9'), 'the HQ’s road ends at the junction');
+    // as it was made before: what's wrong says whose HQ and where, and the page is told the place
+    const old = doc.build(doc.base, { ...doc.edits, ver: 2 }, doc.key, doc.rules), [x, z] = end;
+    assert.match(old.wrong, /bots can’t drive from Kessar’s HQ to any flag: the way there breaks off at x -?\d+, z -?\d+, 0\.\d m from the next road/);
+    assert.ok(Math.hypot(old.found.place[0] - x, old.found.place[1] - z) < 1, 'the place it breaks off');
+    // unsaved work kept from before comes back made as edits are now
+    doc.take({ ...doc.edits, ver: 2 }); doc.autosave();
+    const back = new Doc(dir2);
+    back.open({ autosave: true });
+    assert.equal(back.built.wrong, null);
+    // part of the way along a road laid after it: that one is split there, and the two share the junction
+    const { bytes } = saveLevel('1337', 'joins'), base = openBase(bytes), B = decodeMap(bytes), i = B.roads.findIndex((o) => !o.track && !o.spans.length && o.pts.length > 40), mid = B.roads[i].pts[B.roads[i].pts.length >> 1];
+    const adopted = applyOp(base, base.edits, { do: 'adopt', kind: 'road', uid: `base:${i}` });
+    const { next } = find(base, adopted, (x, z) => ({ do: 'add', kind: 'road', ctrl: [[x, z], [mid[0], mid[1]]] }), { x: mid[0], z: mid[1] }, [30, 40, 50]), first = { ...next, roads: next.roads.slice().reverse() };
+    const roads = (ver) => compile(base, { ...first, ver }).roads.filter((r) => !r.track), spur = (list) => list.find((r) => Math.hypot(r.pts[0][0] - first.roads[0].ctrl[0][0], r.pts[0][1] - first.roads[0].ctrl[0][1]) < 0.01);
+    const now = roads(3), before = roads(2), node = spur(now).to;
+    assert.equal(now.filter((r) => r.from === node || r.to === node).length, 3, 'the spur and the two halves of the road it ends on');
+    assert.equal(before.filter((r) => r.from === spur(before).to || r.to === spur(before).to).length, 1, '(it had ended on nothing)');
+    assert.equal(now.length, before.length + 1);
+  } finally { rmSync(dir2, { recursive: true, force: true }); }
+});
+
 test('the town’s streets: taken away, reshaped by their points, new ones laid; projects keep them', () => {
   const { bytes, key } = saveLevel('1337', 'streets'), base = openBase(bytes), B = decodeMap(bytes), T = B.town;
   const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
@@ -725,6 +764,32 @@ test('autosave: unsaved work kept beside the maps, recovered as unsaved, gone on
   assert.equal(fresh.recoverable(), null, 'saved: nothing left to recover');
 });
 
+test('refresh: a project started from land the generator has bettered since takes it in, every edit kept', () => {
+  const at = mkdtempSync(join(tmpdir(), 'gridline-refresh-'));
+  try {
+    const now = new Doc(at);
+    now.open({ level: 'coast-base' });
+    // the land as it had been: the rock higher in one place, one of the structures another size
+    const older = (tamper) => { const D = decodeMap(now.base.bytes); tamper(D); return encodeMap(D); };
+    const k = 100 * (now.base.live.res + 1) + 90, rock = now.base.objects.list.find((o) => o.uid === 'structure:56'), crate = now.base.objects.list.find((o) => o.label === 'Crates');
+    const project = (slug, tamper, ops) => { const d = new Doc(at); d.begin(older(tamper), { origin: { level: 'coast-base' } }); for (const op of ops) d.edit(op); d.save(slug); return d; };
+    const was = project('older', (D) => { D.heights[k] += 1.5; D.boxes[rock.boxes[0]].max[1] += 0.1; }, [{ kind: 'object', do: 'remove', uid: crate.uid }]);
+    const { why, changed, doc } = refresh('older', at);
+    assert.equal(why, undefined);
+    assert.deepEqual(changed.map((o) => o.uid), ['structure:56']);
+    assert.deepEqual(doc.edits.gone, was.edits.gone);
+    assert.equal(doc.built.data.heights[k], now.base.live.heights[k]);
+    doc.save('older');
+    const again = new Doc(at);
+    again.open({ slug: 'older' });
+    assert.equal(again.note, ''); assert.deepEqual(again.edits.gone, [crate.uid]); assert.deepEqual(again.origin, { level: 'coast-base' });
+    assert.equal(refresh('older', at).doc, null, 'up to date: nothing to do');
+    // what the edits speak of has changed: left alone, and why
+    project('touched', (D) => { D.boxes[rock.boxes[0]].max[1] += 0.1; }, [{ kind: 'object', do: 'remove', uid: rock.uid }]);
+    assert.match(refresh('touched', at).why, /edited here, and different now/);
+  } finally { rmSync(at, { recursive: true, force: true }); }
+});
+
 test('a road that follows the land: routed once as it is laid, through more points, and played', () => {
   const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes), B = decodeMap(bytes);
   const a = [B.hqs[0].x + 25, B.hqs[0].z + 30], b = [B.flags.at(-1).x - 20, B.flags.at(-1).z - 25];
@@ -991,4 +1056,287 @@ test('a bridge the editor builds high over a gorge stands on struts to its walls
     if (b.strutFoot) assert.ok(g.at(b.strut[3], b.strut[5]) >= b.strut[4] - 0.05 && g.at(b.strut[0], b.strut[2]) < b.strut[1], 'a strut\'s foot is where it meets the wall');
   }
   assert.equal(checkMap(() => ({ ...D, saved: { version: 1, respawn: null }, level: 'map:gorge', name: 'Gorge' }), 'map:gorge'), null, 'the map with it still checks');
+});
+
+test('barbed wire, fences, lights and poles of the map\'s own turn to any angle, the wire\'s strip and the pole\'s wires with them', async () => {
+  const { liveMap } = await import('../shared/map.js'), { inWire } = await import('../shared/sim.js');
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes), D0 = base.live, of = (t) => base.objects.list.filter((o) => o.kind === 'prop' && o.lists.props?.length === 1 && D0.props[o.lists.props[0]].t === t);
+  const turned = (list, deg, more = {}) => { for (const o of list) { try { const e = applyOp(base, base.edits, { do: 'move', kind: 'object', uid: o.uid, dx: 0, dz: 0, deg, ...more }); const D = decodeMap(built(base, e, key)); return { o, e, D, was: D0.props[o.lists.props?.[0]] }; } catch (x) { if (!(x instanceof Refused)) throw x; } } return assert.fail('none could be turned'); };
+  // a coil: its strip under it, along it; what slows a soldier is where it's drawn
+  const w = turned(of('wire'), 37, { dx: 3 }), coil = w.D.props[w.o.lists.props[0]], strip = w.D.wires.filter((q) => Math.hypot(q.x - coil.x, q.z - coil.z) < 1e-6);
+  assert.equal(checkMap(() => decodeMap(built(base, w.e, key)), key), null);
+  assert.ok(Math.abs(Math.sin(coil.yaw - w.was.yaw - 37 * Math.PI / 180)) < 1e-9 && Math.abs(coil.x - w.was.x - 3) < 0.2, 'turned about its middle, and moved');
+  assert.equal(strip.length, 1); assert.equal(w.D.wires.length, D0.wires.length, 'none left behind');
+  assert.ok(Math.abs(strip[0].ux - Math.cos(coil.yaw)) < 1e-9 && Math.abs(strip[0].uz + Math.sin(coil.yaw)) < 1e-9);
+  const m = liveMap(w.D), end = { x: coil.x + Math.cos(coil.yaw) * 1.8, y: coil.y, z: coil.z - Math.sin(coil.yaw) * 1.8 };
+  assert.ok(inWire(end, m)); assert.ok(!inWire({ ...end, x: coil.x - Math.sin(coil.yaw) * 1.8, z: coil.z - Math.cos(coil.yaw) * 1.8 }, m), 'and not across it');
+  // a fence panel: the rails soldiers meet and the box vehicles meet, both as it lies
+  const f = turned(of('fence'), 25), panel = f.D.props[f.o.lists.props[0]], rail = f.D.fences.find((q) => q.boxId === panel.boxId), b = f.D.boxes[panel.boxId];
+  assert.equal(checkMap(() => decodeMap(built(base, f.e, key)), key), null);
+  assert.ok(Math.abs(rail.ux - Math.sin(panel.yaw)) < 1e-9 && Math.abs(rail.uz - Math.cos(panel.yaw)) < 1e-9 && rail.x === panel.x);
+  assert.ok(Math.abs((b.max[0] - b.min[0]) / 2 - (Math.abs(rail.ux) * 1.5 + Math.abs(rail.uz) * 0.1)) < 1e-9 && b.fr === undefined && !f.D.frames, 'no frame of its own');
+  // a lamp: its arm, and the light at the end of it
+  const lamp = turned(base.objects.list.filter((o) => o.kind === 'lamp'), 90), i = lamp.o.lists.lamps[0], l0 = D0.lamps[i], l = lamp.D.lamps[i], l45 = turned([lamp.o], 45).D.lamps[i];
+  assert.ok(Math.abs(l.ax - l0.az) < 1e-9 && Math.abs(l.az + l0.ax) < 1e-9, 'a quarter');
+  assert.ok(Math.abs(l45.ax - (l0.ax + l0.az) * Math.SQRT1_2) < 1e-9 && Math.abs(l45.az - (l0.az - l0.ax) * Math.SQRT1_2) < 1e-9, 'half of one, the same way round');
+  // a telephone pole: its wires go with it, however many
+  const strung = of('tpole').filter((o) => D0.powerSpans.some((s) => !s.guy && s.boxes.includes(o.boxes[0]))), p = turned(strung, 20, { dx: 1 }), id = p.o.boxes[0], spans = p.D.powerSpans.filter((s) => s.boxes.includes(id)), pole = p.D.props[p.o.lists.props[0]];
+  assert.equal(p.D.powerSpans.length, D0.powerSpans.length, 'none came down');
+  for (const s of spans.filter((q) => !q.guy)) { const e = s.boxes[0] === id ? s.a : s.b; assert.deepEqual(e.slice(0, 4), [pole.x, pole.y + 6.9, pole.z, pole.yaw]); }
+  assert.equal(checkMap(() => decodeMap(built(base, p.e, key)), key), null);
+  // turned and home again: nothing done
+  for (const q of [w, f, lamp, p]) assert.ok(same(built(base, applyOp(base, q.e, { do: 'move', kind: 'object', uid: q.o.uid, dx: 0, dz: 0, deg: 0 })), built(base, base.edits)), q.o.label);
+});
+
+test('fences, wire, lights and poles put down: at any angle, moved, strung pole to pole, saved, played, and out of a new road\'s way', () => {
+  const doc = new Doc(dir);
+  doc.open({ seed: 1337, biome: 'countryside' }, { discard: true });
+  const h = doc.base.live.hqs[0], m = doc.base.live, near = (piece, deg) => find(doc.base, doc.edits, (x, z) => ({ do: 'add', kind: 'piece', piece, x: x + 0.13, z, deg }), h, [30, 40, 50, 60, 70, 80]).op;
+  for (const piece of ['fence', 'wire', 'street', 'post', 'tpole', 'pole']) doc.edit(near(piece, 33));
+  const D = () => doc.built.data, last = (list) => list.at(-1);
+  assert.equal(doc.built.wrong, null);
+  assert.equal(D().fences.length, m.fences.length + 1); assert.equal(D().wires.length, m.wires.length + 1); assert.equal(D().lamps.length, m.lamps.length + 2);
+  assert.ok(D().vehOnly.includes(last(D().fences).boxId), 'soldiers and bullets pass a panel\'s box');
+  assert.ok(Math.abs(last(D().fences).ux - Math.sin(33 * Math.PI / 180)) < 1e-9);
+  const { info } = doc.built.owners, mine = info.filter((o) => o.piece && !o.of);   // (of: a flag's or an HQ's own ammo crates)
+  assert.equal(mine.length, 6); assert.ok(mine.every((o) => o.move.free && o.added && o.deg0 === 0));
+  // moved and turned by its uid, to the 5 cm
+  const fence = mine.find((o) => o.piece === 'fence');
+  doc.edit({ do: 'move', kind: 'object', uid: fence.uid, dx: fence.at.dx + 0.05, dz: fence.at.dz, deg: 211 });
+  assert.ok(Math.abs(last(D().fences).x - fence.at.dx - 0.05) < 1e-9);
+  assert.throws(() => applyOp(doc.base, doc.edits, { do: 'add', kind: 'piece', piece: 'fence', x: 0, z: 0, deg: 1.5 }), /whole degrees/);
+  assert.throws(() => applyOp(doc.base, doc.edits, { do: 'add', kind: 'piece', piece: 'toString', x: 0, z: 0, deg: 0 }), Refused);
+  const [rx, rz] = m.roads.find((r) => !r.path && r.pts.length > 40 && r.spans.length === 0).pts[20];
+  assert.throws(() => compile(doc.base, applyOp(doc.base, doc.edits, { do: 'add', kind: 'piece', piece: 'street', x: rx, z: rz, deg: 0 })), /on a road/);
+  // three poles in a line, away from the others: strung along it, the one without wires left alone
+  const count = () => D().powerSpans.filter((s) => !s.guy).length;
+  let line = null;
+  for (let z = -160; z <= 160 && !line; z += 10) for (let x = -160; x <= 130 && !line; x += 10) {
+    if (D().props.some((p) => p.t === 'tpole' && Math.hypot(p.x - x - 25, p.z - z) < 70)) continue;
+    const ops = [0, 25, 50].map((d) => ({ do: 'add', kind: 'piece', piece: 'tpole', x: x + d, z, deg: 90 }));
+    if (doc.preview({ do: 'batch', kind: 'batch', ops }) === null) line = ops;
+  }
+  assert.ok(line, 'room for a line of poles');
+  const n = count();
+  doc.edit({ do: 'batch', kind: 'batch', ops: line });
+  assert.equal(count(), n + 2, 'each to the next');
+  doc.edit({ ...line[0], piece: 'pole', x: line[1].x, z: line[1].z + 6 });
+  assert.equal(count(), n + 2);
+  assert.equal(doc.built.wrong, null);
+  // a road drawn across the fence takes it away; saved and opened again as it was
+  const kept = doc.edits.added.length;
+  const file = doc.save('pieces'); assert.ok(file);
+  const again = new Doc(dir); again.open({ slug: 'pieces' });
+  assert.equal(again.note, ''); assert.equal(again.edits.added.length, kept);
+  assert.equal(again.base.objects.byUid.has(fence.uid), false, 'still a thing of its own');
+  assert.equal(new Game({ levels: ['map:pieces'], savedMaps: loadSavedMaps(['map:pieces'], { dir, log: () => {} }), bots: 0, log: () => {} }).map.fences.length, D().fences.length);
+});
+
+test('a jetty put down: from the shore out to where a boat floats, any way it\'s turned, walked out on, longer, moved, saved and played', async () => {
+  const { jettyAt } = await import('../tools/editor/shore.js');
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const { createVehicle, stepVehicle } = await import('../shared/vehicles.js');
+  const { liveMap } = await import('../shared/map.js');
+  const doc = new Doc(dir);
+  doc.open({ seed: 42, biome: 'islands' }, { discard: true });
+  const m = doc.base.live, h = (x, z) => m.heightAt(x, z), was = m.jetties.length, spots = [];
+  for (let x = -260; x <= 260 && spots.length < 3; x += 40) for (let z = -260; z <= 260 && spots.length < 3; z += 40) {   // three, one laid along the grid
+    const want = spots.length === 2 ? [0, 90, 180, 270] : [null], way = want.map((d) => jettyAt(h, [x, z], null, d)).find((q) => q && h(q[0], q[1]) < 1.6 && (spots.length === 2 || q[2] % 90 !== 0));
+    if (!way) continue;
+    const c = Math.sin(way[2] * Math.PI / 180), n = Math.cos(way[2] * Math.PI / 180), end = [way[0] - c * way[3], way[1] - n * way[3]];
+    if (h(...end) > -2 || spots.some((q) => Math.hypot(q.x - way[0], q.z - way[1]) < 60)) continue;
+    const jetty = { do: 'add', kind: 'piece', piece: 'jetty', x: way[0], z: way[1], deg: way[2], len: way[3] };
+    const boat = { do: 'add', kind: 'spawn', type: VT.BOAT, team: 0, x: end[0] + c * 3 + n * 2.9, z: end[1] + n * 3 - c * 2.9, yaw: way[2] * Math.PI / 180 };
+    if (doc.preview({ do: 'batch', kind: 'batch', ops: [jetty, boat] }) !== null) continue;
+    doc.edit(jetty); doc.edit(boat); spots.push({ ...jetty, end, boat });
+  }
+  assert.equal(spots.length, 3, 'three shores with room'); assert.equal(doc.built.wrong, null);
+  const D = doc.built.data, live = liveMap(decodeMap(doc.built.bytes ?? encodeMap(D)));
+  assert.equal(D.jetties.length, was + 3);
+  assert.deepEqual(D.jetties.slice(was).map((j) => D.boxes[j.deck[0]].fr !== undefined), [true, true, false], 'turned ones in a frame of their own');
+  for (const [k, q] of spots.entries()) {
+    const J = D.jetties[was + k];
+    assert.ok(Math.hypot(J.b[0] - q.end[0], J.b[1] - q.end[1]) < 0.1 && J.posts.length >= 4);
+    // a soldier walks out on it from the beach to its end, and the boat beside it floats where it lies
+    const p = createPlayerState(), yaw = q.deg * Math.PI / 180;
+    p.alive = 1; p.x = q.x + Math.sin(yaw) * 2; p.z = q.z + Math.cos(yaw) * 2; p.y = live.heightAt(p.x, p.z) + 0.1;
+    for (let i = 0; i < 1200 && Math.hypot(p.x - q.end[0], p.z - q.end[1]) > 1; i++) stepPlayer(p, { buttons: 0, weapon: 0, yaw, pitch: 0, mx: 0, mz: 1 }, live, 1 / 60);
+    assert.ok(Math.hypot(p.x - q.end[0], p.z - q.end[1]) <= 1 && Math.abs(p.y - 0.75) < 0.02, `out at its end on the deck (${p.y.toFixed(2)})`);
+    const v = createVehicle(1, VT.BOAT, 0, q.boat.x, 0, q.boat.z, q.boat.yaw);
+    for (let i = 0; i < 120; i++) stepVehicle(v, null, live, 1 / 60, { wet: 0 });
+    assert.ok(!v.onGround && Math.hypot(v.x - q.boat.x, v.z - q.boat.z) < 0.5, 'afloat at its berth');
+  }
+  // longer, moved, and what it refuses
+  const uid = doc.built.owners.info.filter((o) => o.piece === 'jetty')[0].uid, len = () => { const j = doc.built.data.jetties[was]; return Math.hypot(j.b[0] - j.a[0], j.b[1] - j.a[1]); };
+  doc.edit({ do: 'length', kind: 'object', uid, len: spots[0].len + 5.3 });
+  assert.ok(Math.abs(len() - spots[0].len - 5.5) < 1e-6, 'to the half metre');
+  assert.throws(() => applyOp(doc.base, doc.edits, { do: 'length', kind: 'object', uid, len: 200 }), Refused);
+  assert.throws(() => applyOp(doc.base, doc.edits, { ...spots[0], len: undefined, end: undefined, boat: undefined }), Refused);
+  const no = (op, why) => assert.match(doc.preview(op) ?? '', why);
+  no({ ...spots[0], deg: (spots[0].deg + 180) % 360, end: undefined, boat: undefined }, /over water|in the way|too high/);
+  no({ do: 'add', kind: 'piece', piece: 'jetty', x: spots[0].x, z: spots[0].z, deg: spots[0].deg, len: spots[0].len }, /another jetty/);
+  no({ do: 'add', kind: 'piece', piece: 'jetty', x: spots[0].end[0], z: spots[0].end[1], deg: spots[0].deg, len: 10 }, /start on the shore/);
+  no({ ...spots[0].boat, x: spots[0].end[0] + Math.sin(spots[0].deg * Math.PI / 180) * 8, z: spots[0].end[1] + Math.cos(spots[0].deg * Math.PI / 180) * 8 }, /boat/);
+  const n = doc.edits.added.length; assert.ok(doc.save('jetties'));
+  const again = new Doc(dir); again.open({ slug: 'jetties' });
+  assert.equal(again.note, ''); assert.equal(again.edits.added.length, n); assert.equal(again.edits.added.find((a) => a.uid === uid).len, spots[0].len + 5.5);
+  doc.edit({ do: 'remove', kind: 'object', uid }); assert.equal(doc.built.data.jetties.length, was + 2); assert.equal(doc.built.wrong, null);
+  assert.equal(new Game({ levels: ['map:jetties'], savedMaps: loadSavedMaps(['map:jetties'], { dir, log: () => {} }), bots: 0, log: () => {} }).map.jetties.length, was + 3);
+});
+
+test('ammo crates: more of them put down round a flag, its own two moved, turned or taken away, going along with it, saved and played', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const { BTN } = await import('../shared/constants.js');
+  const { liveMap } = await import('../shared/map.js');
+  const doc = new Doc(dir);
+  doc.open({ seed: 1337, biome: 'countryside' }, { discard: true });
+  const D = () => doc.built.data, n0 = D().ammo.length, crates = () => doc.built.owners.info.filter((o) => o.piece === 'ammo'), own = (i) => crates().filter((o) => o.of?.kind === 'flag' && o.of.i === i);
+  assert.equal(crates().length, n0, 'every flag\'s and HQ\'s own two can be picked'); assert.equal(own(1).length, 2);
+  const f = { ...doc.edits.flags[1] }, spot = (deg, from = 0) => {   // room for one round the flag
+    for (let k = from; k < 40; k++) { const op = { do: 'add', kind: 'piece', piece: 'ammo', x: f.x + Math.cos(k * 0.7) * (4 + k % 5), z: f.z + Math.sin(k * 0.7) * (4 + k % 5), deg }; if (doc.preview(op) === null) return op; }
+    return assert.fail('room for a crate');
+  };
+  // two more, one at an angle: a frame of its own, and a soldier refills at it
+  doc.edit(spot(0)); doc.edit(spot(37, 5));
+  assert.equal(D().ammo.length, n0 + 2); assert.equal(doc.built.wrong, null);
+  const c = D().ammo.at(-1), b = D().boxes[c.boxId], live = liveMap(decodeMap(doc.built.bytes));
+  assert.ok(b.fr !== undefined && Math.abs(b.lmax[0] - b.lmin[0] - 1) < 1e-9 && Math.abs(b.max[1] - b.min[1] - 0.55) < 1e-9);
+  const p = createPlayerState(); p.alive = 1; p.x = c.x + 1; p.z = c.z + 1; p.y = live.heightAt(p.x, p.z); p.onGround = 1; p.reserve[0] = 0;
+  for (let i = 0; i < 90; i++) stepPlayer(p, { buttons: i % 30 < 10 ? BTN.RELOAD : 0, weapon: 0, yaw: 0, pitch: 0, mx: 0, mz: 0 }, live, 1 / 60);
+  assert.ok(p.reserve[0] > 0, 'topped up at it');
+  // its own: one moved (a crate put down from then on, by the name the edit gives), one taken away; the other flags' untouched
+  const [q, r] = own(1), others = JSON.stringify(own(0).map((o) => o.at)), to = spot(120, 9);
+  doc.edit({ do: 'move', kind: 'object', uid: q.uid, dx: to.x, dz: to.z, deg: 120 });
+  const uid = doc.became[q.uid]; assert.ok(crates().some((o) => o.uid === uid && o.at.deg === 120)); assert.equal(D().ammo.length, n0 + 2); assert.equal(own(1).length, 1);
+  doc.edit({ do: 'remove', kind: 'object', uid: r.uid }); assert.equal(D().ammo.length, n0 + 1); assert.equal(own(1).length, 0);
+  assert.throws(() => applyOp(doc.base, doc.edits, { do: 'remove', kind: 'object', uid: r.uid }), Refused);
+  assert.equal(JSON.stringify(own(0).map((o) => o.at)), others); assert.equal(doc.built.wrong, null);
+  assert.equal(doc.state().flags[1].bare, 2);
+  // the flag moved: they go along; sent home, back where they were
+  const at = () => doc.edits.added.map((a) => [a.at.dx, a.at.dz]), was = at(), got = find(doc.base, doc.edits, (x, z) => ({ do: 'move', kind: 'flag', i: 1, x, z }), f, [2, 4, 7, 11, 16, 24, 32]);
+  assert.ok(got, 'the flag can go somewhere with its crates');
+  doc.edit(got.op);
+  at().forEach(([x, z], i) => assert.ok(Math.hypot(x - was[i][0] - got.op.x + f.x, z - was[i][1] - got.op.z + f.z) < 0.08));
+  assert.equal(D().ammo.length, n0 + 1); assert.equal(doc.built.wrong, null);
+  doc.edit({ do: 'home', kind: 'flag', i: 1 });
+  at().forEach(([x, z], i) => assert.ok(Math.hypot(x - was[i][0], z - was[i][1]) < 0.08)); assert.equal(doc.state().flags[1].bare, 2, 'home, its own two still left out');
+  // a project keeps them; the map plays, and opened alone (no project) its flag still moves, a turned crate with it
+  const kept = doc.edits; assert.ok(doc.save('crates'));
+  const again = new Doc(dir); again.open({ slug: 'crates' });
+  assert.equal(again.note, ''); assert.deepEqual(again.edits.flags[1].bare, [0, 1]); assert.equal(again.edits.added.length, kept.added.length);
+  assert.equal(new Game({ levels: ['map:crates'], savedMaps: loadSavedMaps(['map:crates'], { dir, log: () => {} }), bots: 0, log: () => {} }).map.ammo.length, n0 + 1);
+  assert.throws(() => readEdits(doc.base, { ...kept, flags: kept.flags.map((g, i) => (i ? g : { ...g, bare: [2] })) }), Refused);
+  const alone = openBase(doc.built.bytes), lone = find(alone, alone.edits, (x, z) => ({ do: 'move', kind: 'flag', i: 1, x, z }), f, [2, 4, 7, 11, 16, 24, 32]);
+  assert.ok(lone); assert.equal(checkMap(() => decodeMap(built(alone, lone.next)), 'map:probe'), null);
+  // its own put out again, a new flag's too, and all of them away with their flag
+  doc.edit({ do: 'crates', kind: 'flag', i: 1 }); assert.equal(D().ammo.length, n0 + 3); assert.equal(own(1).length, 2);
+  assert.throws(() => applyOp(doc.base, doc.edits, { do: 'crates', kind: 'flag', i: 1 }), Refused);
+  doc.edit({ do: 'remove', kind: 'flag', i: 1 }); assert.equal(D().ammo.length, n0 - 2); assert.equal(doc.edits.added.length, 0);
+  const flag = find(doc.base, doc.edits, (x, z) => ({ do: 'add', kind: 'flag', x, z }), f, [8, 16, 24, 40, 60]); doc.edit(flag.op);
+  const last = doc.edits.flags.length - 1; assert.equal(own(last).length, 2, 'a flag put down here has two of its own');
+  doc.edit({ do: 'remove', kind: 'object', uid: own(last)[1].uid }); assert.equal(own(last).length, 1); assert.equal(D().ammo.length, n0 - 1); assert.equal(doc.built.wrong, null);
+});
+
+test('a barrel is the one that was picked: put down by its look, changed, and the same after a move', async () => {
+  const { isFuel, lookOf, BARREL } = await import('../shared/barrels.js');
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes), h = base.live.hqs[0];
+  let e = base.edits;
+  for (const [k, red] of [[1, true], [0, false], [3, false]]) {
+    const got = find(base, e, (x, z) => ({ do: 'put', kind: 'paint', what: `barrel:${k}`, x, z }), h);
+    const D = decodeMap(built(base, got.next, key)), p = D.props.at(-1);
+    assert.equal(p.look, k); assert.equal(isFuel(p), red); assert.equal(checkMap(() => D, key), null);
+    e = got.next;
+  }
+  const drums = base.objects.list.filter((o) => o.label === 'Barrel' && o.lists.props.length === 1), at = (D, o) => D.props[o.lists.props[0]];
+  const red = drums.find((o) => isFuel(at(base.live, o))), plain = drums.find((o) => !isFuel(at(base.live, o)));
+  assert.ok(red && plain);
+  const lit = applyOp(base, base.edits, { do: 'look', kind: 'object', uid: plain.uid, look: BARREL.red });
+  assert.ok(isFuel(at(decodeMap(built(base, lit, key)), plain)));
+  assert.ok(same(built(base, applyOp(base, lit, { do: 'look', kind: 'object', uid: plain.uid, look: lookOf(at(base.live, plain)) })), bytes), 'and back: nothing done');
+  let moves = 0;
+  for (const o of drums) for (const [dx, dz] of [[1, 0], [0, 1.5], [-2, 0.5]]) {
+    try { const D = compile(base, applyOp(base, base.edits, { do: 'move', kind: 'object', uid: o.uid, dx, dz })); assert.equal(lookOf(at(D, o)), lookOf(at(base.live, o))); moves++; } catch (x) { if (!(x instanceof Refused)) throw x; }
+  }
+  assert.ok(moves > 3);
+  assert.throws(() => applyOp(base, base.edits, { do: 'look', kind: 'object', uid: base.objects.list.find((o) => o.kind === 'lamp').uid, look: 1 }), /only a barrel/);
+  assert.throws(() => applyOp(base, base.edits, { do: 'look', kind: 'object', uid: red.uid, look: 4 }), Refused);
+  assert.deepEqual(readEdits(base, JSON.parse(JSON.stringify(lit))).looks, lit.looks);
+});
+
+test('a project from before wire and poles went along opens as it was, and is brought up to date by its first edit', () => {
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes), old = { ...base.edits, ver: 1 }, coil = base.objects.list.find((o) => o.kind === 'prop' && o.label === 'Barbed wire');
+  let e = null;
+  for (const dx of [2, -2, 4, -4]) { const t = { ...old, at: { [coil.uid]: { dx, dz: 0, turns: 0 } } }; try { compile(base, t); e = t; break; } catch (x) { if (!(x instanceof Refused)) throw x; } }
+  const { ver, ...before } = e, read = readEdits(base, JSON.parse(JSON.stringify(before))), D = decodeMap(built(base, read, key)), apart = (M) => M.props.filter((p) => p.t === 'wire' && !M.wires.some((w) => Math.hypot(w.x - p.x, w.z - p.z) < 1e-6)).length;
+  assert.equal(read.ver, 1); assert.equal(apart(D), 1, 'its strip where it was left');
+  const next = find(base, read, (x, z) => ({ do: 'add', kind: 'piece', piece: 'fence', x, z, deg: 0 }), base.live.hqs[0]).next;
+  assert.equal(next.ver, VER); assert.equal(apart(decodeMap(built(base, next, key))), 0);
+});
+
+test('a road’s bridges made wider where they stand: deck, railings, piers and banks, no box’s id moved, saved, opened and driven along the edge', async () => {
+  const { bridgeFrame } = await import('../shared/gen/roads.js'), { liveMap, BRIDGE_HALF } = await import('../shared/map.js');
+  const { createVehicle, stepVehicle, newVehEvent } = await import('../shared/vehicles.js');
+  const { bytes, key } = saveLevel('1337', 'wide'), base = openBase(bytes), B = decodeMap(bytes), was = liveMap(decodeMap(bytes));
+  const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
+  const i = B.roads.findIndex((r) => r.bridges.length), uid = `base:${i}`, W = 11;
+  let e = applyOp(base, base.edits, { do: 'width', kind: 'road', uid, width: W });
+  const D = playable(e), m = liveMap(D);
+  assert.ok(D.boxes.length === B.boxes.length, 'no box added or taken away');
+  for (const [q, br] of D.roads[i].bridges.entries()) {
+    const old = B.roads[i].bridges[q], F = bridgeFrame(br);
+    assert.equal(br.half, W / 2);
+    assert.deepEqual([br.deck, br.piers, br.edge], [old.deck, old.piers, old.edge], 'the same boxes at the same heights');
+    const across = (b) => (b.alongX ? b.max[2] - b.min[2] : b.max[0] - b.min[0]);
+    for (const id of br.deck) {
+      const b = D.boxes[id], k = b.alongX ? 2 : 0;
+      assert.ok(across(b) >= W - 0.01 && across(B.boxes[id]) < 2 * BRIDGE_HALF * F.skew + 3, 'the deck is as wide as asked');
+      const [l, r] = b.rails.map((rid) => D.boxes[rid]);
+      assert.ok(Math.abs(l.min[k] - (b.u[1] - W / 2 * F.skew)) < 0.1 && Math.abs(r.max[k] - (b.u[1] + W / 2 * F.skew)) < 0.1, 'a railing along each edge');
+    }
+    // the banks: level with the deck's ends over its whole width, nothing standing up through it
+    const at = (s, o) => [br.a[0] + F.ux * s + (F.alongX ? 0 : o * F.skew), br.a[1] + F.uz * s + (F.alongX ? o * F.skew : 0)];
+    for (let o = -W / 2 + 0.4; o < W / 2 - 0.3; o += 0.5) {
+      for (const [s, t] of [[-0.1, 0], [F.L + 0.1, 1]]) assert.ok(Math.abs(m.heightAt(...at(s, o)) - F.y(t)) < 0.3, `the bank meets the deck ${o.toFixed(1)} m off its middle (${(m.heightAt(...at(s, o)) - F.y(t)).toFixed(2)})`);
+      for (let s = 0.3; s < F.L; s += 0.7) assert.ok(m.heightAt(...at(s, o)) < F.y(s / F.L) + 0.2, 'no ground through the deck');
+    }
+    // a jeep along the edge: from the road, over where the river had been, off at the other end
+    const side = W / 2 - 1.8, yaw = Math.atan2(-F.ux, -F.uz), [vx, vz] = at(1, side), v = createVehicle(0, VT.JEEP, 0, vx, m.groundAt(vx, vz, F.y(0) + 1), vz, yaw);
+    const [ox, oz] = at(F.L / 2, side);
+    assert.ok(was.groundAt(ox, oz, F.y(0.5) + 0.3) < F.y(0.5) - 0.5, 'there was no deck there before');
+    let low = Infinity, far = 0;
+    for (let n = 0; n < 60 * 12 && far < F.L; n++) { stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent()); far = (v.x - br.a[0]) * F.ux + (v.z - br.a[1]) * F.uz; if (far < F.L) low = Math.min(low, v.y - F.y(far / F.L)); }
+    assert.ok(far >= F.L - 0.5 && low > -0.4, `driven over along the edge (${far.toFixed(1)} of ${F.L.toFixed(1)} m, ${low.toFixed(2)})`);
+  }
+  assert.deepEqual(readEdits(base, JSON.parse(JSON.stringify(e))).wide, { [uid]: W }, 'kept in the project');
+  assert.throws(() => readEdits(base, { ...JSON.parse(JSON.stringify(e)), wide: { [uid]: 40 } }), Refused);
+  // reshaped, its bridges stay as wide; back to the usual width (or the road taken away), nothing is kept
+  const mine = applyOp(base, e, { do: 'adopt', kind: 'road', uid }), M = playable(mine).roads.at(-1);
+  assert.ok(M.bridges.length && M.bridges.every((br) => br.half === W / 2), 'as wide once the road is drawn again');
+  assert.deepEqual([Object.keys(mine.wide), applyOp(base, mine, { do: 'remove', kind: 'road', uid: mine.roads.at(-1).uid }).wide], [[mine.roads.at(-1).uid], {}]);
+  e = applyOp(base, e, { do: 'width', kind: 'road', uid, width: null });
+  assert.deepEqual(e.wide, {});
+  assert.ok(same(built(base, { ...e, at: base.edits.at, gone: base.edits.gone }, key), built(base, base.edits, key)), 'and the map is as it was');
+  const dry = B.roads.findIndex((r) => !r.bridges.length);
+  assert.throws(() => applyOp(base, base.edits, { do: 'width', kind: 'road', uid: `base:${dry}`, width: 10 }), /no bridge/);
+  // a new road's
+  const at = B.roads[i].pts, [a, b] = [at[0], at.at(-1)], own = applyOp(base, applyOp(base, base.edits, { do: 'remove', kind: 'road', uid }), { do: 'add', kind: 'road', ctrl: [a, ...roadFit(base, i).slice(1, -1), b], width: 9 });
+  assert.ok(playable(own).roads.at(-1).bridges.every((br) => br.half === 4.5), 'a road drawn with a width of its own');
+});
+
+test('a loose block of the castle’s walls, in a frame of its own already, is moved and turned with its frame; its bridge widens to the walls', () => {
+  const { bytes, key } = saveLevel('coast-base', 'probe'), base = openBase(bytes), B = base.live.boxes, seen = new Set();
+  const play = (e) => { const u = built(base, e, key); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
+  for (const o of base.objects.list) {
+    if (o.kind !== 'structure' || o.boxes.length !== 1 || B[o.boxes[0]].fr === undefined || seen.size === 4) continue;
+    const id = o.boxes[0], turns = seen.size, size = (b, k) => b.max[k] - b.min[k];
+    let D;
+    try { D = play(applyOp(base, base.edits, { do: 'move', kind: 'object', uid: o.uid, dx: 1, dz: 1, turns })); } catch (err) { if (!(err instanceof Refused)) throw err; continue; }
+    const a = B[id], b = D.boxes[id], odd = turns % 2;
+    assert.ok(Math.abs(size(b, 0) - size(a, odd ? 2 : 0)) < 1e-6 && Math.abs(size(b, 2) - size(a, odd ? 0 : 2)) < 1e-6 && Math.abs(size(b, 1) - size(a, 1)) < 1e-6, `turned ${turns} quarters`);
+    assert.ok(b.fr !== a.fr && Math.hypot((b.min[0] + b.max[0] - a.min[0] - a.max[0]) / 2 - 1, (b.min[2] + b.max[2] - a.min[2] - a.max[2]) / 2 - 1) < 1.5, 'where it was put');
+    seen.add(turns);
+  }
+  assert.equal(seen.size, 4, 'every way round');
+  const i = base.live.roads.findIndex((r) => r.bridges.some((br) => br.stone)), D = play(applyOp(base, base.edits, { do: 'width', kind: 'road', uid: `base:${i}`, width: 9 }));
+  assert.equal(D.roads[i].bridges[0].half, 4.5);
 });

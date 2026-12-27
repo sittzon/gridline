@@ -54,7 +54,7 @@ test('the airdrop: jumpers wait for the ramp, leave one at a time and land alive
       const js = [...left.values()].filter((j) => j.team === team).sort((a, b) => a.tick - b.tick);
       for (const j of js) {
         assert.ok(j.t >= j.P.drop[0] - 1e-6 && j.t <= j.P.drop[1] + 1e-6, `left the ramp while it was open (${j.t.toFixed(2)} s)`);
-        assert.equal(j.chute, 1, 'falling free, the parachute armed');
+        assert.equal(j.chute, 3, 'falling free, the parachute armed');
         assert.ok(j.agl > PASS.agl - 10, `high up (${j.agl.toFixed(0)} m)`);
       }
       for (let k = 1; k < js.length; k++) assert.ok(js[k].tick - js[k - 1].tick >= Math.round(PASS.every * TICK_RATE), 'one at a time');
@@ -116,7 +116,7 @@ test('a dead soldier who picks the Airdrop with no plane coming calls one, and j
     assert.ok(p.alive, 'jumped');
     const q = g.passFor(p.team), waited = (g.tick - asked) / TICK_RATE;
     assert.ok(waited >= PASS.muster + q.path.drop[0] - 0.2, `waited ${waited.toFixed(1)} s: the muster, then the flight in`);
-    assert.equal(p.s.chute, 1, 'out of the door, the parachute armed');
+    assert.ok(p.s.chute && p.s.chute !== 2, 'out of the door, the parachute armed');
   } finally { Math.random = random; }
 });
 

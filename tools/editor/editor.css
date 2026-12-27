@@ -2,6 +2,8 @@
 #menu, #hud, #deploy, #conn, #pause, #touch, #unlockHint, #bigmap, canvas#overlay { display: none !important; }
 #ed-view { position: fixed; inset: 0; z-index: 900; touch-action: none; }
 #ed-marks { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 901; pointer-events: none; overflow: hidden; }
+#ed-dots { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 901; pointer-events: none; }
+#ed-dots[hidden] { display: none; }
 #ed-marks path { fill: none; stroke-width: 1.5; }
 #ed-marks path.hover { stroke: var(--dim); }
 #ed-marks path.pick { stroke: var(--accent); stroke-width: 2; }
@@ -55,6 +57,8 @@
 #ed-panel .rail { display: flex; flex-direction: column; gap: 2px; padding: 10px 0 10px 6px; width: 58px; flex: none; border-right: 1px solid var(--line); }
 #ed-panel .tab { all: unset; position: relative; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 6px; width: 52px; cursor: pointer; color: var(--faint); font: 600 9.5px/1 var(--font); letter-spacing: .04em; border-left: 3px solid transparent; }
 #ed-panel .tab .ico { width: 22px; height: 22px; }
+#ed-panel .tab .num { position: absolute; top: 5px; left: 6px; font: 600 9px/1 var(--font); font-style: normal; opacity: .6; }   /* its key */
+.keyed { opacity: .6; font-weight: 400; white-space: nowrap; }   /* a control's key, after its name */
 #ed-panel .tab:hover { color: var(--dim); }
 #ed-panel .tab:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 #ed-panel .tab.on { color: var(--hue); border-left-color: var(--hue); background: linear-gradient(90deg, color-mix(in srgb, var(--hue) 16%, transparent), transparent); }
@@ -71,6 +75,7 @@
 #ed-panel .status { grid-column: 1 / -1; font: 11px/1.5 var(--font); letter-spacing: .03em; color: var(--dim); }
 #ed-panel .status .changed { color: var(--accent); }
 #ed-panel .status .wrong { color: var(--danger); }
+#ed-wrong-at { display: block; margin-top: 4px; }
 #ed-panel #ed-tool { grid-column: 1 / -1; justify-self: start; margin-top: 4px; padding: 2px 8px; font: 600 11px/1.5 var(--font); letter-spacing: .04em; color: #0b0f0d; background: var(--hue); border: 0; border-radius: 2px; cursor: pointer; }
 #ed-panel .tab.tooled::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px rgba(8, 11, 9, .8); }   /* the tab whose tool is on */
 #ed-panel .hist { grid-column: 2; grid-row: 1; display: flex; gap: 2px; }
@@ -133,9 +138,10 @@
 #ed-panel .side.t1.on { color: #0b0f0d; background: var(--south); border-color: var(--south); }
 
 /* sliders with their value beside them */
-#ed-panel .slider { display: grid; grid-template-columns: 76px 1fr 44px; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); }
-#ed-panel .slider output { text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
+#ed-panel .slider, #ed-inspect .slider { display: grid; grid-template-columns: 76px 1fr 44px; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); }
+#ed-panel .slider output, #ed-inspect .slider output { text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
 #ed-panel input[type="range"] { accent-color: var(--hue); width: 100%; margin: 0; }
+#ed-inspect input[type="range"] { accent-color: var(--accent); width: 100%; margin: 0; padding: 0; border: 0; background: none; }
 #ed-panel input[type="checkbox"], #ed-inspect input[type="checkbox"] { accent-color: var(--accent); }
 
 /* what's picked: its own card, top right under the gauge */
@@ -145,6 +151,8 @@
 #ed-inspect .what { font: 600 15px/1.2 var(--font); letter-spacing: .03em; color: var(--accent); }
 #ed-inspect .what:empty { display: none; }
 #ed-inspect .row { display: flex; gap: 4px; }
+#ed-inspect .degrees { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--dim); }
+#ed-inspect .degrees input { width: 64px; }
 #ed-inspect .row > * { flex: 1; min-width: 0; }
 #ed-inspect .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 

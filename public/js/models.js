@@ -895,6 +895,9 @@ export function writeHeldWeapon(w, aimM, p) {
   return { grip: gripM, fore: foreM, wristR: hwR, wristL: hwL, gun: gunM };
 }
 
+// the holographic and reflex sights' red dot: small, and no brighter than it takes to find it at noon - larger (0.0045) and twice as
+// bright, its glow had hidden a soldier's head and shoulders at 40 m
+export const SIGHT_DOT = { size: 0.0025, col: [2.6, 0.12, 0.05] };
 // a throw in first person (v.throwU 0..1 over ~0.55 s, v.throwWhat as E.THROW's): the left hand comes off the gun and
 // drops out of view to the pouch, comes up with the thing in it (it's drawn from VM_THROW_SHOW, the hand out of sight:
 // drawn from the start, it had appeared on the gun out of nothing), cocked back by the shoulder, then over and forward,
@@ -1025,7 +1028,7 @@ export function writeViewModel(w, v) {
     const P = PRIMARIES[v.prim || 0] || PRIMARIES[0], W = primaryWith(v.prim || 0, v.att || 0);
     rifleMesh(w, G, magDrop, pose, v.prim || 0, ads > 0.35, v.att || 0);
     if (v.glass) opticGlass(v.glass, G, v.prim || 0, v.att || 0, ads > 0.35);
-    if ((W.zoom ?? 0.62) > 0.5) w.box(G, 0, 0.083, W.optic?.id === 'reflex' ? -0.044 : -0.03, 0.0045, 0.0045, 0.002, [5, 0.25, 0.1], MAT.EMISSIVE, SPH); // the reticle dot in a holo's or reflex's window (a scope has its own: main.js)
+    if ((W.zoom ?? 0.62) > 0.5) w.box(G, 0, 0.083, W.optic?.id === 'reflex' ? -0.044 : -0.03, SIGHT_DOT.size, SIGHT_DOT.size, 0.002, SIGHT_DOT.col, MAT.EMISSIVE, SPH); // the reticle dot in a holo's or reflex's window (a scope has its own: main.js)
     if (pose) { const h = pose.hand; joint(foreM, G, h[0], h[1], h[2], h[3], h[4], h[5]); }
     else joint(foreM, G, 0, 0.01, P.fore, 0, 0, 0);
     const lh = pose ? Math.min(1, Math.max(0, -pose.hand[1] / 0.4)) : 0;

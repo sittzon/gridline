@@ -2082,6 +2082,7 @@ export function generateMap(source = 1337) {
     if (free[1]) { free[1].fort = true; free[1].title = 'Fort'; }
   }
   const crateStacks = [];   // { f, ids: the crate's box and the one on it, rect: its own in rects }
+  const lowered = [];
   for (const f of flags) {
     for (const b of layout.buildings || []) if (b.flag === f.name) placeHouse(b.x, b.z, b.w, b.d, f.y, b, b.annex);
     if (f.town) {   // (shared/gen/countryside.js) - the first the main one (map.town), the rest settlements of their own
@@ -2095,7 +2096,7 @@ export function generateMap(source = 1337) {
     if (f.radar) buildRadar(f);
     // a base map's ruins (shared/gen/castle.js): the castle on its flag, the outlook's tower on its own
     const ruin = layout.castle?.flag === f.name ? 'castle' : layout.outlook?.flag === f.name ? 'outlook' : null;
-    if (ruin) { const cb = castleBuilder({ addBox, boxes, heightAt, KIND, rects, seed, frames: freeFrames }); if (ruin === 'castle') cb.castle(f, layout.castle); else cb.outlook(f, layout.outlook); }
+    if (ruin) { const cb = castleBuilder({ addBox, boxes, heightAt, KIND, rects, seed, frames: freeFrames, heights, N, CELL, HALF, lowered }); if (ruin === 'castle') cb.castle(f, layout.castle); else cb.outlook(f, layout.outlook); }
     let placed = 0, tries = 0;
     const want = layout.buildings || f.town || f.farm || f.oil || f.fort || f.radar || ruin ? 0 : 3 + Math.floor(rng() * 2);   // a farm flag's buildings are the farm's (buildFarm)
     while (placed < want && tries++ < 200) {
@@ -3969,6 +3970,7 @@ export function generateMap(source = 1337) {
       if (dy < -0.05 || dy > 0.3) { w.y += dy; for (const s of w.segs) { boxes[s.id].min[1] += dy; boxes[s.id].max[1] += dy; } }
     }
   }
+  for (const [n, d] of lowered) heights[n] -= d;   // (the rock out of the way of the outlook's stair: switchStair in shared/gen/castle.js)
   settleStruts(boxes, bridges, heightAt);   // (struts buried since: a gorge track's fill over the gorge's lip)
   // bridge piers reach the ground under them (a later bridge's end ramp can trim the bank an earlier pier stood on)
   for (const br of bridges) for (const pid of br.piers) {

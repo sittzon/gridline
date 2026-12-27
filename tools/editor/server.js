@@ -33,12 +33,13 @@ import { MARKS } from './marks.js';
 import { CATALOGUE, catalogueHouse } from './houses.js';
 import { trial } from './trial.js';
 import { BRUSHES } from './roads.js';
-import { PAINTS } from './paint.js';
+import { PAINTS, BARREL_LOOKS } from './paint.js';
+import { PIECES } from './pieces.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url));
 export const TOKEN_HEADER = 'x-gridline-editor', TOKEN = '1';   // a fixed value: the same link works every launch
 const BODY_MAX = 16 * 1024;
-const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['thumbs.js', 'text/javascript; charset=utf-8'], ['spline.js', 'text/javascript; charset=utf-8'], ['brush.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8'], ['graphics.js', 'text/javascript; charset=utf-8'], ['graphics.css', 'text/css; charset=utf-8']]);
+const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['thumbs.js', 'text/javascript; charset=utf-8'], ['spline.js', 'text/javascript; charset=utf-8'], ['shore.js', 'text/javascript; charset=utf-8'], ['brush.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8'], ['graphics.js', 'text/javascript; charset=utf-8'], ['graphics.css', 'text/css; charset=utf-8']]);
 const SHARED = new Set(['graphics.js', 'graphics.css']);   // (the model lab's too: in tools/)
 // a catalogue house's boxes, for its thumbnail on the shelf (the page draws them): [x0, y0, z0, x1, y1, z1, kind], round its middle
 const boxesOf = new Map();
@@ -104,7 +105,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
     objects: () => ({ ok: true, hash: game.mapFile.hash, ...doc.built.owners }),
     ground: () => ({ ok: true, hash: game.mapFile.hash, heights: baseGround() }),   // the base's heights, for the page's restore brush
     catalog: () => ({
-      ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d, barn: !!c.barn, boxes: houseBoxes(key) })), marks: Object.entries(MARKS).map(([key, c]) => ({ key, name: c.name })), maps: doc.list(), recover: doc.recoverable(), levels: BASE_MAPS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
+      ok: true, brushes: BRUSHES, paints: PAINTS, looks: BARREL_LOOKS, pieces: Object.entries(PIECES).map(([key, p]) => ({ key, ...p })), houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d, barn: !!c.barn, boxes: houseBoxes(key) })), marks: Object.entries(MARKS).map(([key, c]) => ({ key, name: c.name })), maps: doc.list(), recover: doc.recoverable(), levels: BASE_MAPS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
       biomes: Object.values(BIOMES).filter((b) => !b.planned).map((b) => ({ key: b.key, name: b.name, size: b.size ?? 400 })),
     }),
   };
@@ -120,7 +121,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
       return { ok: true, why };
     },
     unpreview(b) { if (Number.isInteger(b.seq)) unshown = Math.max(unshown, b.seq); show(); return { ok: true }; },
-    edit(b) { current(b); doc.edit(b.op); show(); return state({}, true); },   // (the check follows: GET state)
+    edit(b) { current(b); doc.edit(b.op); show(); return state({ became: doc.became }, true); },   // (the check follows: GET state)
     undo(b) { current(b); doc.undo(); show(); return state({}, true); },
     redo(b) { current(b); doc.redo(); show(); return state({}, true); },
     jump(b) { current(b); doc.jump(b.n); show(); return state({}, true); },   // through the history: n steps back (< 0) or on

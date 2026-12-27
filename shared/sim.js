@@ -14,7 +14,7 @@ export function createPlayerState() {
     raise: 0, cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
     trigHeld: 0, gHeld: 0, alive: 0, veh: -1, seat: 0,
     lean: 0,   // -1 (left) .. 1 (right): LEAN
-    chute: 0,   // the parachute (CHUTE): 0 none, 1 falling free after a bail-out, 2 open
+    chute: 0,   // the parachute (CHUTE): 0 none, 1 falling free after a bail-out, 2 open, 3 falling free with jump not let go yet
     mv: 0, mvT: 0, mvDur: 0, mvX0: 0, mvY0: 0, mvZ0: 0, mvX1: 0, mvY1: 0, mvZ1: 0, mvTop: 0,   // a move under way (MOVE: vault, mantle, slide)
   };
 }
@@ -233,7 +233,8 @@ function moveOnFoot(s, map, dt, b, mx, mz, swim, ev) {
 
   if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone && !swim && !s.mv && mz > 0.3 && startClimb(s, map)) { ev.climbed = s.mv; stepClimb(s, dt, ev); return; }
   if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone) { s.vy = PLAYER.jump * (inWater ? 0.6 : wired ? 0.45 : 1); s.onGround = 0; ev.jumped = true; }
-  if (s.chute === 1 && (s.vy <= CHUTE.openVy || s.y - (map.solidAt ? map.solidAt(s.x, s.z) : map.heightAt(s.x, s.z)) < CHUTE.openAgl)) { s.chute = 2; ev.chute = true; }
+  if (s.chute === 3 && !(b & BTN.JUMP)) s.chute = 1;
+  else if (s.chute === 1 && (b & BTN.JUMP)) { s.chute = 2; ev.chute = true; }   // (a press, not a key held since before)
   if (s.chute === 2) s.vy += (-(b & (BTN.CROUCH | BTN.PRONE) ? CHUTE.spill : CHUTE.sink) - s.vy) * Math.min(1, CHUTE.brake * dt);   // under the canopy: braked hard, then sinking (faster with crouch or prone held: air spilled)
   else s.vy += PLAYER.gravity * dt;
   if (s.vy < -40) s.vy = -40;

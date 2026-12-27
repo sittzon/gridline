@@ -21,7 +21,7 @@ import { levelOf, xpFor, rankOf } from '/shared/ranks.js';
 // one set of timings for what moves (style.css's --t-fast / --t / --t-slow are the panels'): toasts in and out, the
 // round-end card's numbers counting, the tickets counting down
 export const MOTION = { count: 1.1, tickets: 6 };
-import { FLAG, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, MEDALS } from '/shared/constants.js';
+import { FLAG, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, AIRSHIP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, STRIKE, MEDALS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 import { $, esc } from './page.js';
 // what a squadmate's vehicle is called in the deploy list ("In Anna's tank"), by type (shared/vehicles.js VT)
@@ -425,10 +425,10 @@ export class Hud {
     // the prompt line: [{ key, text, known }] actions available right now, or { info } for a status note
     const pr = g.prompt || [];
     if (!!V !== e.prompt._veh) { e.prompt._veh = !!V; e.prompt.classList.toggle('veh', !!V); }   // driving: out of the line of sight, down by the bottom edge
-    const prKey = pr.map((a) => `${a.key}|${a.text}|${a.known ? 1 : 0}|${a.info || ''}`).join(';');
+    const prKey = pr.map((a) => `${a.key}|${a.text}|${a.known ? 1 : 0}|${a.now ? 1 : 0}|${a.info || ''}`).join(';');
     if (this.cache.pr !== prKey) {
       this.cache.pr = prKey;
-      e.prompt.innerHTML = pr.map((a) => (a.info ? `<span class="info">${esc(a.info)}</span>` : `<span class="a${a.known ? ' known' : ''}">${kbd(a.key)}${esc(a.text)}</span>`)).join('');
+      e.prompt.innerHTML = pr.map((a) => (a.info ? `<span class="info">${esc(a.info)}</span>` : `<span class="a${a.known ? ' known' : ''}${a.now ? ' now' : ''}">${kbd(a.key)}${esc(a.text)}</span>`)).join('');
     }
     if (this.vhitT > 0) this.vhitT -= g.dt;
     // the class gadget (g.kit: { readyAt, out, max, name }: a smoke grenade, a first aid kit, AT mines): ready, cooling
@@ -1216,23 +1216,26 @@ export class Hud {
   spawnListDom(g, pts) {
     const key = pts.map((p) => `${p.id}:${p.mate || ''}:${p.contested ? 1 : 0}:${p.blocked || ''}`).join(',') + '|' + this.selectedSpawn + '|' + g.team;
     const drop = pts.find((p) => p.id === AIRDROP_SPAWN), dropText = drop ? (drop.call ? `ON CALL · ${Math.ceil(drop.wait)} S` : drop.wait > 0.05 ? `IN ${Math.ceil(drop.wait)} S` : 'JUMP NOW') : '';
+    const ship = pts.find((p) => p.id === AIRSHIP_SPAWN), shipText = !ship ? '' : ship.wait > 0.05 ? `IN ${Math.ceil(ship.wait)} S` : ship.left < 20 ? `${Math.ceil(ship.left)} S LEFT` : 'JUMP NOW';
     // (the airdrop's countdown is written into its row as it runs: the list rebuilt each second had swallowed clicks)
     const fresh = !!drop && !drop.call && drop.wait > 0.05 && this.selectedSpawn !== AIRDROP_SPAWN;   // (flashing while the plane comes in and it isn't picked)
     if (this.cache.spawnList === key) {
+      if (ship && this.cache.shipText !== shipText) { this.cache.shipText = shipText; const r = $('#spawnList .ship .ref'); if (r) r.textContent = shipText; }
       if (drop && this.cache.dropText !== dropText) { this.cache.dropText = dropText; const r = $('#spawnList .drop .ref'); if (r) r.textContent = dropText; }
       if (this.cache.dropFresh !== fresh) { this.cache.dropFresh = fresh; $('#spawnList .drop')?.classList.toggle('fresh', fresh); }
       return;
     }
     this.cache.dropFresh = fresh;
-    this.cache.spawnList = key; this.cache.dropText = dropText;
+    this.cache.spawnList = key; this.cache.dropText = dropText; this.cache.shipText = shipText;
     const el = $('#spawnList');
     el.innerHTML = pts.map((p) => {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
       // a mark in the sym for what isn't a flag: the vehicle a squadmate rides, the beacon, the bomber, the train
       const mk = p.vt != null ? icon('veh', p.vt, { h: 11 }) : p.id === BEACON_SPAWN ? icon('gadget', 'BEACON', { h: 12 }) : p.bomber ? icon('veh', 12, { h: 11 }) : p.id === TRAIN_SPAWN ? icon('veh', 10, { h: 11 }) : '';
-      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.bomber ? 'Bomber' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
+      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : p.id === AIRSHIP_SPAWN ? 'Airship' : p.bomber ? 'Bomber' : p.veh ? `In ${p.mate}` : `On ${p.mate}`;
       if (p.bomber) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}${p.blocked && p.id !== this.selectedSpawn ? ' held' : ''}" style="color:${TEAM_CSS[g.team]}"${p.blocked && p.id !== this.selectedSpawn ? ' aria-disabled="true"' : ''}><span class="sym mate">${mk}</span><span style="color:var(--fg)">${label}</span>${p.blocked ? `<span class="ref" style="color:var(--danger)">${p.blocked}</span>` : `<span class="ref">${g.strike.reserve} LEFT${g.strike.aloft ? ` · ${g.strike.aloft} UP` : ''}</span>`}</button>`;
+      if (p.id === AIRSHIP_SPAWN) return `<button data-id="${p.id}" class="ship${p.id === this.selectedSpawn ? ' on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${shipText}</span></button>`;
       if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}${fresh ? ' fresh' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
       if (p.blocked) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate">${mk}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">${p.blocked}</span></button>`;
       if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${mk || esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
@@ -1256,6 +1259,8 @@ export class Hud {
     if (beacon) pts.push({ id: BEACON_SPAWN, x: beacon.x, y: beacon.y, z: beacon.z, mate: 'beacon' });
     const drop = g.airdrop;   // (our side's transport plane, on its way to its drop zone or over it: main.js airdropState)
     if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait, call: drop.call });
+    const ship = g.airshipJump;   // (the airship, over the battlefield or there within half a minute: main.js airshipJump. Its mark is on the ship itself)
+    if (ship) pts.push({ id: AIRSHIP_SPAWN, x: ship.x, y: ship.y, z: ship.z, mate: 'Airship', wait: ship.wait, left: ship.left });
     if (attacking && (S.reserve > 0 || S.aloft > 0)) {   // a strike round's attackers: into a bomber (game.js boardBomber)
       // a seat in one in the air, or the next off the reserve - none while STRIKE.inAir are up or until the last one's
       // STRIKE.sortie s have passed (blocked: why). Like a squadmate in a firefight: listed, picked only if it already was

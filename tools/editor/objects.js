@@ -5,10 +5,10 @@ import { KIND, landmarks } from '../../shared/map.js';
 
 const FURNITURE = new Set(['bed', 'wardrobe', 'shelf', 'dresser', 'stove', 'sofa', 'armchair', 'workbench', 'crate', 'sacks', 'table', 'chair', 'rug', 'picture', 'rubble']);
 const TREE = ['Pine', 'Broadleaf', 'Birch', 'Bush', 'Palm', 'Acacia'];
-const PROP = { car_wreck: 'Car wreck', rock_a: 'Rock', rock_b: 'Rock', rock_c: 'Rock', tpole: 'Telephone pole', hedgehog: 'Hedgehog', sign: 'Signpost' };
+const PROP = { car_wreck: 'Car wreck', rock_a: 'Rock', rock_b: 'Rock', rock_c: 'Rock', tpole: 'Telephone pole', hedgehog: 'Hedgehog', sign: 'Signpost', wire: 'Barbed wire' };
 const LISTS = ['trees', 'bushes', 'props', 'lamps', 'fences', 'posts', 'ammo', 'wires', 'bagWalls', 'plots', 'jetties', 'towers', 'cableLines', 'pistes'];
 const d2 = (ax, az, bx, bz) => (ax - bx) ** 2 + (az - bz) ** 2;
-export const FREE_PROPS = new Set(['container', 'car_wreck']);   // props that turn to any angle: one box, given a frame of its own
+export const FREE_PROPS = new Set(['container', 'car_wreck', 'wire', 'fence', 'tpole']);   // props that turn to any angle: the big ones' box given a frame of its own, the slim ones as data (things.js)
 
 // fixed: what moves with flags and HQs (from openBase: hq / flag groups)
 export function objectsOf(D, fixed) {
@@ -74,7 +74,7 @@ export function objectsOf(D, fixed) {
   // the small things
   D.bagWalls.forEach((w, i) => { if (w.segs.some((s) => keep.has(s.id))) return; const o = make('bags', 'Sandbags'); o.free = true; entry(o, 'bagWalls', i); for (const s of w.segs) box(o, s.id); });
   D.ammo.forEach((a, i) => { if (keep.has(a.boxId) || of.ammo[i] >= 0) return; const o = make('prop', 'Ammo crate'); entry(o, 'ammo', i); box(o, a.boxId); });
-  D.lamps.forEach((l, i) => { if (of.lamps[i] >= 0) return; const o = make('lamp', l.kind === 'street' ? 'Street light' : 'Lamp post'); entry(o, 'lamps', i); box(o, l.boxId); });
+  D.lamps.forEach((l, i) => { if (of.lamps[i] >= 0) return; const o = make('lamp', l.kind === 'street' ? 'Street light' : 'Lamp post'); o.free = true; entry(o, 'lamps', i); box(o, l.boxId); });
   D.trees.forEach((t, i) => { const o = make('tree', TREE[t.type] ?? 'Tree'); entry(o, 'trees', i); box(o, t.boxId); });
   const byBox = new Map();
   D.props.forEach((p, i) => {
@@ -87,6 +87,8 @@ export function objectsOf(D, fixed) {
   });
   for (const k of ['fences', 'posts']) D[k].forEach((f, i) => { const o = list[ofBox[f.boxId]] ?? make('prop', 'Fence'); entry(o, k, i); box(o, f.boxId); });
   D.bushes.forEach((b, i) => { entry(make('bush', 'Bush'), 'bushes', i); });
+  // (the strips that slow and cut, one a coil: laid again under the coils as they stand as the map is compiled, wiresOf in model.js, and
+  // picked with their coils. Objects of their own still, so every uid in an older project stays what it was; nothing done to one counts)
   D.wires.forEach((w, i) => { entry(make('wire', 'Barbed wire'), 'wires', i); });
   D.pistes.forEach((p, i) => { if (of.pistes[i] < 0) entry(make('piste', p.cable ? 'Cleared line' : 'Ski piste'), 'pistes', i); });
   D.plots.forEach((p, i) => { const o = make('field', ['Ploughed field', 'Young crop', 'Stubble', 'Wheat'][p.crop]); o.free = true; entry(o, 'plots', i); });

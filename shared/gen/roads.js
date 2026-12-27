@@ -382,3 +382,87 @@ export function buildBridges(land, pts, { over = null, solid = false, stone = fa
   }
   return spans;
 }
+
+// A bridge made wider (or back) where it stands, its boxes keeping their ids: half its deck's width, BRIDGE_HALF..BRIDGE_WIDEST
+// (m, square to its heading; kept as br.half, absent at the usual width). The deck's sections and railings are moved out, the
+// piers and struts grown across with it, and the ground made to suit: the banks at both ends built up or cut down to the deck
+// over its new width, narrowing back to the road over a flare, and nothing left standing up through the deck between them.
+// A section's height goes by its place along the main axis alone, so across a bridge that runs aslant everything is laid
+// along the other axis, not square to its heading: the ends, the banks and the piers (and what's drawn, main.js).
+// Returns whether there was room: false where another bridge's end, higher up, is in the way of its bank.
+// held: grid vertices beside it to leave as they are (1: under something standing); free(x, z): 0 where the ground is a square's.
+export const BRIDGE_WIDEST = 8;
+export const bridgeFlare = (half) => 4 + Math.max(0, half - BRIDGE_HALF) * 2;   // how far out along the road a wider deck's bank narrows back to it
+export function bridgeFrame(br) {
+  const [ax, az] = br.a, dx = br.b[0] - ax, dz = br.b[1] - az, L = Math.hypot(dx, dz), alongX = Math.abs(dx) >= Math.abs(dz), n = br.deck.length;
+  const slope = alongX ? dz / dx : dx / dz;
+  return {
+    L, alongX, slope, skew: Math.hypot(1, slope), ux: dx / L, uz: dz / L,
+    // a place against it: t along the deck (0 at a, 1 at b, past them outside), w how far off its middle line
+    at: (x, z) => ({ t: alongX ? (x - ax) / dx : (z - az) / dz, w: Math.abs((x - ax) * dz - (z - az) * dx) / L }),
+    y: (t) => { const f = clamp(t, 0, 1) * n, k = Math.min(n - 1, Math.floor(f)); return lerp(br.edge[k], br.edge[k + 1], f - k); },
+  };
+}
+export function widenBridge(land, br, half, { held = null, free = () => 1 } = {}) {
+  const { res: MAP_RES, cell: CELL, half: HALF, heights, heightAt, boxes } = land, N = MAP_RES + 1;
+  const F = bridgeFrame(br), { L, alongX, slope, skew } = F, ax = alongX ? 2 : 0, base = br.stone ? BRIDGE_HALF + 0.3 : 1.1;
+  const more = half - BRIDGE_HALF, usual = more < 0.01, was = br.half === undefined ? base : (base + br.half - BRIDGE_HALF) * skew, now = usual ? base : (base + more) * skew;
+  for (const id of br.deck) {
+    const b = boxes[id], v = b.u[1], run = Math.abs(slope * (b.ramp.ub - b.ramp.ua)), rt = 0.12 + run * 0.5;
+    b.min[ax] = v - half * skew - run / 2; b.max[ax] = v + half * skew + run / 2;
+    (b.rails ?? []).forEach((rid, i) => { const r = boxes[rid]; r.min[ax] = i === 0 ? v - half * skew - 0.04 : v + half * skew - rt + 0.04; r.max[ax] = r.min[ax] + rt; });
+  }
+  for (const id of br.piers) {
+    const b = boxes[id];
+    b.min[ax] += was - now; b.max[ax] += now - was;
+    if (b.strut || usual) continue;
+    const mid = (b.min[2 - ax] + b.max[2 - ax]) / 2;   // (down to the ground at its ends too)
+    for (const v of [b.min[ax], b.max[ax]]) b.min[1] = Math.min(b.min[1], (alongX ? heightAt(mid, v) : heightAt(v, mid)) - 0.6);
+  }
+  if (usual) { delete br.half; return true; }
+  br.half = half;
+  const old = heights.slice(), core0 = BRIDGE_HALF + 0.7, flare = bridgeFlare(half), sec = L / br.deck.length, under = Math.max(sec * 1.2, CELL * 1.45), reach = flare + half + 14;
+  const H0 = (x, z) => {   // (the ground as it was, as heightAt reads it)
+    const gx = clamp((x + HALF) / CELL, 0, MAP_RES - 1e-4), gz = clamp((z + HALF) / CELL, 0, MAP_RES - 1e-4), i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
+    const a = old[j * N + i], b = old[j * N + i + 1], c = old[(j + 1) * N + i], d = old[(j + 1) * N + i + 1];
+    return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
+  };
+  const n = br.edge.length - 1, ends = [{ E: br.a, o: -1, T: br.edge[0], g: (br.edge[0] - br.edge[1]) / sec }, { E: br.b, o: 1, T: br.edge[n], g: (br.edge[n] - br.edge[n - 1]) / sec }];
+  const decks = land.bridges.filter((q) => q !== br).flatMap((q) => q.deck.map((id) => boxes[id]));
+  // (another bridge close by: never cut from under a section resting on it, nor heaped over its deck)
+  const beside = (x, z, h, h0) => {
+    for (const b of decks) if (x > b.min[0] - CELL && x < b.max[0] + CELL && z > b.min[2] - CELL && z < b.max[2] + CELL) h = h < h0 ? Math.max(h, Math.min(h0, b.min[1] + 0.1)) : Math.min(h, Math.max(h0, b.min[1] + 0.35));
+    return h;
+  };
+  const i0 = Math.max(0, Math.floor((Math.min(br.a[0], br.b[0]) - reach + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((Math.max(br.a[0], br.b[0]) + reach + HALF) / CELL));
+  const j0 = Math.max(0, Math.floor((Math.min(br.a[1], br.b[1]) - reach + HALF) / CELL)), j1 = Math.min(MAP_RES, Math.ceil((Math.max(br.a[1], br.b[1]) + reach + HALF) / CELL));
+  let clear = true;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const x = -HALF + i * CELL, z = -HALF + j * CELL, k = j * N + i, { t, w } = F.at(x, z), h0 = heights[k];
+    const { E, o, T, g } = ends[t < 0.5 ? 0 : 1], s = t < 0 ? -t * L : t > 1 ? (t - 1) * L : -Math.min(t, 1 - t) * L;   // s: out past that end along the road (under the deck: minus)
+    if (s > flare + 4 || w > half + 14 || (held?.[k] && w > (s > 2 ? BRIDGE_HALF : half + (h0 > F.y(t) ? 1.5 : 2.5)))) continue;
+    if (s < -under) {   // between the banks: only what would stand up into the deck is cut (never from under a section that rests on it: buildSupport)
+      const top = F.y(t) - 0.12 - 0.28 * smoothstep(under, under + sec * 2, -s), off = Math.max(0, w - half - 1.5);
+      if (h0 > top + off * 0.9) heights[k] = beside(x, z, top + off * 0.9, h0);
+      continue;
+    }
+    // the bank: at the deck's height along its end, carried on at its grade into the road's own; as wide as the deck and a shoulder (the
+    // grid's vertices are CELL apart: with none past the edge, a drop beside it would pull the bank down with it), then the road
+    const core = core0 + (more + CELL * 0.7) * (1 - smoothstep(1.5, flare, s)), p = Math.max(0, s);
+    const y = s <= 0 ? F.y(t) - 0.12 * smoothstep(0, sec, -s) : lerp(T + g * p, H0(E[0] + F.ux * o * p, E[1] + F.uz * o * p), smoothstep(0, 4, p)) - 0.01;
+    const fade = (w <= core0 ? 1 - smoothstep(flare * 0.4, flare, s) : 1 - smoothstep(flare, flare + 4, s)) * (s > 0 ? free(x, z) : 1);
+    const off = Math.max(0, w - core), deep = Math.max(0, y - h0);
+    let h = h0;
+    if (off === 0) h = y;
+    else if (h0 < y) h = Math.max(h0, y - off * Math.max(s < 0 ? 1.3 : 0.7, deep / 6));   // the fill's sides: steeper over a drop, so it never runs down a gorge's wall
+    else h = Math.min(h0, y + off * 0.9);                                                    // and the cutting's
+    if (held?.[k]) h = Math.max(h, h0 - 0.35);   // (what stands by the end keeps its footing)
+    heights[k] = beside(x, z, lerp(h0, h, fade), h0);
+    if (w > BRIDGE_HALF && w < half && s < 1 && heights[k] > y + 0.6) clear = false;
+  }
+  for (const other of land.bridges) for (const id of other.piers) {   // (a pier of the next bridge along may have had its ground cut from under it)
+    const b = boxes[id], x = (b.min[0] + b.max[0]) / 2, z = (b.min[2] + b.max[2]) / 2;
+    if (!b.strut && F.at(x, z).w < half + 14) b.min[1] = Math.min(b.min[1], heightAt(x, z) - 0.6);
+  }
+  return clear;
+}

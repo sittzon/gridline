@@ -40,14 +40,14 @@ import { FriendsUI, takeInviteFromAddress } from './friends.js';
 import { LeadersUI } from './leaders.js';
 import { trainSolid, standsOnCar, railCut, railPieceAt, TRAIN } from '/shared/train.js';
 import { BARREL, propSeed, isFuel } from '/shared/barrels.js';
-import { PIPE, RAIL, pipeProfile, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, impactSurface, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
+import { PIPE, RAIL, pipeProfile, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, impactSurface, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead, boxTop, treadsOf, treadTop } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early.js no longer takes a SyntaxError for a stale cache
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift, fenceAhead } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, readPlacement, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, SQUAD_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt  } from '/shared/constants.js';
+import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, PASS, AIRDROP_SPAWN, AIRSHIP_SPAWN, SHIP_JUMP, CHUTE, RIFLE_HANDLING, SURFACE, TEAM_NAMES, SQUAD_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt  } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, turretPoint, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
@@ -66,7 +66,7 @@ import { ROCKET } from '/shared/rocket.js';
 import { TURBINES } from '/shared/turbines.js';
 import { wreckPieces, wreckCovers, WRECK } from '/shared/wreck.js';
 import { pointing } from '/shared/telescope.js';
-import { airshipAt } from '/shared/airship.js';
+import { airshipAt, shipOver, shipWait } from '/shared/airship.js';
 import { trainAt, RAILWAY } from '/shared/railway.js';
 import { PORT } from '/shared/port.js';
 import { SOLAR } from '/shared/solar.js';
@@ -239,7 +239,7 @@ const G = {
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
   time: 0, deathCam: 0, spawnT: 99, killer: -1, streak: 0, lastKillT: -99, multi: 0, revived: false, suppress: 0, shocks: [], heat: [], inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
-  passes: [null, null], passOut: [null, null], airdrop: null, dropFrac: Math.min(1, Math.max(0, Number(localStorage.getItem('gl.dropAt') ?? PASS.jumpAt) || 0)),   // (dropFrac: where along the drop zone we jump, 0 its start - 1 its end: jumpTime)   // the transport planes' passes ({ tick0 }; drawPlanes; a side's last one still climbing out as the next musters) and our side's jump (airdropState)
+  passes: [null, null], passOut: [null, null], airdrop: null, airshipJump: null, dropFrac: Math.min(1, Math.max(0, Number(localStorage.getItem('gl.dropAt') ?? PASS.jumpAt) || 0)),   // (dropFrac: where along the drop zone we jump, 0 its start - 1 its end: jumpTime)   // the transport planes' passes ({ tick0 }; drawPlanes; a side's last one still climbing out as the next musters) and our side's jump (airdropState)
 };
 const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 4096), vm = new ShapeWriter([256, 160, 160, 160, 160], 8), vmGlass = new ShapeWriter([16, 16, 16, 16, 16], 1);   // (vmGlass: the first-person optics' glass, blended after the weapon)
 // objects outside the view frustum are written here instead: drawn into the shadow map only (their shadows can still
@@ -696,8 +696,10 @@ function footGround(x, z, y) {
   let g = map.groundAt ? map.groundAt(x, z, y) : map.heightAt(x, z);
   footOnBox = false;
   for (const b of map.queryBoxes(x - 0.03, y - 0.7, z - 0.03, x + 0.03, y + 0.5, z + 0.03, fgTmp)) {
-    if (b.fr !== undefined || b.max[1] > y + 0.5) continue;
-    if (b.max[1] > g) { g = b.max[1]; footOnBox = true; }
+    if (b.fr !== undefined) continue;
+    const top = !b.ramp ? b.max[1] : b.stair ? treadTop(b, x, z) : boxTop(b, x, z);
+    if (top > y + 0.5) continue;
+    if (top > g) { g = top; footOnBox = true; }
   }
   return g < y - 0.45 ? y : g;
 }
@@ -3649,9 +3651,9 @@ function updateStatic() {
 // the banks, each a ring of voussoirs with the spandrels filled up to a stone deck, solid parapets; a deck section
 // destroyed takes its slab, parapets and the masonry under it with it, a pier its shaft
 const BR_STONE = [0.55, 0.53, 0.49], BR_DARK = [0.47, 0.45, 0.42];
-function stoneBridge(br, A, push, m, dx, dz, yaw, L, seg, w) {
+function stoneBridge(br, A, push, m, dx, dz, yaw, L, seg, w, rx, rz, lay) {
   const ux = dx / L, uz = dz / L, n = br.deck.length;
-  const at = (s, y, sx, sy, sz, col, pitch = 0) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, br.a[0] + ux * s, y, br.a[1] + uz * s, yaw, pitch, 0, sx, sy, sz); a.set(m); a.set([...col, MAT.STONE], 16); push(a); };
+  const at = (s, y, sx, sy, sz, col, pitch = 0) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, br.a[0] + ux * s, y, br.a[1] + uz * s, yaw, pitch, 0, sx, sy, sz); lay(sx); a.set(m); a.set([...col, MAT.STONE], 16); push(a); };
   const topAt = (s) => { const k = Math.max(0, Math.min(n - 1, Math.floor(s / seg))); return br.tops[k]; };
   const alive = (s) => A(br.deck[Math.max(0, Math.min(n - 1, Math.floor(s / seg)))]);
   // the supports along it: the banks and each pier's faces
@@ -3688,41 +3690,87 @@ function stoneBridge(br, A, push, m, dx, dz, yaw, L, seg, w) {
     const b = map.boxes[id], R2 = b.ramp, yMid = (R2.ya + R2.yb) / 2, pitch = Math.atan2(R2.yb - R2.ya, seg), s = (k + 0.5) * seg, len = (seg + 0.02) / Math.cos(pitch);
     at(s, yMid - 0.35, W, 0.7, len, BR_STONE, pitch);
     for (const sd of [-1, 1]) {
-      const rid = b.rails && b.rails.find((r) => { const rb = map.boxes[r], mx = (rb.min[0] + rb.max[0]) / 2 - (br.a[0] + ux * s), mz = (rb.min[2] + rb.max[2]) / 2 - (br.a[1] + uz * s); return (mx * Math.cos(yaw) - mz * Math.sin(yaw)) * sd > 0; });
+      const rid = b.rails && b.rails.find((r) => { const rb = map.boxes[r], mx = (rb.min[0] + rb.max[0]) / 2 - (br.a[0] + ux * s), mz = (rb.min[2] + rb.max[2]) / 2 - (br.a[1] + uz * s); return (mx * rx + mz * rz) * sd > 0; });
       if (rid !== undefined && !A(rid)) continue;
       const a = new Float32Array(BOX_STRIDE), o = sd * (w / 2 - 0.05);
-      mat4.compose(m, br.a[0] + ux * s + Math.cos(yaw) * o, yMid + 0.5, br.a[1] + uz * s - Math.sin(yaw) * o, yaw, pitch, 0, 0.55, 1.0, len); a.set(m); a.set([...BR_STONE, MAT.STONE], 16); push(a);
+      mat4.compose(m, br.a[0] + ux * s + rx * o, yMid + 0.5, br.a[1] + uz * s + rz * o, yaw, pitch, 0, 0.55, 1.0, len); lay(0.55); a.set(m); a.set([...BR_STONE, MAT.STONE], 16); push(a);
       const c = new Float32Array(BOX_STRIDE);
-      mat4.compose(m, br.a[0] + ux * s + Math.cos(yaw) * o, yMid + 1.05, br.a[1] + uz * s - Math.sin(yaw) * o, yaw, pitch, 0, 0.7, 0.12, len); c.set(m); c.set([...BR_DARK, MAT.STONE], 16); push(c);
+      mat4.compose(m, br.a[0] + ux * s + rx * o, yMid + 1.05, br.a[1] + uz * s + rz * o, yaw, pitch, 0, 0.7, 0.12, len); lay(0.7); c.set(m); c.set([...BR_DARK, MAT.STONE], 16); push(c);
     }
   });
+}
+// one section of a stair from its collider (switchStair in shared/gen/castle.js): a flight's or a landing's (b.stair), or a wall's or
+// post's beside it - masonry under dressed stone: treads and floors, a coping, a course along the foot of the parapet
+const ST_STONE = [0.56, 0.54, 0.5], ST_DRESSED = [0.43, 0.41, 0.37];
+function drawStair(b, m, push) {
+  const R = b.ramp, i = R.alongX ? 0 : 2, j = 2 - i, u0 = b.min[i], u1 = b.max[i], v0 = b.min[j], v1 = b.max[j], y0 = b.min[1], cv = (v0 + v1) / 2, lu = u1 - u0, lv = v1 - v0;
+  const slope = (R.yb - R.ya) / (R.ub - R.ua), pitch = Math.atan(slope), cos = Math.cos(pitch), yaw = i ? Math.PI : -Math.PI / 2;
+  const put = (u, y, su, sy, sv, col, mat, lean = false) => {
+    const a = new Float32Array(BOX_STRIDE), x = i ? cv : u, z = i ? u : cv;
+    if (lean) mat4.compose(m, x, y, z, yaw, pitch, 0, sv, sy * cos, su / cos + 0.02); else mat4.compose(m, x, y, z, 0, 0, 0, i ? sv : su, sy, i ? su : sv);
+    a.set(m); a.set([...col, mat], 16); push(a);
+  };
+  const stone = (u, yTop, w) => { if (yTop - y0 > 0.05) put(u, (y0 + yTop) / 2, w, yTop - y0, lv, ST_STONE, MAT.STONE); };
+  if (b.stair) {
+    const n = treadsOf(b), w = lu / n, nose = slope ? 0.025 : 0;
+    for (let k = 0; k < n; k++) {
+      const u = u0 + (k + 0.5) * w, y = boxTop(b, u, u);
+      stone(u, y - 0.07, w);
+      put(u - Math.sign(slope) * nose, y - 0.035, w + 2 * nose, 0.07, lv, ST_DRESSED, MAT.CONCRETE);   // (its nose out over the one below)
+    }
+    return;
+  }
+  const um = (u0 + u1) / 2, top = boxTop(b, um, um), post = Math.max(lu, lv) < 0.7, course = 0.98;   // (the course: this far under the top, at the floor's height)
+  if (!slope) {
+    stone(um, top - 0.1, lu);
+    const along = lu > lv, o = 0.12;
+    put(um, top - 0.05, lu + (post || !along ? o : 0), 0.1, lv + (post || along ? o : 0), ST_DRESSED, MAT.CONCRETE);
+    if (!post && top - course - 0.1 > y0) put(um, top - course, lu + (along ? 0 : 0.1), 0.14, lv + (along ? 0.1 : 0), ST_DRESSED, MAT.CONCRETE);
+    return;
+  }
+  stone(um, Math.min(boxTop(b, u0, u0), boxTop(b, u1, u1)) - 0.3, lu);   // the wall under it, up into the slanting course
+  put(um, top - 0.475, lu, 0.75, lv + 0.02, ST_STONE, MAT.STONE, true);
+  put(um, top - 0.05, lu, 0.1, lv + 0.12, ST_DRESSED, MAT.CONCRETE, true);
+  put(um, top - course, lu, 0.14, lv + 0.1, ST_DRESSED, MAT.CONCRETE, true);
 }
 function defineExtraSources(src, A, push) {
   const m = mat4.create();
   // a turned building's pieces (shared/frames.js): drawn in its own frame from its local boxes, then carried out
   const turned = (fr, fn) => (fr === undefined ? fn : () => { const items = extras.cur.items, k = items.length, f = map.frames[fr]; fn(); for (let i = k; i < items.length; i++) turnInstance(items[i], f); });
   const add = (x, y, z, sx, sy, sz, col, mat) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a.set([...col, mat], 16); push(a); };
+  // a stair (the outlook's: switchStair in shared/gen/castle.js), section by section from its colliders: what's walked as a slope
+  // is drawn as treads of dressed stone on the masonry, its parapets with slanting tops under a coping
+  for (const b of map.boxes) if (b.ramp && b.kind === KIND.LANDMARK) src(() => { if (A(b.id)) drawStair(b, m, push); });
   // bridges: each deck section (an axis-aligned collider) is drawn as a plank slab turned to the bridge's heading,
   // with handrails and posts; a destroyed section takes its slab and rail with it
   for (const br of map.bridges || []) src(() => {
     const dx = br.b[0] - br.a[0], dz = br.b[1] - br.a[1], yaw = Math.atan2(-dx, -dz), L = Math.hypot(dx, dz);
-    const rx = Math.cos(yaw), rz = -Math.sin(yaw), w = 2 * (BRIDGE_HALF - 0.05);
+    let rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    const wide = br.half !== undefined, more = wide ? br.half - BRIDGE_HALF : 0, w = 2 * (BRIDGE_HALF + more - 0.05);
+    // a wider one (set in the level editor: widenBridge in shared/gen/roads.js) running aslant is laid across along the other
+    // axis, as its colliders are, not square to its heading: a section's height is the same all the way across that way
+    if (wide) { const alongX = Math.abs(dx) >= Math.abs(dz), k = L / (alongX ? dx : dz); if (alongX) { rx = 0; rz = k; } else { rx = -k; rz = 0; } }
+    const lay = (sx) => { if (wide) { m[0] = rx * sx; m[1] = 0; m[2] = rz * sx; } };
+    const evenly = (n, reach) => Array.from({ length: n }, (_, i) => -reach + 2 * reach * i / (n - 1));
+    // girders and stringers under the deck, posts and columns under the cap beams: more of them the wider it is
+    const girders = wide ? evenly(Math.max(2, Math.round(w / 3.1)), w * 0.27 + more * 0.42) : [-w * 0.27, w * 0.27], stringers = wide ? evenly(Math.max(3, Math.round(w / 2.1)), w / 2 - 1.26) : [-0.3 * w, 0, 0.3 * w];
+    const outer = 0.95 + more, posts = wide ? evenly(2 * Math.max(1, Math.round(outer / 1.5)) + 1, outer) : [-0.95, 0, 0.95], columns = wide ? evenly(Math.max(2, Math.round((0.8 + more) / 1.3) + 1), 0.8 + more) : [-0.8, 0.8];
     const seg = L / br.deck.length;
-    if (br.stone) { stoneBridge(br, A, push, m, dx, dz, yaw, L, seg, w); return; }
+    if (br.stone) { stoneBridge(br, A, push, m, dx, dz, yaw, L, seg, w, rx, rz, lay); return; }
     br.deck.forEach((id, k) => {
       if (!A(id)) return;
       const b = map.boxes[id], c = b.alongX ? [b.u[0], b.u[1]] : [b.u[1], b.u[0]];
       // the section is a ramp from its A-side edge height to its B-side one (b.ramp): the slab lies on that slope
       const R = b.ramp, yMid = (R.ya + R.yb) / 2, pitch = Math.atan2(R.yb - R.ya, seg);
       // info (vInfo): the deck's distance along the bridge, so its planks run on across sections; 3 = bridge timber
-      const put = (ox, y, sx, sy, sz, col, mat, p = pitch, info = 3) => { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, c[0] + rx * ox, y, c[1] + rz * ox, yaw, p, 0, sx, sy, sz); a2.set(m); a2[11] = info; a2.set([...col, mat], 16); push(a2); };
+      const put = (ox, y, sx, sy, sz, col, mat, p = pitch, info = 3) => { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, c[0] + rx * ox, y, c[1] + rz * ox, yaw, p, 0, sx, sy, sz); lay(sx); a2.set(m); a2[11] = info; a2.set([...col, mat], 16); push(a2); };
       const len = (seg + 0.02) / Math.cos(pitch);
       if (br.concrete) {   // a cast slab on two box girders, solid parapets with a steel rail along the top
         put(0, yMid - 0.15 / Math.cos(pitch), w + 0.3, 0.3, len, [0.5, 0.49, 0.46], MAT.CONCRETE, pitch, 0);
-        for (const sd of [-1, 1]) put(sd * w * 0.27, yMid - 0.62, 0.8, 0.66, len + 0.02, [0.44, 0.43, 0.4], MAT.CONCRETE, pitch, 0);
+        for (const o of girders) put(o, yMid - 0.62, 0.8, 0.66, len + 0.02, [0.44, 0.43, 0.4], MAT.CONCRETE, pitch, 0);
       } else {
         put(0, yMid - 0.15 / Math.cos(pitch), w, 0.3, len, [0.36, 0.28, 0.19], MAT.DECK, pitch, k * seg);   // deck planks
-        for (const so of [-0.3, 0, 0.3]) put(so * w, yMid - 0.46, 0.34, 0.32, len + 0.02, [0.2, 0.15, 0.1], MAT.TIMBER);   // stringers under the planks
+        for (const o of stringers) put(o, yMid - 0.46, 0.34, 0.32, len + 0.02, [0.2, 0.15, 0.1], MAT.TIMBER);   // stringers under the planks
       }
       for (const sd of [-1, 1]) {
         // each side's rail is drawn while its collider stands (which side is which depends on the heading)
@@ -3752,42 +3800,45 @@ function defineExtraSources(src, A, push) {
         const a0 = -0.2, a1 = len + (p.strutFoot ? 0.6 : 0.2);   // (pieces overlap their neighbours; the foot runs into the rock)
         if (br.concrete) {
           const conc = (p0, p1, sx, sz, col) => { const a2 = new Float32Array(BOX_STRIDE); mat4.between(segM, p0, p1, sx, sz); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.CONCRETE], 16); push(a2); };
-          for (const o of [-0.8, 0.8]) conc(ext(o, 0, a0), ext(o, 0, a1), 0.7, 0.7, [0.47, 0.46, 0.43]);
-          if (Math.floor(ty / 6) !== Math.floor(fy / 6)) conc(ext(-0.8, 0, len / 2), ext(0.8, 0, len / 2), 0.4, 0.5, [0.45, 0.44, 0.41]);   // a tie between the columns every 6 m of height
+          for (const o of columns) conc(ext(o, 0, a0), ext(o, 0, a1), 0.7, 0.7, [0.47, 0.46, 0.43]);
+          if (Math.floor(ty / 6) !== Math.floor(fy / 6)) conc(ext(columns[0], 0, len / 2), ext(columns.at(-1), 0, len / 2), 0.4, 0.5, [0.45, 0.44, 0.41]);   // a tie between the columns every 6 m of height
           if (p.strutTop) conc(ext(-w / 2 + 0.2, -0.45, 0), ext(w / 2 - 0.2, -0.45, 0), 0.6, 1.0, [0.5, 0.49, 0.46]);   // cap beam under the deck
-          if (p.strutFoot) conc(ext(-1.3, 0, len - 0.3), ext(1.3, 0, len - 0.3), 1.4, 1.4, [0.42, 0.42, 0.38]);   // footing block in the rock
+          if (p.strutFoot) conc(ext(-1.3 - more, 0, len - 0.3), ext(1.3 + more, 0, len - 0.3), 1.4, 1.4, [0.42, 0.42, 0.38]);   // footing block in the rock
           continue;
         }
         const dark = [0.2, 0.15, 0.1], mid = [0.24, 0.18, 0.12];
-        for (const o of [-0.95, 0, 0.95]) timber(ext(o, 0, a0), ext(o, 0, a1), 0.3, o ? dark : mid);   // the legs
+        for (const o of posts) timber(ext(o, 0, a0), ext(o, 0, a1), 0.3, o ? dark : mid);   // the legs
         if (Math.floor(ty / 3.2) !== Math.floor(fy / 3.2)) {   // X-bracing and a girt every 3.2 m of height
           const s = Math.floor(ty / 3.2) % 2 ? 1 : -1;
-          timber(ext(-0.95 * s, 0, 0, 0.2), ext(0.95 * s, 0, len, 0.2), 0.16, mid);
-          timber(ext(-1.1, 0, len / 2), ext(1.1, 0, len / 2), 0.18, dark);
+          for (let i = 0; i + 2 < posts.length; i += 2) timber(ext(posts[s > 0 ? i : i + 2], 0, 0, 0.2), ext(posts[s > 0 ? i + 2 : i], 0, len, 0.2), 0.16, mid);
+          timber(ext(-1.1 - more, 0, len / 2), ext(1.1 + more, 0, len / 2), 0.18, dark);
         }
         if (p.strutTop) timber(ext(-w / 2, -0.15, 0), ext(w / 2, -0.15, 0), 0.32, dark);   // cap beam under the deck
-        if (p.strutFoot) { const a2 = new Float32Array(BOX_STRIDE), q = ext(0, 0, len); mat4.compose(m, q[0], q[1], q[2], yaw, 0, 0, 2.7, 1.2, 1.3); a2.set(m); a2.set([0.42, 0.42, 0.38, MAT.STONE], 16); push(a2); }   // stone footing on the wall
+        if (p.strutFoot) { const a2 = new Float32Array(BOX_STRIDE), q = ext(0, 0, len); mat4.compose(m, q[0], q[1], q[2], yaw, 0, 0, 2.7 + 2 * more, 1.2, 1.3); lay(2.7 + 2 * more); a2.set(m); a2.set([0.42, 0.42, 0.38, MAT.STONE], 16); push(a2); }   // stone footing on the wall
         continue;
       }
       const foot = Math.max(y0 + 0.5, WATER_LEVEL + 0.45);
-      { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, cx, (y0 + foot) / 2, cz, yaw, 0, 0, 2.7, foot - y0, 1.3); a2.set(m); a2.set([0.42, 0.42, 0.38, MAT.STONE], 16); push(a2); }
+      { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, cx, (y0 + foot) / 2, cz, yaw, 0, 0, 2.7 + 2 * more, foot - y0, 1.3); lay(2.7 + 2 * more); a2.set(m); a2.set([0.42, 0.42, 0.38, MAT.STONE], 16); push(a2); }
       if (br.concrete) {   // two cast columns under a cap beam the width of the deck, chamfered by a narrower top course
         const conc = (p0, p1, tx, tz, col) => { const a2 = new Float32Array(BOX_STRIDE); mat4.between(segM, p0, p1, tx, tz); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.CONCRETE], 16); push(a2); };
-        for (const o of [-0.8, 0.8]) conc(across(o, foot - 0.1, 0, cx, cz), across(o, y1 - 0.75, 0, cx, cz), 0.7, 0.7, [0.47, 0.46, 0.43]);
+        for (const o of columns) conc(across(o, foot - 0.1, 0, cx, cz), across(o, y1 - 0.75, 0, cx, cz), 0.7, 0.7, [0.47, 0.46, 0.43]);
         conc(across(-w / 2 + 0.2, y1 - 0.45, 0, cx, cz), across(w / 2 - 0.2, y1 - 0.45, 0, cx, cz), 0.6, 1.0, [0.5, 0.49, 0.46]);
-        conc(across(-1.4, y1 - 0.85, 0, cx, cz), across(1.4, y1 - 0.85, 0, cx, cz), 0.25, 0.85, [0.47, 0.46, 0.43]);
+        conc(across(-1.4 - more, y1 - 0.85, 0, cx, cz), across(1.4 + more, y1 - 0.85, 0, cx, cz), 0.25, 0.85, [0.47, 0.46, 0.43]);
         continue;
       }
       const dark = [0.2, 0.15, 0.1], mid = [0.24, 0.18, 0.12];
-      for (const o of [-0.95, 0, 0.95]) timber(across(o, foot, 0, cx, cz), across(o, y1 - 0.3, 0, cx, cz), 0.3, o ? dark : mid);   // posts
+      for (const o of posts) timber(across(o, foot, 0, cx, cz), across(o, y1 - 0.3, 0, cx, cz), 0.3, o ? dark : mid);   // posts
       for (let y = foot + 0.4, alt = 0; y + 1.2 < y1 - 0.5; y += 3.2, alt ^= 1) {                                                // X-bracing and girts
         const yt = Math.min(y + 3.0, y1 - 0.6), s = alt ? 1 : -1;
-        timber(across(-0.95 * s, y, 0.2, cx, cz), across(0.95 * s, yt, 0.2, cx, cz), 0.16, mid);
-        timber(across(0.95 * s, y, -0.2, cx, cz), across(-0.95 * s, yt, -0.2, cx, cz), 0.16, mid);
-        timber(across(-1.1, yt, 0, cx, cz), across(1.1, yt, 0, cx, cz), 0.18, dark);
+        for (let i = 0; i + 2 < posts.length; i += 2) {
+          const [o0, o1] = s > 0 ? [posts[i], posts[i + 2]] : [posts[i + 2], posts[i]];
+          timber(across(o0, y, 0.2, cx, cz), across(o1, yt, 0.2, cx, cz), 0.16, mid);
+          timber(across(o1, y, -0.2, cx, cz), across(o0, yt, -0.2, cx, cz), 0.16, mid);
+        }
+        timber(across(-1.1 - more, yt, 0, cx, cz), across(1.1 + more, yt, 0, cx, cz), 0.18, dark);
       }
       timber(across(-w / 2, y1 - 0.15, 0, cx, cz), across(w / 2, y1 - 0.15, 0, cx, cz), 0.32, dark);                            // cap beam
-      if (y1 - foot > 2.4) for (const sd of [-1, 1]) timber(across(sd * 0.95, y1 - 1.9, 0, cx, cz), across(sd * (w / 2 - 0.3), y1 - 0.3, 0, cx, cz), 0.16, mid);   // knee braces
+      if (y1 - foot > 2.4) for (const sd of [-1, 1]) timber(across(sd * outer, y1 - 1.9, 0, cx, cz), across(sd * (w / 2 - 0.3), y1 - 0.3, 0, cx, cz), 0.16, mid);   // knee braces
     }
   });
   // (telephone wires are drawn per frame so they can sway: see drawWires)
@@ -3914,8 +3965,8 @@ function defineExtraSources(src, A, push) {
   // house trim inside and out (houses.js): each piece stands while the blocks it hangs off do
   for (const d of houseDetail(map)) src(() => { if (d.deps.every(A)) push(d.a); });
   // ammo crates: lid seam, latches, carry handles, stencil band, and a small case stacked on top
-  src(() => { for (const a of map.ammo) {
-    const b = map.boxes[a.boxId], sx = b.max[0] - b.min[0], sz = b.max[2] - b.min[2], top = b.max[1];
+  for (const c of map.ammo) src(turned(map.boxes[c.boxId].fr, () => {   // (one turned to any angle: laid out in its own frame)
+    const b = map.boxes[c.boxId], lo = b.lmin ?? b.min, hi = b.lmax ?? b.max, a = b.lmin ? { x: (lo[0] + hi[0]) / 2, z: (lo[2] + hi[2]) / 2 } : c, sx = hi[0] - lo[0], sz = hi[2] - lo[2], top = hi[1];
     const long = sx > sz;
     add(a.x, top - 0.12, a.z, sx + 0.012, 0.02, sz + 0.012, [0.12, 0.13, 0.09], MAT.METAL);
     add(a.x, top - 0.3, a.z, long ? 0.2 : sx + 0.01, 0.07, long ? sz + 0.01 : 0.2, [0.75, 0.62, 0.15], MAT.CLOTH);
@@ -3924,7 +3975,7 @@ function defineExtraSources(src, A, push) {
       add(a.x + (long ? sd * (sx / 2 + 0.02) : 0), top - 0.2, a.z + (long ? 0 : sd * (sz / 2 + 0.02)), long ? 0.03 : 0.18, 0.03, long ? 0.18 : 0.03, [0.1, 0.1, 0.09], MAT.METAL);
     }
     add(a.x + (long ? 0.15 : 0.02), top + 0.13, a.z + (long ? 0.02 : 0.15), long ? 0.45 : 0.3, 0.26, long ? 0.3 : 0.45, [0.22, 0.25, 0.16], MAT.AMMO);
-  } });
+  }));
   const glowLit = (c) => (G.lampsOn ? c : [0.35, 0.33, 0.3]), glowLitM = () => (G.lampsOn ? MAT.EMISSIVE : MAT.METAL), iron = [0.12, 0.12, 0.12];
   map.lamps.forEach((l, li) => extras.lampSrc[li] = src(() => {   // (lit or not: re-run when the lamps go on or off, or it's shot out)
     if (!A(l.boxId)) return;   // (as this client sees it: the driver who ran it down sees it gone at once; knockLamp draws it falling)
@@ -3932,7 +3983,7 @@ function defineExtraSources(src, A, push) {
     const glow = (c) => (out ? [0.06, 0.06, 0.055] : glowLit(c)), glowM = () => (out ? MAT.METAL : glowLitM());   // shot out: an empty, sooty socket
     if (l.kind === 'post') {
       add(l.x, l.y + 2.1, l.z, 0.14, 4.2, 0.14, iron, MAT.METAL);
-      add(l.x, l.y + 4.15, l.z + 0.35, 0.1, 0.1, 0.8, iron, MAT.METAL);
+      const arm = new Float32Array(BOX_STRIDE); mat4.between(segM, [l.x - l.ax * 0.05, l.y + 4.15, l.z - l.az * 0.05], [l.x + l.ax * 0.75, l.y + 4.15, l.z + l.az * 0.75], 0.1, 0.1); arm.set(segM); arm[3] = arm[7] = 0; arm.set([...iron, MAT.METAL], 16); push(arm);
       add(at[0], at[1] + 0.15, at[2], 0.3, 0.12, 0.3, glow([3.0, 2.8, 2.25]), glowM());
     } else if (l.kind === 'street') {   // tall post, a swan-neck arm out over the road, a flat lantern
       add(l.x, l.y + 0.35, l.z, 0.3, 0.7, 0.3, [0.32, 0.31, 0.29], MAT.CONCRETE);
@@ -4077,7 +4128,12 @@ function onSnapshot(r) {
   if (G.phase === 0 && phaseWas !== 0) G.roundSeq = (G.roundSeq || 0) + 1;
   if (G.phase === 1 && phaseWas === 0) { launchRocket(); startFlypast(G.winner); }   // (the desert's rocket goes as the round ends; the winner's fighters fly over)
   else if (G.phase === 0 && phaseWas === 1) rocket.t0 = null;   // (and stands on the mount again for the next)   // (a round under way: the music's sting is once per round)
-  if (G.phase === 2) G.lobbyWait = net.match?.id ?? -1;   // a match lobby: waiting for its commander's START
+  if (G.phase === 2) {   // a match lobby: waiting for its commander's START
+    G.lobbyWait = net.match?.id ?? -1;
+    // (DEPLOY pressed before the page had heard it's a lobby: the server lets it lapse as the match starts, so it's no deploy under
+    // way here either - left standing, it had kept Enter from working in the lobby and its player out when the battle began)
+    if (!s.alive) G.deployRequested = false;
+  }
   else if (G.lobbyWait !== null) { const was = G.lobbyWait; G.lobbyWait = null; if (G.inGame && was === (net.match?.id ?? -1)) matchBegins(); }
   if (G.phase === 1) {
     const seed = r.u32(), next = r.str() || seed;
@@ -4183,7 +4239,7 @@ function footSurface(x, y, z) {
   const land = map.solidAt ? map.solidAt(x, z) : map.heightAt(x, z);
   if (y > land + 0.12) {
     let top = null;
-    for (const b of map.queryBoxes(x - 0.15, y - 0.35, z - 0.15, x + 0.15, y + 0.05, z + 0.15, fsTmp)) if (b.max[1] <= y + 0.06 && (!top || b.max[1] > top.max[1])) top = b;
+    for (const b of map.queryBoxes(x - 0.15, y - 0.35, z - 0.15, x + 0.15, y + 0.05, z + 0.15, fsTmp)) if ((b.ramp ? boxTop(b, x, z) : b.max[1]) <= y + 0.06 && (!top || b.max[1] > top.max[1])) top = b;
     if (top) { const k = impactSurface(top); return k === SURFACE.WOOD ? 'wood' : k === SURFACE.METAL ? 'metal' : k === SURFACE.SOFT ? 'dirt' : 'stone'; }
   }
   if (map.heightAt(x, z) < WATER_LEVEL - 0.05 && y < WATER_LEVEL + 0.4 && !(map.iceY != null && y >= map.iceY - 0.05)) return 'water';   // wading
@@ -4485,13 +4541,28 @@ function airdropState() {
   if (!P.line) { const a = P.at(P.drop[0]), b = P.at(P.drop[1]); P.line = [a.x, a.z, b.x, b.z]; }   // (the drop zone along its track, for the deploy map)
   return (G.airdrop = { x: o.x, y: o.y, z: o.z, wait: Math.max(0, jt - t), at: o, line: P.line, call, muster: !call && t < 0 });
 }
+// the airship over the battlefield, or there within SHIP_JUMP.soon s: either side may deploy from it (game.js airshipOpen) -> where it is,
+// how long until it's there (0: it is) and how long it stays
+const shipSeen = {};
+function airshipJump() {
+  const C = airship.C;
+  if (!C || !G.inGame || G.phase !== 0 || G.strike || showOff('airship')) return (G.airshipJump = null);
+  const t = net.serverTick() / TICK_RATE, S = shipSeen, o = airshipAt(C, t, S.o ||= {});
+  if (S.C !== C || !(Math.abs(t - S.at) < 1)) {   // (looked ahead once a second; counted down between)
+    S.C = C; S.at = t; S.wait = shipWait(map, C, t); S.left = S.wait ? 0 : shipWait(map, C, t, true, 200);
+  }
+  const wait = shipOver(map, o) ? 0 : Math.max(0.1, S.wait - (t - S.at));
+  if (!(S.wait <= SHIP_JUMP.soon)) return (G.airshipJump = null);
+  return (G.airshipJump = { x: o.x, y: o.y, z: o.z, wait, left: Math.max(0, S.left - (t - S.at)) });
+}
 // the deploy screen's line under the spawn points: our jump's countdown once we've asked for it, else (the plane on its way,
 // another point picked) that it's coming - in the accent colour, as the Airdrop row flashes (hud.spawnListDom)
 function airdropWait() {
-  const a = airdropState(), mine = G.deployRequested && G.spawnWant === AIRDROP_SPAWN;
+  const a = airdropState(), mine = G.deployRequested && G.spawnWant === AIRDROP_SPAWN, ship = airshipJump();
   const hint = !!a && !a.call && !G.deployRequested && a.wait > 0.05;
   if (G.dropHint !== hint) { G.dropHint = hint; hud.el.deployInfo.classList.toggle('drop', hint); }
   if (a && mine && a.wait > 0.05) return `Jumping in ${Math.ceil(a.wait)} s`;
+  if (ship && hud.selectedSpawn === AIRSHIP_SPAWN) return ship.wait > 0.05 ? `Airship over the battlefield in ${Math.ceil(ship.wait)} s` : `Jump, then ${input.label('Space').text} opens your parachute`;
   if (a && !G.deployRequested && hud.selectedSpawn === AIRDROP_SPAWN) return 'Click along the drop zone to pick where you jump';
   return hint ? `${a.muster ? 'Transport mustering' : 'Transport inbound'} · airdrop in ${Math.ceil(a.wait)} s` : undefined;
 }
@@ -10448,6 +10519,11 @@ const act = (key, text, id) => ({ key, text, known: id ? hintCount(id) >= 3 : fa
 const enterP = [0, 0, 0];
 function promptText(s, inVeh) {
   if (!G.alive) return [];
+  if (!inVeh && s.chute && s.chute !== 2) {   // falling free: nothing opens the parachute but him (CHUTE)
+    const agl = s.y - map.groundAt(s.x, s.z, s.y), now = agl < CHUTE.low + Math.max(0, -s.vy) * 0.5;
+    return [{ ...act('Space', now ? 'Open the parachute now' : 'Open the parachute'), now }];
+  }
+  if (!inVeh && s.chute === 2) return [act('C', 'Sink faster', 'spill')];
   if (inVeh) {
     const D = VDEF[inVeh.type], out = [];
     if (inVeh.type === VT.TRANSPORT && G.pred.seat === 0) {   // the sling (slingSight): what FIRE does now

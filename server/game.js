@@ -2,12 +2,13 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, BOMBER_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, AIRSHIP_SPAWN, SHIP_JUMP, TRAIN_SPAWN, BOMBER_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
   BONUS, STRIKE,
   KW_NAMES
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import { passPath, rampAt, jumpTime } from '../shared/flyover.js';
+import { airshipCourse, airshipAt, shipOver, shipWait, shipDoor } from '../shared/airship.js';
 import { carrierAt, carrierCourses } from '../shared/carrier.js';
 import { cleanDevice } from '../shared/device.js';
 import {
@@ -142,6 +143,7 @@ export class Game {
     this.maxPlayers = Math.min(maxPlayers, MAX_PLAYERS);
     this.botsBase = bots; this.botFill = botFill;
     this.ferry = ferry;   // bots ferrying vehicles to the front on the HC-40's sling (server/bots.js planFerry; FERRY=0 on the server turns it off; off by default so tests keep their timings)
+    this.shipNext = [0, 0];   // (when the next of each side may leave the airship's cabin: spawn)
     this.airdrop = airdrop;   // the transport planes' pass at each round's start (startPasses; AIRDROP=0 on the server turns it off; off by default so tests keep their timings)
     this.botsFixed = botsFixed;
     this.mode = mode === 'strike' ? 'strike' : 'conquest';   // strike: docs/strike-plan.md (player-made matches only); this.strike its round's state (startStrike)
@@ -1308,8 +1310,8 @@ export class Game {
     s.x = pos[0]; s.y = pos[1]; s.z = pos[2];
     s.vx = v.vx * 0.4; s.vy = 0; s.vz = v.vz * 0.4; s.onGround = 0;
     const agl = standing ? 0 : pos[1] - map.heightAt(pos[0], pos[2]);   // (on a roof: no fall, no parachute)
-    if ((!D.ground || slung) && agl > 3) p.safeFall = true;   // (a short drop off an aircraft never hurts)
-    s.chute = ((!D.ground && !D.boat) || slung) && !D.cable && !D.rail && agl > CHUTE.arm ? 1 : 0;   // the parachute (CHUTE): falling free, it opens on its own
+    s.chute = ((!D.ground && !D.boat) || slung) && !D.cable && !D.rail && agl > CHUTE.arm ? 3 : 0;   // the parachute (CHUTE): falling free until he opens it
+    if ((!D.ground || slung) && agl > 3) p.safeFall = !s.chute;   // (a short drop off an aircraft never hurts; a parachute left shut does)
   }
 
   switchSeat(p) {
@@ -2784,6 +2786,11 @@ export class Game {
     return !!q && q.path.drop[1] > q.path.drop[0] && (this.tick - q.tick0) / TICK_RATE < q.path.drop[1];
   }
 
+  // the airship (shared/airship.js): over the combat area, or there within SHIP_JUMP.soon s, either side may deploy from it. With the
+  // transport planes (AIRDROP=0 turns both off); never in a strike round, whose sides have their own ways in
+  shipCourse() { if (this.ship?.map !== this.map) this.ship = { map: this.map, C: airshipCourse(this.map) }; return this.ship.C; }
+  airshipOpen() { return !!this.airdrop && !this.strike && this.phase === 0 && !!this.shipCourse() && shipWait(this.map, this.shipCourse(), this.tick / TICK_RATE) <= SHIP_JUMP.soon; }
+
   spawn(p, choice) {
     p.callout = null; p.deathPos = null;
     if (choice === AIRDROP_SPAWN) this.callPass(p.team);   // (none on its way: one musters now)
@@ -2794,7 +2801,17 @@ export class Game {
       const o = rampAt(q.path, t);
       this.deployAt(p, o.x, o.y, o.z, o.yaw);
       const s = p.s;
-      s.onGround = 0; s.chute = 1; s.vx = o.hx * PASS.push; s.vz = o.hz * PASS.push; s.vy = 0;   // out of the door, falling free: the parachute opens on its own (CHUTE)
+      s.onGround = 0; s.chute = 3; s.vx = o.hx * PASS.push; s.vz = o.hz * PASS.push; s.vy = 0;   // out of the door, falling free until he opens his parachute (CHUTE)
+      return;
+    }
+    if (choice === AIRSHIP_SPAWN && this.airshipOpen()) {   // from the airship's cabin, once it's over the battlefield: one at a time
+      const t = this.tick / TICK_RATE, o = airshipAt(this.shipCourse(), t);
+      if (!shipOver(this.map, o) || this.tick < (this.shipNext[p.team] || 0)) return;   // (on its way: held)
+      this.shipNext[p.team] = this.tick + Math.round(SHIP_JUMP.every * TICK_RATE);
+      const d = shipDoor(o, p.team);
+      this.deployAt(p, d.x, d.y, d.z, o.yaw);
+      const s = p.s;
+      s.onGround = 0; s.chute = 3; s.vx = d.vx; s.vz = d.vz; s.vy = 0;
       return;
     }
     if (choice === TRAIN_SPAWN && this.holds.some((h) => h.owner === p.team)) {   // aboard the armoured train its side holds: on a wagon's deck, inside its walls

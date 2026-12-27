@@ -10,10 +10,13 @@ import { BIOMES, biomeOf } from '../../shared/biomes.js';
 import { BASE_MAPS, SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName, seededLevel } from '../../shared/levels.js';
 import { checkMap, LIMITS } from '../../server/mapcheck.js';
 import { mapFileOf, MAX_FILE } from '../../server/library.js';
-import { openBase, applyOp, compile, readEdits, Refused, OWNER, roadFit, streetFit, baseHouse } from './model.js';
+import { VER, openBase, applyOp, compile, readEdits, Refused, OWNER, roadFit, streetFit, baseHouse, baseWidth } from './model.js';
 import { CATALOGUE, catalogueHouse, shapeOf } from './houses.js';
 import { MARKS, CELL as MARK_CELL, catalogueMark } from './marks.js';
 import { MOVES, pivotOf } from './things.js';
+import { PIECES, STEP as PIECE_STEP, pieceOf, rectOfPiece } from './pieces.js';
+import { PAINTS } from './paint.js';
+import { lookOf } from '../../shared/barrels.js';
 import { liveMap } from '../../shared/map.js';
 import { routeToFlag } from '../../server/routes.js';
 
@@ -125,7 +128,8 @@ export class Doc {
     const D = compile(base, edits), owners = ownersOf(base, edits, D), bytes = sealed(D, key, withEdits(rules, edits));
     // the check (the game's, as for a saved map: ~50 ms) is made when first asked for, so an edit is shown first
     let wrong;
-    return { bytes, data: decodeMap(bytes), owners, get checked() { return wrong !== undefined; }, get wrong() { return (wrong ??= checkMap(() => decodeMap(bytes), key)); } };
+    const found = { place: null };
+    return { bytes, data: decodeMap(bytes), owners, found, get checked() { return wrong !== undefined; }, get wrong() { return (wrong ??= checkMap(() => decodeMap(bytes), key, found)); } };
   }
 
   // would it go there? nothing changes
@@ -150,11 +154,15 @@ export class Doc {
   edit(op) {
     const t = this.tried, same = t && t.rev === this.rev && t.op === JSON.stringify(op);
     this.tried = null;
+    const had = new Set(this.edits.added.map((a) => a.uid));
     if (same) this.take(t.edits, t.built);
     else this.take(applyOp(this.base, this.edits, op));
     this.past.push(this.before); this.pastLabels.push(describe(op));
     if (this.past.length > HISTORY) { this.past.shift(); this.pastLabels.shift(); }
     this.future.length = 0; this.futureLabels.length = 0;
+    // a flag's own crate moved is a crate put down from now on: by what name (the page keeps it picked)
+    const moved = (op.kind === 'batch' ? op.ops : [op]).filter((o) => o.do === 'move' && /^crate:/.test(o.uid ?? '')), made = moved.length ? this.edits.added.filter((a) => a.piece === 'ammo' && !had.has(a.uid)) : [];
+    this.became = Object.fromEntries(moved.map((o, k) => [o.uid, made[k].uid]));
   }
   undo() { this.jump(-1); }
   redo() { this.jump(1); }
@@ -205,7 +213,7 @@ export class Doc {
       if (P?.format !== PROJECT.format || P.version !== PROJECT.version) throw new Error('not a project this editor reads');
       slug = P.slug && isSavedMap(`map:${P.slug}`) ? P.slug : null; now = slug && read(mapFileOf(keyOf(slug), this.dir));
       if (now) try { stood = decodeMap(now).vehicleSpawns; } catch { /* the saved map can't be read: the work kept still can */ }
-      base = encodeMap(P.base); edits = readEdits(openBase(base, stood), P.edits);
+      base = encodeMap(P.base); edits = { ...readEdits(openBase(base, stood), P.edits), ver: VER };   // (unsaved work needn't make a map that's been saved: made as edits are now)
     } catch (e) { throw new Refused(`the work kept can’t be read: ${e.message}`); }
     this.begin(base, { origin: readOrigin(P.origin), edits, slug, disk: now ? sha(now) : null, note: `recovered from ${new Date(P.time).toLocaleString()}: not saved yet`, stood });
     this.savedEdits = null;   // (unsaved work)
@@ -245,13 +253,13 @@ export class Doc {
 
   // quick: without the check if it isn't made yet (checking: true; the page asks again)
   state({ quick = false } = {}) {
-    const D = this.built.data, e = this.edits, check = quick && !this.built.checked ? { checking: true } : { wrong: this.built.wrong };
+    const D = this.built.data, e = this.edits, check = quick && !this.built.checked ? { checking: true } : { wrong: this.built.wrong, place: this.built.found.place };
     const added = (p) => p.from < 0;
     return {
       rev: this.rev, key: this.key, slug: this.slug, gone: e.gone.length, moved: Object.keys(e.at).length, added: e.added.length, name: D.name, biome: D.biome, size: D.size, half: D.half, playBound: D.playBound,
       ...withEdits(this.rules, e), origin: this.origin, note: this.note, ...check, dirty: this.dirty, canUndo: this.past.length > 0, canRedo: this.future.length > 0, history: { past: this.pastLabels.slice(-40), future: this.futureLabels.slice(-40) },
-      flags: D.flags.map((f, i) => ({ letter: f.name, title: f.title, x: f.x, y: f.y, z: f.z, level: e.flags[i].level, added: added(e.flags[i]) })),
-      hqs: D.hqs.map(({ x, y, z }) => ({ x, y, z })),
+      flags: D.flags.map((f, i) => ({ letter: f.name, title: f.title, x: f.x, y: f.y, z: f.z, level: e.flags[i].level, added: added(e.flags[i]), bare: e.flags[i].bare?.length ?? 0 })),
+      hqs: D.hqs.map(({ x, y, z }, i) => ({ x, y, z, bare: e.hqs[i].bare?.length ?? 0 })),
       spawns: e.spawns.map((v) => ({ type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: v.field, added: added(v) })),
     };
   }
@@ -264,8 +272,9 @@ function ownersOf(base, edits, D) {
     if (uid === undefined || uid === null) return -1;
     if (!index.has(uid)) {
       index.set(uid, uids.length); uids.push(uid);
-      const o = base.objects.byUid.get(uid), added = edits.added.find((a) => a.uid === uid);
-      info.push({ uid, kind: o?.kind ?? (added.mark ? 'mark' : 'house'), label: o?.label ?? (added.mark ? MARKS[added.mark].name : added.house ? CATALOGUE[added.house].name : base.objects.byUid.get(added.copy).label), ...(added?.house && { house: added.house }), ...(added?.mark && { mark: added.mark }), ...(added?.copy && { copy: added.copy }), b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] });
+      const o = base.objects.byUid.get(uid), added = edits.added.find((a) => a.uid === uid), crate = /^crate:([fh])(\d+)/.exec(uid);
+      if (crate) { info.push({ uid, kind: 'piece', label: PIECES.ammo.name, piece: 'ammo', of: { kind: crate[1] === 'f' ? 'flag' : 'hq', i: Number(crate[2]) }, b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] }); return uids.length - 1; }   // (a flag's or an HQ's own)
+      info.push({ uid, kind: o?.kind ?? (added.piece ? 'piece' : added.mark ? 'mark' : 'house'), label: o?.label ?? (added.piece ? PIECES[added.piece].name : added.mark ? MARKS[added.mark].name : added.house ? CATALOGUE[added.house].name : base.objects.byUid.get(added.copy).label), ...(added && { added: true }), ...(added?.piece && { piece: added.piece, ...(added.len && { len: added.len }) }), ...(added?.house && { house: added.house }), ...(added?.mark && { mark: added.mark }), ...(added?.copy && { copy: added.copy }), b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] });
     }
     return index.get(uid);
   };
@@ -273,7 +282,7 @@ function ownersOf(base, edits, D) {
   const tomb = (b) => b.min[1] === -99 && b.max[1] === -98.99, dormant = new Set(D.dormant);
   const boxes = D.boxes.map((b, id) => {
     if (tomb(b)) return -1;
-    const k = idOf(id < base.boxCount ? base.objects.list[base.objects.ofBox[id]]?.uid : b[OWNER]);
+    const k = idOf(id < base.boxCount ? base.objects.list[base.objects.ofBox[id]]?.uid ?? b[OWNER] : b[OWNER]);
     if (k >= 0 && !dormant.has(id)) grow(k, ...b.min, ...b.max);   // (a mast's fall paths lie dormant: not its outline)
     return k;
   });
@@ -281,7 +290,7 @@ function ownersOf(base, edits, D) {
   for (const name of ['bushes', 'props', 'wires', 'plots']) {
     lists[name] = D[name].map((e) => {
       const own = e[OWNER], k = idOf(typeof own === 'number' ? base.objects.list[own]?.uid : own);
-      if (k >= 0) { const r = name === 'plots' ? Math.hypot(e.hx, e.hz) : name === 'wires' ? 2 : (e.r ?? 0.4); grow(k, e.x - r, e.y ?? 0, e.z - r, e.x + r, (e.y ?? 0) + (e.h ?? 1), e.z + r); }
+      if (k >= 0) { const r = name === 'plots' ? Math.hypot(e.hx, e.hz) : name === 'wires' ? 2.3 : (e.r ?? 0.4); grow(k, e.x - r, e.y ?? 0, e.z - r, e.x + r, (e.y ?? 0) + (e.h ?? 1), e.z + r); }
       return k;
     });
   }
@@ -300,11 +309,23 @@ function ownersOf(base, edits, D) {
     const added = edits.added.find((a) => a.uid === o.uid), M = catalogueMark(added.mark, added.seed, base.biome, openBase);
     o.at = added.at; o.pivot = M.centre; o.home = M.bounds; o.move = { step: MARK_CELL, turns: false, free: false };
   }
+  for (const o of info) {   // a fence, coil, light or pole put down: any angle, its outline as it lies (deg0, or the page draws the box round it)
+    if (o.kind !== 'piece') continue;
+    const a = edits.added.find((q) => q.uid === o.uid) ?? { piece: o.piece, at: crateAt(D, o.uid) };
+    o.at = a.at; o.pivot = [0, 0]; o.home = rectOfPiece(a); o.deg0 = 0; o.move = { step: PIECE_STEP, turns: true, free: true };
+  }
   for (const o of info) {   // everything else that moves: its step, whether it turns, where it was
     const b = base.objects.byUid.get(o.uid), rule = b && MOVES[b.kind];
     if (!rule) continue;
     o.move = { step: rule.step, turns: !!rule.turns || !!b.free, free: !!b.free }; o.at = edits.at[o.uid] ?? (b.free ? { dx: 0, dz: 0, deg: 0 } : { dx: 0, dz: 0, turns: 0 });
     o.pivot = pivotOf(b, rule.step); o.home = [b.x0, b.z0, b.x1, b.z1];
+    const slim = pieceOf(base.live, b);
+    if (slim) {   // a fence, coil, light or pole of the map's own: its outline and its knob the way it lies (deg0), and what a copy of it is
+      const R = PIECES[slim.piece].rect, [x, z] = o.pivot;
+      o.home = [x + R[0], z + R[1], x + R[2], z + R[3]]; o.deg0 = o.knob = slim.deg; o.like = slim.piece;
+    }
+    const drum = b.kind === 'prop' && b.lists.props?.length === 1 ? base.live.props[b.lists.props[0]] : null;
+    if (drum?.t === 'barrel') o.look = edits.looks[o.uid] ?? lookOf(drum);
     if (b.kind === 'field') {   // its own rectangle, turned about its middle (deg0: how it lies at home)
       const p = base.live.plots[b.lists.plots[0]];
       o.pivot = [p.x, p.z]; o.home = [p.x - p.hx, p.z - p.hz, p.x + p.hx, p.z + p.hz]; o.deg0 = Math.atan2(-p.uz, p.ux) * 180 / Math.PI;
@@ -319,7 +340,10 @@ function ownersOf(base, edits, D) {
   const m = liveMap(decodeMap(encodeMap(D)));
   // a map's own road: the points it's edited by (its first drag makes it a new road), or why it can't be
   const baseFit = (id) => { const k = /^base:(\d+)$/.exec(id)?.[1]; if (k === undefined) return {}; const f = roadFit(base, Number(k)); return typeof f === 'string' ? { fixed: f } : { fit: f }; };
-  const roads = D.roads.map((r) => ({ id: r[OWNER], pts: r.pts.filter((_, k) => k % 2 === 0 || k === r.pts.length - 1), path: !!r.path, infantry: !!r.infantry, track: !!r.track, ctrl: edits.roads.find((q) => q.uid === r[OWNER])?.ctrl ?? null, ...baseFit(r[OWNER]) }));
+  // how wide its bridges are (width), on a road that has any: the whole road's, split at a junction or not
+  const spanned = new Set(D.roads.filter((r) => r.bridges.length).map((r) => r[OWNER]));
+  const widthOf = (id) => (spanned.has(id) ? { width: edits.wide[id] ?? baseWidth(base, id) } : {});
+  const roads = D.roads.map((r) => ({ id: r[OWNER], ...widthOf(r[OWNER]), pts: r.pts.filter((_, k) => k % 2 === 0 || k === r.pts.length - 1), path: !!r.path, infantry: !!r.infantry, track: !!r.track, ctrl: edits.roads.find((q) => q.uid === r[OWNER])?.ctrl ?? null, ...baseFit(r[OWNER]) }));
   // the town's streets, listed with the roads (picked, taken away and reshaped the same way): street: true, half its width
   for (const st of D.town?.streets ?? []) {
     const id = st[OWNER], k = /^town:(\d+)$/.exec(id)?.[1], f = k === undefined ? null : streetFit(base, Number(k));
@@ -330,18 +354,29 @@ function ownersOf(base, edits, D) {
   return { uids, info, boxes, ...lists, roads, routes };
 }
 
+// where a flag's or an HQ's own ammo crate stands, as a piece put down there would be placed
+function crateAt(D, uid) {
+  const b = D.boxes.find((q) => q[OWNER] === uid), f = b.fr === undefined ? null : D.frames[b.fr], to = (v) => Math.round(v * 20) / 20;
+  const deg = f ? Math.round(f.yaw * 180 / Math.PI) : b.max[0] - b.min[0] > b.max[2] - b.min[2] ? 0 : 90;
+  return { dx: to((b.min[0] + b.max[0]) / 2), dz: to((b.min[2] + b.max[2]) / 2), deg: (deg % 360 + 360) % 360 };
+}
 // a step of the history, in a few words
 function describe(op) {
   if (op.kind === 'batch') {
     const tools = new Set(op.ops.map((o) => (o.kind === 'ground' ? o.tool : null)));
-    return tools.size === 1 && !tools.has(null) ? `${[...tools][0]} brush` : op.ops.every((o) => o.do === 'move') ? `move ${op.ops.length}` : op.ops.every((o) => o.do === 'remove') ? `take ${op.ops.length} away` : `${op.ops.length} at once`;
+    return tools.size === 1 && !tools.has(null) ? `${[...tools][0]} brush` : op.ops.every((o) => o.do === 'move') ? `move ${op.ops.length}` : op.ops.every((o) => o.do === 'remove') ? `take ${op.ops.length} away`
+      : op.ops.every((o) => o.kind === 'piece' && o.piece === op.ops[0].piece) ? `${op.ops.length} x ${PIECES[op.ops[0].piece]?.name.toLowerCase()}` : `${op.ops.length} at once`;
   }
   if (op.kind === 'ground') return `${op.tool} brush`;
-  if (op.kind === 'paint') return `${op.do === 'put' ? 'put down' : op.do} ${op.what === 'all' ? 'everything' : String(op.what).replace(/^\w+:/, '')}`;
+  if (op.kind === 'paint') return `${op.do === 'put' ? 'put down' : op.do} ${op.what === 'all' ? 'everything' : PAINTS.find((p) => p.key === op.what)?.name.toLowerCase() ?? op.what}`;
   if (op.kind === 'level') return op.tickets !== undefined ? 'tickets' : op.bots !== undefined ? 'bots' : op.strike !== undefined ? 'strike settings' : 'vehicle return times';
   if (op.kind === 'house') return op.copy ? 'copy a house' : `new ${CATALOGUE[op.house]?.name.toLowerCase() ?? 'house'}`;
+  if (op.kind === 'piece') return `new ${PIECES[op.piece]?.name.toLowerCase() ?? 'piece'}`;
   if (op.kind === 'mark') return `new ${MARKS[op.mark]?.name.toLowerCase() ?? 'landmark'}`;
-  const what = op.kind === 'object' ? String(op.uid).replace(/:\d+$/, '').replace(/^base$/, 'road') : op.kind === 'road' && op.street ? 'street' : op.kind;
+  if (op.do === 'width') return 'bridge width';
+  if (op.do === 'length') return 'jetty length';
+  if (op.do === 'crates') return 'own ammo crates back';
+  const what = /^crate:/.test(op.uid ?? '') ? 'ammo crate' : op.kind === 'object' ? String(op.uid).replace(/:\d+$/, '').replace(/^base$/, 'road') : op.kind === 'road' && op.street ? 'street' : op.kind;
   return `${{ add: 'new', remove: 'take away', move: 'move', turn: 'turn', set: 'change', home: 'send home', adopt: 'reshape', restore: 'put back' }[op.do] ?? op.do} ${what}`;
 }
 // A base whose land beyond the square isn't the generator's (a map saved before the skirt, or worked out at load from

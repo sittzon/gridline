@@ -1,7 +1,10 @@
 // An airship over the battlefield (AIRSHIP): a 110 m rigid airship patrolling high over the map on a wide figure 8 -
 // out over one side, back across the middle, out over the other - as an observation ship would loiter, out of reach of
-// anything that flies in the battle. Scenery only: where it is comes from the map and the server's clock (airshipAt),
-// so every client draws it in the same place; nothing collides with it, the server never thinks about it.
+// anything that flies in the battle. Where it is comes from the map and the server's clock (airshipAt), so every client draws
+// it in the same place; nothing collides with it. While it's over the combat area soldiers may deploy from its cabin and
+// parachute down (AIRSHIP_SPAWN: shipOver, shipWait, shipDoor).
+
+import { SHIP_JUMP } from './constants.js';
 
 // alt: its height over the map's middle ground (alpine: over the peaks); a: the figure 8's half-length, b: each loop's
 // width (m); off: how far its middle may sit from the map's (from the seed); speed (m/s); bank: how far it leans into the turn (radians);
@@ -48,4 +51,21 @@ export function airshipAt(C, t, out = {}) {
   const cross = vx * az - vz * ax, v = Math.hypot(vx, vz), curv = cross / (v * v * v);
   out.roll = -A.bank * Math.max(-1, Math.min(1, curv * 300)) + Math.sin(t * 0.09 + 1) * 0.01;
   return out;
+}
+
+// is it over the combat area (o: airshipAt's)
+export function shipOver(map, o) {
+  const b = (map.playBound ?? map.half) - SHIP_JUMP.inside;
+  return Math.abs(o.x) <= b && Math.abs(o.z) <= b;
+}
+// s until it's over the combat area (0: it is); over: until it has left it. Looked at a second at a time, `most` s ahead (Infinity: not within them)
+const look = {};
+export function shipWait(map, C, t, over = false, most = SHIP_JUMP.soon + 1) {
+  for (let s = 0; s <= most; s++) if (shipOver(map, airshipAt(C, t + s, look)) !== over) return s;
+  return Infinity;
+}
+// where a side's soldiers leave it: beside its cabin, a side each, with its own way on -> { x, y, z, vx, vz }
+export function shipDoor(o, team) {
+  const J = SHIP_JUMP, c = Math.cos(o.yaw), s = Math.sin(o.yaw), side = team ? J.side : -J.side;
+  return { x: o.x + c * side - s * J.ahead, y: o.y - J.under, z: o.z - s * side - c * J.ahead, vx: -s * AIRSHIP.speed, vz: -c * AIRSHIP.speed };
 }

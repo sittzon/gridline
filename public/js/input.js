@@ -11,7 +11,7 @@ export { PAD };
 // Each row: [action, keyboard keys, gamepad buttons (standard mapping indices, PAD below; 'LS'/'RS' = the sticks)].
 export const CONTROLS = [
   ['On foot', [
-    ['Move', ['W', 'A', 'S', 'D'], ['L-stick']], ['Look', ['Mouse'], ['R-stick']], ['Sprint', ['Shift'], [10]], ['Jump · vault or climb a low wall', ['Space'], [0]], ['Crouch · slide (while sprinting)', ['C', 'Ctrl'], [1]], ['Prone', ['Z'], [11]],
+    ['Move', ['W', 'A', 'S', 'D'], ['L-stick']], ['Look', ['Mouse'], ['R-stick']], ['Sprint', ['Shift'], [10]], ['Jump · vault or climb a low wall · open the parachute', ['Space'], [0]], ['Crouch · slide (while sprinting)', ['C', 'Ctrl'], [1]], ['Prone', ['Z'], [11]],
     ['Lean left · right (on a pad: while aiming, click again to straighten)', ['Alt', 'A', 'D'], [6, 10, 11]],
     ['Fire', ['LMB'], [7]], ['Aim down sights', ['RMB'], [6]], ['Reload', ['R'], [2]], ['Grenade', ['G'], [5]],
     ['Rifle · launcher · knife · pistol', ['1', '2', '3', '4'], [3]], ['Gadget: smoke (rifleman) · first aid kit (medic) · AT mine (engineer)', ['Q'], [13]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
@@ -220,7 +220,7 @@ export class Input extends InputDevices {
       if ((k.has('KeyA') && !alt) || k.has('ArrowLeft')) mx -= 1;
       if (alt && k.has('KeyA')) buttons |= BTN.LEAN_L;
       if (alt && k.has('KeyD')) buttons |= BTN.LEAN_R;
-      if (k.has('Space')) buttons |= BTN.JUMP;
+      if (k.has('Space') || this.pressed.has('Space')) buttons |= BTN.JUMP;   // (or tapped since the last frame: down and up within a slow one, it had been lost - and with it a parachute)
       if (!this.toggleRun && (k.has('ShiftLeft') || k.has('ShiftRight'))) buttons |= BTN.SPRINT;
       if (k.has('ControlLeft') || this.crouchToggle) buttons |= BTN.CROUCH;
       if (this.proneToggle) buttons |= BTN.PRONE;

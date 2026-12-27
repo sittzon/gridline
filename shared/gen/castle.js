@@ -18,7 +18,7 @@ import { frameAbout, worldBounds, toWorldX, toWorldZ } from '../frames.js';
 const COL = 2, HP = { block: 320, merlon: 110, rubble: 120 };
 
 export function castleBuilder(ctx) {
-  const { addBox, boxes, heightAt, KIND, rects, seed, frames } = ctx;
+  const { addBox, boxes, heightAt, KIND, rects, seed, frames, heights, N, CELL, HALF, lowered } = ctx;   // (lowered: [node, by] the ground to let down once everything's been put down)
   const rr = mulberry32((seed ^ 0x27d4eb2f) >>> 0);   // (the rubble's own stream)
   const clear = [];   // [x0, z0, x1, z1] in the world: passages, doorways and stairs no rubble falls in
   const inClear = (x, z) => clear.some((r) => x > r[0] && x < r[2] && z > r[1] && z < r[3]);
@@ -339,7 +339,7 @@ export function castleBuilder(ctx) {
     // an observation tower of the last war built onto the stack's seaward side (after Pleinmont's MP3): concrete,
     // three levels and a roof, a stair round its inside, a slit across each seaward face on every level
     if (O.obs) obsTower(O.obs);
-    if (O.stair?.flights) switchStair(O.stair); else if (O.stair) cutStair(O.stair);
+    if (O.stair) switchStair(O.stair);
     if (O.landing) landing(O.landing, O.hut, O.crane);
   }
 
@@ -380,40 +380,90 @@ export function castleBuilder(ctx) {
     clearL(F, -3, 1.5, 0.5, 5.5);
   }
 
-  // the rock-cut stair from the landing up to the stack's top: S = { x, z (its foot), dir (radians: its way up), n,
-  // y0 (its foot's tread), rise, run, w }; a low parapet on its open side where the rock falls away
-  function cutStair(S) {
-    const ux = Math.cos(S.dir), uz = Math.sin(S.dir), w = S.w ?? 2.4, rise = S.rise ?? 0.42, run = S.run ?? 0.55;
-    const F = frameOf(S.x - uz * -w / 2, S.z + ux * -w / 2, ux, uz);   // (its middle line on (x, z))
-    for (let k = 0; k < S.n; k++) {
-      const a = k * run, b = a + run, top = S.y0 + rise * (k + 1), g = lowestL(F, a, 0, b, w);
-      if (g < top - 0.05) fixed(F, a, g - 0.4, 0, b, top, w);
-      for (const [z0, z1] of [[-0.55, 0], [w, w + 0.55]]) {   // the parapet: on either side where the rock is lower than the tread
-        const gs = lowestL(F, a, z0, b, z1);
-        if (gs < top - 0.5) fixed(F, a, gs - 0.4, z0, b, top + 0.85, z1);
-      }
-    }
-    clearL(F, -1, -1, S.n * run + 1, w + 1);
-    keepOut(F, 0, -0.6, S.n * run, w + 0.6);
-  }
-
-  // a switchback stair up the face: S = { flights: [cutStair's], landings: [{ x, z, dir, len, y, w }] }; each landing
-  // a stone floor where the rock under it isn't flat at its height, a parapet where the rock falls away beside it
+  // The stair up the stack's face from the landing (S: OUTLOOK_STAIR in shared/levels.js): flights to and fro along x, each
+  // one band further in than the last, a landing at each turn. Its frame: a along x from the foot, b into the cliff from
+  // the first parapet's outer face.
+  // **Nothing stands in the way:** a wall runs only where a side is open - each flight's outer edge, the landings' outer
+  // sides - and is left out across every turn. A flight is walked as one smooth slope through the middle of its treads
+  // (`ramp` over the whole flight, so its sections agree: boxTop in map.js), as a bridge's deck is; the client draws the
+  // treads on it and the parapets' slanting tops (drawStair in main.js); a box is only its bound
   function switchStair(S) {
-    for (const f of S.flights) cutStair(f);
-    for (const Ld of S.landings) {
-      const ux = Math.cos(Ld.dir), uz = Math.sin(Ld.dir), F = frameOf(Ld.x + uz * Ld.w / 2, Ld.z - ux * Ld.w / 2, ux, uz);
-      for (let a = -0.3; a < Ld.len; a += 1) {
-        const b = Math.min(Ld.len + 0.3, a + 1), g = lowestL(F, a, 0, b, Ld.w);
-        if (g < Ld.y - 0.05) fixed(F, a, g - 0.4, 0, b, Ld.y, Ld.w);
-        for (const [z0, z1] of [[-0.55, 0], [Ld.w, Ld.w + 0.55]]) {
-          const gs = lowestL(F, a, z0, b, z1);
-          if (gs < Ld.y - 0.5) fixed(F, a, gs - 0.4, z0, b, Ld.y + 0.85, z1);
-        }
-      }
-      clearL(F, -1, -1, Ld.len + 1, Ld.w + 1);
-      keepOut(F, 0, -0.6, Ld.len, Ld.w + 0.6);
+    const { L, H, band: B, wall: W, land: D, dir, into } = S, rise = H / S.steps, run = L / S.steps, last = S.flights - 1;
+    const X = (a) => S.x + dir * a, Z = (b) => S.z + into * b, F = { ox: 0, oz: 0, c: 1, s: 0, fr: -1 };
+    const box = (a0, b0, a1, b1, y0, y1) => boxes[fixed(F, X(a0), y0, Z(b0), X(a1), y1, Z(b1))];
+    const yOf = (k) => S.y + k * H, foot = -(S.sunk + 0.5) * run;
+    // the slope of flight k: its height at a, level past its ends (the first flight's runs on down into the ground)
+    const line = (k) => {
+      const up = k % 2 === 0, s0 = k === 0 ? foot : -run / 2, s1 = L - run / 2, y0 = k === 0 ? S.y - S.sunk * rise : yOf(k), y1 = yOf(k + 1);
+      return { a0: up ? s0 : L - s0, a1: up ? s1 : L - s1, y0, y1, at: (a) => y0 + (y1 - y0) * clamp(((up ? a : L - a) - s0) / (s1 - s0), 0, 1) };
+    };
+    const ramp = (b, Q, dy) => {
+      const u0 = X(Q.a0), u1 = X(Q.a1), y0 = Q.y0 + dy, y1 = Q.y1 + dy;
+      b.ramp = u0 < u1 ? { alongX: true, ua: u0, ub: u1, ya: y0, yb: y1 } : { alongX: true, ua: u1, ub: u0, ya: y1, yb: y0 };
+      return b;
+    };
+    // The rock where it comes up through the way is let down just enough: of the nodes round a spot, those over it
+    // alone, each by its share. Only noted here (`lowered`) and done when everything else has been put down (generateMap's
+    // end), so that nothing else on the map stands anywhere new for it
+    const down = new Map(), nodes = [0, 0, 0, 0], share = [0, 0, 0, 0];
+    const cell = (x, z) => {
+      const u = (x + HALF) / CELL, v = (z + HALF) / CELL, i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
+      nodes[0] = j * N + i; nodes[1] = nodes[0] + 1; nodes[2] = nodes[0] + N; nodes[3] = nodes[2] + 1;
+      if (fu + fv <= 1) { share[0] = 1 - fu - fv; share[1] = fu; share[2] = fv; share[3] = 0; } else { share[0] = 0; share[1] = 1 - fv; share[2] = 1 - fu; share[3] = fu + fv - 1; }   // (the ground's own triangles: shared/ground.js)
+    };
+    const ground = (x, z) => { cell(x, z); let h = heightAt(x, z); for (let q = 0; q < 4; q++) h -= (down.get(nodes[q]) ?? 0) * share[q]; return h; };
+    const under = [];
+    for (let k = 0; k <= last; k++) {
+      const Q = line(k), a0 = k % 2 ? -D : L, y = yOf(k + 1);
+      for (let b = k * B; b <= (k + 1) * B + 0.01; b += 0.2) for (let a = 0; a <= L + 0.01; a += 0.2) under.push([X(a), Z(b), Q.at(a) - 0.12]);
+      for (let b = k * B; b <= Math.min(k + 2, S.flights) * B + 0.01; b += 0.2) for (let a = a0; a <= a0 + D + 0.01; a += 0.2) under.push([X(a), Z(b), y - 0.08]);
     }
+    for (let pass = 0, over = true; over && pass < 200; pass++) {
+      over = false;
+      for (const [x, z, top] of under) {
+        const e = ground(x, z) - top;
+        if (e <= 0.002) continue;
+        over = true;
+        let sum = 0;
+        const up = nodes.map((n, q) => { const h = heights[n] - (down.get(n) ?? 0) - top, w = h > 0 ? share[q] * h : 0; sum += w * share[q]; return w; });
+        up.forEach((w, q) => { if (w) down.set(nodes[q], (down.get(nodes[q]) ?? 0) + e * w / sum); });
+      }
+    }
+    for (const [n, d] of down) lowered.push([n, d]);
+    const low = (a0, b0, a1, b1) => { let g = Infinity; for (const p of [0, 0.5, 1]) for (const q of [0, 0.5, 1]) g = Math.min(g, ground(X(a0 + (a1 - a0) * p), Z(b0 + (b1 - b0) * q))); return g - 0.4; };
+    // how far in from b the way's floor runs until the rock stands over it (at most `most` m)
+    const inTo = (a0, a1, b, y, most) => { let e = b; while (e < b + most && Math.min(ground(X(a0), Z(e)), ground(X((a0 + a1) / 2), Z(e)), ground(X(a1), Z(e))) < y) e += 0.1; return e; };
+    const TOP = 0.95;
+    // what's level - a landing's floor, a wall along it, a square post at a corner - has a flat slope, so it's drawn as the flights
+    // are. Walls and posts are flush on the side people walk, so nobody catches on them; a post stands proud on the outer sides alone
+    const level = (b, stair) => { b.ramp = { alongX: true, ua: b.min[0], ub: b.max[0], ya: b.max[1], yb: b.max[1] }; if (stair) b.stair = true; };
+    const wall = (a0, b0, a1, b1, y) => level(box(a0, b0, a1, b1, low(a0, b0, a1, b1), y + TOP));
+    const post = (a0, b0, a1, b1, y) => level(box(a0, b0, a1, b1, low(a0, b0, a1, b1), y + 1.2));
+    const P = 0.12;
+    for (let k = 0; k <= last; k++) {
+      const Q = line(k), up = k % 2 === 0, b0 = k * B, b1 = b0 + B, from = up ? (k === 0 ? foot + run / 2 : 0) : L - (k === 0 ? foot + run / 2 : 0), to = up ? L : 0, way = up ? 1 : -1;
+      const n = Math.round(Math.abs(to - from) / run / 2);   // (sections of two treads)
+      for (let i = 0; i < n; i++) {
+        const p = from + (to - from) * i / n, q = from + (to - from) * (i + 1) / n, y = Math.max(Q.at(p), Q.at(q));
+        const deep = k === last ? inTo(p, q, b1, y + 0.1, 1.2) : b1;
+        const t = ramp(box(p, b0 + W, q, deep, Math.min(low(p, b0 + W, q, deep), y - 0.6), y), Q, 0); t.stair = true;
+        ramp(box(p, b0, q, b0 + W, Math.min(low(p, b0, q, b0 + W), y - 0.6), y + TOP), Q, TOP);
+      }
+      // the landing past its top: the floor under this band and the next one's, walls on its open sides
+      const y = yOf(k + 1), l0 = up ? L : -D, l1 = l0 + D, inner = k === last ? b1 : b1 + B, end = up ? l1 : l0 - W, e0 = up ? end : end - P, e1 = e0 + W + P, p0 = k ? b0 : b0 - P;   // (the upper ones stand over the flight below: flush there too)
+      const back = k === last ? inTo(l0, l1, inner, y - 0.12, 1.6) : k % 2 ? inTo(l0, l1, inner, y + 0.1, 1.2) : inner;
+      for (let b = b0 + W; b < back - 0.01; b += 1.3) for (let a = l0; a < l1 - 0.01; a += D / 2) level(box(a, b, a + D / 2, Math.min(back, b + 1.3), low(a, b, a + D / 2, Math.min(back, b + 1.3)), y), true);
+      wall(l0, b0, l1, b0 + W, y);
+      wall(end, b0 + W, end + W, back, y);
+      post(e0, p0, e1, b0 + W, y);   // the outer corner, where the slope meets the level, the far end of the end wall
+      post(to - 0.2, p0, to + 0.2, b0 + W, y);
+      if (k % 2 || k === last) post(e0, back - 0.2, e1, back + 0.2, y);
+      if (k < last) post(to - (up ? 0.1 : 0.3), b1, to + (up ? 0.3 : 0.1), b1 + W, y);   // the newel: where the next flight's parapet starts, at the turn
+      if (k % 2 && ground(X(l0 + D / 2), Z(back + 0.3)) < y + 0.5) wall(l0, back, l1, back + W, y);
+      if (k === 0) post(from - 0.4, b0 - P, from, b0 + W, S.y - 0.35);
+    }
+    clearL(F, X(-D - 1), Z(-1), X(L + D + 1), Z((last + 1) * B + 1.5));
+    keepOut(F, X(-D), Z(0), X(L + D), Z((last + 1) * B + 0.6));
   }
 
   // the landing: a concrete jetty from the rock shelf out to sea (deck 1.5 m over the water, a solid mole down to the

@@ -34,6 +34,10 @@ export function boxTo(b, T) {
   const [x0, z0, x1, z1] = rect([b.min[0], b.min[2], b.max[0], b.max[2]], T);
   const out = { ...b, min: [x0, b.min[1] + T.dy, z0], max: [x1, b.max[1] + T.dy, z1] };
   if (b.frameAxis) out.frameAxis = flipAxis(b.frameAxis, T);
+  if (b.ramp) {   // (a stair's slope: its two ends carried)
+    const R = b.ramp, A = R.alongX ? point(R.ua, 0, T) : point(0, R.ua, T), B = R.alongX ? point(R.ub, 0, T) : point(0, R.ub, T), alongX = T.turns % 2 ? !R.alongX : R.alongX, i = alongX ? 0 : 1, turned = A[i] > B[i];
+    out.ramp = { alongX, ua: turned ? B[i] : A[i], ub: turned ? A[i] : B[i], ya: (turned ? R.yb : R.ya) + T.dy, yb: (turned ? R.ya : R.yb) + T.dy };
+  }
   return out;
 }
 export function propTo(p, T) {

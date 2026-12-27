@@ -15,6 +15,7 @@
     "tools": "node tools/hub.js",
     "editor": "node tools/editor/server.js",
     "save-map": "node tools/save-map.js",
+    "refresh-map": "node tools/editor/refresh.js",
     "bench": "node tools/bench-server.js",
     "bench-quality": "node tools/bench-quality.js",
     "sound-lab": "node tools/sound/server.js",

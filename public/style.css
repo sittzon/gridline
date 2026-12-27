@@ -373,6 +373,7 @@ html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .
 #prompt.veh { bottom: calc(22px + var(--safe-b)); }
 #prompt .a { display: inline-flex; gap: 7px; align-items: center; }
 #prompt .a.known { opacity: .7; }
+#prompt .a.now { color: var(--danger); font-weight: 800; animation: dropPulse .3s ease-in-out infinite alternate; }   /* (falling with the parachute shut and the ground near) */
 #prompt .info { color: var(--dim); letter-spacing: .12em; }
 #reloadHint { position: absolute; top: calc(50% + 44px); left: 50%; transform: translateX(-50%); font-size: 12px; letter-spacing: .24em; color: var(--accent); white-space: nowrap; }
 #coach { position: absolute; left: 50%; bottom: calc(96px + var(--safe-b)); transform: translateX(-50%); font-size: 12px; letter-spacing: .1em; color: var(--dim); display: flex; gap: 16px; white-space: nowrap; transition: opacity .6s; }
@@ -508,7 +509,7 @@ body.chatting #gl { filter: brightness(.88); }
 #attPick button { background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 4px 2px; font: 600 10px/1.2 var(--font); letter-spacing: .06em; border-radius: 2px; }
 #attPick button.on { border-color: var(--accent); background: rgba(242, 193, 78, .13); color: var(--accent); }
 #attPick .fixed { grid-column: span 3; color: var(--dim); font-size: 10px; }
-#weaponRole { margin: 6px 0 0; font-size: 11.5px; color: var(--dim); line-height: 1.4; min-height: 1.4em; }
+#weaponRole { margin: 6px 0 0; font-size: 11.5px; color: var(--dim); line-height: 1.4; min-height: 1.4em; flex: none; }   /* (two lines where it needs them: squeezed to one, the line under it ran into it) */
 #spawnList { display: flex; flex-direction: column; gap: 3px; height: clamp(150px, 26vh, 260px); overflow: auto; }   /* (a steady height: spawn points come and go as flags change hands, and the panel below mustn't jump) */
 #spawnList button { display: flex; align-items: center; gap: 10px; background: var(--panel-2); border: 1px solid transparent; color: var(--fg); padding: 6px 9px; font: 13px var(--font); letter-spacing: .06em; text-align: left; border-radius: 2px; }
 #spawnList button .sym { width: 20px; height: 20px; display: grid; place-items: center; font-weight: 800; font-size: 11px; border: 2px solid currentColor; border-radius: 2px; flex: none; }
