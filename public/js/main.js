@@ -1473,7 +1473,7 @@ const net = new Net({
   // menu stays live, and the renderer then starts without stalling behind the compiles
   mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : (earlyLine(), shadersSettled()).then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })]),
   status(state, attempt) {
-    if (state === 'open') { hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
+    if (state === 'open') { updates.check(); loadNewBuild(); hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is
     else if (state === 'reconnecting') hud.setConn({ kind: 'reconnecting', detail: `Reconnecting${attempt > 1 ? ` · attempt ${attempt}` : ''}…` });
     else if (state === 'connecting') hud.setConn({ kind: 'connecting', detail: 'Reaching the server…' });
@@ -1629,7 +1629,7 @@ const net = new Net({
       const was = G.inGame;
       if (was) clearGameScreen();
       $('#menu').hidden = false; $('#menuMsg').textContent = reason; hud.show(false); G.inGame = false; G.alive = false; G.deployRequested = false; document.exitPointerLock?.();
-      if (was) { net.join = null; setTimeout(() => { if (!G.inGame && net.state === 'fatal') { hud.setConn(''); net.close(); startSpectating(); } }, 300); }   // the title watches the open battle again
+      if (was) { net.join = null; setTimeout(() => { if (!G.inGame && net.state === 'fatal' && !loadNewBuild(true)) { hud.setConn(''); net.close(); startSpectating(); } }, 300); }   // the title watches the open battle again
     }
   },
 });
@@ -11566,6 +11566,8 @@ function leaveBattle() {
 function finishLeave() {
   G.toTitle = null;
   $('#menu').hidden = false; $('#menuMsg').textContent = '';
+  if (loadNewBuild(true)) return;
+  updates.check();
   G.holdView = performance.now();
   net.connect(titleName(), true);
 }
@@ -11996,7 +11998,28 @@ function updateReload() {
   });
 }
 
-registerWorker({ onUpdate: () => { if (!G.inGame) location.reload(); else hud.notice('UPDATE READY — RELOAD AFTER THIS ROUND', '#f2c14e', 6, 3); } });
+// A new build on the server while this page is open: loaded on the title, as soon as there is one or, found in a match, as
+// the player leaves it - never while they play, join, type or run a benchmark. Looked for every few minutes, when the
+// connection comes back (a deploy restarts the server) and when the page does (a phone's game had sat in the background
+// through a deploy and gone on into its next match on the old build, and stayed on it after).
+const updates = registerWorker({ onUpdate: () => {
+  newBuild = true;
+  if (G.inGame) hud.notice('UPDATE READY · LOADS WHEN YOU LEAVE THE MATCH', '#f2c14e', 6, 3);
+  loadNewBuild();
+} });
+let newBuild = false, typedAt = -1e9;
+document.addEventListener('input', () => { typedAt = performance.now(); }, true);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) updates.check(); });
+// left: just out of a match (the connection is still the match's: not someone joining). -> true: on its way (the title
+// needs no connection any more)
+function loadNewBuild(left = false) {
+  const joining = !left && !net.spectate && !['idle', 'fatal'].includes(net.state);
+  if (!newBuild || G.inGame || G.toTitle || joining) return false;
+  if (G.benching || performance.now() - typedAt < 10000) { setTimeout(loadNewBuild, 5000); return false; }
+  hud.setConn({ kind: 'update', detail: 'Updating to the new version…' });
+  location.reload();
+  return true;
+}
 if (self.GL_EARLY) self.GL_EARLY.watched = true;   // (from here registerWorker's onUpdate handles a takeover; early.js's watch stands down)
 // not a secure context (plain HTTP from another machine): the browser will never offer to install, so say why
 if (!isSecureContext) $('#installNote').hidden = false;

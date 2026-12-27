@@ -164,3 +164,32 @@ test('service worker: a page only ever gets the files of the build it was opened
     assert.equal((await w2.get('/lib.js')).body, 'export const n = 2;', "a plain address (a worker's script): this build's");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('page: a new build is noticed when asked, with a service worker or without, and once', async () => {
+  const { registerWorker, buildOf } = await import('../client/pwa.js');
+  const page = (n) => `<html><head><script type="importmap">{"imports":{"/js/a.js":"/js/a.js?v=${n}"}}</script><link rel="stylesheet" href="/style.css?v=${n}"></head>`;
+  assert.equal(buildOf('<html><script src="/js/a.js"></script>'), '', 'a dev server\'s');
+  assert.notEqual(buildOf(page(1)), buildOf(page(2)));
+  const keep = ['navigator', 'document', 'fetch', 'sessionStorage'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  const put = (k, value) => Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  try {
+    // no worker: the server's page against this one
+    let served = page(1), asked = 0, found = 0; const store = new Map();
+    put('navigator', {}); put('document', { documentElement: { outerHTML: page(1) + '<body>changed since</body>' } });
+    put('sessionStorage', { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) });
+    put('fetch', async () => { asked++; return { ok: true, text: async () => served }; });
+    const u = registerWorker({ every: 0, gap: 0, onUpdate: () => found++ });
+    u.check(); await tick(); assert.deepEqual([asked, found], [1, 0], 'the same build');
+    served = page(2); u.check(); await tick(); assert.equal(found, 1);
+    u.check(); await tick(); assert.equal(found, 1, 'told once: a reload that did not bring it is not repeated');
+    served = page(3); u.check(); await tick(); assert.equal(found, 2);
+    const slow = registerWorker({ every: 0, gap: 60000 }), n = asked; slow.check(); await tick(); assert.equal(asked, n, 'not again so soon');
+    // a worker: it is asked to look, and a takeover tells - but for the first install's
+    let updates = 0, change; const sw = { controller: null, addEventListener: (_, f) => { change = f; }, register: async () => ({ update: async () => { updates++; } }) };
+    put('navigator', { serviceWorker: sw }); found = 0;
+    const w = registerWorker({ every: 0, gap: 0, onUpdate: () => found++ }), before = asked; await tick();
+    w.check(); await tick(); assert.deepEqual([updates, asked], [1, before]);
+    change(); assert.equal(found, 0, 'the first install'); change(); assert.equal(found, 1, 'a deploy after it');
+  } finally { for (const [k, d] of keep) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+});

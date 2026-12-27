@@ -6,13 +6,36 @@
 // where there is no map.
 export const pinned = (path) => { try { return import.meta.resolve(path); } catch { return path; } };
 
-// Register the worker and check for a new build every `every` ms. onUpdate() runs when a new worker takes over a
-// page that already had one (a deploy while it was open; not the first install): reload now, or tell the player.
-export function registerWorker({ path = '/sw.js', every = 5 * 60 * 1000, onUpdate = null } = {}) {
-  if (!('serviceWorker' in navigator)) return;
-  const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register(path).then((reg) => { if (every) setInterval(() => reg.update().catch(() => {}), every); }).catch(() => {});
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) onUpdate?.(); });
+// Which build a page is of, by its text: the content tags the static host put into it (its import map and style
+// sheets). '' for one without (a dev server's).
+export const buildOf = (html) => [/<script type="importmap">([^<]*)<\/script>/.exec(html)?.[1] ?? '', ...[...html.matchAll(/href="([^"]+\.css\?v=[^"]+)"/g)].map((m) => m[1])].join(' ').trim();
+
+// Register the worker and look for a new build every `every` ms, and when the game asks: check() of what this returns,
+// for the moments one is likely (the connection back after a drop, the page back in view; at most every `gap` ms).
+// onUpdate() runs when a new worker takes over a page that already had one (a deploy while it was open; not the first
+// install): reload now, or tell the player and reload when they're done. Without a worker (plain http from another
+// machine, a certificate the browser doesn't trust) the server's page (`page`) is compared with this one instead, and
+// onUpdate() runs once for each build it finds there, kept in sessionStorage: a reload that didn't bring it isn't repeated.
+export function registerWorker({ path = '/sw.js', page = '/', every = 5 * 60 * 1000, gap = 20000, onUpdate = null } = {}) {
+  const sw = navigator.serviceWorker, KEY = 'engine.updateSeen';
+  let reg = sw ? undefined : null, last = performance.now();   // (undefined: not known yet; the page's own load has just looked)
+  const look = async () => {
+    if (reg === undefined) return;
+    if (reg) return void await reg.update();
+    const res = await fetch(page, { cache: 'no-store' }), theirs = res.ok ? buildOf(await res.text()) : '', ours = buildOf(document.documentElement.outerHTML);
+    if (!theirs || !ours || theirs === ours) return;
+    let seen = null;
+    try { seen = sessionStorage.getItem(KEY); sessionStorage.setItem(KEY, theirs); } catch {}
+    if (seen !== theirs) onUpdate?.();
+  };
+  const check = () => { const t = performance.now(); if (t - last < gap) return; last = t; look().catch(() => {}); };
+  if (sw) {
+    let had = !!sw.controller;
+    sw.addEventListener('controllerchange', () => { if (had) onUpdate?.(); had = true; });
+    sw.register(path).then((r) => { reg = r; }).catch(() => { reg = null; });
+  }
+  if (every) setInterval(check, every);
+  return { check };
 }
 
 // The server runs a different version (a new build): fetch it and reload. The worker serves from its cache, so it is
