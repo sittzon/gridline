@@ -157,3 +157,30 @@ test('waiting on a slow graphics card is not taken for the page\'s own work, a h
   assert.ok(Math.abs(frames(600, 24, 11.7) - 24) < 0.3, 'a processor slowed three times over is slow at all of it: its own work');
   assert.equal(new DrawWait().take(9, 0), 9);
 });
+
+test('what a chip takes with time to spare is not taken for what it can do: Auto is soon back at 60 fps after a rough patch', async () => {
+  const { GpuSeen, gpuStepsFor, atLeast } = await import('../public/js/quality-steps.js'), { QualityGovernor } = await import('../fieldkit/quality/governor.js');
+  const step = [0.66, 'medium', 5], px = 1267 * 680, S = new GpuSeen();
+  assert.equal(S.least(step, px, 0), null);
+  S.note(26, step, px, 30, 1000); assert.equal(S.least(step, px, 2000), 13, 'a frame of 26 ms at 30 fps leaves room: the chip may be resting');
+  S.note(32, step, px, 30, 3000); assert.equal(S.least(step, px, 4000), 32, 'one that fills the slot is what it can do');
+  S.note(12, step, px, 60, 5000); assert.equal(S.least(step, px, 6000), 6); assert.equal(S.least(step, px, 400000), null, 'forgotten after some minutes');
+  // a laptop's built-in graphics as its telemetry had it (13 ms at 60 fps, 25 at 30): the clock follows the load, ten seconds of something else taking the chip at two minutes
+  const P = gpuStepsFor('desktop', 'ANGLE (Intel, Intel(R) Graphics (0x00007D45) Direct3D11 vs_5_0 ps_5_0, D3D11)'), size = ([s]) => 1920 * 1031 * s * s, V = 1000 / 60, seen = new GpuSeen(), out = [];
+  let seed = 5, now = 0, clock = 1, busy = 0, win = 0, free = 0, last = 0, smooth = 0, G = null; const R = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  G = new QualityGovernor({ policy: P, cpuLevels: 5, now: () => now, gpuFrame: (i) => (G.P.steps[i] ? seen.least(G.P.steps[i], size(G.P.steps[i]), now) : null) });
+  for (let next = 0; next < 300000;) {
+    now = next; G.tick(now); let end = now;
+    if (G.shouldDraw(now)) {
+      const st = G.P.steps[G.g], light = atLeast({ ms: 11.5, px: 1344 * 722, preset: 'high', relief: 4 }, st, size(st)), ms = light * (0.9 + 0.2 * R()) * (now > 120000 && now < 130000 ? 2.6 : 1) / clock, dt = now - last;
+      last = now; end = now + 5; free = Math.max(free, now + 1.5) + ms; busy += ms; smooth = smooth ? smooth + (ms - smooth) * 0.05 : ms; seen.note(smooth, st, size(st), G.fps, now); G.frame(dt, 5); out.push([now, G.fps, clock]);
+    }
+    if (now - win > 100) { const use = Math.min(1, busy / (now - win)); busy = 0; win = now; clock = Math.min(1, Math.max(0.3, clock * (use > 0.92 ? 1.25 : 1 + (use / 0.82 - 1) * 0.35))); }
+    next = (Math.floor(Math.max(end, free - V, now + 0.2) / V + 1e-7) + 1) * V;
+  }
+  const at = (from, to) => { const q = out.filter(([t]) => t > from * 1000 && t < to * 1000); return q.length / (to - from); };
+  assert.ok(at(60, 120) > 57, `60 fps before it (${at(60, 120).toFixed(1)})`);
+  assert.ok(out.some(([t, fps]) => t > 120000 && t < 135000 && fps < 40), 'down to 30 while it lasts');
+  assert.ok(Math.min(...out.filter(([, fps]) => fps < 40).map((q) => q[2])) < 0.75, 'where the clock goes down with it');
+  assert.ok(at(150, 210) > 55, `and back within twenty seconds (${at(150, 210).toFixed(1)} fps; it had been five minutes)`);
+});

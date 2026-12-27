@@ -107,6 +107,26 @@ export function atLeast(seen, [, preset, relief = 0], px) {
   return seen.ms * (px + 5e5) / (seen.px + 5e5) * 0.93 ** Math.max(0, levels);
 }
 
+// What the GPU's timer has seen, and the least a step can take by it (for the governor's gpuFrame: it says no to a step or a rate that
+// can't fit). A chip's clock follows its load: one with time to spare is let slow down until a frame about fills its slot. Intel's in
+// four laptops took 11-13 ms over a picture at 60 fps and 24-28 over the same one at 30, and 24 at 806x433 on low: taken for what the
+// chip could do, that kept them at 30 fps, and at such a picture, minutes after what had slowed them down was over. So a frame that
+// leaves some of its slot free says only that the chip could do it in half the time, if asked; one that fills it is what it can do
+// (or near it: a trial and its waits tell the rest). Of the last few minutes the quickest counts
+export class GpuSeen {
+  constructor(keep = 300000) { this.keep = keep; this.list = new Map(); }
+  note(ms, [, preset, relief = 0], px, fps, now) { this.list.set(`${preset} ${relief} ${px} ${Math.round(fps)}`, { ms, px, preset, relief, at: now, room: ms < 900 / fps }); }
+  least(step, px, now) {
+    let least = null;
+    for (const [k, e] of this.list) {
+      if (now - e.at > this.keep) { this.list.delete(k); continue; }
+      const ms = atLeast(e, step, px) * (e.room ? 0.5 : 1);
+      if (least == null || ms < least) least = ms;
+    }
+    return least;
+  }
+}
+
 // The steps a device's own benchmarks found buy nothing. tables: the step timings of one or more runStepBench results
 // (views, and runs: [{ def, frame }] each, def the step joined with spaces). Each step's frame time is its mean over
 // the tables, and a step is left out when it costs at least `margin` of the cheapest better step that stays: one

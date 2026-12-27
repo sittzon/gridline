@@ -920,7 +920,7 @@ test('a vehicle that stands where the saved map has it stays, though one put dow
 });
 
 test('the maps’ own projects open, and make the maps that are saved', () => {
-  const maps = new URL('../maps/', import.meta.url), slugs = readdirSync(maps).filter((f) => f.endsWith('.glproject')).map((f) => f.slice(0, -10));
+  const maps = new URL('../maps/', import.meta.url), slugs = readdirSync(maps).filter((f) => f.endsWith('.glproject') && f[0] !== '.').map((f) => f.slice(0, -10));   // (not the autosave of an editor that's open)
   assert.ok(slugs.includes('hillside') && slugs.includes('opus-crossing'));
   for (const slug of slugs) {
     for (const f of [`${slug}.glmap`, `${slug}.glproject`]) writeFileSync(join(dir, f), readFileSync(new URL(f, maps)));

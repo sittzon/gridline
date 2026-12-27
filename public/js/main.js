@@ -97,7 +97,7 @@ import { flaresAt } from '/shared/flares.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
-import { gpuStepsFor, uselessSteps, estimateFrame, atLeast, DrawWait, SHARP_MORE } from './quality-steps.js';
+import { gpuStepsFor, uselessSteps, estimateFrame, GpuSeen, DrawWait, SHARP_MORE } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
@@ -10656,26 +10656,24 @@ function startGovernor() {
     },
   });
 }
-// The GPU frame as last measured, with the governor's step it was measured at (gpuFrame: its rate trials ask it). The
+// The GPU frames measured, with the step and the rate each was measured at (gpuFrame: the governor's trials ask what a step can take at the least). The
 // GPU timer runs while telemetry samples (where the browser has it: not Safari): each pass's smoothed cost, summed - the
 // cached shadow map's re-cast left out, as it runs now and then
-let gpuSeen = null;
+const gpuSeen = new GpuSeen();
 function noteGpuFrame() {
   const T = renderer?.gpu;
   if (!gov || !T?.on || !T.ext) return;
   let ms = 0, n = 0;
   for (const k in T.ms) if (k !== 'shadowStatic') { ms += T.ms[k]; n++; }
-  if (n >= 4) gpuSeen = { g: gov.g, ms, at: performance.now(), px: renderer.w * renderer.h, preset: renderer.stepPreset || renderer.qualityName, relief: renderer.relief || 0 };
+  if (n >= 4) gpuSeen.note(ms, [0, renderer.stepPreset || renderer.qualityName, renderer.relief || 0], renderer.w * renderer.h, gov.fps, performance.now());
 }
 // - or, without a timer (iPhones), the last frame probe (gpuProbe, on the deploy screen or in a menu), reckoned to step i's size
 let probeSeen = null;
 function gpuFrameHere(i) {
-  const now = performance.now();
-  const st = gov?.P.steps[i], timed = !!gpuSeen && now - gpuSeen.at < 120000;
-  if (timed && gpuSeen.g === i && gov?.g === i) return gpuSeen.ms;
-  if (!st || (!timed && (!probeSeen || now - probeSeen.at > 240000))) return null;
+  const now = performance.now(), st = gov?.P.steps[i];
+  if (!st) return null;
   const cs = cssSize(renderer.canvas), dpr = absDpr(), [w, h] = renderSize(Math.round(cs.w * dpr), Math.round(cs.h * dpr), st[0]), px = w * h / (st[4] || 1) ** 2;
-  return timed ? atLeast(gpuSeen, st, px) : estimateFrame(probeSeen, st, px);
+  return gpuSeen.least(st, px, now) ?? (probeSeen && now - probeSeen.at <= 240000 ? estimateFrame(probeSeen, st, px) : null);
 }
 // a moment to remake a phone's render targets (150-400 ms): the deploy screen, a menu or the map - not the instant of a
 // death, with the fight still going on round the death cam
