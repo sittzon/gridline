@@ -53,6 +53,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
   const cache = new Map(), devCache = new Map();
   const pins = {};   // path -> content tag of the scripts and style sheets a pinned page asks for by it
   const under = (u, prefixes) => prefixes.some((x) => u.startsWith(x)), shortTag = (etag) => createHash('sha1').update(etag).digest('hex').slice(0, 10);
+  let build = null;
   function pinShell() {
     const page = files.get(swConf.shell);
     if (!page) return;
@@ -71,7 +72,8 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     // (before anything that loads a module: a map that comes after one is ignored)
     const at = html.search(/<script\b|<link\b[^>]*\brel="?modulepreload/i);
     if (at < 0) return;
-    html = `${html.slice(0, at)}<script type="importmap">${map}</script>\n  ${html.slice(at)}`;
+    build = shortTag(html + map);   // (which build this page is, for it to compare with the server's: `build` of what this returns, client/pwa.js updateFirst)
+    html = `${html.slice(0, at)}<meta name="build" content="${build}"><script type="importmap">${map}</script>\n  ${html.slice(at)}`;
     const entry = entryOf(Buffer.from(html), '.html', true), csp = Object.keys(headers).find((k) => k.toLowerCase() === 'content-security-policy');
     if (csp) {
       const hash = `'sha256-${createHash('sha256').update(map).digest('base64')}'`, rules = headers[csp].split(';').map((r) => r.trim()).filter(Boolean);
@@ -255,5 +257,5 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     res.end(req.method === 'HEAD' ? undefined : body);
   }
 
-  return { files, resolve: resolveFile, serve };
+  return { files, resolve: resolveFile, serve, get build() { return build; } };
 }

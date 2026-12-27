@@ -165,3 +165,31 @@ test('the cached shadow map: slid with its camera, mended where something change
   r.shadowStaticDirty = true; assert.deepEqual(run(), [], 'a change nobody marked waits too'); assert.deepEqual(run(0.2), ['whole']);
   r.shadowSlide = [0, 64]; done.length = 0; r.shadowStill({ shadowSlide: true }); assert.deepEqual(done, ['whole'], 'the bench switch');
 });
+
+test('box in parts (Direct3D): every material in one, each program with its own alone, each list drawn with those it needs', async () => {
+  const { BOX_PARTS, BOX_FS, boxPart } = await import('../public/js/shaders.js'), { MAT, BoxParts } = await import('../public/js/renderer.js');
+  const all = BOX_PARTS.flat(); assert.equal(new Set(all).size, all.length, 'none in two');
+  for (const [k, m] of Object.entries(MAT)) assert.ok(all.includes(m), `${k} (${m}) is in none: nothing would draw it on Windows`);
+  // what the preprocessor makes of `#if HAS(n)`, and the vertex shader of its mask
+  const blocks = [...BOX_FS.matchAll(/^#if HAS\((\d+)\)\n  else if \((mat [^{]*)\) \{/gm)].map((m) => [+m[1], m[2]]);
+  assert.equal(blocks.length, 33); assert.equal((BOX_FS.match(/^#if HAS/gm) || []).length, 33, 'each a branch of the chain');
+  BOX_PARTS.forEach((mats, i) => {
+    const D = boxPart(mats), num = (k) => +new RegExp(`${k} (\\d+)`).exec(D)[1], lo = num('B_LO'), hi = num('B_HI'), mask = /uvec2\((\d+)u, (\d+)u\)/.exec(D).slice(1).map(Number);
+    assert.ok(lo < 2 ** 31, 'a number the preprocessor takes');
+    const has = (n) => (n < 32 && ((lo >> (n & 31)) & 1) === 1) || (n > 31 && ((hi >> (n & 31)) & 1) === 1);
+    for (const [n, cond] of blocks) { const m = /mat >= (\d+) && mat <= (\d+)/.exec(cond), range = m ? [...Array(m[2] - m[1] + 1)].map((_, k) => +m[1] + k) : [n]; for (const r of range) assert.equal(has(n), mats.includes(r), `part ${i + 1}, material ${r}`); }
+    for (let m = 0; m < 40; m++) assert.equal(!!((m < 32 ? mask[0] : mask[1]) >>> (m & 31) & 1), mats.includes(m));
+  });
+  // the renderer: a list's parts from what's uploaded, a program change a part, what's set on the whole there when a part is drawn with
+  const log = [], prog = (name) => { const p = { name, used: false, use() { p.used = true; log.push(`use ${name}`); return p; }, ready: () => true, begun: true }; for (const h of ['f', 'v2', 'v3', 'v4', 'm4', 'i']) p[h] = (k, ...a) => { log.push(`${name} ${k} ${a}`); return p; }; return p; };
+  const P = new BoxParts(BOX_PARTS.map((_, i) => prog(`p${i + 1}`))), gl = { bindBuffer() {}, bufferSubData() {}, bindVertexArray() {}, drawElementsInstanced: (m, n, t, o, count) => log.push(`draw ${count}`) };
+  const r = Object.assign(Object.create(Renderer.prototype), { gl, parted: true, programs: { box: P }, stats: { draws: 0, tris: 0 }, corner: null });
+  const list = (mats, more = {}) => { const t = { capacity: 100, max: 100, count: 0, quant: [], shape: 1, idxCount: 3, ...more }, d = new Float32Array(mats.length * BOX_STRIDE); mats.forEach((m, k) => { d[k * BOX_STRIDE + 19] = m; }); r.uploadInstances(t, d, mats.length); return t; };
+  const walls = list([0, 1, 0.2, 7.76]), steel = list([5, 5]), both = list([MAT.PLASTER, MAT.METAL]), sheet = list([5], { sheet: 'mbt' });
+  assert.deepEqual([walls.parts, steel.parts, both.parts], [0b00001, 0b01000, 0b01001], 'a turned house\'s material carries its turn in the fraction');
+  P.use(); P.f('uSway', 0); log.length = 0;
+  r.drawShapes(P, { on: [walls, steel, both, sheet] });
+  assert.deepEqual(log.filter((l) => /^(use|draw)/.test(l)), ['use p1', 'draw 4', 'draw 2', 'use p4', 'draw 2', 'draw 2']);
+  assert.ok(log.includes('p1 uSway 0') && log.includes('p4 uSway 0')); assert.ok(!log.some((l) => /^p[235]/.test(l)), 'the others not touched');
+  log.length = 0; r.drawBoxes(P, walls); assert.ok(!log.includes('p1 uSway 0'), 'set already'); P.f('uSway', 1); log.length = 0; r.drawBoxes(P, walls); assert.ok(log.includes('p1 uSway 1'));
+});

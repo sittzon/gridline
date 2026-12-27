@@ -1049,6 +1049,15 @@ void main(){
 }`;
 
 // ---------------- Instanced boxes (structures, soldiers, vehicles, debris) ----------------
+// BOX_FS with all its materials is the longest program by far. Direct3D's compiler takes 15 s over it, and Chrome stands still until
+// it's through if the page is left meanwhile, so there it's drawn by several (renderer.js BoxParts), each with the materials of one
+// of these alone (MAT's numbers) and only the instances of them. Every material is in exactly one (test/instances.test.js). On a GTX 1080
+// PC a part with no material takes 0.65 s, 24 and 0 0.7 more, 8 0.5, 3, 16 and 19 0.4, the others under 0.3: 1.3-2.5 s a part
+export const BOX_PARTS = [[0, 1, 8, 16, 18], [2, 3, 17, 21, 25], [11, 19, 24, 27], [4, 5, 6, 9, 12, 13, 14, 15, 26, 29, 30, 31, 33], [7, 10, 20, 22, 23, 28, 32, 34]];
+export const boxPart = (mats) => {
+  let lo = 0, hi = 0; for (const m of mats) if (m < 32) lo |= 1 << m; else hi |= 1 << (m - 32);
+  return `#define B_PART\n#define B_LO ${lo & 0x7fffffff}\n#define B_HI ${hi}\n#define B_MASK uvec2(${lo >>> 0}u, ${hi}u)\n`;
+};
 export const BOX_VS = /* glsl */ `
 invariant gl_Position;   // (the buildings' depth pre-pass and their shading pass must put every pixel at the same depth)
 layout(location=0) in vec3 aPosQ;      // a Blender mesh's: int16 normalized, [-1, 1] over its box (uQuant); a primitive's: metres
@@ -1075,6 +1084,12 @@ uniform vec4 uCullEye;
 uniform vec4 uCorner;
 out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec4 vColor; out vec3 vScale; out float vAO; out float vInfo;
 void main(){
+#ifdef B_PART   // (another part's material: outside the picture)
+  int part = int(iColor.a + 0.5); uvec2 mine = B_MASK;
+  if ((((part < 32 ? mine.x : mine.y) >> uint(part & 31)) & 1u) == 0u) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vWorld = vNormal = vLocal = vScale = vec3(0.0); vColor = vec4(0.0); vAO = vInfo = 0.0; return;
+  }
+#endif
   vec3 aPos = aPosQ * uQuant[1] + uQuant[0];
   vec3 aNormal = aNormalQ * inversesqrt(max(dot(aNormalQ, aNormalQ), 1e-8));
   vec3 cd = uCorner.xyz - iM3.xyz * uCorner.w;
@@ -1115,6 +1130,11 @@ void main(){
 
 export const BOX_FS = /* glsl */ `
 ${COMMON}
+#ifdef B_PART   // (boxPart: whether this program has material n)
+#define HAS(n) (((n) < 32 && ((B_LO >> ((n) & 31)) & 1) == 1) || ((n) > 31 && ((B_HI >> ((n) & 31)) & 1) == 1))
+#else
+#define HAS(n) 1
+#endif
 in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale; in float vAO; in float vInfo;
 uniform float uRound; // 1 for round primitives (no box edge wear)
 uniform float uBackFaces; // > 0: back faces drawn magenta (the model lab's "back faces": culling is off for the dynamic shapes then)
@@ -1252,7 +1272,9 @@ void main(){
   }
   if (mat != 11 && mat != 33) alb *= 0.82 + 0.16 * nz + 0.16 * fz;
 #else
-  if (mat == 0) { // plaster over brick: chips, base band, run-off, soot, bullet pocks, relief
+  if (false) {}   // (each on its own, so that a program can be made with some of them alone: B_PART)
+#if HAS(0)
+  else if (mat == 0) { // plaster over brick: chips, base band, run-off, soot, bullet pocks, relief
     bool clad = vInfo > 50000.0;                                                 // a barn: weatherboarding over a stone plinth
     vec3 tint0 = alb;                                                            // the boards' own colour
     float vi = clad ? vInfo - 100000.0 : vInfo;
@@ -1310,7 +1332,10 @@ void main(){
       n = normalize(vNormal + bn * (bu - 0.5) * 0.25 * (1.0 - gap));
       ao = 1.0 - gap * 0.4; spec = 0.03; gloss = 12.0;
     }
-  } else if (mat == 1) { // clay pantiles on top, weathered timber fascia on the sides
+  }
+#endif
+#if HAS(1)
+  else if (mat == 1) { // clay pantiles on top, weathered timber fascia on the sides
     if (an.y > 0.5) {
       vec2 tu = fuv * vec2(4.6, 3.4);
       vec2 tid = floor(vec2(tu.x + floor(tu.y) * 0.5, tu.y));
@@ -1337,7 +1362,10 @@ void main(){
       alb = vec3(0.24, 0.2, 0.15) * (0.75 + 0.3 * vnoise(vec2(fuv.x * 2.0, fuv.y * 40.0))) * mix(0.7, 1.0, smoothstep(0.0, 0.15, plank));
       spec = 0.02;
     }
-  } else if (mat == 2) { // crates: planks with grain, frame battens, nail heads, worn edges
+  }
+#endif
+#if HAS(2)
+  else if (mat == 2) { // crates: planks with grain, frame battens, nail heads, worn edges
     float pv = luv.y / max(lsz.y, 0.01) * 4.0;
     float plank = fract(pv), pid = floor(pv);
     float grain = vnoise(vec2(luv.x * 1.5 + pid * 7.0, luv.y * 30.0)) * 0.3 + vnoise(vec2(luv.x * 0.4, luv.y * 90.0 + pid)) * 0.1;
@@ -1360,7 +1388,10 @@ void main(){
     float h0 = smoothstep(0.0, 0.08, plank) * smoothstep(1.0, 0.92, plank) + frame * 0.6;
     n = bump(n, an, h0, h0, smoothstep(0.0, 0.08, fract(pv + 0.05)) * smoothstep(1.0, 0.92, fract(pv + 0.05)) + frame * 0.6, 0.05, 0.03);
     spec = 0.03; gloss = 10.0;
-  } else if (mat == 3) { // sandbags: stacked, bulging burlap bags with seams, dirt and wear
+  }
+#endif
+#if HAS(3)
+  else if (mat == 3) { // sandbags: stacked, bulging burlap bags with seams, dirt and wear
     if (uRound > 0.5) { // individual bag mesh (renderer.writeBags): vInfo = course + random
       vec3 q = vLocal - 0.5;
       float course = floor(vInfo), h = fract(vInfo) / 0.9;
@@ -1411,14 +1442,23 @@ void main(){
     ao = 0.6 + 0.4 * pillow;
     spec = 0.02; gloss = 8.0; wetK = 0.25;
     }
-  } else if (mat == 4) { // plain fabric: weave, folds, grime
+  }
+#endif
+#if HAS(4)
+  else if (mat == 4) { // plain fabric: weave, folds, grime
     vec3 q = partCoord();
     alb *= 0.82 + 0.22 * vnoise(q.xy * 11.0 + q.z * 5.0) + 0.08 * vnoise(q.zy * 40.0);
     alb = mix(alb, vec3(0.16, 0.13, 0.09), smoothstep(0.55, 0.85, vnoise(q.xz * 3.0 + 7.0)) * 0.45);
     spec = 0.02; gloss = 8.0;
-  } else if (mat == 33) { // brass (spent cases): bright metal, its colour in what it reflects (below)
+  }
+#endif
+#if HAS(33)
+  else if (mat == 33) { // brass (spent cases): bright metal, its colour in what it reflects (below)
     spec = 1.2; gloss = 160.0; wetK = 0.0;
-  } else if (mat == 5) { // gun metal / steel: matte, worn bright edges, pitting
+  }
+#endif
+#if HAS(5)
+  else if (mat == 5) { // gun metal / steel: matte, worn bright edges, pitting
     vec3 q = partCoord();
     spec = 0.3; gloss = 42.0;
     alb *= 0.8 + 0.3 * mix(vnoise(q.xy * 25.0 + q.z * 13.0), 0.5, smoothstep(0.012, 0.04, max(length(dWx), length(dWy))));   // (finer than a pixel: its average)
@@ -1440,14 +1480,23 @@ void main(){
       alb = mix(alb, mix(vec3(0.95, 0.64, 0.03), vec3(0.012), ink) * (0.85 + 0.2 * vnoise(q.xy * 14.0 + q.z * 9.0)), on);
       alb = mix(alb, vec3(0.02, 0.018, 0.016), clamp(vInfo - 77.0, 0.0, 1.0));   // charred as it burns
     }
-  } else if (mat == 6) { // skin: uneven tone, sweat sheen, dirt smudges
+  }
+#endif
+#if HAS(6)
+  else if (mat == 6) { // skin: uneven tone, sweat sheen, dirt smudges
     vec3 q = partCoord();
     alb *= 0.88 + 0.18 * vnoise(q.xy * 18.0 + q.z * 9.0);
     alb = mix(alb, vec3(0.2, 0.15, 0.1), smoothstep(0.6, 0.9, vnoise(q.zy * 6.0 + 3.0)) * 0.5);
     spec = 0.12; gloss = 22.0;
-  } else if (mat == 7) {
+  }
+#endif
+#if HAS(7)
+  else if (mat == 7) {
     outC = alb * 3.0; outA = 1.0;
-  } else if (mat == 8) { // cast concrete: pores, form-board lines, cracks, water stains
+  }
+#endif
+#if HAS(8)
+  else if (mat == 8) { // cast concrete: pores, form-board lines, cracks, water stains
     // each fades to its own average as it gets finer than a pixel (px: metres a pixel covers): drawn whole at any
     // distance, the pores alone had covered a dam 130 m off with black specks
     float px = max(length(dWx), length(dWy)), fine = 1.0 - smoothstep(0.006, 0.02, px), mid = 1.0 - smoothstep(0.03, 0.1, px);
@@ -1466,7 +1515,10 @@ void main(){
       alb = mix(alb, alb * vec3(0.66, 0.64, 0.6), run * 0.75);
     }
     spec = 0.03; gloss = 12.0;
-  } else if (mat == 9) { // vehicle armour: faded camo, chipped paint, rust streaks, mud, dust
+  }
+#endif
+#if HAS(9)
+  else if (mat == 9) { // vehicle armour: faded camo, chipped paint, rust streaks, mud, dust
     vec3 q = partCoord();
     vec2 cu = luv + q.z * 0.37;
     float camo = smoothstep(0.47, 0.53, fbm2(cu * 0.5));
@@ -1483,7 +1535,10 @@ void main(){
     if (n.y > 0.6) alb = mix(alb, vec3(0.42, 0.38, 0.31), (0.25 + 0.3 * vnoise(cu * 3.0)) * (1.0 - uWet)); // dust on top
     spec = 0.1 + chip * 0.25; gloss = 26.0;
     alb += edge * 0.03;
-  } else if (mat == 32) { // an optic's coated glass (first person, blended: renderer vmGlassShapes): nearly clear face on, the
+  }
+#endif
+#if HAS(32)
+  else if (mat == 32) { // an optic's coated glass (first person, blended: renderer vmGlassShapes): nearly clear face on, the
     // coating's tint (the instance's colour) and the sky's reflection growing toward a grazing look, the sun's glint
     vec3 v = normalize(uCamPos - wp);
     float nv = abs(dot(n, v)), fr = pow(1.0 - nv, 4.0);
@@ -1502,13 +1557,19 @@ void main(){
       a = 0.92;
     }
     outC = c; outA = a;
-  } else if (mat == 10) { // glass / canopy
+  }
+#endif
+#if HAS(10)
+  else if (mat == 10) { // glass / canopy
     vec3 v = normalize(uCamPos - wp);
     float fr = 0.1 + 0.9 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
     vec3 refl = skyColor(reflect(-v, n));
     vec3 c = mix(vec3(0.02, 0.03, 0.04), refl, fr * 0.8) + uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 200.0) * 2.0;
     outC = c; outA = 1.0;
-  } else if (mat == 12) { // camouflage fabric (uniforms): two-tone disruptive blotches, weave, mud
+  }
+#endif
+#if HAS(12)
+  else if (mat == 12) { // camouflage fabric (uniforms): two-tone disruptive blotches, weave, mud
     vec3 q = partCoord() * 6.0;
     float n1 = vnoise(q.xy + q.z * 0.7), n2 = vnoise(q.zy * 1.3 + 5.0 + q.x * 0.5), n3 = vnoise(q.xz * 1.7 + 11.0);
     alb = mix(alb, alb * vec3(1.08, 1.2, 0.86), smoothstep(0.5, 0.56, n1));
@@ -1517,18 +1578,27 @@ void main(){
     alb *= 0.86 + 0.18 * vnoise(q.xy * 7.0);
     alb = mix(alb, vec3(0.17, 0.13, 0.09), smoothstep(0.62, 0.9, vnoise(q.zx * 0.4 + 2.0)) * 0.55);
     spec = 0.02; gloss = 8.0;
-  } else if (mat == 13) { // rubber / tyres / tracks
+  }
+#endif
+#if HAS(13)
+  else if (mat == 13) { // rubber / tyres / tracks
     vec3 q = partCoord();
     alb *= 0.75 + 0.35 * vnoise(q.xy * 14.0 + q.z * 9.0);
     alb = mix(alb, mix(vec3(0.2, 0.16, 0.11), vec3(0.1, 0.08, 0.055), uWet), smoothstep(0.35, 0.8, vnoise(q.zy * 3.0)) * 0.7);
     spec = 0.06; gloss = 12.0;
-  } else if (mat == 14) { // load-bearing gear: nylon webbing with MOLLE rows
+  }
+#endif
+#if HAS(14)
+  else if (mat == 14) { // load-bearing gear: nylon webbing with MOLLE rows
     vec3 q = partCoord();
     float row = step(0.72, fract(q.y * 38.0));
     alb *= (0.85 + 0.2 * vnoise(q.xz * 30.0 + q.y * 9.0)) * (1.0 - row * 0.22);
     alb = mix(alb, vec3(0.15, 0.12, 0.08), smoothstep(0.6, 0.9, vnoise(q.xy * 4.0)) * 0.35);
     spec = 0.04; gloss = 10.0;
-  } else if (mat == 15) { // ammo case: olive drab pressed steel, ribs, chipped paint, stencils, dust
+  }
+#endif
+#if HAS(15)
+  else if (mat == 15) { // ammo case: olive drab pressed steel, ribs, chipped paint, stencils, dust
     vec2 u = luv;
     float rib = an.y < 0.5 ? smoothstep(0.35, 0.5, abs(fract(u.y / 0.11) - 0.5)) : 0.0;
     alb *= 0.88 + 0.16 * vnoise(u * 7.0) + 0.04 * vnoise(u * 40.0);
@@ -1545,7 +1615,10 @@ void main(){
     alb = mix(alb, vec3(0.18, 0.14, 0.1), smoothstep(0.2, 0.0, ls.y) * 0.6);              // mud at the base
     if (an.y < 0.5) n = bump(n, an, rib, rib, smoothstep(0.35, 0.5, abs(fract((u.y + 0.01) / 0.11) - 0.5)), 0.01, 0.02);
     spec = 0.18 + chip * 0.2; gloss = 34.0;
-  } else if (mat == 23) { // window glass (blended pass, premultiplied): sky reflection rising toward grazing angles,
+  }
+#endif
+#if HAS(23)
+  else if (mat == 23) { // window glass (blended pass, premultiplied): sky reflection rising toward grazing angles,
     // a faint green-grey tint, grime gathered toward the corners and lower edge, rain streaks
     vec3 q = vLocal - 0.5;                                   // -0.5..0.5 over the pane
     vec2 pu = vec2(abs(pn.x) > abs(pn.z) ? q.z : q.x, q.y);
@@ -1561,7 +1634,10 @@ void main(){
     vec3 col = refl * fres + vec3(0.03, 0.045, 0.04) * (uAmbSky + uSunColor * 0.2) + dirt * grime;
     col += uSunColor * pow(max(dot(rdir, uSunDir), 0.0), 400.0) * 8.0 * sun;   // glint
     outC = col; outA = a;
-  } else if (mat == 22) { // books: each spine its own cloth/leather colour, gilt bands, worn edges, dusty tops
+  }
+#endif
+#if HAS(22)
+  else if (mat == 22) { // books: each spine its own cloth/leather colour, gilt bands, worn edges, dusty tops
     vec3 q = vLocal - 0.5;                                   // mesh space: x along the shelf, y up
     float row = floor((q.y - 0.06) / 0.455);
     float bookId = floor((q.x + 0.5) / 0.042) + row * 31.0;
@@ -1574,7 +1650,10 @@ void main(){
     if (n.y > 0.5) alb = mix(alb * 0.8, vec3(0.5, 0.47, 0.42), 0.45);   // page edges & dust on top
     alb *= 0.85 + 0.15 * smoothstep(0.0, 0.01, abs(fract((q.x + 0.5) / 0.042) - 0.5) - 0.44);
     spec = 0.05 + band * 0.25; gloss = 18.0;
-  } else if (mat == 21) { // fieldstone masonry: irregular courses of stones in dark mortar, moss creeping up from the base
+  }
+#endif
+#if HAS(21)
+  else if (mat == 21) { // fieldstone masonry: irregular courses of stones in dark mortar, moss creeping up from the base
     vec2 su = an.y > 0.5 ? pw.xz : (abs(pn.x) > abs(pn.z) ? pw.zy : pw.xy);
     float row = floor(su.y / 0.17);
     vec2 g = vec2(su.x / (0.26 + 0.08 * hash12(vec2(row, 2.0))) + hash12(vec2(row, 7.0)) * 3.0, su.y / 0.17);
@@ -1588,7 +1667,10 @@ void main(){
     n = normalize(n + (vec3(vnoise(su * 11.0 + 1.0), 0.0, vnoise(su * 11.0 + 5.0)) - 0.5) * 0.35 * (1.0 - mortar));   // lumpy stone faces
     ao = 0.65 + 0.35 * (1.0 - mortar);
     spec = 0.04; gloss = 12.0;
-  } else if (mat == 20) { // standing water (the river shader's look): fresnel sky reflection over a dark, deep body,
+  }
+#endif
+#if HAS(20)
+  else if (mat == 20) { // standing water (the river shader's look): fresnel sky reflection over a dark, deep body,
     // a breath of wind on the surface and rain rings; the well shaft hides all but the sky straight above
     vec2 p = wp.xz;
     float e = 0.05;
@@ -1611,7 +1693,10 @@ void main(){
     vec3 col = mix(body, refl, fres);
     col += uSunColor * pow(max(dot(rdir, uSunDir), 0.0), 300.0) * 6.0 * sh;                              // sun glint
     outC = col; outA = 1.0;
-  } else if (mat == 19) { // burnt-out car: fire-blackened steel, grey-white ash on the upper panels, blotchy orange
+  }
+#endif
+#if HAS(19)
+  else if (mat == 19) { // burnt-out car: fire-blackened steel, grey-white ash on the upper panels, blotchy orange
     // rust with drip streaks, a band of blistered original paint low on the doors, flaking edges, mud splashed up
     vec2 su = an.y > 0.5 ? wp.xz : (abs(n.x) > abs(n.z) ? wp.zy : wp.xy);    // surface coords for this face
     float h = (vLocal.y - 0.5) * vScale.y;                                     // height above the wreck's base
@@ -1640,7 +1725,10 @@ void main(){
     n = normalize(n + dn * (0.12 + rustK * 0.25 + paint * 0.1));
     spec = mix(0.02, 0.18, bare) + paint * 0.05; gloss = mix(8.0, 30.0, paint);
     ao = 0.75 + 0.25 * smoothstep(0.0, 0.5, h);
-  } else if (mat == 24) { // shipping container: trapezoid-corrugated steel, faded semi-gloss paint, rust bleeding from the frame,
+  }
+#endif
+#if HAS(24)
+  else if (mat == 24) { // shipping container: trapezoid-corrugated steel, faded semi-gloss paint, rust bleeding from the frame,
     // drips down the panels, scraped bare metal, stencilled ID codes, mud low down. q = mesh space (m): x along, y up, z across
     vec3 q = vLocal - 0.5;
     float seed = vInfo * 91.7;
@@ -1712,7 +1800,10 @@ void main(){
     float paintK = (1.0 - rustK) * (1.0 - scr);
     spec = mix(0.02, 0.12, paintK) + scr * 0.25; gloss = mix(6.0, 26.0, paintK) + scr * 30.0;
     ao = mix(0.82, 1.0, hc * panel + (1.0 - panel)) * (0.7 + 0.3 * smoothstep(0.0, 0.4, q.y));
-  } else if (mat == 17) { // rock: mottled stone, strata, cracks, lichen & moss on the upward faces
+  }
+#endif
+#if HAS(17)
+  else if (mat == 17) { // rock: mottled stone, strata, cracks, lichen & moss on the upward faces
     float n1 = fbm2(wp.xz * 0.9 + wp.y * 0.6), n2 = vnoise(wp.xy * 3.1 + wp.z * 1.7);
     alb *= 0.72 + 0.4 * n1 + 0.15 * n2;
     alb *= 1.0 - 0.18 * smoothstep(0.45, 0.55, fract(wp.y * 1.7 + n1 * 0.8));                      // strata bands
@@ -1721,7 +1812,10 @@ void main(){
     alb = mix(alb, vec3(0.2, 0.24, 0.1) * (0.8 + 0.4 * n2), up * smoothstep(0.45, 0.7, vnoise(wp.xz * 1.9 + 3.0)) * 0.75);   // moss
     alb = mix(alb, vec3(0.55, 0.55, 0.42), smoothstep(0.72, 0.8, vnoise(wp.xz * 4.0 + wp.y * 3.0)) * 0.35 * (abs(vInfo - 7.5) < 0.25 ? 0.0 : 1.0));   // pale lichen
     spec = 0.04; gloss = 10.0;
-  } else if (mat == 18) { // timber: grain along the piece's longest local axis, knots, scuffed edges, grime
+  }
+#endif
+#if HAS(18)
+  else if (mat == 18) { // timber: grain along the piece's longest local axis, knots, scuffed edges, grime
     vec3 q = vLocal * vScale;
     float ax = vScale.x >= vScale.y && vScale.x >= vScale.z ? q.x : vScale.y >= vScale.z ? q.y : q.z;
     // (info 4: timber on something that moves - the armoured wagon's deck - patterned in its own space, not the world's:
@@ -1747,7 +1841,10 @@ void main(){
       spec += algae * 0.25; gloss += algae * 30.0;
       ao *= 0.75 + 0.25 * smoothstep(-0.5, 2.0, wl);
     }
-  } else if (mat >= 29 && mat <= 31) { // a weapon's own surfaces (docs/polish-plan.md 2a): 29 phosphated steel, 30
+  }
+#endif
+#if HAS(29)
+  else if (mat >= 29 && mat <= 31) { // a weapon's own surfaces (docs/polish-plan.md 2a): 29 phosphated steel, 30
     // polymer, 31 anodised aluminium - three responses to the light; edges worn (curv: radius under a few mm), grime in
     // the recesses and the baked occlusion; the fine grain and stipple fade out where a pixel is wider than they are
     vec3 q = partCoord();
@@ -1772,9 +1869,15 @@ void main(){
     }
     alb = mix(alb, alb * vec3(0.5, 0.46, 0.38), cav * 0.55);   // oily grime settled in
     spec *= 1.0 - cav * 0.5;
-  } else if (mat == 28) { // polished floor (dev: the model lab's studio plate): a hard, glossy sheen; the sky's reflection below
+  }
+#endif
+#if HAS(28)
+  else if (mat == 28) { // polished floor (dev: the model lab's studio plate): a hard, glossy sheen; the sky's reflection below
     spec = 0.9; gloss = 240.0; wetK = 0.0;
-  } else if (mat == 34) { // white water running down a chute or a cliff (the dam's spillway, the waterfall): strands of it
+  }
+#endif
+#if HAS(34)
+  else if (mat == 34) { // white water running down a chute or a cliff (the dam's spillway, the waterfall): strands of it
     // drawn out along the fall, slower and glassier where it's thin, bursts of foam riding down with it. World space, by
     // height, so it runs on from one piece to the next
     vec2 ac = normalize(vec2(-n.z, n.x) + 1e-4); float fine = max(length(dWx), length(dWy));
@@ -1785,7 +1888,10 @@ void main(){
     alb *= mix(vec3(0.42, 0.55, 0.58), vec3(1.0), white) * (0.95 + 0.08 * froth);
     n = normalize(n + vec3(ac.x, 0.0, ac.y) * (strand - 0.5) * 0.7 * (1.0 - smoothstep(0.1, 0.3, fine)));
     spec = 0.25 * (1.0 - white * 0.7); gloss = 40.0;
-  } else if (mat == 26) { // painted steel (cable cars, pumpjacks): enamel with a soft sheen, uneven where it was
+  }
+#endif
+#if HAS(26)
+  else if (mat == 26) { // painted steel (cable cars, pumpjacks): enamel with a soft sheen, uneven where it was
     // brushed, faded by the sun; chipped through to red-oxide primer and rust on the exposed parts, rust run-off down
     // the upright faces, grime settled in the crevices (the baked occlusion). vInfo: how worn, 0 new .. 1 neglected
     vec3 q = partCoord();
@@ -1804,7 +1910,10 @@ void main(){
     alb = mix(alb, vec3(0.3, 0.14, 0.06), runs * upright * wear * 0.6);                                // rust run-off
     alb = mix(alb * mix(0.62, 1.0, 1.0 - cav), vec3(0.11, 0.09, 0.07), cav * (0.25 + wear * 0.35));       // grime in the crevices
     spec = mix(mix(0.42, 0.16, wear), 0.04, max(chip, runs * upright * wear)); gloss = mix(mix(70.0, 28.0, wear), 10.0, chip);
-  } else if (mat == 27) { // adobe (the fort): a mud-plaster skin over coursed mud brick; rain has cut it into vertical
+  }
+#endif
+#if HAS(27)
+  else if (mat == 27) { // adobe (the fort): a mud-plaster skin over coursed mud brick; rain has cut it into vertical
     // gullies and worn it off in patches so the bricks show (their joints recessed), straw in the mud, hairline cracks, the tops bleached by the sun. World space, so the courses run on across blocks.
     vec2 u = fuv;
     vec2 bb = u / vec2(0.44, 0.13); bb.x += floor(bb.y) * 0.5;
@@ -1823,7 +1932,10 @@ void main(){
     if (n.y > 0.6) alb = mix(alb, alb * 1.12 + 0.02, 0.6);                                            // sun-bleached tops
     ao *= 1.0 - joint * worn * 0.35;
     spec = 0.02; gloss = 8.0;
-  } else if (mat == 25) { // bridge deck: cross planks with gaps, per-board tone, nails over the stringers, wheel-worn
+  }
+#endif
+#if HAS(25)
+  else if (mat == 25) { // bridge deck: cross planks with gaps, per-board tone, nails over the stringers, wheel-worn
     // tracks, silvered by the sun, mossy rotting ends. Local space: x across the bridge, y up, z along it.
     vec3 q = vLocal * vScale;
     float top = step(0.98, vLocal.y), cx = q.x - vScale.x * 0.5, halfW = vScale.x * 0.5;
@@ -1850,7 +1962,10 @@ void main(){
     alb *= 1.0 - (1.0 - top) * 0.25;                                                                     // plank ends and edges
     ao *= 1.0 - gap * 0.6 - top * mix(smoothstep(0.08, 0.0, min(pf, 1.0 - pf)), 0.08, far) * 0.15;
     spec = 0.035 + lane * 0.05; gloss = 10.0 + lane * 16.0;
-  } else if (mat == 16) { // floors: worn timber boards or cracked concrete tiles, dust & debris
+  }
+#endif
+#if HAS(16)
+  else if (mat == 16) { // floors: worn timber boards or cracked concrete tiles, dust & debris
     if (vInfo > 1.5 && an.y < 0.5) {                     // stair risers & slab edges: planks with grain
       float pv = fuv.y / 0.14; float pr = fract(pv);
       alb *= (0.7 + 0.3 * hash12(vec2(floor(pv), floor(fuv.x * 0.8)))) * (0.85 + 0.25 * vnoise(vec2(fuv.x * 20.0, pv * 3.0)));
@@ -1898,11 +2013,15 @@ void main(){
       }
       ao = mix(0.65, 1.0, smoothstep(0.0, 0.5, min(ed.x, ed.y)));    // darker along the walls
     } else { alb *= 0.35; }
-  } else if (mat == 11) { // charred wreck
+  }
+#endif
+#if HAS(11)
+  else if (mat == 11) { // charred wreck
     alb = vec3(0.05, 0.045, 0.04) * (0.6 + 0.8 * vnoise(fuv * 3.0));
     float ember = smoothstep(0.82, 0.9, vnoise(fuv * 2.0 + uTime * 0.2));
     spec = 0.02; gloss = 8.0; ao = 1.0; emit = vec3(2.5, 0.6, 0.1) * ember * 0.6;   // (lit below, as it is: no wet, no occlusion)
   }
+#endif
   // the HD pack: the photographed surface under the drawn one, on what stands still (walls, timber, concrete, stone,
   // rock, the fort's adobe; rust on containers and wrecks), laid on along the face as its patterns are
   if (uHd > 0.0 && outA < 0.0) {

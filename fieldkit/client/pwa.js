@@ -38,6 +38,19 @@ export function registerWorker({ path = '/sw.js', page = '/', every = 5 * 60 * 1
   return { check };
 }
 
+// For a page that knows from the start it isn't the server's build (its <meta name="build"> against the static host's `build`, asked
+// for before anything else): look for the new one now, and don't start what costs much meanwhile - on Windows an old page's shaders,
+// begun and left behind, had kept the whole browser standing still for 40 s as it reloaded. The worker taking over reloads the page
+// (registerWorker's onUpdate); this resolves if that doesn't happen: nothing new found (`timeout` ms at most to look), an install that
+// fails or takes over `install` ms.
+export async function updateFirst({ timeout = 12000, install = 45000, grace = 1000 } = {}) {
+  const reg = await navigator.serviceWorker?.getRegistration().catch(() => null);
+  if (!reg) return;
+  const after = (ms) => new Promise((r) => setTimeout(r, ms));
+  const w = await Promise.race([after(timeout), reg.update().then(() => reg.installing || reg.waiting || after(grace)).catch(() => {})]);   // (grace: one that has just taken over, its reload on the way)
+  if (w && w.state !== 'redundant') await Promise.race([after(install), new Promise((r) => w.addEventListener('statechange', () => { if (w.state === 'redundant') r(); }))]);
+}
+
 // The server runs a different version (a new build): fetch it and reload. The worker serves from its cache, so it is
 // updated first (the new one installs, takes over, and its cache has the new build); the page reloads once it has,
 // or after `timeout` ms regardless. A client newer than its server (the server not restarted yet) would reload for

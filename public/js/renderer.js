@@ -644,6 +644,8 @@ export const PROGRAMS = {
   terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
   box: [SH.BOX_VS, SH.BOX_FS],
   boxD: [SH.BOX_VS, SH.DEPTH_FS],
+  // the same in parts, a program for each group of materials: what Direct3D draws with (BoxParts)
+  ...Object.fromEntries(SH.BOX_PARTS.map((mats, i) => [`box${i + 1}`, [SH.BOX_VS, SH.BOX_FS, SH.boxPart(mats)]])),
   // the window panes and an optic's coated glass, which are blended: BOX_FS for that material alone. Blending makes a program
   // another one to Metal, so drawn with `box` they had it built twice: 0.5 s of an M1-class Mac's first frame, more on a phone
   boxLite: [SH.BOX_VS, SH.BOX_FS, '#define B_LITE\n'],   // in its place in the first picture where box is long in the making (Renderer.light)
@@ -692,6 +694,19 @@ export const hidesUnseen = (gl) => /apple/i.test(gpuString(gl));
 // Windows' browsers (ANGLE on Direct3D 11) compile a program beside the page for its first output alone; drawn into two pictures at
 // once it's compiled again at that draw, in the process that draws the whole browser: TAA's mask (maskTex) had a GTX 1080's
 // first frame, and every window of the browser with it, stand still for 33 s. So no TAA there, nor picked by hand (BF.taa still does)
+// BOX_FS as several programs, a group of its materials each (SH.BOX_PARTS), in the place of the one: what's set on it reaches a part
+// when that's drawn with (Renderer.eachPart), so a part no list has anything of costs nothing
+export class BoxParts {
+  constructor(parts) { this.parts = parts; this.set = new Map(); this.ver = 0; this.vp = null; parts.forEach((p, i) => { p.partVer = -1; p.isBox = true; p.first = SH.BOX_PARTS[i][0]; }); }
+  use() { this.ver++; return this; }   // (another program's textures may be on the units: setCommon again for the next that's drawn with)
+  u(name) { return this.parts[0].u(name); }
+  put(how, name, args) { this.set.set(name, [how, args]); this.ver++; return this; }
+  ready() { return this.parts.every((p) => p.ready()); }
+  get begun() { return this.parts.every((p) => p.begun); }
+  get used() { return this.parts.every((p) => p.used); }
+}
+for (const how of ['f', 'i', 'v2', 'v3', 'v4', 'm4']) BoxParts.prototype[how] = function (name, ...args) { return this.put(how, name, args); };
+const PART_BIT = new Uint8Array(64); SH.BOX_PARTS.forEach((mats, i) => { for (const m of mats) PART_BIT[m] = 1 << i; });
 export const noTaa = (gl) => /Direct3D/i.test(gpuString(gl));
 // what sways writing its own motion (the VEL programs), only where Auto's steps use TAA: not on phones, tablets or Intel's
 // integrated graphics, slow to compile them (TAA picked there by hand has them made then: taaJitter)
@@ -699,10 +714,11 @@ const SWAY = ['treeV', 'treeEqV', 'grassV'];
 const without = (table, names) => Object.fromEntries(Object.entries(table).filter(([k]) => !names.includes(k)));
 // The programs that are mostly noise take it from a table on Direct3D (NOISE_T in shaders.js), whose compiler works through every hash
 // written out: on the GTX 1080 PC box took 15.5 s in place of 29.4, terrain 6.2 for 11.6, terrainLite 3.7 for 6.0, sheet 0.8 for 1.2
-const TABLED = ['box', 'boxLite', 'terrain', 'terrainLite', 'terrainNL', 'terrainLiteNL', 'skin', 'water', 'sheet'], TABLE_DEF = '#define NOISE_T\n';
-const tabled = (gl, T) => (/Direct3D/i.test(gpuString(gl)) ? Object.fromEntries(Object.entries(T).map(([k, v]) => [k, TABLED.includes(k) ? [v[0], v[1], (v[2] || '') + TABLE_DEF] : v])) : T);
+const PARTS = SH.BOX_PARTS.map((_, i) => `box${i + 1}`), d3d = (gl) => /Direct3D/i.test(gpuString(gl));
+const TABLED = [...PARTS, 'boxLite', 'terrain', 'terrainLite', 'terrainNL', 'terrainLiteNL', 'skin', 'water', 'sheet'], TABLE_DEF = '#define NOISE_T\n';
+const tabled = (gl, T) => (d3d(gl) ? Object.fromEntries(Object.entries(T).map(([k, v]) => [k, TABLED.includes(k) ? [v[0], v[1], (v[2] || '') + TABLE_DEF] : v])) : T);
 const programTable = (gl) => {
-  const own = tabled(gl, without(PROGRAMS, hidesUnseen(gl) ? ['treeEq', 'treeEqV', 'boxLite'] : []));
+  const own = tabled(gl, without(PROGRAMS, [...(hidesUnseen(gl) ? ['treeEq', 'treeEqV', 'boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS)]));
   return gpuStepsFor(deviceClass(), gpuString(gl)).steps.some((st) => st[4]) ? own : without(own, SWAY);
 };
 // What the title's first picture draws with, handed over at page load; the rest once it's up (Renderer.moreShaders), so the wait for
@@ -717,11 +733,11 @@ const laterShader = (name) => !FIRST.includes(name) && (deviceClass() !== 'deskt
 // takes them (fieldkit/gfx/handover.js), and where that goes slowly the title starts on the fewest, drawn at the low preset with
 // the simpler ground and boxLite for box, until these are in too (Renderer.light). On Windows (ANGLE on Direct3D 11, a GTX 1080 and a
 // 4-core CPU) box alone took 29 s, terrain 12, terrainLite 6, no other over 2: all at once, the first picture had come after 49
-const LIGHT = [...FIRST.filter((k) => k !== 'terrain' && k !== 'box'), 'boxLite', 'sunVis'], FULLER = ['box', 'terrain', ...FIRST_DESKTOP, 'beams', 'beamsApply', 'cone'];
+const LIGHT = [...FIRST.filter((k) => k !== 'terrain' && k !== 'box'), 'boxLite', 'sunVis'], FULLER = ['box', ...PARTS, 'terrain', ...FIRST_DESKTOP, 'beams', 'beamsApply', 'cone'];
 const LIGHT_OVER = 15000;
-const lots = (gl) => (hidesUnseen(gl) ? null : { first: LIGHT, then: deviceClass() === 'desktop' ? ['box', 'terrain', ...FIRST_DESKTOP] : ['box', 'terrain'] });
+const lots = (gl) => (hidesUnseen(gl) ? null : { first: LIGHT, then: deviceClass() === 'desktop' ? ['box', ...PARTS, 'terrain', ...FIRST_DESKTOP] : ['box', ...PARTS, 'terrain'] });
 // (`all`: every one at once - the graphics made again in the middle of a match, whose next frame uses most of them; but a phone's still not those it never draws with)
-export const startShaders = (canvas, all = false) => startPrograms(canvas, programTable, { head: SH.withHead, lots: all ? null : lots, later: all ? (name) => LANDS.includes(name) || deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
+export const startShaders = (canvas, all = false, wait = null) => startPrograms(canvas, programTable, { head: SH.withHead, wait, lots: all ? null : lots, later: all ? (name) => LANDS.includes(name) || deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
 export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)
 
 // BF.shaderTimes(): every program compiled, linked and drawn once on its own, in a context of its own, timed to a
@@ -876,7 +892,11 @@ export class Renderer {
     this.programs = early?.programs || makePrograms(gl, programTable(gl), SH.withHead);
     this.hand = early?.hand || null;
     this.light = !!this.hand?.slow;   // (drawn light until the rest of the programs are in: see LIGHT)
-    { const P = this.programs, lite = P.boxLite; this.fuller = Object.fromEntries(FULLER.filter((k) => P[k]).map((k) => [k, P[k]])); delete P.boxLite; if (this.light && lite) P.box = lite; }   // (everything drawn with box goes by the table)
+    {   // (everything drawn with box goes by the table)
+      const P = this.programs, lite = P.boxLite; this.fuller = Object.fromEntries(FULLER.filter((k) => P[k]).map((k) => [k, P[k]])); delete P.boxLite;
+      this.parted = !P.box; this.wholeBox = P.box || new BoxParts(PARTS.map((k) => P[k]));
+      this.setBox(this.light && lite ? lite : this.wholeBox);
+    }
     this.built = Renderer.groundJob?.(map) || null;   // (the ground's arrays, if the worker has them: groundwork.js)
     this.buildGeometry();
     this.bakeLeafAtlas();
@@ -931,9 +951,11 @@ export class Renderer {
     this.landPrograms();
     if (this.light) {
       // (each first draw and the targets made again are a stop of their own: off live play, or once they've been ready LIGHT_OVER ms)
-      const all = Object.values(this.fuller).every((p) => p.ready()), now = calm || all && performance.now() - (this.fullAt ??= performance.now()) > LIGHT_OVER;
-      if (now && this.fuller.box?.ready()) this.programs.box = this.fuller.box;
-      if (now && all) { this.light = false; this.applyQuality(); }
+      // Off live play each has been drawn with once before, a frame each (prewarm): all in the first whole frame, that took a second
+      const late = this.fullAt && performance.now() - this.fullAt > LIGHT_OVER, here = (p) => p.ready() && (late || calm && p.used), all = Object.values(this.fuller);
+      if (this.programs.box !== this.wholeBox && (this.wholeBox.parts || [this.wholeBox]).every(here)) this.setBox(this.wholeBox);
+      if (all.every((p) => p.ready())) this.fullAt ??= performance.now();
+      if (all.every(here)) { this.light = false; this.applyQuality(); }
     }
     if (this._allBegun || (this.hand?.held && !calm)) return;
     if (this.light) {
@@ -990,8 +1012,18 @@ export class Renderer {
   allWarm() { return !!this._allBegun && !Object.values(this.programs).some((p) => p?.begun && !p.used); }
   // every program the driver was handed has compiled (Program.ready): the title holds its first frame until then
   // instead of freezing in it, so the menu stays live while a phone compiles
+  // the program boxes are drawn with. In parts it isn't one of the table's own, which hold real programs to be made, asked and drawn
+  // with one by one (startNext, prewarm, programsReady, learnSome)
+  setBox(p) {
+    const P = this.programs, W = this.wholeBox;
+    Object.defineProperty(P, 'box', { value: p, enumerable: !p.parts, configurable: true, writable: true });
+    if (p !== W && !W.parts) P.whole = W; else delete P.whole;   // (under boxLite, the one to come: in the table, so prewarm draws with it once)
+  }
   programsReady() { return this._allReady ||= this.light ? LIGHT.every((k) => !this.programs[k] || this.programs[k].ready()) && this.programs.box.ready() : programsReady(this.programs); }
-  pendingPrograms() { return Object.keys(this.programs).filter((k) => this.programs[k]?.begun && !this.programs[k].ready()); }   // (the names still compiling, for telemetry)
+  pendingPrograms() {   // (the names still compiling, for telemetry; under the light picture `box` is boxLite, and the one still to come is in fuller)
+    const all = this.light ? { ...this.programs, ...this.fuller } : this.programs;
+    return Object.keys(all).filter((k) => all[k]?.begun && !all[k].ready());
+  }
 
   // pass marker: GPU timer + triangle/draw counts per pass (perf overlay)
   pmark(name) {
@@ -1421,7 +1453,7 @@ export class Renderer {
   // Direct3D 11: 20-30 s for `box` on a cold load), so off live play it waits for a later frame instead.
   prewarm(onlyReady = false) {
     if (!this.sceneFbo || !this.fsTri) return null;
-    const name = Object.keys(this.programs).find((k) => this.programs[k]?.begun && !this.programs[k].used && (!onlyReady && !(this.light && FULLER.includes(k) && k !== 'box') || this.programs[k].ready()));   // (the light picture never waits for what it does without)
+    const name = Object.keys(this.programs).find((k) => this.programs[k]?.begun && !this.programs[k].used && (!onlyReady && !(this.light && FULLER.includes(k) && (k !== 'box' || this.programs.box === this.wholeBox)) || this.programs[k].ready()));   // (the light picture never waits for what it does without)
     if (!name) return null;
     const p = this.programs[name];
     const gl = this.gl;
@@ -3860,6 +3892,7 @@ export class Renderer {
   // have drawn its shadows with the light's) and the shadow textures are bound (texture units are shared by all).
   // (~12 calls a frame, ~40 uniform uploads each: the bulk of them repeats.)
   setCommon(p, viewProj) {
+    if (p.parts) { p.vp = viewProj; p.ver++; return; }   // (eachPart)
     const gl = this.gl, E = this.E;
     p.m4('uViewProj', viewProj);
     if (p._commonFrame !== this.frameNo || p._commonVP !== viewProj) {
@@ -3940,6 +3973,7 @@ export class Renderer {
     target.count = count;
     if (!count) return;
     const n = count * BOX_STRIDE;
+    if (this.parted) { let b = 0; for (let o = 19; o < n; o += BOX_STRIDE) b |= PART_BIT[data[o] + 0.5 | 0]; target.parts = b; }   // (which of box's parts draw any of it)
     if (count <= SAME_MOST) {   // (a small list, the same as what's there: nothing to send. Half a frame's ~90 were - parked vehicles, masts, the scenery past the edge, props)
       let L = target.last, i = 0;
       if (target.lastN === n) { while (i < n && L[i] === data[i]) i++; if (i === n) return; }
@@ -3966,14 +4000,28 @@ export class Renderer {
     if (at) { C[0] = at[0]; C[1] = at[1]; C[2] = at[2]; C[3] = w; }
     this.cornerOf = shadow ? 1 : 0;
   }
+  // the parts of a BoxParts that `bits` (a list's `parts`: which of them have an instance in it) names, one after the other, each in
+  // use with all that's been set on the whole
+  eachPart(P, bits, draw) {
+    for (let i = 0; i < P.parts.length; i++) {
+      if (!(bits >> i & 1)) continue;
+      const p = P.parts[i]; p.use();
+      if (p.partVer !== P.ver) {
+        p.partVer = P.ver; if (P.vp) this.setCommon(p, P.vp);
+        for (const [name, [how, args]] of P.set) p[how](name, ...args);
+      }
+      draw(p);
+    }
+  }
   drawBoxes(p, target, most = Infinity) {   // (most: only its first instances)
     const count = Math.min(target.count, most);
     if (!count) return;
+    if (p.parts) { this.eachPart(p, target.parts ?? 255, (q) => this.drawBoxes(q, target, most)); return; }
     const gl = this.gl, half = target.shape === 0 && this.corner;
     // the level editor's player camera: box faces turned away from its eye culled as its GPU would (uCullEye in
     // BOX_VS), main pass only; once it has been on, every draw sets it, so the shadow pass never keeps it
     if (this.cullEyeLive) p.v4('uCullEye', this.mainPass && this.cullEye && target.shape === 0 ? this.cullEye : NO_TINT);
-    if (this.lodLive && (p === this.programs.box || p === this.programs.sheet)) {
+    if (this.lodLive && (p === this.programs.box || p.isBox || p === this.programs.sheet)) {
       const hl = this.highlight;
       if (hl) p.v4('uLodTint', hl.shape === target.shape && (this.dynShapes.at.get(target.shape) === target || this.vmShapes.at.get(target.shape) === target) ? hlPulse() : HL_DIM);
       else if (this.lodView && target === this.staticBoxesView) p.v4('uLodTint', this.lodBoxTint);   // (buildings: by size on screen, BOX_FS)
@@ -3987,7 +4035,15 @@ export class Renderer {
     gl.drawElementsInstanced(gl.TRIANGLES, m.idxCount, gl.UNSIGNED_SHORT, 0, count);
     this.stats.draws++; this.stats.tris += (m.idxCount / 3) * count;
   }
-  drawShapes(p, lists) { const shade = p === this.programs.box; for (const t of lists.on) if (!(shade && t.sheet)) this.drawBoxes(p, t); }
+  drawShapes(p, lists) {
+    const shade = p === this.programs.box;
+    if (p.parts) {   // (part by part, not list by list: a change of program each)
+      let all = 0; for (const t of lists.on) if (!t.sheet && t.count) all |= t.parts ?? 255;
+      this.eachPart(p, all, (q) => { for (const t of lists.on) if (!t.sheet && (t.parts ?? 255) & PART_BIT[q.first]) this.drawBoxes(q, t); });
+      return;
+    }
+    for (const t of lists.on) if (!(shade && t.sheet)) this.drawBoxes(p, t);
+  }
   // the meshes with a texture sheet (the vehicles modelled in full, tools/blender/vehicles/), which drawShapes leaves out
   // of the shaded pass: their own program (SHEET_FS), sheet by sheet. mask: TAA's reactive mask for them. vp, held: the first-person
   // weapon's own lens, and that it stays put on the screen (TAA_FS)

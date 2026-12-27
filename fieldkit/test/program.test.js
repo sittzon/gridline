@@ -44,3 +44,18 @@ test('learn asks for every uniform and vertex input once; after it nothing is as
   const lost = new Program(Object.assign(context(), { getProgramParameter: () => null, getShaderParameter: () => null, isContextLost: () => true }), 'v', 'f');
   assert.equal(lost.learn().info, null, 'the context lost meanwhile: no complaint about the shaders');
 });
+
+test('held back until the page knows it stays, nothing is handed to the driver, and nobody gives up waiting for it', async () => {
+  const { startPrograms, earlyReady, whenEarlyReady, takeEarly } = await import('../gfx/program.js');
+  const linked = [], fake = new Proxy({}, { get: (t, k) => (k in t ? t[k] : k === 'linkProgram' ? (p) => linked.push(p) : /^[A-Z_0-9]+$/.test(String(k)) ? 1 : k === 'getExtension' ? () => null : () => ({})), set: (t, k, v) => { t[k] = v; return true; } });
+  const canvas = { getContext: () => fake }, table = { a: ['v', 'f'], b: ['v', 'f'] }; let go;
+  startPrograms(canvas, table, { wait: new Promise((r) => { go = r; }) });
+  let settled = false; const w = whenEarlyReady(30).then(() => { settled = true; });
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(earlyReady(), false); assert.equal(settled, false, 'the wait has not begun, so it is not over'); assert.equal(linked.length, 0);
+  go(); await w; assert.equal(linked.length, 2);
+  const e = takeEarly(canvas); assert.deepEqual(Object.keys(e.programs), ['a', 'b']);
+  // taken over while held (the page made its world without a server after all): made there, and not again when the hold ends
+  startPrograms(canvas, table, { wait: new Promise((r) => { go = r; }) });
+  const t = takeEarly(canvas); assert.equal(t.programs, null); assert.ok(t.gl); go(); await new Promise((r) => setTimeout(r, 5)); assert.equal(linked.length, 2);
+});

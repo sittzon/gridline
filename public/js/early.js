@@ -8,6 +8,9 @@
   const early = (self.GL_EARLY = {});
   early.status = fetch('/api/status', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
   early.status.catch(() => {});
+  // whether this page, out of the offline copy, is an older build than the server's (null: not from there, so it's the server's own):
+  // main.js starts no shader before it knows, or has waited a second for it
+  early.stale = navigator.serviceWorker?.controller ? early.status.then((s) => { const own = document.querySelector('meta[name="build"]')?.content; return !!(own && s.page && s.page !== own); }, () => false) : null;
   early.map = early.status.then((s) => {
     const m = s && s.map;
     if (!m || !/^[0-9a-f]+$/.test(m.hash)) return null;

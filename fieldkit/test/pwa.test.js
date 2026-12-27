@@ -118,6 +118,7 @@ test('service worker: a page only ever gets the files of the build it was opened
     for (const f of ['/s.css', '/first.js', '/lib.js', '/app.js']) assert.ok(tagOf(page.body, f), `${f} asked for by its tag`);
     assert.equal(imports['/lib.js'], `/lib.js?v=${tagOf(page.body, '/lib.js')}`, 'an import gets the file the preload fetched');
     assert.ok(page.body.indexOf('importmap') < page.body.indexOf('modulepreload'), 'the map comes before any module');
+    assert.match(one.build, /^[0-9a-f]{10}$/); assert.equal(page.body.match(/<meta name="build" content="([^"]+)">/)[1], one.build, 'the page says which build it is, and the host which it serves'); assert.equal(make().build, one.build);
     const { createHash } = await import('node:crypto');
     assert.match(page.headers['Content-Security-Policy'], new RegExp(`script-src 'self' 'sha256-${createHash('sha256').update(map).digest('base64').replace(/[+/=]/g, '\\$&')}'`), 'its own hash lets the map in');
     assert.equal(ask(one, '/lib.js').headers['Content-Security-Policy'], headers['Content-Security-Policy'], 'every other answer as it was');
@@ -159,6 +160,7 @@ test('service worker: a page only ever gets the files of the build it was opened
       assert.equal((await w.get(`/lib.js?v=${tagOf(page2, '/lib.js')}`)).body, 'export const n = 2;', "and the second's gets its own, whichever worker answers");
     }
     assert.equal((await w2.get('/', 'navigate')).body, page2);
+    assert.notEqual(two.build, one.build);
     for (const k of [...stores.keys()]) if (![...stores.keys()].slice(-1).includes(k)) stores.delete(k);   // (the old cache gone)
     assert.equal((await w2.get(imports['/lib.js'])).status, 404, 'its file nowhere any more: none, not the other build\'s');
     assert.equal((await w2.get('/lib.js')).body, 'export const n = 2;', "a plain address (a worker's script): this build's");
@@ -192,4 +194,18 @@ test('page: a new build is noticed when asked, with a service worker or without,
     w.check(); await tick(); assert.deepEqual([updates, asked], [1, before]);
     change(); assert.equal(found, 0, 'the first install'); change(); assert.equal(found, 1, 'a deploy after it');
   } finally { for (const [k, d] of keep) if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+});
+
+test('page: one that is an older build looks for the new one first, and goes on where none comes', async () => {
+  const { updateFirst } = await import('../client/pwa.js'), keep = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const run = async (reg, o) => { Object.defineProperty(globalThis, 'navigator', { value: { serviceWorker: reg && { getRegistration: async () => reg } }, configurable: true, writable: true }); const t = performance.now(); await updateFirst({ timeout: 100, install: 300, grace: 40, ...o }); return performance.now() - t; };
+  try {
+    assert.ok(await run(null) < 30, 'no worker: at once');
+    let looked = 0; const none = await run({ update: async () => { looked++; } }); assert.equal(looked, 1); assert.ok(none >= 35 && none < 150, `nothing new: ${none}`);
+    assert.ok(await run({ update: async () => { throw new Error('offline'); } }) < 30, 'it cannot look');
+    let change; const w = { state: 'installing', addEventListener: (_, f) => { change = f; } };
+    assert.ok(await run({ update: async () => {}, installing: w }) >= 290, 'one is being installed: held until it takes over, longer than the look for it may take');
+    const hung = await run({ update: () => new Promise(() => {}) }); assert.ok(hung >= 95 && hung < 250, `the look hangs: ${hung}`);
+    setTimeout(() => { w.state = 'redundant'; change(); }, 60); const failed = await run({ update: async () => {}, installing: w }); assert.ok(failed >= 50 && failed < 200, `its install failed: ${failed}`);
+  } finally { if (keep) Object.defineProperty(globalThis, 'navigator', keep); else delete globalThis.navigator; }
 });

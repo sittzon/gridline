@@ -250,7 +250,7 @@ function handleRequest(req, res) {
   if (pathname === '/api/telemetry') return telemetry.route(req, res);
   if (pathname === '/api/status') {   // the house match, or ?match=<id> (a private one with &code=): the next map a client fetches during the round-end card
     const q = new URL(req.url, 'http://x').searchParams, id = q.get('match');
-    if (!id) return sendJson(res, 200, { ...game.info(), build: BUILD }, SECURITY_HEADERS);
+    if (!id) return sendJson(res, 200, { ...game.info(), build: BUILD, page: statics.build }, SECURITY_HEADERS);   // (page: the build of the page served now, early.js's `stale`)
     const m = lobby.matches.get(Number(id));
     if (!m || (!m.public && String(q.get('code') || '').toUpperCase() !== m.code)) return sendJson(res, 404, { error: 'no such match' }, SECURITY_HEADERS);
     return sendJson(res, 200, m.game.info(), SECURITY_HEADERS);

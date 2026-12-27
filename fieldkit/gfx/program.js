@@ -142,14 +142,20 @@ export function makePrograms(gl, table, head, later) {
 // Hand a program table to the driver at page load (before the socket opens, the map builds, ...) so it compiles
 // alongside; the renderer takes the context and programs over with takeEarly(canvas) (null: start afresh). `table` may
 // be a function of the context (gl) -> table, for programs only some GPUs use: none compiled where it isn't. lots(gl):
-// { first, then } to hand them over in lots as the driver takes them (handover.js), or null for all at once.
+// { first, then } to hand them over in lots as the driver takes them (handover.js), or null for all at once. wait: a promise to hold
+// them back until (the context is made at once): a page that may be about to reload.
 let early = null;
-export function startPrograms(canvas, table, { head, attrs, later, lots } = {}) {
+export function startPrograms(canvas, table, { head, attrs, later, lots, wait = null } = {}) {
   if (early) return;
   const gl = glContext(canvas, attrs);
   if (!gl) return;   // (the renderer reports it)
-  const L = lots?.(gl) || null;
-  const e = early = { canvas, gl, hand: null, programs: makePrograms(gl, typeof table === 'function' ? table(gl) : table, head, L ? () => true : later) };
+  const e = early = { canvas, gl, hand: null, programs: null };
+  const start = () => { if (early === e) handOver(e, table, { head, later, L: lots?.(gl) || null }); };
+  if (wait) wait.then(start, start); else start();
+}
+function handOver(e, table, { head, later, L }) {
+  const gl = e.gl;
+  e.programs = makePrograms(gl, typeof table === 'function' ? table(gl) : table, head, L ? () => true : later);
   if (L) {
     const h = e.hand = new Handover(e.programs, L), on = () => early === e && !h.over();
     const frame = () => { if (on()) { h.frame(performance.now()); requestAnimationFrame(frame); } };
@@ -177,12 +183,12 @@ export function startNext(programs, most = 2) {
 // the early table compiled (true with nothing started, or once the renderer took it over). Until then a synchronous
 // call on the context (getParameter, a readback, the first texture uploads) waits behind every compile queued: a page
 // can hold back whatever starts its renderer until this, and keep its main thread free meanwhile.
-export function earlyReady() { return !early || (early.hand ? early.hand.ready() : programsReady(early.programs)); }
+export function earlyReady() { return !early || !!early.programs && (early.hand ? early.hand.ready() : programsReady(early.programs)); }
 // resolves once earlyReady(), checked every few ms (timers, not frames: a page may be hidden), or after maxMs anyway; handed
 // over in lots they're waited for while they still come: given up on after `stall` ms without one, or `most` in all
 export function whenEarlyReady(maxMs = 4000, stall = 40000, most = 90000) {
-  const t0 = performance.now();
-  const late = () => { const now = performance.now(), h = early?.hand; return h ? now - h.moved > stall || now - h.t0 > most : now - t0 > maxMs; };
+  let t0 = performance.now();
+  const late = () => { const now = performance.now(), h = early?.hand; if (early && !early.programs) t0 = now; return h ? now - h.moved > stall || now - h.t0 > most : now - t0 > maxMs; };
   // (a flush each poll: a driver may only get on with queued work, and report it, after one)
   return new Promise((done) => { const poll = () => (earlyReady() || late() ? done() : (early?.gl.flush(), setTimeout(poll, 8))); poll(); });
 }

@@ -25,7 +25,7 @@ import { SquadUi } from './squads.js';
 import { MatchRules } from './match-rules.js';
 import { InputQueue, absorbError, decayError } from '/fieldkit/client/predict.js';
 import { EventTimeline } from '/fieldkit/client/timeline.js';
-import { registerWorker, reloadForUpdate, installPrompt, pinned } from '/fieldkit/client/pwa.js';
+import { registerWorker, reloadForUpdate, updateFirst, installPrompt, pinned } from '/fieldkit/client/pwa.js';
 import { PadMenu, VirtualCursor, SelectPicker } from '/fieldkit/input/menu.js';
 import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady, earlyProgress } from '/fieldkit/gfx/program.js';
@@ -418,13 +418,20 @@ function loadingStep() {
   const el = document.querySelector('#loading span');
   if (!el || G.posterGone) return;
   const h = (s) => bootLog.has(s);
-  const text = !h('socket open') ? 'Connecting' : !h('world ready') ? 'Loading the map'
+  const text = updating ? 'Updating to the new version' : !h('socket open') ? 'Connecting' : !h('world ready') ? 'Loading the map'
     : !h('shaders ready') ? 'Preparing the graphics' : 'Warming up';
   if (el.textContent !== text) el.textContent = text;
 }
+let updating = false;
 boot('main.js running');
-startShaders(canvas);   // the shaders compile while the socket opens and the map builds (the Renderer takes them over)
-boot('shaders started');
+// the shaders compile while the socket opens and the map builds (the Renderer takes them over) - but not an older build's, whose page is
+// about to be replaced (early.js `stale`): begun and left, they had held the whole browser still on Windows for 40 s
+{
+  // (the second counted from here: from the page's start it was over, on a slow machine, before this ran)
+  const stale = self.GL_EARLY?.stale, fresh = stale && Promise.race([stale, new Promise((r) => setTimeout(r, 1000, false))]).then(async (old) => { if (!old) return; updating = true; boot('older build'); await updateFirst(); updating = false; }).catch(() => { updating = false; });
+  startShaders(canvas, false, fresh || null);
+  if (fresh) fresh.then(() => boot('shaders started')); else boot('shaders started');
+}
 // no WebGL2, or a lost context that never comes back: say so and offer a reload, never a black screen or an endless
 // "Connecting…". A lost context that's restored is rebuilt in place (glLoss below).
 let glRetry = false;   // (asking for it again: once a page)
