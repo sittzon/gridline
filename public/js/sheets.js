@@ -45,9 +45,7 @@ export class Sheets {
     for (const [name, kind, more] of late) {
       try {
         const img = await more();
-        await new Promise(requestAnimationFrame);
-        if (renderer.gone || renderer.gl.isContextLost()) return;
-        renderer.setSheet(name, kind, img);
+        if (!await renderer.swapSheet(name, kind, img)) return;
       } catch (e) { if (renderer.gone) return; console.warn(`vehicle maps: ${name} ${kind}: ${e.message}`); }
     }
   }

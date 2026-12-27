@@ -135,3 +135,17 @@ test('a map to draw with never waits for the ones to be encoded: at most for the
     assert.equal((await (await m.load('f')).finish()).fmt, 'bc7'); m.stop();
   } finally { globalThis.Worker = real; }
 });
+
+test('a full-size map goes up in pieces of whole rows, none over the most a frame takes, and all of it', async () => {
+  const { mapPieces } = await import('../public/js/renderer.js');
+  for (const [size, tall, per, most] of [[2048, 4, 16, 512 * 1024], [2048, 1, 4, 512 * 1024], [768, 4, 16, 100000], [2048, 4, 16, Infinity], [5, 4, 16, 1]]) {
+    const levels = []; for (let w = size; ; w = Math.max(1, w >> 1)) { const n = tall === 4 ? Math.ceil(w / 4) ** 2 * per : w * w * per; levels.push({ w, h: w, data: Uint8Array.from({ length: n }, (_, i) => i * 7 + w) }); if (w === 1) break; }
+    const rows = levels.map(() => 0), got = levels.map(() => []);
+    for (const p of mapPieces(levels, tall, most)) {
+      assert.equal(p.y, rows[p.i]); assert.equal(p.y % tall, 0); assert.equal(p.w, levels[p.i].w); rows[p.i] += p.h; got[p.i].push(p.data);
+      if (most > 1 && tall === 4) assert.ok(p.data.length <= most, `${p.data.length}`);
+      assert.ok(p.h % tall === 0 || p.y + p.h === levels[p.i].h, 'a part block only at the edge');
+    }
+    levels.forEach((l, i) => { assert.equal(rows[i], l.h); assert.ok(Buffer.concat(got[i]).equals(Buffer.from(l.data)), `level ${i}`); if (most === Infinity) assert.equal(got[i].length, 1); });
+  }
+});

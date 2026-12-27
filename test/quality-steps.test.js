@@ -31,23 +31,40 @@ for (const [cls, P] of Object.entries({ ...GPU_STEPS, intelDesktop })) {
     assert.ok(effects.every((q) => !q.compositeLite || q.terrainLite), 'keep sharpening until at least the lite terrain step');
     for (const shader of ['compositeLite', 'terrainLite']) {
       const firstLite = effects.findIndex((q) => q[shader]);
-      assert.ok(firstLite > 0 && firstLite <= P.keep, shader);
+      assert.ok(firstLite > 0 && firstLite <= (P.floor ?? P.keep), shader);
       assert.ok(effects.slice(firstLite).every((q) => q[shader]), shader);
       assert.equal(P.steps[firstLite][0], P.steps[firstLite - 1][0], shader);
     }
   });
 }
 
-test('Intel D3D11 desktop Auto can try lite terrain at 80% before cutting resolution or weather quality', () => {
-  for (const P of [intelDesktop]) {
-    const i = P.steps.findIndex(([, , , terrainLite]) => terrainLite);
-    const [scale, preset, relief, lite] = P.steps[i];
-    assert.equal(scale, 0.8);
-    assert.deepEqual(P.steps[i - 1], [scale, preset, relief]);
-    assert.deepEqual(withRelief(QUALITY[preset], relief, lite), { ...withRelief(QUALITY[preset], relief), terrainLite: true });
-    assert.ok(P.steps[i + 1][0] < scale);
-    assert.ok(P.start < i);
-  }
+const nvidia = 'ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 (0x00001B80) Direct3D11 vs_5_0 ps_5_0, D3D11)';
+for (const [name, P] of Object.entries({ 'a Mac': GPU_STEPS.desktop, Windows: gpuStepsFor('desktop', nvidia), 'Intel graphics': intelDesktop })) {
+  test(`a desktop's order (${name}): a middling size, medium, 60 fps, high, full size - and at the least low at a middling size at 30`, () => {
+    const at60 = P.steps.slice(0, P.keep + 1), last = at60.at(-1), floor = P.steps[P.floor];
+    assert.equal(last[1], 'medium', 'medium is the least for 60 fps'); assert.ok(last[0] >= 0.66);
+    assert.deepEqual([...new Set(at60.map((q) => q[1]))], ['high', 'medium'], 'high above medium');
+    const high = at60.findLastIndex((q) => q[1] === 'high');
+    assert.ok(at60[high][0] <= 0.75, 'high at the middling size before any more pixels');
+    assert.ok(at60.slice(high).every((q) => q[0] <= 0.75)); assert.equal(P.steps[0].slice(0, 3).join(' '), '1 high 0');
+    assert.equal(floor[1], 'low'); assert.ok(floor[0] >= 0.66, 'no fewer pixels than the middling size at 30 fps'); assert.ok(P.enough > 0 && P.floor > P.keep);
+    assert.ok(P.steps.length > P.floor + 1, 'a machine that can\'t hold that either goes further');
+  });
+  test(`a desktop's order (${name}): one effect or two at a time, and no buffer made again between high at the middling size and the last step at 60 fps`, () => {
+    const looks = P.steps.map(([sc, preset, relief, lite, up]) => ({ sc, up: up || 0, preset, relief, q: withRelief(QUALITY[preset], relief, lite) }));
+    const from = looks.findLastIndex((l) => l.preset === 'high');
+    for (let i = from + 1; i <= P.keep; i++) for (const k of ['msaa', 'shadow']) assert.equal(looks[i].q[k], looks[from].q[k], `step ${i}: ${k}`);
+    assert.ok(looks.slice(from, P.keep + 1).every((l) => !l.up && !l.q.msaa), 'neither MSAA nor TAA there');
+    for (let i = from + 2; i < P.keep; i++) assert.ok(looks[i].relief === looks[i - 1].relief + 1 || looks[i].sc < looks[i - 1].sc, `step ${i}`);
+  });
+}
+test('where a program drawn into two pictures is built at the draw (Windows), no step has TAA; elsewhere only full size does', () => {
+  for (const g of [nvidia, intelRenderer, 'ANGLE (AMD, AMD Radeon RX 7800 XT (0x0000747E) Direct3D11 vs_5_0 ps_5_0, D3D11)']) assert.ok(gpuStepsFor('desktop', g).steps.every((st) => !st[4]), g);
+  assert.ok(GPU_STEPS.desktop.steps.every((st) => !st[4] || st[0] === 1));
+  assert.ok(intelDesktop.start > gpuStepsFor('desktop', nvidia).start, 'integrated graphics start further down');
+  assert.deepEqual(gpuStepsFor('desktop', 'ANGLE (Intel, Intel Arc A770 Graphics Direct3D11)'), gpuStepsFor('desktop', nvidia));
+  for (const g of ['ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro)', 'ANGLE (Intel, Intel Iris OpenGL)', '']) assert.equal(gpuStepsFor('desktop', g), GPU_STEPS.desktop);
+  assert.equal(gpuStepsFor('phone', intelRenderer), GPU_STEPS.phone);
 });
 
 test('desktop Auto gives up pixels under TAA before any effect, and MSAA only at the top', () => {
@@ -60,23 +77,6 @@ test('desktop Auto gives up pixels under TAA before any effect, and MSAA only at
   assert.ok(effects(P.steps[P.start]).ao && effects(P.steps[P.start]).grassNear, 'a first run starts with the occlusion and the dense grass');
   for (const st of P.steps.filter((q) => q[4])) assert.ok(st[0] / st[4] >= 0.5, `${st}: under half a side TAA's own cost buys more as pixels`);
   for (const cls of ['phone', 'tablet']) assert.ok(GPU_STEPS[cls].steps.every((st) => !st[4]), cls);
-});
-
-test('Intel D3D11 desktop Auto reaches zero MSAA and drops near grass before 80% scale', () => {
-  const firstLight = (p) => p.steps.findIndex(([, preset, relief]) => {
-    const q = withRelief(QUALITY[preset], relief);
-    return !q.msaa && !q.grassNear;
-  });
-  const first = firstLight(intelDesktop);
-  assert.ok(first <= intelDesktop.start);
-  assert.equal(intelDesktop.steps[first][0], 0.9);
-  const scales = (p) => [...new Set(p.steps.map(([scale]) => scale))];
-  assert.deepEqual(scales(intelDesktop), [1, 0.9, 0.8, 0.7, 0.62, 0.55, 0.5, 0.42]);
-  assert.ok(intelDesktop.steps.every((st) => !st[4]), 'no TAA there until its passes are timed on one');
-  assert.equal(gpuStepsFor('desktop', 'ANGLE (Intel, Intel Arc A770 Graphics Direct3D11)'), GPU_STEPS.desktop);
-  assert.equal(gpuStepsFor('desktop', 'ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro)'), GPU_STEPS.desktop);
-  assert.equal(gpuStepsFor('desktop', 'ANGLE (Intel, Intel Iris OpenGL)'), GPU_STEPS.desktop);
-  assert.equal(gpuStepsFor('phone', intelRenderer), GPU_STEPS.phone);
 });
 
 test('steps a device measured no cheaper are left out, over its views and runs', () => {

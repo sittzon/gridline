@@ -1219,6 +1219,39 @@ void main(){
   // normal turns against the step across the pixel: the weapons' worn edges and grime (no curvature is baked)
   vec3 dNx = dFdx(n), dNy = dFdy(n);
   float curv = (dot(dNx, dWx) + dot(dNy, dWy)) / max(dot(dWx, dWx) + dot(dWy, dWy), 1e-10);
+#ifdef B_LITE
+  // Every material in one go, for the first picture where the whole of this takes the browser half a minute (renderer.js LIGHT; it's
+  // a second there): two looks at the noise and one pattern of courses for all of them, in their own colours, lit as ever
+  float nz = vnoise(fuv * 1.4), fz = vnoise(fuv * 8.0), dark = 0.0, stagger = 0.5, wide = 0.05; vec2 cell = vec2(0.0);
+  if (mat == 0) {
+    float vi = vInfo > 50000.0 ? vInfo - 100000.0 : vInfo, cnd = vi > 500.0 ? floor((vi + 300.0) / 1000.0) - 1.0 : 1.0, hf = vi > 500.0 ? wp.y - (vi - (cnd + 1.0) * 1000.0) : 1.5;
+    if (vInfo > 50000.0 && an.y < 0.5) { cell = vec2(0.22, 40.0); dark = 0.6; wide = 0.07; }   // a barn's boards
+    else alb = mix(alb, cnd < 0.5 ? vec3(0.86, 0.8, 0.68) : vec3(0.62, 0.57, 0.48), 0.42) * (cnd > 1.5 ? 0.84 : 0.97);
+    alb = mix(alb, cnd < 0.5 ? vec3(0.3, 0.2, 0.15) : vec3(0.17, 0.16, 0.14), (1.0 - smoothstep(0.42, 0.46, hf)) * 0.85);
+    alb *= 1.0 - 0.3 * smoothstep(0.55, 0.85, nz) * step(0.5, cnd);
+  } else if (mat == 1) {
+    if (an.y > 0.5) { alb = vec3(0.4, 0.18, 0.115) * (0.72 + 0.28 * sin(fract(fuv.x * 4.6 + floor(fuv.y * 3.4) * 0.5) * 3.14159)); cell = vec2(0.217, 0.294); dark = 0.3; } else alb = vec3(0.21, 0.175, 0.13);
+  } else if (mat == 2) { alb = vec3(0.41, 0.3, 0.165); cell = vec2(40.0, max(lsz.y, 0.01) * 0.25); dark = 0.5; }
+  else if (mat == 3) { if (uRound < 0.5) { cell = an.y > 0.5 ? vec2(0.62, 0.36) : vec2(0.62, 0.19); dark = 0.5; wide = 0.2; } alb = mix(vec3(0.44, 0.39, 0.28), vec3(0.3, 0.31, 0.22), step(0.7, nz)); spec = 0.012; gloss = 6.0; }
+  else if (mat == 7) { outC = alb * 3.0; outA = 1.0; }
+  else if (mat == 10 || mat == 20 || mat == 32) {   // glass, water: the sky's two colours
+    vec3 v = normalize(uCamPos - wp), rd = reflect(-v, n); float fr = 0.12 + 0.85 * pow(1.0 - abs(dot(n, v)), 4.0);
+    outC = mix(mat == 20 ? vec3(0.03, 0.07, 0.06) * uAmbSky : vec3(0.02, 0.03, 0.04), mix(uSkyHor, uSkyZen, clamp(rd.y, 0.0, 1.0)), fr); outA = mat == 32 ? 0.35 : 1.0;
+  } else if (mat == 11) { alb = vec3(0.05, 0.045, 0.04); emit = vec3(1.5, 0.36, 0.06) * smoothstep(0.82, 0.9, nz); }
+  else if (mat == 19) alb = mix(vec3(0.035, 0.032, 0.03), vec3(0.3, 0.13, 0.05), smoothstep(0.42, 0.62, nz));
+  else if (mat == 21) { cell = vec2(0.3, 0.17); dark = 0.6; wide = 0.1; }
+  else if (mat == 24) { cell = vec2(0.3, 40.0); dark = 0.28; wide = 0.25; stagger = 0.0; }
+  else if (mat == 25) { cell = vec2(40.0, 0.24); dark = 0.6; }
+  else if (mat == 27) { cell = vec2(0.44, 0.13); dark = 0.15; }
+  else if (mat == 16) { if (vInfo > 1.5) alb *= n.y < -0.5 ? 0.6 : 0.8; else if (n.y > 0.5) { cell = vInfo > 0.5 ? vec2(0.33) : vec2(1.2, 0.14); dark = 0.45; ao = mix(0.65, 1.0, smoothstep(0.0, 0.5, min(ed.x, ed.y))); } }
+  else if (mat == 5 || mat == 9 || mat == 15 || mat == 26 || mat == 29 || mat == 31 || mat == 33) { spec = 0.25; gloss = 36.0; }
+  if (dark > 0.0) {   // courses: bricks, tiles, boards, bags - faded out as they get finer than a pixel
+    vec2 c = fuv / cell; c.x += floor(c.y) * stagger; vec2 q = fract(c); q = min(q, 1.0 - q) * cell / min(cell.x, cell.y);
+    alb *= 1.0 - dark * (1.0 - smoothstep(0.0, wide * 2.0, min(q.x, q.y))) * (1.0 - smoothstep(0.1, 0.5, max(length(dWx), length(dWy)) / min(cell.x, cell.y)));
+    alb *= 0.9 + 0.2 * hash12(floor(c));
+  }
+  if (mat != 11 && mat != 33) alb *= 0.82 + 0.16 * nz + 0.16 * fz;
+#else
   if (mat == 0) { // plaster over brick: chips, base band, run-off, soot, bullet pocks, relief
     bool clad = vInfo > 50000.0;                                                 // a barn: weatherboarding over a stone plinth
     vec3 tint0 = alb;                                                            // the boards' own colour
@@ -1891,6 +1924,7 @@ void main(){
       n = normalize(n + (T * nb.x + B * nb.y) * uHd * k * 0.8);
     }
   }
+#endif
   if (outA < 0.0) {
   // snow on the tops of things out in the open (roofs, wall tops, sandbags, crates, timber, stone, rock); not on
   // vehicles, soldiers, glass or lights
@@ -1917,6 +1951,7 @@ void main(){
   if (mat != 11) { ao *= vAO; alb *= 0.6 + 0.4 * vAO; spec *= vAO; }
   vec3 day = roomLight(wp, n);
   vec3 col = shadeSh(alb, n, wp, spec, gloss, ao, sun) + emit;
+#ifndef B_LITE
   if (mat == 16 && day.z > 0.0 && n.y > 0.5) {   // a window's light lying along the floor toward whoever looks at it
     vec3 v = normalize(uCamPos - wp); vec2 r = -v.xz, dw = day.xy / max(length(day.xy), 1e-4);
     float al = max(dot(r / max(length(r), 1e-3), dw), 0.0);
@@ -1931,6 +1966,7 @@ void main(){
     float fr = 0.06 + 0.94 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
     col = mix(col, mix(uSkyHor, uSkyZen, clamp(r.y, 0.0, 1.0)) * (0.35 + 0.65 * sun), min(1.0, fr * 0.85 + 0.12));
   }
+#endif
   outC = snowLitSh(col, alb, n, wp, snowUp, wp.xz, sun); outA = 1.0;
   }
   // the LOD view over buildings (uLodTint.a < 0: the eye in rgb, pixels per radian in -a): each box by its size on screen

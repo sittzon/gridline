@@ -29,6 +29,9 @@
 // taken only once more than that share of the last five seconds was lost (or frames take half as long again), the page's
 // own work going down before them, and a climb back as far as keep is judged by the same measure.
 // P.inTurn: the device has one frame under way at a time (Safari on an iPhone), so the page's work adds to the GPU's.
+// P.floor: at the slowest rate the steps P.enough guards start past this one, further down than P.keep (which is then for the
+// faster rates alone): a machine whose least at the slowest rate is a lighter picture than its least at the others. A rate the
+// player set is the slowest there is: its picture goes past P.keep rather than its frames come late for good.
 
 import { Pacer, snapRefresh } from './pacer.js';
 import { Meter } from './meter.js';
@@ -51,7 +54,7 @@ export class QualityGovernor {
     this.wait = {}; this.next = {};
     const saved = profile?.load();
     if (saved) {   // a step below where the last session settled
-      this.g = Math.min(this.P.enough ? this.P.keep : this.P.steps.length - 1, (saved.gpu ?? this.g) + 1);
+      this.g = Math.min(this.P.enough ? this.floorStep : this.P.steps.length - 1, (saved.gpu ?? this.g) + 1);
       this.c = Math.min(this.cpuMax, (saved.cpu ?? this.c) + (saved.cpu > 0 ? 1 : 0));
       if (saved.fps) this.k = this.nearestTier(saved.fps);
       // the waits its trials had earned (a failed one doubles them), at half: a device that can't hold a faster rate had
@@ -60,7 +63,7 @@ export class QualityGovernor {
     }
     this.trial = null; this.probe = null; this.probedAt = -1e9; this.probeWait = 20000;
     this.settle = 1; this.good = 0; this.blocked = 0; this.held = false; this.heldUntil = 0;
-    this.lastMove = null; this.noGain = { cpu: 0, gpu: 0 }; this.lateBy = {}; this.kept = {}; this.seenAt = {}; this.bad = []; this.climbs = {}; this.fell = { n: 0, at: -1e9 }; this.blame = null; this.blameUntil = 0;
+    this.lastMove = null; this.noGain = { cpu: 0, gpu: 0 }; this.lateBy = {}; this.kept = {}; this.seenAt = {}; this.bad = []; this.climbs = {}; this.stood = {}; this.fell = { n: 0, at: -1e9 }; this.blame = null; this.blameUntil = 0;
     this.changedAt = 0; this.savedAt = 0; this.why = 'starting';
     this.log = [];               // the last decisions: { t, what, why, fps, gpu, cpu }
     this.applyPins(); this.push('start');
@@ -105,7 +108,7 @@ export class QualityGovernor {
   // a new step list (the player pinned or freed a dial): the same place in it, proportionally, and fresh judgement
   setPolicy(P) {
     const was = this.P.steps.length > 1 ? this.g / (this.P.steps.length - 1) : 0;
-    this.kept = {}; this.lateBy = {}; this.seenAt = {}; this.climbs = {};   // (by step: another list's)
+    this.kept = {}; this.lateBy = {}; this.seenAt = {}; this.climbs = {}; this.stood = {};   // (by step: another list's)
     this.P = P; this.g = Math.round(was * Math.max(0, P.steps.length - 1));
     this.trial = null; this.probe = null; this.wait = {}; this.next = {}; this.why = 'settings changed';
     this.applyPins(); this.restart(); this.push('policy');
@@ -137,9 +140,10 @@ export class QualityGovernor {
   shouldDraw(now) { return this.pacer.gate(now, this.fps); }
 
   // after each drawn frame: dt the interval since the last one (ms), work the page's own work in it (ms). hold: the
-  // view says nothing about the frames to come (a menu, the map, a load); frames are dropped until a second after
-  frame(dt, work, { hold = false } = {}) {
-    const now = this.now;
+  // view says nothing about the frames to come (a menu, the map, a load); frames are dropped until a second after. climb
+  // false: the picture is a lighter one than the step's for now, so room in it says nothing: only down (setPolicy(P) once it's whole)
+  frame(dt, work, { hold = false, climb = true } = {}) {
+    const now = this.now; this.downOnly = !climb;
     if (hold) { this.held = true; this.meter.clear(); this.heldUntil = now + 1000; return; }
     if (now < this.heldUntil) { this.meter.clear(); return; }
     if (this.held) { this.held = false; this.restart(); }
@@ -148,7 +152,7 @@ export class QualityGovernor {
     if (!w) return;
     if (this.settle > 0) { this.settle--; return; }
     this.decide(w, now);
-    if (!this.trial && !this.probe && now - this.changedAt > 30000 && now - this.savedAt > 30000) { this.savedAt = now; this.profile?.save({ fps: this.fps, gpu: this.g, cpu: this.c, waits: this.longWaits() }); }
+    if (!this.trial && !this.probe && climb && now - this.changedAt > 30000 && now - this.savedAt > 30000) { this.savedAt = now; this.profile?.save({ fps: this.fps, gpu: this.g, cpu: this.c, waits: this.longWaits() }); }
   }
 
   // the late share this device shows whatever it draws: the least, over the cheaper GPU steps it has been seen at, of
@@ -182,17 +186,21 @@ export class QualityGovernor {
     for (const i in S) if (+i > g) { n += S[i].n; late += S[i].late; }
     if (n < PATIENT.below) return false;
     const below = late / n, here = own?.n >= PATIENT.own ? own.late / own.n : below;   // (not seen for long here: the cheaper ones late a good deal is enough)
-    return below >= Math.max(0.05, here * 0.7) && (here < 0.2 || this.k >= this.pacer.tiers().length - 1);
+    return below >= Math.max(0.05, here * 0.7) && (here < 0.2 || this.last);
   }
   patient(g) { return this.holds(g) || this.noBetterBelow(g); }
+  // no slower rate to go to: the last tier, or a rate the player set (whose picture goes past P.keep instead)
+  get last() { return !!this.pins()?.fps || this.k >= this.pacer.tiers().length - 1; }
+  // the step the picture isn't given up past lightly at the slowest rate (P.enough)
+  get floorStep() { return Math.max(this.P.keep, this.P.floor ?? 0); }
   // the worst step there is to go to now: P.keep, at the slowest rate the last - but see P.enough above
   floorNow(last, slot, mid = 0) {
     if (!last) return this.P.keep;
-    const n = this.P.steps.length - 1, R = this.ran;
-    if (!this.P.enough || this.g > this.P.keep || mid > slot * 1.5) return n;
+    const n = this.P.steps.length - 1, R = this.ran, low = this.floorStep;
+    if (!this.P.enough || this.g > low || mid > slot * 1.5) return n;
     let frames = 0, over = 0;
     for (const w of R.w) { frames += w.n; over += w.over; }
-    return frames * slot > 5000 && over > frames * slot * this.P.enough ? n : Math.min(n, this.P.keep);
+    return frames * slot > 5000 && over > frames * slot * this.P.enough ? n : Math.min(n, low);
   }
   holds(g) { const r = this.kept[this.k]?.[g]; return !!r && r.n >= 240 && r.over < r.n * this.slot * 0.025; }
   decide(w, now) {
@@ -213,7 +221,7 @@ export class QualityGovernor {
     const noise = this.noise;
     // (what the window that decided showed, kept with the move in the log: late frames of all, the long share, work)
     this.seen = { late: w.late, of: w.n, long: Math.round((w.longShare ?? 0) * 1000) / 1000, work: Math.round((w.work ?? 0) * 10) / 10, noise: Math.round(noise * 1000) / 1000, slong: Math.round((w.steadyLongShare ?? 0) * 1000) / 1000, debt: Math.round(this.meter.debt ?? 0) };
-    const pins = this.applyPins(), T = this.pacer.tiers(), last = this.k >= T.length - 1, slot = this.slot;
+    const pins = this.applyPins(), T = this.pacer.tiers(), last = this.last, slot = this.slot;
     // the outside-limit probe: did the lowest GPU step change the pace?
     if (this.probe) {
       const p = this.probe; this.probe = null; this.g = p.g;
@@ -243,7 +251,7 @@ export class QualityGovernor {
       // a step that held before - or late frames in the others too
       const late = t.late - (t.calm ? t.worst : 0), of = t.of - (t.calm ? t.worstOf : 0);
       t.over += w.over ?? 0; t.kept += w.kept ?? 0;
-      const back = this.P.enough && last && t.k === this.k && t.g > this.g && this.g >= this.P.keep;   // (P.enough)
+      const back = this.P.enough && last && t.k === this.k && t.g > this.g && this.g >= this.floorStep;   // (P.enough)
       if (back ? w.mid > slot * 1.5 || (t.kept > 20 && t.over > t.kept * slot * this.P.enough) : t.calm ? t.bad >= (t.held ? 3 : 2) || (!t.held && late >= 3 && late / of > Math.max(0.06, noise * 2)) : w.steadyFast || (late >= 3 && late / of > Math.max(0.06, noise * 2))) {
         if (t.g !== this.g) delete kept[this.g];
         this.k = t.k; this.g = t.g; this.c = t.c; this.trial = null; this.fail(t.key);
@@ -325,7 +333,12 @@ export class QualityGovernor {
       }
       if (!last && !pins.fps && !w.fast && w.mid < slot * 1.3 && this.bad.filter(Boolean).length < 2 && this.seenAt[this.k]?.[this.g]?.n > PATIENT.own) return;   // (one slow window of a scattered few isn't the rate's: the next tells)
       if (!last && !pins.fps) {   // a tier down, and spend the room on the picture
-        this.k++; if (pins.gpu == null) this.g = Math.min(this.g, this.P.trial);
+        // (back at a rate it had been at: the step it stood at there, not the whole climb from P.trial once more)
+        this.k++; if (pins.gpu == null) this.g = Math.min(this.g, this.stood[this.k] ?? this.P.trial, this.P.steps.length - 1);
+        // (a rate whose trial held and that's given up again within a few minutes: the waits its failed trials had earned stand, or a
+        // machine just able to hold it in a quiet moment went to and fro between the two all game)
+        const up = this.climbs.rate; delete this.climbs.rate;
+        if (up && now - up.at < GIVEN_UP * 2) this.wait.rate = Math.max(this.wait.rate || 0, up.wait);
         this.triedRate = now; this.fail('rate'); this.why = cpuBound ? 'cpu-bound at the last level' : 'gpu-bound at the floor';
         this.lastMove = null; this.restart(); this.push('fps down');
       }
@@ -333,7 +346,7 @@ export class QualityGovernor {
     }
     // no pressure: after two quiet windows, one trial step up
     this.lastMove = null;
-    if (++this.good < 2) return;
+    if (++this.good < 2 || this.downOnly) return;
     if (w.steadyLongShare > Math.max(0.03, noise * 1.5) && !this.holds(this.g)) {
       // never quiet enough to try a step up: is the lateness this step's, or the device's whatever it draws? A step
       // down shows it (after ~5 s of this; from the same step again after 20 s, doubling, as a failed trial)
@@ -357,7 +370,7 @@ export class QualityGovernor {
       // (but asked for all the same now and then: a GPU clocked down at the slower rate takes longer over a frame than it would at the faster)
       if (gm != null && gm + (this.P.inTurn ? w.work : 0) > faster * 0.85 && now - (this.triedRate ??= now) < RATE_WAIT / 2) this.next.rate = now + 20000;
       else if (w.work * (1 - this.cpuGain) ** spare < faster * 0.8) {
-        this.triedRate = now;
+        this.triedRate = now; this.stood[this.k] = this.g;
         return begin('rate', 4, 'headroom for a faster rate', () => {
           this.k--;
           if (pins.gpu == null) this.g = Math.max(this.g, this.P.trial);
@@ -374,7 +387,7 @@ export class QualityGovernor {
       // quiet, 29 of its 33 ms gone, and the first explosions two seconds later came at 5 frames a second. One frame at a time, a
       // fifth of the slot stays free: past it frames miss the refresh they're for now and then, see Pacer.gate)
       const gm = this.gpuFrame?.(this.g - 1) ?? null;
-      if (gm != null && gm + (this.P.inTurn ? w.work : 0) > slot * (this.P.enough && this.k >= T.length - 1 && this.g > this.P.keep ? 1 : this.P.inTurn ? 0.8 : 0.9)) { this.next['g' + this.g] = now + 20000; return; }
+      if (gm != null && gm + (this.P.inTurn ? w.work : 0) > slot * (this.P.enough && last && this.g > this.floorStep ? 1 : this.P.inTurn ? 0.8 : 0.9)) { this.next['g' + this.g] = now + 20000; return; }
       const waited = now - (this.allocSince ??= now);
       if (!this.P.alloc?.[this.g - 1] || this.safe() || waited > 20000) {
         const held = this.holds(this.g - 1);

@@ -1158,6 +1158,11 @@ const POST_FX = [
   ['fxAa', 'aa', 'select'], ['fxGrade', 'grade', 'select'], ['fxSharpen', 'sharpen'], ['fxAo', 'ao'], ['fxBeams', 'beams'], ['fxReflect', 'reflect'], ['fxBloom', 'bloom'], ['fxDirt', 'dirt'], ['fxRays', 'rays'],
   ['fxFlare', 'flare'], ['fxVignette', 'vignette'], ['fxMotion', 'motion'], ['fxDof', 'dof'], ['fxLens', 'lens'], ['fxDistort', 'distort'], ['fxAberr', 'aberr'], ['fxMini', 'mini'],
 ];
+// no TAA to pick where the renderer has none (renderer.js noTaa: Windows); one picked before is Auto there
+function withoutTaa() {
+  for (const o of [...$('#fxAa').options]) if (/^taa/.test(o.value)) o.remove();
+  if (/^taa/.test(settings.post.aa)) { settings.post.aa = 'both'; $('#fxAa').value = 'both'; }
+}
 const POST_CHOICES = { aa: ['both', 'fxaa', 'msaa', 'taa', 'taaUp', 'off'], grade: ['gritty', 'vivid', 'neutral'] };   // (the first is the default)
 function postFxStored() {
   const o = {};
@@ -3551,7 +3556,7 @@ function initWorld(level, file = null, createMap = null) {
     : Math.hypot(x - M.pad.x, z - M.pad.z) < 110 || Math.hypot(x - M.lz.x, z - M.lz.z) < 50))); bmb.prev = null; bmb.flak = 0;
   try {
     if (renderer) renderer.setMap(map);
-    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.setPostFx(settings.post); renderer.stageMark = pm; hdtex.attach(renderer); boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
+    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; if (renderer.noTaa) withoutTaa(); renderer.setPostFx(settings.post); renderer.stageMark = pm; hdtex.attach(renderer); boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
   }
   catch (e) { graphicsFailed('Graphics init failed: ' + e.message); throw e; }
   fx = new Effects(map);
@@ -10569,7 +10574,7 @@ function gpuPolicy() {
   // (keep, trial and start stay on the steps they named: a step left out moves them to the kept one before it)
   const all = gpuStepsFor(deviceClass(), qualityGpuName), useless = savedUseless(), kept = all.steps.map((st) => !useless.includes(st.join(' ')));
   const at = (i) => kept.slice(0, i + 1).filter(Boolean).length - 1;
-  const base = { ...all, steps: all.steps.filter((_, i) => kept[i]), keep: at(all.keep), trial: at(all.trial), start: at(all.start) };
+  const base = { ...all, steps: all.steps.filter((_, i) => kept[i]), keep: at(all.keep), trial: at(all.trial), start: at(all.start), floor: at(all.floor ?? all.keep) };
   let steps = base.steps;
   if (settings.gfx !== 'auto') {   // effects pinned: the preset as chosen, the resolution steps only
     const seen = new Set();
@@ -10585,7 +10590,7 @@ function gpuPolicy() {
   // Sharpness, with both dials on Auto: the resolution held and the effects given up first - down the effects at the
   // top resolution, then down the resolutions at the lightest effects - so climbing back, the resolution comes first
   if (settings.prefer === 'sharp' && settings.gfx === 'auto' && settings.resMode === 'auto') steps = sharpFirst([...(SHARP_MORE[deviceClass()] || []), ...base.steps].map(noUp));
-  const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n) };
+  const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n), floor: fit(base.floor, base.steps.length, n) };
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
   P.cpuIfLate = base.cpuIfLate; P.inTurn = base.inTurn;
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && settings.prefer === 'balanced') P.enough = base.enough;
@@ -10633,7 +10638,7 @@ function startGovernor() {
     safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
     gpuFrame: gpuFrameHere,
     pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
-    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${{ desktop: 3, phone: 4 }[device] || 2}` }),   // (a number for each list: the desktop's got TAA at 3, the phone's medium at 1218x563 at 4)
+    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${{ desktop: 4, phone: 4 }[device] || 2}` }),   // (a number for each list: the desktop's got TAA at 3 and its middle at 4, the phone's medium at 1218x563 at 4)
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
     // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
     onExternal: (fps) => {
@@ -10679,7 +10684,9 @@ const calmNow = () => !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || (!G.al
 function adaptResolution(dt, workMs) {
   frameTimes.push(dt); if (frameTimes.length > 45) frameTimes.shift();
   noteGpuFrame();
-  gov?.frame(dt * 1000, workMs, { hold: (G.inGame && !G.alive) || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest });
+  gov?.frame(dt * 1000, workMs, { hold: (G.inGame && !G.alive) || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest, climb: !renderer.light });
+  if (G.wasLight && !renderer.light) gov?.setPolicy(gov.P);   // (the whole picture in: what the light one's frames took says nothing about it)
+  G.wasLight = renderer.light;
   // a phone's targets fitted to a step down, once it's safe to allocate (targetScale)
   if (gov && fitTargets() && !renderer.benchSync && !shotTest && renderer.absScale != null && renderer.maxScale > renderer.absScale * 1.001 && calmNow()) renderer.maxScale = renderer.absScale;   // (allocated as the next frame starts: here it had cleared the one just drawn)
 }

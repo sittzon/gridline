@@ -51,8 +51,38 @@ export function unfilter(a, w, h, filter) {
   return a;
 }
 
+// a lossy WebP without alpha as one with (solid, uncompressed): a decoder that would hand over its YUV planes gives RGB
+export function withAlpha(b) {
+  if (b.length < 30 || tag(b, 0) !== 'RIFF' || tag(b, 8) !== 'WEBP' || tag(b, 12) !== 'VP8 ') return b;
+  const w = (b[26] | b[27] << 8) & 0x3fff, h = (b[28] | b[29] << 8) & 0x3fff, n = u32(b, 16), a = 1 + w * h, vp8 = b.subarray(12, 20 + n + (n & 1));
+  const out = new Uint8Array(12 + 18 + 8 + a + (a & 1) + vp8.length), v = new DataView(out.buffer);
+  out.set(b.subarray(0, 12)); v.setUint32(4, out.length - 8, true);
+  out.set([0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0x10, 0, 0, 0, w - 1 & 255, w - 1 >> 8, 0, h - 1 & 255, h - 1 >> 8, 0], 12);   // VP8X, its alpha flag
+  out.set([0x41, 0x4c, 0x50, 0x48], 30); v.setUint32(34, a, true); out.fill(255, 39, 38 + a);   // ALPH: how 0, as it is
+  out.set(vp8, 38 + a + (a & 1));
+  return out;
+}
+// Chromium's own decoder, which leaves the GPU alone (a secure page's or worker's); null where it isn't had or gives
+// another format. Read back through a texture (below) a 2048 x 2048 picture held the GPU up for 10-20 ms, and a game
+// drawing meanwhile with it. The same to the bit
+const RGBS = /^(RGB|BGR)[AX]$/;
+async function decoded(b) {
+  if (typeof ImageDecoder === 'undefined' || tag(b, 8) !== 'WEBP' || !/Chrom(e|ium)\//.test(globalThis.navigator?.userAgent || '')) return null;
+  let d = null, image = null;
+  try {
+    d = new ImageDecoder({ data: withAlpha(b), type: 'image/webp', ...PLAIN }); ({ image } = await d.decode());
+    const w = image.displayWidth, h = image.displayHeight;
+    if (!RGBS.test(image.format) || image.allocationSize() !== w * h * 4) return null;
+    const data = new Uint8Array(w * h * 4); await image.copyTo(data);
+    if (image.format[0] === 'B') for (let i = 0; i < data.length; i += 4) { const r = data[i + 2]; data[i + 2] = data[i]; data[i] = r; }
+    if (image.format[3] === 'X') for (let i = 3; i < data.length; i += 4) data[i] = 255;
+    return { w, h, data };
+  } catch { return null; } finally { image?.close(); d?.close(); }
+}
+
 // a bitmap's own texels, through a texture and read back (a 2D canvas would multiply them)
 function read(gl, bmp) {
+  if (typeof gl === 'function') gl = gl();
   const w = bmp.width, h = bmp.height, t = gl.createTexture(), fbo = gl.createFramebuffer(), data = new Uint8Array(w * h * 4);
   gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
@@ -63,10 +93,10 @@ function read(gl, bmp) {
   return { w, h, data };
 }
 // { w, h, data: RGBA8 } of a picture, its colour untouched by its alpha, in a worker or on a page; gl: a WebGL2 context
-// to read it through. split: whether to take it apart (by default only where the browser would spoil it)
+// to read it through, where the browser has no better way (decoded), or a function that makes one then. split: whether to take it apart (by default only where the browser would spoil it)
 export async function straightTexels(gl, blob, split = isWebKit()) {
-  const p = split ? webpParts(new Uint8Array(await blob.arrayBuffer())) : null, bitmap = (b) => createImageBitmap(b, PLAIN);
-  if (!p) return read(gl, await bitmap(blob));
+  const bytes = new Uint8Array(await blob.arrayBuffer()), p = split ? webpParts(bytes) : null, bitmap = (b) => createImageBitmap(b, PLAIN);
+  if (!p) return (!split && await decoded(bytes)) || read(gl, await bitmap(blob));
   const out = read(gl, await bitmap(new Blob([p.colour], { type: 'image/webp' })));
   let a = p.raw && p.raw.slice(0, p.w * p.h);
   if (!a) { const g = read(gl, await bitmap(new Blob([p.alpha], { type: 'image/webp' }))).data; a = new Uint8Array(p.w * p.h); for (let i = 0; i < a.length; i++) a[i] = g[i * 4 + 1]; }

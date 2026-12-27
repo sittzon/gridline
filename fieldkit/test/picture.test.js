@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { webpParts, unfilter, isWebKit } from '../assets/picture.js';
+import { webpParts, unfilter, isWebKit, withAlpha } from '../assets/picture.js';
 
 const u32 = (n) => [n & 255, n >> 8 & 255, n >> 16 & 255, n >>> 24], text = (s) => [...s].map((c) => c.charCodeAt(0));
 const chunk = (name, d) => [...text(name), ...u32(d.length), ...d, ...(d.length & 1 ? [0] : [])];
@@ -32,4 +32,14 @@ test('which browsers spoil such a picture: WebKit, on a phone whatever it calls 
   assert.equal(isWebKit('Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/137.0 Mobile/15E148 Safari/604.1'), true);
   assert.equal(isWebKit(mac + '537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'), false);
   assert.equal(isWebKit('Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:139.0) Gecko/20100101 Firefox/139.0'), false);
+});
+
+test('an opaque lossy WebP given a solid alpha: its colour stream as it was, and nothing else touched', () => {
+  for (const [w, h] of [[7, 5], [2048, 1024], [16, 16]]) {   // (an odd count of texels: the chunk is padded)
+    const vp8 = [0x10, 0x20, 0x30, 0x9d, 0x01, 0x2a, w & 255, w >> 8, h & 255, h >> 8, 1, 2, 3], one = webp(chunk('VP8 ', vp8)), p = webpParts(withAlpha(one));
+    assert.deepEqual([p.w, p.h, p.filter, p.raw.length], [w, h, 0, w * h]);
+    assert.ok(p.raw.every((v) => v === 255)); assert.deepEqual([...p.colour], [...one]);
+  }
+  const has = webp(vp8x(2, 1), chunk('ALPH', [0, 50, 60]), chunk('VP8 ', [1]), chunk('XXXX', [0, 0, 0, 0]));
+  assert.equal(withAlpha(has), has, 'one with an alpha: as it is');
 });

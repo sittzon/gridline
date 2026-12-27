@@ -205,15 +205,14 @@ export class HdTextures {
     this.renderer = renderer;
     if (this.prepared && this.res === this.prepared.res) this.install();
   }
-  // onto the GPU (a map a frame: a 2K level is 4 MB) and eased in
+  // onto the GPU (half a megabyte a frame: a 2K level is 4 MB) and eased in
   async install() {
     const R = this.renderer, P = this.prepared, run = this.run;
     if (!R || !P) return;
     const gpu = R.hdBegin(P.size, HD_LAYERS.length, P.fmt);
     for (let i = 0; i < P.layers.length; i++) {
       if (run !== this.run || R !== this.renderer) return;
-      R.hdLayer(i, 0, P.layers[i].a); R.hdLayer(i, 1, P.layers[i].n);
-      await new Promise(requestAnimationFrame);
+      await R.hdLayer(i, 0, P.layers[i].a); if (run === this.run && R === this.renderer) await R.hdLayer(i, 1, P.layers[i].n);
     }
     if (run !== this.run || R !== this.renderer) return;
     R.hdOn(P.info);

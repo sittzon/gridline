@@ -20,7 +20,7 @@ function load({ lanes, ms, stops, busy = null }) {
 test('a driver that compiles beside the page has them all within a few frames', () => {
   const r = load({ lanes: 8, ms: 60, stops: false });
   assert.equal(r.h.slow, false); assert.equal(r.h.held, false); assert.equal(r.given.length, 27);
-  assert.ok(r.given.at(-1)[1] <= 130, `the last handed over at ${r.given.at(-1)[1]} ms`);
+  assert.ok(r.given.at(-1)[1] <= 240, `the last handed over at ${r.given.at(-1)[1]} ms`);   // (the three it could do without once the 24 are in: three rounds of eight, 60 ms each)
 });
 
 test('one that stops the page gets one at a time, a frame between each, and the rest is left for later', () => {
@@ -45,4 +45,18 @@ test('out of view, where no frames come, it goes on', () => {
   const h = new Handover(P, { first: F, now: 0 });
   for (let t = 0; t < 100 && !h.over(); t += 8) h.step(t, true);
   assert.equal(h.over(), true);
+});
+
+test('those the page can do without aren\'t started beside the ones it waits for, and it goes on without them where they take long', () => {
+  const run = (long) => {   // eight lanes; `x` takes `long`, everything else 60 ms
+    let now = 0; const P = {}, at = {};
+    for (const k of [...F, ...REST]) P[k] = { begun: false, start() { this.begun = true; at[k] = now; this.end = now + (k === 'x' ? long : 60); }, ready() { return this.begun && now >= this.end; } };
+    const h = new Handover(P, { first: F, then: REST, now: 0 });
+    for (; now < 60000 && !h.over(); now += 8) { if (now % 16 === 0) h.frame(now); h.step(now); }
+    return { h, now, firstIn: Math.max(...F.map((k) => P[k].end)), at };
+  };
+  const quick = run(100), slow = run(29000);
+  for (const r of [quick, slow]) assert.ok(REST.every((k) => r.at[k] >= r.firstIn), 'started once the first were in');
+  assert.equal(quick.h.slow, false); assert.ok(quick.now < 500, `everything in: ${quick.now} ms`);
+  assert.equal(slow.h.slow, true); assert.ok(slow.now >= 2500 && slow.now < 2700, `on without it at ${slow.now} ms`); assert.equal(slow.h.ready(), true);
 });

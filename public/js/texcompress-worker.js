@@ -21,9 +21,8 @@ let gl = null;
 // the picture's own values, its colour as authored under an alpha that is data here (0 wherever a vehicle's sheet isn't
 // its paint): Safari's bitmaps lose it, so there a map is taken apart (picture.js)
 async function texelsOf(blob) {
-  gl ||= new OffscreenCanvas(1, 1).getContext('webgl2');
-  if (!gl) throw new Error('no WebGL2 in a worker');
-  try { return await straightTexels(gl, blob); } catch (e) { gl = null; throw e; }   // (never kept: black blocks would have been, for good)
+  const context = () => { gl ||= new OffscreenCanvas(1, 1).getContext('webgl2'); if (!gl) throw new Error('no WebGL2 in a worker'); return gl; };   // (made only where the browser's own decoder won't do)
+  try { return await straightTexels(context, blob); } catch (e) { gl = null; throw e; }   // (never kept: black blocks would have been, for good)
 }
 async function file(url, priority = 'auto') {
   const r = await fetch(url, { priority });

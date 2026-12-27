@@ -237,22 +237,33 @@ const MASK_ON = [0x8CE0, 0x8CE1], MASK_OFF = [0x8CE0, 0];
 const NO_MARKS = new Float32Array(16);   // a soldier with no hit marks (SKIN_FS uMarks)
 const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', ao: true, beams: true, reflect: true, motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
+const SLICE = 512 * 1024;   // bytes of a full-size map a frame (trickle)
+// a map's levels ({ w, h, data }) as pieces of whole rows of at most `most` bytes; tall: texels a row of its data stands for
+export function* mapPieces(levels, tall, most = Infinity) {
+  for (const [i, l] of levels.entries()) {
+    const rows = Math.ceil(l.h / tall), row = l.data.length / rows, at = Math.max(1, Math.floor(most / row));
+    for (let y = 0; y < rows; y += at) yield { i, w: l.w, y: y * tall, h: Math.min(at * tall, l.h - y * tall), data: at >= rows ? l.data : l.data.subarray(y * row, Math.min(rows, y + at) * row) };
+  }
+}
 const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLevels));
 
 // Relief: with auto resolution, when even the lowest render scale can't hold the frame rate (or lowering it didn't
 // help: the CPU or the geometry holds frames back), the dearest effects go step by step on top of the chosen preset,
 // and come back when there's room again (dynRes in main.js). Each level adds to the ones before it.
+// A desktop's (a phone's and tablet's below), each level about a tenth of a frame at medium (an M1 Pro, 1920x1080, ms of 9.6: 2x MSAA 0.85,
+// the lite ground 0.8, the occlusion 0.6, the smooth ground 0.45, the simpler composite and a 1024 shadow map 0.4 each, the
+// dense grass 0.3, the rest 0.1-0.3). Nothing from level 1 to 6 allocates (`shadowMax`, `msaaMax` do), so Auto moves there in the
+// middle of a fight without a hitch
 export const RELIEF = [
   null,                                                                         // 0: the preset as chosen
-  { rays: 0, bloomDrop: 1, beamsMax: 8, reflectMax: 12 },                                       // 1: no light shafts, one bloom level less, the sun beams at a quarter size with half the steps
-  { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65, beamsMax: 0, reflectMax: 8 },                // 2: no sun beams, 2x MSAA, shadows every other frame, a smaller dense grass field
-  { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.85, lodK: 0.7, partCap: 0.3, ao: false, reflectMax: 0 },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke, no ambient occlusion
-  { shadowMax: 1024, softShadow: false, grassK: 0.6, shortFade: true, smoothGround: false },   // 4: cheaper shadows (and short re-cast fades), nearer grass, the coarse ground all the way in
-  // Further reductions to terrain and weather effects, including on the low preset.
-  { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
-  { shadowMax: 512, shadowEvery: 3, bushK: 0.7, grassK: 0.35, compositeLite: true },     // 6: smaller shadows every third frame, nearer bushes, simpler composite
-  { grassK: 0, lodK: 0.45, cloudsMax: 256, bloomDrop: 1 },        // 7: no grass blades, low-card trees early, the coarsest clouds
-  // (smoke keeps level 5's density and level 3's size cap from here down; neither touches a smoke grenade's screen -
+  { msaaMax: 0, beamsMax: 8, reflectMax: 12 },                                  // 1: no MSAA (FXAA stays), the sun beams at a quarter size with half the steps
+  { rays: 0, bloomDrop: 1, shadowEvery: 2, partCap: 0.3, beamsMax: 0, reflectMax: 0 },   // 2: no light shafts, sun beams or mirrored scenery, one bloom level less, shadows every other frame, no screen-filling smoke
+  { smoothGround: false, grassNearK: 0.65, bushK: 0.85, lodK: 0.7 },            // 3: the coarse ground all the way in, a smaller dense grass field, nearer foliage detail
+  { ao: false, grassK: 0.8, shortFade: true },                                  // 4: no ambient occlusion, nearer grass, short re-cast fades (longer ones draw what moves twice: ~0.9 ms of 11)
+  { grassNearK: 0, terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },   // 5: no dense grass, lite terrain shading, a coarser cloud dome, half the rain, less smoke
+  { softShadow: false, shadowEvery: 3, bushK: 0.7, grassK: 0.35, compositeLite: true },   // 6: harder shadows every third frame, nearer grass and bushes, simpler composite
+  { shadowMax: 1024, grassK: 0, lodK: 0.45, cloudsMax: 256, bloomDrop: 1 },     // 7: no grass blades, low-card trees early, the coarsest clouds, the small shadow map
+  // (smoke keeps level 5's density and level 2's size cap from here down; neither touches a smoke grenade's screen -
   // never thinned, never capped - since thinner smoke would let a player on a light step see soldiers it hides from
   // everyone else: a gameplay floor, docs/adaptive-plan.md decision 2)
   { scaleFloor: 0.45 },                                                         // 8: let the render resolution go below 60% (dynRes: effects go first)
@@ -268,7 +279,8 @@ export const RELIEF_TOUCH = [
   { ao: false, grassK: 0.8 },                                                                          // 3: no ambient occlusion
   { shadowMax: 1024, softShadow: false, grassNearK: 0.45, grassK: 0.6, shortFade: true },              // 4: cheaper shadows, nearer grass
   { grassNearK: 0, terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },                       // 5: no dense grass, lite terrain shading, a coarser cloud dome
-  ...RELIEF.slice(6),
+  { shadowMax: 512, shadowEvery: 3, bushK: 0.7, grassK: 0.35, compositeLite: true },                   // 6: smaller shadows every third frame, nearer bushes, simpler composite
+  { grassK: 0, lodK: 0.45, cloudsMax: 256, bloomDrop: 1 }, RELIEF[8],                                  // 7: no grass blades, low-card trees early, the coarsest clouds
 ];
 export const reliefTable = (cls = deviceClass()) => (cls === 'desktop' ? RELIEF : RELIEF_TOUCH);
 export function withRelief(base, level, terrainLite = false, table = reliefTable()) {
@@ -634,6 +646,7 @@ export const PROGRAMS = {
   boxD: [SH.BOX_VS, SH.DEPTH_FS],
   // the window panes and an optic's coated glass, which are blended: BOX_FS for that material alone. Blending makes a program
   // another one to Metal, so drawn with `box` they had it built twice: 0.5 s of an M1-class Mac's first frame, more on a phone
+  boxLite: [SH.BOX_VS, SH.BOX_FS, '#define B_LITE\n'],   // in its place in the first picture where box is long in the making (Renderer.light)
   glass: [SH.BOX_VS, SH.BOX_FS, `#define ONE_MAT ${MAT.WINDOW}\n`],
   lens: [SH.BOX_VS, SH.BOX_FS, `#define ONE_MAT ${MAT.LENS}\n`],
   sheet: [SH.BOX_VS, SH.SHEET_FS, '#define SHEET\n'],   // vehicles with a texture sheet (drawSheets)
@@ -676,12 +689,20 @@ export const PROGRAMS = {
 // (telemetry: on a Mac its first draw shared ~120 ms frames on the title with another program's)
 const gpuString = (gl) => { try { const e = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch { return ''; } };
 export const hidesUnseen = (gl) => /apple/i.test(gpuString(gl));
+// Windows' browsers (ANGLE on Direct3D 11) compile a program beside the page for its first output alone; drawn into two pictures at
+// once it's compiled again at that draw, in the process that draws the whole browser: TAA's mask (maskTex) had a GTX 1080's
+// first frame, and every window of the browser with it, stand still for 33 s. So no TAA there, nor picked by hand (BF.taa still does)
+export const noTaa = (gl) => /Direct3D/i.test(gpuString(gl));
 // what sways writing its own motion (the VEL programs), only where Auto's steps use TAA: not on phones, tablets or Intel's
 // integrated graphics, slow to compile them (TAA picked there by hand has them made then: taaJitter)
 const SWAY = ['treeV', 'treeEqV', 'grassV'];
 const without = (table, names) => Object.fromEntries(Object.entries(table).filter(([k]) => !names.includes(k)));
+// The programs that are mostly noise take it from a table on Direct3D (NOISE_T in shaders.js), whose compiler works through every hash
+// written out: on the GTX 1080 PC box took 15.5 s in place of 29.4, terrain 6.2 for 11.6, terrainLite 3.7 for 6.0, sheet 0.8 for 1.2
+const TABLED = ['box', 'boxLite', 'terrain', 'terrainLite', 'terrainNL', 'terrainLiteNL', 'skin', 'water', 'sheet'], TABLE_DEF = '#define NOISE_T\n';
+const tabled = (gl, T) => (/Direct3D/i.test(gpuString(gl)) ? Object.fromEntries(Object.entries(T).map(([k, v]) => [k, TABLED.includes(k) ? [v[0], v[1], (v[2] || '') + TABLE_DEF] : v])) : T);
 const programTable = (gl) => {
-  const own = without(PROGRAMS, hidesUnseen(gl) ? ['treeEq', 'treeEqV'] : []);
+  const own = tabled(gl, without(PROGRAMS, hidesUnseen(gl) ? ['treeEq', 'treeEqV', 'boxLite'] : []));
   return gpuStepsFor(deviceClass(), gpuString(gl)).steps.some((st) => st[4]) ? own : without(own, SWAY);
 };
 // What the title's first picture draws with, handed over at page load; the rest once it's up (Renderer.moreShaders), so the wait for
@@ -694,9 +715,11 @@ const LANDS = ['terrainNL', 'terrainLiteNL'];
 const laterShader = (name) => !FIRST.includes(name) && (deviceClass() !== 'desktop' || !FIRST_DESKTOP.includes(name));
 // Not Apple's: a driver may compile them one after another with the page standing still (Linux: 7-18 s), so they're handed over in lots as it
 // takes them (fieldkit/gfx/handover.js), and where that goes slowly the title starts on the fewest, drawn at the low preset with
-// the simpler ground, until these are in too (Renderer.light)
-const LIGHT = [...FIRST.filter((k) => k !== 'terrain'), 'sunVis'], FULLER = ['terrain', ...FIRST_DESKTOP, 'beams', 'beamsApply', 'cone'];
-const lots = (gl) => (hidesUnseen(gl) ? null : { first: LIGHT, then: deviceClass() === 'desktop' ? ['terrain', ...FIRST_DESKTOP] : ['terrain'] });
+// the simpler ground and boxLite for box, until these are in too (Renderer.light). On Windows (ANGLE on Direct3D 11, a GTX 1080 and a
+// 4-core CPU) box alone took 29 s, terrain 12, terrainLite 6, no other over 2: all at once, the first picture had come after 49
+const LIGHT = [...FIRST.filter((k) => k !== 'terrain' && k !== 'box'), 'boxLite', 'sunVis'], FULLER = ['box', 'terrain', ...FIRST_DESKTOP, 'beams', 'beamsApply', 'cone'];
+const LIGHT_OVER = 15000;
+const lots = (gl) => (hidesUnseen(gl) ? null : { first: LIGHT, then: deviceClass() === 'desktop' ? ['box', 'terrain', ...FIRST_DESKTOP] : ['box', 'terrain'] });
 // (`all`: every one at once - the graphics made again in the middle of a match, whose next frame uses most of them; but a phone's still not those it never draws with)
 export const startShaders = (canvas, all = false) => startPrograms(canvas, programTable, { head: SH.withHead, lots: all ? null : lots, later: all ? (name) => LANDS.includes(name) || deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
 export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)
@@ -818,7 +841,7 @@ export class Renderer {
     this.gl = gl;
     this.map = map;
     MAP_SIZE = map.size; MAP_RES = map.res; FX_SIZE = mapTex(fxBase());
-    this.apple = hidesUnseen(gl);
+    this.apple = hidesUnseen(gl); this.noTaa = noTaa(gl);
     this.pace = new BuildPace(gl); this.waiting = [];   // (what's being built, waited for without stopping the page: main.js firstSteps, restBehindPoster; and who waits meanwhile, idle)
     this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     gl.getExtension('OES_texture_float_linear');
@@ -853,6 +876,7 @@ export class Renderer {
     this.programs = early?.programs || makePrograms(gl, programTable(gl), SH.withHead);
     this.hand = early?.hand || null;
     this.light = !!this.hand?.slow;   // (drawn light until the rest of the programs are in: see LIGHT)
+    { const P = this.programs, lite = P.boxLite; this.fuller = Object.fromEntries(FULLER.filter((k) => P[k]).map((k) => [k, P[k]])); delete P.boxLite; if (this.light && lite) P.box = lite; }   // (everything drawn with box goes by the table)
     this.built = Renderer.groundJob?.(map) || null;   // (the ground's arrays, if the worker has them: groundwork.js)
     this.buildGeometry();
     this.bakeLeafAtlas();
@@ -876,7 +900,7 @@ export class Renderer {
     if (d === this._land) return;
     this._land = d; this._wanted = null; this._allBegun = false; this.nlWait = 0;
     for (const k of LANDS) {
-      const [vs, fs, own] = PROGRAMS[k], made = this.lands ||= new Map();
+      const [vs, fs, own] = tabled(this.gl, { [k]: PROGRAMS[k] })[k], made = this.lands ||= new Map();
       let p = made.get(k + d);
       if (!p) { p = new Program(this.gl, vs, fs, own + d, SH.withHead, true); p.name = k; made.set(k + d, p); }
       this.programs[k] = p;
@@ -905,11 +929,15 @@ export class Renderer {
   // Where the page stands still while one compiles (hand.held) only off live play (`calm`), one at a time, what the light picture lacks first
   moreShaders(all = false, calm = true) {
     this.landPrograms();
-    if (this.light && FULLER.every((k) => !this.programs[k] || this.programs[k].ready())) { this.light = false; this.applyQuality(); }
+    if (this.light) {
+      // (each first draw and the targets made again are a stop of their own: off live play, or once they've been ready LIGHT_OVER ms)
+      const all = Object.values(this.fuller).every((p) => p.ready()), now = calm || all && performance.now() - (this.fullAt ??= performance.now()) > LIGHT_OVER;
+      if (now && this.fuller.box?.ready()) this.programs.box = this.fuller.box;
+      if (now && all) { this.light = false; this.applyQuality(); }
+    }
     if (this._allBegun || (this.hand?.held && !calm)) return;
     if (this.light) {
-      const most = this.hand.held ? 1 : 2, P = this.fuller ||= Object.fromEntries(FULLER.filter((k) => this.programs[k]).map((k) => [k, this.programs[k]]));
-      startNext(P, most); return;
+      startNext(this.fuller, this.hand.held ? 1 : 2); return;
     }
     this._wanted ||= deviceClass() === 'desktop' ? this.programs : without(this.programs, NOT_ON_PHONES);
     this._allBegun = !startNext(this._wanted, all ? Infinity : this.hand?.held ? 1 : 2);
@@ -962,7 +990,7 @@ export class Renderer {
   allWarm() { return !!this._allBegun && !Object.values(this.programs).some((p) => p?.begun && !p.used); }
   // every program the driver was handed has compiled (Program.ready): the title holds its first frame until then
   // instead of freezing in it, so the menu stays live while a phone compiles
-  programsReady() { return this._allReady ||= this.light ? LIGHT.every((k) => !this.programs[k] || this.programs[k].ready()) : programsReady(this.programs); }
+  programsReady() { return this._allReady ||= this.light ? LIGHT.every((k) => !this.programs[k] || this.programs[k].ready()) && this.programs.box.ready() : programsReady(this.programs); }
   pendingPrograms() { return Object.keys(this.programs).filter((k) => this.programs[k]?.begun && !this.programs[k].ready()); }   // (the names still compiling, for telemetry)
 
   // pass marker: GPU timer + triangle/draw counts per pass (perf overlay)
@@ -1034,15 +1062,14 @@ export class Renderer {
     const per = fmt === 'rgba8' ? 4 : 1;
     return 2 * layers * size * size * per * 4 / 3;
   }
-  // one map's mip levels (hdtex-worker.js) into its slice: which 0 the albedo, 1 the normal
-  hdLayer(layer, which, levels) {
-    const gl = this.gl, H = this.hd;
+  // one map's mip levels (hdtex-worker.js) into its slice, a piece a frame: which 0 the albedo, 1 the normal
+  async hdLayer(layer, which, levels) {
+    const gl = this.gl, H = this.hd, raw = H?.fmt === 'rgba8';
     if (!H?.pending) return;
-    this._hdBound = null;
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, H.pending[which]);
-    levels.forEach((l, i) => {
-      if (H.fmt === 'rgba8') gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, layer, l.w, l.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, l.data);
-      else gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, layer, l.w, l.h, 1, H.F[which], l.data);
+    await this.trickle(mapPieces(levels, raw ? 1 : 4, SLICE), () => { if (this.hd !== H) return; this._hdBound = null; gl.bindTexture(gl.TEXTURE_2D_ARRAY, H.pending[which]); }, (p) => {
+      if (this.hd !== H) return;   // (switched off meanwhile)
+      if (raw) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, p.i, 0, p.y, layer, p.w, p.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, p.data);
+      else gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, p.i, 0, p.y, layer, p.w, p.h, 1, H.F[which], p.data);
     });
   }
   hdOn(info) { const H = this.hd; if (!H?.pending) return; H.tex = H.pending; H.info = info; H.on = true; }
@@ -1058,20 +1085,40 @@ export class Renderer {
   // a map that comes as its levels ({ width, height, levels, fmt }) uploaded one by one as they are: ETC2 + EAC from the
   // build (tools/blender/etc2-maps.js, texcompress.js fetchEtc2), the worker's BC7 or ETC2, or its RGBA8 stand-in
   // (charmaps.js); sRGB for an albedo
-  uploadLevels(img, srgb) {
+  uploadLevels(img, srgb) { const L = this.levels(img, srgb); for (const p of mapPieces(img.levels, L.tall)) L.put(p); return L.t; }
+  // its texture, empty, how tall a row of its data is (4 x 4 blocks, or texels) and what puts a piece of it up
+  levels(img, srgb) {
     const gl = this.gl, fmt = img.fmt || 'etc2', t = gl.createTexture();
     const etc = fmt === 'etc2' && gl.getExtension('WEBGL_compressed_texture_etc'), bc = fmt === 'bc7' && gl.getExtension('EXT_texture_compression_bptc');
     const f = etc ? (srgb ? etc.COMPRESSED_SRGB8_ALPHA8_ETC2_EAC : etc.COMPRESSED_RGBA8_ETC2_EAC)
       : bc ? (srgb ? bc.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT : bc.COMPRESSED_RGBA_BPTC_UNORM_EXT) : srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8;
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texStorage2D(gl.TEXTURE_2D, img.levels.length, f, img.width, img.height);
-    img.levels.forEach((l, i) => {
-      if (etc || bc) gl.compressedTexSubImage2D(gl.TEXTURE_2D, i, 0, 0, l.w, l.h, f, l.data);
-      else gl.texSubImage2D(gl.TEXTURE_2D, i, 0, 0, l.w, l.h, gl.RGBA, gl.UNSIGNED_BYTE, l.data);
-    });
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    return t;
+    return { t, tall: etc || bc ? 4 : 1, put: etc || bc ? (p) => gl.compressedTexSubImage2D(gl.TEXTURE_2D, p.i, 0, p.y, p.w, p.h, f, p.data)
+      : (p) => gl.texSubImage2D(gl.TEXTURE_2D, p.i, 0, p.y, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, p.data) };
+  }
+  // pieces of a map put up SLICE bytes a frame, from the next one on (whole, a full-size map's 5.6 MB of blocks stood a frame
+  // still for 10 ms on an M1 Pro, more on a weaker machine); false where the graphics have gone meanwhile
+  async trickle(pieces, bind, put) {
+    let sent = SLICE;
+    for (const p of pieces) {
+      if (sent + p.data.length > SLICE && sent) {
+        await new Promise(requestAnimationFrame);
+        if (this.gone || this.gl.isContextLost()) return false;
+        bind(); sent = 0;
+      }
+      put(p); sent += p.data.length;
+    }
+    return true;
+  }
+  // a full-size map that comes in the middle of a match: its texture, bound, or null (trickle)
+  async uploadSlowly(img, srgb) {
+    const gl = this.gl;
+    if (!img.levels) { await new Promise(requestAnimationFrame); return this.gone || gl.isContextLost() ? null : this.uploadMap(img, srgb); }
+    const L = this.levels(img, srgb);
+    return await this.trickle(mapPieces(img.levels, L.tall, SLICE), () => gl.bindTexture(gl.TEXTURE_2D, L.t), L.put) ? L.t : null;
   }
   // any map: its levels as above, else a decoded picture as RGBA8 with its mips made here, and let go of
   uploadMap(img, srgb) {
@@ -1098,9 +1145,8 @@ export class Renderer {
       C.finish[key] = null;
       let img;
       try { img = await finish(); } catch (e) { if (this.gone) return; console.warn('soldier maps:', e.message); continue; }
-      await new Promise(requestAnimationFrame);
-      if (this.gone || gl.isContextLost()) return;   // (a new renderer takes them from the start; gone: it already has, main.js rebuildGraphics)
-      const t = this.uploadMap(img, key === 'albedo');
+      const t = await this.uploadSlowly(img, key === 'albedo');
+      if (!t) return;   // (a new renderer takes them from the start; gone: it already has, main.js rebuildGraphics)
       if (aniso && this.anisoLevel) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.anisoLevel);
       C[key] = t; this.anisoTex = (this.anisoTex || []).map((x) => (x === old ? t : x));
       gl.deleteTexture(old);
@@ -1269,6 +1315,7 @@ export class Renderer {
   setPostFx(o) {
     const was = this.postFx?.aa;
     this.postFx = { ...POST_DEFAULTS, ...o };
+    if (this.noTaa && /^taa/.test(this.postFx.aa)) this.postFx.aa = 'both';
     if (this.q && was !== this.postFx.aa) this.applyQuality();
   }
   withPost(q) {
@@ -1277,7 +1324,7 @@ export class Renderer {
     // TAA (taaJitter / taaResolve): 'taa' at the render size, 'taaUp' rendering at 2/3 a side and reconstructing the
     // rest (output the size it would have been); left to Auto ('both'), as the governor's step has it (stepUp). BF.taa(on,
     // upscale) sets them directly
-    const up = aa === 'taa' ? 1 : aa === 'taaUp' ? 1.5 : !aa || aa === 'both' ? this.stepUp || 0 : 0;
+    const up = this.noTaa ? 0 : aa === 'taa' ? 1 : aa === 'taaUp' ? 1.5 : !aa || aa === 'both' ? this.stepUp || 0 : 0;
     if (!this.taaDev) { this.taa = up > 0; this.upscale = up || 1; }
     if (this.light) { q.terrainLite = true; q.rays = 0; if (!this.taaDev) this.taa = false; }   // (none of the programs still to come: see LIGHT)
     if (this.taa) q.msaa = 0;
@@ -1374,7 +1421,7 @@ export class Renderer {
   // Direct3D 11: 20-30 s for `box` on a cold load), so off live play it waits for a later frame instead.
   prewarm(onlyReady = false) {
     if (!this.sceneFbo || !this.fsTri) return null;
-    const name = Object.keys(this.programs).find((k) => this.programs[k]?.begun && !this.programs[k].used && (!onlyReady || this.programs[k].ready()));
+    const name = Object.keys(this.programs).find((k) => this.programs[k]?.begun && !this.programs[k].used && (!onlyReady && !(this.light && FULLER.includes(k) && k !== 'box') || this.programs[k].ready()));   // (the light picture never waits for what it does without)
     if (!name) return null;
     const p = this.programs[name];
     const gl = this.gl;
@@ -3756,8 +3803,7 @@ export class Renderer {
     // an eighth of it a frame: clouds drift too slowly to show it (on phones the march was a tenth of a frame)
     const bands = 8;
     if (!D.full) { const h = Math.ceil(size / bands); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, (D.band % bands) * h, size, h); D.band = (D.band + 1) % bands; }
-    P.clouds.use(); this.setCommon(P.clouds, this.viewProj); P.clouds.i('uNoiseT', NOISE_UNIT);
-    { const t = this.noiseTex(); gl.activeTexture(gl.TEXTURE0 + NOISE_UNIT); gl.bindTexture(gl.TEXTURE_2D, t); gl.activeTexture(gl.TEXTURE0); }
+    P.clouds.use(); this.setCommon(P.clouds, this.viewProj);
     gl.bindVertexArray(this.fsTri);
     // each time round looks at other places in its texels and steps and is laid over the ones before, a sixth of it: the clouds' edges
     // come out as the mean of a dozen looks for the price of one. A new dome takes DOME_FIRST at once
@@ -3849,6 +3895,7 @@ export class Renderer {
         this._hdBound = a;
       }
     }
+    if (p.u('uNoiseT')) { const t = this.noiseTex(); p.i('uNoiseT', NOISE_UNIT); gl.activeTexture(gl.TEXTURE0 + NOISE_UNIT); gl.bindTexture(gl.TEXTURE_2D, t); }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.shadowPrevTex); gl.activeTexture(gl.TEXTURE0);   // (always a shadow-compare texture there, faded in or not)
   }
@@ -3976,12 +4023,18 @@ export class Renderer {
     return this.sheetBlank(gear, sheet);
   }
   // a sheet's map (kind: 'albedo', 'normal') as sheets.js loaded it, in place of the one there (the half-size one)
-  setSheet(name, kind, img) {
+  setSheet(name, kind, img, t = this.uploadMap(img, kind === 'albedo')) {
     const gl = this.gl, S = this.sheets.get(name) || { ...this.sheetBlank() }, old = S[kind];
-    S[kind] = this.uploadMap(img, kind === 'albedo');
+    S[kind] = t;
     (this.anisoTex ||= []).push(S[kind]); this.setAniso(16, S[kind]);
     if (old !== this.sheetBlank()[kind]) { this.anisoTex = this.anisoTex.filter((t) => t !== old); gl.deleteTexture(old); }
     this.sheets.set(name, S);
+  }
+  // the same in the middle of a match, a slice a frame; false where the graphics have gone meanwhile
+  async swapSheet(name, kind, img) {
+    const t = await this.uploadSlowly(img, kind === 'albedo');
+    if (t) this.setSheet(name, kind, null, t);
+    return !!t;
   }
   // for the shadow map: a full or middle mesh's instances drawn with its far mesh, by a vertex array made at its first cast
   drawShapesLow(p, lists) {

@@ -9,7 +9,7 @@
 // soft to see by, and a quarter of the pixels had saved it only ~3 ms of a 27 ms frame - its GPU frame hardly follows the
 // pixels down there. A phone's own list: PHONE. Desktops: DESKTOP.
 //
-// keep: the worst step allowed before the frame rate drops a tier; trial: where a faster rate is tried and a slower
+// keep: the worst step allowed before the frame rate drops a tier (floor: and at the slowest, before `enough` says so); trial: where a faster rate is tried and a slower
 // one starts; start: a first run's step. Steps whose upgrade reallocates (MSAA or shadow map size) are
 // found by the game (allocates) and only climbed into at safe moments.
 const TABLET = [
@@ -25,28 +25,27 @@ const PHONE = [
 ];
 // what Auto preferring sharpness may ask for beyond them
 export const SHARP_MORE = { phone: [[1.35, 'medium', 0], [1.2, 'medium', 0]] };
-// A desktop's: MSAA at full size, then TAA drawing 1/1.25 and 1/1.5 a side with every effect kept, before any effect goes.
+// A desktop's, in the user's order: a middling size (3/4 of the budget a side: 1920x1080 of 2560x1440, 1440x810 on a 1080p
+// screen) and medium first, 60 fps held there by giving up single effects (renderer.js RELIEF), then high, then full size.
+// Low at a middling size at 30 fps is the least, for integrated graphics (floor; `enough` lets a machine that can't hold that
+// either go further). Everything between high 1 and medium 6 is drawn into the same targets, so no step there allocates: most
+// of the longest freezes in play had come right after one that did.
+const MIDDLE = [
+  [0.75, 'high', 1], [0.75, 'medium', 1], [0.75, 'medium', 2], [0.75, 'medium', 3], [0.75, 'medium', 4], [0.75, 'medium', 5], [0.66, 'medium', 5],
+  [0.66, 'medium', 6], [0.66, 'low', 7],
+  // past the floor: a Chromebook on Intel UHD 600, 12-22 fps at 683x384
+  [0.55, 'low', 7], [0.5, 'low', 8], [0.42, 'low', 8],
+];
+// High at full size: MSAA, then TAA drawing 1/1.25 and 1/1.5 a side with every effect kept.
 // Timed on an M1 Pro (1920x937; town / field / high, ms): full size drawn at 1/1.5 with every effect 6.9 / 7.2 / 8.0, where
-// 80% with FXAA and MSAA and fewer beams (MSAA_STEPS' fourth) took 6.9 / 7.5 / 8.8. How much each flickers with the view
+// 80% with FXAA and MSAA and fewer beams took 6.9 / 7.5 / 8.8. How much each flickers with the view
 // creeping (the frame-to-frame change against a 4K picture's, four rounds; town / tall grass): MSAA and FXAA at full size
 // 11.9 / 12.5, TAA drawn at 1/1.25 10.6 / 16.7, at 1/1.5 11.0 / 17.8, FXAA alone at 80% 15.0 / 20.5 - so MSAA stays the top
-// step. A soldier 25-90 m off shows as clearly in all of them. Under 1/2 a side TAA's own ~1 ms buys more as pixels: the
-// last steps are without.
-const DESKTOP = [
-  [1, 'high', 0], [1, 'high', 0, false, 1.25], [1, 'high', 0, false, 1.5], [1, 'high', 2, false, 1.5], [0.9, 'high', 2, false, 1.5],
-  [0.9, 'high', 3, true, 1.5], [0.9, 'high', 5, true, 1.5], [0.8, 'high', 5, true, 1.5], [0.8, 'high', 7, true, 1.5],
-  [0.55, 'high', 7], [0.5, 'high', 8], [0.5, 'low', 8], [0.42, 'low', 8],
-];
-// and without TAA: Intel's integrated graphics, where its passes haven't been timed
-const MSAA_STEPS = [
-  [1, 'high', 0], [0.9, 'high', 0], [0.9, 'high', 1], [0.8, 'high', 1], [0.8, 'high', 2], [0.8, 'high', 3],
-  [0.8, 'high', 3, true], [0.7, 'high', 4, true], [0.7, 'high', 5], [0.62, 'high', 5],
-  [0.62, 'high', 6], [0.62, 'high', 7], [0.55, 'high', 7], [0.5, 'high', 8],
-  // below keep, reached only at the slowest rate: the low preset - half the trees' and bushes' reach, the near trees
-  // pulled in, 6 lights, a quarter of the rain, a bloom level less - then fewer pixels. A Chromebook on Intel UHD 600
-  // sat at [0.5 high 8], 683x384, with 35-86 ms of GPU a frame (terrain and foliage most of it) at 12-22 fps
-  [0.5, 'low', 8], [0.42, 'low', 8],
-];
+// step. A soldier 25-90 m off shows as clearly in all of them. TAA's own cost follows the size it's shown at (~3 of 9 ms at
+// 2560x1440), so it's for the machines with room, not the middle.
+const DESKTOP = [[1, 'high', 0], [1, 'high', 0, false, 1.25], [1, 'high', 0, false, 1.5], ...MIDDLE];
+// and without TAA, on Windows (renderer.js noTaa: its programs would be compiled at their first draw, the whole browser waiting)
+const NO_TAA = [[1, 'high', 0], [0.87, 'high', 0], [0.75, 'high', 0], ...MIDDLE];
 export const GPU_STEPS = {
   // cpuIfLate: a phone's or tablet's browser has one frame under way at a time, so the page's work comes on top of the GPU's
   // (inTurn says so to the governor's own sums)
@@ -55,16 +54,16 @@ export const GPU_STEPS = {
   // for half a second of the killcam's, and stayed there)
   phone: { steps: PHONE, keep: 7, enough: 0.12, trial: 5, start: 5, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true },
   tablet: { steps: TABLET, keep: 8, trial: 5, start: 5, cpuIfLate: 3, inTurn: true },
-  desktop: { steps: DESKTOP, keep: 9, trial: 7, start: 3 },
+  // keep: medium with its dearer effects off, at a middling size, is the least for 60 fps; 30 from there. floor: at 30, low at that size
+  desktop: { steps: DESKTOP, keep: 10, floor: 11, enough: 0.12, trial: 9, start: 5 },
 };
 
-// Intel integrated graphics on D3D11 benefit from giving up MSAA and dense near grass before dropping to 80%.
-const INTEL_D3D11 = { keep: 12, trial: 7, start: 5, steps: [
-  ...MSAA_STEPS.slice(0, 3), [0.9, 'high', 2], [0.9, 'high', 3], ...MSAA_STEPS.slice(5),
-] };
+const WINDOWS = { ...GPU_STEPS.desktop, steps: NO_TAA };
+// Intel's integrated graphics start further down: 60 fps at a middling size with a few effects off is about what they hold
+const INTEL = { ...WINDOWS, start: 7 };
 
 export function gpuStepsFor(device, renderer = '') {
-  if (device === 'desktop' && /\bIntel\b.*\bDirect3D11\b/i.test(renderer) && !/\b(?:Arc|SwiftShader)\b/i.test(renderer)) return INTEL_D3D11;
+  if (device === 'desktop' && /Direct3D/i.test(renderer)) return /\bIntel\b/i.test(renderer) && !/\b(?:Arc|SwiftShader)\b/i.test(renderer) ? INTEL : WINDOWS;
   return GPU_STEPS[device];
 }
 

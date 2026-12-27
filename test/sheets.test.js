@@ -115,7 +115,7 @@ test('a phone gets the half-size maps the build compressed; a desktop the half-s
   const asked = [], real = [globalThis.fetch, globalThis.createImageBitmap, globalThis.requestAnimationFrame];
   globalThis.fetch = async (u) => { asked.push(u); return /etc2$/.test(u) ? { ok: false, status: 404 } : { ok: true, blob: async () => u }; };
   globalThis.createImageBitmap = async (b) => ({ of: b }); globalThis.requestAnimationFrame = (f) => setTimeout(f, 0);
-  const got = [], renderer = { gone: false, gl: { isContextLost: () => false }, setSheet: (n, k, img) => got.push(img.of) };
+  const got = [], renderer = { gone: false, gl: { isContextLost: () => false }, setSheet: (n, k, img) => got.push(img.of), swapSheet: async (n, k, img) => got.push(img.of) };
   try {
     await new Sheets({ small: true, etc2: true }).load(renderer, S);
     assert.deepEqual(asked, ['/models/a_1k.etc2', '/models/a_1k.webp', '/models/n_1k.etc2', '/models/n_1k.webp'], 'and the picture where the compressed one can\'t be had');

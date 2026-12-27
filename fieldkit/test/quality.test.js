@@ -636,3 +636,40 @@ test('governor: a browser held to 30 fps is found at the first try at 60', () =>
   run(D, G, 60);
   assert.ok(what.filter((w) => w === 'try rate').length <= 1, what.join(' '));
 });
+
+const lateWin = (S, share, extra = {}) => ({ n: 30, kept: 30, over: 30 * S * share, late: 10, steadyLate: 10, longShare: share, steadyLongShare: share, share: 0.8, miss: true, fast: false, mid: S * 1.2, tail: S * 1.3, steady: 0.5, work: 4, ...extra });
+test('governor: a rate set by hand has no slower one to go to, so its picture goes past the last step kept for it (P.keep)', () => {
+  const policy = { steps: [[1, 0], [0.8, 0], [0.6, 0], [0.5, 0]], keep: 1, trial: 1, start: 1 }, S = 1000 / 60;
+  const at = (pins) => { const G = gov({ device: 'desktop', policy, pins: () => pins }); G.probedAt = 0; G.probeWait = 1e9; return G; };
+  const pinned = at({ fps: 60 }); pinned.decide(lateWin(S, 0.4), 0); assert.ok(pinned.g > 1, `step ${pinned.g}`); assert.equal(Math.round(pinned.fps), 60);
+  const auto = at({}); auto.decide(lateWin(S, 0.4), 0); assert.equal(auto.g, 1); assert.ok(auto.fps < 60, 'on Auto the rate goes first');
+});
+
+test('governor: a floor of its own at the slowest rate (P.floor), further only by P.enough', () => {
+  const policy = { steps: [[1, 0], [0.8, 0], [0.7, 0], [0.5, 0]], keep: 1, floor: 2, trial: 1, start: 1, enough: 0.12 }, S = 1000 / 30;
+  const G = gov({ device: 'desktop', policy, pins: () => ({ fps: 30 }) }); G.k = 1; G.probedAt = 0; G.probeWait = 1e9;
+  for (let i = 0; i < 3; i++) G.decide(lateWin(S, 0.06, { fast: true, mid: S * 1.05 }), i * 1000);
+  assert.equal(G.g, 2, 'as far as the floor, and no further for a little lateness');
+  for (let i = 3; i < 12; i++) G.decide(lateWin(S, 0.3), i * 1000);
+  assert.equal(G.g, 3, 'further where the time lost is too much');
+});
+
+test('governor: a faster rate given up soon after its trial held keeps the waits it had earned, and the picture goes back to where it stood', () => {
+  const policy = { steps: [[1, 0], [0.9, 0], [0.8, 0], [0.7, 0], [0.6, 0]], keep: 4, trial: 4, start: 4 }, S = 1000 / 60;
+  const G = gov({ device: 'desktop', policy }); G.probedAt = 0; G.probeWait = 1e9;
+  G.k = 0; G.g = 4; G.stood[1] = 1; G.climbs.rate = { at: 0, wait: 80000 };   // (tried from step 1 at the slower rate, after three failed tries)
+  G.decide(lateWin(S, 0.4), 30000);
+  assert.ok(G.fps < 59); assert.equal(G.g, 1, 'not the climb from the bottom once more');
+  assert.equal(G.wait.rate, 160000, 'twice the wait before, not the first one again');
+  const old = gov({ device: 'desktop', policy }); old.probedAt = 0; old.probeWait = 1e9; old.g = 4; old.climbs.rate = { at: -1e6, wait: 80000 };
+  old.decide(lateWin(S, 0.4), 30000); assert.equal(old.wait.rate, 10000, 'held for long: a wait of its own');
+});
+
+test('governor: while the picture is lighter than its step (climb false) it goes down if it must, never up', () => {
+  const policy = { steps: [[1, 0], [0.8, 0], [0.6, 0]], keep: 2, trial: 1, start: 1 }, run = (ms, climb) => {
+    clock.now = 0; const G = gov({ device: 'desktop', policy }); G.probedAt = 0; G.probeWait = 1e9;
+    for (let t = 0; t < 30000; t += ms) { clock.now = t; G.frame(ms, 3, { climb }); } return G; };
+  assert.equal(run(1000 / 60, false).g, 1); assert.equal(run(1000 / 60, true).g, 0);
+  const down = gov({ device: 'desktop', policy }); down.probedAt = 0; down.probeWait = 1e9; down.downOnly = true;
+  down.decide(lateWin(1000 / 60, 0.4), 0); assert.equal(down.g, 2, 'and down as ever');
+});
