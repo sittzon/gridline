@@ -91,7 +91,7 @@ const summary = [...groups.values()].map((g) => {
     late: median(play.map((s) => s.frames?.work?.late).filter((v) => v != null)),
     oursPerMin: mins && play.some((s) => s.frames?.work) ? play.reduce((a, s) => a + (s.frames?.work?.over50 || 0), 0) / mins : null,
     // throttling: the fixed CPU probe's time (ms; it grows as the machine slows down) and the power source, over the samples
-    probe: median(play.map((s) => s.cpuProbe).filter((v) => v > 0)), probeMin: Math.min(...play.map((s) => s.cpuProbe).filter((v) => v > 0)), probeMax: Math.max(...play.map((s) => s.cpuProbe).filter((v) => v > 0)),
+    probe: median(play.map((s) => s.cpuProbe).filter((v) => v > 0)), probeLong: g.samples.filter((s) => s.cpuProbeLong > 0).map((s) => `${s.cpuProbeLong} at ${s.t} s`), probeMin: Math.min(...play.map((s) => s.cpuProbe).filter((v) => v > 0)), probeMax: Math.max(...play.map((s) => s.cpuProbe).filter((v) => v > 0)),
     power: Object.entries(play.reduce((a, s) => { if (s.power) { const k = s.power.none ? `unknown (${s.power.none})` : s.power.charging ? 'charging' : 'on battery'; a[k] = (a[k] || 0) + 1; } return a; }, {})),
     // a strike round's windows by how much came down in them (the raid's cost): the frames' p95 and hitches, quiet against heavy
     raid: ['quiet', 'raid'].map((k) => { const w = play.filter((s) => s.raid && (k === 'raid') === (s.raid.blocks >= 20)); return { k, n: w.length, p95: median(w.map((s) => s.frames?.p95).filter((v) => v != null)), hitches: w.reduce((a, s) => a + (s.frames?.hitches || 0), 0), blocks: w.reduce((a, s) => a + s.raid.blocks, 0), blasts: w.reduce((a, s) => a + s.raid.blasts, 0) }; }).filter((r) => r.n),
@@ -212,6 +212,7 @@ for (const d of summary) {
       for (const h of [...own].sort((a, b) => b.work - a.work).slice(0, 5)) console.log(`    ${h.at?.slice(11, 19)} +${h.t}s ${h.mode}${over(h)}: own work ${h.work} ms · ${fmt(h.now)}${stg(h)}`);
     }
   }
+  if (d.probeLong?.length) console.log(`  scripts      warmed up for 40 ms: ${d.probeLong.slice(-6).join(', ')} (ms; 4 or more: the browser no longer compiles them, a reload cures it)`);
   if (d.probe != null || d.power.length) console.log(`  throttling   CPU probe ${d.probe != null ? `${r1(d.probe)} ms (fastest ${r1(d.probeMin)}, slowest ${r1(d.probeMax)}: a slower machine takes longer)` : '-'}${d.power.length ? ` · ${d.power.map(([k, n]) => `${k} ${n}`).join(', ')} samples` : ''}`);
   if (d.raid.length) console.log(`  strike       ${d.raid.map((r) => `${r.k} ${r.n} windows: frame p95 ${r.p95 ?? '-'} ms, ${r.hitches} hitches, ${r.blasts} blasts, ${r.blocks} blocks down`).join(' · ')}   (raid: 20+ blocks down in the window)`);
   if (Object.keys(d.rebuilds).length) console.log(`  rebuilds     ${Object.entries(d.rebuilds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(' · ')}`);

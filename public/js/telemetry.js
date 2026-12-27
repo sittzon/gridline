@@ -14,7 +14,7 @@
 // turning it off and on shows what telemetry costs a device; on again, it samples and sends within ~a minute.
 import { watchSample } from './bench.js';
 
-const URL_ = '/api/telemetry', KEY = 'gl.telemetry', MAX_PENDING = 30, BIN_MAX = 200, CHECK_EVERY = 30000;   // frame-time bins of 1 ms, 0..199, and over
+const URL_ = '/api/telemetry', KEY = 'gl.telemetry', MAX_PENDING = 30, BIN_MAX = 200, CHECK_EVERY = 30000, SLOW_PROBE = 4;   // frame-time bins of 1 ms, 0..199, and over
 
 export function telemetryWanted(search = location.search, storage = localStorage) {
   const q = new URLSearchParams(search).get('telemetry');
@@ -40,9 +40,12 @@ export function deviceFacts({ gpuName, deviceClass }) {
 
 // how long a fixed piece of arithmetic takes (ms): how fast this device runs scripts just now (also drawtest.js). Run for a few ms
 // from one tick of the clock to another: Safari's goes by the ms, and a phone does the piece in a third of one (it had read 0)
-export function cpuProbe() {
+// (`warm` ms of it first, untimed: whether the browser still compiles what runs hot. Safari, its room for compiled code used up, had a page's
+// scripts 3-4 times slower for the rest of the visit; there it stays slow however long it runs, on a hot machine it comes down)
+export function cpuProbe(warm = 0) {
   const tick = () => { const a = performance.now(); let b; while ((b = performance.now()) === a); return b; };
   let x = 1, n = 0, t = 0;
+  for (const e = performance.now() + warm; performance.now() < e;) for (let i = 0; i < 40000; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0;
   const t0 = tick();
   do { for (let i = 0; i < 40000; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0; n++; } while ((t = performance.now() - t0) < 4);
   return x === 0.5 ? -1 : Math.round(t / n * 10 * 100) / 100;   // (x read, so the loop isn't dropped)
@@ -147,6 +150,15 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3, o
     send(true);
   }
 
+  // the long probe: once off live play, for this device's own mark, and again while the short one is slow, at most every 3 minutes
+  let longAt = -1e9;
+  const probes = () => {
+    const p = cpuProbe(), now = performance.now();
+    if (now - longAt < 180000 || !(p >= SLOW_PROBE || (longAt < 0 && ctx.mode() !== 'play'))) return { cpuProbe: p };
+    longAt = now;
+    return { cpuProbe: p, cpuProbeLong: cpuProbe(40) };
+  };
+
   const sample = async () => {
     if (probing) return;   // (a probe's frames aren't play: the next sample)
     // not while hidden (no frames), and never over someone's own profiling or a benchmark (they share the profiler)
@@ -164,7 +176,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3, o
       pending.push({
         t: Math.round((performance.now() - t0) / 1000), mode: ctx.mode(), ...s, frames: takeFrames(),
         longTasks: longTasks - lt, longTaskMs: Math.round(longMs - lm), cpuLevel: ctx.cpuLevel(), scenery: ctx.scenery?.(), pinned: ctx.pinned?.(), preset: r.viewPreset || r.stepPreset || r.qualityName, own: r.qualityName, relief: r.relief || 0, rebuilds: ctx.rebuilds?.(), raid: ctx.raid?.() ?? undefined,   // (raid: a strike round's blasts and blocks felled in the window)
-        net: ctx.net(), visible: document.visibilityState, ...(gpuFrame ? { gpuFrame } : {}), power: power(), cpuProbe: cpuProbe(), audio: safe(ctx.audio),
+        net: ctx.net(), visible: document.visibilityState, ...(gpuFrame ? { gpuFrame } : {}), power: power(), ...probes(), audio: safe(ctx.audio),
       });
       if (pending.length > MAX_PENDING) pending.shift();
     } catch { /* a map change mid-sample: skip it */ }

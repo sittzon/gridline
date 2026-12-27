@@ -692,8 +692,13 @@ const FIRST_DESKTOP = ['grass', 'treeV', 'treeEqV', 'grassV', 'taa', 'ao', 'aoAp
 const NOT_ON_PHONES = ['beams', 'beamsApply', 'cone', 'taa'];   // (nor on tablets: made should one be used after all, TAA picked by hand)
 const LANDS = ['terrainNL', 'terrainLiteNL'];
 const laterShader = (name) => !FIRST.includes(name) && (deviceClass() !== 'desktop' || !FIRST_DESKTOP.includes(name));
+// Not Apple's: a driver may compile them one after another with the page standing still (Linux: 7-18 s), so they're handed over in lots as it
+// takes them (fieldkit/gfx/handover.js), and where that goes slowly the title starts on the fewest, drawn at the low preset with
+// the simpler ground, until these are in too (Renderer.light)
+const LIGHT = [...FIRST.filter((k) => k !== 'terrain'), 'sunVis'], FULLER = ['terrain', ...FIRST_DESKTOP, 'beams', 'beamsApply', 'cone'];
+const lots = (gl) => (hidesUnseen(gl) ? null : { first: LIGHT, then: deviceClass() === 'desktop' ? ['terrain', ...FIRST_DESKTOP] : ['terrain'] });
 // (`all`: every one at once - the graphics made again in the middle of a match, whose next frame uses most of them; but a phone's still not those it never draws with)
-export const startShaders = (canvas, all = false) => startPrograms(canvas, programTable, { head: SH.withHead, later: all ? (name) => LANDS.includes(name) || deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
+export const startShaders = (canvas, all = false) => startPrograms(canvas, programTable, { head: SH.withHead, lots: all ? null : lots, later: all ? (name) => LANDS.includes(name) || deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
 export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)
 
 // BF.shaderTimes(): every program compiled, linked and drawn once on its own, in a context of its own, timed to a
@@ -846,6 +851,8 @@ export class Renderer {
     this.benders = new Float32Array(16);
 
     this.programs = early?.programs || makePrograms(gl, programTable(gl), SH.withHead);
+    this.hand = early?.hand || null;
+    this.light = !!this.hand?.slow;   // (drawn light until the rest of the programs are in: see LIGHT)
     this.built = Renderer.groundJob?.(map) || null;   // (the ground's arrays, if the worker has them: groundwork.js)
     this.buildGeometry();
     this.bakeLeafAtlas();
@@ -895,11 +902,17 @@ export class Renderer {
     return t;
   }
   // the programs the first picture could do without (laterShader), a couple at a time; called each frame once it's up; or all at once
-  moreShaders(all = false) {
+  // Where the page stands still while one compiles (hand.held) only off live play (`calm`), one at a time, what the light picture lacks first
+  moreShaders(all = false, calm = true) {
     this.landPrograms();
-    if (this._allBegun) return;
+    if (this.light && FULLER.every((k) => !this.programs[k] || this.programs[k].ready())) { this.light = false; this.applyQuality(); }
+    if (this._allBegun || (this.hand?.held && !calm)) return;
+    if (this.light) {
+      const most = this.hand.held ? 1 : 2, P = this.fuller ||= Object.fromEntries(FULLER.filter((k) => this.programs[k]).map((k) => [k, this.programs[k]]));
+      startNext(P, most); return;
+    }
     this._wanted ||= deviceClass() === 'desktop' ? this.programs : without(this.programs, NOT_ON_PHONES);
-    this._allBegun = !startNext(this._wanted, all ? Infinity : 2);
+    this._allBegun = !startNext(this._wanted, all ? Infinity : this.hand?.held ? 1 : 2);
   }
   // the uniforms of the programs compiled so far asked for (Program.learn), `ms` of it at a time: true while there are more
   learnSome(ms = 6) {
@@ -949,7 +962,7 @@ export class Renderer {
   allWarm() { return !!this._allBegun && !Object.values(this.programs).some((p) => p?.begun && !p.used); }
   // every program the driver was handed has compiled (Program.ready): the title holds its first frame until then
   // instead of freezing in it, so the menu stays live while a phone compiles
-  programsReady() { return this._allReady ||= programsReady(this.programs); }
+  programsReady() { return this._allReady ||= this.light ? LIGHT.every((k) => !this.programs[k] || this.programs[k].ready()) : programsReady(this.programs); }
   pendingPrograms() { return Object.keys(this.programs).filter((k) => this.programs[k]?.begun && !this.programs[k].ready()); }   // (the names still compiling, for telemetry)
 
   // pass marker: GPU timer + triangle/draw counts per pass (perf overlay)
@@ -1237,12 +1250,13 @@ export class Renderer {
     if (fc.vm) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 63, W, 1, gl.RGBA, gl.FLOAT, fc.palette, 63 * W * 4);
   }
 
+  presetNow() { return this.light ? 'low' : this.viewPreset || this.stepPreset || this.qualityName; }
   // title: start in the title screen's view (titlePreset), so the first shadow map and render targets are the small ones
   setQuality(name, title = false) {
     this.qualityName = QUALITY[name] ? name : 'high';
     this.relief = 0;
     this.viewPreset = title && this.titleLight && titlePreset(this.qualityName) !== this.qualityName ? titlePreset(this.qualityName) : null;
-    this.q = this.withPost({ ...QUALITY[this.viewPreset || this.stepPreset || this.qualityName], bags: QUALITY[this.qualityName].bags });
+    this.q = this.withPost({ ...QUALITY[this.presetNow()], bags: QUALITY[this.qualityName].bags });
     this.q.msaa = this.smoothed(this.q.msaa);
     this.dynScale = 1;
     this.nightShadow = false;
@@ -1265,6 +1279,7 @@ export class Renderer {
     // upscale) sets them directly
     const up = aa === 'taa' ? 1 : aa === 'taaUp' ? 1.5 : !aa || aa === 'both' ? this.stepUp || 0 : 0;
     if (!this.taaDev) { this.taa = up > 0; this.upscale = up || 1; }
+    if (this.light) { q.terrainLite = true; q.rays = 0; if (!this.taaDev) this.taa = false; }   // (none of the programs still to come: see LIGHT)
     if (this.taa) q.msaa = 0;
     return q;
   }
@@ -1305,7 +1320,7 @@ export class Renderer {
   // the preset in use (the chosen one, or the overview's) with the current relief level on top
   applyQuality() {
     const prev = this.q;
-    this.q = this.withPost({ ...withRelief(QUALITY[this.viewPreset || this.stepPreset || this.qualityName], this.relief || 0, this.stepTerrainLite), bags: QUALITY[this.qualityName].bags });
+    this.q = this.withPost({ ...withRelief(QUALITY[this.presetNow()], this.relief || 0, this.stepTerrainLite), bags: QUALITY[this.qualityName].bags });
     this.q.msaa = this.smoothed(this.q.msaa);
     if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
     // (the targets follow at the next frame's own resize(), before it's drawn: the governor steps right after a frame, and
@@ -1314,7 +1329,7 @@ export class Renderer {
   // a level that changes nothing on this preset (the low one has no MSAA or dense grass to give up) is passed over
   // in the direction of travel: false when there's nothing to change that way
   setRelief(level) {
-    const cur = this.relief || 0, dir = Math.sign(level - cur), base = QUALITY[this.viewPreset || this.stepPreset || this.qualityName];
+    const cur = this.relief || 0, dir = Math.sign(level - cur), base = QUALITY[this.presetNow()];
     level = Math.max(0, Math.min(RELIEF.length - 1, level));
     if (level === cur) return false;
     const same = (l) => JSON.stringify(withRelief(base, l, this.stepTerrainLite)) === JSON.stringify(withRelief(base, cur, this.stepTerrainLite));
@@ -3655,7 +3670,7 @@ export class Renderer {
     const pc = Math.min(parts.count, this.parts.capacity);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, parts.data, 0, pc * PART_STRIDE);
-    const box = this.halfParticles !== false && !sk.partFull && this.halfPart ? this.softCover(parts.data, pc, cam) : null;
+    const box = this.halfParticles !== false && !this.light && !sk.partFull && this.halfPart ? this.softCover(parts.data, pc, cam) : null;
     P.part.use(); this.setCommon(P.part, this.viewProj); P.part.f('uPartCap', this.q.partCap || 0).f('uPxK', 2 * Math.tan(cam.fov / 2) / Math.max(1, this.h));
     P.part.v3('uCamRight', this.camRight).v3('uCamUp', this.camUp);
     gl.bindVertexArray(this.parts.vao);

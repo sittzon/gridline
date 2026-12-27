@@ -1,4 +1,5 @@
 import { leanState } from './state.js';
+import { Handover } from './handover.js';
 // Shader programs: compiled and linked when made, checked on first use, uniform locations cached; and a program
 // table started at page load, so the driver compiles it while the page does everything else.
 export function compile(gl, type, src) {
@@ -140,15 +141,25 @@ export function makePrograms(gl, table, head, later) {
 
 // Hand a program table to the driver at page load (before the socket opens, the map builds, ...) so it compiles
 // alongside; the renderer takes the context and programs over with takeEarly(canvas) (null: start afresh). `table` may
-// be a function of the context (gl) -> table, for programs only some GPUs use: none compiled where it isn't.
+// be a function of the context (gl) -> table, for programs only some GPUs use: none compiled where it isn't. lots(gl):
+// { first, then } to hand them over in lots as the driver takes them (handover.js), or null for all at once.
 let early = null;
-export function startPrograms(canvas, table, { head, attrs, later } = {}) {
+export function startPrograms(canvas, table, { head, attrs, later, lots } = {}) {
   if (early) return;
   const gl = glContext(canvas, attrs);
   if (!gl) return;   // (the renderer reports it)
-  early = { canvas, gl, programs: makePrograms(gl, typeof table === 'function' ? table(gl) : table, head, later) };
+  const L = lots?.(gl) || null;
+  const e = early = { canvas, gl, hand: null, programs: makePrograms(gl, typeof table === 'function' ? table(gl) : table, head, L ? () => true : later) };
+  if (L) {
+    const h = e.hand = new Handover(e.programs, L), on = () => early === e && !h.over();
+    const frame = () => { if (on()) { h.frame(performance.now()); requestAnimationFrame(frame); } };
+    const step = () => { if (!on()) return; h.step(performance.now(), document.hidden); gl.flush(); setTimeout(step, 8); };
+    requestAnimationFrame(frame); step();
+  }
   gl.flush();
 }
+// how far the ones the page waits for have come, while they're handed over in lots: { done, all } (else null)
+export const earlyProgress = () => (early?.hand ? { done: early.hand.done, all: early.hand.first.length } : null);
 // every program of a table handed over so far ready (Program.ready): a page can hold its first frame until then rather than
 // freeze in it
 export function programsReady(programs) {
@@ -166,11 +177,13 @@ export function startNext(programs, most = 2) {
 // the early table compiled (true with nothing started, or once the renderer took it over). Until then a synchronous
 // call on the context (getParameter, a readback, the first texture uploads) waits behind every compile queued: a page
 // can hold back whatever starts its renderer until this, and keep its main thread free meanwhile.
-export function earlyReady() { return !early || programsReady(early.programs); }
-// resolves once earlyReady(), checked every few ms (timers, not frames: a page may be hidden), or after maxMs anyway
-export function whenEarlyReady(maxMs = 4000) {
+export function earlyReady() { return !early || (early.hand ? early.hand.ready() : programsReady(early.programs)); }
+// resolves once earlyReady(), checked every few ms (timers, not frames: a page may be hidden), or after maxMs anyway; handed
+// over in lots they're waited for while they still come: given up on after `stall` ms without one, or `most` in all
+export function whenEarlyReady(maxMs = 4000, stall = 40000, most = 90000) {
   const t0 = performance.now();
+  const late = () => { const now = performance.now(), h = early?.hand; return h ? now - h.moved > stall || now - h.t0 > most : now - t0 > maxMs; };
   // (a flush each poll: a driver may only get on with queued work, and report it, after one)
-  return new Promise((done) => { const poll = () => (earlyReady() || performance.now() - t0 > maxMs ? done() : (early?.gl.flush(), setTimeout(poll, 8))); poll(); });
+  return new Promise((done) => { const poll = () => (earlyReady() || late() ? done() : (early?.gl.flush(), setTimeout(poll, 8))); poll(); });
 }
 export function takeEarly(canvas) { const e = early?.canvas === canvas ? early : null; early = null; return e; }

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { GPU_STEPS, gpuStepsFor, uselessSteps, estimateFrame } from '../public/js/quality-steps.js';
+import { GPU_STEPS, gpuStepsFor, uselessSteps, estimateFrame, atLeast } from '../public/js/quality-steps.js';
 
 // the renderer's preset and relief tables, taken from its source (it only loads in a browser)
 const src = fs.readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');
@@ -136,4 +136,13 @@ test('the last pass and whatever copies the picture go by the output size, wheth
   assert.match(src, /bindFramebuffer\(gl\.FRAMEBUFFER, null\);\n\s*const ow = this\.ow, oh = this\.oh;[^\n]*\n\s*gl\.viewport\(0, 0, ow, oh\);/);
   const main = fs.readFileSync(new URL('../public/js/main.js', import.meta.url), 'utf8');
   assert.doesNotMatch(main, /drawImage\(canvas, 0, canvas\.height - renderer\.h\b/);
+});
+
+test('the least a frame can take at another step: more pixels cost, heavier effects are not guessed, lighter ones save a little', () => {
+  const seen = { ms: 22, px: 1184 * 642, preset: 'high', relief: 6 }, px = 1337 * 725;
+  assert.equal(atLeast(seen, [0.62, 'high', 6], seen.px), 22);
+  assert.ok(atLeast(seen, [0.7, 'high', 4], px) > 22 && atLeast(seen, [0.7, 'high', 4], px) < 27);
+  const light = atLeast(seen, [0.5, 'low', 8], 764 * 414);
+  assert.ok(light > 8 && light < 15, `${light}`);
+  assert.ok(atLeast(seen, [0.7, 'high', 5], px) > 1000 / 60 * 0.85, 'a laptop at 22 ms isn’t tried at 60');
 });

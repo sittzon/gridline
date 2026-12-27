@@ -80,6 +80,14 @@ export function estimateFrame(probe, [, preset, relief = 0], px) {
   return a && b && probe.px > 0 ? probe.ms * (b / a) * (px + 5e5) / (probe.px + 5e5) : null;
 }
 
+// The least a frame at a step can take on a GPU with a timer, from one timed at another (seen: { ms, px, preset, relief }): by the pixels
+// as above; of the effects only that lighter ones save something, at most a fourteenth a level and a quarter for the low preset,
+// and heavier ones nothing. For saying no to a step or a rate that can't fit, never for how well one will do
+export function atLeast(seen, [, preset, relief = 0], px) {
+  const levels = relief - (seen.relief || 0) + (preset === 'low' && seen.preset !== 'low' ? 4 : 0);
+  return seen.ms * (px + 5e5) / (seen.px + 5e5) * 0.93 ** Math.max(0, levels);
+}
+
 // The steps a device's own benchmarks found buy nothing. tables: the step timings of one or more runStepBench results
 // (views, and runs: [{ def, frame }] each, def the step joined with spaces). Each step's frame time is its mean over
 // the tables, and a step is left out when it costs at least `margin` of the cheapest better step that stays: one

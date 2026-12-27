@@ -100,7 +100,6 @@ export class Lobby {
     game.onMatchOver = (w) => this.end(match, `${TEAM_NAMES[w]} won the match ${game.series[w]}–${game.series[1 - w]}`);   // after the match-won card: everyone back to the title
     if (!house) {   // a player-made match has a match commander (server/commands.js): the lobby's part of their commands
       game.commandable = true;
-      game.onNoCommander = () => this.end(match, 'No one took command: the match is over');
       game.matchHooks = {
         setPublic: (on) => { match.public = on; if (!on && !match.code) match.code = this.newCode(); if (on) match.code = null; this.announce(match); return match.code; },
         newCode: () => { if (match.public) return null; match.code = this.newCode(); this.announce(match); return match.code; },

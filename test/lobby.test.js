@@ -359,27 +359,77 @@ test('commander: commands work for the commander alone; a kick keeps them out', 
   assert.ok(!m.public && /^[A-Z2-9]{4}$/.test(m.code), 'made private: everyone in it told its code');
 });
 
-test('commander: when the commander leaves, command is offered by join order, then the match ends', async () => {
+const answer = (ws, yes) => ws.recv(new Writer().u8(C.OFFER).u8(yes ? 1 : 0).bytes());
+test('commander: when the commander leaves, command is offered by join order, then passes by itself: the match goes on', async () => {
   const lobby = server();
-  const { ws, match, g } = await made(lobby);
+  const { match, g } = await made(lobby);
   const bo = await joinAs(lobby, match, 'Bo', 'b');
   const cy = await joinAs(lobby, match, 'Cy', 'c');
+  g.phase = 0;   // (in play: a match lobby doesn't ask, below)
   g.removePlayer(pl(g, 'Ann'));
   lobby.update();
   assert.equal(g.commander, -1);
   assert.ok(bo.last(S.OFFER).u8() > 0, 'Bo first (joined first)');
-  bo.recv(new Writer().u8(C.OFFER).u8(0).bytes());   // declines
+  answer(bo, false);
   assert.ok(cy.last(S.OFFER).u8() > 0, 'then Cy');
   for (let i = 0; i < 20 * 60 + 2; i++) lobby.update();   // Cy lets it run out
-  assert.ok(cy.last(S.OFFER).u8() > 0, 'the second in line (Cy) is asked once more');
-  cy.recv(new Writer().u8(C.OFFER).u8(1).bytes());
-  assert.equal(g.commander, pl(g, 'Cy').id, 'Cy takes it');
+  assert.equal(cy.last(S.OFFER).u8(), 0, 'the card is taken down');
+  assert.equal(g.commander, pl(g, 'Cy').id, 'nobody took it: to the one who didn’t say no');
   g.removePlayer(pl(g, 'Cy'));
   lobby.update();
-  assert.ok(bo.last(S.OFFER).u8() > 0, 'Bo, the only one left');
-  bo.recv(new Writer().u8(C.OFFER).u8(0).bytes());
-  assert.ok(!lobby.matches.has(match.id), 'nobody took command (no second in line to ask again): the match is over');
-  assert.match(bo.last(S.KICK).str(), /No one took command/);
+  assert.equal(g.commander, pl(g, 'Bo').id, 'the only one left has it, unasked, though he declined before');
+  for (let i = 0; i < 25 * 60; i++) lobby.update();
+  assert.ok(lobby.matches.has(match.id), 'and the match goes on');
+});
+
+test('commander: everyone declines: whoever has been in longest has it', async () => {
+  const lobby = server();
+  const { match, g } = await made(lobby);
+  const bo = await joinAs(lobby, match, 'Bo', 'b'), cy = await joinAs(lobby, match, 'Cy', 'c');
+  g.phase = 0;
+  g.removePlayer(pl(g, 'Ann')); lobby.update();
+  answer(bo, false); answer(cy, false);
+  assert.equal(g.commander, pl(g, 'Bo').id);
+  assert.ok(lobby.matches.has(match.id));
+});
+
+test('commander: in the match lobby command passes at once, so someone can press START', async () => {
+  const lobby = server();
+  const { match, g } = await made(lobby);
+  const bo = await joinAs(lobby, match, 'Bo', 'b');
+  await joinAs(lobby, match, 'Cy', 'c');
+  assert.equal(g.phase, 2);
+  g.removePlayer(pl(g, 'Ann')); lobby.update();
+  assert.equal(g.commander, pl(g, 'Bo').id);
+  cmd(bo, { cmd: 'start' });
+  assert.ok(g.phaseTimer > 0, 'Bo starts it');
+});
+
+test('commander: one who comes back before anyone has command gets it again, later not; an empty match ends by itself alone', async () => {
+  const lobby = server();
+  const { match, g } = await made(lobby);
+  const bo = await joinAs(lobby, match, 'Bo', 'b');
+  await joinAs(lobby, match, 'Cy', 'c');
+  g.phase = 0;
+  const pid = pl(g, 'Ann').pid = 'ann-key';
+  g.removePlayer(pl(g, 'Ann')); lobby.update();
+  assert.ok(bo.last(S.OFFER).u8() > 0);
+  await joinAs(lobby, match, 'Ann', 'a'); pl(g, 'Ann').pid = pid;
+  lobby.update();
+  assert.equal(g.commander, pl(g, 'Ann').id, 'back during the offers');
+  assert.equal(bo.last(S.OFFER).u8(), 0, 'and Bo’s card is taken down');
+  g.removePlayer(pl(g, 'Ann')); lobby.update(); answer(bo, true);
+  await joinAs(lobby, match, 'Ann', 'a'); pl(g, 'Ann').pid = pid;
+  lobby.update();
+  assert.equal(g.commander, pl(g, 'Bo').id, 'Bo took it: it stays his');
+  for (const n of ['Ann', 'Bo', 'Cy']) g.removePlayer(pl(g, n));
+  lobby.update();
+  assert.ok(lobby.matches.has(match.id), 'empty: not over yet');
+  await joinAs(lobby, match, 'Di', 'd'); lobby.update();
+  assert.equal(g.commander, pl(g, 'Di').id, 'whoever comes in next has it');
+  g.removePlayer(pl(g, 'Di'));
+  lobby.sweep(); lobby.sweep(Date.now() + lobby.caps.emptyMs + 1000);
+  assert.ok(!lobby.matches.has(match.id), 'empty for long enough: over');
 });
 
 test('commander: handing command on is the other player’s choice', async () => {

@@ -27,7 +27,7 @@ import { EventTimeline } from '/fieldkit/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt, pinned } from '/fieldkit/client/pwa.js';
 import { PadMenu, VirtualCursor, SelectPicker } from '/fieldkit/input/menu.js';
 import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
-import { Program, earlyReady } from '/fieldkit/gfx/program.js';
+import { Program, earlyReady, earlyProgress } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd, groundLooks } from './hud.js';
 import { renderProfileCards, openCodeEntry } from './profile-card.js';
@@ -95,7 +95,7 @@ import { flaresAt } from '/shared/flares.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
-import { gpuStepsFor, uselessSteps, estimateFrame, SHARP_MORE } from './quality-steps.js';
+import { gpuStepsFor, uselessSteps, estimateFrame, atLeast, SHARP_MORE } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
@@ -1437,6 +1437,14 @@ function gfxLoadingLine(now) {
   if (el.textContent !== text) el.textContent = text;
   document.documentElement.classList.toggle('slowGfx', left > 0 && now - G.titleHold > 8000);
 }
+// the same before there's a renderer: the shaders are waited for first, handed over as the driver takes them (fieldkit/gfx/handover.js)
+function earlyLine() {
+  const p = !renderer && earlyProgress(), el = document.querySelector('#loading span');
+  if (!p || !el) return;
+  if (p.done < p.all && performance.now() > 1500) el.textContent = `Preparing the graphics · ${p.done}/${p.all}`;
+  document.documentElement.classList.toggle('slowGfx', p.done < p.all && performance.now() > 8000);
+  setTimeout(earlyLine, 100);
+}
 let roadWorker;
 function startMapJobs(hash, bytes) {
   if (!hash || !bytes || mapJobs.has(hash) || typeof Worker === 'undefined') return;
@@ -1462,7 +1470,7 @@ const net = new Net({
   device: () => deviceFacts({ gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass }),   // (the play history's sessions: shared/device.js)
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
   // menu stays live, and the renderer then starts without stalling behind the compiles
-  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : shadersSettled().then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })]),
+  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : (earlyLine(), shadersSettled()).then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })]),
   status(state, attempt) {
     if (state === 'open') { hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is
@@ -7980,7 +7988,7 @@ function restBehindPoster(f) {
 // first time: only those reported compiled, never a frame blocked on one still compiling; cheap once all are warm (programs made
 // later join them)
 function warmShaders(calm) {
-  renderer.moreShaders();
+  renderer.moreShaders(false, calm);
   if (calm) renderer.prewarm(true);
 }
 function spareFrame() {
@@ -8110,16 +8118,17 @@ function frameBody(now) {
   // a cold load on an Intel ThinkPad drew ~25 programs for the first time in one frame that froze the page for 50 s;
   // one a frame, the menu still answers between them. Each one's time to the next frame goes out as telemetry
   // (`titleWarm`), so the dear ones can be found
-  const slow = G.titleHoldGaveUp;
+  const slow = G.titleHoldGaveUp || renderer.light;   // (light: the driver's slow with them, renderer.js LIGHT)
   if (!G.inGame && !G.firstFrame && !G.titleWarmed && !renderer.apple && (slow || renderer.programsReady())) {   // (Apple's: firstSteps)
     const now = performance.now();
     G.titleWarm ||= now;
     renderer.resize();   // (the scene target the prewarm draws into, as the first frame will have it)
     if (slow) {
       const w = G.slowWarm ||= { ms: {}, name: null, at: now };
+      if (!renderer.pace.done()) { input.endFrame(); return; }   // (the last one still being built: asked for anything now, the page would stand still)
       if (w.name) w.ms[w.name] = Math.round(now - w.at);
       w.name = renderer.prewarm(true) || renderer.prewarm(); w.at = performance.now();   // (the ones reported done first: a still-compiling one blocks its frame)
-      if (w.name) { renderer.gl.flush(); input.endFrame(); return; }
+      if (w.name) { renderer.pace.begin(1, true); input.endFrame(); return; }
       telemetry?.event('titleWarm', { ms: Math.round(now - G.titleWarm), programs: w.ms });
     } else {
       let k = 0; while (k < 2 && renderer.prewarm()) k++;
@@ -10645,16 +10654,17 @@ function noteGpuFrame() {
   if (!gov || !T?.on || !T.ext) return;
   let ms = 0, n = 0;
   for (const k in T.ms) if (k !== 'shadowStatic') { ms += T.ms[k]; n++; }
-  if (n >= 4) gpuSeen = { g: gov.g, ms, at: performance.now() };
+  if (n >= 4) gpuSeen = { g: gov.g, ms, at: performance.now(), px: renderer.w * renderer.h, preset: renderer.stepPreset || renderer.qualityName, relief: renderer.relief || 0 };
 }
 // - or, without a timer (iPhones), the last frame probe (gpuProbe, on the deploy screen or in a menu), reckoned to step i's size
 let probeSeen = null;
 function gpuFrameHere(i) {
   const now = performance.now();
-  if (gpuSeen && gov && gpuSeen.g === i && gov.g === i && now - gpuSeen.at < 120000) return gpuSeen.ms;
-  if (!probeSeen || !gov?.P.steps[i] || now - probeSeen.at > 240000) return null;
-  const cs = cssSize(renderer.canvas), dpr = absDpr(), [w, h] = renderSize(Math.round(cs.w * dpr), Math.round(cs.h * dpr), gov.P.steps[i][0]);
-  return estimateFrame(probeSeen, gov.P.steps[i], w * h);
+  const st = gov?.P.steps[i], timed = !!gpuSeen && now - gpuSeen.at < 120000;
+  if (timed && gpuSeen.g === i && gov?.g === i) return gpuSeen.ms;
+  if (!st || (!timed && (!probeSeen || now - probeSeen.at > 240000))) return null;
+  const cs = cssSize(renderer.canvas), dpr = absDpr(), [w, h] = renderSize(Math.round(cs.w * dpr), Math.round(cs.h * dpr), st[0]), px = w * h / (st[4] || 1) ** 2;
+  return timed ? atLeast(gpuSeen, st, px) : estimateFrame(probeSeen, st, px);
 }
 // a moment to remake a phone's render targets (150-400 ms): the deploy screen, a menu or the map - not the instant of a
 // death, with the fight still going on round the death cam

@@ -156,8 +156,8 @@ export class Game {
     this.onProfileDoc = null;   // (player, JSON): a profile's document changed (server/profiles.js saveDoc, wired by the lobby)
     this.onRound = null;     // (kind 'start' | 'end' | 'close', info): the rounds played (server/history.js; 'end': { winner, tickets, why })
     // the match commander (server/commands.js; player-made matches only: the lobby sets commandable and matchHooks)
-    this.commandable = false; this.commander = -1; this.commandOffer = null; this.handoverDue = false;
-    this.matchHooks = null; this.onNoCommander = null; this.heavyAt = 0;
+    this.commandable = false; this.commander = -1; this.commandOffer = null; this.handoverDue = false; this.commanderLeft = null;
+    this.matchHooks = null; this.heavyAt = 0;
     this.vote = null;   // the next-map vote on the round-end card: { options: [level keys], votes: Map(player id -> option), open }
     this.bans = { tokens: new Set(), ips: new Map(), pids: new Set() };   // kicked by the commander: the token and profile for the match's life, the address a while   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
     this.mutedPids = new Set();   // muted profiles: a rejoin is still muted
@@ -330,7 +330,7 @@ export class Game {
     this.leaveVehicle(p, false);
     this.players.delete(p.id);
     if (!p.bot) this.onSession?.('leave', p, why);
-    if (p.id === this.commander) { this.commander = -1; this.handoverDue = true; this.rosterDirty = true; }   // (update starts the offers)
+    if (p.id === this.commander) { this.commander = -1; this.handoverDue = true; this.commanderLeft = { pid: p.pid }; this.rosterDirty = true; }   // (update starts the offers)
     this.vote?.votes.delete(p.id);
     const o = this.commandOffer;
     if (o && o.queue[o.idx] === p.id) o.until = 0;   // the one being offered left: the next at once
@@ -3289,29 +3289,22 @@ export class Game {
   // ---------------- the match commander ----------------
   // Who may command: a connected human (on any device: the Match tab is in the pause menu, which touch screens open too).
   canCommand(p) { return !!p && !p.bot && !p.spectator && !!p.conn; }
-  setCommander(p) {
+  setCommander(p, how = '') {
     const was = this.commander;
-    this.commander = p ? p.id : -1; this.commandOffer = null; this.handoverDue = false; this.rosterDirty = true;
-    if (p && p.id !== was) { this.chat(-1, `${p.name} is now the match commander`); this.log(`[cmd] ${p.name} is the match commander`); }
+    this.commander = p ? p.id : -1; this.commandOffer = null; this.handoverDue = false; this.commanderLeft = null; this.rosterDirty = true;
+    if (p && p.id !== was) { this.chat(-1, `${how}${p.name} is now the match commander`); this.log(`[cmd] ${p.name} is the match commander`); }
   }
   // offer command to the players in queue, in turn (each OFFER_SECS to answer). voluntary: the commander handing it
-  // on (no answer: they keep it); otherwise the commander has gone, and after the whole queue the second in line is
-  // asked once more, then the match ends (onNoCommander)
+  // on (no answer: they keep it); otherwise the commander has gone, and if nobody takes it, it passes by itself
+  // (passCommand): the match goes on as long as somebody's in it
   offerCommand(queue, { voluntary = false } = {}) {
     if (this.commandOffer) this.sendOffer(this.commandOffer.queue[this.commandOffer.idx], 0);
-    this.commandOffer = { queue, idx: -1, until: 0, voluntary, repeated: false };
+    this.commandOffer = { queue, idx: -1, until: 0, voluntary, declined: new Set() };
     this.nextOffer();
   }
   nextOffer() {
     const o = this.commandOffer;
-    for (;;) {
-      o.idx++;
-      if (o.idx >= o.queue.length) {
-        const second = o.queue[1];
-        if (o.voluntary || o.repeated || second === undefined || !this.canCommand(this.players.get(second))) return this.noCommander();
-        o.repeated = true; o.queue.push(second); o.idx--;   // once more to the second in line (the loop's next step is them)
-        continue;
-      }
+    while (++o.idx < o.queue.length) {
       const p = this.players.get(o.queue[o.idx]);
       if (!this.canCommand(p)) continue;
       o.until = this.tick + OFFER_SECS * TICK_RATE;
@@ -3319,14 +3312,19 @@ export class Game {
       if (!o.voluntary) this.chat(-1, `Match command offered to ${p.name}`);
       return;
     }
-  }
-  noCommander() {
-    const o = this.commandOffer;
     this.commandOffer = null;
-    if (o?.voluntary) { this.chat(-1, 'Command stays where it was'); return; }
-    this.log('[cmd] nobody took command');
-    if (this.onNoCommander) this.onNoCommander();
+    if (o.voluntary) this.chat(-1, 'Command stays where it was');
+    else this.passCommand(o.declined, 'Nobody took command: ');
   }
+  // command goes to whoever has been in the match longest, before anyone who said no to it; with nobody connected it
+  // waits for the next one who is (updateHandover), and the lobby ends a match left empty (emptyMs)
+  passCommand(declined = new Set(), how = '') {
+    const all = this.commandLine(), p = all.find((q) => !declined.has(q.id)) ?? all[0];
+    if (!p) { this.handoverDue = true; return; }
+    this.setCommander(p, how);
+    this.evTo(p).u8(E.CHAT).u8(255).str(`You command the match${this.phase === 2 ? ': press START when everyone is in' : ''}. The pause menu’s Match tab has the commands, and hands it on`);
+  }
+  commandLine() { return [...this.players.values()].filter((q) => this.canCommand(q)).sort((a, b) => a.joinedAt - b.joinedAt); }
   sendOffer(id, secs) {
     const p = this.players.get(id);
     if (p?.conn) p.conn.send(new Writer(48).u8(S.OFFER).u8(secs).str(this.commandOffer?.voluntary ? 'The match commander hands command to you' : 'The match commander has left').bytes());
@@ -3336,16 +3334,27 @@ export class Game {
     if (!o || o.queue[o.idx] !== p.id) return;
     if (yes && this.canCommand(p)) { this.sendOffer(p.id, 0); this.setCommander(p); return; }
     this.sendOffer(p.id, 0);
-    if (!o.voluntary) this.chat(-1, `${p.name} declined command`);
+    if (!o.voluntary) { o.declined.add(p.id); this.chat(-1, `${p.name} declined command`); }
     this.nextOffer();
   }
   updateHandover() {
     if (!this.commandable) return;
+    const left = this.commanderLeft;
+    if (left?.pid && this.commander < 0) {   // back before anyone took it: theirs again
+      const back = this.commandLine().find((q) => q.pid === left.pid);
+      if (back) {
+        const o = this.commandOffer;
+        if (o) this.sendOffer(o.queue[o.idx], 0);
+        this.setCommander(back); return;
+      }
+    }
     if (this.handoverDue) {   // the commander has gone (after the reconnect grace): ask the others, by join order
+      const line = this.commandLine();
+      if (!line.length) return;   // (nobody connected: the first who is gets it)
       this.handoverDue = false;
-      const queue = [...this.players.values()].filter((q) => this.canCommand(q)).sort((a, b) => a.joinedAt - b.joinedAt).map((q) => q.id);
-      this.chat(-1, 'The match commander has left');
-      this.offerCommand(queue);
+      if (left && !left.said) { left.said = true; this.chat(-1, 'The match commander has left'); }
+      if (line.length === 1 || this.phase === 2) this.passCommand();   // the only one left, or a match lobby (someone must be able to press START): no question
+      else this.offerCommand(line.map((q) => q.id));
       return;
     }
     const o = this.commandOffer;

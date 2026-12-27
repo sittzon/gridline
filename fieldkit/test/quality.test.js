@@ -181,7 +181,8 @@ test('governor: settles, and an isolated hitch changes nothing', () => {
   const h = run({ ...phone, cpu: (e, t) => { if (t >= next) { next += 2; return 70; } return 7; } }, gov({ device: 'phone' }));
   assert.ok(calm.fps > 58, `holds 60 (${calm.fps})`);
   assert.ok(calm.changesPerMin <= 3, `settled (${calm.changesPerMin}/min)`);
-  assert.deepEqual([h.scale, h.effect, h.cpu], [calm.scale, calm.effect, calm.cpu]);
+  assert.ok(Math.abs(h.effect - calm.effect) <= 0.2, `settled at the same step (${h.effect} / ${calm.effect}: a trial of another for a second or two apart)`);
+  assert.deepEqual([h.scale, h.cpu], [calm.scale, calm.cpu]);
 });
 
 test('governor: an outside 30 fps limit is probed, taken as the pace, and costs no quality', () => {
@@ -584,4 +585,35 @@ test('governor: a slow patch that goes on is still acted on within a few seconds
   let before = null, moved = null;
   run(wandering({ seed: 2, px: 12, add: (t) => (t > 120 ? 14 : -6) }), G, 160, (t) => { if (t < 120) before = G.g; else if (moved === null && G.g > before) moved = t - 120; });
   assert.ok(moved !== null && moved < 4, `a step down after ${moved?.toFixed(1)} s`);
+});
+
+test('governor: where lighter steps are late as often, it stays put and leaves a faster rate alone', () => {
+  // a laptop's Intel graphics: 23-26 ms a frame whatever is drawn, and a fight's patches on top of that at any step
+  const R = rng(154), patches = [];
+  for (let t = 2; t < 700;) { const d = 0.6 + R() * 3; patches.push([t, t + d, 16 + R() * 30]); t += d + 2 + R() * 12; }
+  const D = { cls: 'desktop', hz: 60, out: 0.4, cpu: () => 5.5, gpu: (s, e, t) => { const p = patches.find(([a, b]) => t >= a && t < b); return 23 + R() * 3 + (p && R() < 0.6 ? p[2] : 0); } };
+  const G = gov({ device: 'desktop' }), what = [], push = G.push.bind(G);
+  G.push = (w) => { what.push(w); push(w); };
+  const r = run(D, G, 660);
+  assert.ok(what.length < 95, `${what.length} moves in 11 minutes (150-odd before)`);
+  assert.ok(what.filter((w) => w === 'try rate').length <= 6, `${what.filter((w) => w === 'try rate').length} tries at 60`);
+  assert.ok(r.fps > 27.5, `${r.fps} fps`);
+});
+
+test('governor: a climb given up again soon makes the next wait longer, whichever step it is to', () => {
+  const G = gov({ device: 'desktop' }); clock.now = 1e6;
+  G.fail('g5'); const first = G.next.up - clock.now;
+  clock.now += 10000; G.fail('g4'); const second = G.next.up - clock.now;
+  assert.ok(second === first * 2 && !G.can('up'), `${first} then ${second} ms`);
+  clock.now += 200000; G.fail('g4');
+  assert.equal(G.next.up - clock.now, first, 'cleared by a quiet while');
+});
+
+test('governor: a browser held to 30 fps is found at the first try at 60', () => {
+  // (a 60 Hz display, its browser calling back every 33.3 ms; Auto starts at 30 from the last visit)
+  const D = { cls: 'desktop', hz: 60, out: 0.4, cpu: () => 9, gpu: (s) => 4 + 12 * s * s, hzAt: () => 30 };
+  const G = gov({ device: 'desktop', profile: { load: () => ({ fps: 30, gpu: 2, cpu: 0 }), save() {} } }), what = [], push = G.push.bind(G);
+  G.push = (w) => { what.push(w); push(w); };
+  run(D, G, 60);
+  assert.ok(what.filter((w) => w === 'try rate').length <= 1, what.join(' '));
 });
