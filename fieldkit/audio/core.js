@@ -69,34 +69,7 @@ export class AudioCore {
     // muffling: everything passes a low-pass a game can close (the listener under water, say: muffle())
     this.muffler = ctx.createBiquadFilter(); this.muffler.type = 'lowpass'; this.muffler.frequency.value = 20000; this.muffler.Q.value = 0.5;
     this.master.connect(this.muffler).connect(this.mix).connect(comp).connect(ctx.destination);
-    // noise
-    const len = ctx.sampleRate * 2;
-    this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = this.noise.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    // brown noise for rumbles
-    this.brown = ctx.createBuffer(1, len, ctx.sampleRate);
-    const b = this.brown.getChannelData(0); let last = 0;
-    for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; b[i] = last * 3.5; }
-    // open-country reverb: a few distinct early returns (tree lines, buildings, the far slope), then a tail that
-    // darkens as it dies, different in each ear
-    // (reverbSecs: a shorter tail is a cheaper convolution - set it before init for a slow device; 2.8 s by default)
-    const ir = ctx.createBuffer(2, Math.round(ctx.sampleRate * (this.reverbSecs || 2.8)), ctx.sampleRate);
-    for (let c = 0; c < 2; c++) {
-      const ch = ir.getChannelData(c), n = ch.length;
-      let lp = 0;
-      for (let i = 0; i < n; i++) {
-        const u = i / n, k = 0.6 * (1 - u) + 0.03;            // one-pole low-pass closing over time
-        lp += ((Math.random() * 2 - 1) - lp) * k;
-        ch[i] = lp * Math.pow(1 - u, 3.0) * (0.5 + 1.5 * u * (1 - u) * 4 * 0.25 + 0.5);
-      }
-      for (let e = 0; e < 6; e++) {
-        const at = Math.round(ctx.sampleRate * (0.05 + Math.random() * 0.42)), amp = 0.9 - e * 0.1, w = Math.round(ctx.sampleRate * 0.004);
-        let l2 = 0;
-        for (let k = 0; k < w * 6 && at + k < n; k++) { l2 += ((Math.random() * 2 - 1) - l2) * 0.35; ch[at + k] += l2 * amp * Math.exp(-k / w); }
-      }
-    }
-    this.reverb = ctx.createConvolver(); this.reverb.buffer = ir;
+    this.reverb = ctx.createConvolver();
     this.revGain = ctx.createGain(); this.revGain.gain.value = 0.33;
     this.reverb.connect(this.revGain).connect(this.master);
     // slap-back: the report coming back off the terrain a third of a second later, duller each time round
@@ -108,9 +81,50 @@ export class AudioCore {
     this.echoIn.connect(eDelay).connect(eLp).connect(eOut).connect(this.master);
     eLp.connect(eFb).connect(eDelay);
     if (this.samples) this.samples.decode(ctx);
-    this.ready();
+    // the noises and the reverb's shape: a few ms at a time with the page alive in between (at once, they were most of what a game's
+    // main script did before its first picture: 55 ms on an M1, several times that on a slower processor), silent till they're
+    // in (made); at once where a rendering waits for them, and kept for the next context (rebuild)
+    this.made = false;
+    const work = this._material(ctx), done = (kept) => { this._kept = kept; this.noise = kept.noise; this.brown = kept.brown; this.reverb.buffer = kept.ir; this.made = true; this.ready(); };
+    if (this.offline || this._kept?.rate === ctx.sampleRate) { let q; while (!(q = work.next()).done); return done(q.value); }
+    const step = () => {
+      if (this.ctx !== ctx) return;
+      const t = performance.now(); let q;
+      do q = work.next(); while (!q.done && performance.now() - t < 4);
+      if (q.done) done(q.value); else setTimeout(step, 8);
+    };
+    setTimeout(step, 8);
   }
-  // the graph is up (once a context): a subclass starts its ambience here
+  // the noise, brown noise for rumbles and the reverb's impulse response, handed over in pieces of about a tenth of a second of sound
+  *_material(ctx) {
+    const rate = ctx.sampleRate, len = rate * 2, some = 4095;
+    if (this._kept?.rate === rate) return this._kept;
+    const noise = ctx.createBuffer(1, len, rate), d = noise.getChannelData(0);
+    for (let i = 0; i < len; i++) { d[i] = Math.random() * 2 - 1; if (!(i & some)) yield; }
+    const brown = ctx.createBuffer(1, len, rate), b = brown.getChannelData(0); let last = 0;
+    for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; b[i] = last * 3.5; if (!(i & some)) yield; }
+    // open-country reverb: a few distinct early returns (tree lines, buildings, the far slope), then a tail that
+    // darkens as it dies, different in each ear
+    // (reverbSecs: a shorter tail is a cheaper convolution - set it before init for a slow device; 2.8 s by default)
+    const ir = ctx.createBuffer(2, Math.round(rate * (this.reverbSecs || 2.8)), rate);
+    for (let c = 0; c < 2; c++) {
+      const ch = ir.getChannelData(c), n = ch.length;
+      let lp = 0;
+      for (let i = 0; i < n; i++) {
+        const u = i / n, w = 1 - u, k = 0.6 * w + 0.03;            // one-pole low-pass closing over time
+        lp += ((Math.random() * 2 - 1) - lp) * k;
+        ch[i] = lp * (w * w * w) * (0.5 + 1.5 * u * w * 4 * 0.25 + 0.5);
+        if (!(i & some)) yield;
+      }
+      for (let e = 0; e < 6; e++) {
+        const at = Math.round(rate * (0.05 + Math.random() * 0.42)), amp = 0.9 - e * 0.1, w = Math.round(rate * 0.004);
+        let l2 = 0;
+        for (let k = 0; k < w * 6 && at + k < n; k++) { l2 += ((Math.random() * 2 - 1) - l2) * 0.35; ch[at + k] += l2 * amp * Math.exp(-k / w); }
+      }
+    }
+    return { rate, noise, brown, ir };
+  }
+  // the graph is up and the noises made (once a context): a subclass starts its ambience here
   ready() {}
   // the looping voices playing now (engines and the like): each takes a place from maxVoices' placed and flat
   loopLoad() { return 0; }
@@ -186,7 +200,7 @@ export class AudioCore {
   }
 
   // Build an output chain for a world-space sound; returns {input, when} or null
-  _live() { return !!this.ctx && this.enabled && (this.offline || this.ctx.state === 'running'); }
+  _live() { return !!this.ctx && this.made && this.enabled && (this.offline || this.ctx.state === 'running'); }
   // echo: how much of the sound goes to the slap-back bus (loud reports outdoors)
   // amb: a background sound (creature, rain drop): never counted against, or blocked by, the voice limit
   // air: how far the air carries the highs, times the default (a recording made at a distance already has its own

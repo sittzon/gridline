@@ -39,3 +39,25 @@ test('setListener: nothing told to a context that is not running (it would keep 
   const n = told.length; core.setListener(6, 2, 3, 0); assert.equal(told.length, n + 5, 'upright: once');
   core.offline = true; core.ctx.state = 'suspended'; core.setListener(7, 2, 3, 0); assert.equal(told.length, n + 10, 'an offline rendering is laid out before it runs');
 });
+
+test('init: the noises are made a little at a time, silent till they are in; at once for an offline rendering and for the next context', async () => {
+  const node = () => new Proxy({ connect: (x) => x }, { get: (t, k) => t[k] ?? (t[k] = { value: 0 }) });
+  class Ctx {
+    constructor() { this.sampleRate = 48000; this.state = 'running'; this.currentTime = 0; }
+    createBuffer(c, n) { const d = Array.from({ length: c }, () => new Float32Array(n)); return { getChannelData: (i) => d[i] }; }
+    close() { return Promise.resolve(); }
+  }
+  for (const k of ['Gain', 'DynamicsCompressor', 'BiquadFilter', 'Convolver', 'Delay']) Ctx.prototype[`create${k}`] = node;
+  class Game extends AudioCore { ready() { this.up = (this.up || 0) + 1; assert.ok(this.noise && this.brown && this.reverb.buffer, 'the ambience starts on noises that are there'); } }
+  const was = globalThis.window; globalThis.window = { AudioContext: Ctx };
+  try {
+    const a = new Game(); a.init();
+    assert.equal(a._live(), false); assert.equal(a.up, undefined); assert.ok(a.mix, 'music may join already');
+    for (let i = 0; i < 400 && !a.made; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(a._live(), true); assert.equal(a.up, 1); assert.ok(Math.abs(a.noise.getChannelData(0).at(-1)) > 0, 'to the end');
+    const kept = a.noise; a.rebuild(); assert.equal(a._live(), true, 'a context made again in a fight has them at once'); assert.equal(a.noise, kept); assert.equal(a.up, 2);
+    const b = new Game(); b.init(); b.rebuild(); for (let i = 0; i < 400 && !b.made; i++) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 60)); assert.equal(b.up, 1, 'one given up on half-way starts nothing');
+    const c = new Game(); c.init(new Ctx()); assert.equal(c._live(), true); assert.equal(c.up, 1);
+  } finally { if (was === undefined) delete globalThis.window; else globalThis.window = was; }
+});

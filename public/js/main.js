@@ -128,7 +128,7 @@ const sampleBank = new SampleBank();
 sampleBank.off = devFlag('samples') === '0';
 audio.useSamples(sampleBank);
 // the score (sounds.json's music.battle, tools/sound/music.js): downloaded at page load, played from the title on:
-// the audio context is made at once (a browser that allows sound without a click - Chrome for a site played often,
+// the audio context is made as the page loads (a browser that allows sound without a click - Chrome for a site played often,
 // an installed app - starts it then) and started by the first click, key or tap anywhere (startSound); full on the
 // title, dimmer on the lobby, deploy screen, round-end card and pause menu, none in live play (musicLevel); its slider is Settings > Music (gl.music),
 // ?music=0 or BF.music.off = true mutes it, and so does <meta name="gl-music" content="off"> (the level editor's and the
@@ -1232,7 +1232,10 @@ $('#fov').value = settings.fov;
 $('#vol').value = settings.volume;
 $('#music').value = settings.music;
 $('#uiSound').value = audio.uiLevel;
-startSound();   // (the context at once: running where the browser allows sound before a click, else waiting for one)
+// the context in the first lull: running where the browser allows sound before a click, else waiting for one (a click makes it at once).
+// The first one has the browser start its sound service, and the page stands still till that's up - 120 ms on a Mac, in the middle
+// of getting the first picture under way
+{ const go = () => { if (!audio.ctx) startSound(); }; if (self.requestIdleCallback) requestIdleCallback(go, { timeout: 2500 }); else setTimeout(go, 400); }
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
