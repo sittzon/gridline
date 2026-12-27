@@ -489,8 +489,9 @@ body.chatting #gl { filter: brightness(.88); }
 .sqRow:disabled { opacity: .5; } .sqRow:disabled em { color: var(--dim); }
 #deploy .sqRows { min-height: clamp(150px, 26vh, 260px); max-height: 46vh; }
 #deploy .squadOpen .spawnSect, #deploy .squadOpen #spawnList, #deploy .squadOpen #waitBox { display: none; }
-#pause .squadBox { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; } #pause .sqBar { flex: none; } #pause .sqRows:not([hidden]) { min-height: 80px; }
-#pause .panel > button { flex: none; }
+/* (it gives way to a short screen only with its list open, which scrolls; folded, it had been squeezed under the tabs) */
+#pause .squadOpen .squadBox { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; } #pause .sqBar { flex: none; } #pause .sqRows:not([hidden]) { min-height: 80px; }
+#pause .panel > button, #pause h2 { flex: none; }
 #pause .squadOpen .tabs, #pause .squadOpen .tab { display: none; }   /* (in their place: on a phone the two together had pushed Leave match out of the panel) */
 #classPick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
 #classPick button { background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 9px 2px; font: 700 11px/1.2 var(--font); letter-spacing: .14em; border-radius: 2px; }
@@ -616,6 +617,9 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
   #deploy .squadBox { margin-top: 6px; } #deploy .sqMine small { display: none; } #deploy .sqBar { padding: 3px 4px 3px 8px; } #deploy .sqBar button { padding: 4px 8px; }
   #deploy .sqRows { min-height: 0; max-height: none; } #deploy .sqRow { min-height: 32px; }
   #matchLine { margin-bottom: 2px; }
+  #pause .panel.small { gap: 7px; padding: 10px 16px; max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); } #pause h2, #pause .sqMine small { display: none; }
+  #pause .panel > button { padding: 8px; font-size: 13px; } #pause .sqBar { padding: 3px 4px 3px 9px; } #pause .sqBar button { padding: 6px 9px; }
+  #pause .tab, #pause .sqRows { max-height: none; } #pause .tab { flex: 0 1 auto; min-height: 0; }
   #classPick button, #weaponPick button { padding-top: 6px; padding-bottom: 6px; }
 }
 #watchBar { position: fixed; left: 50%; bottom: calc(5vh + var(--safe-b, 0px)); transform: translateX(-50%); text-align: center; padding: 10px 22px 12px; background: rgba(8, 11, 9, .7); border-top: 2px solid var(--accent, #f2c14e); min-width: 240px; }

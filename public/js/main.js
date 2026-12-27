@@ -10588,6 +10588,7 @@ function gpuPolicy() {
   const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n) };
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
   P.cpuIfLate = base.cpuIfLate; P.inTurn = base.inTurn;
+  if (settings.gfx === 'auto' && settings.resMode === 'auto' && settings.prefer === 'balanced') P.enough = base.enough;
   if (settings.prefer === 'smooth') P.keep = n - 1;                                  // any step before the frame rate drops
   if (settings.prefer === 'sharp') P.keep = Math.min(P.keep, fit(Math.round(base.steps.length * 0.45), base.steps.length, n));   // a lower rate sooner
   if (settings.prefer === 'sharp') P.rateLast = true;                               // and a faster rate tried only from the best picture
@@ -10678,7 +10679,7 @@ const calmNow = () => !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || (!G.al
 function adaptResolution(dt, workMs) {
   frameTimes.push(dt); if (frameTimes.length > 45) frameTimes.shift();
   noteGpuFrame();
-  gov?.frame(dt * 1000, workMs, { hold: !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest });
+  gov?.frame(dt * 1000, workMs, { hold: (G.inGame && !G.alive) || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest });
   // a phone's targets fitted to a step down, once it's safe to allocate (targetScale)
   if (gov && fitTargets() && !renderer.benchSync && !shotTest && renderer.absScale != null && renderer.maxScale > renderer.absScale * 1.001 && calmNow()) renderer.maxScale = renderer.absScale;   // (allocated as the next frame starts: here it had cleared the one just drawn)
 }

@@ -313,6 +313,25 @@ test('governor: late with nothing left to give up in the picture, the page\'s ow
   const P = gov({ device: 'phone', policy: { ...one, cpuIfLate: 3 }, pins: () => ({ cpu: 1 }) }); P.decide(late, 0); assert.equal(P.c, 1, 'a pinned level stays');
 });
 
+test('governor: the steps past keep are taken only when the picture there costs more than it is worth (P.enough)', () => {
+  const policy = { steps: [[1, 0], [0.7, 0], [0.5, 0], [0.4, 0]], keep: 1, trial: 0, start: 1, cpuIfLate: 3, enough: 0.12 }, S = 1000 / 30;
+  const w = (over, more = {}) => ({ miss: true, fast: true, late: 4, steadyLate: 4, n: 15, kept: 15, over: 15 * S * over, work: 6, mid: S * (1 + over), steady: 0.5, share: 0.5, longShare: 0.27, steadyLongShare: 0.27, tail: S, ...more });
+  const at = (extra = {}) => { const G = gov({ device: 'phone', policy: { ...policy, ...extra }, pins: () => ({ fps: 30 }) }); G.k = 1; G.c = 0; G.probedAt = 0; G.probeWait = 1e9; return G; };
+  const G = at();
+  for (let n = 0; n < 60; n++) G.decide(w(0.06), n * 500);
+  assert.deepEqual([G.g, G.c], [1, 3], '28 fps: the page does less, the picture stays');
+  const bare = at({ enough: 0 }); bare.decide(w(0.06), 0); assert.equal(bare.g, 2, 'without it one slow window was enough');
+  const slow = at(); let n = 0;
+  while (slow.g === 1 && n < 40) slow.decide(w(0.2), n++ * 500);
+  assert.equal(slow.g, 2, '25 fps'); assert.ok(n >= 9 && n <= 16, `after ~5 s of it: ${n} windows`);
+  const far = at(); for (let i = 0; i < 4; i++) far.decide(w(0.7, { tail: S * 1.7 }), i * 500);
+  assert.ok(far.g > 1, 'far too slow: at once');
+  // back up to keep though a few frames come late there, no further
+  const quiet = { late: 0, steadyLate: 0, n: 15, kept: 15, over: 0, work: 5, mid: S, longShare: 0, steadyLongShare: 0 };
+  let t = 1e5; for (let i = 0; i < 80 && !(slow.g === 1 && !slow.trial); i++) slow.decide(slow.g === 1 ? w(0.06) : quiet, t += 500);
+  assert.equal(slow.g, 1); assert.ok(!slow.trial, 'held');
+});
+
 test('governor: the outside-limit probe leaves CPU detail alone', () => {
   const policy = { steps: [[1, 0], [0.5, 1]], keep: 1, trial: 0, start: 0, cpuAtGpuFloor: 3 };
   for (const [start, cpu, floor] of [[0, 2, 0], [1, 3, 3]]) {

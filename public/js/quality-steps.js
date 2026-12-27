@@ -51,7 +51,9 @@ export const GPU_STEPS = {
   // cpuIfLate: a phone's or tablet's browser has one frame under way at a time, so the page's work comes on top of the GPU's
   // (inTurn says so to the governor's own sums)
   // keep, a phone's: no fewer pixels than 1218x563 for the sake of 60 fps - 30 there instead
-  phone: { steps: PHONE, keep: 7, trial: 5, start: 5, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true },
+  // enough: and at 30 no fewer either, unless it's under ~27 fps for five seconds on end (an iPhone had gone down to 1017x470
+  // for half a second of the killcam's, and stayed there)
+  phone: { steps: PHONE, keep: 7, enough: 0.12, trial: 5, start: 5, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true },
   tablet: { steps: TABLET, keep: 8, trial: 5, start: 5, cpuIfLate: 3, inTurn: true },
   desktop: { steps: DESKTOP, keep: 9, trial: 7, start: 3 },
 };
