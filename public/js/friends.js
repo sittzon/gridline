@@ -1,7 +1,7 @@
 // Friends on the page (docs/profile-plan.md step 3; the server's half is server/friends.js). The server sends who the
 // player's friends are and where they are on it (S.FRIENDS), whenever that changes, to the title screen and in play
 // alike; this draws it into every .friendsCard (the title's Friends box, the pause menu's Friends tab) and sends what
-// the player does there (C.FRIEND): accept, decline, add a player in the match, add by name and tag, remove, block,
+// the player does there (C.FRIEND): accept, decline, add a player in the match, add by callsign, remove, block,
 // appear offline, make an invite link, and Join a friend - their match, their side and squad.
 // An invite link is this server's address with #invite=<token> after the # (never sent to the server as part of the
 // address): the page that opens it redeems the token once it's connected, and the two are friends at once.
@@ -25,7 +25,8 @@ export class FriendsUI {
     this.data = null;          // the last S.FRIENDS
     this.open = new Set();     // friends whose Remove / Block show
     this.pending = [];         // acts waiting for the connection to have a profile (an invite opened at load)
-    this.msg = ''; this.invite = null; this.adding = false;
+    this.msg = ''; this.invite = null;
+    this.asking = null;        // the last request by callsign: { text, busy } then the server's answer { text, ok, choices }
     this.seenRequests = null; this.seenHere = null;
   }
   // the ids in this match who are friends (the scoreboard and the squad picker mark them)
@@ -37,7 +38,8 @@ export class FriendsUI {
     this.replaced = false;
     const first = !this.data;
     this.data = d;
-    if (d.note) this.msg = d.note;
+    if (d.found) { clearTimeout(this.askT); this.asking = d.found; if (d.found.ok || d.found.choices) this.typed = d.found.ok ? '' : this.typed; }
+    else if (d.note) this.msg = d.note;
     if (d.invite) this.invite = `${location.origin}/#invite=${d.invite}`;
     // the party's leader went into a match: on the title, follow them in (their side and squad)
     if (d.follow && !this.inGame()) { this.msg = `Following your party into ${d.follow.matchName}…`; this.joinFriend({ pid: d.follow.leader, match: d.follow.match, code: d.follow.code }); }
@@ -57,9 +59,13 @@ export class FriendsUI {
   render() {
     const cards = document.querySelectorAll('.friendsCard');
     if (!cards.length) return;
-    const html = this.html();
+    const html = this.html(), at = document.activeElement?.closest?.('.friendsCard') && document.activeElement.dataset.in === 'tag' ? document.activeElement : null;
+    const caret = at?.selectionStart, card = at?.closest('.friendsCard');   // (a friend coming on redraws the card: what's being typed stays, and the caret in it)
     for (const c of cards) { c.innerHTML = html; this.wire(c); }
-    for (const el of document.querySelectorAll('.friendsCount')) el.textContent = this.count ? `· ${this.count} on` : '';
+    const input = card?.querySelector('[data-in="tag"]');
+    if (input) { input.focus(); input.setSelectionRange(caret, caret); }
+    const asks = (this.data?.requests.length || 0) + (this.data?.partyInvites?.length || 0);
+    for (const el of document.querySelectorAll('.friendsCount')) el.textContent = [asks ? `${asks} ${asks === 1 ? 'request' : 'requests'}` : '', this.count ? `${this.count} on` : ''].filter(Boolean).map((x) => `· ${x}`).join(' ');
   }
 
   // the app's word on friends elsewhere on the network: [{ url, name, friends }] (this server's own left out)
@@ -95,14 +101,14 @@ export class FriendsUI {
         out += `<div class="frRow${m.on ? ' on' : ''}"><span>${m.leader ? '★ ' : ''}${esc(m.name)}${tag(m)}${m.you ? ' <small class="you">you</small>' : ''}<small>${where}</small></span><span class="frBtns">${join}${kick}</span></div>`;
       }
       for (const m of party.pending) out += `<div class="frRow"><span>${esc(m.name)}${tag(m)}<small>invited</small></span></div>`;
-      out += `<p class="note">${party.lead ? 'When you go into a match, your party follows you in, onto your side and into your squad.' : 'When your leader goes into a match, you follow them in.'}</p><div class="pcActs"><button class="ghost" data-op="party-leave">Leave party</button></div>`;
+      out += `<p class="note">${party.lead ? 'Your party follows you into matches, onto your side and into your squad.' : 'You follow your leader into matches, onto their side and into their squad.'}</p><div class="pcActs"><button class="ghost" data-op="party-leave">Leave party</button></div>`;
     }
     if (d.requests.length) {
       out += '<div class="sect">Requests</div>';
       for (const r of d.requests) out += `<div class="frRow"><span>${esc(r.name)}${tag(r)}</span><span class="frBtns"><button class="ghost" data-op="accept" data-pid="${r.pid}">Accept</button><button class="ghost" data-op="decline" data-pid="${r.pid}">Decline</button></span></div>`;
     }
     out += '<div class="sect">Friends</div>';
-    if (!d.friends.length) out += '<p class="note">No friends yet. Add a player in your match, ask for someone’s name and tag, or send an invite link.</p>';
+    if (!d.friends.length) out += '<p class="note">No friends yet. Add a player by callsign or from your match, or send an invite link.</p>';
     for (const f of d.friends) {
       let where = ago(f.last);
       if (f.on === 'title') where = 'on the title screen';
@@ -119,8 +125,8 @@ export class FriendsUI {
       for (const h of d.here) out += `<div class="frRow"><span>${esc(h.name)}${tag(h)}<small>${TEAM_NAMES[h.team]}</small></span><span class="frBtns"><button class="ghost" data-op="add" data-id="${h.id}">Add friend</button></span></div>`;
     }
     out += '<div class="sect">Add a friend</div>'
-      + '<div class="pcUse"><input data-in="tag" placeholder="Name·a3f9" autocomplete="off" spellcheck="false" maxlength="24"><button class="ghost" data-op="find">Add</button></div>'
-      + '<p class="note">Their name and the four characters after it, as their Profile shows it.</p>'
+      + `<div class="pcUse"><input data-in="tag" placeholder="Callsign" aria-label="Their callsign" value="${esc(this.typed || '')}" autocomplete="off" spellcheck="false" maxlength="24"><button class="ghost" data-op="find">Add</button></div>`
+      + this.askHtml()
       + '<div class="pcActs"><button class="ghost" data-op="invite">Invite link</button></div>';
     if (this.invite) out += `<div class="pcQr"><canvas data-qr="${esc(this.invite)}"></canvas></div><div class="pcCode"><code class="frLink">${esc(this.invite)}</code><button class="ghost" data-op="copyInvite">Copy</button></div><p class="note">Whoever opens this on this server becomes your friend. It works for a week.</p>`;
     if (d.blocked.length) {
@@ -133,12 +139,27 @@ export class FriendsUI {
     return out;
   }
 
+  // what came of a request by callsign, right under where it was typed
+  askHtml() {
+    const a = this.asking;
+    if (!a) return '<p class="note">Someone who has played on this server.</p>';
+    let out = `<p class="frAsk ${a.busy ? '' : a.ok ? 'ok' : a.choices ? 'pick' : 'no'}" role="status">${a.busy || a.choices ? '' : a.ok ? '✓ ' : '✗ '}${esc(a.text)}</p>`;
+    for (const c of a.choices || []) out += `<div class="frRow"><span>${esc(c.name)}<span class="pcTag">·${esc(c.tag)}</span><small>${c.on ? 'on now' : ago(c.last)}</small></span><span class="frBtns"><button class="ghost" data-op="pick" data-pid="${esc(c.pid)}">Add</button></span></div>`;
+    return out;
+  }
+  ask(op, text) {
+    this.asking = { text, busy: true };
+    clearTimeout(this.askT); this.askT = setTimeout(() => { this.asking = { ok: false, text: 'The server didn’t answer. Try again.' }; this.render(); }, 8000);
+    this.act(op); this.render();
+  }
+
   wire(card) {
     for (const cv of card.querySelectorAll('canvas[data-qr]')) { try { drawQr(cv, cv.dataset.qr, 4); } catch { cv.remove(); } }
     for (const b of card.querySelectorAll('[data-more]')) b.addEventListener('click', (e) => { e.preventDefault(); const p = b.dataset.more; if (this.open.has(p)) this.open.delete(p); else this.open.add(p); this.render(); });
     for (const b of card.querySelectorAll('button[data-op]')) b.addEventListener('click', (e) => { e.preventDefault(); this.click(b, card); });
     card.querySelector('input[data-op="hidden"]')?.addEventListener('change', (e) => this.act({ op: 'hidden', on: e.target.checked }));
     const input = card.querySelector('[data-in="tag"]');
+    input?.addEventListener('input', () => { this.typed = input.value; });
     input?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); this.click(card.querySelector('[data-op="find"]'), card); } e.stopPropagation(); });
   }
 
@@ -151,7 +172,8 @@ export class FriendsUI {
     if (op === 'party-accept' || op === 'party-decline') return this.act({ op, id: Number(b.dataset.id) });
     if (op === 'party-leave') return this.act({ op });
     if (op === 'copyInvite') { this.msg = copyNow(this.invite) ? 'Copied.' : 'Press and hold the link to copy it.'; return this.render(); }
-    if (op === 'find') { const t = card.querySelector('[data-in="tag"]')?.value.trim(); if (t) this.act({ op, tag: t }); return; }
+    if (op === 'find') { const t = card.querySelector('[data-in="tag"]')?.value.trim(); if (t) this.ask({ op, tag: t }, `Looking for ${t}…`); return; }
+    if (op === 'pick') return this.ask({ op: 'add', pid }, 'Sending…');
     if (op === 'add') return this.act({ op, id: Number(b.dataset.id) });
     if (op === 'invite') return this.act({ op });
     if (op === 'remove' || op === 'block') this.open.delete(pid);

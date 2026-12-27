@@ -6,7 +6,7 @@ import { liveMap, WATER_LEVEL, ROAD_HALF, RAIL } from '../shared/map.js';
 import { decodeMap } from '../shared/mapfile.js';
 import { toWorldX, toWorldZ } from '../shared/frames.js';
 import { C, S, JOIN, HELLO_FLAG, Writer, writeJoin, readMatch, readSelf, readEnv, readWelcome, readRosterEntry, readMapOffer } from '../shared/protocol.js';
-import { PROTOCOL_VERSION, BOT_SKILL_NAMES, TEAM_NAMES, TEAM_WORDS, TEAM_WORD_RE, teamOfWord } from '../shared/constants.js';
+import { PROTOCOL_VERSION, BOT_SKILL_NAMES, SQUAD_NAMES, TEAM_NAMES, TEAM_WORDS, TEAM_WORD_RE, teamOfWord } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { BASE_MAPS, levelLabel, parseLevelKey } from '../shared/levels.js';
 import { biome, presetWord } from '../shared/biomes.js';
@@ -195,10 +195,10 @@ export function buildBackground(map, N, trees = true) {
 // the server's telemetry switch as /api/stats gives it ({ env, on }), in a word
 export const telemetryWord = (t) => (!t ? '?' : t.on ? 'on' : t.env ? 'off' : 'off (TELEMETRY=0)');
 export const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-export const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset', 'matches', 'end', 'create', 'commander', 'start', 'telemetry'];
+export const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'squad', 'teams', 'map', 'reset', 'matches', 'end', 'create', 'commander', 'start', 'telemetry'];
 export const WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
 export const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
-const ALL = 'time · weather · bots · kick · mute · team · teams · map · reset · matches · start · end · create · telemetry';
+const ALL = 'time · weather · bots · kick · mute · team · squad · teams · map · reset · matches · start · end · create · telemetry';
 // what a command takes, for the line being typed (`keys`: how this commander's keys read, e.g. the terminal's Enter / Esc)
 export function cmdHint(st, line, keys = { run: '(Enter run · Esc cancel)', tab: '(Tab completes)', confirm: '(asks y/n)' }) {
   const [c] = line.trim().split(/\s+/);
@@ -208,6 +208,7 @@ export function cmdHint(st, line, keys = { run: '(Enter run · Esc cancel)', tab
   if (c === 'mute') return `name or #id: silence their chat, or let them speak again   ${keys.tab}`;
   if (c === 'teams') return `even the teams out: bots first, then the humans lowest on the scoreboard   ${keys.confirm}`;
   if (c === 'team') return `name or #id [${TEAM_WORDS.join(' | ')}]: to the other side, or the one named   ${keys.tab}`;
+  if (c === 'squad') return `name or #id, then ${SQUAD_NAMES.join(' | ')}: another squad of their side   ${keys.tab}`;
   if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
   if (c === 'map') return 'Base · ' + (st.stats?.baseMaps ?? BASE_MAPS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key.slice(4)).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · ${keys.tab}`;
   if (c === 'reset') return `start this round over on the same map, a saved one read from disk again   ${keys.confirm}`;
@@ -226,9 +227,10 @@ export function completions(st, line) {
   if (parts[0] === 'weather') return WEATHERS.filter((x) => x.startsWith(last));
   if (parts[0] === 'time') return Object.keys(NAMED_HOURS).filter((x) => x.startsWith(last));
   if (parts[0] === 'bots') return BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).filter((x) => x.startsWith(last));
-  if (parts[0] === 'kick' || parts[0] === 'mute' || parts[0] === 'commander' || (parts[0] === 'team' && parts.length === 2)) return [...st.roster.values()].filter((p) => parts[0] !== 'mute' || !p.bot).map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
+  if (parts[0] === 'kick' || parts[0] === 'mute' || parts[0] === 'commander' || ((parts[0] === 'team' || parts[0] === 'squad') && parts.length === 2)) return [...st.roster.values()].filter((p) => parts[0] !== 'mute' || !p.bot).map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
   if (parts[0] === 'telemetry') return ['on', 'off'].filter((x) => x.startsWith(last));
   if (parts[0] === 'team') return TEAM_WORDS.filter((x) => x.startsWith(last));
+  if (parts[0] === 'squad') return SQUAD_NAMES.map((n) => n.toLowerCase()).filter((x) => x.startsWith(last));
   if (parts[0] === 'map') {
     const levels = [...(st.stats?.baseMaps ?? BASE_MAPS), ...(st.stats?.savedMaps ?? [])];
     const files = (st.stats?.savedMaps ?? []).map((l) => l.key.slice(4)).filter((s) => parseLevelKey(s) === null);   // (a saved map by its file name, unless that name is another level's)
@@ -287,6 +289,14 @@ export function parseCommand(st, line) {
     if (typeof p === 'string') return say(`${c}: ${p}`);
     if (!p) return say(`${c}: no such player`);
     return { body: c === 'team' ? { cmd: 'team', id: p.id, ...(team === undefined ? {} : { team }) } : { cmd: c, id: p.id } };
+  }
+  if (c === 'squad') {   // (a name may have spaces in it: the squad is the last word)
+    const m = /^(.*\S)\s+(\S+)$/.exec(arg.trim()), squad = m ? SQUAD_NAMES.findIndex((n) => n.toLowerCase() === m[2].toLowerCase()) : -1;
+    if (squad < 0) return say(cmdHint(st, 'squad'));
+    const p = findPlayer(st, m[1]);
+    if (typeof p === 'string') return say(`squad: ${p}`);
+    if (!p) return say('squad: no such player');
+    return { body: { cmd: 'squad', id: p.id, squad } };
   }
   if (c === 'teams') return { confirm: { text: 'Even the teams out now? Bots move first, then the humans lowest on the scoreboard', body: { cmd: 'teams' } } };
   if (c === 'map') {

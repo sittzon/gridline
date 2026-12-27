@@ -96,6 +96,7 @@ export class Lobby {
     game.levelOf = (p) => this.levelOf(p, match);
     game.onProfileDoc = (p, json) => { this.profiles?.saveDoc(p.pid, json); this.friends?.push(new Set([p.pid])); };
     game.onFriend = (p, json) => this.friends?.op(p, match, json);
+    game.onMoved = (p) => this.friends?.moved(p.pid);   // (a player's own switch of side or squad: a party follows its leader's)
     if (game.started && game.phase === 0) this.history?.round('start', match);   // (its first round is under way already)
     game.onMatchOver = (w) => this.end(match, `${TEAM_NAMES[w]} won the match ${game.series[w]}–${game.series[1 - w]}`);   // after the match-won card: everyone back to the title
     if (!house) {   // a player-made match has a match commander (server/commands.js): the lobby's part of their commands

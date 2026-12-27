@@ -3,7 +3,7 @@
 // game). One function for both, so they can't drift apart; what differs is what each may do:
 //
 //   the admin             every command, on any match; saved maps read from disk again (map, reset)
-//   the match commander   only in their own match; time, weather, bots, mute, team, teams, kick (a few a minute, and
+//   the match commander   only in their own match; time, weather, bots, mute, team, squad, teams, kick (a few a minute, and
 //                         the kicked player can't come back to the match), map (the match's own maps, or any level
 //                         this server plays that is already loaded: never a file read), reset (map and reset at most
 //                         one every 30 s), public / private / code (a new code), handover, end, start (the match
@@ -15,10 +15,10 @@
 // -> { ok, msg } | { ok: false, error }
 import { WEATHER_MODES } from './environment.js';
 import { presetWord } from '../shared/biomes.js';
-import { botSkillName, TEAM_NAMES, STRIKE } from '../shared/constants.js';
+import { botSkillName, TEAM_NAMES, SQUAD_NAMES, STRIKE } from '../shared/constants.js';
 import { parseLevelKey, isSavedMap } from '../shared/levels.js';
 
-export const COMMANDER_COMMANDS = ['time', 'weather', 'bots', 'mute', 'team', 'teams', 'kick', 'map', 'reset', 'public', 'private', 'code', 'handover', 'end', 'start', 'rules', 'bomb'];
+export const COMMANDER_COMMANDS = ['time', 'weather', 'bots', 'mute', 'team', 'squad', 'teams', 'kick', 'map', 'reset', 'public', 'private', 'code', 'handover', 'end', 'start', 'rules', 'bomb'];
 const HEAVY_EVERY = 30000;          // map / reset: the commander's at most one in this many ms (each rebuilds the world)
 const KICKS = { n: 3, window: 60000 };
 const MATCH_COMMANDS = new Set(['public', 'private', 'code', 'handover', 'end', 'rules']);
@@ -103,7 +103,14 @@ export function runCommand(game, c, ctx = {}) {
   }
   if (cmd === 'team') {
     const r = game.moveToTeam(Number(c.id), c.team === undefined ? null : Number(c.team));
+    if (r?.full) return { ok: false, error: `${TEAM_NAMES[r.team]} is full` };
     return r ? { ok: true, msg: r.moved ? `${r.name} moved to ${TEAM_NAMES[r.team]}` : `${r.name} is already ${TEAM_NAMES[r.team]}` } : { ok: false, error: 'no such player' };
+  }
+  if (cmd === 'squad') {   // (another squad of their own side)
+    const r = game.moveToSquad(Number(c.id), Number(c.squad));
+    if (!r) return { ok: false, error: `squad: a player and one of ${SQUAD_NAMES.join(', ')}` };
+    if (r.full) return { ok: false, error: `${SQUAD_NAMES[r.squad]} is full` };
+    return { ok: true, msg: r.moved ? `${r.name} moved to ${SQUAD_NAMES[r.squad]}` : `${r.name} is in ${SQUAD_NAMES[r.squad]} already` };
   }
   if (cmd === 'teams') {
     const r = game.rebalanceTeams();

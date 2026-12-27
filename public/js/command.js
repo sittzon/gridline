@@ -2,13 +2,15 @@
 // the pause menu's Match tab (shown only to the commander), slash commands in chat (/help), and the card that offers
 // command when the commander has left or hands it on (Y accept, N decline). The server answers each command with a
 // chat line to the commander alone and announces what was done to everyone.
-import { TEAM_NAMES, TEAM_WORD_RE, teamOfWord } from '/shared/constants.js';
+import { TEAM_NAMES, TEAM_WORD_RE, teamOfWord, SQUAD_NAMES, SQUAD_SIZE } from '/shared/constants.js';
 import { kbd } from './hud.js';
 import { $, esc, mapName } from './page.js';
 
 const HOURS = { dawn: 6, morning: 9, noon: 12, afternoon: 15.5, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 const WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard', 'snow', 'sand'];
-export const CHAT_HELP = '/time 06:30 · /weather storm · /bots 0–100 · /map next|<map> · /reset · /teams · /kick /mute /team /handover <name> · /public · /private · /code · /end · /accept · /decline';
+export const CHAT_HELP = '/time 06:30 · /weather storm · /bots 0–100 · /map next|<map> · /reset · /teams · /kick /mute /team /handover <name> · /squad <name> <squad> · /public · /private · /code · /end · /accept · /decline';
+
+const squadOf = (word) => SQUAD_NAMES.findIndex((n) => n.toLowerCase() === String(word || '').toLowerCase());
 
 export class CommandUi {
   // ctx: { net, G, hud }
@@ -46,13 +48,17 @@ export class CommandUi {
     $('#mcName').innerHTML = m ? `${esc(m.name.toUpperCase())}${m.code ? ` · CODE <b>${esc(m.code)}</b>` : ' · PUBLIC'}` : '';
     $('#mcVis').textContent = m?.public ? 'Make private' : 'Make public';
     $('#mcCode').hidden = !!m?.public;
-    const list = [...this.G.roster.values()].filter((p) => p.id !== this.G.myId).sort((a, b) => a.team - b.team || a.bot - b.bot || a.base.localeCompare(b.base));
-    const key = list.map((p) => `${p.id}:${p.base}:${p.team}:${p.bot}`).join(',');
+    const list = [...this.G.roster.values()].filter((p) => p.id !== this.G.myId).sort((a, b) => a.bot - b.bot || a.team - b.team || a.squad - b.squad || a.base.localeCompare(b.base));
+    const men = (team, squad) => [...this.G.roster.values()].filter((p) => p.team === team && p.squad === squad && !p.bot).length;   // (players in a squad: its bots make room)
+    const key = list.map((p) => `${p.id}:${p.base}:${p.team}:${p.squad}:${p.bot}`).join(',');
     if (key === this.rosterKey) return;
+    if (document.activeElement?.closest?.('#mcPlayers select')) return;   // (a squad being picked: drawn again after)
     this.rosterKey = key;
     const el = $('#mcPlayers');
     el.innerHTML = list.map((p) => `<div class="pl" data-id="${p.id}"><span class="nm" style="color:${p.team ? 'var(--south)' : 'var(--north)'}">${esc(p.base)}${p.bot ? ' <small>BOT</small>' : ''}</span>`
-      + `<button class="ghost" data-a="team">→ ${TEAM_NAMES[1 - p.team]}</button>${p.bot ? '' : '<button class="ghost" data-a="mute">Mute</button><button class="ghost" data-a="handover">Hand over</button>'}<button class="ghost danger" data-a="kick">Kick</button></div>`).join('') || '<p class="note">Nobody else here yet</p>';
+      + `<select data-a="squad" aria-label="Squad">${SQUAD_NAMES.map((n, i) => `<option value="${i}"${i === p.squad ? ' selected' : men(p.team, i) >= SQUAD_SIZE ? ' disabled' : ''}>${n}</option>`).join('')}</select>`
+      + `<span class="acts"><button class="ghost" data-a="team">→ ${TEAM_NAMES[1 - p.team]}</button>${p.bot ? '' : '<button class="ghost" data-a="mute">Mute</button><button class="ghost" data-a="handover">Hand over</button>'}<button class="ghost danger" data-a="kick">Kick</button></span></div>`).join('') || '<p class="note">Nobody else here yet</p>';
+    for (const s of el.querySelectorAll('select')) s.onchange = () => { s.blur(); this.net.sendCmd({ cmd: 'squad', id: Number(s.closest('.pl').dataset.id), squad: Number(s.value) }); };
     for (const b of el.querySelectorAll('button')) b.onclick = () => {
       const id = Number(b.closest('.pl').dataset.id), a = b.dataset.a;
       if (a === 'kick') this.confirm(b, 'Sure?', () => this.net.sendCmd({ cmd: 'kick', id }));
@@ -101,6 +107,11 @@ export class CommandUi {
     const say = (t) => this.hud.chat(null, 0, t);
     if (cmd === 'help' || !cmd) { say(CHAT_HELP); return true; }
     if (cmd === 'accept' || cmd === 'decline') { if (this.offering) this.answer(cmd === 'accept'); else say('No offer of command to answer'); return true; }
+    if (cmd === 'squad' && rest.length === 1) {   // (one's own: anybody's)
+      const i = squadOf(arg);
+      if (i < 0) say(`✗ /squad ${SQUAD_NAMES.join(' | ')}`); else this.net.sendSquad(i);
+      return true;
+    }
     if (!this.isCommander) { say('Only the match commander has commands'); return true; }
     const out = this.parse(cmd, arg, rest);
     if (typeof out === 'string') say(`✗ ${out}`);
@@ -123,6 +134,10 @@ export class CommandUi {
       const p = this.find(who.trim());
       if (typeof p === 'string') return p;
       return { cmd, id: p.id, ...(team === undefined ? {} : { team }) };
+    }
+    if (cmd === 'squad') {
+      const i = squadOf(rest.at(-1)), p = this.find(rest.slice(0, -1).join(' '));
+      return i < 0 ? `/squad <name> ${SQUAD_NAMES.join(' | ')}` : typeof p === 'string' ? p : { cmd, id: p.id, squad: i };
     }
     return `Unknown command /${cmd} · /help`;
   }

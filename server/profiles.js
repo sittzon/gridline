@@ -123,12 +123,13 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
 
   // in memory, from every record (the scan at start and each day: prune) and kept up as they change: who asks whom
   // (requests come to a player whatever server the asker played on last), the tags, the invite tokens
-  const wants = new Map(), tags = new Map(), invites = new Map(), indexed = new Map();   // indexed: pid -> what it put in
+  const wants = new Map(), tags = new Map(), called = new Map(), invites = new Map(), indexed = new Map();   // indexed: pid -> what it put in
   const addTo = (m, k, v) => { let s = m.get(k); if (!s) m.set(k, (s = new Set())); s.add(v); };
   function unindex(pid) {
     const was = indexed.get(pid); if (!was) return;
     for (const t of was.wants) wants.get(t)?.delete(pid);
     if (was.tag) tags.get(was.tag)?.delete(pid);
+    if (was.name) { const s = called.get(was.name); s?.delete(pid); if (!s?.size) called.delete(was.name); }
     for (const k of was.invites) invites.delete(k);
     indexed.delete(pid);
   }
@@ -136,12 +137,14 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
     if (!p?.pid) return;
     unindex(p.pid);
     if (p.movedTo) return;
-    const was = { wants: [], tag: tagOf(p.pid), invites: Object.keys(p.invites || {}) };
+    const was = { wants: [], tag: tagOf(p.pid), name: nameKey(p.name || p.doc?.name?.[0]), invites: Object.keys(p.invites || {}) };
     for (const [t, e] of Object.entries(p.doc?.friends?.[0] || {})) if (e[2] === FRIEND) { addTo(wants, t, p.pid); was.wants.push(t); }
     addTo(tags, was.tag, p.pid);
+    if (was.name) addTo(called, was.name, p.pid);
     for (const k of was.invites) invites.set(k, p.pid);
     indexed.set(p.pid, was);
   }
+  const nameKey = (n) => String(n || '').trim().toLowerCase();
   const store = (pid, p) => {
     cache.set(pid, p);
     if (!writable) return;
@@ -165,7 +168,7 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
         p.names = Object.fromEntries(ns);
       }
       if (s.device) { p.device = s.device; p.form = s.form ?? p.form; }
-      if (!indexed.has(s.pid)) index(p);
+      index(p);   // (the name may be another: byName)
       p.sessions++; p.secs += playedOf(s);   // (the time really played: server/history.js)
       for (const r of s.rounds || []) {
         p.rounds++;
@@ -237,10 +240,9 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
     // who has asked to be this player's friend (or is one): the profiles whose map has them as FRIEND
     wanting(pid) { return [...(wants.get(pid) ?? [])]; },
     // the profiles here called this with this tag (Magnus·a3f9)
-    byTag(name, tag) {
-      const n = String(name || '').trim().toLowerCase();
-      return [...(tags.get(String(tag || '').toLowerCase()) ?? [])].filter((pid) => (load(pid)?.name || load(pid)?.doc?.name?.[0] || '').toLowerCase() === n);
-    },
+    byTag(name, tag) { const of = tags.get(String(tag || '').toLowerCase()); return this.byName(name).filter((pid) => of?.has(pid)); },
+    // ... or by the name alone: every one with that callsign, as each last played under it
+    byName(name) { return [...(called.get(nameKey(name)) ?? [])]; },
     // an invite link's token (a week, a few at a time): whoever redeems it and this player become friends
     invite(pid) {
       if (!PID.test(pid ?? '')) return null;

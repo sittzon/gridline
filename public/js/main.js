@@ -21,6 +21,7 @@ import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { LobbyScreen } from './lobby.js';
 import { CommandUi } from './command.js';
+import { SquadUi } from './squads.js';
 import { MatchRules } from './match-rules.js';
 import { InputQueue, absorbError, decayError } from '/fieldkit/client/predict.js';
 import { EventTimeline } from '/fieldkit/client/timeline.js';
@@ -45,7 +46,7 @@ if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift, fenceAhead } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, readPlacement, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt  } from '/shared/constants.js';
+import { SWIM, PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, SQUAD_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME, STRIKE, BUNKER, moundAt  } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, turretPoint, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, bombFall, heliPush, boatSolid, parkedPush, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
@@ -1466,7 +1467,7 @@ const landReady = (hash) => { const job = mapJobs.get(hash); return job && Promi
 const net = new Net({
   mapArrived: startMapJobs,
   ownScenery: TOOL_PAGE,   // (the level editor's map is another after every edit: quicker placed here than asked for)
-  friends: (d) => { friendsUI.update(d); G.friendIds = friendsUI.ids; },   // (public/js/friends.js)
+  friends: (d) => { friendsUI.update(d); G.friendIds = friendsUI.ids; if (G.inGame) squads.update(); },   // (public/js/friends.js)
   device: () => deviceFacts({ gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass }),   // (the play history's sessions: shared/device.js)
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
   // menu stays live, and the renderer then starts without stalling behind the compiles
@@ -1560,7 +1561,7 @@ const net = new Net({
   snapshot: onSnapshot,
   events: onEvents,
   roster(r) {
-    const n = r.u8();
+    const n = r.u8(), was = { team: G.team, squad: G.squad };
     const seen = new Set();
     for (let i = 0; i < n; i++) {
       const p = readRosterEntry(r);
@@ -1572,7 +1573,9 @@ const net = new Net({
       const owner = G.roster.get(mark.id);
       if (mark.team !== G.team || mark.squad !== G.squad || owner?.team !== G.team || owner.squad !== G.squad) G.marks.delete(id);
     }
-    if (G.inGame) hud.updateSquads(G);
+    if (G.inGame) squads.update();
+    if (G.team !== was.team && G.deployRequested && !G.alive) G.spawnWant = null;   // (changed sides while waiting to deploy: asked for again on the new side, or the wait would never end)
+    if (G.inGame && was.squad >= 0 && (G.squad !== was.squad || G.team !== was.team)) hud.notice(`${TEAM_NAMES[G.team]} · ${SQUAD_NAMES[G.squad].toUpperCase()} SQUAD`, '#5dff7a', 2.5, 2);
     if (G.scoreHeld) hud.showScore(true, G);
     command.update();   // (the Match tab: only the match commander's)
   },
@@ -8928,6 +8931,7 @@ function frameBody(now) {
   const outS = outLeft >= 0 ? Math.ceil(outLeft) : -1;   // the guard's countdown ticks each second (audio.ui)
   if (outS !== G.outTick) { if (outS > 0) audio.ui('tick'); G.outTick = outS; }
   hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped, scopeShift: G.scoped ? scopeShift(s, dt) : null }));
+  if (!((squadT -= dt) > 0)) { squadT = 0.25; squads.drawPanel(net.serverTick(), cam.pos); }
   } catch (e) { guard.fail('hud', e); }
   const grenades = hudGrenades, vehList = hudVehicles;   // (kept lists, filled again each frame: the HUD only reads them)
   grenades.length = 0; vehList.length = 0;
@@ -11011,8 +11015,7 @@ function handleUiKeys() {
     if (input.consume('PadRB')) pickClass((settings.cls + 1) % 3);
     if (!lobbyPanel && input.consume('PadA') && !G.deployRequested) hud.el.deployBtn.click();
     if (!lobbyPanel && input.consume('PadRight')) {
-      const select = $('#squadPick');
-      if (select.options.length) { select.selectedIndex = (select.selectedIndex + 1) % select.options.length; net.sendSquad(Number(select.value)); }
+      squads.next();
     }
     if (input.consume('PadY')) net.sendTeam(1 - G.team);
     if (input.consume('PadX') && canRequestRevive()) requestAid();
@@ -11041,7 +11044,7 @@ hud.el.deployBtn.addEventListener('click', () => {
   deployNow();
 });
 function deployNow() {
-  audio.init();
+  audio.init(); squads.fold();
   { const prim = primaryFor(settings.cls, settings.prim[settings.cls]); net.sendSpawn(hud.selectedSpawn, settings.cls, prim, attachFor(prim, settings.att[prim] || 0), G.dropFrac); }
   G.deployRequested = true; G.spawnWant = hud.selectedSpawn; G.dropSent = G.dropFrac;
   if (input.cursor && !G.menuOpen) input.stopCursor();   // still captured: straight back to the fight, no new lock request
@@ -11063,13 +11066,13 @@ function waitingPanel() {
   matchRules.update(on, command.isCommander, G.phaseTimer > 0);
   if (!on) return undefined;
   const people = [...G.roster.values()].filter((p) => !p.bot), mine = command.isCommander;
-  const list = people.map((p) => `${p.id}:${p.base}:${p.team}:${p.cmd}`).join(',') + '|' + G.myId;
+  const list = people.map((p) => `${p.id}:${p.base}:${p.team}:${p.squad}:${p.cmd}`).join(',') + '|' + G.myId;
   if (G.waitList !== list) {
     G.waitList = list;
     $('#waitBox .count').textContent = `${people.length} IN`;
     $('#waitBox .teams').innerHTML = [0, 1].map((t) => {
-      const rows = people.filter((p) => p.team === t).sort((a, b) => b.cmd - a.cmd || a.base.localeCompare(b.base));
-      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]}</h3>${rows.map((p) => `<div class="pl${p.id === G.myId ? ' me' : ''}">${hudEsc(p.base)}${p.cmd ? '<small>CMD</small>' : ''}</div>`).join('') || '<div class="none">Nobody yet</div>'}</div>`;
+      const rows = people.filter((p) => p.team === t).sort((a, b) => a.squad - b.squad || b.leader - a.leader || a.base.localeCompare(b.base));
+      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]}</h3>${rows.map((p) => `<div class="pl${p.id === G.myId ? ' me' : ''}"><span>${hudEsc(p.base)}${p.cmd ? '<small>CMD</small>' : ''}</span><i>${SQUAD_NAMES[p.squad] || ''}</i></div>`).join('') || '<div class="none">Nobody yet</div>'}</div>`;
     }).join('');
   }
   const left = G.phaseTimer > 0 ? Math.max(1, Math.ceil(G.phaseTimer)) : 0;
@@ -11088,7 +11091,6 @@ function matchBegins() {
   if (!G.alive && !hud.el.deploy.hidden && !G.deployRequested && !G.menuOpen) deployNow();
 }
 $('#requestRevive').addEventListener('click', requestAid);
-$('#squadPick').addEventListener('change', (e) => net.sendSquad(Number(e.target.value)));
 $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
 $('#deployMenu').addEventListener('click', () => { if (!G.menuOpen) openMenu(); });
 // Spectate: leave the deploy screen to watch our side fight (the camera flies down from the overview); M, the bar's
@@ -11529,7 +11531,7 @@ function openMenu() {
   else document.exitPointerLock?.();
 }
 function closeMenu(silent = false) {
-  G.menuOpen = false; selPicker.close();
+  G.menuOpen = false; squads.fold(); selPicker.close();
   if (input.cursor) input.stopCursor();
   else if (!silent && !input.locked) input.requestLock();
 }
@@ -11627,6 +11629,9 @@ function closeLobby(joined = false) {
 }
 // the match commander (command.js): the Match tab, chat commands, the offer of command
 const command = new CommandUi({ net, G, hud });
+// the player's squad and side, on the deploy screen, in the pause menu and under the minimap (squads.js)
+let squadT = 0;
+const squads = new SquadUi({ net, G, flags: () => map.flags });
 const matchRules = new MatchRules({ net, say: (t) => hud.chat(null, 0, `✗ ${t}`) });   // the match lobby's settings (its commander's)
 // Switching the watched match (the lobby's list): the match on screen plays on while the picked one's map file
 // downloads and its road texture is painted in the worker; then the frame on screen is captured (#lobbySwap, the map

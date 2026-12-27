@@ -161,6 +161,7 @@ export class Game {
     this.vote = null;   // the next-map vote on the round-end card: { options: [level keys], votes: Map(player id -> option), open }
     this.bans = { tokens: new Set(), ips: new Map(), pids: new Set() };   // kicked by the commander: the token and profile for the match's life, the address a while   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
     this.mutedPids = new Set();   // muted profiles: a rejoin is still muted
+    this.squadSeq = 0;   // (assignSquad: who came to their squad first)
     this.kept = new Map();   // profile -> the round so far of a human who left it ({ score, kills, deaths, st, medals, team, squad }): back in the same round, they pick it up (attach)
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
@@ -307,24 +308,59 @@ export class Game {
     const c = this.teamCounts();
     const team = c[0] <= c[1] ? 0 : 1;
     const p = new Player(id, name, team, token);
-    this.assignSquad(p, team);
     p.respawnTick = this.tick;
     if (bot) { p.bot = new BotBrain(this, p); p.cls = id % 3; p.primChoice = LOADOUTS[p.cls][Math.floor(id / 3) % LOADOUTS[p.cls].length]; p.attChoice = attByte(id % 3, Math.floor(id / 2) % 3, Math.floor(id / 4) % 2); }   // bots spread over the classes, their weapons and attachments
-    this.players.set(id, p);
+    this.players.set(id, p);   // (counted before a bot makes room for them: assignSquad)
+    this.assignSquad(p, team);
     return p;
   }
+  // ---- squads. Players come before bots: a squad has room for a player while there's a bot in it (the bot goes where the
+  // player came from, or wherever there's room), and squads with players in them are filled up with bots, not left short
+  // a side's squads but for one soldier: { n, humans, bot: one that may give up its place, a dead one if there is any }
+  squadsOf(team, but = null) {
+    const out = SQUAD_NAMES.map(() => ({ n: 0, humans: 0, bot: null }));
+    for (const q of this.players.values()) {
+      if (q === but || q.team !== team) continue;
+      const s = out[q.squad];
+      s.n++;
+      if (!q.bot) s.humans++; else if (!s.bot || (s.bot.alive && !q.alive)) s.bot = q;
+    }
+    return out;
+  }
+  // the squad a newcomer to a side goes to: a player to the players (the squad with the most of them that has room), a
+  // bot to a squad short of soldiers with a player in it, else the first with room. -1: none
+  squadFor(p, team, squads = this.squadsOf(team, p)) {
+    let best = -1;
+    squads.forEach((s, i) => {
+      if ((p.bot ? s.n : s.humans) >= SQUAD_SIZE) return;
+      if (best < 0 || (p.bot ? !!s.humans > !!squads[best].humans : s.humans > squads[best].humans)) best = i;
+    });
+    return best;
+  }
+  // into a squad of a side: the one chosen, else the one that suits (squadFor). false: no room there, nothing changed
   assignSquad(p, team, choice) {
-    const counts = SQUAD_NAMES.map(() => 0);
-    for (const q of this.players.values()) if (q !== p && q.team === team) counts[q.squad]++;
-    const squad = choice ?? counts.findIndex((n) => n < SQUAD_SIZE);
-    if (!Number.isInteger(squad) || squad < 0 || squad >= counts.length || counts[squad] >= SQUAD_SIZE) return false;
-    if (p.team !== team) { p.deathPos = null; p.spawnChoice = -1; p.deployment = null; }
+    const squads = this.squadsOf(team, p), squad = choice ?? this.squadFor(p, team, squads), to = squads[squad];
+    if (!Number.isInteger(squad) || !to || (p.bot ? to.n : to.humans) >= SQUAD_SIZE) return false;
+    const out = to.n >= SQUAD_SIZE ? to.bot : null, from = p.team === team ? p.squad : undefined;
     const switched = p.team !== team;
+    if (switched) { p.deathPos = null; p.spawnChoice = -1; p.deployment = null; }
+    if (!p.bot && (switched || p.squad !== squad || !p.squadAt)) p.squadAt = ++this.squadSeq;   // (who has been in it longest leads: squadLeader)
     p.team = team; p.squad = squad; p.callout = null; p.order = null;
     if (switched && !p.bot) this.onSession?.('team', p);
+    if (out && !this.assignSquad(out, team, from ?? this.squadFor(out, team))) this.movePlayer(out, 1 - team);
     this.rosterDirty = true;
     return true;
   }
+  // squads with players in them filled up from those without (the last of these first)
+  fillSquads() {
+    for (const team of [0, 1]) for (let k = 0; k < SQUAD_NAMES.length * SQUAD_SIZE; k++) {
+      const squads = this.squadsOf(team), to = squads.findIndex((s) => s.humans && s.n < SQUAD_SIZE), from = squads.findLast((s) => !s.humans && s.bot);
+      if (to < 0 || !from) break;
+      this.assignSquad(from.bot, team, to);
+    }
+  }
+  // the players in a squad hear who has come to it
+  tellSquad(p) { for (const q of this.players.values()) if (q !== p && !q.bot && q.team === p.team && q.squad === p.squad) this.say(q, `${p.name} joined your squad, ${SQUAD_NAMES[p.squad]}`); }
   removePlayer(p, why = 'left') {
     if (!p.bot && p.pid && why !== 'kicked') this.kept.set(p.pid, { score: p.score, kills: p.kills, deaths: p.deaths, st: p.st, medals: p.medals, team: p.team, squad: p.squad });   // (a closed window, a timeout, another device)
     this.leaveVehicle(p, false);
@@ -394,6 +430,26 @@ export class Game {
     return Math.round(max * (0.5 + 0.5 * r()));
   }
 
+  // The bot of a side to go, to the other side or out of the match: one waiting to deploy, else the one on the field who
+  // is missed least - not beside a player in their squad or their vehicle, and the furthest from any player
+  spareBot(team) {
+    const all = [...this.players.values()], people = all.filter((q) => !q.bot), field = people.filter((q) => q.alive);
+    let best = null, most = -1;
+    for (const b of all) {
+      if (!b.bot || b.team !== team) continue;
+      let v = 1e6;
+      if (b.alive) {
+        v = Math.min(5e3, ...field.map((q) => Math.hypot(q.s.x - b.s.x, q.s.z - b.s.z)));
+        if (people.some((q) => q.team === team && q.squad === b.squad)) v /= 100;
+        if (b.s.veh >= 0 && field.some((q) => q.s.veh === b.s.veh)) v /= 1e4;
+      }
+      if (v > most) { most = v; best = b; }
+    }
+    return best;
+  }
+
+  // The bots' number and sides. They go where the players aren't: with more soldiers on one side than on the other, its
+  // bots cross over until the two are level (within one) or it has none left.
   balanceBots() {
     const humans = this.humans();
     let bots = [...this.players.values()].filter((p) => p.bot);
@@ -401,7 +457,7 @@ export class Game {
     while (bots.length > want) {
       const c = this.teamCounts();
       const team = c[0] > c[1] ? 0 : 1;
-      const victim = bots.find((b) => b.team === team) || bots[0];
+      const victim = this.spareBot(team) || bots[0];
       this.removePlayer(victim);
       bots = bots.filter((b) => b !== victim);
     }
@@ -412,15 +468,13 @@ export class Game {
       if (!b) break;
       bots.push(b);
     }
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < bots.length; i++) {
       const c = this.teamCounts();
       if (Math.abs(c[0] - c[1]) <= 1) break;
-      const big = c[0] > c[1] ? 0 : 1;
-      const mv = bots.find((b) => b.team === big);
-      if (!mv) break;
-      this.assignSquad(mv, 1 - big);
-      if (mv.alive) this.kill(mv, null, KW.WORLD, false, true);
+      const big = c[0] > c[1] ? 0 : 1, mv = this.spareBot(big);
+      if (!mv || !this.movePlayer(mv, 1 - big)) break;
     }
+    this.fillSquads();
   }
 
   // ---------------- connection protocol ----------------
@@ -510,21 +564,47 @@ export class Game {
     if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str(p.muted ? `You are muted by ${by}` : 'You can chat again');
     return { name: p.name, muted: p.muted };
   }
-  movePlayer(p, team) {
-    if (p.alive) this.kill(p, null, KW.WORLD, false, true);   // (as a player's own team switch: no kill credited)
-    this.assignSquad(p, team);
-    this.rosterDirty = true;
+  // to a side (and a squad of it, if there's room there), whatever the balance; a soldier on the field dies and
+  // redeploys, no kill credited. false: the side is full of players (its bots make room)
+  movePlayer(p, team, squad) {
+    if (this.squadFor(p, team) < 0) return false;
+    if (p.alive) this.kill(p, null, KW.WORLD, false, true);
+    return (squad !== undefined && this.assignSquad(p, team, squad)) || this.assignSquad(p, team);
+  }
+  // A player's own switch of sides: always, whoever has more. It had been refused, without a word, while the other side
+  // had more soldiers: in a match lobby, no bots in yet, four friends couldn't get onto one side.
+  switchTeam(p, team) {
+    if (team === p.team) return;
+    if (!this.movePlayer(p, team)) return this.say(p, `${TEAM_NAMES[team]} is full`);
+    this.balanceBots(); this.tellSquad(p); this.onMoved?.(p);
+  }
+  // A player's own switch of squads, on the field too
+  switchSquad(p, squad) {
+    if (squad === p.squad || !SQUAD_NAMES[squad]) return;
+    if (!this.assignSquad(p, p.team, squad)) return this.say(p, `${SQUAD_NAMES[squad]} is full`);
+    this.fillSquads(); this.tellSquad(p); this.sendSquadMarks(p); this.onMoved?.(p);
   }
   moveToTeam(id, team = null) {
     const p = this.players.get(id);
     if (!p) return null;
     const to = team === null ? 1 - p.team : team & 1;
     if (to === p.team) return { name: p.name, team: to, moved: false };
-    this.movePlayer(p, to);
+    if (!this.movePlayer(p, to)) return { name: p.name, team: to, moved: false, full: true };
     this.log(`[admin] moved ${p.name} to ${TEAM_NAMES[to].toLowerCase()}`);
     this.chat(-1, `${p.name} was moved to ${TEAM_NAMES[to]}`);
     this.balanceBots();
     return { name: p.name, team: to, moved: true };
+  }
+  // ... or to another squad of their side
+  moveToSquad(id, squad) {
+    const p = this.players.get(id);
+    if (!p || !SQUAD_NAMES[squad]) return null;
+    if (p.squad === squad) return { name: p.name, squad, moved: false };
+    if (!this.assignSquad(p, p.team, squad)) return { name: p.name, squad, moved: false, full: true };
+    this.fillSquads();
+    this.log(`[admin] moved ${p.name} to ${TEAM_NAMES[p.team].toLowerCase()} ${SQUAD_NAMES[squad].toLowerCase()}`);
+    if (!p.bot) { this.say(p, `You were moved to ${SQUAD_NAMES[squad]}`); this.tellSquad(p); this.sendSquadMarks(p); }
+    return { name: p.name, squad, moved: true };
   }
   rebalanceTeams() {
     const moved = [];
@@ -532,9 +612,8 @@ export class Game {
       const c = this.teamCounts();
       if (Math.abs(c[0] - c[1]) <= 1) break;
       const big = c[0] > c[1] ? 0 : 1, list = [...this.players.values()].filter((q) => q.team === big);
-      const p = list.find((q) => q.bot) || list.filter((q) => !q.bot).sort((a, b) => (a.alive - b.alive) || (a.score - b.score))[0];
-      if (!p) break;
-      this.movePlayer(p, 1 - big);
+      const p = this.spareBot(big) || list.filter((q) => !q.bot).sort((a, b) => (a.alive - b.alive) || (a.score - b.score))[0];
+      if (!p || !this.movePlayer(p, 1 - big)) break;
       if (!p.bot) moved.push(p.name);
     }
     if (moved.length) this.chat(-1, `Teams balanced: ${moved.join(', ')} moved`);
@@ -542,21 +621,37 @@ export class Game {
     return { counts: this.teamCounts(), moved };
   }
 
-  // A player joining a friend (server/friends.js Join: C.HELLO's friend) goes to their side and into their squad; with
-  // the squad full, onto their side, and told so. A soldier on the field changing sides dies and redeploys, as a
-  // player's own switch does.
+  // A player joining a friend (server/friends.js Join: C.HELLO's friend) goes to their side and into their squad (a bot
+  // makes room); with it full of players, onto their side, and told so.
   joinFriend(p, withPid) {
     const friend = withPid && [...this.players.values()].find((q) => q !== p && !q.bot && q.pid === withPid);
     if (!friend || (friend.team === p.team && friend.squad === p.squad)) return;
-    if (friend.team !== p.team) this.movePlayer(p, friend.team);
-    if (!this.assignSquad(p, friend.team, friend.squad)) {
-      // their squad full: a bot in it makes room (to another squad of its side), else they're on the friend's side
-      const bot = [...this.players.values()].find((q) => q.bot && q.team === friend.team && q.squad === friend.squad);
-      const moved = bot && SQUAD_NAMES.some((_, i) => i !== friend.squad && this.assignSquad(bot, bot.team, i));
-      if (!(moved && this.assignSquad(p, friend.team, friend.squad))) this.say(p, `${friend.name}’s squad is full: you’re on their side`);
-    }
+    if (friend.team !== p.team) this.movePlayer(p, friend.team, friend.squad); else this.assignSquad(p, p.team, friend.squad);
+    if (p.team !== friend.team) this.say(p, `${friend.name}’s side is full`);
+    else if (p.squad !== friend.squad) this.say(p, `${friend.name}’s squad is full: you’re on their side`);
     this.balanceBots();
-    this.rosterDirty = true;
+  }
+  // A party in this match (server/friends.js): mates onto lead's side and into one squad - lead's, or with too many
+  // others in it another with places for them all. A mate alive on the other side isn't killed for it. -> those still to
+  // come (asked again until they're down)
+  gather(lead, mates) {
+    const party = new Set([lead, ...mates]), taken = SQUAD_NAMES.map(() => 0), late = [];
+    for (const q of this.players.values()) if (!q.bot && q.team === lead.team && !party.has(q)) taken[q.squad]++;
+    if (taken[lead.squad] + party.size > SQUAD_SIZE) {
+      const i = taken.findIndex((n) => n + party.size <= SQUAD_SIZE);
+      if (i >= 0 && this.assignSquad(lead, lead.team, i)) { this.say(lead, `Your party is together in ${SQUAD_NAMES[i]}`); this.sendSquadMarks(lead); }
+    }
+    let moved = false;
+    for (const m of mates) {
+      if (m.team === lead.team && m.squad === lead.squad) continue;
+      if (m.team !== lead.team && m.alive) { late.push(m); continue; }
+      if (m.team !== lead.team) this.movePlayer(m, lead.team, lead.squad); else this.assignSquad(m, m.team, lead.squad);
+      const there = m.team === lead.team && m.squad === lead.squad;
+      this.say(m, there ? `You’re in ${SQUAD_NAMES[lead.squad]} with your party` : `${lead.name}’s squad is full`);
+      this.sendSquadMarks(m); moved = true;
+    }
+    if (moved) this.balanceBots();
+    return late;
   }
 
   // a line in the chat feed to one player alone (from the server)
@@ -612,6 +707,7 @@ export class Game {
       p.level = this.levelOf?.(p) || 0;
       this.restoreKept(p);
       this.joinFriend(p, withPid);
+      this.tellSquad(p);
       this.onSession?.('join', p);
     }
     p.conn = ws; p.heardAt = Date.now();
@@ -645,10 +741,7 @@ export class Game {
     this.kept.delete(p.pid);
     p.score = k.score; p.kills = k.kills; p.deaths = k.deaths; p.st = k.st; p.medals = k.medals;
     p.carried = { kills: k.kills, deaths: k.deaths, score: k.score, medals: k.medals, st: { ...k.st } };   // (counted already in the play history: server/history.js leaves it out)
-    if (k.team !== p.team || k.squad !== p.squad) {
-      const humans = (t) => [...this.players.values()].filter((q) => !q.bot && q !== p && q.team === t).length;
-      if (k.team === p.team || humans(k.team) <= humans(1 - k.team)) { this.assignSquad(p, k.team, k.squad) || this.assignSquad(p, k.team); this.balanceBots(); }
-    }
+    if (k.team !== p.team || k.squad !== p.squad) { this.assignSquad(p, k.team, k.squad) || this.assignSquad(p, k.team); this.balanceBots(); }
     this.rosterDirty = true;
     this.log(`[net] ${p.name} picked up their round (score ${p.score})`);
   }
@@ -722,12 +815,13 @@ export class Game {
       for (const m of [q.callout, q.order, q.beaconMark]) if (m?.expires > this.tick) p.conn.send(m.packet);
     }
   }
-  // the squad's leader: its first human (lowest id), else its first bot - recomputed as people come and go
+  // the squad's leader: the player who has been in it longest, else its first bot - recomputed as people come and go (by id,
+  // a newcomer given a lower one had taken the squad over)
   squadLeader(team, squad) {
     let best = null;
     for (const q of this.players.values()) {
       if (q.team !== team || q.squad !== squad) continue;
-      if (!best || (best.bot && !q.bot) || (!!best.bot === !!q.bot && q.id < best.id)) best = q;
+      if (!best || (best.bot && !q.bot) || (!!best.bot === !!q.bot && ((q.squadAt || 0) - (best.squadAt || 0) || q.id - best.id) < 0)) best = q;
     }
     return best;
   }
@@ -859,24 +953,8 @@ export class Game {
         else if (msg && p.chatBudget-- > 0) this.chat(p.id, msg);
         break;
       }
-      case C.TEAM: {
-        const want = r.u8() & 1;
-        const c = this.teamCounts();
-        if (want !== p.team && c[want] <= c[p.team]) {
-          if (p.alive) this.kill(p, null, KW.WORLD, false, true);
-          this.assignSquad(p, want);
-          this.balanceBots();
-          this.rosterDirty = true;
-        }
-        break;
-      }
-      case C.SQUAD: {
-        const wanted = r.u8();
-        const changed = !p.alive && wanted !== p.squad && this.assignSquad(p, p.team, wanted);
-        this.sendRoster(p);
-        if (changed) this.sendSquadMarks(p);
-        break;
-      }
+      case C.TEAM: this.switchTeam(p, r.u8() & 1); this.sendRoster(p); break;
+      case C.SQUAD: this.switchSquad(p, r.u8()); this.sendRoster(p); break;
       case C.CALLOUT: this.markSquad(p, r.u8(), r.u8(), r.pos(), r.pos()); break;
       case C.BOTSKILL: r.u8(); break;   // (an old client's difficulty slider: bot difficulty is the commander's now)
       case C.CMD: {   // the match commander's command (server/commands.js); the answer goes to them alone, the deed to everyone

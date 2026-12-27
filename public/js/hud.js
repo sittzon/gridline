@@ -280,22 +280,6 @@ export class Hud {
     }
   }
 
-  updateSquads(g) {
-    const counts = SQUAD_NAMES.map(() => 0);
-    for (const p of g.roster.values()) if (p.team === g.team) counts[p.squad]++;
-    // a squad with a friend in it comes first, named by them (public/js/friends.js: g.friendIds)
-    const pals = SQUAD_NAMES.map(() => []);
-    for (const p of g.roster.values()) if (p.team === g.team && g.friendIds?.has(p.id)) pals[p.squad].push(p.name);
-    const options = SQUAD_NAMES.map((name, id) => [name, id]).filter(([, id]) => id === g.squad || counts[id] < SQUAD_SIZE).sort((a, b) => (pals[b[1]].length > 0) - (pals[a[1]].length > 0));
-    const key = [g.team, g.squad, ...counts, ...pals.map((x) => x.join('+'))].join(',');
-    const select = $('#squadPick');
-    if (this.cache.squads !== key) {
-      this.cache.squads = key;
-      select.replaceChildren(...options.map(([name, id]) => new Option(name + ' · ' + counts[id] + '/' + SQUAD_SIZE + (pals[id].length ? ' · ' + pals[id].join(', ') : ''), id)));
-    }
-    select.value = String(g.squad);
-  }
-
   show(on) { this.el.hud.hidden = !on; }
 
   update(g) {
@@ -320,10 +304,10 @@ export class Hud {
     }
     this.seriesBar(g.roundsToWin, g.series);
     this.strikeBar(g.strike, g.team);
-    if (this.myTeam !== g.team) {   // which side is yours: marked on the scores, and named by your health
-      this.myTeam = g.team;
+    if (this.myTeam !== g.team || this.mySquad !== g.squad) {   // which side is yours: marked on the scores, and named with your squad by your health
+      this.myTeam = g.team; this.mySquad = g.squad;
       e.tt0.classList.toggle('mine', g.team === 0); e.tt1.classList.toggle('mine', g.team === 1);
-      e.teamChip.textContent = TEAM_NAMES[g.team] || ''; e.teamChip.style.color = TEAM_CSS[g.team] || '#fff';
+      e.teamChip.textContent = `${TEAM_NAMES[g.team] || ''}${SQUAD_NAMES[g.squad] ? ` · ${SQUAD_NAMES[g.squad].toUpperCase()}` : ''}`; e.teamChip.style.color = TEAM_CSS[g.team] || '#fff';
     }
     const tkv = !g.strike && this.tk ? this.tk : g.tickets;
     const k0 = Math.max(0, Math.min(1, tkv[0] / g.startTickets)), k1 = Math.max(0, Math.min(1, tkv[1] / g.startTickets));
@@ -1321,7 +1305,7 @@ export class Hud {
     if (!on) return;
     const cols = [0, 1].map((t) => {
       const ps = [...g.roster.values()].filter((p) => p.team === t).sort((a, b) => b.score - a.score);
-      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${p.level ? `<span class="lv">${p.level}</span>` : ''}${icon('class', p.cls, { h: 12, cls: 'cl', title: CLASS_NAMES[p.cls] })}${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}${g.friendIds?.has(p.id) ? ' <small class="fr">FRIEND</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td class="medals">${ribbons(p.medals)}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
+      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : t === g.team && p.squad === g.squad ? 'sq' : ''}"><td>${p.level ? `<span class="lv">${p.level}</span>` : ''}${icon('class', p.cls, { h: 12, cls: 'cl', title: CLASS_NAMES[p.cls] })}${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}${g.friendIds?.has(p.id) ? ' <small class="fr">FRIEND</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td class="medals">${ribbons(p.medals)}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
       const humans = ps.filter((p) => !p.bot).length;
       return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <em>${ps.length} ${ps.length === 1 ? 'player' : 'players'}${humans && humans < ps.length ? ` · ${humans} ${humans === 1 ? 'human' : 'humans'}` : ''}</em><span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Medals</th><th>Ping</th></tr>${rows}</table></div>`;
     });

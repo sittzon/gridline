@@ -98,6 +98,9 @@ test('commands parse the same for both commanders', () => {
   assert.deepEqual(parseCommand(st, 'time 06:30'), { body: { cmd: 'time', hour: 6.5 } });
   assert.ok(parseCommand(st, 'time 25').say);
   assert.deepEqual(parseCommand(st, 'team viper south'), { body: { cmd: 'team', id: 3, team: 1 } });
+  assert.deepEqual(parseCommand(st, 'squad viper baker'), { body: { cmd: 'squad', id: 3, squad: 1 } });
+  for (const bad of ['squad', 'squad viper', 'squad viper zulu', 'squad nobody able']) assert.ok(parseCommand(st, bad).say, bad);
+  assert.equal(complete(st, 'squad viper ba').line.trim(), 'squad viper baker');
   assert.match(parseCommand(st, 'kick v').say.text, /which one/);
   assert.equal(parseCommand(st, 'reset').confirm.body.cmd, 'reset');
   assert.equal(complete(st, 'wea').line, 'weather ');

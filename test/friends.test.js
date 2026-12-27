@@ -83,10 +83,12 @@ test('friends: request, accept, presence, by tag, invite, a friend’s squad, of
     const fc = await cv.until((c) => c.friends.friends.find((f) => f.pid === ka.pid));
     assert.equal(fc.on, 'play', 'Cy, on the title, sees Ada playing');
     assert.equal((await a.until((c) => c.friends.friends.find((f) => f.pid === kc.pid))).on, 'title', 'and Ada sees Cy on the title screen');
-    b.act({ op: 'find', tag: `Cy·${tagOf(kc.pid)}` });
+    b.act({ op: 'find', tag: 'cy' });   // (the callsign alone: she's the only one)
+    assert.deepEqual((await b.until((c) => c.friends.found && c.friends)).found, { ok: true, text: 'Friend request sent to Cy.' });
     await cv.until((c) => c.friends.requests.find((r) => r.pid === kb.pid));
     b.act({ op: 'find', tag: 'Nobody·0000' });
-    assert.match((await b.until((c) => /No one/.test(c.friends.note || '') && c.friends)).note, /No one called Nobody·0000/);
+    const no = (await b.until((c) => c.friends.found?.ok === false && c.friends)).found;
+    assert.match(no.text, /^No player called Nobody·0000 has been on this server/);
     // Cy joins with Ada: her side and her squad
     const fa2 = a.friends.friends.find((f) => f.pid === kb.pid);   // (Ada's own side and squad: what Bo is shown of her)
     const adaSeen = b.friends.friends.find((f) => f.pid === ka.pid);

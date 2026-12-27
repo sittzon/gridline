@@ -142,6 +142,7 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 #menu .friendsCard .frHide, .friendsCard .frHide { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 12px; letter-spacing: .04em; text-transform: none; color: var(--dim); margin: 10px 0 4px; }
 .friendsCard .frHide input { width: auto; margin: 0; }
 .friendsCard .pcUse input { text-transform: none; letter-spacing: .02em; }
+.friendsCard .frAsk { font-size: 13px; margin: 6px 0; } .friendsCard .frAsk.ok { color: var(--good); } .friendsCard .frAsk.no { color: var(--danger); }
 .friendsCard .frLink { font-size: 11px; word-break: break-all; }
 #scoreboard small.fr { color: var(--accent); }
 /* levels (shared/ranks.js): a small badge before a name; the leaderboards' table */
@@ -305,6 +306,15 @@ html.hudLayers #tickets .bar i, html.hudLayers #minimap, html.hudLayers #touch .
 #bigmap canvas { display: block; width: min(80vh, 72vw); height: min(80vh, 72vw); border-radius: 10px; }
 #bigmap .foot { display: flex; justify-content: center; gap: 18px; margin-top: 8px; text-shadow: 0 1px 2px #000; font: 600 11px var(--mono); letter-spacing: .08em; color: var(--dim); }
 #minimap { position: absolute; left: calc(16px + var(--safe-l)); top: 14px; width: 150px; height: 150px; opacity: .9; }
+/* the squad (public/js/squads.js drawPanel): whose it is, who's down, and what its leader asks */
+#squadPanel { text-shadow: 0 1px 2px rgba(0, 0, 0, .85), 0 0 5px rgba(0, 0, 0, .5); position: absolute; left: calc(16px + var(--safe-l)); top: 172px; width: 150px; font-size: 12px; line-height: 1.55; letter-spacing: .04em; }
+#squadPanel .h { color: #5dff7a; font-weight: 700; font-size: 13px; letter-spacing: .16em; text-transform: uppercase; display: flex; align-items: baseline; gap: 8px; }
+#squadPanel .h small { font-size: 9.5px; letter-spacing: .1em; color: var(--fg); }
+#squadPanel .m { display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; }
+#squadPanel .m.bot { opacity: .75; }
+#squadPanel .m.down { opacity: .6; text-decoration: line-through; }
+#squadPanel .o { margin-top: 4px; padding: 2px 7px; border-left: 3px solid var(--accent); background: rgba(8, 11, 9, .55); color: var(--accent); font-weight: 700; letter-spacing: .1em; display: flex; justify-content: space-between; gap: 6px; }
+#squadPanel .o small { color: var(--fg); font-weight: 400; letter-spacing: .02em; }
 #killfeed { position: absolute; right: calc(12px + var(--safe-r)); top: 36px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 13px; }
 #killfeed div { background: rgba(0, 0, 0, .34); padding: 3px 9px; transition: opacity var(--t-out) var(--ease), translate var(--t) var(--ease); letter-spacing: .03em; }
 @starting-style { #killfeed div { opacity: 0; translate: var(--rise) 0; } }
@@ -458,9 +468,30 @@ body.chatting #gl { filter: brightness(.88); }
 #teamTag { letter-spacing: .3em; font-weight: 700; flex: 1; }
 #deployMap, #lobbyMap { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
 #deploy .info, #lobby .info { margin: 10px 0; letter-spacing: .1em; color: var(--dim); font-size: 13px; text-align: center; }
-.squadRow { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
-.squadRow label { color: var(--dim); font-size: 12px; }
-.squadRow select { flex: 1; min-width: 0; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); padding: 5px; }
+/* the player's squad (public/js/squads.js): its name and who's in it, and the squads to change to - on the deploy screen in
+   place of the spawn points while they're open. Its green is the squad's on the maps and over the battle (hud.js SQUAD_COLOR) */
+.squadBox { --squad: #5dff7a; text-align: left; flex: none; }
+#deploy .squadBox { margin-top: 8px; }
+.sqBar { display: flex; align-items: center; gap: 10px; border: 1px solid rgba(93, 255, 122, .38); border-left-width: 3px; background: rgba(93, 255, 122, .06); padding: 5px 6px 5px 9px; border-radius: 2px; }
+.sqMine small { display: block; font-size: 9px; letter-spacing: .2em; color: var(--dim); text-transform: uppercase; }
+.sqMine b { font-size: 16px; line-height: 1.15; letter-spacing: .12em; text-transform: uppercase; color: var(--squad); }
+.sqWho { flex: 1; min-width: 0; font-size: 12px; line-height: 1.35; color: var(--fg); }
+.sqWho span:not(:last-child)::after { content: ', '; color: var(--dim); }
+.sqWho span:not(:last-child):has(+ i)::after { content: ' '; }
+.sqWho .me { color: var(--squad); } .sqWho .pal { color: var(--accent); }
+.sqWho i { font-style: normal; color: var(--dim); }
+.sqBar button { flex: none; padding: 6px 9px; font-size: 11px; letter-spacing: .08em; }
+.sqRows { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; overflow: auto; }
+.sqRow { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; flex: none; background: var(--panel-2); border: 1px solid transparent; color: var(--fg); padding: 5px 9px; font: 13px var(--font); text-align: left; border-radius: 2px; }
+.sqRow b { width: 5.2em; flex: none; letter-spacing: .1em; text-transform: uppercase; font-size: 12px; }
+.sqRow em { font: 700 10px var(--font); letter-spacing: .14em; color: var(--accent); }
+.sqRow.on { border-color: rgba(93, 255, 122, .6); background: rgba(93, 255, 122, .08); } .sqRow.on b, .sqRow.on em { color: var(--squad); }
+.sqRow:disabled { opacity: .5; } .sqRow:disabled em { color: var(--dim); }
+#deploy .sqRows { min-height: clamp(150px, 26vh, 260px); max-height: 46vh; }
+#deploy .squadOpen .spawnSect, #deploy .squadOpen #spawnList, #deploy .squadOpen #waitBox { display: none; }
+#pause .squadBox { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; } #pause .sqBar { flex: none; } #pause .sqRows:not([hidden]) { min-height: 80px; }
+#pause .panel > button { flex: none; }
+#pause .squadOpen .tabs, #pause .squadOpen .tab { display: none; }   /* (in their place: on a phone the two together had pushed Leave match out of the panel) */
 #classPick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
 #classPick button { background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 9px 2px; font: 700 11px/1.2 var(--font); letter-spacing: .14em; border-radius: 2px; }
 #classPick button.on { border-color: var(--accent); background: rgba(242, 193, 78, .13); color: var(--accent); }
@@ -494,7 +525,8 @@ body.chatting #gl { filter: brightness(.88); }
 #waitBox .count { float: right; color: var(--faint); letter-spacing: .1em; }
 #waitBox .col { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 #waitBox .col h3 { margin: 0 0 2px; font-size: 11px; letter-spacing: .3em; font-weight: 700; }
-#waitBox .col .pl { background: var(--panel-2); padding: 5px 8px; font-size: 13px; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 2px; }
+#waitBox .col .pl { display: flex; justify-content: space-between; gap: 6px; background: var(--panel-2); padding: 5px 8px; font-size: 13px; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 2px; }
+#waitBox .col .pl span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } #waitBox .col .pl i { font-style: normal; color: var(--dim); font-size: 11px; }
 #waitBox .col .pl.me { outline: 1px solid var(--accent); }
 #waitBox .col .pl small { color: var(--accent); margin-left: 4px; }
 #waitBox .col .none { color: var(--faint); font-size: 12px; padding: 5px 0; }
@@ -557,9 +589,11 @@ body.chatting #gl { filter: brightness(.88); }
 #matchSheet .mrow.end { justify-content: flex-end; margin-top: 12px; }
 #mcName { flex: 1; font: 12px var(--mono); color: var(--fg); letter-spacing: .06em; }
 #mcPlayers { display: flex; flex-direction: column; gap: 2px; }
-#mcPlayers .pl { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid rgba(233, 236, 228, .06); font-size: 13px; }
+#mcPlayers .pl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 3px 0; border-bottom: 1px solid rgba(233, 236, 228, .06); font-size: 13px; }
 #mcPlayers .pl .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #mcPlayers .pl button { padding: 2px 7px; font-size: 11px; }
+#mcPlayers .pl select { width: auto; padding: 2px 4px; font-size: 12px; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); }
+#mcPlayers .pl .acts { display: flex; gap: 6px; }
 #mcPlayers .pl small { color: var(--faint); }
 button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
 #matchLine { display: flex; align-items: center; gap: 8px; font: 11px/1.4 var(--mono); color: var(--dim); letter-spacing: .08em; margin-bottom: 6px; }
@@ -579,7 +613,8 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
   #matchList { max-height: none; flex: 1 1 auto; min-height: 44px; }
   #spawnList { height: auto; max-height: none; flex: 1 1 0; min-height: 76px; overflow: auto; }   /* (two rows at least: the rest of the panel's height goes to it) */
   #deploy .dacts { margin: 6px 0 0; } #deploy .dacts button { padding: 4px; font-size: 10px; }
-  #deploy .squadRow { margin: 6px 0 2px; }
+  #deploy .squadBox { margin-top: 6px; } #deploy .sqMine small { display: none; } #deploy .sqBar { padding: 3px 4px 3px 8px; } #deploy .sqBar button { padding: 4px 8px; }
+  #deploy .sqRows { min-height: 0; max-height: none; } #deploy .sqRow { min-height: 32px; }
   #matchLine { margin-bottom: 2px; }
   #classPick button, #weaponPick button { padding-top: 6px; padding-bottom: 6px; }
 }
@@ -604,6 +639,8 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
 #scoreboard th { text-align: left; color: var(--dim); font-weight: 400; font-size: 11px; letter-spacing: .15em; padding: 4px; }
 #scoreboard td { padding: 0 4px; height: calc(var(--rh) - 1px); line-height: 1; font-size: clamp(9px, calc(var(--rh) * .56), 14px); border-top: 1px solid rgba(255, 255, 255, .06); white-space: nowrap; }
 #scoreboard tr.me td { background: rgba(242, 193, 78, .14); }
+#scoreboard tr.sq td { background: rgba(93, 255, 122, .07); }
+#scoreboard tr.sq td:nth-child(2), #scoreboard tr.me td:nth-child(2) { color: #5dff7a; }
 #scoreboard small { color: var(--dim); font-size: 10px; }
 #scoreboard td small { font-size: .72em; }
 #roundEnd { position: fixed; top: 22%; left: 50%; transform: translateX(-50%); text-align: center; padding: 26px 34px; min-width: min(560px, 92vw); }
@@ -686,7 +723,7 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
 #benchBox.running h2 { font-size: 11px; }
 #benchBox.running #benchOut { display: none; }
 #unlockHint { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); padding: 8px 16px; background: rgba(5, 7, 6, .62); border: 1px solid var(--line); color: var(--fg); font-size: 13px; letter-spacing: .08em; white-space: nowrap; pointer-events: none; }
-body.dead #crosshair, body.dead #minimap, body.dead #health, body.dead #ammo, body.dead #overlay, body.dead #reloadHint, body.dead #prompt, body.dead #hitmarker, body.dead #vehHud, body.dead #coach, body.dead #repair { visibility: hidden; }
+body.dead #crosshair, body.dead #minimap, body.dead #squadPanel, body.dead #health, body.dead #ammo, body.dead #overlay, body.dead #reloadHint, body.dead #prompt, body.dead #hitmarker, body.dead #vehHud, body.dead #coach, body.dead #repair { visibility: hidden; }
 #perf { position: fixed; left: 8px; top: 180px; margin: 0; padding: 6px 8px; background: rgba(0, 0, 0, .62); color: #cfe8c8; font: 11px/1.45 var(--mono); pointer-events: none; z-index: 50; white-space: pre; }
 @media (max-width: 720px) { #perf { right: 8px; top: 120px; font-size: 9px; white-space: pre-wrap; } }   /* ?perf on a phone */
 #killBanner { opacity: 0; position: absolute; left: 50%; top: 62%; transform: translateX(-50%); text-align: center; pointer-events: none; font-weight: 800; letter-spacing: .14em; text-shadow: 0 1px 3px rgba(0, 0, 0, .8); transition: opacity .4s; }
@@ -727,6 +764,7 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch, bo
 #touch .b-kit.cooling { opacity: .4; }
 @media (pointer: coarse) {
   #minimap { width: 112px; height: 112px; }
+  #squadPanel { left: calc(64px + var(--safe-l)); top: 134px; width: 130px; font-size: 11px; } #squadPanel .m.bot { display: none; }   /* (beside the menu and light buttons; bots left out) */
   #health { font-size: 22px; } #health .bar { width: 100px; }
   #aidFeed { bottom: calc(150px + var(--safe-b)); font-size: 10px; }   /* above the ammo block */
   #teamChip { bottom: calc(48px + var(--safe-b)); font-size: 10px; }
