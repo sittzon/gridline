@@ -97,7 +97,7 @@ import { flaresAt } from '/shared/flares.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
-import { gpuStepsFor, uselessSteps, estimateFrame, atLeast, SHARP_MORE } from './quality-steps.js';
+import { gpuStepsFor, uselessSteps, estimateFrame, atLeast, DrawWait, SHARP_MORE } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
@@ -1773,7 +1773,7 @@ function catchFire(kind, i, dur, age = 0) {
   const t = fuelOf(kind, i);
   if (!t || t.fire) return;
   t.fire = { kind, t0: G.time - age, dur, out: 0, heat: 0, puff: 0 };
-  t.burn = Math.max(t.burn || 0, Math.min(1, age / dur * 1.15));
+  t.burn = Math.max(t.burn || 0, Math.min(1, age / dur * 1.15)); renderer.treeTouched(t);
   burns.push(t);
   scorchUnder(t, kind);
 }
@@ -1786,7 +1786,7 @@ function burnOut(kind, i) {
 function charred(kind, i) {   // burnt out before we came: black and bare, the ground scorched, no smoke left
   const t = fuelOf(kind, i);
   if (!t) return;
-  t.burn = 1;
+  t.burn = 1; renderer.treeTouched(t);
   scorchUnder(t, kind);
 }
 // the fires within earshot this frame ({ id, x, y, z, k: how fiercely, 0..1 }), for audio.fires; the records reused
@@ -3568,7 +3568,7 @@ function initWorld(level, file = null, createMap = null) {
     : Math.hypot(x - M.pad.x, z - M.pad.z) < 110 || Math.hypot(x - M.lz.x, z - M.lz.z) < 50))); bmb.prev = null; bmb.flak = 0;
   try {
     if (renderer) renderer.setMap(map);
-    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; if (renderer.noTaa) withoutTaa(); renderer.setPostFx(settings.post); renderer.stageMark = pm; hdtex.attach(renderer); boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
+    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; if (renderer.noTaa) withoutTaa(); renderer.setPostFx(settings.post); renderer.stageMark = pm; hdtex.attach(renderer); boot('renderer created (shaders compiled)'); if (renderer.light && renderer.beside) { if (!gov) startGovernor(); renderer.moreShaders(false, true); }   /* (the next programs begun while the world is made: the driver had stood idle) */ requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
   }
   catch (e) { graphicsFailed('Graphics init failed: ' + e.message); throw e; }
   fx = new Effects(map);
@@ -4654,10 +4654,7 @@ function drawConvoy(eye, dt) {
     if (w) writeVehicle(w, v);
     if (!v.fire || G.benchFreeze) continue;
     if (warm) for (let i = 0; i < 40 * v.fire; i++) {   // (burning a while already)
-      const q = fx.convoySmoke(v.x, v.y + v.top, v.z, v.fire);
-      if (!q) continue;
-      const age = Math.random() * q.max * 0.95;
-      q.life = age; q.vx = wx; q.vz = wz; q.vy = 3.5; q.x += wx * age; q.z += wz * age; q.y += 3.5 * age;
+      if (fx.convoySmoke(v.x, v.y + v.top, v.z, v.fire)) fx.hung(wx, 3.5, wz);
     }
     v.acc += dt * 1.1 * v.fire;
     for (; v.acc >= 1; v.acc--) fx.convoySmoke(v.x, v.y + v.top, v.z, v.fire);
@@ -5758,10 +5755,7 @@ function drawPlumes(eye, dt) {
     if (p.warm !== (fx.clears || 0)) {   // (a fire that's been burning a while: its column laid out as it would stand, not growing up from nothing each round - and again after the particles are cleared)
       p.warm = fx.clears || 0;
       for (let i = 0; i < 120 * p.k; i++) {
-        const q = fx.warSmoke(p.x, p.y, p.z, p.k);
-        if (!q) continue;
-        const age = Math.random() * q.max * 0.95;
-        q.life = age; q.vx = wx; q.vz = wz; q.vy = 5; q.x += wx * age; q.z += wz * age; q.y += 5 * age;
+        if (fx.warSmoke(p.x, p.y, p.z, p.k)) fx.hung(wx, 5, wz);
       }
     }
     const hot = map.hqs?.length > 1 ? burnRate(sideLead(Math.sign(p.x) === Math.sign(map.hqs[1].x) ? 1 : 0)) : 1;   // (behind a side losing on tickets the fires burn harder)
@@ -5916,10 +5910,7 @@ function drawVillage(eye, dt) {
     }
     if (G.benchFreeze) return;
     if (warm) for (let j = 0; j < 30 * f; j++) {   // (burning a while already)
-      const q = fx.convoySmoke(H.x, H.y + top, H.z, k);
-      if (!q) continue;
-      const age = Math.random() * q.max * 0.95;
-      q.life = age; q.vx = wx; q.vz = wz; q.vy = 3.5; q.x += wx * age; q.z += wz * age; q.y += 3.5 * age;
+      if (fx.convoySmoke(H.x, H.y + top, H.z, k)) fx.hung(wx, 3.5, wz);
     }
     vil.acc[i] += dt * 1.2 * f;
     for (; vil.acc[i] >= 1; vil.acc[i]--) fx.convoySmoke(H.x + (Math.random() - 0.5) * H.L * 0.5, H.y + top, H.z, k);
@@ -6011,10 +6002,7 @@ function drawClash(eye, dt) {
       if (o.dead >= 0) {   // brewed up: burning hard, then on and on lower
         const age = pb < b ? A.every - (Pl.dead[team][k]) + tau : o.dead, k2 = Math.max(0.35, 1.2 - age / 200);
         if (warm && age > 30) for (let j = 0; j < 30 * k2; j++) {
-          const q = fx.convoySmoke(v.x, v.y + 1.8, v.z, k2);
-          if (!q) continue;
-          const a = Math.random() * q.max * 0.95;
-          q.life = a; q.vx = wx; q.vz = wz; q.vy = 3.5; q.x += wx * a; q.z += wz * a; q.y += 3.5 * a;
+          if (fx.convoySmoke(v.x, v.y + 1.8, v.z, k2)) fx.hung(wx, 3.5, wz);
         }
         clash.acc[i] = (clash.acc[i] ?? Math.random()) + dt * 1.1 * k2;
         for (; clash.acc[i] >= 1; clash.acc[i]--) fx.convoySmoke(v.x, v.y + 1.8, v.z, k2);
@@ -6144,10 +6132,7 @@ function drawSeaConvoy(eye, dt) {
     if (q.hit >= 0) {   // burning: flames along its deck, a column of black smoke, fiercest early on
       const k2 = Math.max(0.4, 1.4 - q.hit / 150) * (1 - Math.max(0, (q.lost - 0.85) / 0.15));
       if (warm && q.hit > 20) for (let j = 0; j < 40 * k2; j++) {
-        const p = fx.convoySmoke(q.x, 12, q.z, 1.5 * k2);
-        if (!p) continue;
-        const a = Math.random() * p.max * 0.95;
-        p.life = a; p.vx = wx; p.vz = wz; p.vy = 3.5; p.x += wx * a; p.z += wz * a; p.y += 3.5 * a;
+        if (fx.convoySmoke(q.x, 12, q.z, 1.5 * k2)) fx.hung(wx, 3.5, wz);
       }
       sea.smoke += dt * 2.2 * k2;
       for (; sea.smoke >= 1; sea.smoke--) fx.convoySmoke(q.x + (Math.random() - 0.5) * 60 * Math.cos(q.yaw), 10 + q.y, q.z, 1.5 * k2);
@@ -7970,7 +7955,8 @@ function frame(now) {
 }
 // The frame when frameBody threw before it drew: the world as it was last written, from the player's own eyes on foot (they
 // still see where they look and walk; no weapon: it was posed for the last frame's camera), else from the last camera
-let drew = false, lastDrawn = null;
+let drew = false, lastDrawn = null, drawMs = 0;   // (drawMs: how long the last frame's drawing calls took)
+const drawWait = new DrawWait();
 const drawFrame = (f) => { drew = true; renderer.draw(f); };
 // the title's first picture on an Apple device a step at a time (renderer.js FIRST_STEPS), the menu live in between: true while there
 // are steps to go. Drawn by whichever comes first, the live battle or the scenery that stands in for it (renderMenu). How long each took goes with the boot telemetry's first frame (`step n`)
@@ -8890,7 +8876,7 @@ function frameBody(now) {
   lastDrawn = frameArgs;
   const calm = TOOL_PAGE || !(G.inGame && G.alive && !G.menuOpen); renderer.calm = calm && !G.benchHook && !G.benching; renderer.shown = !!G.firstFrame;   // (off live play; the title's first picture up)
   if (G.firstFrame ? restBehindPoster(frameArgs) : firstSteps(frameArgs)) { input.endFrame(); return; }
-  if (!G.benchHook) guard.run('render', drawFrame, frameArgs);
+  if (!G.benchHook) { const t = performance.now(); guard.run('render', drawFrame, frameArgs); drawMs = performance.now() - t; }
   else for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
   renderer.benchHold = false;
   if (G.captureNext) { const f = G.captureNext; G.captureNext = null; f(); }   // (the frame just drawn, read before it's composited: the lobby's swap)
@@ -10696,7 +10682,8 @@ const calmNow = () => !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || (!G.al
 function adaptResolution(dt, workMs) {
   frameTimes.push(dt); if (frameTimes.length > 45) frameTimes.shift();
   noteGpuFrame();
-  gov?.frame(dt * 1000, workMs, { hold: (G.inGame && !G.alive) || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest, climb: !renderer.light });
+  // (a phone's browser has one frame under way at a time and is judged by both together, inTurn: nothing to take out there)
+  gov?.frame(dt * 1000, gov.P?.inTurn ? workMs : drawWait.take(workMs, drawMs), { hold: (G.inGame && !G.alive) || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest, climb: !renderer.light });
   if (G.wasLight && !renderer.light) gov?.setPolicy(gov.P);   // (the whole picture in: what the light one's frames took says nothing about it)
   G.wasLight = renderer.light;
   // a phone's targets fitted to a step down, once it's safe to allocate (targetScale)

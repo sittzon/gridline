@@ -146,3 +146,14 @@ test('the least a frame can take at another step: more pixels cost, heavier effe
   assert.ok(light > 8 && light < 15, `${light}`);
   assert.ok(atLeast(seen, [0.7, 'high', 5], px) > 1000 / 60 * 0.85, 'a laptop at 22 ms isn’t tried at 60');
 });
+
+test('waiting on a slow graphics card is not taken for the page\'s own work, a heavier view is', async () => {
+  const { DrawWait } = await import('../public/js/quality-steps.js'), W = new DrawWait(), frames = (n, work, draw) => { let own = 0; for (let i = 0; i < n; i++) { const j = Math.sin(i * 1.7) * 0.4; own += W.take(work + j, draw + j) / n; } return own; };
+  assert.ok(Math.abs(frames(600, 8, 3.9) - 8) < 0.05, 'as it is while nothing waits');
+  const slow = frames(600, 19.9, 15.8); assert.ok(slow < 12, `the card at half its clock: ${slow.toFixed(1)} of 19.9 ms its own, well within a 60 fps slot`);
+  assert.ok(Math.abs(frames(300, 8, 3.9) - 8) < 0.2, 'and as before once it is back');
+  assert.ok(Math.abs(frames(300, 11, 5.6) - 11) < 0.3, 'a town seen from a field: its own work');
+  assert.ok(Math.abs(frames(300, 16, 4) - 16) < 0.05, 'a slow page is the page');
+  assert.ok(Math.abs(frames(600, 24, 11.7) - 24) < 0.3, 'a processor slowed three times over is slow at all of it: its own work');
+  assert.equal(new DrawWait().take(9, 0), 9);
+});

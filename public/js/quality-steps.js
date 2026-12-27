@@ -62,6 +62,24 @@ const WINDOWS = { ...GPU_STEPS.desktop, steps: NO_TAA };
 // Intel's integrated graphics start further down: 60 fps at a middling size with a few effects off is about what they hold
 const INTEL = { ...WINDOWS, start: 7 };
 
+// How much of a frame's drawing calls was waiting (ms, for Auto: `take` gives the page's work without it). With the graphics card
+// slow the browser's buffer of commands stands full, and the page waits in whatever drawing call comes next: on a GTX 1080 whose
+// driver had left it at 708 of 1607 MHz the same frame's drawing took 15.8 ms instead of 3.9, its soldiers no longer than ever. Taken for the
+// page's own work, that had Auto give up the processor's levels, which bought nothing, and leave the picture as it was. What's
+// usual on this device is learnt as it plays (quickly down, over minutes up); drawing far over it counts as waiting, but not as
+// far as the rest of the frame has grown with it: a processor slowed by its heat is slow at everything
+export class DrawWait {
+  constructor() { this.usual = 0; this.rest = 0; this.wait = 0; }
+  take(work, draw) {
+    if (!(draw > 0)) return work;
+    const rest = Math.max(0.1, work - draw), learn = (was, v) => was + (v - was) * (v < was ? 0.08 : 0.0001);
+    this.usual = learn(this.usual || draw, draw); this.rest = learn(this.rest || rest, rest);
+    const u = this.usual * Math.max(1, rest / this.rest);
+    this.wait = Math.max(0, draw - Math.max(u * 1.75, u + 2));
+    return Math.max(0, work - this.wait);
+  }
+}
+
 export function gpuStepsFor(device, renderer = '') {
   if (device === 'desktop' && /Direct3D/i.test(renderer)) return /\bIntel\b/i.test(renderer) && !/\b(?:Arc|SwiftShader)\b/i.test(renderer) ? INTEL : WINDOWS;
   return GPU_STEPS[device];

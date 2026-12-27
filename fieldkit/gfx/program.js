@@ -142,7 +142,7 @@ export function makePrograms(gl, table, head, later) {
 // Hand a program table to the driver at page load (before the socket opens, the map builds, ...) so it compiles
 // alongside; the renderer takes the context and programs over with takeEarly(canvas) (null: start afresh). `table` may
 // be a function of the context (gl) -> table, for programs only some GPUs use: none compiled where it isn't. lots(gl):
-// { first, then } to hand them over in lots as the driver takes them (handover.js), or null for all at once. wait: a promise to hold
+// { first, then, beside } to hand them over in lots as the driver takes them (handover.js), or null for all at once. wait: a promise to hold
 // them back until (the context is made at once): a page that may be about to reload.
 let early = null;
 export function startPrograms(canvas, table, { head, attrs, later, lots, wait = null } = {}) {

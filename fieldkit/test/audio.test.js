@@ -1,7 +1,7 @@
 // The audio core's steering of running voices: told only what has changed, and never left on a value it shouldn't have.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { steer, steerTo, placeAt } from '../audio/core.js';
+import { steer, steerTo, placeAt, AudioCore } from '../audio/core.js';
 
 const param = () => ({ sent: [], setTargetAtTime(v, t, tau) { this.sent.push([v, t, tau]); } });
 
@@ -27,4 +27,15 @@ test('steerTo and placeAt: a voice is moved when it has moved a centimetre; brow
   const old = { got: [], setPosition(...q) { this.got.push(q); } };
   placeAt(old, [1, 2, 3]); steerTo(old, [4, 5, 6], 0, 0.05);
   assert.deepEqual(old.got, [[1, 2, 3], [4, 5, 6]]);
+});
+
+test('setListener: nothing told to a context that is not running (it would keep it all), everything once it is', () => {
+  const told = [], p = (name) => ({ setValueAtTime: (v) => told.push([name, v]) }), listener = Object.fromEntries(['positionX', 'positionY', 'positionZ', 'forwardX', 'forwardY', 'forwardZ', 'upX', 'upY', 'upZ'].map((n) => [n, p(n)]));
+  const core = new AudioCore(); core.ctx = { state: 'suspended', currentTime: 0, listener };
+  for (let i = 0; i < 100; i++) core.setListener(i, 2, 3, 0);
+  assert.equal(told.length, 0); assert.equal(core.listener.x, 99, 'where it is is known all the same');
+  core.ctx.state = 'running'; core.setListener(5, 2, 3, 0);
+  assert.deepEqual(told.find(([n]) => n === 'positionX'), ['positionX', 5]); assert.deepEqual(told.find(([n]) => n === 'upY'), ['upY', 1]);
+  const n = told.length; core.setListener(6, 2, 3, 0); assert.equal(told.length, n + 5, 'upright: once');
+  core.offline = true; core.ctx.state = 'suspended'; core.setListener(7, 2, 3, 0); assert.equal(told.length, n + 10, 'an offline rendering is laid out before it runs');
 });

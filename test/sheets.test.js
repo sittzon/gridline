@@ -89,7 +89,7 @@ test('every mesh a sheeted vehicle\'s drawing asks for is there', () => {   // (
 
 test('a vehicle both sides drive has every mesh under its second name too, on the same buffers', async () => {   // (the glass and the lamps lie on no sheet: the Kessar boat's were drawn as boxes)
   const made = [], gl = new Proxy({}, { get: (_, k) => (k === 'createBuffer' ? () => { made.push(1); return { n: made.length }; } : /^[A-Z_\d]+$/.test(String(k)) ? k : () => {}) });
-  const lists = () => ({ at: new Map() }), R = Object.assign(Object.create(Renderer.prototype), { gl, shapeBufs: [], shapeRadius: [], meshRadius: {}, shapeLod: [], shapeFar: [], propSets: {}, prepareProps() {}, dynShapes: lists(), viewShapes: lists(), stillShapes: lists() });
+  const lists = () => ({ at: new Map() }), asked = [], sheet = { ready: () => asked.push(R.shapeBufs.length) > 3 }, R = Object.assign(Object.create(Renderer.prototype), { gl, programs: { sheet }, shapeBufs: [], shapeRadius: [], meshRadius: {}, shapeLod: [], shapeFar: [], propSets: {}, prepareProps() {}, dynShapes: lists(), viewShapes: lists(), stillShapes: lists() });
   const raf = globalThis.requestAnimationFrame; globalThis.requestAnimationFrame ??= (f) => setTimeout(f, 0);
   try {
     let bytes = 0;
@@ -106,6 +106,7 @@ test('a vehicle both sides drive has every mesh under its second name too, on th
         assert.ok(moved.includes(t) && R.shapeRadius[R.meshIds[t]] === R.shapeRadius[R.meshIds[n]], t);
       }
     }
+    assert.deepEqual(asked.slice(0, 4), [0, 0, 0, 0], 'none put in before the program that draws them is there: plain boxes stand in till then');
     assert.equal(R.meshBytes, bytes, 'the second name takes no memory'); assert.equal(made.length, Object.keys(R.meshIds).length, 'two buffers a mesh, none for its second name');
   } finally { if (raf) globalThis.requestAnimationFrame = raf; else delete globalThis.requestAnimationFrame; }
 });

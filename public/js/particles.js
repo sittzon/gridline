@@ -19,6 +19,25 @@ export const LEAF_COLS = [[0.36, 0.22, 0.09], [0.55, 0.4, 0.12], [0.5, 0.2, 0.07
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 const WHITE = [1, 1, 1];
+// The particles alive lie in one table, a row each in the order they were spawned (Effects.rows), and these are its columns: as objects of
+// their own, thousands in a fight, every number of theirs lay somewhere else in memory, and moving them was among the dearest
+// things a frame did on an older processor (1-2 ms on a GTX 1080 PC)
+const X = 0, Y = 1, Z = 2, VX = 3, VY = 4, VZ = 5, LIFE = 6, MAX = 7, S0 = 8, S1 = 9, A0 = 10, TYPE = 11, ADD = 12, ROT = 13, RV = 14, DRAG = 15, GRAV = 16, SEED = 17, STRETCH = 18, FADE = 19, C0 = 20, C1 = 23, ROW = 26;
+const WEATHER = 1, KEEP = 2, SCENE = 4, GONE = 8;   // (Effects.flags)
+// a particle's row (S at q) as the renderer draws it (D at o)
+function pack(S, q, D, o) {
+  const t = S[q + LIFE] / S[q + MAX], u = 1 - t, type = S[q + TYPE];
+  D[o] = S[q + X]; D[o + 1] = S[q + Y]; D[o + 2] = S[q + Z];
+  D[o + 3] = S[q + S0] + (S[q + S1] - S[q + S0]) * (type === P_TYPE.SMOKE ? 1 - u * u : t);
+  D[o + 4] = S[q + C0] + (S[q + C1] - S[q + C0]) * t; D[o + 5] = S[q + C0 + 1] + (S[q + C1 + 1] - S[q + C0 + 1]) * t; D[o + 6] = S[q + C0 + 2] + (S[q + C1 + 2] - S[q + C0 + 2]) * t;
+  let a = S[q + A0];
+  if (type === P_TYPE.SMOKE) a *= Math.min(1, t / Math.max(0.02, S[q + FADE] || 0.08)) * u * (1 - t * 0.3);
+  else if (type === P_TYPE.FLAKE || type === P_TYPE.LEAF) a *= Math.min(1, u * 5, t * 12);
+  else if (type !== P_TYPE.BEAM) a *= u;   // (a beam's laid again every frame: its strength mustn't depend on how far through its one frame it is)
+  D[o + 7] = a;
+  D[o + 8] = S[q + VX]; D[o + 9] = S[q + VY]; D[o + 10] = S[q + VZ]; D[o + 11] = S[q + STRETCH];
+  D[o + 12] = type; D[o + 13] = S[q + ROT]; D[o + 14] = S[q + SEED]; D[o + 15] = S[q + ADD];
+}
 export class Effects {
   constructor(map, max = 5000, maxDebris = 700) {
     this.landed = []; // falling blocks that hit the ground this frame (main.js plays sound/shake)
@@ -26,9 +45,7 @@ export class Effects {
     this.max = max; this.budget = max; this.ambient = 1;   // ambient: the share of wind-blown debris and rain splashes spawned
     this.flashEye = null; this.flashSeen = null; this.flashLite = false;   // (a muzzle flash's detail: flashLod, set by main.js each frame)
     this.weatherBudget = max; this.weatherCount = 0;
-    this.p = [];
-    this.free = [];
-    for (let i = 0; i < max; i++) this.free.push(this._blank());
+    this.rows = new Float32Array(max * ROW); this.flags = new Uint8Array(max); this.end = 0; this.n = 0;   // (n particles alive, in rows 0..end in the order they were spawned; a spent one's row stands empty till close())
     this.data = new Float32Array(max * PART_STRIDE);
     this.vmData = new Float32Array(64 * PART_STRIDE);
     this.vmCount = 0;
@@ -40,17 +57,15 @@ export class Effects {
     this.craterIdx = 0;
     this.m = mat4.create();
   }
-  _blank() { return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, s0: 1, s1: 1, c0: [1, 1, 1], c1: [1, 1, 1], a0: 1, type: 0, add: 0, rot: 0, rv: 0, drag: 0, grav: 0, seed: 0, stretch: 0, fadeIn: 0 }; }
-
-  get weatherSlots() { return Math.max(0, Math.min(this.weatherBudget - this.weatherCount, this.free.length)); }
+  get weatherSlots() { return Math.max(0, Math.min(this.weatherBudget - this.weatherCount, this.max - this.n)); }
 
   spawn(o) {
     const weather = !!o.weather;
-    if (weather && !this.weatherSlots) return null;
+    if (weather && !this.weatherSlots) return false;
     // relief (renderer.q.smokeK, set each frame in main.js): fewer smoke and dust puffs; flashes, sparks and streaks stay
-    if (this.density < 1 && !o.add && !o.type && !o.keep && Math.random() > this.density) return null;   // (keep: a smoke screen, gameplay - never thinned)
+    if (this.density < 1 && !o.add && !o.type && !o.keep && Math.random() > this.density) return false;   // (keep: a smoke screen, gameplay - never thinned)
     // Weather has its own budget so it cannot displace smoke or spend the CPU level's smoke allowance.
-    if (!weather && !o.add && !o.type && !o.keep && this.p.length - this.weatherCount >= this.budget) return null;
+    if (!weather && !o.add && !o.type && !o.keep && this.n - this.weatherCount >= this.budget) return false;
     // keepMax (a phone's): the kept ones - smoke screens - have a ceiling of their own there (an iPhone's fights had
     // 4,000+ alive); counted by update(), and here as they're added. Scenery that's kept (o.scene: rocket trails, an
     // avalanche's powder) counts against sceneMax instead, never against the smoke screens' room, and never takes a
@@ -58,40 +73,56 @@ export class Effects {
     // or missing - soldiers it hid from everyone else in plain sight there
     const scene = !!o.scene;
     if (scene) {
-      if (this.sceneMax && this.sceneN >= this.sceneMax) return null;
+      if (this.sceneMax && this.sceneN >= this.sceneMax) return false;
       this.sceneN = (this.sceneN || 0) + 1;
     } else if (o.keep) {
-      if (this.keepMax && this.keepN >= this.keepMax) return null;
+      if (this.keepMax && this.keepN >= this.keepMax) return false;
       this.keepN = (this.keepN || 0) + 1;
     }
-    let q = this.free.pop();
-    if (!q) {
-      if (scene) return null;
-      const ambient = this.weatherCount ? this.p.findIndex((p) => p.weather) : -1;
-      if (ambient >= 0) { q = this.p.splice(ambient, 1)[0]; this.weatherCount--; }
-      else {
-        // the oldest that isn't gameplay smoke gives way (a smoke screen's puff is taken only when there's nothing else)
-        let i = 0;
-        while (i < this.p.length && this.p[i].keep && !this.p[i].scene) i++;
-        if (i >= this.p.length) i = 0;
-        q = this.p.splice(i, 1)[0]; if (!q) return null;
-      }
+    if (this.n >= this.max) {
+      if (scene) return false;
+      const F = this.flags, first = (is) => { let i = 0; while (i < this.end && (F[i] & GONE || !is(F[i]))) i++; return i; };
+      let i = this.weatherCount ? first((f) => f & WEATHER) : this.end;
+      // (no weather to give way: the oldest that isn't gameplay smoke does - a smoke screen's puff only when there's nothing else)
+      if (i >= this.end) i = first((f) => (f & (KEEP | SCENE)) !== KEEP);
+      if (i >= this.end) i = first(() => true);
+      if (F[i] & WEATHER) this.weatherCount--;
+      F[i] = GONE; this.n--; this.stale = true;   // (its picture is packed already, if update() is under way)
     }
-    q.weather = weather;
+    if (this.end >= this.max) this.close();
+    const i = this.end++, q = i * ROW, S = this.rows;
+    this.n++;
+    this.flags[i] = (weather ? WEATHER : 0) | (o.keep || scene ? KEEP : 0) | (scene ? SCENE : 0);
     if (weather) this.weatherCount++;
-    q.x = o.x; q.y = o.y; q.z = o.z;
-    q.vx = o.vx || 0; q.vy = o.vy || 0; q.vz = o.vz || 0;
-    q.life = 0; q.max = o.life || 1; q.gone = false; q.keep = !!o.keep || scene; q.scene = scene;
-    q.s0 = o.s0 ?? 1; q.s1 = o.s1 ?? q.s0;
-    // (colours copied into the particle's own arrays: it keeps nothing of the caller's, so callers may pass constants)
-    const c0 = o.c0 || WHITE, c1 = o.c1 || c0, a = q.c0, b = q.c1 !== a ? q.c1 : (q.c1 = [1, 1, 1]);
-    a[0] = c0[0]; a[1] = c0[1]; a[2] = c0[2]; b[0] = c1[0]; b[1] = c1[1]; b[2] = c1[2];
-    q.a0 = o.a ?? 1; q.type = o.type || 0; q.add = o.add ? 1 : 0;
-    q.rot = o.rot ?? Math.random() * 6.28; q.rv = o.rv ?? rnd(-1, 1);
-    q.drag = o.drag || 0; q.grav = o.grav || 0; q.seed = Math.random(); q.stretch = o.uncapped ? -1 : o.stretch || 0; q.fadeIn = o.fadeIn || 0;   // (stretch -1: a smoke screen's puff, never shrunk near the camera - PART_VS uPartCap)
-    q.ground = o.ground || false;
-    this.p.push(q);
-    return q;
+    S[q + X] = o.x; S[q + Y] = o.y; S[q + Z] = o.z;
+    S[q + VX] = o.vx || 0; S[q + VY] = o.vy || 0; S[q + VZ] = o.vz || 0;
+    S[q + LIFE] = 0; S[q + MAX] = o.life || 1;
+    S[q + S0] = o.s0 ?? 1; S[q + S1] = o.s1 ?? S[q + S0];
+    // (colours copied: a particle keeps nothing of the caller's, so callers may pass constants)
+    const c0 = o.c0 || WHITE, c1 = o.c1 || c0;
+    for (let k = 0; k < 3; k++) { S[q + C0 + k] = c0[k]; S[q + C1 + k] = c1[k]; }
+    S[q + A0] = o.a ?? 1; S[q + TYPE] = o.type || 0; S[q + ADD] = o.add ? 1 : 0;
+    S[q + ROT] = o.rot ?? Math.random() * 6.28; S[q + RV] = o.rv ?? rnd(-1, 1);
+    S[q + DRAG] = o.drag || 0; S[q + GRAV] = o.grav || 0; S[q + SEED] = Math.random(); S[q + STRETCH] = o.uncapped ? -1 : o.stretch || 0; S[q + FADE] = o.fadeIn || 0;   // (stretch -1: a smoke screen's puff, never shrunk near the camera - PART_VS uPartCap)
+    return true;
+  }
+  // the one just spawned put somewhere in its life, carried on the wind (vx, vy, vz) as far as it would be by then: a column of
+  // smoke that has stood a while (main.js drawPlumes, drawConvoy ...)
+  hung(vx, vy, vz) {
+    const S = this.rows, q = (this.end - 1) * ROW, age = Math.random() * S[q + MAX] * 0.95;
+    S[q + LIFE] = age; S[q + VX] = vx; S[q + VY] = vy; S[q + VZ] = vz; S[q + X] += vx * age; S[q + Y] += vy * age; S[q + Z] += vz * age;
+  }
+  // the empty rows closed up, the rest in their order (smoke draws in the order it was spawned)
+  close() {
+    const S = this.rows, F = this.flags, end = this.end;
+    let to = 0; this.stale = true;
+    for (let i = 0; i < end;) {
+      if (F[i] & GONE) { i++; continue; }
+      let e = i + 1; while (e < end && !(F[e] & GONE)) e++;   // (a run of them at a time)
+      if (to !== i) { S.copyWithin(to * ROW, i * ROW, e * ROW); F.copyWithin(to, i, e); }
+      to += e - i; i = e;
+    }
+    this.end = to;
   }
 
   light(x, y, z, r, cr, cg, cb, intensity, life) {
@@ -420,8 +451,7 @@ export class Effects {
   clearDebris() { this.debris.length = 0; }
 
   clearParticles() {
-    this.free.push(...this.p.splice(0));
-    this.weatherCount = this.count = 0;
+    this.n = this.end = this.weatherCount = this.count = 0;
     this.clears = (this.clears || 0) + 1;   // (what lays out standing smoke - main.js drawPlumes - does it again)
   }
 
@@ -875,49 +905,50 @@ export class Effects {
     const wx = wind ? wind[0] * wind[2] : 0, wz = wind ? wind[1] * wind[2] : 0;
     const wk = 1 - Math.exp(-dt * 0.6), fk = 1 - Math.exp(-dt * 2.2);
     const T = (this.t = (this.t || 0) + dt), ws = wind ? wind[2] : 0;
-    let gone = 0, excessWeather = Math.max(0, this.weatherCount - this.weatherBudget), keepN = 0, sceneN = 0;
-    for (let i = this.p.length - 1; i >= 0; i--) {
-      const q = this.p[i];
-      q.life += dt;
-      if (q.keep && q.life < q.max) { if (q.scene) sceneN++; else keepN++; }
-      if (q.life >= q.max || (q.weather && excessWeather > 0)) {
-        if (q.weather) {
-          this.weatherCount--;
-          if (excessWeather > 0) excessWeather--;
-        }
-        q.gone = true; gone++; this.free.push(q); continue;
-      }
-      if (q.type === P_TYPE.FLAKE || q.type === P_TYPE.LEAF) {
-        // carried by a gusty, swirling wind; settles, skids along the ground and gets picked up again
-        const ph = q.seed * 6.283;
-        const gust = 0.75 + 0.35 * Math.sin(T * 0.9 + q.x * 0.05 + ph) * Math.sin(T * 0.37 + q.z * 0.04);
-        const tx = wx * gust + Math.sin(q.z * 0.35 + T * 1.7 + ph) * ws * 0.28;
-        const tz = wz * gust + Math.cos(q.x * 0.31 - T * 1.3 + ph) * ws * 0.28;
-        const ty = Math.sin(q.x * 0.2 + q.z * 0.23 + T * 2.1 + ph) * ws * 0.14;
-        q.vx += (tx - q.vx) * fk; q.vz += (tz - q.vz) * fk; q.vy += (ty - q.vy) * fk * 0.5 + q.grav * dt;
-        q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
-        q.rot += q.rv * dt;
-        const g = Math.max(map.heightAt(q.x, q.z), 0) + 0.02;
-        if (q.y < g) {
-          q.y = g; q.vy = Math.abs(q.vy) * 0.15; q.vx *= 0.9; q.vz *= 0.9; q.rv *= 0.9;
-          if (Math.random() < dt * ws * 0.12) { q.vy = rnd(1.5, 4.5); q.rv = rnd(-16, 16); }
-        }
+    const S = this.rows, F = this.flags, D = this.data, end = this.end;
+    let excessWeather = Math.max(0, this.weatherCount - this.weatherBudget), keepN = 0, sceneN = 0, o = 0, drag = 0, dr = 1;
+    for (let i = 0; i < end; i++) {
+      const f = F[i];
+      if (f & GONE) continue;
+      const q = i * ROW, life = S[q + LIFE] + dt;
+      if (life >= S[q + MAX] || (f & WEATHER && excessWeather > 0)) {
+        if (f & WEATHER) { this.weatherCount--; if (excessWeather > 0) excessWeather--; }
+        F[i] = GONE; this.n--;
         continue;
       }
-      const dr = Math.exp(-q.drag * dt);
-      q.vx *= dr; q.vy *= dr; q.vz *= dr;
-      if (q.type === P_TYPE.SMOKE && !q.add) { q.vx += (wx - q.vx) * wk * 0.7; q.vz += (wz - q.vz) * wk * 0.7; }
-      q.vy += q.grav * dt;
-      q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
-      q.rot += q.rv * dt;
-      if (q.grav < -1 && q.type === P_TYPE.STREAK) { const g = map.heightAt(q.x, q.z); if (q.y < g) { q.y = g; q.vy *= -0.3; q.vx *= 0.5; q.vz *= 0.5; } }
+      S[q + LIFE] = life;
+      if (f & KEEP) { if (f & SCENE) sceneN++; else keepN++; }
+      const type = S[q + TYPE];
+      let x = S[q + X], y = S[q + Y], z = S[q + Z], vx = S[q + VX], vy = S[q + VY], vz = S[q + VZ];
+      if (type === P_TYPE.FLAKE || type === P_TYPE.LEAF) {
+        // carried by a gusty, swirling wind; settles, skids along the ground and gets picked up again
+        const ph = S[q + SEED] * 6.283;
+        const gust = 0.75 + 0.35 * Math.sin(T * 0.9 + x * 0.05 + ph) * Math.sin(T * 0.37 + z * 0.04);
+        const tx = wx * gust + Math.sin(z * 0.35 + T * 1.7 + ph) * ws * 0.28;
+        const tz = wz * gust + Math.cos(x * 0.31 - T * 1.3 + ph) * ws * 0.28;
+        const ty = Math.sin(x * 0.2 + z * 0.23 + T * 2.1 + ph) * ws * 0.14;
+        vx += (tx - vx) * fk; vz += (tz - vz) * fk; vy += (ty - vy) * fk * 0.5 + S[q + GRAV] * dt;
+        x += vx * dt; y += vy * dt; z += vz * dt;
+        S[q + ROT] += S[q + RV] * dt;
+        const g = Math.max(map.heightAt(x, z), 0) + 0.02;
+        if (y < g) {
+          y = g; vy = Math.abs(vy) * 0.15; vx *= 0.9; vz *= 0.9; S[q + RV] *= 0.9;
+          if (Math.random() < dt * ws * 0.12) { vy = rnd(1.5, 4.5); S[q + RV] = rnd(-16, 16); }
+        }
+      } else {
+        if (S[q + DRAG] !== drag) { drag = S[q + DRAG]; dr = Math.exp(-drag * dt); }   // (those beside each other mostly come of one recipe)
+        const grav = S[q + GRAV];
+        vx *= dr; vy *= dr; vz *= dr;
+        if (type === P_TYPE.SMOKE && !S[q + ADD]) { vx += (wx - vx) * wk * 0.7; vz += (wz - vz) * wk * 0.7; }
+        vy += grav * dt;
+        x += vx * dt; y += vy * dt; z += vz * dt;
+        S[q + ROT] += S[q + RV] * dt;
+        if (grav < -1 && type === P_TYPE.STREAK) { const g = map.heightAt(x, z); if (y < g) { y = g; vy *= -0.3; vx *= 0.5; vz *= 0.5; } }
+      }
+      S[q + X] = x; S[q + Y] = y; S[q + Z] = z; S[q + VX] = vx; S[q + VY] = vy; S[q + VZ] = vz;
+      pack(S, q, D, o); o += PART_STRIDE;   // (while its row is at hand)
     }
-    this.keepN = keepN; this.sceneN = sceneN;
-    if (gone) {   // the spent ones out in one pass, in order (a splice each was O(n) per particle; smoke draws in spawn order)
-      let j = 0;
-      for (const q of this.p) if (!q.gone) this.p[j++] = q;
-      this.p.length = j;
-    }
+    this.stale = false; this.keepN = keepN; this.sceneN = sceneN;
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i];
       d.life -= dt;
@@ -969,24 +1000,11 @@ export class Effects {
     for (let i = 0; i < 24; i++) if (this.craters[i * 4 + 3] > 0.25) this.craters[i * 4 + 3] -= dt * 0.004;
 
     // pack
-    const D = this.data;
-    let n = 0;
-    for (const q of this.p) {
-      const t = q.life / q.max;
-      const o = n * PART_STRIDE;
-      D[o] = q.x; D[o + 1] = q.y; D[o + 2] = q.z;
-      D[o + 3] = q.s0 + (q.s1 - q.s0) * (q.type === P_TYPE.SMOKE ? 1 - (1 - t) * (1 - t) : t);
-      D[o + 4] = q.c0[0] + (q.c1[0] - q.c0[0]) * t; D[o + 5] = q.c0[1] + (q.c1[1] - q.c0[1]) * t; D[o + 6] = q.c0[2] + (q.c1[2] - q.c0[2]) * t;
-      let a = q.a0 * (1 - t);
-      if (q.type === P_TYPE.FLAKE || q.type === P_TYPE.LEAF) a = q.a0 * Math.min(1, (1 - t) * 5, t * 12);
-      else if (q.type === P_TYPE.SMOKE) a = q.a0 * Math.min(1, t / Math.max(0.02, q.fadeIn || 0.08)) * (1 - t) * (1 - t * 0.3);
-      else if (q.type === P_TYPE.BEAM) a = q.a0;   // (laid again every frame: its strength mustn't depend on how far through its one frame it is)
-      D[o + 7] = a;
-      D[o + 8] = q.vx; D[o + 9] = q.vy; D[o + 10] = q.vz; D[o + 11] = q.stretch;
-      D[o + 12] = q.type; D[o + 13] = q.rot; D[o + 14] = q.seed; D[o + 15] = q.add;
-      n++;
-    }
-    this.count = n;
+    // the rubble's dust, spawned since; all of them again where one had to give way to it, or the rows were closed up under it
+    if (this.stale) o = 0;
+    for (let i = this.stale ? 0 : end; i < this.end; i++) if (!(F[i] & GONE)) { pack(S, i * ROW, D, o); o += PART_STRIDE; }
+    this.count = this.n;
+    if (this.end - this.n > 64 + (this.n >> 2)) this.close();
   }
 
   // Debris instances written into dyn box array; returns new count
@@ -994,13 +1012,13 @@ export class Effects {
     const m = this.m;
     for (const d of this.debris) {
       if (n >= cap) break;
-      const s = d.life < 1 ? d.life : 1;
+      const s = d.life < 1 ? d.life : 1, o = n++ * BOX_STRIDE;
+      if (d.lies && s === 1) { arr.set(d.lies, o); continue; }   // (come to rest: worked out once)
       mat4.compose(m, d.x, d.y - (1 - s) * 0.1, d.z, d.yaw, d.pitch, d.roll, d.sx, d.sy, d.sz);
       if (d.kx) for (let k = 0; k < 3; k++) m[4 + k] += m[k] * d.kx + m[8 + k] * d.kz;
-      const o = n * BOX_STRIDE;
       arr.set(m, o);
       arr[o + 16] = d.color[0]; arr[o + 17] = d.color[1]; arr[o + 18] = d.color[2]; arr[o + 19] = d.mat;
-      n++;
+      if (d.rest && s === 1) d.lies = arr.slice(o, o + BOX_STRIDE);
     }
     return n;
   }

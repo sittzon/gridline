@@ -627,7 +627,7 @@ export const PROGRAMS = {
   treeBake: [SH.TREE_VS, SH.TREE_FS, '#define BAKE\n'],
   needleGen: [SH.FS_TRI_VS, SH.NEEDLEGEN_FS],
   fieldGen: [SH.FS_TRI_VS, SH.FIELDGEN_FS],
-  groundGen: [SH.FS_TRI_VS, SH.GROUNDGEN_FS],
+  groundGen: [SH.FS_TRI_VS, SH.GROUNDGEN_FS], groundNormal: [SH.FS_TRI_VS, SH.GROUNDNORMAL_FS],
   // terrain variants: full or lite. Depot-pad decals (uPadCount: only the chunks round the bases) and rain puddles
   // (uPuddles) are in both, switched by uniforms: variants of their own had been four more programs to compile, 100-450
   // ms apiece at first use in Safari on a Mac, 170-250 on an iPhone. With puddles in it the full one measured no dearer
@@ -641,6 +641,7 @@ export const PROGRAMS = {
   // map's ground a seventh of its shading for being in the program, never run
   terrainNL: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_NOLAMPS\n'],
   terrainLiteNL: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n#define T_NOLAMPS\n'],
+  terrainPlain: [SH.TERRAIN_VS, SH.TERRAIN_PLAIN_FS],   // the first picture's on Direct3D, and till the ground for a map's land is in (groundFor)
   terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
   box: [SH.BOX_VS, SH.BOX_FS],
   boxD: [SH.BOX_VS, SH.DEPTH_FS],
@@ -714,22 +715,22 @@ const without = (table, names) => Object.fromEntries(Object.entries(table).filte
 // The programs that are mostly noise take it from a table on Direct3D (NOISE_T in shaders.js), whose compiler works through every hash
 // written out: on the GTX 1080 PC box took 15.5 s in place of 29.4, terrain 6.2 for 11.6, terrainLite 3.7 for 6.0, sheet 0.8 for 1.2
 const PARTS = SH.BOX_PARTS.map((_, i) => `box${i + 1}`), d3d = (gl) => /Direct3D/i.test(gpuString(gl));
-const TABLED = [...PARTS, 'boxLite', 'terrain', 'terrainLite', 'terrainNL', 'terrainLiteNL', 'skin', 'water', 'sheet'], TABLE_DEF = '#define NOISE_T\n';
-// There the first ground (terrainLite, any land's) has no HD textures in it, and the full one is made for the map's land alone (landPrograms), any
-// land's only for the level editor's overlays: 3.7 -> 2.9 s and 6.2 -> 4.2 on that PC
+const TABLED = [...PARTS, 'boxLite', 'terrain', 'terrainLite', 'terrainPlain', 'terrainNL', 'terrainLiteNL', 'skin', 'water', 'sheet'], TABLE_DEF = '#define NOISE_T\n';
+// There the first ground is a plain one of its own (terrainPlain, 1 s on that PC), and the full and the simple one are made for the map's land
+// alone (landPrograms: 6.2 -> 4.2 s), any land's only for the level editor's overlays
 const TOOLS = typeof document !== 'undefined' && document.querySelector?.('meta[name="gl-music"]')?.content === 'off', ownLand = (gl) => !TOOLS && d3d(gl);
-const tabled = (gl, T) => (d3d(gl) ? Object.fromEntries(Object.entries(T).map(([k, v]) => [k, TABLED.includes(k) ? [v[0], v[1], (v[2] || '') + TABLE_DEF + (k === 'terrainLite' && !TOOLS ? '#define NO_HD\n' : '')] : v])) : T);
+const tabled = (gl, T) => (d3d(gl) ? Object.fromEntries(Object.entries(T).map(([k, v]) => [k, TABLED.includes(k) ? [v[0], v[1], (v[2] || '') + TABLE_DEF] : v])) : T);
 const programTable = (gl) => {
-  const own = tabled(gl, without(PROGRAMS, [...(hidesUnseen(gl) ? ['boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS), ...(ownLand(gl) ? ['terrain'] : [])]));
+  const own = tabled(gl, without(PROGRAMS, [...(hidesUnseen(gl) ? ['boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS), ...(ownLand(gl) ? ['terrain', 'terrainLite'] : ['terrainPlain'])]));
   return gpuStepsFor(deviceClass(), gpuString(gl)).steps.some((st) => st[4]) ? own : without(own, SWAY);
 };
 // What the title's first picture draws with, handed over at page load; the rest once it's up (Renderer.moreShaders), so the wait for
 // it is for these alone. One left out by mistake costs a wait in the frame that uses it, no more. A phone's title is drawn at
 // the low preset
-const FIRST = ['leafGen', 'treeBake', 'needleGen', 'fieldGen', 'groundGen', 'terrain', 'terrainLite', 'terrainD', 'box', 'boxD', 'glass', 'sheet', 'tree', 'treeD', 'grassBake', 'grassGust', 'grassLite', 'water', 'sky', 'clouds', 'part', 'splat', 'down', 'up', 'comp', 'flag', 'flagD', 'skin', 'skinD'];
+const FIRST = ['leafGen', 'treeBake', 'needleGen', 'fieldGen', 'groundGen', 'groundNormal', 'terrain', 'terrainLite', 'terrainPlain', 'terrainD', 'box', 'boxD', 'glass', 'sheet', 'tree', 'treeD', 'grassBake', 'grassGust', 'grassLite', 'water', 'sky', 'clouds', 'part', 'splat', 'down', 'up', 'comp', 'flag', 'flagD', 'skin', 'skinD'];
 const FIRST_DESKTOP = ['grass', 'treeV', 'grassV', 'taa', 'ao', 'aoApply', 'partDown', 'partUp', 'rays', 'sunVis'];
 const NOT_ON_PHONES = ['beams', 'beamsApply', 'cone', 'taa'];   // (nor on tablets: made should one be used after all, TAA picked by hand)
-const LANDS = ['terrainNL', 'terrainLiteNL'], landNum = (v) => (+v || 0).toFixed(4);
+const LANDS = ['terrainNL', 'terrainLiteNL'], LITES = ['terrainLite', 'terrainLiteNL'], landNum = (v) => (+v || 0).toFixed(4);
 const landDef = (P) => `#define LAND\n#define L_SNOW ${landNum(P.snow)}\n#define L_SNOWLINE ${landNum(P.snowLine)}\n#define L_SAND ${landNum(P.sand)}\n#define L_ROCKY ${landNum(P.rocky)}\n`;
 const laterShader = (name) => !FIRST.includes(name) && (deviceClass() !== 'desktop' || !FIRST_DESKTOP.includes(name));
 // Not Apple's: a driver may compile them one after another with the page standing still (Linux: 7-18 s), so they're handed over in lots as it
@@ -738,7 +739,13 @@ const laterShader = (name) => !FIRST.includes(name) && (deviceClass() !== 'deskt
 // 4-core CPU) box alone took 29 s, terrain 12, terrainLite 6, no other over 2: all at once, the first picture had come after 49
 const LIGHT = [...FIRST.filter((k) => k !== 'terrain' && k !== 'box'), 'boxLite', 'sunVis'], FULLER = ['box', ...PARTS, 'terrain', ...FIRST_DESKTOP, 'beams', 'beamsApply', 'cone'];
 const LIGHT_OVER = 15000;
-const lots = (gl) => (hidesUnseen(gl) ? null : { first: LIGHT, then: deviceClass() === 'desktop' ? ['box', ...PARTS, 'terrain', ...FIRST_DESKTOP] : ['box', ...PARTS, 'terrain'] });
+// Direct3D compiles beside the page, on threads Chrome needs for its own drawing too: half the cores' worth at a time, the longest first.
+// SOON: what the first picture does without there, begun as it's being made: the soldiers' and vehicles' programs, 2.5 s of compiling that all else had waited
+// behind, have nothing to draw till the models are down (whenIn), and the flags, panes and particles come a moment later (lacking)
+const SOON = ['flag', 'flagD', 'sheet', 'skin', 'skinD', 'part', 'glass'];
+const atOnce = (gl) => (d3d(gl) ? clamp((navigator.hardwareConcurrency || 4) >> 1, 2, 6) : 0);
+const LONGEST = ['terrainLite', 'water', 'terrainPlain', 'boxLite', 'comp', 'tree', 'groundGen'];   // (1.1 s down to 0.7 on that PC, no other over 0.4)
+const lots = (gl) => (hidesUnseen(gl) ? null : { beside: atOnce(gl), first: d3d(gl) ? [...LONGEST, ...LIGHT.filter((k) => !LONGEST.includes(k) && !SOON.includes(k))] : LIGHT, then: [...(d3d(gl) ? SOON : []), 'box', ...PARTS, 'terrain', ...(deviceClass() === 'desktop' ? FIRST_DESKTOP : [])] });
 // (`all`: every one at once - the graphics made again in the middle of a match, whose next frame uses most of them; but a phone's still not those it never draws with)
 export const startShaders = (canvas, all = false, wait = null) => startPrograms(canvas, programTable, { head: SH.withHead, wait, lots: all ? null : lots, later: all ? (name) => LANDS.includes(name) || deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
 export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)
@@ -894,9 +901,13 @@ export class Renderer {
 
     this.programs = early?.programs || makePrograms(gl, programTable(gl), SH.withHead);
     this.hand = early?.hand || null;
+    this.turns = d3d(gl) ? 3 : 1; this.often = this.turns > 1 ? gl.STATIC_DRAW : gl.DYNAMIC_DRAW;   // (sendOver)
+    this.beside = d3d(gl); this.many = atOnce(gl) || 2; this.own = ownLand(gl);   // (many: programs compiling at a time off live play; own: the ground made for each land)
+    this.lacks = true;   // (some passes' programs may not be in yet: lacking)
     this.light = !!this.hand?.slow;   // (drawn light until the rest of the programs are in: see LIGHT)
     {   // (everything drawn with box goes by the table)
-      const P = this.programs, lite = P.boxLite; this.fuller = Object.fromEntries(FULLER.filter((k) => P[k]).map((k) => [k, P[k]])); delete P.boxLite;
+      const P = this.programs, lite = P.boxLite; this.fuller = Object.fromEntries((this.beside ? [...SOON, ...FULLER] : FULLER).filter((k) => P[k]).map((k) => [k, P[k]]));   // (what the light picture lacks)
+      delete P.boxLite;
       this.parted = !P.box; this.wholeBox = P.box || new BoxParts(PARTS.map((k) => P[k]));
       this.setBox(this.light && lite ? lite : this.wholeBox);
     }
@@ -923,11 +934,10 @@ export class Renderer {
     if (d === this._land) return;
     this._land = d; this._wanted = null; this._allBegun = false;
     Object.assign(this.programs, this.landMade(d));
-    if (this.light && !this.fuller.terrain && this.programs.terrain) this.fuller = { terrain: this.programs.terrain, ...this.fuller };   // (first: the longest)
   }
   landMade(d) {
     const made = this.lands ||= new Map(), out = {};
-    for (const k of ownLand(this.gl) ? ['terrain', ...LANDS] : LANDS) {
+    for (const k of ownLand(this.gl) ? ['terrain', 'terrainLite', ...LANDS] : LANDS) {
       const [vs, fs, own] = tabled(this.gl, { [k]: PROGRAMS[k] })[k];
       let p = made.get(k + d);
       if (!p) { p = new Program(this.gl, vs, fs, own + d, SH.withHead, true); p.name = k; made.set(k + d, p); }
@@ -939,8 +949,42 @@ export class Renderer {
   // as the round starts (moreShaders)
   landAhead({ biome: b, coast }) {
     const B = biome(b), d = landDef({ snow: B.snow, snowLine: B.snowLine, sand: B.sand, rocky: coast ? 1 : 0 });
-    if (d !== this._land) this.ahead = this.landMade(d);
+    if (d !== this._land) { const made = this.landMade(d); this.ahead = this.needsLite() ? made : without(made, LITES); }
   }
+  // the simple ground, 2 s of Direct3D's compiler for each of its two: there only once it's what the settings ask for (relief 5 on)
+  needsLite() { return !this.beside || !!this.wantsLite; }
+  // the ground that draws where lamps reach and till the one without them is in: the one asked for, the other should that be in
+  // already, else the plain one
+  groundFor(lite) {
+    const P = this.programs, a = lite ? P.terrainLite : P.terrain, b = lite ? P.terrain : P.terrainLite;
+    if (!this.own) return a || b;
+    return a && this.settled(a) ? a : b && this.settled(b) ? b : P.terrainPlain;
+  }
+  // For a benchmark, which times the simple ground against the full one: both made and drawn with from the next frame on, not once wanted
+  async everyGround() {
+    if (!this.own) return;
+    this.landPrograms();
+    const names = ['terrain', ...LITES];
+    for (const k of names) this.programs[k].start();
+    await this.whenIn(...names);
+    for (const k of names) this.programs[k].waited = NL_WAIT;
+  }
+  // whether p is one of those the light picture does without for now (never waited for)
+  toComeIs(p) { return Object.values(this.fuller).includes(p) || !!this.own && (p === this.programs.terrain || p === this.programs.terrainLite); }
+  // The passes whose program isn't in yet, left out till it is: a frame that used one would wait for it
+  lacking() {
+    const P = this.programs, no = (k) => !!P[k] && !P[k].ready(), out = {};
+    if (no('flag')) out.flagCloths = true;
+    if (no('glass')) out.glass = true;
+    if (no('part')) out.particles = true;
+    if (no('rain')) out.rain = true;
+    if (no('decal')) out.decals = true;
+    for (const k in out) return out;
+    this.lacks = false; return null;
+  }
+  // Resolves once these programs are in: what only they draw (the soldiers, the models on a texture sheet) is put in then, what
+  // stands in for it drawn meanwhile
+  async whenIn(...names) { while (names.some((k) => this.programs[k] && !this.programs[k].ready())) await new Promise(requestAnimationFrame); }
   // whether to draw with p, which was made after the first picture: drawn with once already, off live play (prewarm), or ready for
   // NL_WAIT frames without such a moment
   settled(p) { return p.used || (p.ready() && (p.waited = (p.waited || 0) + 1) > NL_WAIT); }
@@ -970,18 +1014,24 @@ export class Renderer {
     if (this.light) {
       // (each first draw and the targets made again are a stop of their own: off live play, or once they've been ready LIGHT_OVER ms)
       // Off live play each has been drawn with once before, a frame each (prewarm): all in the first whole frame, that took a second
-      const late = this.fullAt && performance.now() - this.fullAt > LIGHT_OVER, here = (p) => p.ready() && (late || calm && p.used), all = Object.values(this.fuller);
+      const late = this.fullAt && performance.now() - this.fullAt > LIGHT_OVER, here = (p) => p.ready() && (late || calm && p.used), ground = this.own ? this.programs[this.wantsLite ? 'terrainLite' : 'terrain'] : null, all = Object.values(this.fuller);
+      if (ground) all.push(ground);
       if (this.programs.box !== this.wholeBox && (this.wholeBox.parts || [this.wholeBox]).every(here)) this.setBox(this.wholeBox);
       if (all.every((p) => p.ready())) this.fullAt ??= performance.now();
       if (all.every(here)) { this.light = false; this.applyQuality(); }
+      this.toCome = ground ? { ground, ...this.fuller } : this.fuller;   // (the ground first: the longest)
     }
     if (this.hand?.held && !calm) return;
-    if (this._allBegun) { if (this.ahead && !startNext(this.ahead, 1)) this.ahead = null; return; }
-    if (this.light) {
-      startNext(this.fuller, this.hand.held ? 1 : 2); return;
+    if (this._allBegun) {
+      if (this.ahead && !startNext(this.ahead, 1)) this.ahead = null;
+      if (this.needsLite()) for (const k of LITES) { const p = this.programs[k]; if (p && !p.begun) { p.start(); break; } }
+      return;
     }
-    this._wanted ||= deviceClass() === 'desktop' ? this.programs : without(this.programs, NOT_ON_PHONES);
-    this._allBegun = !startNext(this._wanted, all ? Infinity : this.hand?.held ? 1 : 2);
+    const most = this.hand?.held ? 1 : calm ? this.many : 2;
+    if (this.light) { startNext(this.toCome, !this.shown && this.beside ? 2 : most); return; }   // (the first picture still to come: its own work wants the others)
+    // (beside the page, the ground without the lamps last: it saves a GTX 1080 0.1-0.2 ms a frame, and is 3 s of compiling)
+    this._wanted ||= this.beside ? { ...without(this.programs, this.own ? [...LANDS, 'terrainLite'] : LANDS), terrainNL: this.programs.terrainNL } : deviceClass() === 'desktop' ? this.programs : without(this.programs, NOT_ON_PHONES);
+    this._allBegun = !startNext(this._wanted, all ? Infinity : most);
   }
   // the uniforms of the programs compiled so far asked for (Program.learn), `ms` of it at a time: true while there are more
   learnSome(ms = 6) {
@@ -1038,7 +1088,7 @@ export class Renderer {
     Object.defineProperty(P, 'box', { value: p, enumerable: !p.parts, configurable: true, writable: true });
     if (p !== W && !W.parts) P.whole = W; else delete P.whole;   // (under boxLite, the one to come: in the table, so prewarm draws with it once)
   }
-  programsReady() { return this._allReady ||= this.light ? LIGHT.every((k) => !this.programs[k] || this.programs[k].ready()) && this.programs.box.ready() : programsReady(this.programs); }
+  programsReady() { return this._allReady ||= this.light ? this.hand.first.every((k) => !this.programs[k] || this.programs[k].ready()) && this.programs.box.ready() : programsReady(this.programs); }
   pendingPrograms() {   // (the names still compiling, for telemetry; under the light picture `box` is boxLite, and the one still to come is in fuller)
     const all = this.light ? { ...this.programs, ...this.fuller } : this.programs;
     return Object.keys(all).filter((k) => all[k]?.begun && !all[k].ready());
@@ -1279,6 +1329,7 @@ export class Renderer {
     this.programs.skinD ||= new Program(gl, SH.SKIN_VS, SH.SKIN_DEPTH_FS, '', SH.withHead);
     this.programs.skin.name ||= 'skin'; this.programs.skinD.name ||= 'skinD';
     const classes = await this.uploadCharClasses(data);
+    await this.whenIn('skin', 'skinD');
     this.setAniso();
     this.finishing = this.finishCharMaps(classes, data.maps, data.due);   // (not waited for: they draw meanwhile)
     this.chars = { classes, nb: data.nb, rows: 64 };
@@ -1377,6 +1428,7 @@ export class Renderer {
     // upscale) sets them directly
     const up = this.noTaa ? 0 : aa === 'taa' ? 1 : aa === 'taaUp' ? 1.5 : !aa || aa === 'both' ? this.stepUp || 0 : 0;
     if (!this.taaDev) { this.taa = up > 0; this.upscale = up || 1; }
+    this.wantsLite = !!q.terrainLite;   // (needsLite)
     if (this.light) { q.terrainLite = true; q.rays = 0; if (!this.taaDev) this.taa = false; }   // (none of the programs still to come: see LIGHT)
     if (this.taa) q.msaa = 0;
     return q;
@@ -1472,7 +1524,7 @@ export class Renderer {
   // Direct3D 11: 20-30 s for `box` on a cold load), so off live play it waits for a later frame instead.
   prewarm(onlyReady = false) {
     if (!this.sceneFbo || !this.fsTri) return null;
-    const name = Object.keys(this.programs).find((k) => this.programs[k]?.begun && !this.programs[k].used && (!onlyReady && !(this.light && FULLER.includes(k) && (k !== 'box' || this.programs.box === this.wholeBox)) || this.programs[k].ready()));   // (the light picture never waits for what it does without)
+    const name = Object.keys(this.programs).find((k) => this.programs[k]?.begun && !this.programs[k].used && (!onlyReady && !(this.light && this.toComeIs(this.programs[k])) || this.programs[k].ready()));   // (the light picture never waits for what it does without)
     if (!name) return null;
     const p = this.programs[name];
     const gl = this.gl;
@@ -1524,8 +1576,8 @@ export class Renderer {
     const mkBoxVAO = (capacity, shape = 0, shareIb = null, sb = shapeBufs[shape]) => {   // shareIb: draw another list's instances with this geometry
       const vao = mkVAO(); vao.layout = sb.stride + (sb.quant ? 100 : 0);   // (rehearse.js)
       gl.bindBuffer(gl.ARRAY_BUFFER, sb.vb);
-      if (sb.quant) {   // (a quantized Blender mesh: quantizeMesh)
-        for (const [loc, n, type, off] of [[0, 3, gl.SHORT, 0], [1, 3, gl.BYTE, 8], [7, 1, gl.BYTE, 11], [8, 2, gl.UNSIGNED_SHORT, 12]]) { if (off >= sb.stride) continue; gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, true, sb.stride, off); gl.vertexAttribDivisor(loc, 0); }   // (8: its place on its texture sheet, if it has one)
+      if (sb.quant) {   // (a quantized Blender mesh: quantizeMesh. Positions and normals read as four numbers, the shader taking three: Direct3D has no format of three shorts or bytes, and the browser made a copy of each mesh in one that it has, at its first draw)
+        for (const [loc, n, type, off] of [[0, 4, gl.SHORT, 0], [1, 4, gl.BYTE, 8], [7, 1, gl.BYTE, 11], [8, 2, gl.UNSIGNED_SHORT, 12]]) { if (off >= sb.stride) continue; gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, true, sb.stride, off); gl.vertexAttribDivisor(loc, 0); }   // (8: its place on its texture sheet, if it has one)
       } else {
         attr(0, 3, sb.stride, 0); attr(1, 3, sb.stride, 12);
         if (sb.stride >= 28) attr(7, 1, sb.stride, 24); else gl.disableVertexAttribArray(7);
@@ -1533,11 +1585,11 @@ export class Renderer {
       }
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sb.ib);
       let ib = shareIb;
-      if (ib) gl.bindBuffer(gl.ARRAY_BUFFER, ib); else ib = buf(new Float32Array(capacity * BOX_STRIDE).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+      if (ib) gl.bindBuffer(gl.ARRAY_BUFFER, ib); else ib = buf(capacity * BOX_STRIDE * 4, gl.ARRAY_BUFFER, this.often);
       for (let i = 0; i < 4; i++) attr(2 + i, 4, BOX_STRIDE * 4, i * 16, 1);
       attr(6, 4, BOX_STRIDE * 4, 64, 1);
       gl.bindVertexArray(null);
-      return { vao, ib, capacity, count: 0, shape, idxCount: sb.count, quant: sb.quant || NO_QUANT, sheet: sb.sheet || null, stripe: sb.stripe || 0, camo: sb.camo || 1, gear: sb.gear || 0 };
+      return { vao, ib, geo: sb, half: null, low: null, capacity, count: 0, shape, idxCount: sb.count, quant: sb.quant || NO_QUANT, sheet: sb.sheet || null, stripe: sb.stripe || 0, camo: sb.camo || 1, gear: sb.gear || 0 };
     };
     this.shapeBufs = shapeBufs;
     this.cornerBufs = [false, true].map((shared) => { const geo = cornerGeometry(shared); return { vb: buf(geo.verts), ib: buf(geo.idx, gl.ELEMENT_ARRAY_BUFFER), count: geo.idx.length, stride: 24 }; });   // (boxCorner)
@@ -1587,20 +1639,19 @@ export class Renderer {
       const cap = 1;
       const meshes = [0, 1, 2].map((lod) => {
         const geo = lod === 2 ? billboard(type) : foliageGeometry(type, 7 + type, lod);
-        const vao = mkVAO();
-        const vb = buf(geo); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32);
-        const data = new Float32Array(cap * TREE_STRIDE);
-        const ib = buf(data.byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
-        attr(4, 4, TREE_STRIDE * 4, 0, 1); attr(5, 4, TREE_STRIDE * 4, 16, 1);
-        // and the shadow pass's instances in a buffer of their own (sib, svao, scount): culled into the one buffer, the
+        const vb = buf(geo), data = new Float32Array(cap * TREE_STRIDE);
+        const over = (bytes) => {   // (a buffer of instances and the vertex array that draws them with this mesh)
+          const vao = mkVAO();
+          gl.bindBuffer(gl.ARRAY_BUFFER, vb); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32);
+          const ib = buf(bytes, gl.ARRAY_BUFFER, this.often);
+          attr(4, 4, TREE_STRIDE * 4, 0, 1); attr(5, 4, TREE_STRIDE * 4, 16, 1);
+          gl.bindVertexArray(null);
+          return { vao, ib };
+        };
+        // the shadow pass's instances in a buffer of their own (shadow, scount): culled into the one buffer, the
         // main pass's cull wrote over the instances the shadow pass had just drawn from - a tiled GPU's driver (Safari on
         // Metal) waits for those draws or copies the buffer, every frame
-        const svao = mkVAO();
-        gl.bindBuffer(gl.ARRAY_BUFFER, vb); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32);
-        const sib = buf(data.byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
-        attr(4, 4, TREE_STRIDE * 4, 0, 1); attr(5, 4, TREE_STRIDE * 4, 16, 1);
-        gl.bindVertexArray(null);
-        return { vao, ib, svao, sib, data, verts: geo.length / 10, count: 0, scount: 0 };
+        return { ...over(data.byteLength), over, shadow: { ...over(data.byteLength), over }, data, verts: geo.length / 10, count: 0, scount: 0 };
       });
       return { type, list: [], meshes };
     });
@@ -1640,19 +1691,20 @@ export class Renderer {
     gl.bindVertexArray(null);
 
     const quad = new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]);
-    this.parts = { vao: mkVAO(), capacity: 7000 };
-    buf(quad); attr(0, 2, 8, 0);
-    this.parts.ib = buf(new Float32Array(this.parts.capacity * PART_STRIDE).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
-    for (let i = 0; i < 4; i++) attr(1 + i, 4, PART_STRIDE * 4, i * 16, 1);
-    gl.bindVertexArray(null);
+    const partOver = (bytes) => {
+      const vao = mkVAO();
+      buf(quad); attr(0, 2, 8, 0);
+      const ib = buf(bytes, gl.ARRAY_BUFFER, this.often);
+      for (let i = 0; i < 4; i++) attr(1 + i, 4, PART_STRIDE * 4, i * 16, 1);
+      gl.bindVertexArray(null);
+      return { vao, ib };
+    };
+    const partList = (capacity) => ({ ...partOver(capacity * PART_STRIDE * 4), over: partOver, capacity });
+    this.parts = partList(7000);
     // the first-person weapon's particles (its muzzle flash and smoke, f.vmParts: 64 at most) in a buffer of their own:
     // written over the start of the world's particle buffer after the world's particles had been drawn from it, a
     // tiled GPU's driver (Safari on Metal) had to wait for those draws or copy the buffer, every frame with a shot in it
-    this.vmPartsGL = { vao: mkVAO(), capacity: 64 };
-    buf(quad); attr(0, 2, 8, 0);
-    this.vmPartsGL.ib = buf(this.vmPartsGL.capacity * PART_STRIDE * 4, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
-    for (let i = 0; i < 4; i++) attr(1 + i, 4, PART_STRIDE * 4, i * 16, 1);
-    gl.bindVertexArray(null);
+    this.vmPartsGL = partList(64);
 
     this.rainVAO = mkVAO();
     buf(quad); attr(0, 2, 8, 0);
@@ -1665,7 +1717,7 @@ export class Renderer {
     for (let k = 0; k < 3; k++) {
       const vao = mkVAO();
       gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf); attr(0, 2, 8, 0);
-      const ib = buf(new Float32Array(DECAL_MAX * 12).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+      const ib = buf(DECAL_MAX * 48, gl.ARRAY_BUFFER, this.often);
       for (let i = 0; i < 3; i++) attr(1 + i, 4, 48, i * 16, 1);
       this.decals.sets.push({ vao, ib });
     }
@@ -1689,6 +1741,7 @@ export class Renderer {
     const gl = this.gl, ids = this.meshIds || (this.meshIds = {});
     let batchStart = performance.now();
     const fresh = [];
+    if (Object.values(meshes).some((m) => m.sheet)) await this.whenIn('sheet');
     for (const [name, mesh] of Object.entries(meshes)) {
       gl.bindVertexArray(null);
       const vb = gl.createBuffer(), ib = gl.createBuffer(), q = mesh.gpu ? mesh.gpu() : QUANT_MESHES ? quantizeMesh(mesh) : null, idx = mesh.idx;   // (gpu: from a pack, decoded now)
@@ -1745,7 +1798,7 @@ export class Renderer {
     set.capacity = count; set.lastN = -1;   // (made anew: nothing in it, uploadInstances)
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, set.ib);
-    gl.bufferData(gl.ARRAY_BUFFER, count * BOX_STRIDE * 4, gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, count * BOX_STRIDE * 4, this.often);
   }
 
   prepareProps() {
@@ -1785,13 +1838,13 @@ export class Renderer {
         // every field the client gives a tree, in one order (knocked down: fallV, bounced; alight: fire; culled: near),
         // so each group has one or two shapes (skirt trees lack boxId) - added as they came, it had five, and
         // cullFoliageMain kept being thrown away for it ('wrong map')
-        t.fallDir = 0; t.fallTarget = 0; t.fall = 0; t.burn = 0; t.fallV = 0; t.bounced = false; t.fire = null; t.near = false; t.level = 1; t.folSeen = -1;
+        t.fallDir = 0; t.fallTarget = 0; t.fall = 0; t.burn = 0; t.fallV = 0; t.bounced = false; t.fire = null; t.near = false; t.level = 1; t.folSeen = -1; t.cell = null;
       }
       for (const mesh of meshes) {
         mesh.count = 0; mesh.scount = 0;
         if (mesh.data.length >= list.length * TREE_STRIDE) continue;
         mesh.data = new Float32Array(list.length * TREE_STRIDE);
-        for (const b of [mesh.ib, mesh.sib]) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, mesh.data.byteLength, gl.DYNAMIC_DRAW); }
+        for (const b of [mesh.ib, mesh.shadow.ib]) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, mesh.data.byteLength, this.often); }
       }
     }
     this.falling.clear();
@@ -2345,19 +2398,23 @@ export class Renderer {
   // Tileable ground detail (normal, tone, stones), baked once; mipmapped + anisotropic for grazing views.
   bakeGroundDetail() {
     const gl = this.gl, S = 512;
-    const prog = this.bakeProgram('groundGen');
+    const gen = this.bakeProgram('groundGen'), prog = this.bakeProgram('groundNormal'), raw = gl.createTexture();   // (raw: its height, in two channels)
+    gl.bindTexture(gl.TEXTURE_2D, raw); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, S, S);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     this.detailTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.detailTex);
     gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(S)) + 1, gl.RGBA8, S, S);
     const fbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.detailTex, 0);
     gl.viewport(0, 0, S, S);
-    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-    prog.use();
-    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.deleteFramebuffer(fbo); gl.deleteProgram(prog.p);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(this.fsTri); gl.activeTexture(gl.TEXTURE0);
+    for (const [p, from, to] of [[gen, null, raw], [prog, raw, this.detailTex]]) {
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, to, 0);
+      p.use(); gl.bindTexture(gl.TEXTURE_2D, from); if (from) p.i('uGen', 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fbo); gl.deleteTexture(raw); gl.deleteProgram(gen.p); gl.deleteProgram(prog.p);
     gl.bindTexture(gl.TEXTURE_2D, this.detailTex);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -2506,11 +2563,14 @@ export class Renderer {
   fellTree(boxId, dir, instant = false, push = 1.2) {
     const t = this.treeByBox.get(boxId);
     if (!t || t.fallTarget) return false;
-    t.fallTarget = 1.48 + (t.seed - 0.5) * 0.1; t.fallDir = dir; t.fallV = push; t.bounced = false;
+    t.fallTarget = 1.48 + (t.seed - 0.5) * 0.1; t.fallDir = dir; t.fallV = push; t.bounced = false; this.treeTouched(t);
     if (instant) t.fall = t.fallTarget; else this.falling.add(t);
     return true;
   }
-  resetTrees() { for (const f of this.foliage) for (const t of f.list) { t.fall = 0; t.fallTarget = 0; t.burn = 0; t.fire = null; } this.falling.clear(); }
+  resetTrees() { for (const f of this.foliage) for (const t of f.list) { t.fall = 0; t.fallTarget = 0; t.burn = 0; t.fire = null; } for (const f of this.foliage) f.cellsOf = null; this.falling.clear(); }
+  // Felled, alight or burnt: its cell's trees are gone through one by one from then on (cullFoliageMain). To be told of any
+  // change to a tree that shows
+  treeTouched(t) { if (t.cell) t.cell.touched = true; }
 
   // The static world as instance lists: buildings and other boxes sorted into 32 m cells (cullStatic draws the cells
   // in view, cullStaticShadow those under the shadow camera), sandbags, glass, props. Called on every change to what
@@ -3766,8 +3826,7 @@ export class Renderer {
   drawParticles(parts, cam) {
     const gl = this.gl, P = this.programs, sk = this.skip || {};
     const pc = Math.min(parts.count, this.parts.capacity);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, parts.data, 0, pc * PART_STRIDE);
+    this.sendOver(this.parts, parts.data, pc * PART_STRIDE, this.parts.capacity * PART_STRIDE * 4);
     const box = this.halfParticles !== false && !this.light && !sk.partFull && this.halfPart ? this.softCover(parts.data, pc, cam) : null;
     P.part.use(); this.setCommon(P.part, this.viewProj); P.part.f('uPartCap', this.q.partCap || 0).f('uPxK', 2 * Math.tan(cam.fov / 2) / Math.max(1, this.h));
     P.part.v3('uCamRight', this.camRight).v3('uCamUp', this.camUp);
@@ -4006,7 +4065,27 @@ export class Renderer {
       for (i = 0; i < n; i++) L[i] = data[i];
       target.lastN = n;
     } else target.lastN = -1;
-    gl.bindBuffer(gl.ARRAY_BUFFER, target.ib);
+    this.sendOver(target, data, n, target.capacity * BOX_STRIDE * 4);
+  }
+  // `n` floats of `data` into a list's instance buffer (o: { vao, ib, over }, of `size` bytes). On Direct3D (turns: 3) into the
+  // next of three made the first time each is wanted, its vertex array - and those of the list's other meshes over it, half and
+  // low - with it: there the browser copies a buffer marked as changing often anew at every draw, one attribute after the other,
+  // through one scratch buffer of 1 MB (~0.5 MB a frame sent, ~4 MB copied, a town's boxes drawn six times); one marked as
+  // lasting it draws from as it is, but writing into the one the last frames drew from may wait for them
+  sendOver(o, data, n, size) {
+    const gl = this.gl;
+    if (this.turns > 1) {
+      const T = o.turn || (o.turn = { at: -1, sets: [] }), S = T.sets;
+      if (T.at >= 0) {   // (its first buffer, new: nothing drawn from it yet)
+        const was = S[T.at] || (S[T.at] = {}); was.vao = o.vao; was.ib = o.ib; was.half = o.half; was.low = o.low; was.size = size;
+        T.at = (T.at + 1) % this.turns;
+        let to = S[T.at];
+        if (!to) { to = S[T.at] = o.over ? o.over(size) : this.makeBoxSet(o.capacity, o.shape, null, o.geo); to.size = size; }
+        else if (to.size < size) { gl.bindBuffer(gl.ARRAY_BUFFER, to.ib); gl.bufferData(gl.ARRAY_BUFFER, size, this.often); }   // (the list has grown since)
+        o.vao = to.vao; o.ib = to.ib; if (!o.over) { o.half = to.half; o.low = to.low; }
+      } else T.at = 0;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, o.ib);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n);
   }
 
@@ -4199,22 +4278,31 @@ export class Renderer {
 
   // fill foliage instance buffers; mode 'main' (frustum+distance, near/far LOD) or 'shadow' (LOD mesh around shadow centre)
   // the main pass's trees and bushes: those in view, the largest on screen at the near mesh (TREE_NEAR_K)
-  cullFoliageMain() {
-    const gl = this.gl, cam = this.cullPos || this.camPos, ring = !!this.skip?.treeLodRing;
+  // Most of what's in view stands far off, as pictures, and stays so from frame to frame: a cell with nothing but such trees
+  // (all too small for any other mesh, none felled or burnt, none still changing) is copied whole from its block, none of
+  // them looked at (`quick`: the last frame it was; the trees are told when they're next gone through one by one, so
+  // none jumps). Well under the size last frame's near trees began at; onebyone: that has fallen past it, no such cells this frame
+  cullFoliageMain(onebyone = false) {
+    const cam = this.cullPos || this.camPos, ring = !!this.skip?.treeLodRing;
     const pk = this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2)), lodDist = this.q.lodDist, tiny = this.q.treeTiny || 0;
     const V = this.folVis || (this.folVis = { t: [], g: [], s: new Float32Array(1024), e: new Float32Array(1024), far: new Uint8Array(1024), sort: new Float32Array(1024) });
-    let n = 0;
+    let n = 0, nq = 0; const at = (this.folFrame || 0) + 1, was = this.folCut || (this.folCut = [0, 0]), left = [0, 0], Q = this.folQuick || (this.folQuick = []);
     for (let g = 0; g < this.foliage.length; g++) {   // what's in view, with its size on screen
       const f = this.foliage[g];
       const maxD = (f.type === 3 ? this.q.bushDist : this.q.treeDist) * (1 + this.overhead * 1.5);
       const cells = f.cellsOf === f.list ? f.cells : this.foliageCells(f);
-      const maxD2 = maxD * maxD, whole = ring ? maxD : maxD * (1 - TREE_EDGE);   // (whole: up to where they stand with all their cards)
+      const bush = f.type === 3 ? 1 : 0, small = bush ? tiny * 0.4 : tiny, maxD2 = maxD * maxD, whole = ring ? maxD : maxD * (1 - TREE_EDGE);   // (whole: up to where they stand with all their cards)
       for (const C of cells) {
         const cx = C.x - cam[0], cz = C.z - cam[2], cd = Math.sqrt(cx * cx + cz * cz);
         if (cd > maxD + C.r) continue;   // (a whole cell out of reach or out of view)
         if (!this.sphereVisible(C.x, C.y, C.z, C.r) || this.landHides(C, cam, C.reach)) continue;
         // a cell wholly in the frustum and wholly in reach: none of its trees needs testing on its own (squared distances
         // where one does: Math.hypot twice and a frustum test a tree, every frame, had been most of r.foliage)
+        if (!C.touched && !onebyone && !ring) {
+          const d = Math.max(1, cd - C.rXZ), px = C.big * pk / d, s = px < TREE_NEAR_MIN_PX ? 0 : px;   // (the most any of them can be: none is a near one)
+          if (px < small && cam[1] - C.low < 1.7 * d && s < was[bush] * 0.85 && (C.quick === at - 1 || this.allFar(C, at - 1))) { if (s > left[bush]) left[bush] = s; Q[nq++] = f; Q[nq++] = C; Q[nq++] = cd + C.rXZ < whole ? 0 : maxD; continue; }
+        }
+        if (C.quick === at - 1) for (const t of C.list) { t.level = 2; t.near = false; t.folSeen = at - 1; }
         const inside = this.sphereInside(C.x, C.y, C.z, C.rIn), near = cd + C.rXZ < whole;
         for (const t of C.list) {
           const tx = t.x - cam[0], tz = t.z - cam[2], d2 = tx * tx + tz * tz, hh = t.h * 0.55;
@@ -4229,7 +4317,7 @@ export class Renderer {
             s = px < TREE_NEAR_MIN_PX ? 0 : t.near ? px * TREE_NEAR_KEEP : px;
             // (not from high over it, nor one burning, whose leaves go card by card; past the size by an eighth before it
             // goes back)
-            if (px < (f.type === 3 ? tiny * 0.4 : tiny) * (t.level > 1.5 ? 1.12 : 1) && -ty < 1.7 * Math.sqrt(d2) && !t.burn && !t.fire) far = 1;
+            if (px < small * (t.level > 1.5 ? 1.12 : 1) && -ty < 1.7 * Math.sqrt(d2) && !t.burn && !t.fire) far = 1;
           }
           if (n >= V.s.length) { const s2 = new Float32Array(V.s.length * 2), e2 = new Float32Array(s2.length); far = new Uint8Array(s2.length); s2.set(V.s); e2.set(V.e); far.set(V.far); V.s = s2; V.e = e2; V.far = far; V.sort = new Float32Array(s2.length); }
           V.t[n] = t; V.g[n] = g; V.s[n] = s; V.e[n] = edge; V.far[n] = far; n++;
@@ -4237,12 +4325,14 @@ export class Renderer {
       }
     }
     const N = Math.max(TREE_NEAR_LEAST, Math.round(TREE_NEAR_K * lodDist * lodDist));
-    const treeCut = ring ? 1 : this.foliageCut(V, n, false, N), bushCut = ring ? 1 : this.foliageCut(V, n, true, Math.round(N * 0.5));
+    const treeCut = ring ? 1 : this.foliageCut(V, n, false, N, was[0] * 0.8), bushCut = ring ? 1 : this.foliageCut(V, n, true, Math.round(N * 0.5), was[1] * 0.8);
+    if (nq && (treeCut < left[0] || bushCut < left[1])) { was[0] = treeCut; was[1] = bushCut; return this.cullFoliageMain(true); }
+    was[0] = treeCut; was[1] = bushCut;
     for (const f of this.foliage) for (const m of f.meshes) m.count = 0;
     // (by the clock on the wall, not the game's: a benchmark holds that still; a slow frame no more than 50 ms of it. A
     // tree that wasn't in view the frame before has its mesh at once)
-    const now = performance.now(), step = Math.min(50, now - (this.folAt || 0)) / TREE_SWAP, at = this.folFrame = (this.folFrame || 0) + 1;
-    this.folAt = now;
+    const now = performance.now(), step = Math.min(50, now - (this.folAt || 0)) / TREE_SWAP;
+    this.folAt = now; this.folFrame = at;
     for (let i = 0; i < n; i++) {
       const t = V.t[i], f = this.foliage[V.g[i]], toNear = V.s[i] >= (f.type === 3 ? bushCut : treeCut) && V.s[i] > 0, want = toNear ? 0 : V.far[i] ? 2 : 1;
       t.near = toNear;
@@ -4254,52 +4344,63 @@ export class Renderer {
       if (k > 0) this.layTree(f.meshes[L + 1], t, V.e[i] * Math.min(1, k / 0.6));
       V.t[i] = null;   // (no reference kept past the frame)
     }
-    for (const f of this.foliage) for (const m of f.meshes) if (m.count) { gl.bindBuffer(gl.ARRAY_BUFFER, m.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.data, 0, m.count * TREE_STRIDE); }
+    for (let i = 0; i < nq; i += 3) {
+      const f = Q[i], C = Q[i + 1], maxD = Q[i + 2], m = f.meshes[2], D = m.data, B = C.block; C.quick = at; Q[i] = Q[i + 1] = null;
+      if (!maxD) { D.set(B, m.count * TREE_STRIDE); m.count += C.list.length; continue; }
+      const thin = maxD * TREE_EDGE; let o = m.count * TREE_STRIDE;   // (the last of the way: each with the share of its cards its distance leaves it)
+      for (let b = 0; b < B.length; b += TREE_STRIDE) {
+        const x = B[b] - cam[0], z = B[b + 2] - cam[2], share = (maxD - Math.sqrt(x * x + z * z)) / thin;
+        if (share <= 0) continue;
+        for (let k = 0; k < TREE_STRIDE; k++) D[o + k] = B[b + k];
+        if (share < 1) D[o + 7] = 1 - share;
+        o += TREE_STRIDE;
+      }
+      m.count = o / TREE_STRIDE;
+    }
+    for (const f of this.foliage) for (const m of f.meshes) if (m.count) this.sendOver(m, m.data, m.count * TREE_STRIDE, m.data.byteLength);
   }
+  // whether none of a cell's trees drawn in frame `at` was anything but a picture
+  allFar(C, at) { for (const t of C.list) if (t.folSeen === at && t.level < 2) return false; return true; }
   // a tree's instance in a mesh's list, with `share` of its cards
   layTree(m, t, share) {
     putTree(m.data, m.count++ * TREE_STRIDE, t, share);
   }
-  // the size on screen a tree needs to be among the `budget` largest (trees, or bushes) in view: the cut
-  foliageCut(V, n, bush, budget) {
+  // the size on screen a tree needs to be among the `budget` largest (trees, or bushes) in view: the cut. (Of those over
+  // `floor`, a little under last frame's cut, if they're enough: a third of them to sort)
+  foliageCut(V, n, bush, budget, floor = 0) {
     let m = 0;
-    for (let i = 0; i < n; i++) if ((this.foliage[V.g[i]].type === 3) === bush && V.s[i] > 0) V.sort[m++] = V.s[i];
-    if (m <= budget) return 1e-9;
+    for (let i = 0; i < n; i++) if (V.s[i] > floor && (this.foliage[V.g[i]].type === 3) === bush) V.sort[m++] = V.s[i];
+    if (m <= budget) return floor > 0 ? this.foliageCut(V, n, bush, budget) : 1e-9;
     return V.sort.subarray(0, m).sort()[m - budget];
   }
+  // (shadow: every tree within R of the shadow camera's middle, by its low-card mesh; bushes only near the eye)
   cullFoliage(mode, cx, cz, R) {
     if (mode === 'main') return this.cullFoliageMain();
-    const gl = this.gl, cam = this.cullPos || this.camPos;   // (cullPos: the eye culled from, which the editor's player camera parts from the one drawn from)
-    const lodDist = this.q.lodDist;
+    const cam = this.cullPos || this.camPos;   // (cullPos: the eye culled from, which the editor's player camera parts from the one drawn from)
     for (const f of this.foliage) {
-      const [near, far] = f.meshes;
-      let nn = 0, nf = 0;
-      const maxD = (f.type === 3 ? (mode === 'shadow' ? 45 : this.q.bushDist) : this.q.treeDist) * (1 + this.overhead * 1.5);
-      const lodD = f.type === 3 ? lodDist * 0.5 : lodDist;
-      const cells = f.cellsOf === f.list ? f.cells : this.foliageCells(f);
-      for (const C of cells) {
-      // a whole cell out of reach or out of view: none of its trees (each tree is still tested on its own below)
-      if (mode === 'main') {
-        if (Math.hypot(C.x - cam[0], C.z - cam[2]) > maxD + C.r) continue;
-        if (!this.sphereVisible(C.x, C.y, C.z, C.r)) continue;
-      } else if (Math.abs(C.x - cx) > R + C.r || Math.abs(C.z - cz) > R + C.r) continue;
-      for (const t of C.list) {
-        const hh = t.h * 0.55;
-        let toNear = false;
-        if (mode === 'main') {
-          const d = Math.hypot(t.x - cam[0], t.z - cam[2]);
-          if (d > maxD) continue;
-          if (!this.sphereVisible(t.x, t.y + hh, t.z, t.h * 0.6 + t.r)) continue;
-          toNear = d < lodD || t.fall > 0;
-        } else {
-          if (Math.abs(t.x - cx) > R + t.h || Math.abs(t.z - cz) > R + t.h) continue;
-          if (f.type === 3 && (t.x - cam[0]) ** 2 + (t.z - cam[2]) ** 2 > maxD * maxD) continue;
+      const [near, far] = f.meshes, D = far.data, bush = f.type === 3, reach = 45 * (1 + this.overhead * 1.5);
+      let o = 0;
+      for (const C of f.cellsOf === f.list ? f.cells : this.foliageCells(f)) {
+        const ax = Math.abs(C.x - cx), az = Math.abs(C.z - cz);
+        if (ax > R + C.r || az > R + C.r) continue;   // (a whole cell out of reach)
+        if (C.touched) {
+          for (const t of C.list) {
+            if (Math.abs(t.x - cx) > R + t.h || Math.abs(t.z - cz) > R + t.h || (bush && (t.x - cam[0]) ** 2 + (t.z - cam[2]) ** 2 > reach * reach)) continue;
+            putTree(D, o, t, 1); o += TREE_STRIDE;
+          }
+          continue;
         }
-        putTree(toNear ? near.data : far.data, (toNear ? nn++ : nf++) * TREE_STRIDE, t, 1);
+        const B = C.block, most = R + C.tall;
+        if (!bush && ax + C.rXZ < most && az + C.rXZ < most) { D.set(B, o); o += B.length; continue; }
+        for (let b = 0; b < B.length; b += TREE_STRIDE) {
+          const x = B[b], z = B[b + 2];
+          if (Math.abs(x - cx) > most || Math.abs(z - cz) > most || (bush && (x - cam[0]) ** 2 + (z - cam[2]) ** 2 > reach * reach)) continue;
+          for (let k = 0; k < TREE_STRIDE; k++) D[o + k] = B[b + k];
+          o += TREE_STRIDE;
+        }
       }
-      }
-      near.scount = nn; far.scount = nf;
-      for (const m of f.meshes) if (m.scount) { gl.bindBuffer(gl.ARRAY_BUFFER, m.sib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.data, 0, m.scount * TREE_STRIDE); }
+      near.scount = 0; far.scount = o / TREE_STRIDE;
+      if (o) this.sendOver(far.shadow, D, o, D.byteLength);
     }
   }
   // A foliage group's trees in 32 m cells, each with a bounding sphere round its trees (a fallen tree reaches its
@@ -4325,7 +4426,14 @@ export class Renderer {
         rIn = Math.max(rIn, Math.hypot(t.x - x, ty - y, t.z - z) + tr);
         rXZ = Math.max(rXZ, Math.hypot(t.x - x, t.z - z));
       }
-      return { list: c.list, x, y, z, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2, rIn, rXZ, reach: [c.x0, c.z0, c.x1, c.z1, c.y1] };
+      const C = { list: c.list, x, y, z, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2, rIn, rXZ, reach: [c.x0, c.z0, c.x1, c.z1, c.y1], big: 0, tall: 0, low: Infinity, touched: false, quick: -1, block: new Float32Array(c.list.length * TREE_STRIDE) };
+      // its trees' instances whole and standing, laid out once, with the largest's size and how low the lowest's middle is:
+      // what a cell of far trees is drawn from (cullFoliageMain)
+      c.list.forEach((t, i) => {
+        t.cell = C; if (t.fall || t.fallTarget || t.burn || t.fire) C.touched = true;
+        putTree(C.block, i * TREE_STRIDE, t, 1); C.big = Math.max(C.big, (t.h * 0.6 + t.r) * 2); C.tall = Math.max(C.tall, t.h); C.low = Math.min(C.low, t.y + t.h * 0.55);
+      });
+      return C;
     });
     f.cellsOf = f.list;
     return f.cells;
@@ -4341,7 +4449,7 @@ export class Renderer {
         const count = shadow ? m.scount : m.count;
         if (!count || (this.skip?.farTrees && m !== f.meshes[0])) continue;   // (BF.bench 'farTrees': without the low-card trees - what impostors could save at most)
         if (this.lodLive && p !== this.programs.treeD) this.lodTint(p, f.meshes.indexOf(m), 'foliage', count);   // (near cards, or the low-card mesh)
-        gl.bindVertexArray(shadow ? m.svao : m.vao);
+        gl.bindVertexArray(shadow ? m.shadow.vao : m.vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, m.verts, count);
         this.stats.draws++; this.stats.tris += (m.verts / 3) * count;
       }
@@ -4488,7 +4596,7 @@ export class Renderer {
       const now = performance.now(), dt = Math.min(0.1, ((now - (this._hdT || now)) / 1000)); this._hdT = now;
       const want = this.hd?.on ? 1 : 0; this.hdK = want > (this.hdK || 0) ? Math.min(want, (this.hdK || 0) + dt / 1.5) : Math.max(want, (this.hdK || 0) - dt / 0.5);
     }
-    const rest = this.passRest.skip, sk = rest ? { ...this.skip, ...rest } : this.skip || {};   // BF.bench(): passes switched off to measure what they cost (rest: those that threw, draw())
+    const rest = this.passRest.skip, lack = this.lacks && !this.apple ? this.lacking() : null, sk = rest || lack ? { ...this.skip, ...lack, ...rest } : this.skip || {};   // BF.bench(): passes switched off to measure what they cost (rest: those that threw, draw())
     const every = Math.max(this.nightShadow ? 2 : 1, this.q.shadowEvery || 1);
     const doShadow = (every < 2 || this.frameNo % every === 0 || !this.shadowC) && !(sk.shadow && this.shadowC);
     if (doShadow) {
@@ -4625,8 +4733,7 @@ export class Renderer {
     this.drawShapesLow(P.boxD, this.dynShadowShapes);
     this.drawCharacters(f.chars, true);
     gl.disable(gl.CULL_FACE);
-    P.flagD.use().m4('uViewProj', this.lightVP);
-    this.drawFlagCloths(P.flagD, f.cloths, true);
+    if (P.flagD.ready()) this.drawFlagCloths(P.flagD.use().m4('uViewProj', this.lightVP), f.cloths, true);
     this.pmark('shadowFoliage');
     this.cullFoliage('shadow', this.shadowC[0], this.shadowC[1], this.shadowC[2] * 1.1);
     P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet).f('uCut', 0.5);
@@ -4649,8 +4756,7 @@ export class Renderer {
       this.drawShapesLow(P.boxD, this.dynShadowShapes);
       this.drawCharacters(f.chars, true);
       gl.disable(gl.CULL_FACE);
-      P.flagD.use().m4('uViewProj', this.lightVP);
-      this.drawFlagCloths(P.flagD, f.cloths, true);
+      if (P.flagD.ready()) this.drawFlagCloths(P.flagD.use().m4('uViewProj', this.lightVP), f.cloths, true);
       P.treeD.use().m4('uViewProj', this.lightVP).f('uCut', 0.5);
       this.drawFoliage(P.treeD, true);
       this.lightVP = VP;
@@ -4720,7 +4826,7 @@ export class Renderer {
       // (the variant without comes after the first picture and is drawn with once off live play first, prewarm: till then the one with
       // them draws it all, the same to look at; at most NL_WAIT frames, should there be no such moment)
       const NL = li ? P.terrainLiteNL : P.terrainNL, full = lamps || ed || !this.settled(NL);
-      const PT = full ? (li || !P.terrain || this.lands?.size && ownLand(gl) && !this.settled(P.terrain) ? P.terrainLite : P.terrain) : NL;
+      const PT = full ? this.groundFor(li) : NL;
       PT.use(); this.setCommon(PT, this.viewProj); this.bindHeightF(PT);
       PT.i('uPuddles', wet ? 1 : 0);
       gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
@@ -4773,8 +4879,7 @@ export class Renderer {
 
     this.pmark('flagCloths');
     gl.disable(gl.CULL_FACE);
-    P.flag.use(); this.setCommon(P.flag, this.viewProj);
-    if (!sk.flagCloths) this.drawFlagCloths(P.flag, f.cloths);
+    if (!sk.flagCloths) { P.flag.use(); this.setCommon(P.flag, this.viewProj); this.drawFlagCloths(P.flag, f.cloths); }
     // decals on structures (multiplicative, no depth writes)
     this.pmark('decals');
     if (this.decals.count && !sk.decals) {
@@ -4899,9 +5004,10 @@ export class Renderer {
     gl.depthMask(true);
 
     this.pmark('viewmodel');
-    if (this.vmDrawn && (this.vmGlassShapes.on.length || f.vmParts?.count)) {   // the weapon's own glass and its flash, over everything (weaponColour drew the rest of it)
+    const optics = this.vmGlassShapes.on.length && P.lens.ready(), flash = f.vmParts?.count && !sk.particles;
+    if (this.vmDrawn && (optics || flash)) {   // the weapon's own glass and its flash, over everything (weaponColour drew the rest of it)
       gl.depthRange(0, VM_DEPTH); this.mask(true); if (this.maskTex) P.part.use().v2('uMask', 0.8, 1);
-      if (this.vmGlassShapes.on.length) {   // the optics' glass (MAT.LENS): over the weapon, blended - mostly clear, the
+      if (optics) {   // the optics' glass (MAT.LENS): over the weapon, blended - mostly clear, the
         // coating's tint and the sky's reflection toward a grazing look; alpha kept as the scene's (the open-sky mask)
         gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);   // (BOX_FS writes premultiplied colour)
         gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4);   // (pulled toward the eye: a pane lies just off its optic's body)
@@ -4911,11 +5017,10 @@ export class Renderer {
         gl.disable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0, 0);
         gl.disable(gl.BLEND); gl.depthMask(true);
       }
-      if (f.vmParts && f.vmParts.count) {
+      if (flash) {
         gl.disable(gl.CULL_FACE);
         const vc = Math.min(f.vmParts.count, this.vmPartsGL.capacity);
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.vmPartsGL.ib);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.vmParts.data, 0, vc * PART_STRIDE);
+        this.sendOver(this.vmPartsGL, f.vmParts.data, vc * PART_STRIDE, this.vmPartsGL.capacity * PART_STRIDE * 4);
         gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
         P.part.use(); this.setCommon(P.part, this.vmViewProj);
         P.part.v3('uCamRight', this.camRight).v3('uCamUp', this.camUp);

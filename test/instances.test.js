@@ -116,12 +116,12 @@ test('trees change mesh and come in little by little: never more than a share of
   const frame = () => { now += 33; r.cullFoliageMain(); const S = new Map(); f.meshes.forEach((m, k) => { for (let i = 0; i < m.count; i++) { const o = i * 8, id = `${m.data[o].toFixed(2)} ${m.data[o + 2].toFixed(2)}`; (S.get(id) || S.set(id, [0, 0, 0]).get(id))[k] = 1 - m.data[o + 7]; } }); return S; };
   performance.now = () => now;
   try {
-    let last = frame(), swaps = 0, edge = 0; let far = 0; const near = [...last.values()].filter((q) => q[0]).length, some = (q) => q.filter(Boolean).length;
+    let last = frame(), swaps = 0, edge = 0, whole = 0; let far = 0; const near = [...last.values()].filter((q) => q[0]).length, some = (q) => q.filter(Boolean).length;
     assert.equal(near, 28, 'a light phone step still has 28 trees in full, at once in the first frame');
     assert.ok([...last.values()].every((q) => some(q) === 1), 'each in one mesh');
     for (let i = 0; i < 400; i++) {
       r.camPos[2] -= 0.3; if (i % 60 === 0) turned = !turned;   // walking on, and looking aside and back
-      const S = frame();
+      const S = frame(); whole += f.cells.filter((c) => c.quick === r.folFrame).length;
       for (const [id, q] of S) {
         const w = last.get(id), all = Math.max(...q), d = Math.hypot(+id.split(' ')[0] - r.camPos[0], +id.split(' ')[1] - r.camPos[2]);
         if (!w) { if (!turned && i % 60) { edge++; assert.ok(all < 0.35, `${id} came in ${(all * 100).toFixed(0)}% whole`); } continue; }
@@ -132,6 +132,9 @@ if (some(q) > 1) { swaps++; assert.equal(some(q), 2); if (d < 340) assert.ok(all
       last = S;
     }
     assert.ok(swaps > 200 && edge > 5 && far > 1000, `${swaps} frames of changing, ${edge} come in, ${far} far off`);
+    assert.ok(whole > 1000, `${whole} cells of far trees laid whole`);
+    // a cell with a burnt tree in it is gone through tree by tree, wherever it stands
+    { const c = f.cells.find((q) => q.quick === r.folFrame), b = c.list[0]; b.burn = 1; r.treeTouched(b); const S = frame(); assert.notEqual(c.quick, r.folFrame); const q = S.get(`${b.x.toFixed(2)} ${b.z.toFixed(2)}`); assert.ok(q && q[1] > 0 && q[1] < 0.2, `it turns from a picture into a mesh little by little: ${q}`); last = S; }
     // a slow frame moves it no further than 50 ms of it; a felled tree is whole in the near mesh at once, with the way it falls
     now += 5000; const t = many.find((q) => !q.near && q.folSeen === r.folFrame); t.fall = 0.1; const S = frame();
     for (const [id, q] of S) { const w = last.get(id); if (w && id !== `${t.x.toFixed(2)} ${t.z.toFixed(2)}`) assert.ok(Math.abs(q[0] - w[0]) < 0.2); }
@@ -201,4 +204,51 @@ test('what a depth pre-pass laid down is always drawn over: laid a hair further 
   r.preDepth(true); assert.equal(on[0], 'on'); assert.ok(on[1][0] > 0 && on[1][1] > 0, 'further off'); r.preDepth(false); assert.equal(on.at(-1), 'off');
   assert.equal((src.match(/this\.preDepth\(true\)/g) || []).length, (src.match(/this\.preDepth\(false\)/g) || []).length);
   assert.match(TREE_FS, /outColor = vec4\(PRE_LEAF, clamp/, 'and a leaf\'s own colour there, not white');
+});
+
+test('Direct3D: a list is written into three buffers in turn, each with its own vertex arrays, and always draws what was last sent', () => {
+  // (a stand-in driver: buffers that hold what's written, and nothing else)
+  const gl = { ARRAY_BUFFER: 1, at: null, wrote: [], bindBuffer: (t, b) => { gl.at = b; }, bufferData: (t, size) => { gl.at.data = new Float32Array(size / 4); }, bufferSubData: (t, off, d, from, n) => { assert.ok(n <= gl.at.data.length, 'room for it'); gl.at.data.set(d.subarray(from, from + n)); gl.wrote.push(gl.at); } };
+  let made = 0;
+  const buffer = (size) => ({ data: new Float32Array(size / 4) }), box = (capacity, shape = 0, shareIb = null) => { const ib = shareIb || buffer(capacity * BOX_STRIDE * 4); made++; return { vao: { over: ib }, ib, geo: {}, half: null, low: null, capacity, count: 0, shape }; };
+  const R = Object.assign(Object.create(Renderer.prototype), { gl, turns: 3, often: 9, makeBoxSet: box, parted: false });
+  const t = Object.assign(box(4, 7), { max: 64 }), list = (n, v) => new Float32Array(n * BOX_STRIDE).fill(v), holds = (v, n) => { assert.equal(t.vao.over, t.ib); assert.equal(t.ib.data[0], v); assert.equal(t.ib.data[n * BOX_STRIDE - 1], v); };
+  const seen = [];
+  for (let k = 1; k <= 6; k++) {
+    R.uploadInstances(t, list(3, k), 3); holds(k, 3); seen.push(t.ib);
+    if (!t.low) t.low = box(t.capacity, 9, t.ib);   // (drawShapesLow: a far mesh over the same instances, made at its first cast)
+    assert.equal(t.low.ib, t.ib, 'the far mesh draws the buffer written last');
+  }
+  assert.equal(new Set(seen).size, 3); assert.deepEqual(seen.slice(3), seen.slice(0, 3)); assert.equal(made, 1 + 2 + 3);
+  R.uploadInstances(t, list(3, 6), 3); assert.equal(t.ib, seen[5], 'the same again: nothing sent, the buffer stays');
+  for (let k = 7; k <= 12; k++) { R.uploadInstances(t, list(20, k), 20); holds(k, 20); }   // (grown: each buffer gets the room as its turn comes)
+  // everywhere else the one buffer, as before
+  const one = Object.assign(box(4, 7), { max: 64 }), first = one.ib; R.turns = 1;
+  for (let k = 1; k < 4; k++) R.uploadInstances(one, list(2, k), 2);
+  assert.equal(one.ib, first); assert.equal(first.data[0], 3);
+  // trees and particles, whose vertex arrays are made by `over`
+  R.turns = 3; const over = (size) => { const ib = buffer(size); return { vao: { over: ib }, ib }; }, p = { ...over(80), over }, its = new Set();
+  for (let k = 1; k < 8; k++) { R.sendOver(p, new Float32Array(10).fill(k), 10, k > 4 ? 160 : 80); assert.equal(p.vao.over, p.ib); assert.equal(p.ib.data[9], k); its.add(p.ib); }
+  assert.equal(its.size, 3);
+});
+
+test('particles: drawn in the order they were spawned whatever dies between them, a full pool taking the oldest that isn\'t a smoke screen, weather first', async () => {
+  const { Effects } = await import('../public/js/particles.js'), fx = new Effects({ heightAt: () => -50, queryBoxes: () => [], alive: [] }, 300), real = Math.random;
+  // (each known by its first colour: what's drawn of it at once is just that)
+  const drawn = () => [...Array(fx.count)].map((_, i) => Math.round(fx.data[i * PART_STRIDE + 4])), add = (id, more = {}) => fx.spawn({ x: id, y: 5, z: 0, life: 100, c0: [id, 0, 0], ...more });
+  Math.random = () => 0.5;
+  try {
+    for (let id = 1; id <= 300; id++) assert.ok(add(id, { life: id % 3 ? 100 : 0.5, keep: id <= 20 }));
+    fx.update(0.1); assert.equal(fx.count, 300); assert.deepEqual(drawn(), [...Array(300)].map((_, i) => i + 1));
+    fx.update(0.5); const left = [...Array(300)].map((_, i) => i + 1).filter((id) => id % 3); assert.deepEqual(drawn(), left); assert.equal(fx.n, 200);
+    assert.ok(fx.end - fx.n <= 64 + (fx.n >> 2), 'the empty rows closed up');
+    for (let id = 301; id <= 400; id++) add(id, { type: 4, weather: id > 390 });   // (full again: 200 + 100)
+    fx.update(0.01); assert.equal(fx.count, 300); assert.equal(fx.weatherCount, 10);
+    for (let id = 401; id <= 415; id++) assert.ok(add(id, { type: 1 }));   // ten take the weather's places, five those of the oldest but the screen's
+    fx.update(0.01); const now = drawn(); assert.equal(fx.count, 300); assert.equal(fx.weatherCount, 0);
+    for (const id of left.filter((q) => q <= 20)) assert.ok(now.includes(id), `the smoke screen's ${id} stays`);
+    assert.deepEqual(now, [...left.filter((q) => q <= 20), ...left.filter((q) => q > 20).slice(5), ...Array.from({ length: 90 }, (_, i) => 301 + i), ...Array.from({ length: 15 }, (_, i) => 401 + i)]);
+    // smoke that has stood a while: somewhere in its life, as far along the wind as that
+    fx.clearParticles(); assert.equal(fx.count, 0); add(7, { life: 10 }); fx.hung(2, 3, 0); fx.update(0); const D = fx.data; assert.ok(Math.abs(D[0] - 7 - 2 * 4.75) < 1e-4 && Math.abs(D[1] - 5 - 3 * 4.75) < 1e-4);
+  } finally { Math.random = real; }
 });

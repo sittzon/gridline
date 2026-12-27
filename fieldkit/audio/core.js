@@ -173,7 +173,9 @@ export class AudioCore {
 
   setListener(x, y, z, yaw) {
     this.listener.x = x; this.listener.y = y; this.listener.z = z;
-    if (!this.ctx) return;
+    // (told only while it runs: a context not started yet, or paused, keeps every value it's told and goes through them all at each
+    // new one - a page left standing before its first click grew slower by the minute)
+    if (!this.ctx || !(this.offline || this.ctx.state === 'running')) return;
     const L = this.ctx.listener, t = this.ctx.currentTime;
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     if (L.positionX) {

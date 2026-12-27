@@ -193,6 +193,7 @@ const FLOOR_OFF = Object.fromEntries([...BENCH_PASSES.filter((p) => p !== 'compo
 export const FLOOR_CONFIGS = { all: FLOOR_OFF, shadow: { ...FLOOR_OFF, shadow: false }, clouds: { ...FLOOR_OFF, clouds: false } };
 
 export async function runBench({ G, map, renderer, done }, opts = {}) {
+  await renderer.everyGround?.();
   if (G.benchHook) throw new Error('a benchmark is already running');
   const sizes = opts.sizes || [[1920, 1080], [960, 540]], frames = opts.frames || 40, warm = opts.warm || 15;
   const passes = opts.passes || BENCH_PASSES;
@@ -278,6 +279,7 @@ export async function runBench({ G, map, renderer, done }, opts = {}) {
 // reallocate are given their warm-up frames like any other. opts.fit times each step a second time with the targets
 // allocated at its own size (row.fit), beside the usual allocation at the top step's size (row.frame).
 export async function runStepBench({ G, map, renderer, steps, apply, done }, opts = {}) {
+  await renderer.everyGround?.();
   if (G.benchHook) throw new Error('a benchmark is already running');
   const frames = opts.frames || 30, warm = opts.warm || 20;
   if (!G.inGame && !opts.title) throw new Error('deploy first: the benchmark renders the in-game view');   // (title: the title screen's live view, run from its Benchmark button)
@@ -381,6 +383,7 @@ export function measureHere({ G, renderer, setEnv }, envs, passes, frames, warm,
 }
 
 export async function runReport({ G, renderer, gov, cpuLevel, profile, setEnv, step, done }, opts = {}) {
+  await renderer.everyGround?.();
   if (G.benchHook) throw new Error('a benchmark is already running');
   if (!G.inGame) throw new Error('deploy first: the report times the in-game view');
   const BF = window.BF, gl = renderer.gl, dbg = gl.getExtension('WEBGL_debug_renderer_info');

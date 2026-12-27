@@ -100,3 +100,9 @@ test('every script the page is sent without its comments still parses, and the s
   let texts = 0; for (const k of Object.keys(A)) if (typeof A[k] === 'string') { assert.equal(said(B[k]), said(A[k]), k); texts++; } else if (typeof A[k] !== 'function') assert.deepEqual(B[k], A[k], k);
   assert.ok(texts > 40, `${texts} shaders`);
 });
+
+test('no method of the renderer has the name of one of its fields (a field set in the constructor hides it: called, it threw, and no soldier or vehicle model was ever put in)', async () => {
+  const { Renderer } = await import('../public/js/renderer.js'), src = readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');
+  const hidden = Object.getOwnPropertyNames(Renderer.prototype).filter((k) => k !== 'constructor' && new RegExp(`this\\.${k.replace('$', '\\$')}\\s*(\\?\\?|\\|\\|)?=[^=>]`).test(src));
+  assert.deepEqual(hidden, []);
+});

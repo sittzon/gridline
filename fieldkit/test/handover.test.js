@@ -4,10 +4,10 @@ import { Handover } from '../gfx/handover.js';
 
 const F = Array.from({ length: 24 }, (_, i) => 'p' + i), REST = ['x', 'y', 'z'];
 // a browser: `lanes` programs compile at a time, each `ms`; `stops`: no frame comes while any does. -> how it went
-function load({ lanes, ms, stops, busy = null }) {
+function load({ lanes, ms, stops, busy = null, beside = false }) {
   let now = 0; const free = Array(lanes).fill(0), P = {}, given = [];
   for (const k of [...F, ...REST]) P[k] = { begun: false, at: Infinity, ready() { return now >= this.at; }, start() { this.begun = true; const i = free.indexOf(Math.min(...free)); this.at = free[i] = Math.max(now, free[i]) + ms; given.push([k, now]); } };
-  const h = new Handover(P, { first: F, then: REST, now: 0 });
+  const h = new Handover(P, { first: F, then: REST, beside, now: 0 });
   let last = 0, longest = 0, nextFrame = 0;
   for (; now < 120000 && !h.over(); now += 4) {
     const still = (stops && free[0] > now) || (busy && now >= busy[0] && now < busy[1]);
@@ -59,4 +59,13 @@ test('those the page can do without aren\'t started beside the ones it waits for
   for (const r of [quick, slow]) assert.ok(REST.every((k) => r.at[k] >= r.firstIn), 'started once the first were in');
   assert.equal(quick.h.slow, false); assert.ok(quick.now < 500, `everything in: ${quick.now} ms`);
   assert.equal(slow.h.slow, true); assert.ok(slow.now >= 2500 && slow.now < 2700, `on without it at ${slow.now} ms`); assert.equal(slow.h.ready(), true);
+});
+
+test('a driver known to compile beside the page has so many under way all the time, never more, whatever the page itself is busy with', () => {
+  const busy = [10, 1500], tried = load({ lanes: 8, ms: 900, stops: false, busy }), known = load({ lanes: 8, ms: 900, stops: false, busy, beside: 4 });
+  const under = (t) => known.given.filter(([k, at]) => at <= t && known.P[k].at > t).length;
+  for (let t = 0; t < known.now; t += 20) assert.ok(under(t) <= 4, `${under(t)} at ${t} ms`);
+  assert.equal(under(10), 4); assert.deepEqual(known.given.map(([k]) => k), F, 'in the order given');
+  assert.equal(known.h.held, false); assert.equal(known.h.slow, true, 'the rest after the first picture, as ever'); assert.ok(tried.h);
+  const quick = load({ lanes: 8, ms: 20, stops: false, beside: 4 }); assert.equal(quick.h.slow, false); assert.equal(quick.given.length, 27); assert.ok(quick.now < 400, `${quick.now} ms`);
 });

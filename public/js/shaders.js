@@ -361,11 +361,7 @@ export const HD_LAYERS = ['grass', 'leaves', 'needles', 'dirt', 'rock', 'sandsto
 const HD_GLSL = /* glsl */ `
 uniform mediump sampler2DArray uHdA;   // albedo, sRGB
 uniform mediump sampler2DArray uHdN;   // normal x, y (DirectX: +x along u, +y along v), height
-#ifdef NO_HD   // (made without it: the first ground on Direct3D, renderer.js)
-const float uHd = 0.0;
-#else
 uniform float uHd;                     // 0 off .. 1 on (eased in as the pack arrives)
-#endif
 uniform vec4 uHdL[${HD_LAYERS.length}];   // per layer: mean colour (linear), 1 / metres a repeat
 ${HD_LAYERS.map((n, i) => `const int HD_${n.toUpperCase()} = ${i};`).join(' ')}
 vec2 gHdOa, gHdOb; float gHdF;   // anti-tiling: two offsets into the picture and the blend between them, from a slow noise
@@ -405,7 +401,7 @@ void hdMix(float w, vec4 qh) { gHp = mix(gHp, qh.xyz, w); gHh = mix(gHh, qh.w, w
 // a blend's weight w sharpened by height: dh > 0 (what comes over stands higher than what's there) brings it in sooner
 float hdBlend(float w, float dh) { return clamp(w + dh * 6.0 * w * (1.0 - w), 0.0, 1.0); }
 `;
-export const TERRAIN_FS = /* glsl */ `
+const TERRAIN_DEFS = /* glsl */ `
 ${COMMON}
 in vec3 vWorld; in vec3 vNormal;
 uniform vec3 uTown;         // the town: centre x, z and radius; its paving gives out over the last 8 m
@@ -517,13 +513,9 @@ vec4 hdTri(int L, vec3 wp, vec3 ng) {
 }
 bool hdSetup(vec2 p, vec3 wp) {
   gHdDx = dFdx(p); gHdDy = dFdy(p); gWdx = dFdx(wp); gWdy = dFdy(wp);
-#ifdef NO_HD
-  return false;
-#else
   if (uHd <= 0.0) return false;
   hdTile(p);
   return true;
-#endif
 }
 uniform vec4 uExt;   // the road and vegetation textures' place: uv = p * xy + zw (the map's square; the skirt's for the land beyond it)
 uniform float uLine; // the level editor's combat line (map.playBound; 0 in the game): a dashed red line on the ground
@@ -580,17 +572,14 @@ vec4 rockFacet(vec3 q, out float w){
   w = min(min(1.0 - hi, hi - mid), min(mid - lo, lo));
   return vec4(a + dot(s, f), s + (d - a) / 3.0);
 }
-void main(){
+`;
+export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
   vec3 wp = vWorld;
   vec2 p = wp.xz;
   // ground detail at two scales (non-integer ratio hides tiling), fading out with distance
   float camD = distance(uCamPos, wp);
   float dk = 1.0 - smoothstep(35.0, 140.0, camD);
-#ifdef NO_HD
-  hdSetup(p, wp); const bool hd = false;
-#else
   bool hd = hdSetup(p, wp);
-#endif
   float pk = 1.0 - uHd * 0.8;   // the procedural fine detail, given way to the photographs
   vec4 d1 = texture(uDetail, p * 0.29);
 #ifdef T_LITE   // the lite variant (auto quality relief): one detail scale, no per-pixel noise extras
@@ -1061,6 +1050,79 @@ void main(){
   if (uOverlay.x + uOverlay.y + uOverlay.z + uOverlay.w + uLine > 0.0) outL = editorOverlay(outL, vWorld, normalize(vNormal));
 #endif
   outColor = vec4(outL, 1.0);
+}`;
+// The ground of the first picture on Direct3D, till the one for the map's land is compiled (renderer.js ownLand): the same colours in the
+// same places - meadow, woods, rock, roads, fields, paving, snow, sand - without what is only seen close by: 1 s of its compiler where
+// the simple ground (T_LITE) takes 2.4
+export const TERRAIN_PLAIN_FS = TERRAIN_DEFS + /* glsl */ `
+void main(){
+  vec3 wp = vWorld; vec2 p = wp.xz, guv = (p + uMapSize * 0.5) / uMapSize, euv = p * uExt.xy + uExt.zw;
+  float dk = 1.0 - smoothstep(35.0, 140.0, distance(uCamPos, wp)), slope = 1.0 - vNormal.y, flatK = 1.0 - smoothstep(0.12, 0.3, slope);
+  vec4 d = texture(uDetail, p * 0.29), gfx = texture(uGroundFx, guv), fld = texture(uFields, guv), veg = texture(uVeg, euv);
+  vec3 bump = vec3(d.r - 0.5, 0.0, d.g - 0.5) * 2.0 * dk * flatK, n = normalize(vNormal + bump);
+  float tone = mix(0.5, d.b, dk * mix(0.15, 1.0, flatK)), n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1), green = 1.0 - uSand;
+  vec3 col = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, fld.r)) * (0.8 + 0.35 * n2);
+  col = mix(col, uPal[2], smoothstep(0.5, 0.78, fld.g) * 0.6);
+  col = mix(col, vec3(0.07, 0.12, 0.045) * (0.85 + 0.3 * n2), (1.0 - smoothstep(1.5, 6.0, wp.y)) * 0.45 * green);
+  col = mix(col, vec3(0.31, 0.29, 0.17) * (0.8 + 0.35 * n2), smoothstep(18.0, 30.0, wp.y) * 0.5);
+  float conifer = smoothstep(0.15, 0.7, veg.r), canopy = max(conifer, smoothstep(0.15, 0.7, veg.g));
+  col = mix(col, mix(vec3(0.21, 0.15, 0.07), vec3(0.2, 0.13, 0.075), conifer) * (0.75 + 0.5 * n3), canopy * 0.85);
+  vec3 grass = col, dirt = uPal[3] * (0.78 + 0.4 * n3);
+  float dirtAmt = max(smoothstep(0.07, 0.15, slope + (n2 - 0.5) * 0.1), smoothstep(0.56, 0.74, fld.a) * 0.75);
+  float rockAmt = smoothstep(0.13, 0.26, slope + (n2 - 0.5) * 0.08);
+  float beach = 1.0 - smoothstep(0.35, 1.3, wp.y - uRocky * 1.4 + n2 * 0.6);
+  // (the rock's shades from two slanted cuts through space, at two sizes: over the plan, or by the height alone, a cliff was stripes)
+  vec2 cut = vec2(dot(wp, vec3(0.62, 0.55, 0.24)), dot(wp, vec3(-0.3, 0.35, 0.72)));
+  float bed = vnoise(cut * 0.11) * 0.55 + vnoise(cut * 0.47 + 5.0) * 0.45;
+  col = mix(col, dirt, dirtAmt);
+  col = mix(col, uPal[4] * (0.3 + 0.95 * bed), rockAmt);
+  col = mix(col, mix(uPal[5], uPal[4] * 0.9, uRocky) * (0.9 + 0.15 * n3), beach) * mix(0.55, 1.0, smoothstep(-0.6, 0.25, wp.y));
+  float bare = max(dirtAmt, beach);
+  col *= 0.72 + 0.56 * tone;
+  float sw = (smoothstep(0.30, 0.55, vnoise(p * 0.07)) * 0.85 + 0.15) * smoothstep(0.6, 1.2, wp.y) * (1.0 - max(max(gfx.r, gfx.g), gfx.b)) * (1.0 - canopy * 0.85) * (1.0 - bare);
+  col = mix(col, mix(uPal[6], uPal[7], smoothstep(0.5, 0.78, fld.g) * 0.7 + smoothstep(18.0, 30.0, wp.y) * 0.4) * (0.85 + 0.3 * n2), smoothstep(0.2, 0.7, sw) * 0.6);
+  float town = 0.0;
+  for (int i = 0; i < 6; i++) town = max(town, smoothstep(30.0, 14.0, distance(p, uFlags[i].xy)));
+  col = mix(col * (1.0 - canopy * 0.18), dirt * 0.9, town * (0.55 + 0.4 * n2));
+  // the snow (the old snow on the high peaks above uSnowLine) and the drifted sand
+  float hold = 1.0 - smoothstep(0.2, 0.42, slope + (n2 - 0.5) * 0.12), drift = vnoise(p * 0.035 + 11.0);
+  float snowK = uSnowLine > 0.0 ? max(uSnow, smoothstep(uSnowLine, uSnowLine + 12.0, wp.y + (n2 - 0.5) * 12.0)) : uSnow;
+  float snowAmt = snowK * smoothstep(0.42, 0.56, hold * (0.72 + 0.55 * drift) - canopy * 0.3 + (vnoise(p * 0.9 + 3.0) - 0.5) * 0.28 + (1.0 - hold) * smoothstep(0.55, 0.8, bed) * 0.5);
+  float sandAmt = uSand * clamp((1.0 - smoothstep(0.17, 0.32, slope + (n2 - 0.5) * 0.1)) * (1.0 - smoothstep(0.55, 0.78, vnoise(p * 0.017 + 21.0) + n2 * 0.12) * 0.7) - canopy * 0.3, 0.0, 1.0);
+  col = mix(col, mix(vec3(0.5, 0.53, 0.58), vec3(0.62, 0.635, 0.66), smoothstep(0.25, 0.8, drift)), snowAmt);
+  col = mix(col, uPal[5] * (0.9 + 0.14 * n2), sandAmt);
+  n = normalize(mix(n, vNormal, max(snowAmt * 0.85, sandAmt * 0.75)));
+  float churn = max(gfx.r, gfx.b);
+  col = mix(col, mix(vec3(0.20, 0.15, 0.10), vec3(0.11, 0.08, 0.055), uWet) * (0.85 + 0.3 * n3), churn * 0.9 * (1.0 - uSand * 0.85));
+  // roads and tracks with their ruts and crown, then the paving
+  vec2 roadS = texture(uRoad, euv).rg;
+  float rd = (1.0 - roadS.r) * 4.0, road = (1.0 - smoothstep(1.55, 2.25, rd + (n2 - 0.5) * 0.4)) * smoothstep(-0.1, 0.35, wp.y), rut = 1.0 - smoothstep(0.12, 0.36, abs(rd - 0.88));
+  vec3 earth = vec3(0.37, 0.32, 0.25) * (0.82 + 0.3 * n3 + 0.12 * tone) * mix(vec3(1.0), vec3(0.7, 0.64, 0.58), rut);
+  earth = mix(earth, grass, (1.0 - smoothstep(0.18, 0.42, rd)) * 0.55);
+  earth = mix(earth, mix(vec3(0.5, 0.5, 0.52), vec3(0.3, 0.27, 0.24), rut), uSnow * 0.8);
+  col = mix(col, mix(earth, uPal[5] * mix(0.87, 0.65, rut), uSand * 0.7), road);
+  // a field in its crop's colour: ploughed, young, stubble, wheat
+  vec2 pdir; vec4 pl = plotAt(p, pdir);
+  float field = smoothstep(-0.25, 0.5, pl.w), crop = floor(pl.z);
+  vec3 fc = crop < 0.5 ? vec3(0.25, 0.19, 0.13) : crop < 1.5 ? vec3(0.18, 0.2, 0.09) : crop < 2.5 ? vec3(0.44, 0.38, 0.23) : vec3(0.41, 0.33, 0.155);
+  col = mix(col, fc * (0.8 + 0.3 * n3), field);
+  float paved = 1.0 - smoothstep(1.92, 2.08, (1.0 - roadS.g) * 4.0);
+  paved *= smoothstep(uTown.z, uTown.z - 6.0, distance(p, uTown.xy) + n2 * 3.0);
+  col = mix(col, vec3(0.21, 0.2, 0.18) * (0.7 + 0.35 * n3 + 0.2 * tone), paved);
+  // the vehicles' bays: asphalt, a helipad's pale disc
+  if (uPadCount > 0) {
+    int i = int(texelFetch(uPadIx, ivec2((p + uMapSize * 0.5) * ${1 / PAD_CELL}), 0).x) - 1;
+    if (i >= 0) {
+      vec4 P = uPads[i]; vec2 q = p - P.xy, u = vec2(cos(P.z), sin(P.z)), a = abs(vec2(dot(q, vec2(u.x, -u.y)), dot(q, u.yx))) - (P.w < 0.5 ? vec2(3.0, 4.7) : vec2(2.1, 3.3));
+      float sd = P.w > 1.5 ? length(q) - 4.95 : max(a.x, a.y);
+      col = mix(col, P.w > 1.5 ? vec3(0.34, 0.33, 0.31) : vec3(0.08, 0.08, 0.085), smoothstep(0.12, -0.12, sd));
+    }
+  }
+  col = mix(col, vec3(0.045, 0.04, 0.035), gfx.g * 0.9);
+  float spec = 0.04, gloss = 16.0;
+  wetten(col, spec, gloss, max(uWet * 0.75, (1.0 - smoothstep(0.05, 0.3, wp.y - WATER_Y)) * (1.0 - snowAmt)));
+  float sun = shadowAt(wp, n);
+  outColor = vec4(fog(snowLitSh(shadeSh(col, n, wp, spec, gloss, 1.0, sun), col, n, wp, snowAmt, p, sun), wp), 1.0);
 }`;
 
 // ---------------- Instanced boxes (structures, soldiers, vehicles, debris) ----------------
@@ -4106,14 +4168,22 @@ float heightAt(vec2 uv, out float stoneMask, out float tone){
   tone = mix(tone, 0.32 + 0.4 * (sm1 > sm2 * 0.85 ? sh1 : sh2) + (pn(uv * 60., 60.) - 0.5) * 0.25, stoneMask);
   return clods * 0.35 + grit * 0.13 + big * 0.4 + small * 0.25 - crack * 0.08;
 }
+// the height in two channels (16 bits), the tone and the stones; then what's drawn with, the normals taken from the height's own texels
+// (it repeats: the next one past the edge is the first). In one step the height was worked out three times over, and that was
+// a second of Direct3D's compiler for a picture made once
 void main(){
-  float sm, tone, s2, t2;
-  float e = 1.0 / 512.0;
-  float h0 = heightAt(vUV, sm, tone);
-  float hx = heightAt(vUV + vec2(e, 0.), s2, t2), hz = heightAt(vUV + vec2(0., e), s2, t2);
-  vec2 g = vec2(h0 - hx, h0 - hz) * 22.0;
-  vec3 n = normalize(vec3(g.x, 1.0, g.y));
-  o = vec4(n.x * 0.5 + 0.5, n.z * 0.5 + 0.5, clamp(tone, 0., 1.), sm);
+  float sm, tone, h = heightAt(vUV, sm, tone);
+  h = clamp((h + 0.1) / 1.4, 0., 1.) * 255.0;
+  o = vec4(floor(h) / 255.0, fract(h), clamp(tone, 0., 1.), sm);
+}`;
+export const GROUNDNORMAL_FS = /* glsl */ `
+uniform sampler2D uGen;
+out vec4 o;
+float hAt(ivec2 q){ vec2 h = texelFetch(uGen, q & (textureSize(uGen, 0) - 1), 0).rg; return (h.x + h.y / 255.0) * 1.4; }
+void main(){
+  ivec2 q = ivec2(gl_FragCoord.xy); float h0 = hAt(q);
+  vec3 n = normalize(vec3((h0 - hAt(q + ivec2(1, 0))) * 22.0, 1.0, (h0 - hAt(q + ivec2(0, 1))) * 22.0));
+  o = vec4(n.x * 0.5 + 0.5, n.z * 0.5 + 0.5, texelFetch(uGen, q, 0).ba);
 }`;
 
 // ---------------- Capture-point flags: wind-driven cloth ----------------

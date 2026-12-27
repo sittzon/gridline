@@ -553,7 +553,7 @@ function fxFrame(a, dt) {
   if (now - fxLive > 250) {
     fxLive = now;
     const live = card.querySelector('.fxlive');
-    if (live && BF.fx) live.textContent = `${BF.fx.p.length} particles · ${BF.fx.debris.length} debris · ${BF.fx.lights.length} lights · ${S.fxT.toFixed(1)} s of effect time`;
+    if (live && BF.fx) live.textContent = `${BF.fx.n} particles · ${BF.fx.debris.length} debris · ${BF.fx.lights.length} lights · ${S.fxT.toFixed(1)} s of effect time`;
   }
 }
 // The hitboxes (the bar's 'hitboxes', key x): what the server's shots test, drawn as wireframes over the frame. A
