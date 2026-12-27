@@ -26,8 +26,8 @@ function work(bytes, looks) {
 test('the worker’s ground is the live map’s, to the bit, on land and islands', () => {
   for (const lv of ['18', '42', '99']) {
     const bytes = encodeMap(generateMap(levelDefinition(lv))), map = liveMap(decodeMap(bytes)), B = biome(map.biome);
-    const { land, roads, picture } = work(bytes, { [map.biome]: { snow: B.snow > 0, sand: B.sand > 0, islands: !!B.terrain?.islands } });
-    assert.ok(roads.v.length && picture.length, 'the roads and the picture after it');
+    const { kind, land, roads, picture } = work(bytes, { [map.biome]: { snow: B.snow > 0, sand: B.sand > 0, islands: !!B.terrain?.islands } });
+    assert.ok(roads.v.length && picture.length, 'the roads and the picture after it'); assert.deepEqual(kind, { biome: map.biome, coast: !!map.coast });
     assert.deepEqual(land.verts, terrainVerts(map), `${lv}: the mesh`);
     const S = canopyTexels(map.size), veg = canopy(S, map.size, map.trees, map.bushes);
     assert.ok(veg.reduce((n, v, i) => n + (i % 4 < 3 && v > 0), 0) > S * S * 0.02, 'trees stand on it');
@@ -35,7 +35,7 @@ test('the worker’s ground is the live map’s, to the bit, on land and islands
     assert.deepEqual(land.ring, buildRing(map, ringLoops(map.skirt.width), (x, z, mean) => farGround(map, x, z, mean), paintRoads), `${lv}: the land past the edge`);
   }
   const none = work(new Uint8Array(8), {});
-  assert.deepEqual(none, { land: null, roads: null, picture: null }, 'a file it can’t read: all of it left to the page');
+  assert.deepEqual(none, { kind: null, land: null, roads: null, picture: null }, 'a file it can’t read: all of it left to the page');
 });
 
 test('a crater written into the mesh leaves what the whole mesh made afresh would be', () => {

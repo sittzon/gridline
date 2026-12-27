@@ -19,6 +19,7 @@ self.onmessage = ({ data: { id, bytes, base, water, looks } }) => {
   let map = null;
   const send = (key, make, give) => { let v = null; try { v = make(); } catch { /* the page's to do */ } self.postMessage({ id, key, v }, v ? give(v) : []); };
   try { map = decodeMap(bytes); } catch { /* every piece null */ }
+  send('kind', () => ({ biome: map.biome, coast: !!map.coast }), () => []);   // (which ground's shaders it needs: Renderer.landAhead)
   send('land', () => groundwork(map, looks[map.biome].islands), (v) => [v.verts, v.veg, ...(v.ring ? [v.ring.verts, v.ring.ib, v.ring.road] : [])].map((a) => a.buffer));
   send('roads', () => { const S = roadTexSize(base, map.size); return { S, v: paintRoads(map, S) }; }, (v) => [v.v.buffer]);
   send('picture', () => groundPixels(map, imageSize(map.size), { water, ...looks[map.biome] }), (v) => [v.buffer]);

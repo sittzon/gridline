@@ -41,3 +41,15 @@ test('the ground for a land: made once a land and kept, its snow and sand consta
   R.map = { id: 3 }; R.biomePal = () => pal({}); R.landPrograms();
   assert.equal(R.programs.terrainNL, green, 'back on green land: the one from before');
 });
+
+test('on Direct3D the full ground is made for the land alone, the first one without the HD textures; the next map\'s land is handed over ahead', () => {
+  const pc = { getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 1 }), getParameter: () => 'ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 Direct3D11 vs_5_0 ps_5_0, D3D11)' };
+  const pal = (o) => ({ snow: 0, snowLine: 0, sand: 0, ...o }), was = { ready: () => true }, R = Object.assign(Object.create(Renderer.prototype), { gl: pc, programs: {}, fuller: { box: was }, light: true, map: { id: 1 }, biomePal: () => pal({}) });
+  R.landPrograms(); const green = R.programs.terrain;
+  assert.match(green.src[1], /#define LAND\n/); assert.match(green.src[1], /#define NOISE_T\n/); assert.doesNotMatch(green.src[1], /#define NO_HD\n/);
+  assert.deepEqual(Object.keys(R.fuller), ['terrain', 'box'], 'the picture turns whole once it\'s in, and it goes first'); assert.equal(R.fuller.terrain, green);
+  R.light = false; R.landAhead({ biome: 'countryside', coast: false }); assert.equal(R.ahead, undefined, 'the same land: nothing to make');
+  R.landAhead({ biome: 'alpineWinter', coast: false }); const white = R.ahead; assert.deepEqual(Object.keys(white), ['terrain', 'terrainNL', 'terrainLiteNL']); assert.equal(R.programs.terrain, green, 'not drawn with yet');
+  R.map = { id: 2 }; R.biomePal = () => pal({ snow: 1 }); R.landPrograms(); assert.equal(R.programs.terrain, white.terrain, 'the round starts: the very ones');
+  const p = { used: false, ready: () => false }; assert.equal(R.settled(p), false); p.ready = () => true; assert.equal(R.settled(p), false, 'its first draw kept off live play'); p.used = true; assert.equal(R.settled(p), true);
+});

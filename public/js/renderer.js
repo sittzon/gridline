@@ -654,11 +654,10 @@ export const PROGRAMS = {
   sheet: [SH.BOX_VS, SH.SHEET_FS, '#define SHEET\n'],   // vehicles with a texture sheet (drawSheets)
   tree: [SH.TREE_VS, SH.TREE_FS],
   treeD: [SH.TREE_VS, SH.TREE_FS, SHADOW],
-  treeEq: [SH.TREE_VS, SH.TREE_FS, '#define AFTER_PRE\n'],   // the foliage's shading pass after its depth pre-pass (treeD, uCut 0.35)
   grass: [SH.GRASS_VS, SH.GRASS_FS],
   grassBake: [SH.FS_TRI_VS, SH.GRASS_BAKE_FS],   // (the clumps, worked out once each: grass.js)
   grassGust: [SH.FS_TRI_VS, SH.GRASS_GUST_FS],
-  treeV: [SH.TREE_VS, SH.TREE_FS, '#define VEL\n'], treeEqV: [SH.TREE_VS, SH.TREE_FS, '#define AFTER_PRE\n#define VEL\n'], grassV: [SH.GRASS_VS, SH.GRASS_FS, '#define VEL\n'],   // what sways, writing its own motion for TAA (velOn)
+  treeV: [SH.TREE_VS, SH.TREE_FS, '#define VEL\n'], grassV: [SH.GRASS_VS, SH.GRASS_FS, '#define VEL\n'],   // what sways, writing its own motion for TAA (velOn)
   grassLite: [SH.GRASS_VS, SH.GRASS_FS, '#define G_LITE\n'],   // the low preset's floor of grass (grass.js FLOOR): the cover's every rule, fewer looks
   water: [SH.WATER_VS, SH.WATER_FS],
   sky: [SH.SKY_VS, SH.SKY_FS],
@@ -687,7 +686,7 @@ export const PROGRAMS = {
   skinD: [SH.SKIN_VS, SH.SKIN_DEPTH_FS],
 };
 // GPUs that shade only the surface each pixel shows (Apple's: Macs, iPhones) skip the depth pre-passes, which only
-// cost them there (~0.6-0.7 ms, M1 Pro 1080p): the foliage's shading pass after one, treeEq, isn't compiled for them
+// cost them there (~0.6-0.7 ms, M1 Pro 1080p): the foliage's too
 // (telemetry: on a Mac its first draw shared ~120 ms frames on the title with another program's)
 const gpuString = (gl) => { try { const e = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch { return ''; } };
 export const hidesUnseen = (gl) => /apple/i.test(gpuString(gl));
@@ -710,24 +709,28 @@ const PART_BIT = new Uint8Array(64); SH.BOX_PARTS.forEach((mats, i) => { for (co
 export const noTaa = (gl) => /Direct3D/i.test(gpuString(gl));
 // what sways writing its own motion (the VEL programs), only where Auto's steps use TAA: not on phones, tablets or Intel's
 // integrated graphics, slow to compile them (TAA picked there by hand has them made then: taaJitter)
-const SWAY = ['treeV', 'treeEqV', 'grassV'];
+const SWAY = ['treeV', 'grassV'];
 const without = (table, names) => Object.fromEntries(Object.entries(table).filter(([k]) => !names.includes(k)));
 // The programs that are mostly noise take it from a table on Direct3D (NOISE_T in shaders.js), whose compiler works through every hash
 // written out: on the GTX 1080 PC box took 15.5 s in place of 29.4, terrain 6.2 for 11.6, terrainLite 3.7 for 6.0, sheet 0.8 for 1.2
 const PARTS = SH.BOX_PARTS.map((_, i) => `box${i + 1}`), d3d = (gl) => /Direct3D/i.test(gpuString(gl));
 const TABLED = [...PARTS, 'boxLite', 'terrain', 'terrainLite', 'terrainNL', 'terrainLiteNL', 'skin', 'water', 'sheet'], TABLE_DEF = '#define NOISE_T\n';
-const tabled = (gl, T) => (d3d(gl) ? Object.fromEntries(Object.entries(T).map(([k, v]) => [k, TABLED.includes(k) ? [v[0], v[1], (v[2] || '') + TABLE_DEF] : v])) : T);
+// There the first ground (terrainLite, any land's) has no HD textures in it, and the full one is made for the map's land alone (landPrograms), any
+// land's only for the level editor's overlays: 3.7 -> 2.9 s and 6.2 -> 4.2 on that PC
+const TOOLS = typeof document !== 'undefined' && document.querySelector?.('meta[name="gl-music"]')?.content === 'off', ownLand = (gl) => !TOOLS && d3d(gl);
+const tabled = (gl, T) => (d3d(gl) ? Object.fromEntries(Object.entries(T).map(([k, v]) => [k, TABLED.includes(k) ? [v[0], v[1], (v[2] || '') + TABLE_DEF + (k === 'terrainLite' && !TOOLS ? '#define NO_HD\n' : '')] : v])) : T);
 const programTable = (gl) => {
-  const own = tabled(gl, without(PROGRAMS, [...(hidesUnseen(gl) ? ['treeEq', 'treeEqV', 'boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS)]));
+  const own = tabled(gl, without(PROGRAMS, [...(hidesUnseen(gl) ? ['boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS), ...(ownLand(gl) ? ['terrain'] : [])]));
   return gpuStepsFor(deviceClass(), gpuString(gl)).steps.some((st) => st[4]) ? own : without(own, SWAY);
 };
 // What the title's first picture draws with, handed over at page load; the rest once it's up (Renderer.moreShaders), so the wait for
 // it is for these alone. One left out by mistake costs a wait in the frame that uses it, no more. A phone's title is drawn at
 // the low preset
-const FIRST = ['leafGen', 'treeBake', 'needleGen', 'fieldGen', 'groundGen', 'terrain', 'terrainLite', 'terrainD', 'box', 'boxD', 'glass', 'sheet', 'tree', 'treeD', 'treeEq', 'grassBake', 'grassGust', 'grassLite', 'water', 'sky', 'clouds', 'part', 'splat', 'down', 'up', 'comp', 'flag', 'flagD', 'skin', 'skinD'];
-const FIRST_DESKTOP = ['grass', 'treeV', 'treeEqV', 'grassV', 'taa', 'ao', 'aoApply', 'partDown', 'partUp', 'rays', 'sunVis'];
+const FIRST = ['leafGen', 'treeBake', 'needleGen', 'fieldGen', 'groundGen', 'terrain', 'terrainLite', 'terrainD', 'box', 'boxD', 'glass', 'sheet', 'tree', 'treeD', 'grassBake', 'grassGust', 'grassLite', 'water', 'sky', 'clouds', 'part', 'splat', 'down', 'up', 'comp', 'flag', 'flagD', 'skin', 'skinD'];
+const FIRST_DESKTOP = ['grass', 'treeV', 'grassV', 'taa', 'ao', 'aoApply', 'partDown', 'partUp', 'rays', 'sunVis'];
 const NOT_ON_PHONES = ['beams', 'beamsApply', 'cone', 'taa'];   // (nor on tablets: made should one be used after all, TAA picked by hand)
-const LANDS = ['terrainNL', 'terrainLiteNL'];
+const LANDS = ['terrainNL', 'terrainLiteNL'], landNum = (v) => (+v || 0).toFixed(4);
+const landDef = (P) => `#define LAND\n#define L_SNOW ${landNum(P.snow)}\n#define L_SNOWLINE ${landNum(P.snowLine)}\n#define L_SAND ${landNum(P.sand)}\n#define L_ROCKY ${landNum(P.rocky)}\n`;
 const laterShader = (name) => !FIRST.includes(name) && (deviceClass() !== 'desktop' || !FIRST_DESKTOP.includes(name));
 // Not Apple's: a driver may compile them one after another with the page standing still (Linux: 7-18 s), so they're handed over in lots as it
 // takes them (fieldkit/gfx/handover.js), and where that goes slowly the title starts on the fewest, drawn at the low preset with
@@ -884,7 +887,7 @@ export class Renderer {
     this.gpu = new GpuTimer(gl);
     // the weapon's depth pre-pass (render, 'viewmodel'): for GPUs that shade every covered pixel (Intel, AMD, NVIDIA);
     // Apple's (Macs, iPhones) skip hidden pixels already, and there it only cost ~0.6 ms more (M1 Pro, 1080p)
-    this.vmPrepass = !hidesUnseen(gl);   // (and the foliage's: treeEq exists only where this holds)
+    this.vmPrepass = !hidesUnseen(gl);   // (and the foliage's)
     this.passStats = {}; this.syncMs = {};
     this.splats = new Float32Array(4096 * 8); this.splatCount = 0;
     this.benders = new Float32Array(16);
@@ -916,16 +919,31 @@ export class Renderer {
   landPrograms() {
     if (this._landMap === this.map || !this.map) return;
     this._landMap = this.map;
-    const P = this.biomePal(), num = (v) => (+v || 0).toFixed(4), d = `#define LAND\n#define L_SNOW ${num(P.snow)}\n#define L_SNOWLINE ${num(P.snowLine)}\n#define L_SAND ${num(P.sand)}\n#define L_ROCKY ${num(P.rocky)}\n`;
+    const d = landDef(this.biomePal());
     if (d === this._land) return;
-    this._land = d; this._wanted = null; this._allBegun = false; this.nlWait = 0;
-    for (const k of LANDS) {
-      const [vs, fs, own] = tabled(this.gl, { [k]: PROGRAMS[k] })[k], made = this.lands ||= new Map();
+    this._land = d; this._wanted = null; this._allBegun = false;
+    Object.assign(this.programs, this.landMade(d));
+    if (this.light && !this.fuller.terrain && this.programs.terrain) this.fuller = { terrain: this.programs.terrain, ...this.fuller };   // (first: the longest)
+  }
+  landMade(d) {
+    const made = this.lands ||= new Map(), out = {};
+    for (const k of ownLand(this.gl) ? ['terrain', ...LANDS] : LANDS) {
+      const [vs, fs, own] = tabled(this.gl, { [k]: PROGRAMS[k] })[k];
       let p = made.get(k + d);
       if (!p) { p = new Program(this.gl, vs, fs, own + d, SH.withHead, true); p.name = k; made.set(k + d, p); }
-      this.programs[k] = p;
+      out[k] = p;
     }
+    return out;
   }
+  // the next round's map is here (its file: { biome, coast }), the last one's card still up: its land's ground handed over now, not
+  // as the round starts (moreShaders)
+  landAhead({ biome: b, coast }) {
+    const B = biome(b), d = landDef({ snow: B.snow, snowLine: B.snowLine, sand: B.sand, rocky: coast ? 1 : 0 });
+    if (d !== this._land) this.ahead = this.landMade(d);
+  }
+  // whether to draw with p, which was made after the first picture: drawn with once already, off live play (prewarm), or ready for
+  // NL_WAIT frames without such a moment
+  settled(p) { return p.used || (p.ready() && (p.waited = (p.waited || 0) + 1) > NL_WAIT); }
   // which depot pads reach each PAD_CELL m square of the map, up to four, in their order (TERRAIN_FS depotPad)
   padIndex(pads) {
     const gl = this.gl, N = Math.ceil(MAP_SIZE / SH.PAD_CELL), D = padSquares(pads, MAP_SIZE);
@@ -957,7 +975,8 @@ export class Renderer {
       if (all.every((p) => p.ready())) this.fullAt ??= performance.now();
       if (all.every(here)) { this.light = false; this.applyQuality(); }
     }
-    if (this._allBegun || (this.hand?.held && !calm)) return;
+    if (this.hand?.held && !calm) return;
+    if (this._allBegun) { if (this.ahead && !startNext(this.ahead, 1)) this.ahead = null; return; }
     if (this.light) {
       startNext(this.fuller, this.hand.held ? 1 : 2); return;
     }
@@ -3387,7 +3406,7 @@ export class Renderer {
   // The projection is moved by a sub-pixel step each frame (a Halton 2,3 sequence over 16 frames); taaResolve keeps a
   // history at the output size, reprojected by the camera from the scene's depth (vpRaw: last frame's unjittered
   // view-projection), clipped to the current frame's neighbourhood (TAA_FS) and blended in. What moves on its own
-  // goes back its own way: grass and leaves write their motion as they're drawn (velOn: the programs treeV, treeEqV,
+  // goes back its own way: grass and leaves write their motion as they're drawn (velOn: the programs treeV,
   // grassV), soldiers and vehicles are listed with how they moved (f.movers, main.js noteMover), the weapon in hand
   // stays put on the screen. Off over the overview (the deploy map) and in the level editor.
   taaJitter(f) {
@@ -3395,7 +3414,7 @@ export class Renderer {
     const raw = this.vpRaw || (this.vpRaw = mat4.create()), prev = this.vpPrev || (this.vpPrev = mat4.create());
     prev.set(raw); raw.set(this.viewProj);
     if (!on) { this.taaReset = true; this.velOn = false; return; }
-    if (!this.programs.grassV) Object.assign(this.programs, makePrograms(this.gl, Object.fromEntries(SWAY.filter((k) => k !== 'treeEqV' || this.programs.treeEq).map((k) => [k, PROGRAMS[k]])), SH.withHead));
+    if (!this.programs.grassV) Object.assign(this.programs, makePrograms(this.gl, Object.fromEntries(SWAY.map((k) => [k, PROGRAMS[k]])), SH.withHead));
     this.velOn = !!this.maskTex && SWAY.every((k) => !this.programs[k] || this.programs[k].ready());   // (still compiling: by the camera's motion alone)
     const i = (this.taaIdx = ((this.taaIdx || 0) + 1) % 16) + 1;
     const halton = (n, b) => { let r = 0, fr = 1; while (n > 0) { fr /= b; r += fr * (n % b); n = Math.floor(n / b); } return r; };
@@ -3465,7 +3484,7 @@ export class Renderer {
     mat4.perspective(this.vmProj, cam.vmFov || 0.95, aspect, 0.01, 10);
     mat4.multiply(this.vmViewProj, this.vmProj, this.view);
     gl.depthRange(0, VM_DEPTH); gl.colorMask(false, false, false, false);
-    gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
+    gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); this.preDepth(true);
     P.boxD.use().m4('uViewProj', this.vmViewProj).f('uSway', 0); this.drawShapes(P.boxD, this.vmShapes);
     const { fv, C, FA, AM } = this.vmArms(f);
     if (AM) {
@@ -3475,7 +3494,7 @@ export class Renderer {
       gl.disable(gl.CULL_FACE); gl.bindVertexArray(AM.vao); gl.drawElements(gl.TRIANGLES, AM.count, AM.type, 0);
       this.stats.draws++;
     }
-    gl.colorMask(true, true, true, true); gl.depthRange(0, 1);
+    this.preDepth(false); gl.colorMask(true, true, true, true); gl.depthRange(0, 1);
   }
   // The weapon's colour and the arms', at the depth laid down first (weaponDepth), among the solid things of the scene: before the samples are
   // put together (resolveScene), so their edges have MSAA. What's blended over the scene after - water, smoke, rain - and
@@ -3891,6 +3910,12 @@ export class Renderer {
   // so a program already given them this frame for this view keeps them: only uViewProj goes again (a pass may
   // have drawn its shadows with the light's) and the shadow textures are bound (texture units are shared by all).
   // (~12 calls a frame, ~40 uniform uploads each: the bulk of them repeats.)
+  // A depth pre-pass is laid a hair further off than what's then drawn over it: two programs work the same place out a last digit
+  // apart on Direct3D, whatever `invariant` says, and what fell behind its own depth would be left out
+  preDepth(on) {
+    const gl = this.gl;
+    if (on) { gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0.05, 4); } else { gl.polygonOffset(0, 0); gl.disable(gl.POLYGON_OFFSET_FILL); }
+  }
   setCommon(p, viewProj) {
     if (p.parts) { p.vp = viewProj; p.ver++; return; }   // (eachPart)
     const gl = this.gl, E = this.E;
@@ -4649,7 +4674,7 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo);
     if (this.rehearsal && this.calm) this.rehearsal.watch(this.samples > 1 ? this.msFbo : this.sceneFbo);
     gl.viewport(0, 0, this.w, this.h);
-    gl.clearColor(0.5, 0.6, 0.7, 1);
+    gl.clearColor(E.hor[0], E.hor[1], E.hor[2], 1);   // (the sky covers it; should a pixel ever show it, it's as bright as what's round it - one pale blue at every hour blazed at night)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     if (this.maskTex) { gl.drawBuffers(MASK_ON); gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]); gl.drawBuffers(MASK_OFF); }
     this.pmark('viewmodel'); this.weaponDepth(f, cam, aspect, sk); this.pmark('terrain');
@@ -4664,7 +4689,7 @@ export class Renderer {
     if (!sk.static && !sk.staticShade && !sk.noPrepass && this.staticBoxesView.count) {
       this.pmark('prepass');
       gl.colorMask(false, false, false, false);
-      P.boxD.use().m4('uViewProj', this.viewProj).f('uSway', 0); this.drawBoxes(P.boxD, this.staticBoxesView, this.prepassN);
+      this.preDepth(true); P.boxD.use().m4('uViewProj', this.viewProj).f('uSway', 0); this.drawBoxes(P.boxD, this.staticBoxesView, this.prepassN); this.preDepth(false);
       gl.colorMask(true, true, true, true);
       this.pmark('terrain');
     }
@@ -4694,8 +4719,8 @@ export class Renderer {
       if (ringPass ? this.lampRing !== lamps : !this.lampChunksIn(pads, lamps)) continue;
       // (the variant without comes after the first picture and is drawn with once off live play first, prewarm: till then the one with
       // them draws it all, the same to look at; at most NL_WAIT frames, should there be no such moment)
-      const NL = li ? P.terrainLiteNL : P.terrainNL, full = lamps || ed || !(NL.used || (NL.ready() && (this.nlWait = (this.nlWait || 0) + 1) > NL_WAIT));
-      const PT = full ? (li ? P.terrainLite : P.terrain) : NL;
+      const NL = li ? P.terrainLiteNL : P.terrainNL, full = lamps || ed || !this.settled(NL);
+      const PT = full ? (li || !P.terrain || this.lands?.size && ownLand(gl) && !this.settled(P.terrain) ? P.terrainLite : P.terrain) : NL;
       PT.use(); this.setCommon(PT, this.viewProj); this.bindHeightF(PT);
       PT.i('uPuddles', wet ? 1 : 0);
       gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
@@ -4765,26 +4790,28 @@ export class Renderer {
     this.pmark('foliage');
     this.cullFoliage('main');
     this.coverage(this.samples > 1);
-    // A depth pre-pass, then the shading pass at EQUAL depth: leaf cards discard their cut-outs, and a shader that may
-    // discard keeps the GPU from skipping hidden pixels, so every card behind another was shaded in full (the shadow
-    // taps, the lights, fog) - an Intel laptop's dearest pass in a forest. Not on Apple GPUs (vmPrepass: they skip
+    // A depth pre-pass, then the shading pass over it, writing no depth: leaf cards discard their cut-outs, and a shader that may
+    // discard and writes depth keeps the GPU from skipping hidden pixels, so every card behind another was shaded in full (the
+    // shadow taps, the lights, fog) - an Intel laptop's dearest pass in a forest. The depth is laid a hair further off (preDepth) and
+    // the leaves drawn at it or nearer: at EQUAL depth, the two programs working a leaf's place out a last digit apart on Windows, it
+    // had its depth and no colour, and nor the sky's over it - bits of the trees flickered in the pale colour the picture was cleared to. Not on Apple GPUs (vmPrepass: they skip
     // hidden pixels themselves; there the pre-pass cost ~0.7 ms more in the forest, M1 Pro 1080p). BF.bench
     // 'foliagePre' draws it without (its cost: what the pre-pass saves).
-    const pre = this.vmPrepass && !sk.foliagePre && !!P.treeEq;   // (treeEq: not compiled on an Apple GPU, even with vmPrepass switched on by hand)
+    const pre = this.vmPrepass && !sk.foliagePre;
     if (!sk.foliage && pre) {
-      gl.colorMask(false, false, false, false);
-      P.treeD.use(); this.setCommon(P.treeD, this.viewProj); P.treeD.f('uCut', 0.35);   // (the shadow program: depth alone, cut where the shading pass discards)
+      gl.colorMask(true, true, true, false);   // (a dim leaf colour with it, PRE_LEAF: along a leaf's edge the two passes may cover different pixels)
+      P.treeD.use(); this.setCommon(P.treeD, this.viewProj); P.treeD.f('uCut', 0.35);   // (the shadow program, cut where the shading pass discards)
       gl.uniform4fv(P.treeD.u('uBenders[0]'), this.benders);
-      this.drawFoliage(P.treeD);
+      this.preDepth(true); this.drawFoliage(P.treeD); this.preDepth(false);
       gl.colorMask(true, true, true, true);
-      gl.depthFunc(gl.EQUAL); gl.depthMask(false);
+      gl.depthMask(false);
     }
-    const vel = this.velOn && !sk.taaVel, PF = vel ? (pre ? P.treeEqV : P.treeV) : pre ? P.treeEq : P.tree;
+    const vel = this.velOn && !sk.taaVel, PF = vel ? P.treeV : P.tree;
     PF.use(); this.setCommon(PF, this.viewProj); if (vel) { this.velSetup(PF); this.mask(true); }
     gl.uniform4fv(PF.u('uBenders[0]'), this.benders);
     if (!sk.foliage) this.drawFoliage(PF);
     if (vel) this.mask(false);
-    gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
+    gl.depthMask(true);
     this.coverage(false, false);
 
     this.pmark('grass');

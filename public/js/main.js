@@ -1,4 +1,5 @@
 // Gridline client entry point.
+import { warmUi } from './warmui.js';
 import { Renderer, FIRST_STEPS, STEP_WORK, QUANT_MESHES, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
@@ -624,6 +625,9 @@ function leanChars() { const q = devFlag('l0'); return q === null ? deviceClass(
 // title's view never shows a soldier big enough to tell, and someone who only looks in never pays for them - and the
 // meshes and the soldiers' full level are down (or failed): characters.js due
 const TOOL_PAGE = document.querySelector('meta[name="gl-music"]')?.content === 'off';   // (the level editor's and the model lab's: at once)
+// the deploy screen, the HUD and the menus drawn once behind the poster (warmui.js): their fonts and Chrome's own drawing programs loaded as a match
+// was joined had stopped it for most of a second on Windows
+if (deviceClass() === 'desktop' && !TOOL_PAGE) warmUi({ stop: () => G.inGame || G.posterGone || lobby.isOpen || updating, done: (ms) => boot(`interface warmed in ${Math.round(ms)}`) });
 const bigMaps = {};
 const bigMapsOn = Object.fromEntries(['joined', 'meshes', 'level'].map((k) => [k, new Promise((r) => { bigMaps[k] = r; })]));
 bigMaps.due = Promise.all(Object.values(bigMapsOn));
@@ -1464,11 +1468,12 @@ function startMapJobs(hash, bytes) {
   try { roadWorker ||= new Worker(pinned('/js/roadtex-worker.js'), { type: 'module' }); } catch { return; }
   while (mapJobs.size >= 2) mapJobs.delete(mapJobs.keys().next().value);
   const job = {}, done = {};
-  for (const k of ['land', 'roads', 'picture']) job[k] = new Promise((r) => { done[k] = r; });
+  for (const k of ['kind', 'land', 'roads', 'picture']) job[k] = new Promise((r) => { done[k] = r; });
   const take = ({ data }) => { if (data.id !== hash) return; done[data.key](data.v); if (data.key === 'picture') roadWorker.removeEventListener('message', take); };
   roadWorker.addEventListener('message', take);
   roadWorker.addEventListener('error', () => { for (const k in done) done[k](null); }, { once: true });   // (no module workers: all of it on the page)
   job.land.then((v) => { job.landed = v; });
+  job.kind.then((v) => { if (v && renderer && !renderer.light && renderer.map) renderer.landAhead(v); });
   mapJobs.set(hash, job);
   roadWorker.postMessage({ id: hash, bytes, base: fxBase(), water: WATER_LEVEL, looks: groundLooks() });
 }

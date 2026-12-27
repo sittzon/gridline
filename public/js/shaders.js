@@ -361,7 +361,11 @@ export const HD_LAYERS = ['grass', 'leaves', 'needles', 'dirt', 'rock', 'sandsto
 const HD_GLSL = /* glsl */ `
 uniform mediump sampler2DArray uHdA;   // albedo, sRGB
 uniform mediump sampler2DArray uHdN;   // normal x, y (DirectX: +x along u, +y along v), height
+#ifdef NO_HD   // (made without it: the first ground on Direct3D, renderer.js)
+const float uHd = 0.0;
+#else
 uniform float uHd;                     // 0 off .. 1 on (eased in as the pack arrives)
+#endif
 uniform vec4 uHdL[${HD_LAYERS.length}];   // per layer: mean colour (linear), 1 / metres a repeat
 ${HD_LAYERS.map((n, i) => `const int HD_${n.toUpperCase()} = ${i};`).join(' ')}
 vec2 gHdOa, gHdOb; float gHdF;   // anti-tiling: two offsets into the picture and the blend between them, from a slow noise
@@ -441,47 +445,50 @@ float puddleCoverage(vec2 p, float churn, float pad, float town, float rut, floa
 // compile: 100-450 ms apiece at first use in Safari). uPadIx: which pads reach each PAD_CELL m of the map (renderer.padIndex),
 // their numbers + 1, 0 none - going through all of an HQ's for every pixel round it was a tenth of the ground's cost there
 uniform highp usampler2D uPadIx;
+// The pad this place lies deepest in is found first and its look worked out once: four looks written out were a fifth to a third of
+// what Direct3D's compiler spent on the ground.
 vec4 depotPad(vec2 p, float n3, float tone){
-  vec4 best = vec4(0.0);
   uvec4 ix = texelFetch(uPadIx, ivec2((p + uMapSize * 0.5) * ${1 / PAD_CELL}), 0);
+  float sd = 1e3, kind = 0.0, id = -1.0; vec2 q = vec2(0.0);   // sd: m to the pad's edge, under 0 inside it
   for (int k = 0; k < 4; k++) {
     int i = int(ix[k]) - 1;
     if (i < 0) break;
     vec4 P = uPads[i];
     vec2 d = p - P.xy;
     float cy = cos(P.z), sy = sin(P.z);
-    vec2 q = vec2(d.x * cy - d.y * sy, -(d.x * sy + d.y * cy));      // x: vehicle right, y: vehicle forward
-    float edgeN = (vnoise(p * 1.7 + float(i) * 3.1) - 0.5) * 0.35;  // crumbling edge
-    vec3 c; float cover;
-    if (P.w > 1.5) {   // helipad: weathered concrete disc, yellow ring, white H
-      float r = length(q);
-      cover = smoothstep(5.05, 4.85, r + edgeN * 0.5);
-      c = vec3(0.36, 0.35, 0.33) * (0.8 + 0.25 * vnoise(p * 9.0) + 0.1 * tone);
-      vec2 sl = abs(fract(q / 2.4) - 0.5);                              // slab joints
-      c *= 1.0 - smoothstep(0.47, 0.5, max(sl.x, sl.y)) * 0.35 * step(r, 4.6);
-      float ring = smoothstep(0.16, 0.1, abs(r - 4.3));
-      vec2 a = abs(q);
-      float H = max(step(a.x, 1.3) * step(0.85, a.x) * step(a.y, 1.7), step(a.x, 1.3) * step(a.y, 0.2));
-      float wear = smoothstep(0.25, 0.6, vnoise(p * 3.3 + 7.0));
-      c = mix(c, vec3(0.75, 0.56, 0.08), ring * (0.75 + 0.25 * wear));
-      c = mix(c, vec3(0.8, 0.79, 0.74), H * (0.7 + 0.3 * wear));
-    } else {           // asphalt bay sized to the vehicle, painted border and a nose marker
-      vec2 hs = P.w < 0.5 ? vec2(3.0, 4.7) : vec2(2.1, 3.3);
-      vec2 k = abs(q) - hs + 0.6;
-      float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - 0.6;
-      cover = smoothstep(0.12, -0.12, sd + edgeN);
-      c = vec3(0.065, 0.065, 0.07) * (0.8 + 0.5 * vnoise(p * 23.0) + 0.25 * vnoise(p * 2.1));      // asphalt & aggregate
-      c = mix(c, vec3(0.16, 0.155, 0.15), smoothstep(0.62, 0.8, vnoise(p * 0.9 + float(i))) * 0.6);   // sun-bleached patches
-      c *= 1.0 - (1.0 - smoothstep(0.0, 0.02, abs(vnoise(p * 1.4 + 2.0) - 0.5))) * 0.5;          // cracks
-      float line = smoothstep(0.07, 0.035, abs(sd + 0.38));
-      float nose = step(abs(q.x), 0.12) * step(hs.y - 1.6, q.y) * step(q.y, hs.y - 0.6);
-      float wear = smoothstep(0.2, 0.65, vnoise(p * 2.7 + 3.0));
-      c = mix(c, vec3(0.66, 0.64, 0.58), max(line, nose) * (0.4 + 0.5 * wear));
-      c = mix(c, vec3(0.04, 0.035, 0.03), smoothstep(0.55, 0.85, vnoise(p * 0.7 + 11.0)) * 0.5);  // oil stains
-    }
-    if (cover > best.a) best = vec4(c, cover);
+    vec2 a = vec2(d.x * cy - d.y * sy, -(d.x * sy + d.y * cy));      // x: vehicle right, y: vehicle forward
+    vec2 b = abs(a) - (P.w < 0.5 ? vec2(3.0, 4.7) : vec2(2.1, 3.3)) + 0.6;
+    float s = P.w > 1.5 ? length(a) - 4.95 : length(max(b, 0.0)) + min(max(b.x, b.y), 0.0) - 0.6;
+    if (s < sd) { sd = s; kind = P.w; id = float(i); q = a; }
   }
-  return best;
+  if (id < 0.0) return vec4(0.0);
+  float edgeN = (vnoise(p * 1.7 + id * 3.1) - 0.5) * 0.35;  // crumbling edge
+  vec3 c; float cover;
+  if (kind > 1.5) {   // helipad: weathered concrete disc, yellow ring, white H
+    float r = length(q);
+    cover = smoothstep(5.05, 4.85, r + edgeN * 0.5);
+    c = vec3(0.36, 0.35, 0.33) * (0.8 + 0.25 * vnoise(p * 9.0) + 0.1 * tone);
+    vec2 sl = abs(fract(q / 2.4) - 0.5);                              // slab joints
+    c *= 1.0 - smoothstep(0.47, 0.5, max(sl.x, sl.y)) * 0.35 * step(r, 4.6);
+    float ring = smoothstep(0.16, 0.1, abs(r - 4.3));
+    vec2 a = abs(q);
+    float H = max(step(a.x, 1.3) * step(0.85, a.x) * step(a.y, 1.7), step(a.x, 1.3) * step(a.y, 0.2));
+    float wear = smoothstep(0.25, 0.6, vnoise(p * 3.3 + 7.0));
+    c = mix(c, vec3(0.75, 0.56, 0.08), ring * (0.75 + 0.25 * wear));
+    c = mix(c, vec3(0.8, 0.79, 0.74), H * (0.7 + 0.3 * wear));
+  } else {           // asphalt bay sized to the vehicle, painted border and a nose marker
+    float hy = kind < 0.5 ? 4.7 : 3.3;
+    cover = smoothstep(0.12, -0.12, sd + edgeN);
+    c = vec3(0.065, 0.065, 0.07) * (0.8 + 0.5 * vnoise(p * 23.0) + 0.25 * vnoise(p * 2.1));      // asphalt & aggregate
+    c = mix(c, vec3(0.16, 0.155, 0.15), smoothstep(0.62, 0.8, vnoise(p * 0.9 + id)) * 0.6);   // sun-bleached patches
+    c *= 1.0 - (1.0 - smoothstep(0.0, 0.02, abs(vnoise(p * 1.4 + 2.0) - 0.5))) * 0.5;          // cracks
+    float line = smoothstep(0.07, 0.035, abs(sd + 0.38));
+    float nose = step(abs(q.x), 0.12) * step(hy - 1.6, q.y) * step(q.y, hy - 0.6);
+    float wear = smoothstep(0.2, 0.65, vnoise(p * 2.7 + 3.0));
+    c = mix(c, vec3(0.66, 0.64, 0.58), max(line, nose) * (0.4 + 0.5 * wear));
+    c = mix(c, vec3(0.04, 0.035, 0.03), smoothstep(0.55, 0.85, vnoise(p * 0.7 + 11.0)) * 0.5);  // oil stains
+  }
+  return cover > 0.0 ? vec4(c, cover) : vec4(0.0);
 }
 // ---- the HD texture pack (Settings > Graphics > HD textures, public/js/hdtex.js): photographed surfaces ----
 // Each layer is a slice of two arrays: its albedo (sRGB) and its normal's x, y (DirectX's: +x along u, +y along v)
@@ -510,9 +517,13 @@ vec4 hdTri(int L, vec3 wp, vec3 ng) {
 }
 bool hdSetup(vec2 p, vec3 wp) {
   gHdDx = dFdx(p); gHdDy = dFdy(p); gWdx = dFdx(wp); gWdy = dFdy(wp);
+#ifdef NO_HD
+  return false;
+#else
   if (uHd <= 0.0) return false;
   hdTile(p);
   return true;
+#endif
 }
 uniform vec4 uExt;   // the road and vegetation textures' place: uv = p * xy + zw (the map's square; the skirt's for the land beyond it)
 uniform float uLine; // the level editor's combat line (map.playBound; 0 in the game): a dashed red line on the ground
@@ -575,7 +586,11 @@ void main(){
   // ground detail at two scales (non-integer ratio hides tiling), fading out with distance
   float camD = distance(uCamPos, wp);
   float dk = 1.0 - smoothstep(35.0, 140.0, camD);
+#ifdef NO_HD
+  hdSetup(p, wp); const bool hd = false;
+#else
   bool hd = hdSetup(p, wp);
+#endif
   float pk = 1.0 - uHd * 0.8;   // the procedural fine detail, given way to the photographs
   vec4 d1 = texture(uDetail, p * 0.29);
 #ifdef T_LITE   // the lite variant (auto quality relief): one detail scale, no per-pixel noise extras
@@ -2313,6 +2328,7 @@ uniform vec3 uBakeR, uBakeU, uBakeF; uniform float uBakeN;
 layout(location=0) out vec4 outColor;
 ${VEL_FS}
 uniform float uCut;        // (SHADOW: the leaf mask's cut, shadow map or depth pre-pass)
+#define PRE_LEAF (uLeafColor2 * (uAmbSky + uSunColor * 0.15))   // (the pre-pass's: a leaf in the shade, where the shading pass should miss a pixel of it)
 uniform sampler2D uLeafTex; // baked atlas (renderer.bakeLeafAtlas): 4 sprays (row 0) + 4 needle sprays (row 1); r tint, g shade, b wood, a coverage
 // a card's tile: its u runs over [2 sel, 2 sel + 1] (foliageGeometry) - sel 0 a broadleaf spray by the tree's seed (or
 // any needle spray), 1 the birch's, 2 the acacia's
@@ -2352,7 +2368,7 @@ void main(){
     if (vBurn > 0.0) alpha *= step(vBurn, hash12(floor(vUV * vec2(160.0, 240.0)) + vSeed * 7.0));   // coming in, leaf by leaf
 #ifdef SHADOW
     if (alpha < uCut) discard;
-    outColor = vec4(1.0, 1.0, 1.0, clamp((alpha - uCut) / 0.3, 0.0, 1.0)); return;
+    outColor = vec4(PRE_LEAF, clamp((alpha - uCut) / 0.3, 0.0, 1.0)); return;
 #endif
     float k = 1.0 / max(a.a, 0.02);
     alb = a.rgb * k; alb *= alb * (0.75 + 0.5 * vSeed);
@@ -2380,7 +2396,7 @@ void main(){
 #ifdef SHADOW   // depth alone: the shadow map (uCut 0.5) and the foliage's depth pre-pass (0.35, where the shading
     // pass would draw, at the same coverage: the alpha is for alpha-to-coverage, which the shadow pass leaves off)
     if (alpha < uCut) discard;
-    outColor = vec4(1.0, 1.0, 1.0, clamp((alpha - uCut) / 0.3, 0.0, 1.0)); return;
+    outColor = vec4(PRE_LEAF, clamp((alpha - uCut) / 0.3, 0.0, 1.0)); return;
 #endif
     alb = mix(uLeafColor, uLeafColor2, tint) * (0.75 + 0.5 * vSeed);
     alb = mix(alb, vec3(0.2, 0.11, 0.05), smoothstep(0.0, 0.5, vBurn));   // scorched brown before they go
@@ -2403,7 +2419,7 @@ void main(){
     alb = mix(alb, twig * (0.55 + 0.9 * shade) * (0.85 + 0.3 * vSeed) * mix(0.75, 1.0, vAO), wood);
   }
 #ifdef SHADOW
-  outColor = vec4(1); return;
+  outColor = vec4(PRE_LEAF * 0.7, 1.0); return;
 #endif
   if (vPart < 0.5 || vPart > 2.5 && vPart < 3.5) {   // bark blackened by the fire: charcoal, cracked into a grid, from the foot up
     float ch = smoothstep(0.0, 0.6, vBurn) * (1.0 - smoothstep(vBurn * 0.9, vBurn * 1.3 + 0.1, vUV.y * 0.8));
@@ -2411,9 +2427,7 @@ void main(){
     alb = mix(alb, vec3(0.025, 0.022, 0.02) + vec3(0.05) * crack, ch);
     barkH = mix(barkH, crack, ch);
   }
-#ifndef AFTER_PRE   // (after the pre-pass the depth test is EQUAL: what it discarded never passes, and without a discard
-  if (alpha < 0.35) discard;   // here the GPU can skip every leaf hidden behind a nearer one before shading it)
-#endif
+  if (alpha < 0.35) discard;
 #ifdef BAKE
   outColor = uBakeN > 0.5 ? vec4(vec3(dot(n, uBakeR), dot(n, uBakeU), dot(n, uBakeF)) * 0.5 + 0.5, vPart > 0.5 && vPart < 2.5 ? vAO : 0.6) : vec4(sqrt(clamp(alb, 0.0, 1.0)), 1.0);
 #else

@@ -193,3 +193,12 @@ test('box in parts (Direct3D): every material in one, each program with its own 
   assert.ok(log.includes('p1 uSway 0') && log.includes('p4 uSway 0')); assert.ok(!log.some((l) => /^p[235]/.test(l)), 'the others not touched');
   log.length = 0; r.drawBoxes(P, walls); assert.ok(!log.includes('p1 uSway 0'), 'set already'); P.f('uSway', 1); log.length = 0; r.drawBoxes(P, walls); assert.ok(log.includes('p1 uSway 1'));
 });
+
+test('what a depth pre-pass laid down is always drawn over: laid a hair further off, a leaf\'s colour with it, never asked for to the last digit', async () => {
+  const { readFileSync } = await import('node:fs'), src = readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8'), { TREE_FS } = await import('../public/js/shaders.js');
+  assert.doesNotMatch(src, /depthFunc\(gl\.EQUAL\)/, 'Direct3D works the same place out a last digit apart in two programs: bits of the trees flickered white');
+  const on = [], gl = { POLYGON_OFFSET_FILL: 1, enable: () => on.push('on'), disable: () => on.push('off'), polygonOffset: (f, u) => on.push([f, u]) }, r = Object.assign(Object.create(Renderer.prototype), { gl });
+  r.preDepth(true); assert.equal(on[0], 'on'); assert.ok(on[1][0] > 0 && on[1][1] > 0, 'further off'); r.preDepth(false); assert.equal(on.at(-1), 'off');
+  assert.equal((src.match(/this\.preDepth\(true\)/g) || []).length, (src.match(/this\.preDepth\(false\)/g) || []).length);
+  assert.match(TREE_FS, /outColor = vec4\(PRE_LEAF, clamp/, 'and a leaf\'s own colour there, not white');
+});
