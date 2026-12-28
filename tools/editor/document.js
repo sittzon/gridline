@@ -48,13 +48,13 @@ function keyOf(slug) {
 }
 // A map's own rules, as saved (respawn times, starting tickets, bots; null: the server's own); an edit's set wins over
 // the base's (edits.respawn / tickets / bots, model.js)
-const RULES = ['respawn', 'tickets', 'bots', 'strike'];
-const rulesOf = (saved) => ({ respawn: saved?.respawn ?? null, tickets: saved?.tickets ?? null, bots: saved?.bots ?? null, strike: saved?.strike ?? null });
+const RULES = ['respawn', 'tickets', 'bots', 'strike', 'airdrop'];
+const rulesOf = (saved) => ({ respawn: saved?.respawn ?? null, tickets: saved?.tickets ?? null, bots: saved?.bots ?? null, strike: saved?.strike ?? null, airdrop: saved?.airdrop ?? null });
 const withEdits = (rules, e) => Object.fromEntries(RULES.map((k) => [k, e[k] !== undefined ? e[k] : rules[k]]));
 // as a saved map under its key (tickets and bots only when set: a map without them is what it always was, to the byte)
 function sealed(D, key, rules) {
   D.level = key; D.name = savedMapName(key);
-  D.saved = { version: SAVED_VERSION, respawn: rules?.respawn ?? null, ...(rules?.tickets != null && { tickets: rules.tickets }), ...(rules?.bots != null && { bots: rules.bots }), ...(rules?.strike && Object.keys(rules.strike).length && { strike: rules.strike }) };
+  D.saved = { version: SAVED_VERSION, respawn: rules?.respawn ?? null, ...(rules?.tickets != null && { tickets: rules.tickets }), ...(rules?.bots != null && { bots: rules.bots }), ...(rules?.strike && Object.keys(rules.strike).length && { strike: rules.strike }), ...(rules?.airdrop?.some(Boolean) && { airdrop: rules.airdrop }) };
   return encodeMap(D);
 }
 
@@ -369,7 +369,7 @@ function describe(op) {
   }
   if (op.kind === 'ground') return `${op.tool} brush`;
   if (op.kind === 'paint') return `${op.do === 'put' ? 'put down' : op.do} ${op.what === 'all' ? 'everything' : PAINTS.find((p) => p.key === op.what)?.name.toLowerCase() ?? op.what}`;
-  if (op.kind === 'level') return op.tickets !== undefined ? 'tickets' : op.bots !== undefined ? 'bots' : op.strike !== undefined ? 'strike settings' : 'vehicle return times';
+  if (op.kind === 'level') return op.tickets !== undefined ? 'tickets' : op.bots !== undefined ? 'bots' : op.strike !== undefined ? 'strike settings' : op.airdrop !== undefined ? 'airdrop route' : 'vehicle return times';
   if (op.kind === 'house') return op.copy ? 'copy a house' : `new ${CATALOGUE[op.house]?.name.toLowerCase() ?? 'house'}`;
   if (op.kind === 'piece') return `new ${PIECES[op.piece]?.name.toLowerCase() ?? 'piece'}`;
   if (op.kind === 'mark') return `new ${MARKS[op.mark]?.name.toLowerCase() ?? 'landmark'}`;

@@ -14,7 +14,8 @@ import { settleStruts, BRIDGE_WIDEST } from '../../shared/gen/roads.js';
 import { BRUSHES, pins, stroke, spline, bridgesOn, widen, wideArea, grade, followLand } from './roads.js';
 import { ground } from './brush.js';
 import { decodeMap } from '../../shared/mapfile.js';
-import { FLAG } from '../../shared/constants.js';
+import { FLAG, PASS } from '../../shared/constants.js';
+import { dropFault } from '../../shared/flyover.js';
 import { worldBounds } from '../../shared/frames.js';
 import { VT, VDEF } from '../../shared/vehicles.js';
 import { LIMITS, TITLE } from '../../server/mapcheck.js';
@@ -147,6 +148,18 @@ const readStrike = (v) => {
   }
   return Object.keys(out).length ? out : null;
 };
+// the transport planes' routes (saved.airdrop, shared/flyover.js): one a side, null for the usual one; null: neither has its own
+function readAirdrop(v, bound) {
+  if (v === null) return null;
+  if (!Array.isArray(v) || v.length !== 2) refuse('airdrop: a route for each side, or none');
+  const out = v.map((r, team) => {
+    if (r === null) return null;
+    const end = (p) => (Array.isArray(p) && p.length === 2 ? [Math.round(number(p[0], 'x')), Math.round(number(p[1], 'z'))] : refuse('airdrop: { from: [x, z], to: [x, z], agl, left } or null'));
+    const q = { from: end(r?.from), to: end(r?.to), agl: Math.round(number(r.agl, 'airdrop height', PASS.aglLeast, PASS.aglMost)), left: r.left === true }, why = dropFault(q, bound);
+    return why ? refuse(`${['Vael', 'Kessar'][team]}’s airdrop: ${why}`) : q;
+  });
+  return out.some(Boolean) ? out : null;
+}
 const readRule = (v, what) => (v === null ? null : Number.isInteger(v) && v >= LEVEL_RULES[what][0] && v <= LEVEL_RULES[what][1] ? v : refuse(`${what}: a whole number from ${LEVEL_RULES[what][0]} to ${LEVEL_RULES[what][1]}, or none`));
 const number = (v, what, lo = -1000, hi = 1000) => (typeof v === 'number' && v >= lo && v <= hi ? v : refuse(`${what}: not a number from ${lo} to ${hi}`));
 function home(origin, x, z) {
@@ -194,6 +207,7 @@ function applyOne(base, edits, op) {
     if (op.tickets !== undefined) return { ...edits, tickets: readRule(op.tickets, 'tickets') };
     if (op.bots !== undefined) return { ...edits, bots: readRule(op.bots, 'bots') };
     if (op.strike !== undefined) return { ...edits, strike: readStrike(op.strike) };
+    if (op.airdrop !== undefined) return { ...edits, airdrop: readAirdrop(op.airdrop, base.live.playBound) };
     refuse('no such operation');
   }
   if (op?.kind === 'ground' && op.do === 'stroke') {   // a brush stroke
@@ -1366,6 +1380,7 @@ export function readEdits(base, v) {
   if (v?.tickets !== undefined) edits.tickets = readRule(v.tickets, 'tickets');
   if (v?.bots !== undefined) edits.bots = readRule(v.bots, 'bots');
   if (v?.strike !== undefined) edits.strike = readStrike(v.strike);
+  if (v?.airdrop !== undefined) edits.airdrop = readAirdrop(v.airdrop, base.live.playBound);
   // the cabins are their lines': exactly the base's
   const cabins = (all) => JSON.stringify(all.filter((s) => s.type === VT.GONDOLA));
   if (cabins(edits.spawns) !== cabins(base.at.spawn)) refuse('spawns: the cable cars’ cabins aren’t the base’s');

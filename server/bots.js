@@ -27,6 +27,9 @@ import { SLING, liftY } from '../shared/sling.js';
 // home and lands; `secs` s and it gives up and goes home; shot under `hurt` of its health it sets the load down where it is. A bot in a vehicle slung under an enemy transport bails out
 // over `bail` m up (its parachute armed)
 export const BOT_FERRY = { chance: 0.3, reach: 90, idle: 130, far: 150, trip: 120, near: [25, 40], short: [90, 130], clear: 18, margin: 4, secs: 200, bail: 15, cruise: 26, hurt: 0.5 };
+// The enemy's radio mast (tryMast): left alone the first `wait` s of a round and up to `spread` s more, each mast its own -
+// bots down by parachute near one had felled it 15 s in, before anyone could stand guard
+export const BOT_MAST = { wait: 180, spread: 60 };
 export const BOT_CREW = { crewOut: 140, cone: 0.14, every: 20, hold: 260 };
 export const BOT_STRIKE = { bunker: 1.2, air: 0.4, on: 10, out: 380, alt: 150, look: 260, flak: 900, lead: 0.8, leadSkill: 0.2, gun: 0.75, mend: 160 };
 
@@ -150,13 +153,13 @@ export class BotBrain {
   }
 
   // ---- the enemy's radio mast: a nearby bot with a rocket may go for one of its fundaments ----
-  // Kept within bounds so it can be defended: one bot per mast at a time, at most 40 s a try, then the mast is left
+  // Kept within bounds so it can be defended: not in a round's first minutes (BOT_MAST), one bot per mast at a time, at most 40 s a try, then the mast is left
   // alone for a minute or more; the bot has to get in range with a clear shot and takes its time to aim. Being shot
   // at, or seeing an enemy, always comes first (think): under fire it drops the try and leaves masts be for a while.
   tryMast() {
     const g = this.g, p = this.p, s = p.s;
     if (s.veh >= 0 || this.wantVeh || g.tick < this.mastCalmUntil || s.mag[1] + s.reserve[1] < 1) return false;   // (on its way to a vehicle: that first)
-    if (g.mastMap !== g.map) { g.mastMap = g.map; g.mastClaims = []; g.mastNextTry = []; }   // a new round, a new map
+    if (g.mastSince !== g.battleTick) { g.mastSince = g.battleTick; g.mastClaims = []; g.mastNextTry = g.map.towers.map(() => g.battleTick + TICK_RATE * (BOT_MAST.wait + Math.random() * BOT_MAST.spread)); }   // a new round
     const claims = g.mastClaims, next = g.mastNextTry;
     for (const [ti, t] of g.map.towers.entries()) {
       if (t.dir >= 0 || t.team === p.team || Math.hypot(t.x - s.x, t.z - s.z) > 75) continue;

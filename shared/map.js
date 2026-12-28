@@ -396,7 +396,7 @@ export function liveMap(data) {
     wires: data.wires,
     plots: data.plots, farms: data.farms,
     moveBox, placeBox, homeBox, loose: boxes.filter((b) => b.shove),   // (loose: the containers, which blasts shove and an HC-40 lifts)
-    cableLines: data.cableLines, ...(data.railways ? { railways: data.railways } : {}), ...(data.coast ? { coast: data.coast } : {}), ...(data.battery ? { battery: data.battery } : {}), pistes: data.pistes, iceY, iceHoles, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
+    cableLines: data.cableLines, ...(data.saved ? { saved: data.saved } : {}), ...(data.railways ? { railways: data.railways } : {}), ...(data.coast ? { coast: data.coast } : {}), ...(data.battery ? { battery: data.battery } : {}), pistes: data.pistes, iceY, iceHoles, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
     // the landmarks as lists, which is how everything reads them (landmarks(): the data's field is one or a list)
     oils: landmarks(data.oil), forts: landmarks(data.fort), radars: landmarks(data.radar),
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),

@@ -5,6 +5,8 @@ import { spline } from '/editor/spline.js';
 import { strokeOn, pins } from '/editor/brush.js';
 import { frameAbout, toWorldX, toWorldZ } from '/shared/frames.js';
 import { towerLay } from '/shared/map.js';
+import { passPath, dropFault } from '/shared/flyover.js';
+import { PASS } from '/shared/constants.js';
 import { graphicsPanel } from '/editor/graphics.js';
 
 const { PI, sin, cos, abs, hypot, atan2, round } = Math;
@@ -150,8 +152,8 @@ function abandon() {
 const leafy = (o) => o.kind === 'tree' || o.kind === 'bush' || o.label === 'Fern';
 const objIndex = (uid) => objs?.uids.indexOf(uid) ?? -1;
 const roadOf = (id) => objs?.roads.find((r) => r.id === id) ?? null;
-const has = (p) => !!p && (p.kind === 'road' ? !!roadOf(p.uid) : p.kind === 'object' ? objIndex(p.uid) >= 0 : p.i < S[`${p.kind}s`].length);
-const itemOf = (p) => (!has(p) ? null : p.kind === 'road' ? roadOf(p.uid) : p.kind === 'object' ? objs.info[objIndex(p.uid)] : S[`${p.kind}s`][p.i]);
+const has = (p) => !!p && (p.kind === 'drop' ? dropsIn.checked : p.kind === 'road' ? !!roadOf(p.uid) : p.kind === 'object' ? objIndex(p.uid) >= 0 : p.i < S[`${p.kind}s`].length);
+const itemOf = (p) => (!has(p) ? null : p.kind === 'drop' ? dropOf(p.i) : p.kind === 'road' ? roadOf(p.uid) : p.kind === 'object' ? objs.info[objIndex(p.uid)] : S[`${p.kind}s`][p.i]);
 const groundY = (x, z) => Math.max(0, view.map.heightAt(x, z));
 const posOf = (p) => {
   const o = itemOf(p);
@@ -317,6 +319,10 @@ const eyeIn = el('select', { id: 'ed-eye', title: 'the eye the sight lines are s
 for (const [v, t] of [[1.6, 'Seen standing'], [1.0, 'Seen crouched'], [0.35, 'Seen lying down']]) el('option', { value: v, textContent: t }, eyeIn);
 el('p', { className: 'hint', textContent: 'Sight lines (on until Esc or clicked again): click where the eye is; pink is seen from it (a soldier’s chest, within 250 m, past the ground and what’s built; trees and grass don’t count), dark is hidden.' }, placeBox);
 const distOut = el('div', { id: 'ed-dists', className: 'info' }, placeBox);
+// the transport planes' routes (shared/flyover.js; a side's own: saved.airdrop), shown and dragged while this is on
+const dropsIn = el('input', { id: 'ed-drops', type: 'checkbox', checked: kept('drops', '0') === '1', onchange() { this.blur(); keep('drops', this.checked ? '1' : '0'); if (!has(picked) && picked?.kind === 'drop') picked = null; refresh(); } });
+el('label', { className: 'check', title: 'where each side’s transport plane flies, and where its soldiers may jump: dashed on the ground, the way its arrow points' }, placeBox, [dropsIn, 'Airdrop routes']);
+el('p', { className: 'hint', textContent: 'Airdrop routes: click one to pick it. Drag either end of the dashed line, or the line itself; its height and the way it turns off are in the panel.' }, placeBox);
 // the player camera: a player's eye somewhere on the map, and what the game draws for it (View.player, the renderer's
 // f.drawCam): seen from this view with everything culled and chosen as for that eye, or through its eyes
 el('div', { className: 'rule' }, placeBox);
@@ -597,6 +603,7 @@ function fillPicked() {
   const o = itemOf(picked);
   inspect.hidden = !o && !placing && !drawing;
   if (!o) { el('div', { className: 'info', textContent: drawing ? 'click the ground for each point, Enter to finish' : 'click the ground to place it' }, pickBox); return; }
+  if (picked.kind === 'drop') return fillDrop(picked.i, o);
   const { kind, i } = picked, set = (more) => edit({ do: 'set', kind, i, ...more });
   const what = kind === 'object' || kind === 'road' ? '' : kind === 'flag' ? `Flag ${o.letter}` : kind === 'hq' ? `${TEAMS[i]}’s HQ` : `${TEAMS[o.team]}’s ${TYPE.get(o.type).name.toLowerCase()}`;
   if (kind !== 'object') el('div', { id: 'ed-what', className: 'what', textContent: what }, pickBox);
@@ -681,22 +688,26 @@ function turn(by) {
     return edit(() => { const o = itemOf(p); if (!o?.move?.turns) return null; return o.move.free ? { do: 'move', kind: 'object', uid: p.uid, ...o.at, deg: quarter(degOf(o.at), by) } : { do: 'move', kind: 'object', uid: p.uid, ...o.at, turns: (o.at.turns + (by > 0 ? 1 : 3)) % 4 }; });
   }
   if (placing?.kind === 'spawn') { placing.yaw = (placing.yaw ?? yawFor(team)) + by * TURN; return aimPlacing(); }
+  if (picked?.kind === 'drop') return setDrop(picked.i, dropBack);
   if (picked?.kind !== 'spawn') return;
   const p = picked;
   edit(() => (has(p) ? { do: 'turn', kind: 'spawn', i: p.i, yaw: wrap(itemOf(p).yaw + by * TURN) } : null));
 }
 function nudge(dx, dz) {
   const p = picked;
+  if (p?.kind === 'drop') return setDrop(p.i, (r) => dropMoved(r, null, dx, dz));
   if (p?.kind === 'object') return edit(() => { const o = itemOf(p), k = Math.max(1, o?.move?.step ?? 1); return o?.move && { do: 'move', kind: 'object', uid: p.uid, ...o.at, dx: o.at.dx + dx * k, dz: o.at.dz + dz * k }; });
   edit(() => { const o = itemOf(p); return o && { do: 'move', kind: p.kind, i: p.i, x: o.x + dx, z: o.z + dz }; });
 }
 function remove() {
   if (group.length > 1) { const uids = group.slice(); group = []; return edit({ do: 'batch', kind: 'batch', ops: uids.map((uid) => ({ do: 'remove', kind: 'object', uid })) }, null); }
+  if (picked?.kind === 'drop') return setDrop(picked.i, null);
   if (picked?.kind === 'road') return edit({ do: 'remove', kind: 'road', uid: picked.uid }, null);
   if (picked?.kind === 'object') return edit({ do: 'remove', kind: 'object', uid: picked.uid }, null);
   if (picked && picked.kind !== 'hq') edit({ do: 'remove', kind: picked.kind, i: picked.i }, null);
 }
 function goHome() {
+  if (picked?.kind === 'drop') return setDrop(picked.i, null);
   if (picked?.kind === 'object') return itemOf(picked)?.added || itemOf(picked)?.of ? say('It was put down here: there’s nowhere to send it back to', true) : edit({ do: 'move', kind: 'object', uid: picked.uid, dx: 0, dz: 0, turns: 0, deg: 0 });
   if (picked) edit({ do: 'home', kind: picked.kind, i: picked.i });
 }
@@ -903,6 +914,96 @@ function startBrush(tool) { const again = brush?.tool === tool; cancel(); if (ag
 const groundTool = () => brush && brush.tool !== 'scatter' && brush.tool !== 'erase';
 // a road's points moved: a new road's set again; a map's own becomes a new road through them (its first drag)
 // (a town street: the same, as street:n)
+// ---------------- the airdrop routes ----------------
+// A side's route as it is: its own, else the usual one along the HQs' line. { x, z the drop zone's middle, y the plane's
+// height there, from, to, agl, left, own, P the path the game flies }
+const dropMost = () => S.playBound - PASS.inside;
+let dropKept = [null, null], dropSent = null;   // (sent: let go of, shown there till the map has it)
+function dropPath(team, own) {
+  const m = Object.create(view.map, { saved: { value: { airdrop: team ? [null, own] : [own, null] } }, hqs: { value: S.hqs } });
+  return passPath(m, team);
+}
+function dropOf(team) {
+  const own = S.airdrop?.[team] ?? null, was = dropKept[team];
+  if (was && was.rev === S.rev && was.map === view.map) return was;
+  let P = dropPath(team, own);
+  const none = P.drop[1] <= P.drop[0], a = P.at(P.drop[0], {}), b = P.at(P.drop[1], {}), agl = PASS.agl + team * PASS.stack;   // (the second side's usual one flies higher)
+  const h = S.hqs[team], q = S.hqs[1 - team], hold = (v) => Math.max(-dropMost(), Math.min(dropMost(), round(v)));
+  const r = own ?? (none ? { from: [hold(h.x), hold(h.z)], to: [hold(h.x + (q.x - h.x) * 0.6), hold(h.z + (q.z - h.z) * 0.6)], agl, left: false } : { from: [round(a.x), round(a.z)], to: [round(b.x), round(b.z)], agl, left: false });
+  if (none) P = dropPath(team, r);   // (the usual one has no room on this map: one to start from)
+  return (dropKept[team] = { ...dropMid(r), y: a.y, none, from: r.from, to: r.to, agl: r.agl, left: r.left, own: !!own, P, rev: S.rev, map: view.map });
+}
+const dropMid = (r) => ({ x: (r.from[0] + r.to[0]) / 2, z: (r.from[1] + r.to[1]) / 2 });
+// one end (k 0 or 1) or all of it moved, kept inside the combat area
+function dropMoved(r, k, dx, dz) {
+  const most = dropMost(), hold = (v) => Math.max(-most, Math.min(most, round(v)));
+  if (k !== null) { const e = [r.from.slice(), r.to.slice()]; e[k] = [hold(e[k][0] + dx), hold(e[k][1] + dz)]; return { ...r, from: e[0], to: e[1] }; }
+  const fit = (d, a, b) => Math.max(-most - Math.min(a, b), Math.min(most - Math.max(a, b), round(d))), mx = fit(dx, r.from[0], r.to[0]), mz = fit(dz, r.from[1], r.to[1]);
+  return { ...r, from: [r.from[0] + mx, r.from[1] + mz], to: [r.to[0] + mx, r.to[1] + mz] };
+}
+const dropBack = (r) => ({ ...r, from: r.to, to: r.from });
+// change: the side's route -> the route it should have; null: the usual one again. Worked out as its turn comes (several quick ones)
+function setDrop(team, change) {
+  const p = { kind: 'drop', i: team };
+  return edit(() => {
+    if (!change && !S.airdrop?.[team]) return null;
+    const next = change ? change(dropOf(team)) : null, all = [S.airdrop?.[0] ?? null, S.airdrop?.[1] ?? null];
+    all[team] = next && { from: next.from, to: next.to, agl: next.agl, left: next.left };
+    return { do: 'set', kind: 'level', airdrop: all.some(Boolean) ? all : null };
+  }, p);
+}
+// drawn: the drop zone dashed on the ground, an arrow the way it's flown, the plane's way in the air over it
+let dropLines = [];   // (each side's zone on the screen: pickAt)
+function drawDrops(rings, knobs, texts) {
+  dropLines = [];
+  if (!dropsIn.checked) return;
+  for (const team of [0, 1]) {
+    const on = picked?.kind === 'drop' && picked.i === team, d = drag?.drop === team && drag.moved ? drag : dropSent?.drop === team ? dropSent : null, r = d ? d.r : dropOf(team);
+    const P = d ? (d.P ??= dropPath(team, d.r)) : r.P, cls = `t${team}${on || same(hover, { kind: 'drop', i: team }) ? ' on' : ''}${d?.why ? ' bad' : ''}`;
+    const [ax, az] = r.from, [bx, bz] = r.to, L = hypot(bx - ax, bz - az) || 1, fx = (bx - ax) / L, fz = (bz - az) / L;
+    const at = (x, z, up = 0.5) => view.project(x, groundY(x, z) + up, z), zone = [], air = [], o = {};
+    for (let s = 0, n = Math.ceil(L / 4); s <= n; s++) zone.push(at(ax + (bx - ax) * s / n, az + (bz - az) * s / n));
+    const back = (side) => at(bx - fx * 14 - fz * side * 7, bz - fz * 14 + fx * side * 7);
+    const line = screenPath(zone);
+    rings.push([line, 'drop under'], [line, `drop ${cls}`], [screenPath([back(1), zone.at(-1), back(-1)]), `drop head ${cls}`]);
+    for (let t = 0; t <= P.dur; t += 0.4) { P.at(t, o); air.push(view.project(o.x, o.y, o.z)); }
+    rings.push([screenPath(air), `drop air ${cls}`]);
+    for (const [k, [x, z]] of [r.from, r.to].entries()) {   // the plane over each end, and how high
+      P.at(P.drop[k], o); const g = at(x, z), up = view.project(x, o.y, z);
+      if (g && up) rings.push([screenPath([g, up]), `drop post ${cls}`]);
+      if (on && g) { knobs.push([g, 'ctrl']); gizmo.push({ axis: 'ctrl', k, a: g, b: g }); texts.push([{ x: g.x, y: g.y + 22 }, `${k ? 'last' : 'first'} jump · ${round(o.y - groundY(x, z))} m up`, 'readout']); }
+    }
+    const m = dropMid(r), c = at(m.x, m.z);
+    if (on && c) { knobs.push([c, 'mid']); gizmo.push({ axis: 1, a: c, b: c }); texts.push([{ x: c.x, y: c.y + 22 }, `${round(L)} m · ${(L / PASS.speed).toFixed(1)} s of jumping`, 'readout']); }
+    dropLines.push({ team, pts: zone, r, on });
+  }
+}
+function dropAt(x, y) {
+  for (const { team, pts } of dropLines) for (let k = 1; k < pts.length; k++) {
+    const a = pts[k - 1], b = pts[k];
+    if (!a || !b) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+    if (hypot(a.x + dx * t - x, a.y + dy * t - y) < 7) return { kind: 'drop', i: team };
+  }
+  return null;
+}
+function fillDrop(team, o) {
+  const P = o.P;
+  el('div', { id: 'ed-what', className: 'what', textContent: `${TEAMS[team]}’s airdrop` }, pickBox);
+  el('div', { className: 'info', textContent: o.none ? 'none yet: the usual route has no room for a drop zone here. Move this one and it’s the side’s own' : `${o.own ? 'a route of its own' : 'the usual route, along the HQs’ line'} · the ramp opens ${round(P.drop[0])} s after the plane sets out` }, pickBox);
+  const h = slider(pickBox, 'ed-drop-agl', 'Height', PASS.aglLeast, PASS.aglMost, 5, o.agl, ' m');
+  h.onchange = () => { h.blur(); setDrop(team, (r) => ({ ...r, agl: Number(h.value) })); };
+  h.parentElement.title = 'over the highest ground under the drop zone';
+  const w = el('select', { id: 'ed-drop-turn', title: 'the way the plane banks once its drop zone is behind it', onchange() { this.blur(); setDrop(team, (r) => ({ ...r, left: this.value === '1' })); } });
+  for (const [v, t] of [[0, 'Leaves to the right'], [1, 'Leaves to the left']]) el('option', { value: v, textContent: t }, w);
+  w.value = o.left ? '1' : '0';
+  pickBox.append(w);
+  const acts = el('div', { className: 'grid' }, pickBox);
+  button('Fly it back', () => setDrop(team, dropBack), acts, 'ed-drop-back').title = 'the same drop zone, flown the other way (R)';
+  button('Frame', () => view.frame(posOf(picked), 60 + hypot(o.to[0] - o.from[0], o.to[1] - o.from[1]) * 0.8), acts, 'ed-frame');
+  if (o.own) button('Usual route', () => setDrop(team, null), acts, 'ed-home').title = 'back to the one the game works out itself (H)';
+}
+
 function roadOp(d) { return { do: /^(base|town):/.test(d.road) ? 'adopt' : 'set', kind: 'road', uid: d.road, ctrl: d.ctrl }; }
 function roadPick(d) {
   const stem = d.road.startsWith('base:') ? 'road' : d.road.startsWith('town:') ? 'street' : null;
@@ -1181,6 +1282,7 @@ function anchors() {
   S.flags.forEach((f, i) => add('flag', i, f.x, f.y + 9.6, f.z, `${f.letter}${f.title ? ` ${f.title}` : ''}`, 'flag'));
   S.hqs.forEach((h, i) => add('hq', i, h.x, h.y + 4, h.z, `${TEAMS[i]} HQ`, `t${i}`));
   S.spawns.forEach((v, i) => { if (v.type !== 3) add('spawn', i, v.x, groundY(v.x, v.z) + 3.2, v.z, TYPE.get(v.type).name, `t${v.team} small`); });
+  if (dropsIn.checked) for (const i of [0, 1]) { const o = dropOf(i); add('drop', i, o.x, groundY(o.x, o.z) + 4, o.z, `${TEAMS[i]} airdrop`, `t${i}`); }
   return out.sort((a, b) => b.far - a.far);
 }
 
@@ -1210,7 +1312,7 @@ function draw() {
   const rings = [], lines = [], knobs = [];
   gizmo = [];
   for (const uid of group) { const k = objIndex(uid); if (k >= 0 && !same({ kind: 'object', uid }, picked)) rings.push([objectPath(objs.info[k]), 'pick']); }
-  if (hover && hover.kind !== 'road' && !drag && !placing && has(hover) && !same(hover, picked)) {
+  if (hover && hover.kind !== 'road' && hover.kind !== 'drop' && !drag && !placing && has(hover) && !same(hover, picked)) {
     const o = itemOf(hover);
     rings.push([shapeOf(hover.kind, o.x, o.z, o), 'hover']);
   }
@@ -1218,10 +1320,10 @@ function draw() {
     const R = pieceType(placing.piece).rect;
     for (const [x, z, deg, len] of pieceSpots()) rings.push([quadPath(turnedRect([x + R[0], z + (len ? -len : R[1]), x + R[2], z + R[3]], deg, x, z, 0, 0), groundY(x, z), groundY(x, z) + (/pole/.test(placing.piece) ? 7 : placing.piece === 'ammo' ? 0.8 : placing.piece === 'street' ? 5.4 : placing.piece === 'post' ? 4.2 : 1.2)), placing.why ? 'bad' : 'pick']);
   } else if (placing?.at) rings.push([shapeOf(placing.kind, placing.at[0], placing.at[1], { yaw: placing.yaw ?? yawFor(team), type: placing.type, w: placing.w, d: placing.d, deg: placing.deg, turns: placing.turns }), placing.why ? 'bad' : 'pick']);
-  else if (drag?.moved && has(drag.p)) {
+  else if (drag?.moved && drag.p && has(drag.p)) {
     const o = itemOf(drag.p);
     rings.push([shapeOf(drag.p.kind, drag.at[0], drag.at[1], { ...o, yaw: drag.yaw }), drag.why ? 'bad' : 'pick']);
-  } else if (picked && picked.kind !== 'road' && has(picked)) {
+  } else if (picked && picked.kind !== 'road' && picked.kind !== 'drop' && has(picked)) {
     const o = itemOf(picked), [x, y, z] = posOf(picked), c = view.project(x, y + 0.3, z);
     rings.push([shapeOf(picked.kind, x, z, o), 'pick']);
     if (c && o.type !== 3 && (picked.kind !== 'object' || o.move)) {
@@ -1256,11 +1358,12 @@ function draw() {
     if (dragged) rings.push([line(spline(drag.ctrl)), drag.why ? 'bad road' : 'pick road']);   // where it will run (the old line stays under it)
     if (p?.ctrl || p?.fit) (dragged ? drag.ctrl : p.ctrl ?? p.fit).forEach(([x, z], k) => { const c = view.project(x, groundY(x, z) + 0.3, z); if (c) { knobs.push([c, 'ctrl']); gizmo.push({ axis: 'ctrl', k, a: c, b: c }); } });
   }
+  const texts = [];
+  drawDrops(rings, knobs, texts);
   if (deathsIn.checked) {
     for (const [x, z] of stuck) { const c = view.project(x, groundY(x, z) + 0.5, z); if (c) knobs.push([c, 'stuck']); }
     for (const [team, x, z] of deaths) { const c = view.project(x, groundY(x, z) + 0.5, z); if (c) knobs.push([c, `fell t${team}`]); }
   }
-  const texts = [];
   if (survey?.kind === 'measure') {   // each leg's length, and the whole, along the ground and as the crow flies
     const pts = survey.at ? [...survey.pts, survey.at] : survey.pts;
     if (pts.length > 1) rings.push([line(pts, 0.4), 'measure']);
@@ -1348,6 +1451,8 @@ function pickAt(x, y) {
   let best = null, bestD = 22;
   for (const l of labels) { const d = hypot(l.p.x - x, (l.p.y - 4 - y) * 1.6); if (d <= bestD) { best = l; bestD = d; } }
   if (best) return { kind: best.kind, i: best.i };
+  const line = dropAt(x, y);
+  if (line) return line;
   const hit = view.hit(x, y);
   if (hit?.box) {
     const i = view.map.flags.findIndex((f) => f.poleId === hit.box.id || f.baseId === hit.box.id);
@@ -1502,6 +1607,11 @@ surface.addEventListener('pointerdown', (e) => {
   if (!p) band = { x0: x, y0: y, x1: x, y1: y };   // on nothing: a band round several
   picked = p ?? (e.shiftKey ? picked : null);
   refresh();
+  if (p?.kind === 'drop') {   // its ends one by one, or all of it by its middle, its name or the line
+    const o = itemOf(p), at = view.ground(x, y);
+    if (at) drag = { drop: p.i, k: g?.axis === 'ctrl' ? g.k : null, was: o, r: o, grab: at, x, y, moved: false, why: null, P: null };
+    return;
+  }
   if (!p || p.kind === 'road' || itemOf(p).type === 3 || (p.kind === 'object' && !itemOf(p).move)) return;
   const o = itemOf(p), py = posOf(p)[1], grab = view.plane(x, y, py), c = posOf(p);
   drag = { house: p.kind === 'object' ? { ...o.at } : null, p, axis: g ? g.axis : 1, x, y, py, grab, from: [o.x ?? c[0], o.z ?? c[2]], at: [o.x ?? c[0], o.z ?? c[2]], yaw: o.yaw, yaw0: o.yaw, moved: false, why: null };
@@ -1537,6 +1647,15 @@ surface.addEventListener('pointermove', (e) => {
   if (drag?.road) {
     const at = view.ground(x, y);
     if (at && hypot(x - drag.x, y - drag.y) > 3) { drag.moved = true; drag.ctrl[drag.k] = [round(at[0]), round(at[2])]; ask(drag, roadOp(drag)); }
+    return;
+  }
+  if (drag?.drop !== undefined) {
+    const at = view.ground(x, y);
+    if (at && (drag.moved || hypot(x - drag.x, y - drag.y) > 3)) {
+      const r = dropMoved(drag.was, drag.k, at[0] - drag.grab[0], at[2] - drag.grab[2]);
+      drag.moved = true; drag.r = r; drag.P = null; drag.why = dropFault(r, S.playBound);
+      say(drag.why ? drag.why[0].toUpperCase() + drag.why.slice(1) : '', !!drag.why);
+    }
     return;
   }
   if (placing) {
@@ -1594,6 +1713,7 @@ surface.addEventListener('pointerup', (e) => {
   if (brush?.pts) { const op = brushOp(); brush.pts = null; edit(op); return; }
   if (placing?.from) { const op = pieceOp(); placing.from = null; if (op) edit(op, () => null); return; }
   if (drag?.road) { const d = drag; drag = null; if (d.moved) { previewing = false; edit(roadOp(d), roadPick(d)); } else unpreview(); return; }
+  if (drag?.drop !== undefined) { const d = drag; drag = null; if (d.moved && !d.why) { dropSent = d; setDrop(d.drop, () => d.r).then(() => { if (dropSent === d) dropSent = null; }); } else say(''); return; }
   if (!drag) return;
   const d = drag;
   drag = null; wanted = null;
@@ -1703,6 +1823,12 @@ function drawOverviewMarks() {
   g.fillStyle = '#fff';
   for (const f of S.flags) g.fillText(f.letter, ...P(f.x, f.z));
   S.hqs.forEach((h, i) => { const [x, z] = P(h.x, h.z); g.fillStyle = i ? '#e0704f' : '#58a6e0'; g.fillRect(x - 4, z - 4, 8, 8); });
+  for (const { team, r, on } of dropLines) {   // the airdrop routes, an arrowhead the way they're flown
+    const [ax, az] = P(...r.from), [bx, bz] = P(...r.to), L = hypot(bx - ax, bz - az) || 1, ux = (bx - ax) / L, uz = (bz - az) / L;
+    g.strokeStyle = g.fillStyle = team ? '#f0a58a' : '#8cc8f2'; g.lineWidth = on ? 3 : 2; g.setLineDash([5, 3]);
+    g.beginPath(); g.moveTo(ax, az); g.lineTo(bx, bz); g.stroke(); g.setLineDash([]);
+    g.beginPath(); g.moveTo(bx + ux * 5, bz + uz * 5); g.lineTo(bx - ux * 4 - uz * 5, bz - uz * 4 + ux * 5); g.lineTo(bx - ux * 4 + uz * 5, bz - uz * 4 - ux * 5); g.fill();
+  }
   const [x, z] = P(view.pos[0], view.pos[2]), fx = -sin(view.yaw), fz = -cos(view.yaw);
   g.fillStyle = css.getPropertyValue('--accent').trim() || '#f2c14e';
   g.beginPath(); g.moveTo(x + fx * 9, z + fz * 9); g.lineTo(x - fz * 4, z + fx * 4); g.lineTo(x + fz * 4, z - fx * 4); g.fill();

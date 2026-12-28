@@ -176,7 +176,7 @@ export class Game {
     this.env.dry = !!biome(this.map.biome).sand;   // the desert: storms bring sand, not rain (wet stays 0)
     supportCosts(this.map);   // build the structural support graph on the intact map, before the first blast takes blocks out of it
     this.envPhys = this.env.physics();
-    this.tick = 0;
+    this.tick = 0; this.battleTick = 0;   // (battleTick: when this round's battle began)
     this.lastTickTime = performance.now();
     this.players = new Map();
     this.spectators = new Set();   // title-screen viewers: snapshots and world events only, not in the battle
@@ -3204,7 +3204,7 @@ export class Game {
     const index = this.levels.indexOf(next);
     if (index >= 0) this.levelIndex = index;
     this.pendingLevel = null;
-    this.round++;
+    this.round++; this.battleTick = this.tick;
     this.bleedAcc = 0;
     this.spawnDeaths.clear();
     // Events queued since the last snapshot refer to the previous world's box and vehicle IDs.
@@ -3247,7 +3247,7 @@ export class Game {
     return true;
   }
   beginMatch() {
-    this.started = true; this.phase = 0; this.phaseTimer = 0;
+    this.started = true; this.phase = 0; this.phaseTimer = 0; this.battleTick = this.tick;
     this.tickets = [this.startTickets, this.startTickets]; this.bleedAcc = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 })); this.holds = (this.map.railways || []).map(() => ({ owner: -1, cap: 0 }));   // (holds: the armoured train on each railway, held as a flag is)
     this.startStrike();

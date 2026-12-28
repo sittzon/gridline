@@ -963,6 +963,8 @@ test('a bot near the enemy mast with rockets goes for a fundament; under fire it
   bot.s.mag[1] = 1; bot.s.reserve[1] = 1; bot.bot.wantVeh = null;   // not still heading for a vehicle at its spawn
   bot.bot.skill = 0.8;   // a steady shot: a poor one may miss with both rockets, which is fine in a game but not here
   bot.bot.mastChance = 1;   // it goes for the mast at its first chance rather than on a roll
+  assert.equal(bot.bot.tryMast(), false, 'not in a round’s first minutes (BOT_MAST)');
+  g.battleTick = g.tick - TICK_RATE * 600;   // (ten minutes in)
   let tried = false;
   const shots = [];
   for (let i = 0; i < TICK_RATE * 40 && feet() === before; i++) { const r = bot.s.mag[1] + bot.s.reserve[1]; g.update(); tried ||= !!bot.bot.mast; if (bot.s.mag[1] + bot.s.reserve[1] < r) shots.push(i); }

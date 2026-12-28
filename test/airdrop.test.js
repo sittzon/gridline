@@ -132,6 +132,38 @@ test('the two sides\' planes pass well apart, and every side keeps a drop zone',
   }
 });
 
+test('a map’s own route: from one end to the other at its height, set out from out of sight, off to the side it says', async () => {
+  const { dropFault } = await import('../shared/flyover.js');
+  for (const level of [1337, 18]) {   // (400 and 600 m, flat and mountains)
+    const map = createMap(level), far = map.hardBound, most = map.playBound - PASS.inside;
+    const usual = [0, 1].map((t) => { const P = passPath(map, t); return [P.dur, P.alt, P.drop, P.at(P.drop[0])]; });
+    for (const left of [false, true]) for (const [from, to] of [[[-100, 90], [60, -80]], [[most, most], [most, -most]], [[0, 60], [0, -60]]]) {
+      const own = { from, to, agl: 120, left }, P = passPath(Object.create(map, { saved: { value: { airdrop: [null, own] } } }), 1), [t0, t1] = P.drop, what = `${level} ${from} to ${to}${left ? ' left' : ''}`;
+      assert.equal(dropFault(own, map.playBound), null, what);
+      const a = P.at(t0), b = P.at(t1), o = P.at(0);
+      assert.ok(Math.hypot(a.x - from[0], a.z - from[1]) < 0.01 && Math.hypot(b.x - to[0], b.z - to[1]) < 0.01, `${what}: the ramp opens at one end and shuts at the other`);
+      assert.ok(Math.max(Math.abs(o.x), Math.abs(o.z)) >= far + PASS.unseen - 0.01, `${what}: sets out past where anyone can go`);
+      let low = Infinity;
+      for (let t = 0; t <= P.dur; t += 0.25) {
+        P.at(t, o);
+        const up = o.y - map.heightAt(o.x, o.z);
+        if (Math.abs(o.x) < far && Math.abs(o.z) < far) assert.ok(up >= PASS.clear - 0.5, `${what}: ${up.toFixed(1)} m over the ground at ${t} s`);
+        if (t >= t0 && t <= t1) low = Math.min(low, up);
+      }
+      assert.ok(low >= 119.5, `${what}: ${low.toFixed(1)} m over its drop zone`);
+      // off to that side once it's past, its inner wing down
+      const e = P.at(P.dur), side = (e.x - b.x) * -(to[1] - from[1]) + (e.z - b.z) * (to[0] - from[0]), mid = P.at(t1 + (PASS.runOn + PASS.R * PASS.turn / 2) / PASS.speed);
+      assert.ok(left ? side < 0 && mid.roll > 0.3 : side > 0 && mid.roll < -0.3, `${what}: turns ${left ? 'left' : 'right'}`);
+    }
+    // the other side's is the usual one still, and a map with none as it was
+    const M = Object.create(map, { saved: { value: { airdrop: [null, { from: [0, 60], to: [0, -60], agl: 120, left: false }] } } });
+    assert.deepEqual([0].map((t) => { const P = passPath(M, t); return [P.dur, P.alt, P.drop, P.at(P.drop[0])]; }), usual.slice(0, 1));
+  }
+  assert.match(dropFault({ from: [0, 0], to: [50, 0], agl: 150, left: false }, 188), /at least 120 m/);
+  assert.match(dropFault({ from: [180, 0], to: [0, 0], agl: 150, left: false }, 188), /inside the combat area/);
+  assert.match(dropFault({ from: [-90, 0], to: [90, 0], agl: 40, left: false }, 188), /100 to 250 m/);
+});
+
 test('where to jump: a soldier leaves the ramp where they picked along the drop zone, the end a little short of it', async () => {
   const { jumpTime } = await import('../shared/flyover.js');
   const random = Math.random; Math.random = mulberry32(9);

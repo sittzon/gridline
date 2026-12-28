@@ -7,7 +7,8 @@
 import { liveMap, supportCosts, KIND, TOWER_BREAKS, BRIDGE_HALF } from '../shared/map.js';
 import { BRIDGE_WIDEST } from '../shared/gen/roads.js';
 import { BIOMES } from '../shared/biomes.js';
-import { FLAG, TEAM_NAMES } from '../shared/constants.js';
+import { FLAG, TEAM_NAMES, PASS } from '../shared/constants.js';
+import { dropFault } from '../shared/flyover.js';
 import { VT, VDEF } from '../shared/vehicles.js';
 import { SAVED_VERSION, LEVEL_RULES, STRIKE_RULES, savedMapName } from '../shared/levels.js';
 import { routeToFlag, roadBreak } from './routes.js';
@@ -89,14 +90,15 @@ function schemaFor(D) {
   const FR = int(0, (Array.isArray(D.frames) ? D.frames.length : 0) - 1);   // a turned building's frame (shared/frames.js)
   const bridge = obj({ a: P2, b: P2, deck: Bs(2, 1000), piers: Bs(0, 2000), tops: list(Y, 2, 1000), edge: list(Y, 3, 1001), concrete: bool }, { stone: bool, half: num(BRIDGE_HALF, BRIDGE_WIDEST) });   // (half: a wider deck's, set in the level editor)
   const stair = obj({ along: AXIS, up: DIR, s0: C, run: num(0.1, 2), rise: num(0.05, 2), steps: int(1, 24), vWall: C, vOpen: C, y: Y, ids: Bs(1, 24), floor: int(0, 1), rect: RECT });
-  const seconds = tuple(num(1, 300), num(1, 300));
+  const seconds = tuple(num(1, 300), num(1, 300)), dropEnd = tuple(num(-1000, 1000), num(-1000, 1000)), dropRoute = obj({ from: dropEnd, to: dropEnd, agl: int(PASS.aglLeast, PASS.aglMost), left: bool });
   let yes = null;
   const propObj = (v) => { yes ||= new Set(D.props); if (!yes.has(v)) no('not one of the map’s props'); };
 
   return obj({
     saved: obj({ version: is(SAVED_VERSION), respawn: maybe(obj({ lead: num(1, 1000) }, { tank: seconds, jeep: seconds, heli: seconds, boat: seconds })) },
       { tickets: int(...LEVEL_RULES.tickets), bots: int(...LEVEL_RULES.bots),   // (optional: files from before have neither)
-        strike: obj({}, Object.fromEntries(Object.entries(STRIKE_RULES).map(([k, r]) => [k, int(...r)]))) }),
+        strike: obj({}, Object.fromEntries(Object.entries(STRIKE_RULES).map(([k, r]) => [k, int(...r)]))),
+        airdrop: tuple(maybe(dropRoute), maybe(dropRoute)) }),   // (each side's transport plane's own route: shared/flyover.js)
     level: text(/^map:/), name: text(TITLE), seed: int(0, 0xffffffff),
     biome: oneOf(Object.values(BIOMES).filter((b) => !b.planned).map((b) => b.key)),
     snowDepth: FRAC, size: is(D.size), res: is(D.size / 2.5), cell: is(2.5), half: is(D.size / 2), playBound: is(D.size / 2 - 12),
@@ -214,6 +216,7 @@ function skirtSchema(D) {
 function agree(D, key) {
   if (D.level !== key) no(`level: the file says ${shown(D.level)}, its name says "${key}"`);
   if (D.name !== savedMapName(key)) no(`name: "${savedMapName(key)}" is the name that goes with ${key}`);
+  (D.saved.airdrop ?? []).forEach((v, i) => { const why = v && dropFault(v, D.playBound); if (why) no(`saved.airdrop[${i}]: ${why}`); });
   let bags = 0, entries = 0;
   const cells = new Map(), half = D.half;
   for (let i = 0; i < D.boxes.length; i++) {
