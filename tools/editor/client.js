@@ -141,7 +141,7 @@ function say(text, bad = false, choices = null) {
 // ---------------- the document, as the server has it ----------------
 let S = null, catalog = null, view = null, picked = null, hover = null, drag = null, placing = null, camDrag = null, team = 0, objs = null;
 let brush = null, drawing = null, stuck = [], deaths = [], group = [], survey = null, sight = null, band = null, clip = null;
-const pointer = { x: innerWidth / 2, y: innerHeight / 2 };
+const pointer = { x: innerWidth / 2, y: innerHeight / 2, buttons: 0 };
 // touch: one finger is the left button; two orbit (drag) and move in and out (pinch), and drop what the first began
 const fingers = new Map();
 let pinch = null;
@@ -612,7 +612,7 @@ if (LOCAL) {
 const help = el('div', { id: 'ed-keys', className: 'reg', hidden: true }, document.body);
 el('h2', { textContent: 'Mouse and keys' }, help);
 for (const [k, v] of [['Click', 'pick anything · Shift-click: several'], ['Drag', 'move it (Shift: fine) · its arrows: one axis'], ['White knob', 'turn (15°, Shift 1°) · R a quarter, Shift R back'],
-  ['Right-drag', 'look · Alt-drag or middle button: orbit'], ['W A S D', 'fly · Q E down, up · Shift faster · C (crouch) slower'], ['Wheel', 'forward · F frames what’s picked'], ['Arrows', 'nudge 1 m'],
+  ['Right-drag', 'look · Alt-drag or middle button: orbit'], ['W A S D', 'fly · Q E down, up · Shift faster · C (crouch) slower'], ['Wheel', 'forward · F frames what’s picked'], ['Arrows', 'move over the map, level · with something picked: nudge it 1 m'],
   ['H', 'send home'], ['Del', 'take it away'], ['Esc', 'cancel, or drop the pick'], ['Ctrl/Cmd Z', 'undo · with Shift, redo'], ['Ctrl/Cmd S', 'save'], ['1 – 6', 'the tool tabs'],
   ['T', 'trees and foliage shown or not'], ['G', 'mark every asset'],
   ['Brushes', 'hold still to keep going · Shift: lower for raise and back · [ ] or Alt-wheel: size'],
@@ -1695,6 +1695,7 @@ surface.addEventListener('contextmenu', (e) => e.preventDefault());
 surface.addEventListener('pointerdown', (e) => {
   if (!S || !view) return;
   document.activeElement?.blur?.();
+  pointer.buttons = e.buttons;
   try { surface.setPointerCapture(e.pointerId); } catch { /* a scripted pointer */ }
   const { clientX: x, clientY: y } = e;
   if (e.pointerType === 'touch') {
@@ -1747,7 +1748,8 @@ surface.addEventListener('pointerdown', (e) => {
   const o = itemOf(p), py = posOf(p)[1], grab = view.plane(x, y, py), c = posOf(p);
   drag = { house: p.kind === 'object' ? { ...o.at } : null, p, axis: g ? g.axis : 1, x, y, py, grab, from: [o.x ?? c[0], o.z ?? c[2]], at: [o.x ?? c[0], o.z ?? c[2]], yaw: o.yaw, yaw0: o.yaw, moved: false, why: null };
 });
-surface.addEventListener('pointermove', (e) => {
+surface.addEventListener('pointermove', pointerMoved);
+function pointerMoved(e) {
   if (!S || !view) return;
   const { clientX: x, clientY: y } = e;
   if (e.pointerType === 'touch' && fingers.has(e.pointerId)) {
@@ -1761,7 +1763,7 @@ surface.addEventListener('pointermove', (e) => {
     }
     if (pinch) return;
   }
-  pointer.x = x; pointer.y = y;
+  pointer.x = x; pointer.y = y; pointer.buttons = e.buttons;
   if (band) { band.x1 = x; band.y1 = y; return; }
   if (camDrag) {
     if (camDrag.round) view.orbit(camDrag.round, x - camDrag.x, y - camDrag.y); else view.look(x - camDrag.x, y - camDrag.y);
@@ -1829,7 +1831,7 @@ surface.addEventListener('pointermove', (e) => {
     return ask(drag, group.length > 1 && group.includes(drag.p.uid) ? groupMove(drag, o) : { do: 'move', kind: 'object', uid: drag.p.uid, ...drag.house });
   }
   ask(drag, { do: 'move', kind, i, x: at[0], z: at[1] });
-});
+}
 surface.addEventListener('dblclick', (e) => {   // a bend of the picked airdrop route taken away
   if (picked?.kind !== 'drop' || !has(picked) || brush || drawing || placing || survey) return;
   const g = gizmoAt(e.clientX, e.clientY), i = picked.i;
@@ -1837,6 +1839,7 @@ surface.addEventListener('dblclick', (e) => {   // a bend of the picked airdrop 
 });
 surface.addEventListener('pointercancel', () => { if (held) holdUp(); });
 surface.addEventListener('pointerup', (e) => {
+  pointer.buttons = e?.buttons ?? 0;
   if (e?.pointerType === 'touch') {
     fingers.delete(e.pointerId);
     if (pinch) { if (!fingers.size) pinch = null; return; }   // (the rest of a two-finger gesture lifts: nothing more)
@@ -1895,7 +1898,9 @@ addEventListener('keydown', (e) => {
   if (mod && e.code === 'KeyD') { e.preventDefault(); return duplicate(); }
   if (mod) return;
   if (/^(Arrow|Tab$|Space$|Backspace$)/.test(e.code)) e.preventDefault();
-  view.held.add(e.code);
+  // the arrows move the camera unless something's picked (nudged, below); with a tool on they do whatever it last put down
+  const arrow = e.code.startsWith('Arrow'), nudges = arrow && !!picked && !placing;
+  if (!nudges && !(arrow && e.repeat)) view.held.add(e.code);
   if (e.repeat) return;
   if (drawing && (e.code === 'Enter' || e.code === 'NumpadEnter')) return finishRoad();
   if (drawing && e.code === 'Backspace') { drawing.ctrl.pop(); return; }
@@ -1918,7 +1923,7 @@ addEventListener('keydown', (e) => {
     }
     else if (picked || group.length) { picked = null; group = []; say(''); refresh(); }
   }
-  else if (picked && e.code.startsWith('Arrow')) {
+  else if (nudges) {
     // along whichever world axis is nearest the screen's
     const q = round(view.yaw / (PI / 2)), fx = -round(sin(q * PI / 2)), fz = -round(cos(q * PI / 2));
     const [dx, dz] = { ArrowUp: [fx, fz], ArrowDown: [-fx, -fz], ArrowRight: [-fz, fx], ArrowLeft: [fz, -fx] }[e.code];
@@ -2001,6 +2006,7 @@ else {
   await until(() => window.BF.map.hash === S.hash);
   overlook();
   view.drawn = draw;
+  view.flown = () => { if (placing || drawing || brush || survey) pointerMoved({ clientX: pointer.x, clientY: pointer.y, buttons: pointer.buttons, shiftKey: shiftDown, pointerType: 'mouse' }); };   // (what's to be put down stays under the pointer)
   if (LOCAL && !LOCAL.lasting) say('This browser won’t keep your maps (a private window?): download what you want to keep', true, [['OK', null]]);
   else if (LOCAL?.note) say(LOCAL.note, true);
   else if (S.note) say(S.note, true);

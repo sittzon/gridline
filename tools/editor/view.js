@@ -14,6 +14,7 @@ export class View {
     this.cullBack = true;   // 'cull': box faces turned away from the player's eye culled as its GPU would (f.cullEye)
     this.held = new Set();
     this.drawn = () => {};
+    this.flown = () => {};   // (the keys moved the camera: what's under the pointer is another place)
     this.last = performance.now();
     const renderer = BF.renderer, render = renderer.render.bind(renderer);
     renderer.render = (f) => {
@@ -70,6 +71,8 @@ export class View {
     this.last = now;
     const k = (code) => (this.held.has(code) ? 1 : 0);
     const go = k('KeyW') - k('KeyS'), side = k('KeyD') - k('KeyA'), up = k('KeyE') - k('KeyQ');
+    const ahead = k('ArrowUp') - k('ArrowDown'), across = k('ArrowRight') - k('ArrowLeft'), from = this.pos.slice();
+    if (ahead || across) this.pan(ahead, across, dt);
     if (go || side || up) {
       // Shift: fast; C (the game's crouch): slow, for placing a player's eye or framing something small
       const v = (this.held.has('KeyC') ? 7 : this.held.has('ShiftLeft') || this.held.has('ShiftRight') ? 90 : 28) * dt, f = this.forward(), r = this.right();
@@ -77,6 +80,15 @@ export class View {
     }
     this.clamp();
     this.hold();
+    if (this.pos.some((v, i) => v !== from[i])) this.flown();
+  }
+  // level over the map whichever way it looks, up the screen being ahead: straight down it's as a map is moved. Faster the
+  // higher up, so the picture goes by at one pace (its height in ~2 s); Shift and C as for flying
+  pan(ahead, across, dt) {
+    const [x, y, z] = this.pos, L = hypot(ahead, across), high = y - max(0, this.map?.heightAt(x, z) ?? 0);
+    const d = max(14, high * 0.7) * (this.held.has('KeyC') ? 0.25 : this.held.has('ShiftLeft') || this.held.has('ShiftRight') ? 3 : 1) * dt / L;
+    this.pos[0] += (cos(this.yaw) * across - sin(this.yaw) * ahead) * d;
+    this.pos[2] += (-sin(this.yaw) * across - cos(this.yaw) * ahead) * d;
   }
   clamp() {
     const m = this.map;

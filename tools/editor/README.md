@@ -69,7 +69,7 @@ Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id m
 **Tools stay on** until Esc, their button clicked again, or another tool: a flag, vehicle, house or tree after another, road after road, sight lines from one point after another (its button shows it's on; whichever drawer is open, a line under the map's name names the tool - a click on it ends it - and a dot marks its tab).
 
 **Mouse and keys:** the left button picks, places, paints and drags (Shift-click picks several; drag to move (Shift: finer), the arrows of the handle for one axis, the white knob to turn a vehicle, or a house to any angle - snapping to 15 degrees, Shift: 1 - and smaller things a quarter turn at a time);
-right-drag looks, Alt-drag or the middle button orbits; W A S D Q E fly (Shift fast, C - the game's crouch - slow); arrow keys nudge 1 m, R turns 15 degrees,
+right-drag looks, Alt-drag or the middle button orbits; W A S D Q E fly (Shift fast, C - the game's crouch - slow); the arrow keys move the camera level over the map, whichever way it looks - looking straight down, as a map is moved - and faster the higher it is (Shift fast, C slow); with something picked, and no tool on, they nudge it 1 m; R turns 15 degrees,
 H sends home, Del removes, F frames; Cmd/Ctrl Z undo (Shift: redo), Cmd/Ctrl S save, Cmd/Ctrl C V D copy, paste,
 duplicate. A control with a key shows it after its name (`KEY_OF` / `keyed` in `client.js`: "Trees and foliage (T)"; the tabs their number): a new key goes there too. Click the overview to jump. Touch: one finger is the left button; two fingers orbit (drag) and move in and
 out (pinch), and drop whatever the first finger began.
