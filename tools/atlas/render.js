@@ -78,7 +78,8 @@ export function renderLevel(key, stamp = '', { dir } = {}) {
   for (const r of map.roads) if (!r.path) for (let s = 1; s < r.pts.length; s++) {
     const [ax, az] = r.pts[s - 1], [bx, bz] = r.pts[s];
     roadLen += Math.hypot(bx - ax, bz - az);
-    line(ax, az, bx, bz, r.infantry ? mix(P.road, P.lo, 0.45) : P.road);
+    const w = r.wide ? Math.max(0, Math.min(r.wide[s - 1], r.wide[s]) - k / 2) : 0, L = Math.hypot(bx - ax, bz - az) || 1, ux = (bz - az) / L, uz = (ax - bx) / L;   // (one made wider: across it too)
+    for (let o = -w; o <= w; o += k * 0.5) line(ax + ux * o, az + uz * o, bx + ux * o, bz + uz * o, r.infantry ? mix(P.road, P.lo, 0.45) : P.road);
   }
   const fill = (b, c) => { for (let x = b.min[0]; x <= b.max[0]; x += k * 0.5) for (let z = b.min[2]; z <= b.max[2]; z += k * 0.5) set(I(x), I(z), c); };
   for (const b of map.boxes) if (b.building >= 0 && map.alive[b.id] !== 0 && b.max[1] - b.min[1] > 1.5) fill(b, [70, 58, 52]);

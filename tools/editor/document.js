@@ -10,14 +10,14 @@ import { BIOMES, biomeOf } from '../../shared/biomes.js';
 import { BASE_MAPS, SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName, seededLevel } from '../../shared/levels.js';
 import { checkMap, LIMITS } from '../../server/mapcheck.js';
 import { mapFileOf, MAX_FILE } from '../../server/library.js';
-import { VER, openBase, applyOp, compile, readEdits, Refused, OWNER, roadFit, streetFit, baseHouse, baseWidth } from './model.js';
-import { CATALOGUE, catalogueHouse, shapeOf } from './houses.js';
+import { openBase, upToDate, applyOp, compile, readEdits, Refused, OWNER, roadFit, streetFit, baseHouse, baseWidth, baseBreadth, TIGHT } from './model.js';
+import { CATALOGUE, catalogueHouse, shapeOf, homeOf } from './houses.js';
 import { MARKS, CELL as MARK_CELL, catalogueMark } from './marks.js';
 import { MOVES, pivotOf } from './things.js';
 import { PIECES, STEP as PIECE_STEP, pieceOf, rectOfPiece } from './pieces.js';
 import { PAINTS } from './paint.js';
 import { lookOf } from '../../shared/barrels.js';
-import { liveMap } from '../../shared/map.js';
+import { liveMap, ROAD_HALF, BRIDGE_HALF } from '../../shared/map.js';
 import { routeToFlag } from '../../server/routes.js';
 
 const PROJECT = { format: 'gridline-project', version: 1 };
@@ -213,7 +213,7 @@ export class Doc {
       if (P?.format !== PROJECT.format || P.version !== PROJECT.version) throw new Error('not a project this editor reads');
       slug = P.slug && isSavedMap(`map:${P.slug}`) ? P.slug : null; now = slug && read(mapFileOf(keyOf(slug), this.dir));
       if (now) try { stood = decodeMap(now).vehicleSpawns; } catch { /* the saved map can't be read: the work kept still can */ }
-      base = encodeMap(P.base); edits = { ...readEdits(openBase(base, stood), P.edits), ver: VER };   // (unsaved work needn't make a map that's been saved: made as edits are now)
+      base = encodeMap(P.base); { const b = openBase(base, stood); edits = upToDate(b, readEdits(b, P.edits)); }   // (unsaved work needn't make a map that's been saved: made as edits are now)
     } catch (e) { throw new Refused(`the work kept can’t be read: ${e.message}`); }
     this.begin(base, { origin: readOrigin(P.origin), edits, slug, disk: now ? sha(now) : null, note: `recovered from ${new Date(P.time).toLocaleString()}: not saved yet`, stood });
     this.savedEdits = null;   // (unsaved work)
@@ -300,7 +300,7 @@ function ownersOf(base, edits, D) {
     const added = edits.added.find((a) => a.uid === o.uid), base0 = base.objects.byUid.get(o.uid)?.shape;
     o.at = added?.at ?? edits.at[o.uid] ?? { dx: 0, dz: 0, deg: 0 };
     const part = !base0 && added?.house && catalogueHouse(added.house, added.seed, D.biome), home = base0 ?? (added?.copy ? baseHouse(base, added.copy).shape : part && shapeOf(part.buildings, part.boxes));   // (one placed here: as the catalogue builds it, or its original stood)
-    if (home) { o.pivot = [home.px, home.pz]; o.home = home.bounds; }
+    if (home) { o.pivot = [home.px, home.pz]; Object.assign(o, homeOf(home)); }
     else { o.pivot = null; }
     o.move = { step: 1, turns: true, free: true };   // (free: any angle, in whole degrees - the others turn by quarters)
   }
@@ -342,7 +342,17 @@ function ownersOf(base, edits, D) {
   const baseFit = (id) => { const k = /^base:(\d+)$/.exec(id)?.[1]; if (k === undefined) return {}; const f = roadFit(base, Number(k)); return typeof f === 'string' ? { fixed: f } : { fit: f }; };
   // how wide its bridges are (width), on a road that has any: the whole road's, split at a junction or not
   const spanned = new Set(D.roads.filter((r) => r.bridges.length).map((r) => r[OWNER]));
-  const widthOf = (id) => (spanned.has(id) ? { width: edits.wide[id] ?? baseWidth(base, id) } : {});
+  // and how wide the road itself is asked to be (road), how wide it is at its widest (widest) and how many metres of it are narrower for
+  // what stands beside it (tight); `over`: half its width, for picking it anywhere on it
+  const legs = new Map();
+  for (const r of D.roads) (legs.get(r[OWNER]) ?? legs.set(r[OWNER], []).get(r[OWNER])).push(r);
+  const widthOf = (id) => {
+    const mine = legs.get(id), over = Math.max(...mine.map((r) => Math.max(ROAD_HALF, ...(r.wide ?? []))));
+    return {
+      ...(spanned.has(id) && { width: 2 * Math.max(...mine.flatMap((r) => r.bridges.map((b) => b.half ?? BRIDGE_HALF))) }),
+      ...(!mine[0].path && !mine[0].infantry && { road: edits.broad[id] ?? baseBreadth(base, id), widest: 2 * over, tight: Math.round(mine.reduce((s, r) => s + (r[TIGHT] ?? 0), 0)), over }),
+    };
+  };
   const roads = D.roads.map((r) => ({ id: r[OWNER], ...widthOf(r[OWNER]), pts: r.pts.filter((_, k) => k % 2 === 0 || k === r.pts.length - 1), path: !!r.path, infantry: !!r.infantry, track: !!r.track, ctrl: edits.roads.find((q) => q.uid === r[OWNER])?.ctrl ?? null, ...baseFit(r[OWNER]) }));
   // the town's streets, listed with the roads (picked, taken away and reshaped the same way): street: true, half its width
   for (const st of D.town?.streets ?? []) {
@@ -364,7 +374,7 @@ function crateAt(D, uid) {
 function describe(op) {
   if (op.kind === 'batch') {
     const tools = new Set(op.ops.map((o) => (o.kind === 'ground' ? o.tool : null)));
-    return tools.size === 1 && !tools.has(null) ? `${[...tools][0]} brush` : op.ops.every((o) => o.do === 'move') ? `move ${op.ops.length}` : op.ops.every((o) => o.do === 'remove') ? `take ${op.ops.length} away`
+    return tools.size === 1 && !tools.has(null) ? `${[...tools][0]} brush` : op.ops.every((o) => o.do === 'move') ? `move ${op.ops.length}` : op.ops.every((o) => o.do === 'width') ? 'road width' : op.ops.every((o) => o.do === 'remove') ? `take ${op.ops.length} away`
       : op.ops.every((o) => o.kind === 'piece' && o.piece === op.ops[0].piece) ? `${op.ops.length} x ${PIECES[op.ops[0].piece]?.name.toLowerCase()}` : `${op.ops.length} at once`;
   }
   if (op.kind === 'ground') return `${op.tool} brush`;
@@ -373,7 +383,7 @@ function describe(op) {
   if (op.kind === 'house') return op.copy ? 'copy a house' : `new ${CATALOGUE[op.house]?.name.toLowerCase() ?? 'house'}`;
   if (op.kind === 'piece') return `new ${PIECES[op.piece]?.name.toLowerCase() ?? 'piece'}`;
   if (op.kind === 'mark') return `new ${MARKS[op.mark]?.name.toLowerCase() ?? 'landmark'}`;
-  if (op.do === 'width') return 'bridge width';
+  if (op.do === 'width') return op.road !== undefined ? 'road width' : 'bridge width';
   if (op.do === 'length') return 'jetty length';
   if (op.do === 'crates') return 'own ammo crates back';
   const what = /^crate:/.test(op.uid ?? '') ? 'ammo crate' : op.kind === 'object' ? String(op.uid).replace(/:\d+$/, '').replace(/^base$/, 'road') : op.kind === 'road' && op.street ? 'street' : op.kind;

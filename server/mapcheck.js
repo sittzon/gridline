@@ -4,7 +4,7 @@
 // points at something, every string is from a set or a pattern. Checked once, before the server listens.
 //
 // A new field in generateMap's data goes into the schema too (test/savedmaps.test.js saves a map of every biome).
-import { liveMap, supportCosts, KIND, TOWER_BREAKS, BRIDGE_HALF } from '../shared/map.js';
+import { liveMap, supportCosts, KIND, TOWER_BREAKS, BRIDGE_HALF, ROAD_HALF, ROAD_WIDEST } from '../shared/map.js';
 import { BRIDGE_WIDEST } from '../shared/gen/roads.js';
 import { BIOMES } from '../shared/biomes.js';
 import { FLAG, TEAM_NAMES, PASS } from '../shared/constants.js';
@@ -159,7 +159,7 @@ function schemaFor(D) {
     vehicleSpawns: list(obj({ team: int(0, 1), type: oneOf(Object.values(VT).filter((t) => !VDEF[t].cargo)), x: C, z: C, yaw: ANG }, { field: bool, flag: bool, line: int(0, count('cableLines') - 1), track: int(0, 1) }), 0, LIMITS.vehicles),
     jetties: list(obj({ team: int(0, 1), a: P2, b: P2, deck: Bs(1, 100), posts: Bs(0, 100) }), 0, 32),
     viaducts: list(tuple(C, C, C, C), 0, 100),
-    roads: list(obj({ from: text(ROAD_END), to: text(ROAD_END), pts: list(P2, 2, 3000), spans: list(tuple(int(0, 2999), int(0, 2999)), 0, 100), infantry: bool, bridges: list(bridge, 0, 100) }, { track: bool, ring: bool, path: bool }), 0, 300),
+    roads: list(obj({ from: text(ROAD_END), to: text(ROAD_END), pts: list(P2, 2, 3000), spans: list(tuple(int(0, 2999), int(0, 2999)), 0, 100), infantry: bool, bridges: list(bridge, 0, 100) }, { track: bool, ring: bool, path: bool, wide: list(num(ROAD_HALF, ROAD_WIDEST), 2, 3000) }), 0, 300),
     bridges: list(bridge, 0, 100),
     roadPts: list(P2, 0, 60000),
     props: list(obj({ t: oneOf(PROPS), ...spot, yaw: ANG, s: num(0.05, 8), boxId: B_, support: B_ }, { postId: B, tilt: num(-3.2, 3.2), pivot: num(-2, 2), look: int(0, 3) }), 0, 20000),
@@ -204,7 +204,7 @@ function skirtSchema(D) {
   return obj({
     cell: is(SKIRT.cell), width: is(SKIRT.width), n: is(n), gen: int(0, 1), heights: grid, far: grid,
     trees: list(obj({ x: SC, y: Y, z: SC, h: num(0.5, 40), r: num(0.1, 12), type: int(0, 5), seed: FRAC }), 0, 4000),
-    roads: list(obj({ pts: list(SP, 2, 400), track: bool }), 0, 64),
+    roads: list(obj({ pts: list(SP, 2, 400), track: bool }, { wide: list(num(ROAD_HALF, ROAD_WIDEST), 2, 400) }), 0, 64),
     plots: list(obj({ x: SC, z: SC, ux: UNIT, uz: UNIT, hx: num(1, 120), hz: num(1, 120), crop: int(0, 3), seed: FRAC }), 0, 6),
     farms: list(obj({ x: SC, z: SC, y: Y, yaw: num(-7, 7), barn: int(0, 1), seed: FRAC }), 0, 8),
   }, {
@@ -281,7 +281,9 @@ function agree(D, key) {
     if (r.spans.length !== r.bridges.length) no(`roads[${i}]: a bridge a span`);
     for (const br of r.bridges) if (!own.has(br)) no(`roads[${i}].bridges: not one of the map’s bridges`);
     for (const [a, b] of r.spans) if (a >= b || b >= r.pts.length) no(`roads[${i}].spans: outside the road`);
+    if (r.wide && (r.wide.length !== r.pts.length || r.path || r.infantry)) no(`roads[${i}].wide: a width a point, of a road`);
   });
+  D.skirt?.roads.forEach((r, i) => { if (r.wide && r.wide.length !== r.pts.length) no(`skirt.roads[${i}].wide: a width a point`); });
   D.cableLines.forEach((L, i) => {
     if (L.cum.length !== L.pts.length) no(`cableLines[${i}]: a distance a support`);
     for (let k = 1; k < L.cum.length; k++) if (!(L.cum[k] > L.cum[k - 1])) no(`cableLines[${i}].cum: must grow along the line`);

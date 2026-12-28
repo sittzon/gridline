@@ -43,6 +43,7 @@ export function impactSurface(box) {
 export const DOOR_W = 1.1, DOOR_H = 2.15;   // door opening (m)
 export const TOWER_TICKETS = { lost: 40, gained: 20, score: 300 };   // a toppled mast: its team loses, the other gains
 export const ROAD_HALF = 1.9;   // dirt road half width (m)
+export const ROAD_WIDEST = 6;   // and the widest one can be made (the level editor's Road width): road.wide, half its width at each of its points, absent at the usual
 export const BRIDGE_HALF = ROAD_HALF + 1.3;   // bridge deck half width: two lanes plus a walkway each side
 
 // Lattice radio masts: four legs on four concrete fundaments. Only explosives hurt a fundament; with two gone the mast
@@ -133,8 +134,32 @@ export function segDist(x, z, a, b) {
   return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t);
 }
 
-// metres to the nearest sample point in roadGrid (8 m cells; filled as generation lays roads and streets)
-export function roadDistIn(roadGrid) {
+// metres to the nearest sample point in roadGrid (8 m cells; filled as generation lays roads and streets). wide: the points of the
+// roads made wider (wideRoadGrid), each with how much wider: on one it's as far as from a usual road whose edge runs where its does, so
+// "within ROAD_HALF" is on the road whatever its width
+export function roadDistIn(roadGrid, wide = null) {
+  const usual = pointDistIn(roadGrid);
+  if (!wide) return usual;
+  return (x, z) => {
+    let best = usual(x, z);
+    const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = wide.get((cx + dx + 64) * 256 + cz + dz + 64);
+      if (cell) for (const q of cell) { const d = Math.hypot(q[0] - x, q[1] - z) - q[2]; if (d < best) best = d; }
+    }
+    return Math.max(0, best);
+  };
+}
+export function wideRoadGrid(roads) {
+  let grid = null;
+  for (const r of roads) if (r.wide) r.pts.forEach(([x, z], i) => {
+    if (!(r.wide[i] > ROAD_HALF)) return;
+    const k = (Math.floor(x / 8) + 64) * 256 + Math.floor(z / 8) + 64;
+    grid ||= new Map(); (grid.get(k) || grid.set(k, []).get(k)).push([x, z, r.wide[i] - ROAD_HALF]);
+  });
+  return grid;
+}
+function pointDistIn(roadGrid) {
   return (x, z) => {
     let best = Infinity;
     const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
@@ -390,7 +415,7 @@ export function liveMap(data) {
   // one literal, every field named: an object put together key by key is slower to read in the sim's hot loops
   // (a new field of generateMap's goes here too: test/maps.test.js)
   const live = {
-    level: data.level, name: data.name, seed: data.seed, biome: data.biome, snowDepth: data.snowDepth, roadDist: roadDistIn(roadGrid), routeVersion: 0, size: data.size, res: data.res, cell: data.cell, half: HALF, playBound: data.playBound, heights, origHeights: heights.slice(), heightAt, normalAt,
+    level: data.level, name: data.name, seed: data.seed, biome: data.biome, snowDepth: data.snowDepth, roadDist: roadDistIn(roadGrid, wideRoadGrid(data.roads)), routeVersion: 0, size: data.size, res: data.res, cell: data.cell, half: HALF, playBound: data.playBound, heights, origHeights: heights.slice(), heightAt, normalAt,
     skirt: data.skirt || null, hardBound: hardBound(data),   // (the land beyond the combat area and the hard limit out in it: shared/skirt.js)
     doors: data.doors,
     wires: data.wires,

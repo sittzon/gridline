@@ -162,7 +162,8 @@ export function buildBackground(map, N, trees = true) {
   if (trees) for (const t of map.trees) { const i = Math.floor((t.x + half) / k), j = Math.floor((t.z + half) / k); if (i >= 0 && j >= 0 && i < N && j < N) px[j * N + i] = mix(px[j * N + i], P.tree, P.snow ? 0.4 : 0.55); }
   for (const r of map.roads) for (let s = 1; s < r.pts.length && !r.path; s++) {   // roads, stamped along each segment
     const [ax, az] = r.pts[s - 1], [bx, bz] = r.pts[s], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / (k * 0.5)));
-    for (let q = 0; q <= n; q++) { const x = ax + (bx - ax) * q / n, z = az + (bz - az) * q / n; if (map.heightAt(x, z) >= WATER_LEVEL - 0.2 || k > ROAD_HALF) put(x, z, P.road); }
+    const w = r.wide ? Math.max(0, Math.min(r.wide[s - 1], r.wide[s]) - k / 2) : 0, ux = (bz - az) / (L || 1), uz = (ax - bx) / (L || 1);   // (one made wider: across it too)
+    for (let q = 0; q <= n; q++) for (let o = -w; o <= w; o += Math.max(k * 0.5, 0.01)) { const x = ax + (bx - ax) * q / n + ux * o, z = az + (bz - az) * q / n + uz * o; if (map.heightAt(x, z) >= WATER_LEVEL - 0.2 || k > ROAD_HALF) put(x, z, P.road); }
   }
   for (const br of map.bridges || []) for (const id of br.deck) {   // bridge decks (destroyed sections leave a gap)
     const b = map.boxes[id]; if (!b || !map.alive[id]) continue;

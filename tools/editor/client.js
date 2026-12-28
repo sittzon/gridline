@@ -467,7 +467,9 @@ tile('Road', () => startRoad(false), roadRow, 'ed-road', 'road');
 tile('Street', () => startRoad('street'), roadRow, 'ed-street', 'street');
 tile('Bot path', () => startRoad(true), roadRow, 'ed-path', 'path');
 slider(roadBox, 'ed-street-w', 'Street width', 2, 12, 0.5, 4, ' m');
-const BRIDGE_W = [6.4, 16, 0.2];   // (model.js BRIDGE_WIDTH: the usual width, the widest)
+const BRIDGE_W = [6.4, 16, 0.2], ROAD_W = [3.8, 12, 0.2];   // (model.js BRIDGE_WIDTH, ROAD_WIDTH: the usual width, the widest)
+const roadIn = slider(roadBox, 'ed-road-w', 'Road width', ...ROAD_W, 3.8, ' m');
+roadIn.parentElement.title = 'the roads you draw from now on; one that’s there already: click it';
 const bridgeIn = slider(roadBox, 'ed-bridge-w', 'Bridge width', ...BRIDGE_W, 6.4, ' m');
 bridgeIn.parentElement.title = 'the bridges of the roads you draw from now on; one that’s there already: click its road';
 const followIn2 = el('input', { id: 'ed-follow', type: 'checkbox', onchange() { this.blur(); } });
@@ -610,8 +612,18 @@ function fillPicked() {
   if (kind === 'road') {
     el('div', { id: 'ed-what', className: 'what', textContent: o.street ? (o.pts.length < 2 ? 'Paving of the square' : 'Street') : o.path ? 'Bot path' : o.track ? 'Track' : o.infantry ? 'Footpath' : 'Road' }, pickBox);
     el('div', { className: 'info', textContent: o.ctrl || o.fit ? 'drag its points' : o.fixed ?? 'the map’s own' }, pickBox);
+    if (o.road !== undefined) {   // its own width: it narrows by itself where something stands close, and says so
+      const uid = o.id, w = slider(pickBox, 'ed-road-own-w', 'Road width', ...ROAD_W, Math.round(o.road * 10) / 10, ' m');
+      w.onchange = () => { w.blur(); edit({ do: 'width', kind: 'road', uid, road: Number(w.value) }); };
+      if (o.road > ROAD_W[0] + 0.05) {
+        const no = o.widest < ROAD_W[0] + 0.3;
+        if (no || o.tight > 2) el('div', { id: 'ed-road-tight', className: 'info', textContent: no ? 'no room to widen it: something stands close all the way, or it’s short and runs into narrower roads' : `narrower along ${o.tight} m of it, where something stands close or the ground is too steep` }, pickBox);
+      }
+      const on = alongRoad(o).filter((r) => Math.abs(r.road - o.road) > 0.05);
+      if (on.length) button('Same width on along the road', () => edit({ do: 'batch', kind: 'batch', ops: on.map((r) => ({ do: 'width', kind: 'road', uid: r.id, road: o.road })) }), el('div', { className: 'grid' }, pickBox), 'ed-road-on', 'wide').title = 'the road it runs straight on into at each end, as far as the next flag or HQ';
+    }
     if (o.width !== undefined) {   // its bridges, widened where they stand (let go of: a width with something in its way is refused, and says what)
-      const uid = o.id, w = slider(pickBox, 'ed-road-bridge-w', 'Bridge width', ...BRIDGE_W, o.width, ' m');
+      const uid = o.id, w = slider(pickBox, 'ed-road-bridge-w', 'Bridge width', Math.max(BRIDGE_W[0], Math.ceil((2 * o.over + 2.6) * 5 - 0.01) / 5), BRIDGE_W[1], BRIDGE_W[2], Math.round(o.width * 10) / 10, ' m');
       w.onchange = () => { w.blur(); edit({ do: 'width', kind: 'road', uid, width: Number(w.value) }).then(() => { const now = roadOf(uid)?.width; if (now !== undefined && w.isConnected) { w.value = now; w.oninput(); } }); };
     }
     button('Remove', remove, el('div', { className: 'grid' }, pickBox), 'ed-remove');
@@ -1029,13 +1041,34 @@ function startRoad(mode) {   // false: a road · true: a bot path · 'street': a
   if (again) return; drawing = { path: mode === true, street: mode === 'street', ctrl: [], at: null }; picked = null;
   say(`Click the ground for each point of the ${mode === 'street' ? 'street (inside the town)' : mode ? 'path' : 'road'}; Enter to finish`, false); refresh();
 }
+// the roads a road runs on into, straight on at each of its ends, one after another until a flag, an HQ or a fork with no way straight on
+// (a road drawn here is several stretches of one id, from junction to junction)
+function alongRoad(o) {
+  const out = new Map(), roads = objs.roads.filter((r) => r.road !== undefined && r.pts.length > 1), mine = roads.filter((r) => r.id === o.id), seen = new Set(mine);
+  const near = (a, b) => hypot(a[0] - b[0], a[1] - b[1]) < 0.3, way = (a, b) => { const L = hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; };
+  const stops = [...S.flags, ...S.hqs];
+  for (let line of mine.flatMap((r) => [r.pts, r.pts.slice().reverse()])) for (;;) {
+    const end = line.at(-1), dir = way(line.at(-2), end);
+    if (stops.some((f) => hypot(f.x - end[0], f.z - end[1]) < 12)) break;
+    let best = null, most = 0.5;   // (within 60 degrees of straight on)
+    for (const r of roads) for (const pts of [r.pts, r.pts.slice().reverse()]) {
+      if (!near(pts[0], end)) continue;
+      const d = way(pts[0], pts[1]), c = d[0] * dir[0] + d[1] * dir[1];
+      if (c > most) { most = c; best = { r, pts }; }
+    }
+    if (!best || seen.has(best.r)) break;   // (its own next stretch, or been that way)
+    seen.add(best.r); line = best.pts;
+    if (best.r.id !== o.id) out.set(best.r.id, best.r);
+  }
+  return [...out.values()];
+}
 function finishRoad() {
   const d = drawing;
   if (!d || d.ctrl.length < 2) return say(`A ${d?.street ? 'street' : 'road'} needs at least two points`, true);
   drawing = { ...d, ctrl: [], at: null };   // (the next one)
   say(`Click the ground for each point of the next ${d.street ? 'street' : d.path ? 'path' : 'road'}; Esc ends`, false);
   if (d.street) return edit({ do: 'add', kind: 'road', street: true, ctrl: d.ctrl, half: (Number(document.querySelector('#ed-street-w').value) || 4) / 2 }, null);
-  edit({ do: 'add', kind: 'road', ctrl: d.ctrl, path: d.path, ...(followIn2.checked && { follow: true }), ...(!d.path && Number(bridgeIn.value) > BRIDGE_W[0] && { width: Number(bridgeIn.value) }) }, null);
+  edit({ do: 'add', kind: 'road', ctrl: d.ctrl, path: d.path, ...(followIn2.checked && { follow: true }), ...(!d.path && Number(bridgeIn.value) > BRIDGE_W[0] && { width: Number(bridgeIn.value) }), ...(!d.path && Number(roadIn.value) > ROAD_W[0] && { road: Number(roadIn.value) }) }, null);
 }
 function runTrial() {
   return serial(async () => {
@@ -1495,7 +1528,7 @@ function pickAt(x, y) {
   // a road: near enough its line
   let road = null, rd = 3;   // (a street: from its kerb, so a wide one or the square's paving is picked anywhere on it)
   for (const r of objs.roads) {
-    const off = r.street ? r.half - 2 : 0;
+    const off = r.street ? r.half - 2 : r.over ? r.over - ROAD_W[0] / 2 : 0;
     if (r.pts.length === 1) { const d = hypot(r.pts[0][0] - at[0], r.pts[0][1] - at[2]) - off; if (d < rd) { rd = d; road = r.id; } }
     for (let k = 1; k < r.pts.length; k++) {
       const [ax, az] = r.pts[k - 1], [bx, bz] = r.pts[k], dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1;
@@ -1826,7 +1859,7 @@ function drawOverview(m) {
   }
   g.putImageData(img, 0, 0);
   g.fillStyle = '#c9b58c';
-  for (const r of m.roads) for (const [x, z] of r.pts) g.fillRect((x + m.half) / step - 0.5, (z + m.half) / step - 0.5, 1.2, 1.2);
+  for (const r of m.roads) r.pts.forEach(([x, z], i) => { const w = Math.max(1.2, 2 * (r.wide?.[i] ?? 0) / step); g.fillRect((x + m.half) / step + 0.1 - w / 2, (z + m.half) / step + 0.1 - w / 2, w, w); });
   g.fillStyle = '#2b2a26';
   for (const b of m.buildings) g.fillRect((b.x0 + m.half) / step, (b.z0 + m.half) / step, Math.max(1.5, (b.x1 - b.x0) / step), Math.max(1.5, (b.z1 - b.z0) / step));
 }

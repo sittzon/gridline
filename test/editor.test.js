@@ -12,6 +12,8 @@ import { saveLevel } from '../tools/save-map.js';
 import { openBase, applyOp, compile, readEdits, Refused, roadFit, streetFit, VER } from '../tools/editor/model.js';
 import { Doc, projectFileOf } from '../tools/editor/document.js';
 import { refresh } from '../tools/editor/refresh.js';
+import { ground } from '../tools/editor/brush.js';
+import { clearing, quadsMeet } from '../tools/editor/houses.js';
 import { createEditor, TOKEN_HEADER, TOKEN } from '../tools/editor/server.js';
 import { checkMap } from '../server/mapcheck.js';
 import { loadSavedMaps } from '../server/library.js';
@@ -851,9 +853,8 @@ test('foliage and stones give way: a mast moved onto a tree clears it; a house o
   for (const [ox, oz] of [[30, 0], [-30, 0], [0, 30], [0, -30], [40, 20], [-40, -20], [20, 40]]) {
     try {
       d.edit({ do: 'put', kind: 'paint', what: 'tree:1', x: hx + ox, z: hz + oz });
-      const n = d.built.data.trees.length;
       d.edit({ do: 'move', kind: 'object', uid: house.uid, dx: ox, dz: oz });
-      assert.equal(d.built.data.trees.length, n - 1, 'the tree put down there gave way');
+      assert.ok(!d.built.data.trees.some((q) => Math.hypot(q.x - hx - ox, q.z - hz - oz) < 1.5), 'the tree put down there gave way');
       done = true; break;
     } catch (e) { if (!(e instanceof Refused)) throw e; while (d.past.length) d.undo(); }
   }
@@ -1356,6 +1357,58 @@ test('a road’s bridges made wider where they stand: deck, railings, piers and 
   assert.ok(playable(own).roads.at(-1).bridges.every((br) => br.half === 4.5), 'a road drawn with a width of its own');
 });
 
+test('a road made wider: level across, clear, narrower where something stands or it runs into a narrower one, its bridges at least as wide, no box’s id moved', async () => {
+  const { liveMap, ROAD_HALF, KIND } = await import('../shared/map.js');
+  const { bytes, key } = saveLevel('1337', 'broad'), base = openBase(bytes), B = decodeMap(bytes), W = 9;
+  const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
+  const long = (r) => r.pts.slice(1).reduce((n, p, k) => n + Math.hypot(p[0] - r.pts[k][0], p[1] - r.pts[k][1]), 0);
+  const i = B.roads.map((r, k) => [r, k]).filter(([r]) => r.bridges.length && !r.infantry).sort((a, b) => long(b[0]) - long(a[0]))[0][1], uid = `base:${i}`;
+  let e = applyOp(base, base.edits, { do: 'width', kind: 'road', uid, road: W });
+  assert.deepEqual([e.broad, e.wide], [{ [uid]: W }, {}]);
+  const D = playable(e), m = liveMap(D), was = liveMap(decodeMap(bytes)), r = D.roads[i];
+  assert.equal(D.boxes.length, B.boxes.length, 'no box added or taken away');
+  assert.ok(r.wide.length === r.pts.length && r.wide.every((w) => w >= ROAD_HALF && w <= W / 2) && r.wide.filter((w) => w === W / 2).length > r.pts.length / 2, 'as wide as asked along most of it');
+  assert.ok(D.roads.every((q, k) => k === i || !q.wide), 'the others as they were');
+  for (const [k, br] of r.bridges.entries()) assert.ok(br.half >= r.wide[r.spans[k][0]] + 1.29, 'its bridges take the whole of it');
+  const over = (k) => r.spans.some(([a, b]) => k >= a && k <= b), gone = new Set(D.dormant), solid = D.boxes.filter((b) => !gone.has(b.id) && ![KIND.BRIDGE, KIND.FENCE].includes(b.kind));
+  for (let k = 1; k + 1 < r.pts.length; k++) {
+    if (over(k) || r.wide[k] < ROAD_HALF + 0.3) continue;
+    const [x, z] = r.pts[k], [ax, az] = r.pts[k - 1], [bx, bz] = r.pts[k + 1], L = Math.hypot(bx - ax, bz - az), h = r.wide[k] - 0.4;
+    for (const s of [h, -h]) {
+      const px = x + (bz - az) / L * s, pz = z - (bx - ax) / L * s;
+      assert.ok(Math.abs(m.heightAt(px, pz) - m.heightAt(x, z)) < 0.6, `level across at ${x.toFixed(0)}, ${z.toFixed(0)} (${(m.heightAt(px, pz) - m.heightAt(x, z)).toFixed(2)})`);
+      assert.ok(m.roadDist(px, pz) < ROAD_HALF, 'its edge counts as road');
+      assert.ok(!D.trees.some((t) => Math.hypot(t.x - px, t.z - pz) < 0.6) && !D.bushes.some((t) => Math.hypot(t.x - px, t.z - pz) < 0.6), 'nothing grows on it');
+      const y = m.heightAt(px, pz), hit = solid.find((b) => px > b.min[0] && px < b.max[0] && pz > b.min[2] && pz < b.max[2] && b.max[1] > y + 0.25 && b.min[1] < y + 2);
+      assert.ok(!hit, `nothing stands on it at ${px.toFixed(0)}, ${pz.toFixed(0)}`);
+    }
+  }
+  assert.ok(was.roadDist(...r.pts[0]) === m.roadDist(...r.pts[0]) || r.wide[0] > ROAD_HALF);
+  // kept in the project, and only what may be: a width it can have, a road that's drawn
+  assert.deepEqual(readEdits(base, JSON.parse(JSON.stringify(e))).broad, { [uid]: W });
+  for (const bad of [{ [uid]: 40 }, { 'base:999': 6 }, { 'road:7': 6 }]) assert.throws(() => readEdits(base, { ...JSON.parse(JSON.stringify(e)), broad: bad }), Refused);
+  assert.throws(() => applyOp(base, base.edits, { do: 'width', kind: 'road', uid, road: 30 }), Refused);
+  const path = applyOp(base, base.edits, { do: 'add', kind: 'road', path: true, ctrl: [[-60, 0], [-40, 0]] });
+  assert.throws(() => applyOp(base, path, { do: 'width', kind: 'road', uid: path.roads.at(-1).uid, road: 6 }), Refused, 'a bots’ path is never drawn');
+  // drawn again it stays as wide; taken away, or back to the usual, nothing is kept
+  const mine = applyOp(base, e, { do: 'adopt', kind: 'road', uid }), M = playable(mine).roads.at(-1);
+  assert.ok(Math.max(...M.wide) === W / 2, 'as wide once the road is drawn again');
+  assert.deepEqual([mine.broad, applyOp(base, mine, { do: 'remove', kind: 'road', uid: mine.roads.at(-1).uid }).broad], [{ [mine.roads.at(-1).uid]: W }, {}]);
+  e = applyOp(base, e, { do: 'width', kind: 'road', uid, road: null });
+  assert.deepEqual(e.broad, {});
+  assert.ok(same(built(base, { ...e, at: base.edits.at, gone: base.edits.gone }, key), built(base, base.edits, key)), 'and the map is as it was');
+  // two that meet, both wide: no narrower where they do
+  const node = [r.to, r.from].find((n) => /^~/.test(n) && B.roads.some((q, k) => k !== i && !q.infantry && (q.from === n || q.to === n))), all = B.roads.map((q, k) => k).filter((k) => !B.roads[k].infantry && (B.roads[k].from === node || B.roads[k].to === node));
+  if (node) {
+    const J = playable(applyOp(base, base.edits, { do: 'batch', kind: 'batch', ops: all.map((k) => ({ do: 'width', kind: 'road', uid: `base:${k}`, road: 7 })) }));
+    const ends = all.map((k) => J.roads[k].wide?.[J.roads[k].from === node ? 0 : J.roads[k].pts.length - 1]);
+    assert.ok(ends.every((w) => w > ROAD_HALF + 0.5), `through the junction as wide (${ends})`);
+  }
+  // a new road drawn wide
+  const [a, b] = [B.roads[i].pts[0], B.roads[i].pts.at(-1)], own = playable(applyOp(base, applyOp(base, base.edits, { do: 'remove', kind: 'road', uid }), { do: 'add', kind: 'road', ctrl: [a, ...roadFit(base, i).slice(1, -1), b], road: 8 })).roads.at(-1);
+  assert.ok(Math.max(...own.wide) === 4 && own.bridges.every((br) => br.half > 3.2), 'a road drawn with a width of its own');
+});
+
 test('a loose block of the castle’s walls, in a frame of its own already, is moved and turned with its frame; its bridge widens to the walls', () => {
   const { bytes, key } = saveLevel('coast-base', 'probe'), base = openBase(bytes), B = base.live.boxes, seen = new Set();
   const play = (e) => { const u = built(base, e, key); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
@@ -1373,3 +1426,97 @@ test('a loose block of the castle’s walls, in a frame of its own already, is m
   const i = base.live.roads.findIndex((r) => r.bridges.some((br) => br.stone)), D = play(applyOp(base, base.edits, { do: 'width', kind: 'road', uid: `base:${i}`, width: 9 }));
   assert.equal(D.roads[i].bridges[0].half, 4.5);
 });
+
+test('a house put down makes room: small things go out beside it and come back as it moves on, uneven ground is levelled under it, what stands near follows', () => {
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes), O = base.objects, L = base.live;
+  const houses = O.list.filter((o) => o.kind === 'house'), H = (D, x, z) => ground(D).at(x, z);
+  const go = (edits, o, x, z, deg = 0) => applyOp(base, edits, { do: 'move', kind: 'object', uid: o.uid, dx: Math.round(x) - o.shape.px, dz: Math.round(z) - o.shape.pz, deg });
+  // over each kind of small thing, a few metres off its middle (poles and fences stand by the roads)
+  const kinds = { lamp: (o) => o.kind === 'lamp', pole: (o) => o.kind === 'prop' && L.props[o.lists.props[0]].t === 'tpole', fence: (o) => !!o.lists.fences, bush: (o) => o.kind === 'bush', wire: (o) => o.kind === 'wire', bags: (o) => o.kind === 'bags', crates: (o) => o.kind === 'structure' };
+  const seen = {}, small = [...houses].sort((a, b) => (a.x1 - a.x0) * (a.z1 - a.z0) - (b.x1 - b.x0) * (b.z1 - b.z0)).slice(0, 2);
+  for (const [name, is] of Object.entries(kinds)) for (const o of O.list.filter(is)) for (const h of small) for (const [ax, az, deg] of [[0, 0, 0], [3, 3, 0], [-3, -3, 35], [4, 0, 0], [-4, 0, 0], [0, 4, 0], [0, -4, 0]]) {
+    const x = (o.x0 + o.x1) / 2 + ax, z = (o.z0 + o.z1) / 2 + az;
+    if (seen[name] || L.roadDist(x, z) < 4.5) continue;
+    const e = go(base.edits, h, x, z, deg), mine = e.aside[h.uid]?.find((m) => m.uid === o.uid);
+    if (!mine || refused(() => compile(base, e))) continue;
+    const at = e.at[o.uid], D = compile(base, e);
+    assert.ok(at || e.gone.includes(o.uid), `${name}: out of the way`);
+    assert.deepEqual([mine.was, mine.now], [null, at ?? null], `${name}: the house knows it pushed it`);
+    if (at) assert.ok(!quadsMeet(clearing(h.shape, e.at[h.uid], 0.2), boxQuad(o, at)), `${name}: beside its walls`);
+    D.level = key; D.name = 'Probe';
+    assert.equal(checkMap(() => decodeMap(encodeMap(D)), key), null, `${name}: the game can play it`);
+    assert.deepEqual(readEdits(base, structuredClone(e)), e, `${name}: a project can hold it`);
+    assert.deepEqual(go(e, h, h.shape.px, h.shape.pz), { ...base.edits, aside: {} }, `${name}: sent home, everything is back where it was`);
+    const on = go(e, h, x + 1, z, deg);
+    if (on.at[o.uid]) assert.ok(Math.hypot(on.at[o.uid].dx, on.at[o.uid].dz) < 12, `${name}: nudged on, pushed from where it stood, not from where it lay`);
+    seen[name] = true;
+  }
+  assert.deepEqual(Object.keys(seen), Object.keys(kinds), 'each kind tried');
+  // a flag's own ammo crate: a piece beside the house, and the flag's own again as the house moves on
+  let crates = 0;
+  for (const [i, f] of base.flag.entries()) for (const [k, n] of f.ammo.entries()) for (const h of small) for (const [ax, az] of [[3, 3], [-3, -3], [3, -3], [-3, 3], [5, 0], [0, 5]]) {
+    const c = L.ammo[n], e = go(base.edits, h, c.x + ax, c.z + az), m = e.aside[h.uid]?.find((q) => q.crate === `f${i}:${k}`);
+    if (crates > 1 || !m || refused(() => compile(base, e))) continue;
+    assert.ok(e.flags[i].bare.includes(k) && e.added.some((a) => a.uid === m.uid && a.piece === 'ammo'), 'put down beside it');
+    assert.deepEqual(readEdits(base, structuredClone(e)), e);
+    assert.deepEqual(go(e, h, h.shape.px, h.shape.pz), { ...base.edits, aside: {} }, 'the flag’s own again');
+    crates++;
+  }
+  assert.ok(crates > 0, 'a crate pushed');
+  // a pole put down by hand goes aside too and comes back; one dragged on since stays where it was put
+  let tried = 0;
+  for (const h of houses) {
+    for (const [dx, dz] of [[25, 0], [-25, 0], [0, 25], [0, -25], [35, 35], [-35, 35]]) {
+      const x = h.shape.px + dx, z = h.shape.pz + dz;
+      let a, e; try { a = applyOp(base, base.edits, { do: 'add', kind: 'piece', piece: 'tpole', x, z, deg: 0 }); compile(base, a); e = go(a, h, x, z); compile(base, e); } catch (err) { if (err instanceof Refused) continue; throw err; }
+      const p = a.added[0], q = e.added.find((c) => c.uid === p.uid);
+      assert.ok(!q || Math.hypot(q.at.dx - x, q.at.dz - z) > 2, 'the pole made way');
+      assert.deepEqual(go(e, h, h.shape.px, h.shape.pz).added, [p], 'and came back');
+      assert.deepEqual(applyOp(base, e, { do: 'remove', kind: 'object', uid: h.uid }).added, [p], 'as the house was taken away too');
+      if (q) {
+        const on = applyOp(base, e, { do: 'move', kind: 'object', uid: p.uid, dx: q.at.dx + 0.5, dz: q.at.dz, deg: 0 });
+        assert.deepEqual(go(on, h, h.shape.px, h.shape.pz).added, on.added, 'moved by hand since: left there');
+      }
+      tried++; break;
+    }
+    if (tried > 2) break;
+  }
+  assert.ok(tried > 0, 'a pole put down somewhere');
+  // ground too uneven for the old rule (over 4 m across the house): level under every wing, no higher or lower than the land it's cut from
+  let steep = 0;
+  for (let x = -170; x <= 170 && steep < 3; x += 10) for (let z = -170; z <= 170 && steep < 3; z += 10) {
+    const h = houses[0], b = h.shape.bounds, w = (b[2] - b[0]) / 2, d = (b[3] - b[1]) / 2, hs = [[-w, -d], [w, -d], [-w, d], [w, d], [0, 0]].map(([i, j]) => L.heightAt(x + i, z + j)), rise = Math.max(...hs) - Math.min(...hs);
+    if (rise < 4.5 || rise > 9) continue;
+    let D; try { D = compile(base, go(base.edits, h, x, z)); } catch (err) { if (err instanceof Refused) continue; throw err; }
+    const under = [[-w, -d], [w, -d], [-w, d], [w, d], [0, 0]].map(([i, j]) => H(D, x + i, z + j));
+    assert.ok(Math.max(...under) - Math.min(...under) < 0.35, `level under it at ${x}, ${z} (${rise.toFixed(1)} m of slope): ${under.map((v) => v.toFixed(2))}`);
+    assert.ok(Math.min(...under) > Math.min(...hs) - 1 && Math.max(...under) < Math.max(...hs) + 1);
+    // the lamps and poles near it stand on the ground as it is now
+    for (const p of D.props) if (p.t === 'tpole' && p.boxId >= 0 && Math.hypot(p.x - x, p.z - z) < 20) assert.ok(Math.abs(p.y - H(D, p.x, p.z)) < 0.6, 'a pole near it follows the ground');
+    D.level = key; D.name = 'Probe';
+    assert.equal(checkMap(() => decodeMap(encodeMap(D)), key), null);
+    steep++;
+  }
+  assert.ok(steep > 0, 'put on a slope');
+});
+
+test('a house put down in a project from before houses made room stays as it was, to the last metre of ground, until it is moved again', () => {
+  const { bytes } = saveLevel('1337', 'probe'), base = openBase(bytes), H = base.objects.list.filter((o) => o.kind === 'house');
+  let tried = 0;
+  for (const h of H) for (const [dx, dz, deg] of [[20, 0, 0], [0, 20, 30], [-20, 0, 45], [0, -20, 0], [30, 30, 90]]) {
+    const old = { ...base.edits, ver: 3, at: { [h.uid]: { dx, dz, deg } } };
+    if (tried >= 6 || refused(() => compile(base, old))) continue;
+    const was = compile(base, old), lamp = base.objects.list.find((o) => o.kind === 'bush' && Math.hypot(o.x0 - h.shape.px - dx, o.z0 - h.shape.pz - dz) > 60);
+    const e = applyOp(base, old, { do: 'remove', kind: 'object', uid: lamp.uid }), D = compile(base, e);
+    assert.deepEqual([e.ver, e.kept], [VER, [h.uid]], 'brought up to date, the house kept as it is');
+    assert.ok(same(Buffer.from(D.heights.buffer), Buffer.from(was.heights.buffer)), 'the ground');
+    assert.deepEqual(D.buildings.map((q) => q.y0), was.buildings.map((q) => q.y0), 'the floors');
+    assert.deepEqual(readEdits(base, structuredClone(e)), e, 'a project can hold it');
+    const on = applyOp(base, e, { do: 'move', kind: 'object', uid: h.uid, dx: dx + 1, dz, deg });
+    assert.ok(!('kept' in on), 'moved on: by the rules as they are now');
+    assert.ok(!('kept' in applyOp(base, e, { do: 'move', kind: 'object', uid: h.uid, dx: 0, dz: 0, deg: 0 })), 'sent home');
+    tried++;
+  }
+  assert.ok(tried > 0);
+});
+const boxQuad = (o, at) => { const x = (o.x0 + o.x1) / 2 + at.dx, z = (o.z0 + o.z1) / 2 + at.dz, turn = Math.round((at.deg ?? (at.turns ?? 0) * 90) / 90) % 2, w = ((turn ? o.z1 - o.z0 : o.x1 - o.x0)) / 2, d = ((turn ? o.x1 - o.x0 : o.z1 - o.z0)) / 2; return [[x - w, z - d], [x + w, z - d], [x + w, z + d], [x - w, z + d]]; };

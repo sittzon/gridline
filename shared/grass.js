@@ -39,6 +39,7 @@ export function grassCover(map, x, z) {
   for (const r of map.roads || []) {                                                  // tracks: bare
     if (r.path) continue;
     if (r.infantry) continue;
+    if (r.wide) { for (let i = 0; i < r.pts.length; i++) { const q = r.pts[i], m = r.wide[i] + 0.5; if (Math.abs(q[0] - x) < m && Math.abs(q[1] - z) < m && Math.hypot(q[0] - x, q[1] - z) < m) return 0; } continue; }   // (made wider in the level editor)
     for (let i = 0; i < r.pts.length; i += 2) { const q = r.pts[i]; if (Math.abs(q[0] - x) < 2.6 && Math.abs(q[1] - z) < 2.6 && Math.hypot(q[0] - x, q[1] - z) < 2.4) return 0; }
   }
   for (const rw of map.railways || []) {                                             // the railway's ballast: bare

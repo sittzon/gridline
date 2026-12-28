@@ -9,7 +9,7 @@
 import { ROAD_HALF, KIND, landmarks, TOWER, TOWER_FEET, WATER_LEVEL, towerLay, towerHalf, bagWallPoint } from '../../shared/map.js';
 import { towerCorner, towerStanding } from '../../shared/mapgen.js';
 import { boxTo, propTo, lampTo, point, spin } from '../../shared/placed.js';
-import { frameAbout, worldBounds, toWorldX, toWorldZ } from '../../shared/frames.js';
+import { frameAbout, worldBounds, framedOverlaps, toWorldX, toWorldZ } from '../../shared/frames.js';
 import { ground } from './brush.js';
 import { grow, meets } from './houses.js';
 import { fenceBox } from './pieces.js';
@@ -113,7 +113,8 @@ function carriedBox(D, b, T, frames) {
   const fr = frames.get(b.fr), lmin = [b.lmin[0], b.lmin[1] + T.dy, b.lmin[2]], lmax = [b.lmax[0], b.lmax[1] + T.dy, b.lmax[2]], [min, max] = worldBounds(D.frames[fr], lmin, lmax);
   return { ...b, fr, lmin, lmax, min, max };
 }
-export function moveThings(D, moves, { away, live, refuse, H0, hung = true }) {
+// from(o): the ground a thing stands on at home (edits.ver 4: the base's own; before, whatever the ground there had since become)
+export function moveThings(D, moves, { away, live, refuse, H0, hung = true, from = null }) {
   if (!moves.length) return;
   const { bury, drop } = away, G0 = ground(D, H0), G = ground(D, D.heights);
   const moving = new Set(moves.flatMap(({ o }) => o.boxes));
@@ -163,7 +164,7 @@ export function moveThings(D, moves, { away, live, refuse, H0, hung = true }) {
       });
       if (o.kind === 'jetty' ? false : Math.min(...[[r[0], r[1]], [r[2], r[3]], [cx + at.dx, cz + at.dz]].map(([x, z]) => G.at(x, z))) < 0.3) refuse(`${what}: in the water`);
     } else {
-      T.dy = G0.at(cx + at.dx, cz + at.dz) - G0.at(cx, cz);
+      T.dy = G0.at(cx + at.dx, cz + at.dz) - (from ? from(o, cx, cz) : G0.at(cx, cz));
       if (G0.at(cx + at.dx, cz + at.dz) < 0.3) refuse(`${what}: in the water`);
       if (t0 !== 'wire' && !['wire', 'lamp', 'field'].includes(o.kind) && live.roadDist(cx + at.dx, cz + at.dz) < ROAD_HALF) refuse(`${what}: on a road`);
       if (live.pavedDist(cx + at.dx, cz + at.dz) < -0.5 && o.kind === 'tree') refuse(`${what}: on paving`);
@@ -180,7 +181,8 @@ export function moveThings(D, moves, { away, live, refuse, H0, hung = true }) {
     for (const id of p.o.boxes) {
       if (p.mast && !p.mast.feet.has(id)) continue;   // (a mast: its feet; the lattice stands above, its fall paths lie dormant)
       const b = p.mast?.boxes.get(id) ?? p.bags?.boxes.get(id) ?? p.slim?.boxes.get(id) ?? (p.f ? framed(D.boxes[id], p) : boxTo(D.boxes[id], p.T)), rb = [b.min[0] + 0.02, b.min[2] + 0.02, b.max[0] - 0.02, b.max[2] - 0.02];
-      const over = (q) => meets([q.min[0], q.min[2], q.max[0], q.max[2]], rb) && q.max[1] > b.min[1] + 0.05 && q.min[1] < b.max[1] - 0.05;
+      const over = (q) => meets([q.min[0], q.min[2], q.max[0], q.max[2]], rb) && q.max[1] > b.min[1] + 0.05 && q.min[1] < b.max[1] - 0.05
+        && (q.fr === undefined || !D.frames?.[q.fr] || framedOverlaps(D.frames[q.fr], q, ...rb));   // (a turned house's wall: itself, not the square round it)
       const yields = p.carry || !foliage(p.o);
       const hit = standing.find((q) => !(yields && scatter.has(q.id)) && !bury.has(q.id) && q.kind !== KIND.FENCE && over(q));
       if (hit) refuse(`${p.o.label.toLowerCase()}: ${hit.building >= 0 ? 'a building' : hit.kind === KIND.TRUNK ? 'a tree or a post' : 'something'} is in the way`);

@@ -239,7 +239,7 @@ export function buildSkirt(D, farAt = null) {
       const ax = Math.abs(p[0]) > Math.abs(p[1]), nx = ax ? Math.sign(p[0]) : 0, nz = ax ? 0 : Math.sign(p[1]);
       if ((hx * nx + hz * nz) / hl < 0.25) continue;   // not heading out
       if (ends.some((e) => Math.hypot(e.x - p[0], e.z - p[1]) < 20)) continue;
-      ends.push({ x: p[0], z: p[1], hx: hx / hl, hz: hz / hl, nx, nz, track: !!r.track });
+      ends.push({ x: p[0], z: p[1], hx: hx / hl, hz: hz / hl, nx, nz, track: !!r.track, half: r.wide?.[first ? 0 : r.wide.length - 1] });
     }
   }
   for (const e of ends) {
@@ -253,7 +253,7 @@ export function buildSkirt(D, farAt = null) {
       x += ux * 8; z += uz * 8;
       pts.push([Math.round(x * 100) / 100, Math.round(z * 100) / 100]);
     }
-    sk.roads.push({ pts, track: e.track });
+    sk.roads.push({ pts, track: e.track, ...(e.half && { wide: pts.map(() => e.half) }) });   // (a road made wider runs on as wide)
   }
   // the railway along the front (shared/map.js RAIL) carried straight on out past the skirt's edge from each end
   // (no draws: the rest stays as it was)

@@ -9,7 +9,7 @@ import { devFlag } from './devflags.js';
 // filled and composited every frame. At 1x a quarter of that; its markers and labels a little softer.
 // ?overlaydpr=2 (or any) to compare.
 const OVERLAY_DPR = +devFlag('overlaydpr') || (deviceClass() === 'phone' ? 1 : 2);
-import { WATER_LEVEL } from '/shared/map.js';
+import { WATER_LEVEL, ROAD_HALF } from '/shared/map.js';
 import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
@@ -946,7 +946,7 @@ export class Hud {
     ctx.fillStyle = 'rgba(8,10,9,.18)'; ctx.fillRect(0, 0, W, W);
     // roads
     ctx.strokeStyle = 'rgba(214,196,150,.55)'; ctx.lineWidth = 2.2 * u; ctx.lineCap = ctx.lineJoin = 'round';
-    for (const r of g.map.roads || []) { if (r.path) continue; ctx.beginPath(); r.pts.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
+    for (const r of g.map.roads || []) { if (r.path) continue; ctx.lineWidth = 2.2 * u * (r.wide ? Math.max(...r.wide) / ROAD_HALF : 1); ctx.beginPath(); r.pts.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
     // grid and references
     ctx.strokeStyle = 'rgba(233,236,228,.12)'; ctx.lineWidth = 1;
     ctx.font = `600 ${9 * u}px ui-monospace, Menlo, monospace`; ctx.fillStyle = 'rgba(233,236,228,.55)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
