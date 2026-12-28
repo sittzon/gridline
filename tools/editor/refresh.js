@@ -8,7 +8,7 @@
 // is written unless everything the edits speak of is still there, where it was, under its own name; the two files as they were are
 // kept in maps/.before/. Stop the editor first: it has the old land in hand, and would save that over this.
 import { copyFileSync, mkdirSync, existsSync } from 'node:fs';
-import { Doc, projectFileOf } from './document.js';
+import { Doc, projectFileOf } from './disk.js';
 import { readEdits, openBase } from './model.js';
 import { MAPS_DIR, mapFileOf } from '../../server/library.js';
 

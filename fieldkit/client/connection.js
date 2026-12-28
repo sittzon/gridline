@@ -53,6 +53,9 @@ export class Connection {
     return `${proto}//${location.host}${this.path}`;
   }
 
+  // (a game whose server runs in the page itself - a worker - gives something with a WebSocket's readyState, send, close and on* here)
+  openSocket() { return new WebSocket(this.url()); }
+
   // spectate: watch without a slot (the game's hello says so); a later connect() without it swaps the socket for a join
   connect(name, spectate = false) {
     this.name = name; this.spectate = spectate;
@@ -75,7 +78,7 @@ export class Connection {
     this.state = this.attempt ? 'reconnecting' : 'connecting';
     this.h.status?.(this.state, this.attempt);
     let ws;
-    try { ws = new WebSocket(this.url()); } catch (e) { return this.scheduleRetry(); }
+    try { ws = this.openSocket(); } catch (e) { return this.scheduleRetry(); }
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     const openTimeout = setTimeout(() => { if (ws.readyState !== 1) ws.close(); }, 6000);

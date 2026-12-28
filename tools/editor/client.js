@@ -1,13 +1,14 @@
 // The editor's page, over the game's own page: the game's client draws the map this editor's server sends it; this
 // flies the camera, turns gestures into operations and asks the server to carry them out.
-import { View } from '/editor/view.js';
-import { spline } from '/editor/spline.js';
-import { strokeOn, pins } from '/editor/brush.js';
+import { View } from './view.js';
+import { spline } from './spline.js';
+import { strokeOn, pins } from './brush.js';
+import { jettyAt } from './shore.js';
 import { frameAbout, toWorldX, toWorldZ } from '/shared/frames.js';
 import { towerLay } from '/shared/map.js';
 import { passPath, dropFault, dropLine, dropPoint } from '/shared/flyover.js';
 import { PASS } from '/shared/constants.js';
-import { graphicsPanel } from '/editor/graphics.js';
+import { graphicsPanel } from '../graphics.js';
 
 const { PI, sin, cos, abs, hypot, atan2, round } = Math;
 const TYPES = [[0, 'Tank', 3.3, 1.75], [1, 'Jeep', 2.2, 1], [2, 'Helicopter', 4.4, 1.3], [4, 'Boat', 4, 1.3], [5, 'IFV', 3.05, 1.6], [6, 'AA gun', 3.3, 1.75], [7, 'Transport', 5.6, 1.4], [8, 'HMG nest', 1.3, 1.3], [9, 'TOW', 1.0, 1.0], [3, 'Cable car', 1.15, 1.1]];
@@ -34,9 +35,11 @@ const until = (cond) => new Promise((done) => { const t = setInterval(() => { if
 
 // ---------------- the editor's header (a page elsewhere can't send it without a CORS preflight) ----------------
 const token = '1';
-if (location.hash) history.replaceState(null, '', location.pathname);   // (an old link with a key: drop it)
+const LOCAL = self.GL_LOCAL ?? null;   // in a player's own browser (browser.js): the server's part is a worker of this page, and the maps are kept in the browser
+if (location.hash) history.replaceState(null, '', location.pathname + location.search);   // (an old link with a key: drop it)
 
 async function call(name, body) {
+  if (LOCAL) return LOCAL.call(name, body);
   let r, out;
   try {
     r = await fetch(`/editor/api/${name}`, body === undefined ? { headers: { 'X-Gridline-Editor': token } }
@@ -61,6 +64,7 @@ const ICON = {   // 24 x 24 line pictograms
   nature: 'M12 2.5 17.5 11h-3.5l4.5 7h-13l4.5-7H6.5Z M12 18v3.5',
   graphics: 'M4 7h9 M17 7h3 M15 5v4 M4 12h3 M11 12h9 M9 10v4 M4 17h10 M18 17h2 M16 15v4',
   keys: 'M3 7h18v11H3Z M6.5 10.5h1 M10 10.5h1 M13.5 10.5h1 M17 10.5h1 M8 14.5h8',
+  exit: 'M10 4H5v16h5 M14 8l4 4-4 4 M18 12H9',
   undo: 'M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   redo: 'M15 14l5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
   raise: 'M2 20c5 0 6-7 10-7s5 7 10 7 M12 3.5v6.5 M9 6.5l3-3 3 3',
@@ -227,13 +231,15 @@ function open(what, discard = false) {
 }
 function save(replace = null) {
   return serial(async () => {
-    const slug = slugIn.value.trim();
+    const typed = slugIn.value.trim(), slug = LOCAL ? typed.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) : typed;   // (there any name will do: "My Island" is my-island)
+    if (LOCAL && !slug) return say('Give it a name first', true);
     const out = await call('save', { rev: S.rev, slug, replace });
     if (out.code === 'exists') return say(`${out.error}. Replace it?`, true, [['Replace it', () => save(out.replace)], ['Cancel', null]]);
     if (!out.ok) return say(out.error, true);
     adopt(out);
     catalog = await call('catalog'); fillOpen();
-    say(`Saved maps/${slug}.glmap. A server plays it with LEVELS=map:${slug}`);
+    slugIn.value = slug;
+    say(LOCAL ? `Saved in this browser as ${slug}` : `Saved maps/${slug}.glmap. A server plays it with LEVELS=map:${slug}`);
   });
 }
 function play() {
@@ -254,12 +260,10 @@ const slider = (parent, id, label, min, max, step, value, unit = '') => {
   el('label', { className: 'slider' }, parent, [el('span', { textContent: label }), input, out]);
   return input;
 };
-let jettyAt = () => null;
-import('/editor/shore.js').then((m) => { jettyAt = m.jettyAt; }, () => {});   // (a server started before there was one doesn't know the file: the page works without)
-const thumbs = import('/editor/thumbs.js');   // (drawn in the page once the game's meshes are in)
+const thumbs = import('./thumbs.js');   // (drawn in the page once the game's meshes are in)
 const pic = (fn) => thumbs.then((T) => fn(T)).catch(() => null);
 
-const mapBox = drawer('map', 'Map', 'Start from a seed, open a saved map, save, or play it.');
+const mapBox = drawer('map', 'Map', LOCAL ? 'Start from new land or one of the server’s maps. What you save stays in this browser: download a copy to keep it safe or give it to someone.' : 'Start from a seed, open a saved map, save, or play it.');
 const seedIn = el('input', { id: 'ed-seed', type: 'number', min: 0, placeholder: 'seed', value: '1' });
 const biomeIn = el('select', { id: 'ed-biome' }), sizeIn = el('select', { id: 'ed-size' });
 row(mapBox, seedIn, biomeIn, sizeIn);
@@ -274,6 +278,38 @@ el('div', { className: 'rule' }, mapBox);
 const slugIn = el('input', { id: 'ed-slug', placeholder: 'file name', maxLength: 40, spellcheck: false });
 const saveRow = row(mapBox, slugIn);
 button('Save', () => save(), saveRow, 'ed-save', 'primary');
+// in the browser: a map out as a file and in again (a browser may clear what a page keeps), and one taken out of it
+const fileIn = el('input', { id: 'ed-file', type: 'file', accept: '.glproject,.glmap', hidden: true, async onchange() {
+  const f = this.files[0]; this.value = '';
+  if (f) open({ bytes: new Uint8Array(await f.arrayBuffer()), name: f.name });
+} }, mapBox);
+if (LOCAL) {
+  const r = row(mapBox);
+  button('Download', download, r, 'ed-download').title = 'the map as it is now, with everything you’ve done to it, as a file';
+  button('Open a file', () => fileIn.click(), r, 'ed-file-go');
+  button('Delete', () => removeSaved(), r, 'ed-delete').title = 'takes this map’s saved copy out of the browser';
+}
+function download() {
+  return serial(async () => {
+    const out = await call('project');
+    if (!out.ok) return say(out.error, true);
+    const url = URL.createObjectURL(new Blob([out.bytes], { type: 'application/octet-stream' }));
+    el('a', { href: url, download: `${out.name}.glproject` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  });
+}
+function removeSaved(sure = false) {
+  const slug = S.slug;
+  if (!slug) return say('This map isn’t saved in the browser', true);
+  if (!sure) return say(`Delete ${slug} from this browser? It can’t be brought back.`, true, [['Delete it', () => removeSaved(true)], ['Cancel', null]]);
+  return serial(async () => {
+    const out = await call('remove', { slug });
+    if (!out.ok) return say(out.error, true);
+    adopt(out);
+    catalog = await call('catalog'); fillOpen();
+    say(`${slug} is deleted. What’s open is still here, unsaved.`);
+  });
+}
 // the game's fog and haze over the view (off by default: in the editor the far side of the map should be as plain as the near)
 const fogIn = el('input', { id: 'ed-fog', type: 'checkbox', checked: localStorage.getItem('gl.editor.fog') === '1', onchange() { this.blur(); localStorage.setItem('gl.editor.fog', this.checked ? '1' : '0'); showFog(); } });
 el('label', { className: 'check', title: 'the game’s distance fog and weather haze (the game always has it)' }, mapBox, [fogIn, 'Fog']);
@@ -293,6 +329,7 @@ function showHour() { window.BF?.env?.({ time: Number(hourIn.value) }); }
 function showTrees() { window.BF?.renderer?.showFoliage(treesIn.checked); }
 function showMarks() { if (window.BF?.renderer) window.BF.renderer.assetTint = marksIn.checked ? MARKED : null; }
 const playRow = row(mapBox);
+playRow.hidden = !!LOCAL;   // (a game of its own takes a process: only on one's own machine)
 button('Play it', play, playRow, 'ed-play', 'primary');
 const stopBtn = button('Stop the game', () => step('stop'), playRow, 'ed-stop');
 const playLink = el('a', { id: 'ed-play-link', target: 'gridline-playtest', rel: 'noopener' }, mapBox);
@@ -526,6 +563,10 @@ icon('keys', keysTab); el('span', { textContent: 'Keys' }, keysTab);
 const gfxTab = el('button', { className: 'tab gfx', type: 'button', title: 'Graphics settings, as in the game’s pause menu' }, rail);
 icon('graphics', gfxTab); el('span', { textContent: 'Graphics' }, gfxTab);
 graphicsPanel(gfxTab, '#fov, #fxDof, #fxDistort');   // (this view's lens is its own, the player camera's set in Battle; nobody aims here, and nothing burns or blows up)
+if (LOCAL) {
+  const exitTab = el('button', { className: 'tab exit', type: 'button', title: 'Back to the title (work that isn’t saved is kept for next time)', onclick() { this.blur(); LOCAL.exit(); } }, rail);
+  icon('exit', exitTab); el('span', { textContent: 'Exit' }, exitTab);
+}
 const help = el('div', { id: 'ed-keys', className: 'reg', hidden: true }, document.body);
 el('h2', { textContent: 'Mouse and keys' }, help);
 for (const [k, v] of [['Click', 'pick anything · Shift-click: several'], ['Drag', 'move it (Shift: fine) · its arrows: one axis'], ['White knob', 'turn (15°, Shift 1°) · R a quarter, Shift R back'],
@@ -535,15 +576,17 @@ for (const [k, v] of [['Click', 'pick anything · Shift-click: several'], ['Drag
   ['Brushes', 'hold still to keep going · Shift: lower for raise and back · [ ] or Alt-wheel: size'],
   ['Drag on nothing', 'a band: picks every object in it (Shift: adds)'], ['Ctrl/Cmd C V D', 'copy, put down under the pointer, a copy beside it'],
   ['Roads', 'click points, Enter to finish, Backspace takes one off']]) el('div', { className: 'key' }, help, [el('b', { textContent: k }), el('span', { textContent: v })]);
-openTab(sessionStorage.getItem('gl.editor.tab') ?? 'battle');
+openTab(sessionStorage.getItem('gl.editor.tab') ?? (LOCAL ? 'map' : 'battle'));
 
 function fillOpen() {
   if (!catalog?.ok) return;
   fillHouses(); fillPieces(); fillPaints();
   openIn.replaceChildren(el('option', { value: '', textContent: 'open…' }));
   if (catalog.recover) el('option', { value: 'autosave:1', textContent: `Recover unsaved work: ${catalog.recover.name} (${new Date(catalog.recover.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` }, openIn);
-  for (const slug of catalog.maps) el('option', { value: `slug:${slug}`, textContent: slug }, openIn);
-  for (const l of catalog.levels) el('option', { value: `level:${l.key}`, textContent: `${l.name} (base)` }, openIn);
+  const own = LOCAL && catalog.maps.length ? el('optgroup', { label: 'Saved in this browser' }, openIn) : openIn;
+  for (const slug of catalog.maps) el('option', { value: `slug:${slug}`, textContent: slug }, own);
+  if (LOCAL?.served.length) { const g = el('optgroup', { label: 'This server’s maps' }, openIn); for (const m of LOCAL.served) el('option', { value: `served:${m.slug}`, textContent: m.name }, g); }
+  if (!LOCAL) for (const l of catalog.levels) el('option', { value: `level:${l.key}`, textContent: `${l.name} (base)` }, openIn);
   if (biomeIn.options.length) return;
   el('option', { value: '', textContent: 'seed’s biome' }, biomeIn);
   for (const b of catalog.biomes) el('option', { value: b.key, textContent: b.name }, biomeIn);
@@ -1108,10 +1151,10 @@ let held = null;                 // the stroke under the button: { s (the path s
 let sentStrokes = [];            // strokes let go of but not yet in the map shown: { ops, answered }
 let shownMap = null, fresh = null, pinned = null, baseH = null, baseHFor = null, onTop = false, regroundDue = false;
 function baseGround() {
-  if (baseH && baseHFor === S?.origin) return;
-  const want = S?.origin;
+  if (baseH && baseHFor === S?.land) return;
+  const want = S?.land;
   call('ground').then((out) => {
-    if (!out.ok || want !== S?.origin) return;
+    if (!out.ok || want !== S?.land) return;
     const b = atob(out.heights), u = new Uint8Array(b.length);
     for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
     baseH = new Float32Array(u.buffer); baseHFor = want;
@@ -1841,7 +1884,7 @@ addEventListener('keydown', (e) => {
 }, true);
 addEventListener('keyup', (e) => { e.stopImmediatePropagation(); shiftDown = e.shiftKey; view?.held.delete(e.code); }, true);
 addEventListener('blur', () => { view?.held.clear(); camDrag = null; });
-addEventListener('beforeunload', (e) => { if (S?.dirty) e.preventDefault(); });
+addEventListener('beforeunload', (e) => { if (S?.dirty && !LOCAL?.lasting) e.preventDefault(); });   // (in the browser it's kept as it's made)
 
 // ---------------- the overview ----------------
 const over = el('div', { id: 'ed-overview', className: 'reg' }, document.body);
@@ -1915,7 +1958,9 @@ else {
   await until(() => window.BF.map.hash === S.hash);
   overlook();
   view.drawn = draw;
-  if (S.note) say(S.note, true);
+  if (LOCAL && !LOCAL.lasting) say('This browser won’t keep your maps (a private window?): download what you want to keep', true, [['OK', null]]);
+  else if (LOCAL?.note) say(LOCAL.note, true);
+  else if (S.note) say(S.note, true);
   else if (catalog?.recover && !S.dirty) say(`Work that wasn’t saved was kept (${catalog.recover.name}, ${new Date(catalog.recover.time).toLocaleString()})`, true, [['Recover it', () => open({ autosave: 1 })], ['Not now', null]]);
 }
 // the game's own gauge, top right: time and weather, wind, ping, fps, render size, effect relief and CPU level
@@ -1928,5 +1973,7 @@ setInterval(() => {
   gauge.textContent = `${clock(Number(hourIn.value))} ${wx}  ·  wind ${Math.round(e.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(fps)} fps  ·  ${r.w}×${r.h}${r.relief ? `  ·  fx −${r.relief}` : ''}${c ? `  ·  C${c}` : ''}`;
   gauge.title = window.BF.quality;
 }, 500);
+// a new version of the game while this is open: it's loaded when the player says, never under their hands (main.js loadNewBuild)
+addEventListener('gl-new-build', () => say('There’s a new version of the game. Your work is kept: reload when it suits you.', false, [['Reload', () => location.reload()], ['Later', null]]));
 // for scripted checks
 window.ED = { view, get group() { return group; }, get brush() { return brush; }, get placing() { return placing; }, pick(p) { picked = p; refresh(); }, get state() { return S; }, get objects() { return objs; }, get picked() { return picked; }, get labels() { return labels; }, get gizmo() { return gizmo; }, get busy() { return queue; }, camPlace, setCamMode };

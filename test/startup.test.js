@@ -30,7 +30,7 @@ test('the road texture painted from the map file (the worker) is the live map’
 
 test("early.js: a module that can't be had clears the build's caches and reloads once, only while the server answers", async () => {
   const vm = await import('node:vm'), src = readFileSync(new URL('../public/js/early.js', import.meta.url), 'utf8');
-  const load = async (up, fail) => {
+  const load = async (up, fail, ran = false) => {
     const on = [], kept = new Map(), deleted = []; let reloads = 0;
     class HTMLScriptElement {}
     const ctx = {
@@ -42,7 +42,7 @@ test("early.js: a module that can't be had clears the build's caches and reloads
       sessionStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) }, location: { reload: () => { reloads++; } },
       document: { documentElement: { classList: { add() {}, remove() {}, contains: () => true } }, addEventListener() {} },
     };
-    ctx.self = ctx; vm.runInNewContext(src, ctx);
+    ctx.self = ctx; vm.runInNewContext(src, ctx); ctx.GL_EARLY.ran = ran;
     const target = Object.assign(new HTMLScriptElement(), { type: 'module' });
     for (let i = 0; i < 2; i++) for (const [f, capture] of on) { assert.equal(capture, true, "an element's error doesn't bubble"); f(fail(target)); }
     await new Promise((r) => setTimeout(r, 20));
@@ -52,6 +52,9 @@ test("early.js: a module that can't be had clears the build's caches and reloads
   assert.deepEqual(await load(false, (target) => ({ target })), { reloads: 0, deleted: [] }, 'the server down: what is kept is all there is');
   assert.equal((await load(true, () => ({ target: {}, message: 'x is not a function', error: new Error('x') }))).reloads, 0, 'an ordinary error is not this');
   assert.equal((await load(false, () => ({ target: {}, message: "SyntaxError: Importing binding name 'X' is not found" }))).reloads, 1);
+  // the game running already: its own late modules are its business, the level editor's script (served under the build's address) is not there without a reload
+  assert.equal((await load(true, (target) => ({ target: Object.assign(target, { src: 'http://x/js/late.js' }) }), true)).reloads, 0);
+  assert.equal((await load(true, (target) => ({ target: Object.assign(target, { src: 'http://x/@0123456789/tools/editor/browser.js' }) }), true)).reloads, 1);
 });
 
 test("every module worker the page starts is pinned to the page's build, and what it imports imports nothing more", async () => {

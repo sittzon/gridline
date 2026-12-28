@@ -1,15 +1,18 @@
-// The document the editor has open: a base, the edits with their undo, and where it's saved.
-//   maps/<slug>.glmap        what the game loads: the map as compiled
-//   maps/<slug>.glproject    to carry on editing: the base and the edits. Only believed while compiling it still
-//                            gives that .glmap byte for byte; otherwise the .glmap is opened as a base of its own.
-import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync, renameSync, unlinkSync, readdirSync, statSync, mkdirSync } from 'node:fs';
+// The document the editor has open: a base, the edits with their undo, and what's saved of it. A saved map is two files:
+//   <slug>.glmap        what the game loads: the map as compiled
+//   <slug>.glproject    to carry on editing: the base and the edits. Only believed while compiling it still
+//                       gives that .glmap byte for byte; otherwise the .glmap is opened as a base of its own.
+// Where they're kept is the store's business: the maps folder (disk.js, the editor on one's own machine) or the player's
+// browser (browser-store.js). Nothing here is Node's: the game's page runs it in a worker (browser-worker.js).
+//   store: { list() -> [slugs], read(slug, 'map' | 'project') -> bytes or null, write(slug, map, project) -> what to call it,
+//            kept() -> bytes or null, keep(bytes), drop() (the unsaved work), hash(bytes) -> text, near }
+//   near: a project is believed too when its map comes out the same but for the last digits of its numbers (alike): another
+//         browser, or the same one a version on, rounds them its own way
 import { generateMap } from '../../shared/mapgen.js';
 import { encodeMap, decodeMap } from '../../shared/mapfile.js';
 import { BIOMES, biomeOf } from '../../shared/biomes.js';
 import { BASE_MAPS, SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName, seededLevel } from '../../shared/levels.js';
 import { checkMap, LIMITS } from '../../server/mapcheck.js';
-import { mapFileOf, MAX_FILE } from '../../server/library.js';
 import { openBase, upToDate, applyOp, compile, readEdits, Refused, OWNER, roadFit, streetFit, baseHouse, baseWidth, baseBreadth, TIGHT } from './model.js';
 import { CATALOGUE, catalogueHouse, shapeOf, homeOf } from './houses.js';
 import { MARKS, CELL as MARK_CELL, catalogueMark } from './marks.js';
@@ -23,24 +26,12 @@ import { routeToFlag } from '../../server/routes.js';
 const PROJECT = { format: 'gridline-project', version: 1 };
 const UNTITLED = 'map:untitled';
 const HISTORY = 500;
-const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
-export const projectFileOf = (key, dir) => mapFileOf(key, dir).replace(/\.glmap$/, '.glproject');
 
 // a refusal the page can act on: code says what it could do about it
 export class Conflict extends Refused {
   constructor(code, why, more = {}) { super(why); this.code = code; this.more = more; }
 }
 
-function read(file) {
-  try {
-    const st = statSync(file);
-    if (!st.isFile() || st.size > 2 * MAX_FILE) throw new Refused(`${file}: not a map file, or too big`);
-    return new Uint8Array(readFileSync(file));
-  } catch (e) {
-    if (e.code === 'ENOENT') return null;
-    throw e;
-  }
-}
 function keyOf(slug) {
   const key = parseLevelKey(`map:${slug}`);
   if (!isSavedMap(key) || key !== `map:${slug}`) throw new Refused('a map’s file name is 1-40 of a-z, 0-9 and dashes between them');
@@ -58,24 +49,40 @@ function sealed(D, key, rules) {
   return encodeMap(D);
 }
 
+const sameBytes = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+// two maps' data the same but for how an engine rounds: everything there in both, each number within a billionth of a metre or so
+const NEAR = 1e-9;
+export function alike(a, b) {
+  if (typeof a === 'number' && typeof b === 'number') return Object.is(a, b) || Math.abs(a - b) <= NEAR * Math.max(1, Math.abs(a));
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b;
+  if (ArrayBuffer.isView(a) || Array.isArray(a)) {
+    if (a.length !== b?.length) return false;
+    for (let i = 0; i < a.length; i++) if (!alike(a[i], b[i])) return false;
+    return true;
+  }
+  const k = Object.keys(a);
+  return k.length === Object.keys(b).length && k.every((x) => Object.hasOwn(b, x) && alike(a[x], b[x]));
+}
+
+// the name a project's file was saved under, if any
+export const nameIn = (bytes) => { try { const { slug } = decodeMap(bytes); return isSavedMap(`map:${slug}`) ? slug : null; } catch { return null; } };
+
 export class Doc {
-  constructor(dir) {
-    this.dir = dir;
+  constructor(store) {
+    this.store = store;
     this.base = null;
-    this.rev = 0;
+    this.rev = 0; this.land = 0;   // (land: another base than the one before)
   }
   get dirty() { return !!this.base && this.edits !== this.savedEdits; }
-  list() {
-    try {
-      return readdirSync(this.dir).filter((f) => f.endsWith('.glmap') && isSavedMap(`map:${f.slice(0, -6)}`)).map((f) => f.slice(0, -6)).sort();
-    } catch { return []; }   // no maps directory yet
-  }
+  list() { return this.store.list().filter((slug) => isSavedMap(`map:${slug}`)).sort(); }
 
-  // what: { seed, biome?, size? } | { level: a base map's key } | { slug: a saved map }
+  // what: { seed, biome?, size? } | { level: a base map's key } | { slug: a saved map } | { autosave } (the work kept) |
+  // { bytes, name }: a map or project handed over as a file (a project opens with its edits, unsaved; a map as land to start from)
   open(what, { discard = false } = {}) {
     if (this.dirty && !discard) throw new Conflict('unsaved', 'this map has changes that aren’t saved');
     if (what?.slug !== undefined) return this.openSaved(what.slug);
     if (what?.autosave !== undefined) return this.openAutosave();
+    if (what?.bytes !== undefined) return this.openFile(what.bytes, what.name);
     let layout, origin;
     if (what?.level !== undefined) {
       if (!BASE_MAPS.some((l) => l.key === what.level)) throw new Refused('no such base map');
@@ -95,34 +102,35 @@ export class Doc {
     this.begin(sealed(data, UNTITLED, { respawn: layout.respawn ? structuredClone(layout.respawn) : null }), { origin });
   }
   openSaved(slug) {
-    const key = keyOf(slug), file = read(mapFileOf(key, this.dir));
+    const key = keyOf(slug), file = this.store.read(slug, 'map');
     if (!file) throw new Refused(`there’s no saved map ${slug}`);
     const wrong = checkMap(() => decodeMap(file), key);
     if (wrong) throw new Refused(`${slug} isn’t a map the game can play: ${wrong}`);
     let note = '', from = null;
     const stood = decodeMap(file).vehicleSpawns;
     try {
-      const kept = read(projectFileOf(key, this.dir));
+      const kept = this.store.read(slug, 'project');
       if (kept) {
         const P = decodeMap(kept);
         if (P?.format !== PROJECT.format || P.version !== PROJECT.version) throw new Refused('not a project this editor reads');
         const bytes = encodeMap(P.base);
         // a base may have what an edit put right (a flag no road reached), so it's only what it compiles to that counts
         const base = openBase(bytes, stood), edits = readEdits(base, P.edits);
-        if (Buffer.compare(sealed(compile(base, edits), key, withEdits(rulesOf(P.base.saved), edits)), file) !== 0) throw new Refused('it no longer makes the map that’s saved');
+        const made = sealed(compile(base, edits), key, withEdits(rulesOf(P.base.saved), edits));
+        if (!sameBytes(made, file) && !(this.store.near && alike(decodeMap(made), decodeMap(file)))) throw new Refused('it no longer makes the map that’s saved');
         from = { bytes, edits, origin: readOrigin(P.origin) };
       }
     } catch (e) {
       note = `${slug}.glproject wasn’t used (${e instanceof Refused ? e.message : 'it can’t be read'}): the saved map is the starting point now`;
     }
-    this.begin(from?.bytes ?? file, { origin: from?.origin ?? { slug }, edits: from?.edits, slug, disk: sha(file), note, stood });
+    this.begin(from?.bytes ?? file, { origin: from?.origin ?? { slug }, edits: from?.edits, slug, disk: this.store.hash(file), note, stood });
   }
   begin(bytes, { origin, edits = null, slug = null, disk = null, note = '', stood = null }) {
     bytes = seedLand(bytes);
     const base = openBase(bytes, stood), start = edits ?? base.edits, rules = rulesOf(decodeMap(bytes).saved);
     const key = slug ? `map:${slug}` : UNTITLED, built = this.build(base, start, key, rules);
     Object.assign(this, { base, rules, origin, slug, key, disk, note, built, edits: start, savedEdits: start, past: [], future: [], pastLabels: [], futureLabels: [], autosaved: start, tried: null });
-    this.rev++;
+    this.rev++; this.land++;
   }
   build(base, edits, key, rules) {
     const D = compile(base, edits), owners = ownersOf(base, edits, D), bytes = sealed(D, key, withEdits(rules, edits));
@@ -181,43 +189,61 @@ export class Doc {
 
   // ---- autosave: the work since the last save, every so often, in one file beside the maps; opened again by
   // { autosave: true } (unsaved still, under the name it had)
-  get autosaveFile() { return `${this.dir}/.autosave.glproject`; }
   // (a file this session didn't write or recover is another session's work: left for it to be recovered)
   autosave() {
     if (!this.base) return false;
     if (!this.dirty) {
-      if (this.autosaveMine) { try { unlinkSync(this.autosaveFile); } catch { /* none */ } this.autosaveMine = false; }
+      if (this.autosaveMine) { this.store.drop(); this.autosaveMine = false; }
       this.autosaved = this.edits;
       return false;
     }
     if (this.edits === this.autosaved) return false;
     this.autosaved = this.edits; this.autosaveMine = true;
-    mkdirSync(this.dir, { recursive: true });
-    const tmp = `${this.autosaveFile}.${randomBytes(4).toString('hex')}.tmp`;
-    writeFileSync(tmp, encodeMap({ ...PROJECT, origin: this.origin, base: decodeMap(this.base.bytes), edits: structuredClone(this.edits), slug: this.slug ?? '', name: this.built.data.name, time: Date.now() }));
-    renameSync(tmp, this.autosaveFile);
+    this.store.keep(this.project(true));
     return true;
+  }
+  // the document as one project file (open's `bytes` takes it back); unsaved: named and dated, as the work kept is
+  project(named = false) {
+    return encodeMap({ ...PROJECT, origin: this.origin, base: decodeMap(this.base.bytes), edits: structuredClone(this.edits), ...(named && { slug: this.slug ?? '', name: this.built.data.name, time: Date.now() }) });
   }
   recoverable() {
     try {
-      const P = decodeMap(read(this.autosaveFile));
+      const P = decodeMap(this.store.kept());
       return P?.format === PROJECT.format ? { name: P.slug || P.name || 'untitled', time: P.time } : null;
     } catch { return null; }
   }
   openAutosave() {
-    const file = read(this.autosaveFile);
+    const file = this.store.kept();
     if (!file) throw new Refused('there’s nothing to recover');
+    this.openProject(file, (P) => `recovered from ${new Date(P.time).toLocaleString()}: not saved yet`, true);
+    this.autosaved = this.edits; this.autosaveMine = true;
+  }
+  // a file handed over: a project, or a map (land to start from, under no name yet)
+  openFile(bytes, name = 'the file') {
+    let D;
+    try { D = decodeMap(bytes); } catch { throw new Refused(`${name} isn’t a map or a project of this editor`); }
+    if (D?.format === PROJECT.format) return this.openProject(bytes, () => `opened from ${name}: not saved yet`);
+    const key = isSavedMap(D?.level) ? D.level : UNTITLED, wrong = checkMap(() => decodeMap(bytes), key);
+    if (wrong) throw new Refused(`${name} isn’t a map the game can play: ${wrong}`);
+    this.begin(bytes, { origin: key === UNTITLED ? null : { slug: key.slice(4) }, note: '', stood: D.vehicleSpawns });
+  }
+  // (own: work kept here, over the saved map it was made on; a file from elsewhere may only share its name with one, and asks before it's saved over it)
+  openProject(file, note, own = false) {
     let P, base, edits, slug, now, stood = null;
     try {
       P = decodeMap(file);
       if (P?.format !== PROJECT.format || P.version !== PROJECT.version) throw new Error('not a project this editor reads');
-      slug = P.slug && isSavedMap(`map:${P.slug}`) ? P.slug : null; now = slug && read(mapFileOf(keyOf(slug), this.dir));
+      slug = P.slug && isSavedMap(`map:${P.slug}`) ? P.slug : null; now = slug && this.store.read(slug, 'map');
       if (now) try { stood = decodeMap(now).vehicleSpawns; } catch { /* the saved map can't be read: the work kept still can */ }
       base = encodeMap(P.base); { const b = openBase(base, stood); edits = upToDate(b, readEdits(b, P.edits)); }   // (unsaved work needn't make a map that's been saved: made as edits are now)
     } catch (e) { throw new Refused(`the work kept can’t be read: ${e.message}`); }
-    this.begin(base, { origin: readOrigin(P.origin), edits, slug, disk: now ? sha(now) : null, note: `recovered from ${new Date(P.time).toLocaleString()}: not saved yet`, stood });
+    this.begin(base, { origin: readOrigin(P.origin), edits, slug, disk: own && now ? this.store.hash(now) : null, note: note(P), stood });
     this.savedEdits = null;   // (unsaved work)
-    this.autosaved = this.edits; this.autosaveMine = true;
+  }
+  // its saved map was taken away: what's open goes on, under no name and unsaved
+  unsave() {
+    Object.assign(this, { slug: null, key: UNTITLED, disk: null, savedEdits: null, autosaved: null, tried: null, built: this.build(this.base, this.edits, UNTITLED, this.rules) });
+    this.rev++;
   }
   take(edits, built = null) {
     this.tried = null;
@@ -230,22 +256,12 @@ export class Doc {
   save(slug, { replace = null } = {}) {
     const key = keyOf(slug), built = key === this.key ? this.built : this.build(this.base, this.edits, key, this.rules);
     if (built.wrong) throw new Refused(`it can’t be saved while the game couldn’t play it: ${built.wrong}`);
-    const file = mapFileOf(key, this.dir), now = read(file), hash = now && sha(now);
+    const now = this.store.read(slug, 'map'), hash = now && this.store.hash(now);
     if (hash && hash !== replace && !(slug === this.slug && hash === this.disk)) {
-      throw new Conflict('exists', slug === this.slug ? `${slug} has changed on disk since it was opened` : `there’s already a map ${slug}`, { replace: hash });
+      throw new Conflict('exists', slug === this.slug && this.disk ? `${slug} has changed on disk since it was opened` : `there’s already a map ${slug}`, { replace: hash });
     }
-    mkdirSync(this.dir, { recursive: true });
-    const project = encodeMap({ ...PROJECT, origin: this.origin, base: decodeMap(this.base.bytes), edits: structuredClone(this.edits) });
-    // both written before either replaces what's there; the map goes last, since it's what a project is held to
-    const tmp = `.${randomBytes(6).toString('hex')}.tmp`, todo = [[projectFileOf(key, this.dir), project], [file, built.bytes]];
-    try {
-      for (const [to, bytes] of todo) writeFileSync(to + tmp, bytes, { flag: 'wx' });
-      for (const [to] of todo) renameSync(to + tmp, to);
-    } catch (e) {
-      for (const [to] of todo) try { unlinkSync(to + tmp); } catch { /* not written, or already in place */ }
-      throw new Refused(`it couldn’t be saved: ${e.message}`);
-    }
-    Object.assign(this, { slug, key, built, disk: sha(built.bytes), savedEdits: this.edits, note: '' });
+    const file = this.store.write(slug, built.bytes, this.project());
+    Object.assign(this, { slug, key, built, disk: this.store.hash(built.bytes), savedEdits: this.edits, note: '' });
     if (this.autosaveMine) this.autosave();   // (the work kept beside it goes at once: till the next autosave it had been offered as unsaved)
     this.rev++;
     return file;
@@ -256,7 +272,7 @@ export class Doc {
     const D = this.built.data, e = this.edits, check = quick && !this.built.checked ? { checking: true } : { wrong: this.built.wrong, place: this.built.found.place };
     const added = (p) => p.from < 0;
     return {
-      rev: this.rev, key: this.key, slug: this.slug, gone: e.gone.length, moved: Object.keys(e.at).length, added: e.added.length, name: D.name, biome: D.biome, size: D.size, half: D.half, playBound: D.playBound,
+      rev: this.rev, land: this.land, key: this.key, slug: this.slug, gone: e.gone.length, moved: Object.keys(e.at).length, added: e.added.length, name: D.name, biome: D.biome, size: D.size, half: D.half, playBound: D.playBound,
       ...withEdits(this.rules, e), origin: this.origin, note: this.note, ...check, dirty: this.dirty, canUndo: this.past.length > 0, canRedo: this.future.length > 0, history: { past: this.pastLabels.slice(-40), future: this.futureLabels.slice(-40) },
       flags: D.flags.map((f, i) => ({ letter: f.name, title: f.title, x: f.x, y: f.y, z: f.z, level: e.flags[i].level, added: added(e.flags[i]), bare: e.flags[i].bare?.length ?? 0 })),
       hqs: D.hqs.map(({ x, y, z }, i) => ({ x, y, z, bare: e.hqs[i].bare?.length ?? 0 })),

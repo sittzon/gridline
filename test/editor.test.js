@@ -10,7 +10,7 @@ import { connect } from 'node:net';
 import { request } from 'node:http';
 import { saveLevel } from '../tools/save-map.js';
 import { openBase, applyOp, compile, readEdits, Refused, roadFit, streetFit, VER } from '../tools/editor/model.js';
-import { Doc, projectFileOf } from '../tools/editor/document.js';
+import { Doc, projectFileOf } from '../tools/editor/disk.js';
 import { refresh } from '../tools/editor/refresh.js';
 import { ground } from '../tools/editor/brush.js';
 import { clearing, quadsMeet } from '../tools/editor/houses.js';

@@ -45,11 +45,18 @@ const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '
 // derive: files made from others, [{ url, from: [paths], replaces: [urls], make: () => bytes }]: served at `url` (always
 //   compressed), made when the host starts (dev: when asked for, and again when one of `from` changes). `replaces` are
 //   the URLs clients no longer need: still served, but not compressed. One that can't be made is left out.
+// apart: { entries: [urls], roots: [[urlPrefix, dir], ...] }: a tool of the page's own that most players never open - its scripts, its
+//   workers, its style sheets - served under the build's own address, `/@<build>/<url>` (`/@dev/` where there's no build), and nowhere
+//   else: neither in the import map nor in what the service worker downloads. What's there is the entries and everything they import by
+//   relative address, found in `roots` and `mounts`, and nothing else of those folders. A module worker of any depth is all of one build
+//   this way, since its relative imports stay under the same address; another build's address is a 404. A page asks for one with
+//   `apart(path)` (fieldkit/client/pwa.js); a page module there imports the page's own modules by their plain, absolute addresses.
 // leanScripts: production sends the scripts without their comments and indentation (lean.js; line numbers as they are). Dev sends
 //   them as they're written.
-export function createStaticHost({ mounts, dev = false, sw = null, headers = {}, log = console.log, cacheDir = null, derive = [], leanScripts = true }) {
+export function createStaticHost({ mounts, dev = false, sw = null, headers = {}, log = console.log, cacheDir = null, derive = [], leanScripts = true, apart = null }) {
   const swPath = sw?.path || '/sw.js';
   const swConf = sw && { template: SW_TEMPLATE, lazy: [], bypass: ['/ws', '/api', '/healthz'], shell: '/index.html', ...sw };
+  if (swConf && apart) swConf.bypass = [...swConf.bypass, '/@'];
   const cache = new Map(), devCache = new Map();
   const pins = {};   // path -> content tag of the scripts and style sheets a pinned page asks for by it
   const under = (u, prefixes) => prefixes.some((x) => u.startsWith(x)), shortTag = (etag) => createHash('sha1').update(etag).digest('hex').slice(0, 10);
@@ -72,7 +79,7 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     // (before anything that loads a module: a map that comes after one is ignored)
     const at = html.search(/<script\b|<link\b[^>]*\brel="?modulepreload/i);
     if (at < 0) return;
-    build = shortTag(html + map);   // (which build this page is, for it to compare with the server's: `build` of what this returns, client/pwa.js updateFirst)
+    build = shortTag(html + map + [...apartFiles].sort(([a], [b]) => (a < b ? -1 : 1)).map(([u]) => u + cache.get(APART + u).etag).join());   // (which build this page is, for it to compare with the server's: `build` of what this returns, client/pwa.js updateFirst)
     html = `${html.slice(0, at)}<meta name="build" content="${build}"><script type="importmap">${map}</script>\n  ${html.slice(at)}`;
     const entry = entryOf(Buffer.from(html), '.html', true), csp = Object.keys(headers).find((k) => k.toLowerCase() === 'content-security-policy');
     if (csp) {
@@ -155,7 +162,41 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
   const files = new Map();
   for (const [prefix, dir] of mounts) if (existsSync(dir)) walk(dir, prefix, files);
 
+  // ---- apart: the entries and what they import, url -> file
+  const APART = '@';   // (their place in `cache`, beside the page's own files)
+  let apartFiles = new Map();
+  function fileAt(url) {
+    for (const [prefix, dir] of [...(apart.roots || []), ...mounts]) {
+      if (!url.startsWith(prefix)) continue;
+      const abs = resolve(dir, url.slice(prefix.length));
+      if (abs.startsWith(resolve(dir) + sep) && existsSync(abs) && statSync(abs).isFile()) return abs;
+    }
+    return null;
+  }
+  function walkApart() {
+    const found = new Map(), todo = apart.entries.map((u) => [u, 'an entry']);
+    while (todo.length) {
+      const [url, by] = todo.pop();
+      if (found.has(url)) continue;
+      const abs = fileAt(url);
+      if (!abs) throw new Error(`${url} (${by}) is not there`);
+      found.set(url, abs);
+      if (extname(abs) !== '.js') continue;
+      for (const [, , spec] of lean(readFileSync(abs, 'utf8')).matchAll(/(?:^|[;}\s])(?:(?:import|export)\s[^'"`;()=]*?\bfrom\s*|import\s*)(['"])([^'"\n]+)\1/g)) {
+        if (/^\.\.?\//.test(spec)) todo.push([new URL(spec, `http://host${url}`).pathname, url]);
+        else if (!spec.startsWith('/')) throw new Error(`${url} imports ${spec}, which no browser has`);
+      }
+    }
+    return found;
+  }
+  if (apart) try { apartFiles = walkApart(); } catch (e) { log(`[http] left out: ${e.message}`); }
+
   const assetUrls = () => [...files.keys(), ...derived.keys()], mtimeOf = (u) => (derived.has(u) ? stamp(derived.get(u)) : statSync(files.get(u)).mtimeMs);
+
+  function slim(entry, abs, squeeze = true) {
+    if (entry.body.length > 64 * 1024 && ((entry.br && entry.gz) || !squeeze)) { if (extname(abs) === '.js') entry.make = () => read(abs); else { entry.path = abs; entry.size = entry.body.length; } entry.body = null; }
+    return entry;
+  }
 
   // The large model blobs take most of a minute at max quality, so say what is happening: a live progress line in a
   // terminal, a line per large file in a log.
@@ -178,11 +219,11 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
       // a file kept compressed both ways is kept only so: a client that takes neither (rare: tools, old proxies) is
       // sent it from disk (the uncompressed copies were ~31 MB of a game's resident memory)
       // (likewise a large file that doesn't compress: pictures, opt-in downloads)
-      if (entry.body.length > 64 * 1024 && ((entry.br && entry.gz) || !squeeze)) { if (extname(abs) === '.js') entry.make = () => read(abs); else { entry.path = abs; entry.size = entry.body.length; } entry.body = null; }
-      cache.set(url, entry);
+      cache.set(url, slim(entry, abs, squeeze));
       done += size;
       if (slow && !tty && cacheHits === hits) log(`[http] compressed ${url} (${mb(size)} → br ${mb(entry.br.length)}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
     });
+    for (const [u, abs] of apartFiles) cache.set(APART + u, files.get(u) === abs && cache.get(u) || slim(loadFile(abs), abs));
     if (tty) process.stdout.write('\r\x1b[2K');
     if (swConf && swConf.pin !== false) pinShell();
     pruneCache();
@@ -226,17 +267,26 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     return null;
   }
 
+  // a file of `apart`, asked for under a build's address; null: not one of this build's
+  function resolveApart(tag, url) {
+    if (tag !== (build ?? 'dev')) return null;
+    if (!dev) return cache.get(APART + url) || null;
+    if (!apartFiles.has(url)) try { apartFiles = walkApart(); } catch (e) { log(`[http] ${e.message}`); }   // (one imported since the start)
+    return apartFiles.has(url) ? devFile(apartFiles.get(url)) : null;
+  }
+
   // answers a GET / HEAD (405 otherwise) from the mounts: 200, 304 or 404
   function serve(req, res, pathname) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
     let f = null;
-    try { f = resolveFile(decodeURIComponent(pathname)); } catch { f = null; }   // (a malformed escape: not found)
+    const own = apart && /^\/@([\w-]+)(\/.*)$/.exec(pathname);
+    try { f = own ? resolveApart(own[1], decodeURIComponent(own[2])) : resolveFile(decodeURIComponent(pathname)); } catch { f = null; }   // (a malformed escape: not found)
     // (a file asked for by another build's tag: not here, rather than this build's under its name)
-    const tag = Object.hasOwn(pins, pathname) && /[?&]v=([^&]*)/.exec(req.url || '')?.[1];
-    if (!f || (tag && tag !== pins[pathname])) { res.writeHead(404, { 'Content-Type': 'text/plain', ...(tag ? { 'Cache-Control': 'no-store' } : {}), ...headers }); return res.end('Not found'); }
+    const tag = own ? own[1] : Object.hasOwn(pins, pathname) && /[?&]v=([^&]*)/.exec(req.url || '')?.[1];
+    if (!f || (tag && !own && tag !== pins[pathname])) { res.writeHead(404, { 'Content-Type': 'text/plain', ...(tag ? { 'Cache-Control': 'no-store' } : {}), ...headers }); return res.end('Not found'); }
     const h = {
       'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding',
-      'Cache-Control': 'no-cache', // always revalidate; the service worker provides offline caching
+      'Cache-Control': own && build ? 'public, max-age=31536000, immutable' : 'no-cache', // always revalidate; the service worker provides offline caching (a build's own address never means anything else)
       ...headers, ...f.headers,
     };
     if (sw && pathname === swPath) h['Service-Worker-Allowed'] = '/';

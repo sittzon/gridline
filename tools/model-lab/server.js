@@ -22,6 +22,7 @@ import { startLoop } from '../../fieldkit/server/loop.js';
 import { requestPath, sendJson, fromLoopback } from '../../fieldkit/server/http.js';
 import { resolveNote, reopenNote, readResolved, OUT as NOTES_OUT } from './notes.js';
 import { fxAssets } from './fx.js';
+import { MapFiles } from '../../server/maps.js';
 import { Game } from '../../server/game.js';
 import { loadSavedMaps, readSavedMap, MAPS_DIR } from '../../server/library.js';
 import { DEFAULT_ROTATION } from '../../server/rotation.js';
@@ -81,7 +82,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
   const key = /^\d+$/.test(level) ? Number(level) : level;
   const choices = [...new Set([key, ...DEFAULT_ROTATION].map((k) => parseLevelKey(k)))];
   const savedMaps = loadSavedMaps(choices.map(String), { dir: MAPS_DIR, log: () => {} });
-  const game = new Game({ level: key, levels: choices, savedMaps, bots: 0, weather: 'clear', startHour: 12, dayMinutes: 0, mapRotation: false, log: () => {} });
+  const game = new Game({ maps: new MapFiles(), level: key, levels: choices, savedMaps, bots: 0, weather: 'clear', startHour: 12, dayMinutes: 0, mapRotation: false, log: () => {} });
   const mapList = () => ({ ok: true, current: game.map.level, maps: game.levels.map((k) => { const i = game.levelInfo(k); return { key: k, name: i.name, biome: biome(i.biome).name }; }) });
   // another map now: a fresh round on it (as the commander's map command, without the round-end card); a saved map is
   // read from disk again, so one just saved in the editor is the one staged

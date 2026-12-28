@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { C, S, Writer, Reader, writeInput, readSelf, readMapOffer, mapReady } from '../shared/protocol.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
+import { decodeMap } from '../shared/mapfile.js';
 
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 const ADMIN_TOKEN = randomBytes(24).toString('base64url');
@@ -191,4 +192,21 @@ test('status names the map played now, and its file is that size (public/js/earl
   assert.match(s.map.hash, /^[0-9a-f]+$/);
   const bytes = new Uint8Array(await (await fetch(`http://127.0.0.1:${PORT}/maps/${s.map.hash}.glmap`)).arrayBuffer());
   assert.equal(bytes.length, s.map.size);
+});
+
+// what the level editor on a player's page starts from (tools/editor/browser.js), and its own files, which only this build's page asks for
+test('the saved maps are given out as they would be played, and nothing else of the folder', async () => {
+  const base = `http://127.0.0.1:${PORT}`, get = (path) => fetch(base + path);
+  const { levels } = await (await get('/api/matches')).json(), key = levels.find((l) => l.key.startsWith('map:')).key;
+  const [a, b] = await Promise.all([1, 2].map(() => get(`/maps/saved/${key.slice(4)}.glmap`)));
+  assert.equal(a.status, 200); assert.equal(a.headers.get('cache-control'), 'no-cache'); assert.equal(a.headers.get('x-content-type-options'), 'nosniff');
+  const bytes = new Uint8Array(await a.arrayBuffer());
+  assert.ok(decodeMap(bytes).flags.length >= 3);
+  assert.deepEqual(new Uint8Array(await b.arrayBuffer()), bytes, 'asked for twice at once');
+  for (const path of ['/maps/saved/no-such-map.glmap', '/maps/saved/.autosave.glproject', `/maps/saved/${key.slice(4)}.glproject`, '/maps/saved/..%2Fopus-crossing.glmap', '/maps/saved/']) assert.equal((await get(path)).status, 404, path);
+  assert.equal((await fetch(`${base}/maps/saved/${key.slice(4)}.glmap`, { method: 'POST' })).status, 405);
+  // the editor's page and worker, under this build's address: the server's own entry and the local editor's never
+  const build = /name="build" content="([^"]+)"/.exec(await (await get('/')).text())[1];
+  for (const path of ['tools/editor/browser.js', 'tools/editor/browser-worker.js', 'tools/editor/trial-worker.js', 'tools/editor/client.js', 'tools/graphics.css', 'server/game.js', 'shared/mapgen.js']) assert.equal((await get(`/@${build}/${path}`)).status, 200, path);
+  for (const path of ['server/index.js', 'server/admin-token.js', 'server/profiles.js', 'tools/editor/server.js', 'tools/editor/disk.js']) assert.equal((await get(`/@${build}/${path}`)).status, 404, path);
 });

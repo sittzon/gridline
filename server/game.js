@@ -35,12 +35,13 @@ import { Wildfire, FIRE } from './wildfire.js';
 import { Barrels } from './barrels.js';
 import { BARREL } from '../shared/barrels.js';
 import { BASE_MAPS, levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
-import { MapFiles } from './maps.js';
+import { MapStore } from './map-store.js';
 import { biome } from '../shared/biomes.js';
 import { SKIRT, outsideCombat } from '../shared/skirt.js';
-import { randomBytes } from 'node:crypto';
 
 const MAX_SPECTATORS = 32;
+// what a player's page picks its place up again by: 96 random bits (globalThis.crypto: Node's and a browser's alike)
+const newToken = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12)))).replace(/\+/g, '-').replace(/\//g, '_');
 // Message flood guard, a token bucket per connection: MSG_RATE a second, saving up to MSG_BURST. A client sends about
 // 85 a second (inputs once a frame, snapshot confirmations, pings); a phone whose Wi-Fi uplink stalls for a few
 // seconds (say while it downloads the next map at round end) delivers that backlog at once, which a flat 200 per
@@ -167,7 +168,7 @@ export class Game {
     this.kept = new Map();   // profile -> the round so far of a human who left it ({ score, kills, deaths, st, medals, team, squad }): back in the same round, they pick it up (attach)
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
-    this.maps = maps || new MapFiles();   // what this server built, as the clients get it (server/maps.js; one store for every match: server/lobby.js)
+    this.maps = maps || new MapStore();   // what this server built, as the clients get it (server/map-store.js; the server's own, server/maps.js, one for every match: server/lobby.js)
     this.loadMap(first.key);
     this.useRules(first);
     this.botTarget = this.levelBots();
@@ -697,7 +698,7 @@ export class Game {
         const bot = [...this.players.values()].find((q) => q.bot);
         if (bot) this.removePlayer(bot);
       }
-      p = this.addPlayer(name, randomBytes(12).toString('base64url'));
+      p = this.addPlayer(name, newToken());
       if (!p) { this.sendKick(ws, 'Server is full'); return null; }
       this.balanceBots();
       this.log(`[net] ${name} joined as #${p.id} ${TEAM_NAMES[p.team].toLowerCase()} (${ip})`);
@@ -3479,7 +3480,7 @@ export class Game {
     return {
       seed: this.seed, level: this.map.level, biome: this.map.biome, mapName: this.map.name, mode: this.mode,
       strike: this.strike ? { attacker: this.strike.attacker, integ: Math.round(this.strike.integ * 100) / 100, reserve: this.strike.reserve, aloft: this.strike.aloft } : null, round: this.round, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
-      flags: this.flags.map((f) => f.owner), uptime: Math.round(process.uptime()), version: PROTOCOL_VERSION,
+      flags: this.flags.map((f) => f.owner), uptime: Math.round(performance.now() / 1000), version: PROTOCOL_VERSION,
       time: Math.round(e.time * 10) / 10, rain: Math.round(e.rain * 100) / 100, cloud: Math.round(e.cloud * 100) / 100, wind: Math.round(e.windSpeed * 10) / 10,
       vehicles: this.vehicles.filter((v) => v.alive).length, next: this.matchWinner < 0 ? this.nextFile() : null, roundsToWin: this.roundsToWin, series: this.series,
       map: this.mapFile && { hash: this.mapFile.hash, size: this.mapFile.size },   // the map file played now: a page fetches it while its scripts load (public/js/early.js)

@@ -6,6 +6,10 @@
 // where there is no map.
 export const pinned = (path) => { try { return import.meta.resolve(path); } catch { return path; } };
 
+// The address of a file the static host serves apart from the page's own (createStaticHost's `apart`): under the build this page is of,
+// so what it loads later - a tool, a worker and all it imports - is of that build, or a 404 once another has replaced it.
+export const apart = (path) => `/@${document.querySelector('meta[name="build"]')?.content ?? 'dev'}${path}`;
+
 // Which build a page is of, by its text: the content tags the static host put into it (its import map and style
 // sheets). '' for one without (a dev server's).
 export const buildOf = (html) => [/<script type="importmap">([^<]*)<\/script>/.exec(html)?.[1] ?? '', ...[...html.matchAll(/href="([^"]+\.css\?v=[^"]+)"/g)].map((m) => m[1])].join(' ').trim();

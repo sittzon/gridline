@@ -4,7 +4,8 @@
 
 A 3D editor for a map: its gameplay points (flags, the two HQs, vehicle spawns) and everything on it as objects (houses moved, turned and placed from a catalogue; anything taken away). It runs on this machine only
 (127.0.0.1, `PORT` default 8092, the same address every launch; its API wants its own header and refuses other sites), writes only `maps/<slug>.glmap` and
-`.glproject` (`MAPS_DIR` moves them), and is no part of the game server: the Docker image doesn't have it.
+`.glproject` (`MAPS_DIR` moves them), and is no part of the game server.
+The same editor also runs **in a player's own browser**, from the game's title: see below.
 From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 
 - **What you see is the game.** This process plays an empty battle on the map being edited, and the page is the game's
@@ -80,6 +81,10 @@ saved for it), and stops with the editor however that ends (`watchdog.js`).
 |---|---|
 | `server.js` | the process: guarded HTTP API, the empty battle, the game's page with the editor added |
 | `refresh.js` | `npm run refresh-map -- <slug>` (the editor stopped): a project keeps the land it was started from, so what the generator does better since doesn't reach it; this builds the land afresh, makes the project's edits on it again and saves both files, the old ones kept in `maps/.before/` (gitignored). Refused, with why, where the edits speak of something that isn't what it was |
+| `session.js` | the document and its empty battle together, and what the page may ask of them: the local server's and the browser worker's alike |
+| `disk.js` | where the local editor keeps maps: a folder (`Doc` with it, for Node) |
+| `browser.js`, `browser-worker.js`, `browser-store.js` | the editor in a player's browser (below) |
+| `trial-run.js` | the bot trial's battle, run by `trial.js` (a thread) or `trial-worker.js` (the browser) |
 | `document.js` | open, edit, undo, save (`.glmap` for the game, `.glproject` to edit again; a project that no longer compiles to its map isn't used) |
 | `model.js` | operations and `compile`: the edits applied to the base |
 | `objects.js` | every box and list entry's object, and taking objects away |
@@ -102,6 +107,27 @@ and its first edit brings it up to date (since 2: moved wire takes the strip tha
 moved telephone pole stay up).
 
 Tests: `test/editor.test.js` (in `npm test`). The house-moving spike that preceded it is in `spike/`.
+
+## In a player's browser
+
+The title's **Level editor** button (on computers; `/?editor` opens it anywhere) is the game's page again with the
+editor over it. The same `client.js`, and the same document, model, checks and battle - `server/game.js` itself - but in a
+module worker of the page (`browser-worker.js`) instead of a process: `browser.js` starts it, hands the game a stand-in
+for its socket (`BF.watchLocal`, `net.local`) and gives `client.js` its calls (`self.GL_LOCAL`).
+
+- **The game's server is only asked for its saved maps**, to start from (`GET /maps/saved/<slug>.glmap`, those a match can
+  be made on). Nothing is sent to it, and a map made here can't be played in a match yet: Play it is left out.
+- **Maps stay in the browser** (`browser-store.js`, an IndexedDB `gridline-editor`: `<slug>.glmap`, `<slug>.glproject`, and
+  `.kept`, the work since the last save, written 0.7 s after each edit - a closed page takes its worker with it, with no time
+  left to write - and gone on with the next time). A browser may clear what a page keeps (Safari after a week without a
+  visit): `Download` gives a `.glproject`, `Open a file` takes one or a `.glmap` back, this editor's own files too.
+- **Each browser rounds its own way** (CLAUDE.md, "The map is the server's"), so a project is believed there when its map
+  comes out `alike` (numbers within 1e-9), not only to the byte. A server that is to play one has to build it itself.
+- **Its files are served apart** (`STATIC_APART` in `server/static-files.js`, `apart` in `fieldkit/server/static.js`): under
+  `/@<build>/`, found by following the imports from the entries, in neither the page's import map nor the service worker's
+  list, so only who opens the editor downloads them (~360 KB, and 0.5-0.7 MB for a server's map). **So nothing it imports
+  may import a `node:` module** (`test/browser-editor.test.js`, `test/server.test.js`), and files there import each other by
+  relative address; `client.js`, `view.js` and `thumbs.js` take the page's own modules by their absolute ones.
 
 ## Not done
 

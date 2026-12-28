@@ -17,7 +17,7 @@ import { BASE_MAPS } from '../shared/levels.js';
 import { loadSavedMaps, readSavedMap, savedMapsIn, MAPS_DIR } from './library.js';
 import { createTelemetry } from './telemetry.js';
 import { DEFAULT_ROTATION } from './rotation.js';   // (server/rotation.js: which maps, and why)
-import { STATIC_MOUNTS, STATIC_SW, STATIC_DERIVE, staticCacheDir } from './static-files.js';
+import { STATIC_MOUNTS, STATIC_SW, STATIC_DERIVE, STATIC_APART, staticCacheDir } from './static-files.js';
 import { startDiscovery, DISCOVERY_PORT } from './discovery.js';
 import { startAdminWeb } from './admin-web.js';
 import { createHistory } from './history.js';
@@ -110,7 +110,7 @@ const SECURITY_HEADERS = {
 };
 
 // ---------------- static files ----------------
-const statics = createStaticHost({ mounts: STATIC_MOUNTS, sw: STATIC_SW, derive: STATIC_DERIVE, dev: DEV, headers: SECURITY_HEADERS, log, cacheDir: staticCacheDir(env) });
+const statics = createStaticHost({ mounts: STATIC_MOUNTS, sw: STATIC_SW, derive: STATIC_DERIVE, apart: STATIC_APART, dev: DEV, headers: SECURITY_HEADERS, log, cacheDir: staticCacheDir(env) });
 
 // performance samples and benchmark results from players' devices (public/js/telemetry.js), outside the game protocol:
 // one JSON line per batch in telemetry/<day>.jsonl (TELEMETRY=0 turns it off, TELEMETRY_DIR moves it; npm run telemetry)
@@ -276,6 +276,8 @@ function handleRequest(req, res) {
   if (pathname === '/api/presence/challenge' && req.method === 'GET') return sendJson(res, 200, presenceChallenge(), SECURITY_HEADERS);
   if (pathname === '/api/presence' && req.method === 'POST') return presenceRoute(req, res);
   if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list(), ...lobby.levelChoices() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes), and the maps a match can be made on
+  const saved = /^\/maps\/saved\/([a-z0-9-]{1,40})\.glmap$/.exec(pathname);   // (one of its saved maps, for the level editor on a player's page: tools/editor/browser.js)
+  if (saved) return lobby.serveSaved(req, res, saved[1], SECURITY_HEADERS);
   if (pathname.startsWith('/maps/')) return lobby.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)
   statics.serve(req, res, pathname);
 }

@@ -175,6 +175,7 @@ body.pad .padOnly { display: flex !important; }
 /* the desktop app with no server picked yet (electron/: its own page host, nothing to play on): the title offers only joining one */
 html.appHome #menu .panel > :not(#play, #joinServer, #menuMsg, #serverInfo) { display: none; }
 html.appHome #menuMsg:empty { display: none; }
+html.editor #menu { display: none; }   /* (the level editor in this page: its own style sheet comes a moment later) */
 #serverInfo { font-size: 12px; color: var(--dim); letter-spacing: .06em; }
 #buildInfo { margin-top: -4px; font: 10px ui-monospace, Menlo, monospace; color: var(--dim); opacity: .7; letter-spacing: .04em; }   /* the commit the server runs (/api/status build) */
 #settings .val { color: var(--fg); letter-spacing: .06em; text-transform: none; }

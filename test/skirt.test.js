@@ -14,7 +14,7 @@ import { saveLevel } from '../tools/save-map.js';
 import { openBase, applyOp, compile } from '../tools/editor/model.js';
 import { readSavedMap } from '../server/library.js';
 import { checkMap } from '../server/mapcheck.js';
-import { Doc } from '../tools/editor/document.js';
+import { Doc } from '../tools/editor/disk.js';
 
 test('every biome runs on past its square: seamless at the edge, no walls, its own land out there', () => {
   for (const [level, kind] of [['1337', 'countryside'], ['18', 'alpineWinter'], ['42', 'islands'], ['99', 'desert'], ['20', 'alpineSummer']]) {

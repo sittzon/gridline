@@ -29,6 +29,9 @@ COPY tools/precompress.js ./tools/
 # web one, on ADMIN_PORT (server/admin-web.js; signed in with ADMIN_TOKEN)
 COPY tools/commander.js tools/commander-core.js ./tools/
 COPY tools/web-commander ./tools/web-commander
+# the level editor on the title (STATIC_APART in server/static-files.js: only what its page and worker import is served)
+COPY tools/editor ./tools/editor
+COPY tools/graphics.js tools/graphics.css ./tools/
 # the static files compressed once, here, into .static-cache (server/static-files.js): a container start (and every
 # restart) then reads them back instead of brotli-compressing ~31 MB at max quality, ~1 min of a whole core
 RUN node tools/precompress.js

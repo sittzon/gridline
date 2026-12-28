@@ -31,7 +31,8 @@ export function startLoop({ rate, step, bytes = () => 0, log = console.log }) {
     const avg = wCost / Math.max(1, wTicks);
     live = { avgTickMs: +avg.toFixed(3), maxTickMs: +wMax.toFixed(2), outKBs: +(wBytes / 1024 / 2).toFixed(1), tickBudgetPct: +(avg / TICK_MS * 100).toFixed(1), tickRate: +(wTicks / 2).toFixed(1) };
     wCost = 0; wTicks = 0; wMax = 0;
-  }, 2000).unref();
+  }, 2000);
+  window2s.unref?.();   // (a browser's worker runs one too: there it's a number)
   return {
     live: () => live,
     takeAverage() { const a = cost / Math.max(1, steps); cost = 0; steps = 0; return a; },

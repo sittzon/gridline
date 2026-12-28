@@ -625,6 +625,7 @@ function leanChars() { const q = devFlag('l0'); return q === null ? deviceClass(
 // the soldiers' full-size maps on a desktop, the largest download left (9 MB): not before the player is in a match - the
 // title's view never shows a soldier big enough to tell, and someone who only looks in never pays for them - and the
 // meshes and the soldiers' full level are down (or failed): characters.js due
+const EDITOR = !!self.GL_EARLY?.editor;   // (the level editor in this page, /?editor: early.js; the battle it's looked at on runs in a worker, BF.watchLocal)
 const TOOL_PAGE = document.querySelector('meta[name="gl-music"]')?.content === 'off';   // (the level editor's and the model lab's: at once)
 // the deploy screen, the HUD and the menus drawn once behind the poster (warmui.js): their fonts and Chrome's own drawing programs loaded as a match
 // was joined had stopped it for most of a second on Windows
@@ -11981,6 +11982,10 @@ if (APP) {
   b.addEventListener('click', () => APP.joinServer());
   if (APP_HOME) { document.documentElement.classList.add('appHome'); b.textContent = 'JOIN SERVER'; $('#play').textContent = 'PLAY LOCALLY'; }
 }
+// The level editor on the title: this page again with the editor over it (early.js). For a computer: its panels want the room, and its
+// tools a mouse and keys (/?editor opens it anywhere). Not on the app's home, which has no server's maps to start from
+$('#editorBtn').hidden = APP_HOME || deviceClass() !== 'desktop';
+$('#editorBtn').addEventListener('click', () => { location.href = '/?editor'; });
 // home's PLAY LOCALLY: the app starts the server on this computer and loads its page with #play, which opens the match list
 async function playLocal() {
   $('#play').disabled = true;
@@ -12009,7 +12014,7 @@ if (PLAY_ON_LOAD) {
 }
 // the title screen watches the live battle over a viewer connection (no slot, no team); Deploy swaps it for a real join
 function startSpectating() {
-  if (APP_HOME || G.inGame || G.spectating || net.state !== 'idle' || document.hidden) return;
+  if (APP_HOME || (EDITOR && !net.local) || G.inGame || G.spectating || net.state !== 'idle' || document.hidden) return;
   G.spectating = true;
   net.connect(titleName(), true);
 }
@@ -12018,7 +12023,7 @@ document.addEventListener('visibilitychange', () => {   // a background tab does
   if (document.hidden && G.spectating) { G.spectating = false; net.close(); }
   else if (!document.hidden && net.state === 'idle') startSpectating();
 });
-net.adoptEarly(self.GL_EARLY);   // (the map file early.js has been fetching since the page's head)
+if (!EDITOR) net.adoptEarly(self.GL_EARLY);   // (the map file early.js has been fetching since the page's head)
 startSpectating();
 (self.GL_EARLY?.status ?? fetch('/api/status').then((r) => r.json())).then((s) => {
   $('#serverInfo').textContent = `${s.humans} online · ${s.players} soldiers · ${s.vehicles} vehicles in battle`;
@@ -12031,7 +12036,7 @@ startSpectating();
   $('#mapLine').textContent = `SHEET ${levelLabel(s.level ?? s.seed ?? 1337)} · ${hh} · ${sky}${wind}`;
   if (G.round === null && typeof s.time === 'number') { G.menuHour = s.time; G.env.time = s.time; G.env.rain = rain; G.env.cloud = cloud; G.env.wet = rain; }
   if (PLAY_ON_LOAD) openLobby();
-}).catch(() => { $('#serverInfo').textContent = APP_HOME ? 'Not connected to a server' : 'Server offline — retrying…'; if (!map) offlineWorld(); });
+}).catch(() => { $('#serverInfo').textContent = APP_HOME ? 'Not connected to a server' : 'Server offline — retrying…'; if (!map && !EDITOR) offlineWorld(); });
 // (the map generator is loaded for this alone: every player had been sent it, a sixth of the game's code, and it never ran)
 async function offlineWorld() { const { createMap } = await import('/shared/mapgen.js'); if (!map) initWorld(1337, null, createMap); }
 
@@ -12087,6 +12092,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) upda
 function loadNewBuild(left = false) {
   const joining = !left && !net.spectate && !['idle', 'fatal'].includes(net.state);
   if (!newBuild || G.inGame || G.toTitle || joining) return false;
+  if (EDITOR && net.local) { dispatchEvent(new Event('gl-new-build')); return false; }   // (never under someone's hands in the level editor: it says so itself)
   if (G.benching || performance.now() - typedAt < 10000) { setTimeout(loadNewBuild, 5000); return false; }
   hud.setConn({ kind: 'update', detail: 'Updating to the new version…' });
   location.reload();
@@ -12131,7 +12137,7 @@ var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   ready: () => !!(renderer && map && fx && gov), busy: () => prof.on || !!G.benchHook || !!G.benching || !!window.BF?.camOverride || !!window.BF?.watch?.last?.running,
   renderer: () => renderer, gov: () => gov, cpuLevel: () => cpu.level, gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass, protocol: PROTOCOL_VERSION,
   watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),
-  mode: () => (G.benching || G.benchHook ? 'bench' : G.inGame ? (G.alive ? 'play' : 'deploy') : 'title'),
+  mode: () => (EDITOR ? 'editor' : G.benching || G.benchHook ? 'bench' : G.inGame ? (G.alive ? 'play' : 'deploy') : 'title'),
   rebuilds: () => { const r = G.rebuilds; G.rebuilds = {}; return r; },
   raid: () => { const r = G.strike ? G.raid || { blasts: 0, blocks: 0 } : null; G.raid = null; return r; },
   notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev), stages: slowStages(), ...(G.menuOpen ? { menu: 1 } : G.mapOpen ? { map: 1 } : {}), ...([music, ...Object.values(cues)].some((m) => m.decoding) ? { decoding: 1 } : {}) }),   // (menu, map: what's open over the game; decoding: a piece of music being unpacked beside it)
@@ -12303,7 +12309,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { guard, hdtex, iconSheet, vehicleCamera, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, armLog, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
+window.BF = { watchLocal(local) { net.local = local; startSpectating(); }, guard, hdtex, iconSheet, vehicleCamera, get governor() { return gov; }, get input() { return input; }, get vmGun() { return G.vmGun; }, get barrelHeat() { return G.barrelHeat || 0; }, set barrelHeat(v) { G.barrelHeat = v; }, fpBody: FP_BODY, rigs: charRigs, armLog, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, stat: kcStat, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
     play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and

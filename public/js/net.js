@@ -27,9 +27,11 @@ export class Net extends Connection {
     this.loading = false;          // between S.MAP and WELCOME: the world stands still
     this.join = null;              // which match to join (shared/protocol.js JOIN; null: the house match)
     this.match = null;             // the match the server put us in (S.MATCH)
+    this.local = null;             // a server in this page itself: { socket(), map(hash) -> its file } (the level editor, tools/editor/browser.js)
   }
 
   // ---- the engine's hooks: Gridline's message formats
+  openSocket() { return this.local ? this.local.socket() : super.openSocket(); }
   // (a player's hello says what device it's on, as the telemetry describes it - handlers.device(): the history's sessions)
   hello() {
     const w = writeJoin(new Writer(1200).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0), this.join);
@@ -164,6 +166,11 @@ export class Net extends Connection {
     return job;
   }
   async fetchMap({ hash, size }) {
+    if (this.local) {
+      const bytes = await this.local.map(hash);
+      if (!bytes) throw new Error('another map has taken its place');
+      return void this.files.set(hash, bytes);
+    }
     const stop = new AbortController();
     let timer = setTimeout(() => stop.abort(), STALL_MS);
     const report = (done) => { if (this.offer?.hash === hash) this.h.mapLoading?.(done / size, false); };

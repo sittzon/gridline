@@ -5,13 +5,24 @@
 // stands beside it (net.js sceneryOf). Nothing else: the big model files would
 // only compete with the modules for the network.
 (() => {
-  const early = (self.GL_EARLY = {});
+  const early = (self.GL_EARLY = {}), root = document.documentElement;
+  // the level editor in the page itself (/?editor, the title's button): the same page with the editor over it, served apart from the
+  // game under the page's build (fieldkit/server/static.js `apart`), and no battle on the server watched: browser.js runs its own.
+  // The meta is what marks a page as a tool's (main.js TOOL_PAGE)
+  early.editor = /[?&]editor\b/.test(location.search);
+  if (early.editor) {
+    const at = `/@${document.querySelector('meta[name="build"]')?.content ?? 'dev'}/tools/`, add = (tag, set) => document.head.appendChild(Object.assign(document.createElement(tag), set));
+    root.classList.add('editor');
+    add('meta', { name: 'gl-music', content: 'off' });
+    for (const css of ['graphics.css', 'editor/editor.css']) add('link', { rel: 'stylesheet', href: at + css });
+    add('script', { type: 'module', src: `${at}editor/browser.js` });
+  }
   early.status = fetch('/api/status', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
   early.status.catch(() => {});
   // whether this page, out of the offline copy, is an older build than the server's (null: not from there, so it's the server's own):
   // main.js starts no shader before it knows, or has waited a second for it
   early.stale = navigator.serviceWorker?.controller ? early.status.then((s) => { const own = document.querySelector('meta[name="build"]')?.content; return !!(own && s.page && s.page !== own); }, () => false) : null;
-  early.map = early.status.then((s) => {
+  early.map = early.editor ? Promise.resolve(null) : early.status.then((s) => {
     const m = s && s.map;
     if (!m || !/^[0-9a-f]+$/.test(m.hash)) return null;
     early.scenery = fetch(`/maps/${m.hash}.scenery`, { cache: 'no-store' });
@@ -28,15 +39,16 @@
   // The same when the modules can't be had at all: the page asks for its own build's files by their tags (the import
   // map the server puts into it), and once a newer build has replaced them they may be nowhere (the script element's
   // own 'error', which doesn't bubble: heard on its way down) - but only while the server answers: with it down, the
-  // worker's copies are all there is.
+  // worker's copies are all there is. The level editor's script too (`own`; asked for whether or not main.js has run): a page out of the
+  // offline copy asks for its own build's, which a server with a newer one doesn't have.
   early.ran = false;
   addEventListener('error', (e) => {
-    const err = e.error, missing = e.target instanceof HTMLScriptElement && e.target.type === 'module';
-    if (early.ran || early.purging || !(missing || err instanceof SyntaxError || /^(Uncaught )?SyntaxError/.test(e.message || ''))) return;
+    const err = e.error, missing = e.target instanceof HTMLScriptElement && e.target.type === 'module', own = missing && /\/@/.test(e.target.src);
+    if ((early.ran && !own) || early.purging || !(missing || err instanceof SyntaxError || /^(Uncaught )?SyntaxError/.test(e.message || ''))) return;
     const KEY = 'gl.stalePurge';
     let last = 0;
     try { last = +sessionStorage.getItem(KEY) || 0; } catch {}
-    if (Date.now() - last < 60000) return;
+    if (Date.now() - last < 60000) { const line = own && document.querySelector('#loading span'); if (line) line.textContent = 'The level editor couldn’t be loaded: try again in a minute'; return; }
     try { sessionStorage.setItem(KEY, String(Date.now())); } catch {}
     early.purging = true;
     (missing ? early.status : Promise.resolve()).then(() => startOver(missing ? 'one could not be fetched' : e.message || err), () => { early.purging = false; });
@@ -70,7 +82,6 @@
   // the poster: faded in once it has loaded and decoded, while the title's world gets ready behind it (posterOut in
   // main.js fades it away when the first frame is drawn; one that comes first takes it down before it ever shows)
   // the menu's panel waits (html.poster; the title shows over the poster), coming in as it fades out; at most 25 s, should the game never draw
-  const root = document.documentElement;
   root.classList.add('poster');
   setTimeout(() => root.classList.remove('poster'), 25000);
   // and a loading line under the title when the first frame is more than 2 s away (main.js names the step, takes it down)

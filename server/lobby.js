@@ -226,6 +226,19 @@ export class Lobby {
     return { ok: true };
   }
 
+  // GET /maps/saved/<slug>.glmap: a saved map a match can be made on, as it would be played, for the level editor in a player's page to
+  // start from. Read and checked as for a match (once: kept until the file changes), and nothing but the folder's own names reaches it
+  async serveSaved(req, res, slug, headers = {}) {
+    const key = `map:${slug}`, no = () => { res.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store', ...headers }); res.end('Not found'); };
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, headers); return res.end(); }
+    if (!this.levelChoices().levels.some((l) => l.key === key)) return no();
+    await (this.reading = (this.reading ?? Promise.resolve()).then(() => this.loadSavedFor({ maps: [key] })));   // (one at a time, however many ask: read once, they then find it there)
+    const m = this.house?.game.savedMaps.get(key);
+    if (!m) return no();
+    m.file ??= { bytes: m.bytes, packed: {} };
+    return this.maps.send(req, res, m.file, 'no-cache', headers);
+  }
+
   // what this server plays, as the house match knows it (seed ceiling, saved maps): for checking rules
   levelView() {
     const g = this.house.game;
