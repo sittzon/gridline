@@ -146,10 +146,17 @@ so it can be opened from another device under *Yours on this server*. `public/js
   ~120 MB on an M1 Pro. The project is only kept, for its owner. (Building the map again from the project on the server was
   tried: 4-6 s and 200-300 MB each, for the same check at the end.)
 - **Where:** `maps/` in the profiles' folder (`PROFILES_DIR`), so on the volume that has to last anyway. 12 maps a player,
-  300 in all (`OWN_MAPS`; 0 turns it off; ~2.5 MB each on disk). Without profiles there are none.
-- **Played in private matches alone**, chosen by the owner alone (somebody else who comes to command the match keeps the map
-  it has); chosen in a public match lobby, the match turns private. In no list, no random draw. **Rounds on one count toward
-  no level, record or leaderboard.**
+  300 in all (`OWN_MAPS`; 0 turns it off; ~2.5 MB each on disk), 20 new ones a day from one address. Without profiles there are none.
+- **Until it's shared, private matches alone** play it, chosen by the owner alone (somebody else who comes to command the match
+  keeps the map it has); chosen in a public match lobby, the match turns private. **Rounds on one count toward no level,
+  record or leaderboard**, shared or not, and it's in no random draw.
+- **Shared** (the tick in the Map drawer; `do=share`): in everybody's list on this server when they make a match, public ones
+  too, under *Made by players* with the callsign (`GET /api/maps/shared`). What's shared is the server's copy: saved to the
+  server again, everybody plays the new one from the next match made on it. The project stays the owner's.
+- **Taken down:** the web commander's **Maps** tab (`m`) lists every map here - look at it (a private match on it, watched
+  there), take down / allow it again, stop a player sharing any, delete for good - and both commanders take `playermaps`,
+  `takedown <name>` and `allowmap <name>`. Taken down it's off the list, the matches others play on it end, and its owner can
+  play it privately but not share it. Kept in `about.json` beside the maps.
 - **Tried again and again:** a match its maker made earlier ends as they make the next if everybody has left it; one friends
   still play goes on beside it.
 

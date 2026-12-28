@@ -1,11 +1,12 @@
 // The player's own maps on this server (server/own-maps.js): made in the level editor in their browser, kept there under their profile.
 // Every request is signed for with the profile's key, as a join is (public/js/profile.js), so nobody else can list, open or change them.
 //
-//   ownMaps('list')                                  -> { ok, maps: [{ key, slug, name, time }], each }
+//   ownMaps('list')                                  -> { ok, maps: [{ key, slug, name, time, shared, down }], each, stopped }
 //   ownMaps('save', { slug, replace }, [map, project]) -> { ok, map }, or code 'exists' with the time to replace
+//   ownMaps('share', { key, on: 1 | 0 })             -> { ok, map }: in everybody's list, or out of it
 //   ownMaps('open', { key })                         -> { ok, bytes }: the project, as it was sent
 //   ownMaps('remove', { key })                       -> as list
-// and { ok: false, error } to show for whatever went wrong
+// and { ok: false, error } to show for whatever went wrong. sharedMaps(): everybody's, [{ key, name, by, tag, biome, size, flags }]
 import { proofMessage } from '/shared/protocol.js';
 import { profile } from './profile.js';
 
@@ -27,9 +28,13 @@ export async function ownMaps(what, args = {}, files = null) {
     const c = await (await fetch('/api/maps/challenge', { cache: 'no-store', signal: AbortSignal.timeout(8000) })).json();
     if (!c.ok) return c;
     const pid = profile.ensure(), sig = b64u(await profile.sign(proofMessage(c.server, c.nonce)));
-    const q = new URLSearchParams({ do: what, ...Object.fromEntries(Object.entries(args).filter(([, v]) => v != null)) });
+    const q = new URLSearchParams({ do: what, name: localStorage.getItem('bf.name') || '', ...Object.fromEntries(Object.entries(args).filter(([, v]) => v != null)) });
     const r = await fetch(`/api/maps?${q}`, { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(90000), headers: { 'X-Gridline-Pid': pid, 'X-Gridline-Nonce': c.nonce, 'X-Gridline-Sig': sig }, body: files && await together(files) });
     if (what === 'open' && r.ok) return { ok: true, bytes: new Uint8Array(await r.arrayBuffer()) };
     return await r.json();
   } catch { return { ok: false, error: 'The server can’t be reached just now' }; }
+}
+
+export async function sharedMaps() {
+  try { return (await (await fetch('/api/maps/shared', { cache: 'no-store', signal: AbortSignal.timeout(8000) })).json()).maps || []; } catch { return []; }
 }

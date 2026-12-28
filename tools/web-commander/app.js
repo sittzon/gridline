@@ -118,6 +118,8 @@ async function send(body) {
     const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
     say(j.ok ? j.msg : j.error, j.ok);
     pollStats();
+    if (tab.now === 'maps') loadMaps();
+    return j;
   } catch (e) { say(`server unreachable: ${e.message}`, false); }
 }
 const history = []; let hi = -1;
@@ -170,11 +172,12 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === '0') view.fit();
   else if (e.key === 'h') showTab(tab.now === 'history' ? 'battle' : 'history');
   else if (e.key === 'p') showTab(tab.now === 'profiles' ? 'battle' : 'profiles');
+  else if (e.key === 'm') showTab(tab.now === 'maps' ? 'battle' : 'maps');
   else if (e.key === 'ArrowUp') { e.preventDefault(); switchTo(stepMatch(st, -1)); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); switchTo(stepMatch(st, 1)); }
 });
 
-// ---------------- the panels (a phone shows one at a time: map, battle, players, history, profiles) ----------------
+// ---------------- the panels (a phone shows one at a time: map, battle, players, history, profiles, player maps) ----------------
 const phone = matchMedia('(max-width: 760px), (max-height: 500px)');
 const PANEL = 'gl.webCommander.panel';
 function showPanel(name) {
@@ -374,20 +377,22 @@ function renderRosters() {
 
 // ---------------- the history (server/history.js): who played, when, how long ----------------
 const hist = { open: false, days: 30, data: null, at: 0 };
-// the map pane's tabs: the battle (the map), or the history or the profiles over it
-const OVERLAYS = ['history', 'profiles'], tab = { now: 'battle' };
+// the map pane's tabs: the battle (the map), or the history, the profiles or the players' maps over it
+const OVERLAYS = ['history', 'profiles', 'maps'], tab = { now: 'battle' };
 function showTab(name) {
   tab.now = name; hist.open = name === 'history';
-  $('history').hidden = name !== 'history'; $('profiles').hidden = name !== 'profiles';
-  $('tabBattle').classList.toggle('on', name === 'battle'); $('tabHistory').classList.toggle('on', name === 'history'); $('tabProfiles').classList.toggle('on', name === 'profiles');
+  $('history').hidden = name !== 'history'; $('profiles').hidden = name !== 'profiles'; $('maps').hidden = name !== 'maps';
+  $('tabBattle').classList.toggle('on', name === 'battle'); $('tabHistory').classList.toggle('on', name === 'history'); $('tabProfiles').classList.toggle('on', name === 'profiles'); $('tabMaps').classList.toggle('on', name === 'maps');
   $('tip').hidden = true;
   if (name === 'history') loadHistory();
   if (name === 'profiles') loadProfiles();
+  if (name === 'maps') loadMaps();
   if (phone.matches) { const panel = $('app').dataset.panel; if (name !== 'battle' ? panel !== name : OVERLAYS.includes(panel)) showPanel(name === 'battle' ? 'map' : name); }
 }
 $('tabBattle').addEventListener('click', () => showTab('battle'));
 $('tabHistory').addEventListener('click', () => showTab('history'));
 $('tabProfiles').addEventListener('click', () => showTab('profiles'));
+$('tabMaps').addEventListener('click', () => showTab('maps'));
 for (const b of document.querySelectorAll('.ranges button')) b.addEventListener('click', () => {
   hist.days = Number(b.dataset.days);
   for (const x of document.querySelectorAll('.ranges button')) x.classList.toggle('on', x === b);
@@ -605,6 +610,47 @@ function renderProfiles() {
 $('pFind').addEventListener('input', () => { prof.only = null; renderProfiles(); });
 $('pOnline').addEventListener('change', renderProfiles);
 setInterval(() => { if (tab.now === 'profiles' && !$('app').hidden && document.visibilityState === 'visible') loadProfiles(); }, 15000);
+
+// ---------------- players' own maps (server/own-maps.js): what's shared, by whom, and taking one down ----------------
+const pmaps = { data: null };
+async function loadMaps() {
+  try {
+    const r = await fetch('/api/player-maps', { cache: 'no-store' });
+    if (r.status === 401) return showLogin('signed out');
+    if (!r.ok) throw new Error(`${r.status}`);
+    pmaps.data = await r.json();
+  } catch (e) { $('mNote').textContent = `maps unavailable: ${e.message}`; return; }
+  renderMaps();
+}
+// a private match on it, watched here: gone by itself once it has stood empty a while
+async function lookAt(m) {
+  const j = await send({ cmd: 'create', rules: { public: false, maps: [m.key], bots: 'none' } });
+  if (!j?.ok) return;
+  await pollStats(); switchTo(j.id); showTab('battle');
+}
+function mapActions(m) {
+  const b = (text, fn, title = '') => { const x = h('button', 'link', text); x.title = title; x.addEventListener('click', fn); return x; }, who = `${m.by}${m.tag ? `·${m.tag}` : ''}`;
+  const sure = (text, body) => () => ask({ text, body });
+  return [
+    b('look at it', () => lookAt(m), 'a private match on it, without bots, shown on the map here'),
+    m.down ? b('allow it again', () => send({ cmd: 'allowmap', key: m.key }), 'its owner may share it again') : m.shared ? b('take down', sure(`Take down ${m.name} by ${who}, and end the matches others play on it`, { cmd: 'takedown', key: m.key })) : '',
+    m.stopped ? b('let them share', () => send({ cmd: 'sharing', key: m.key, on: true })) : b('stop them sharing', sure(`Stop ${who} sharing maps, and end the matches others play on them`, { cmd: 'sharing', key: m.key, on: false })),
+    b('delete', sure(`Delete ${m.name} by ${who} from the server for good`, { cmd: 'deletemap', key: m.key })),
+  ].filter(Boolean);
+}
+function renderMaps() {
+  const d = pmaps.data; if (!d) return;
+  const q = $('mFind').value.trim().toLowerCase(), shared = d.maps.filter((m) => m.shared).length;
+  $('mNote').textContent = d.enabled ? `${d.maps.length} of ${d.all} places used · ${shared} shared` : 'this server keeps no players’ maps';
+  const rows = d.maps.filter((m) => (!$('mShared').checked || m.shared) && (!q || `${m.name} ${m.by}·${m.tag}`.toLowerCase().includes(q)));
+  const state = (m) => (m.stopped ? h('td', 'bad', 'stopped') : m.down ? h('td', 'bad', `taken down ${when(m.down)}`) : m.shared ? h('td', 'live', `shared ${when(m.shared)}`) : h('td', 'dim', 'private'));
+  $('mTable').replaceChildren(h('tr', null, ['map', 'by', 'state', 'matches', 'land', 'saved'].map((t) => h('th', t === 'matches' ? 'num' : '', t))),
+    ...rows.flatMap((m) => { const acts = h('td', 'acts', h('div', null, mapActions(m))); acts.colSpan = 6; return [h('tr', null, [h('td', 'name', m.name), h('td', 'name', [m.by, m.tag ? span('tag', '·' + m.tag) : '']), state(m), h('td', 'num', m.matches || '–'), h('td', 'dim', m.biome ? `${biome(m.biome).name.toLowerCase()} · ${m.size} m · ${m.flags} flags` : ''), h('td', 'dim', when(m.time))]), h('tr', 'under', acts)]; }));
+  if (!rows.length) $('mTable').append(h('tr', null, h('td', 'dim', d.maps.length ? 'no map matches' : 'none yet')));
+}
+$('mFind').addEventListener('input', renderMaps);
+$('mShared').addEventListener('change', renderMaps);
+setInterval(() => { if (tab.now === 'maps' && !$('app').hidden && document.visibilityState === 'visible') loadMaps(); }, 15000);
 
 // ---------------- the frame ----------------
 function frame() {

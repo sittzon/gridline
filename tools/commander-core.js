@@ -8,7 +8,7 @@ import { toWorldX, toWorldZ } from '../shared/frames.js';
 import { C, S, JOIN, HELLO_FLAG, Writer, writeJoin, readMatch, readSelf, readEnv, readWelcome, readRosterEntry, readMapOffer } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, BOT_SKILL_NAMES, SQUAD_NAMES, TEAM_NAMES, TEAM_WORDS, TEAM_WORD_RE, teamOfWord } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
-import { BASE_MAPS, levelLabel, parseLevelKey } from '../shared/levels.js';
+import { BASE_MAPS, levelLabel, parseLevelKey, isOwnMap } from '../shared/levels.js';
 import { biome, presetWord } from '../shared/biomes.js';
 
 // ---------------- state ----------------
@@ -196,10 +196,10 @@ export function buildBackground(map, N, trees = true) {
 // the server's telemetry switch as /api/stats gives it ({ env, on }), in a word
 export const telemetryWord = (t) => (!t ? '?' : t.on ? 'on' : t.env ? 'off' : 'off (TELEMETRY=0)');
 export const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-export const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'squad', 'teams', 'map', 'reset', 'matches', 'end', 'create', 'commander', 'start', 'telemetry'];
+export const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'squad', 'teams', 'map', 'reset', 'matches', 'end', 'create', 'commander', 'start', 'telemetry', 'playermaps', 'takedown', 'allowmap'];
 export const WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
 export const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
-const ALL = 'time · weather · bots · kick · mute · team · squad · teams · map · reset · matches · start · end · create · telemetry';
+const ALL = 'time · weather · bots · kick · mute · team · squad · teams · map · reset · matches · start · end · create · telemetry · playermaps · takedown · allowmap';
 // what a command takes, for the line being typed (`keys`: how this commander's keys read, e.g. the terminal's Enter / Esc)
 export function cmdHint(st, line, keys = { run: '(Enter run · Esc cancel)', tab: '(Tab completes)', confirm: '(asks y/n)' }) {
   const [c] = line.trim().split(/\s+/);
@@ -215,6 +215,9 @@ export function cmdHint(st, line, keys = { run: '(Enter run · Esc cancel)', tab
   if (c === 'reset') return `start this round over on the same map, a saved one read from disk again   ${keys.confirm}`;
   if (c === 'matches') return 'list the server’s matches';
   if (c === 'telemetry') return `on | off: the devices' performance telemetry, server-wide (now ${telemetryWord(st.stats?.telemetry)}; kept across restarts)   ${keys.tab}`;
+  if (c === 'playermaps') return 'the maps players share on this server, by the names takedown takes';
+  if (c === 'takedown') return `a shared map's name (playermaps lists them: my-island~3ujxrwhnjw): off the list, matches on it ended   ${keys.confirm}`;
+  if (c === 'allowmap') return 'a map taken down: its owner may share it again';
   if (c === 'commander') return `name or #id: the match commander of the match watched (a player-made match; not a bot, not on a touch screen)   ${keys.tab}`;
   if (c === 'start') return 'start the match watched: its match lobby counts down 5 s, then the battle begins';
   if (c === 'end') return `end the match watched: everyone in it goes back to the title   ${keys.confirm}`;
@@ -313,6 +316,13 @@ export function parseCommand(st, line) {
     return say(ms.map((m) => `#${m.id} ${m.name} ${m.humans}+${m.bots}/${m.maxPlayers}${m.public ? '' : ` code ${m.code}`}`).join(' · ') || 'no stats yet', true);
   }
   if (c === 'start') return { body: { cmd: 'start' } };
+  if (c === 'playermaps') return { body: { cmd: 'playermaps' } };   // (players' own maps: server/own-maps.js)
+  if (c === 'takedown' || c === 'allowmap') {
+    const key = `map:${arg.trim().toLowerCase().replace(/^map:/, '')}`;
+    if (!isOwnMap(key)) return say(cmdHint(st, c));
+    const body = { cmd: c, key };
+    return c === 'allowmap' ? { body } : { confirm: { text: `Take down ${levelLabel(key)}, and end the matches others play on it?`, body } };
+  }
   if (c === 'telemetry') {
     const a = arg.toLowerCase();
     if (!a) return { body: { cmd: 'telemetry' } };

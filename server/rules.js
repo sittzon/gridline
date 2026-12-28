@@ -5,7 +5,7 @@
 //   public       true | false                      listed on the title (false: private, joined with its code)
 //   maps         'rotation' | 'random' | [level keys]  rotation: the house match's rotation (the default); random: a
 //                                                  draw from what the server may play; a list: played in turn (a
-//                                                  map of the player's own only for its owner, and in a private match)
+//                                                  map of a player's own only for its owner in a private match, till it's shared)
 //   roundsToWin  1-5                               rounds a team must win to win the match
 //   bots         'none' | 'fill' | 0-63            fill: bots in every open place; a number: that many bots
 //   botDifficulty 0-100
@@ -60,7 +60,7 @@ export function parseRules(text, levels) {
       r.levels.push(levels.info(key).key);
     }
   } else return { ok: false, error: 'Maps: rotation, random or a list' };
-  if (r.public && r.levels.some(isOwnMap)) return { ok: false, error: 'A player’s own map is played in private matches only' };
+  if (r.public && r.levels.some(levels.unshared ?? isOwnMap)) return { ok: false, error: 'A map that isn’t shared is played in private matches only' };
   if (!r.levels.length) return { ok: false, error: `No ${STRIKE.size} m maps on this server for strike` };
   return { ok: true, rules: r };
 }

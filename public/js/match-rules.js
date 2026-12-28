@@ -7,7 +7,7 @@
 import { biome } from '/shared/biomes.js';
 import { STRIKE } from '/shared/constants.js';
 import { isOwnMap } from '/shared/levels.js';
-import { ownMaps } from './own-maps.js';
+import { ownMaps, sharedMaps } from './own-maps.js';
 import { $, esc, mapName } from './page.js';
 
 const MAPS_WAIT = 700;   // ms after the last map ticked before the list goes to the server (each change can load a map)
@@ -19,6 +19,7 @@ export class MatchRules {
     this.el = $('#matchRules');
     this.levels = null; this.seedMax = 0;
     this.own = null;           // this player's own maps on the server (own-maps.js), offered to them alone
+    this.shared = null;        // and those others have shared, offered to everybody
     this.key = ''; this.locked = null;
     this.picked = new Set();   // the maps ticked (String(key)), sent MAPS_WAIT after the last change
     this.extra = [];           // seeds added by hand, beside the server's list
@@ -54,6 +55,7 @@ export class MatchRules {
     if (this.el.hidden === !!rules) this.el.hidden = !rules;
     if (!rules) { this.key = ''; return; }
     if (!this.levels) this.loadLevels();
+    if (!this.shared) this.loadShared();
     if (mine && !this.own) this.loadOwn();
     const locked = !mine || counting;
     if (locked !== this.locked) {
@@ -99,21 +101,28 @@ export class MatchRules {
     const r = await ownMaps('list');
     if (r.ok) { this.own = r.maps; this.renderMaps(); }
   }
+  async loadShared() { this.shared = []; this.shared = await sharedMaps(); this.renderMaps(); }
   renderMaps() {
     const box = $('#mrMapList'), on = $('#mrMaps').value === 'list';
     box.hidden = !on;
     if (!on) return;
     const fits = (l) => this.mode !== 'strike' || l.size == null || l.size >= STRIKE.size;   // (strike: 600 m maps alone; a saved map not read yet is offered, the server checks it)
-    const listed = (this.levels || []).filter(fits).map((l) => ({ key: l.key, name: mapName(l.key), land: l.biome ? biome(l.biome).name : 'saved map' }));
+    const listed = (this.levels || []).filter(fits).map((l) => ({ key: l.key, name: mapName(l.key), land: l.biome ? biome(l.biome).name.toLowerCase() : 'saved map' }));
     const seeds = this.extra.filter((k) => !listed.some((l) => String(l.key) === String(k))).map((k) => ({ key: k, name: mapName(k), land: 'seed' }));
-    // a player's own maps: this one's, and the match's whoever's they are
-    const own = [...new Set([...(this.own || []).map((m) => m.key), ...[...this.picked].filter(isOwnMap)])].map((k) => ({ key: k, name: mapName(k), land: (this.own || []).some((m) => m.key === k) ? 'your map' : 'a player’s map' }));
-    box.querySelector('.maps').innerHTML = [...own, ...listed, ...seeds].map((l) => `<label class="row"><input type="checkbox" data-key="${esc(String(l.key))}"${this.picked.has(String(l.key)) ? ' checked' : ''}${this.locked ? ' disabled' : ''}> ${esc(l.name)} <small>${esc(l.land.toLowerCase())}</small></label>`).join('');
+    // players' maps: this one's own, those others share, and the match's whoever's they are
+    const mine = (this.own || []).map((m) => ({ key: m.key, name: mapName(m.key), land: m.shared ? 'shared' : '' })), has = (list, k) => list.some((m) => m.key === k);
+    const theirs = (this.shared || []).filter((m) => !has(mine, m.key) && fits(m)).map((m) => ({ key: m.key, name: mapName(m.key), land: `by ${m.by}${m.biome ? ` · ${biome(m.biome).name.toLowerCase()}` : ''}` }));
+    for (const k of this.picked) if (isOwnMap(k) && !has(mine, k) && !has(theirs, k)) theirs.unshift({ key: k, name: mapName(k), land: 'a player’s map' });
+    const row = (l) => `<label class="row"><input type="checkbox" data-key="${esc(String(l.key))}"${this.picked.has(String(l.key)) ? ' checked' : ''}${this.locked ? ' disabled' : ''}> <span>${esc(l.name)}</span> <small>${esc(l.land)}</small></label>`;
+    const group = (title, list) => (list.length ? `${mine.length || theirs.length ? `<p class="grp">${title}</p>` : ''}${list.map(row).join('')}` : '');
+    box.querySelector('.maps').innerHTML = group('Your maps', mine) + group('This server’s', [...listed, ...seeds]) + group('Made by players', theirs);
     for (const c of box.querySelectorAll('input[type=checkbox]')) c.onchange = () => {
       if (c.checked) this.picked.add(c.dataset.key); else this.picked.delete(c.dataset.key);
       clearTimeout(this.mapsTimer); this.mapsTimer = setTimeout(this.sendMaps, MAPS_WAIT);
     };
-    $('#mrOwnNote').hidden = !own.some((m) => this.picked.has(m.key));
+    const played = [...this.picked].filter(isOwnMap), hidden = played.some((k) => !has(this.shared || [], k) && !(this.own || []).some((m) => m.key === k && m.shared));
+    $('#mrOwnNote').hidden = !played.length;
+    $('#mrOwnNote').textContent = `${hidden ? 'A map that isn’t shared: the match is private, and rounds' : 'A map a player made: rounds'} on it don’t count toward levels or leaderboards.`;
     $('#mrSeed').max = this.seedMax || 100000;
   }
   addSeed() {

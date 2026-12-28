@@ -9,6 +9,7 @@
 import { JOIN } from '/shared/protocol.js';
 import { kbd } from './hud.js';
 import { biome } from '/shared/biomes.js';
+import { isOwnMap } from '/shared/levels.js';
 import { $, esc, mapName } from './page.js';
 
 const POLL_MS = 3000;
@@ -73,7 +74,7 @@ export class LobbyScreen {
         return `<button data-id="${m.id}" class="${m.id === this.selected ? 'on' : ''}${full ? ' full' : ''}${m.id === this.loadingId ? ' loading' : ''}">`
           + `<span class="mname">${esc(m.name)}${m.commander ? ` <small class="cmd">${esc(m.commander)} [CMD]</small>` : ''}</span>`
           + `<span class="mtag">${m.humans}/${m.maxPlayers}${m.bots ? ` +${m.bots} bots` : ''}</span>`
-          + `<span class="mmap">${m.roundsToWin ? `${m.series[0]}–${m.series[1]} of ${m.roundsToWin} · ` : ''}${esc(mapName(m.level))} · ${esc(biome(m.biome).name.toLowerCase())}</span>`
+          + `<span class="mmap">${m.roundsToWin ? `${m.series[0]}–${m.series[1]} of ${m.roundsToWin} · ` : ''}${esc(mapName(m.level))} · ${esc(biome(m.biome).name.toLowerCase())}${isOwnMap(m.level) ? ' · made by a player' : ''}</span>`
           + `<span class="mscore">${m.phase === 2 ? (m.starting ? 'STARTING' : 'IN LOBBY') : m.phase === 1 ? 'ROUND OVER' : `<i class="n">${t[0]}</i> · <i class="s">${t[1]}</i>`}</span>`
           + `</button>`;
       }).join('') || '<p class="none">No matches running</p>';

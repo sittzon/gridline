@@ -8,7 +8,7 @@ import { createStaticHost } from '../fieldkit/server/static.js';
 import { attachWebSockets } from '../fieldkit/server/sockets.js';
 import { startLoop } from '../fieldkit/server/loop.js';
 import { sendJson, requestPath, clientAddress, fromLocalTool, adminRoute, lanAddresses } from '../fieldkit/server/http.js';
-import { Game } from './game.js';
+import { Game, sanitizeName } from './game.js';
 import { Lobby } from './lobby.js';
 import { runCommand } from './commands.js';
 import { ensureAdminToken } from './admin-token.js';
@@ -131,6 +131,13 @@ function adminCommand(c) {
     if (c.on == null) { const t = telemetry.state(); return { ok: true, msg: `telemetry ${t.on ? 'on' : t.env ? 'off (paused)' : 'off (TELEMETRY=0)'}` }; }
     return telemetry.set(!!c.on);
   }
+  if (['playermaps', 'takedown', 'allowmap', 'deletemap', 'sharing'].includes(c.cmd)) {   // (players' own maps: server/own-maps.js)
+    const r = ownMaps.command(c);
+    if (!r.ok) return r;
+    const n = r.gone?.length ? lobby.dropMaps(r.gone, r.all) : 0;
+    if (c.cmd !== 'playermaps') log(`[admin] ${r.msg}${n ? ` (${n} match${n > 1 ? 'es' : ''} ended)` : ''}`);
+    return { ok: true, msg: `${r.msg}${n ? ` · ${n} match${n > 1 ? 'es' : ''} on ${r.gone.length > 1 ? 'them' : 'it'} ended` : ''}` };
+  }
   if (c.cmd === 'matches') return { ok: true, matches: [...lobby.matches.values()].map((m) => lobby.summary(m, true)) };
   if (c.cmd === 'create') {   // a player-made match's rules (server/rules.js), outside the per-address limits; nobody owns it
     return lobby.createFromRules(c.rules ?? {}).then((r) => (r.ok ? { ok: true, msg: `match #${r.match.id} made${r.match.code ? ` · code ${r.match.code}` : ' · public'}`, id: r.match.id, code: r.match.code } : r));
@@ -155,6 +162,13 @@ function statsFor(id) {
     rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.levelInfo(game.nextLevel).seed,
     levels: game.levels, nextLevel: game.nextLevel, baseMaps: BASE_MAPS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...[...game.savedMaps.values()].filter((m) => !isOwnMap(m.key)), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
     spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), tags: Object.fromEntries([...game.players.values()].filter((p) => p.pid).map((p) => [p.id, tagOf(p.pid)])), protocol: game.info().version, env: game.env.admin(), telemetry: telemetry.state(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) }];
+}
+
+// every map players keep here, with how many matches play on each now (the web commander's Maps tab)
+function playerMapsFor() {
+  const all = ownMaps.everything();
+  for (const m of all.maps) m.matches = [...lobby.matches.values()].filter(({ game }) => game.map.level === m.key || game.levels.includes(m.key)).length;
+  return all;
 }
 
 // the history summary: ?days= (1-400, default 30), ?tz= the viewer's minutes east of UTC
@@ -233,9 +247,10 @@ function presenceRoute(req, res) {
   });
 }
 
-// ---- players' own maps (server/own-maps.js; public/js/own-maps.js asks): GET .../challenge -> { ok, server, nonce }, then POST
-// /api/maps?do=list|save|open|remove with the profile's signature in the headers; save's body is the project, open answers with it
-const mapHits = new Map(), sending = new Set();   // address -> [times]; the addresses sending one now
+// ---- players' own maps (server/own-maps.js; public/js/own-maps.js asks): GET .../shared, everybody's list; GET .../challenge -> { ok, server,
+// nonce }, then POST /api/maps?do=list|save|share|open|remove with the profile's signature in the headers; save's body is the map and its
+// project, open answers with the project
+const mapHits = new Map(), sending = new Set(), newMaps = new Map();   // address -> [times]; the addresses sending one now; address -> [times of a new one]
 async function mapsRoute(req, res, q) {
   const say = (status, o) => { if (!res.writableEnded) sendJson(res, status, o, SECURITY_HEADERS); }, no = (status, error) => { req.resume(); say(status, { ok: false, error }); };
   if (!ownMaps.enabled) return no(200, 'This server keeps no players’ maps');
@@ -247,9 +262,10 @@ async function mapsRoute(req, res, q) {
   if (hits.length > 40) return no(429, 'Too many requests: try again in a minute');
   if (!proven({ pid, nonce: h['x-gridline-nonce'], sig: h['x-gridline-sig'] })) return no(403, 'Could not check your profile: try again');
   if (profiles.movedTo(pid)) return no(403, 'This profile code was replaced by a newer one: use your new code');
-  const what = q.get('do'), key = q.get('key') ?? '';
+  const what = q.get('do'), key = q.get('key') ?? '', by = sanitizeName(q.get('name'));
   if (what === 'list') { req.resume(); return say(200, ownMaps.list(pid)); }
   if (what === 'remove') { req.resume(); return say(200, ownMaps.remove(pid, key)); }
+  if (what === 'share') { req.resume(); return say(200, ownMaps.share(pid, key, q.get('on') === '1', by)); }
   if (what === 'open') {
     req.resume();
     const file = await ownMaps.open(pid, key);
@@ -257,7 +273,10 @@ async function mapsRoute(req, res, q) {
     res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Encoding': 'gzip', 'Content-Length': file.length, 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
     return res.end(file);
   }
-  if (what !== 'save') return no(400, 'do: list, save, open or remove');
+  if (what !== 'save') return no(400, 'do: list, save, share, open or remove');
+  // (new ones, so many a day from an address: profiles cost nothing to make, and the server holds only so many maps)
+  const slug = q.get('slug') ?? '', fresh = !ownMaps.list(pid).maps.some((m) => m.slug === slug), made = (newMaps.get(ip) || []).filter((x) => t - x < 86400000);
+  if (fresh && made.length >= OWN_MAPS.day) return no(429, `That’s ${OWN_MAPS.day} new maps today: try again tomorrow, or save over one you have`);
   // (held in memory while they come in: one at a time from an address, a few in all)
   if (Number(h['content-length']) > OWN_MAPS.body) return no(413, 'It’s too big');
   if (sending.has(ip) || sending.size > OWN_MAPS.waiting) return no(429, 'The server is busy with other maps: try again in a moment');
@@ -266,7 +285,9 @@ async function mapsRoute(req, res, q) {
   try {
     for await (const d of req) { size += d.length; if (size > OWN_MAPS.body) { say(413, { ok: false, error: 'It’s too big' }); return req.destroy(); } parts.push(d); }
   } finally { sending.delete(ip); }
-  say(200, await ownMaps.save(pid, q.get('slug') ?? '', new Uint8Array(Buffer.concat(parts)), Number(q.get('replace')) || null));
+  const out = await ownMaps.save(pid, slug, new Uint8Array(Buffer.concat(parts)), Number(q.get('replace')) || null, by);
+  if (out.ok && fresh) { newMaps.set(ip, [...made, t]); if (newMaps.size > 5000) newMaps.delete(newMaps.keys().next().value); }
+  say(200, out);
 }
 
 function handleRequest(req, res) {
@@ -319,6 +340,7 @@ function handleRequest(req, res) {
   // the asker's mutual friends on this server now, where they are (none hidden)
   if (pathname === '/api/presence/challenge' && req.method === 'GET') return sendJson(res, 200, presenceChallenge(), SECURITY_HEADERS);
   if (pathname === '/api/presence' && req.method === 'POST') return presenceRoute(req, res);
+  if (pathname === '/api/maps/shared') return sendJson(res, 200, { maps: ownMaps.enabled ? ownMaps.shared() : [] }, SECURITY_HEADERS);
   if (pathname === '/api/maps' || pathname === '/api/maps/challenge') return void mapsRoute(req, res, new URL(req.url, 'http://x').searchParams).catch((e) => { log(`[maps] a request failed: ${e.message}`); if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Something went wrong on the server' }, SECURITY_HEADERS); });
   if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list(), ...lobby.levelChoices() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes), and the maps a match can be made on
   const saved = /^\/maps\/saved\/([a-z0-9-]{1,40})\.glmap$/.exec(pathname);   // (one of its saved maps, for the level editor on a player's page: tools/editor/browser.js)
@@ -359,7 +381,7 @@ if (CLIENT_IP_HEADER) log(`[http] players' addresses from ${CLIENT_IP_HEADER}${T
 if (env.ADMIN_PORT && Number(env.ADMIN_PORT) === PORT) { console.error('gridline: ADMIN_PORT must differ from PORT (the web commander has a port of its own)'); process.exit(1); }
 const adminWeb = env.ADMIN_PORT ? startAdminWeb({
   port: Number(env.ADMIN_PORT), host: env.ADMIN_HOST || HOST, token: admin.token, log,
-  stats: statsFor, command: adminCommand, history: historyFor, players: playersFor,
+  stats: statsFor, command: adminCommand, history: historyFor, players: playersFor, playerMaps: playerMapsFor,
   serveStatic: (req, res, pathname) => statics.serve(req, res, pathname),
   serveMap: (req, res, pathname) => lobby.maps.serve(req, res, pathname, SECURITY_HEADERS),
   onSocket: (ws, ip) => lobby.handleConnection(ws, ip),

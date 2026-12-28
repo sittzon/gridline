@@ -104,7 +104,7 @@ export class Lobby {
     if (!house) {   // a player-made match has a match commander (server/commands.js): the lobby's part of their commands
       game.commandable = true;
       game.matchHooks = {
-        setPublic: (on) => { if (on && game.levels.some(isOwnMap)) return null; match.public = on; if (!on && !match.code) match.code = this.newCode(); if (on) match.code = null; this.announce(match); return match.code; },
+        setPublic: (on) => { if (on && game.levels.some((k) => this.unshared(k))) return false; match.public = on; if (!on && !match.code) match.code = this.newCode(); if (on) match.code = null; this.announce(match); return match.code; },
         newCode: () => { if (match.public) return null; match.code = this.newCode(); this.announce(match); return match.code; },
         end: (reason) => this.end(match, reason),
         setRules: (c, by) => this.setRules(match, c, by),
@@ -130,7 +130,7 @@ export class Lobby {
   async createFromRules(text, { ip = null, name = '', pid = '' } = {}) {
     const house = this.house;
     if (!house) return { ok: false, error: 'The server has no battle running' };
-    const loaded = await this.loadSavedFor(text, pid);   // (saved maps chosen: read and checked off the loop first)
+    const loaded = await this.loadSavedFor(text, { pid, admin: ip === null });   // (saved maps chosen: read and checked off the loop first)
     if (!loaded.ok) return loaded;
     const parsed = parseRules(text, this.levelView(loaded.own));
     if (!parsed.ok) return parsed;
@@ -173,13 +173,13 @@ export class Lobby {
     for (const k of RULE_KEYS) if (c[k] !== undefined) raw[k] = c[k];
     if (!Object.keys(raw).length) return { ok: false, error: 'Nothing to change' };
     const merged = { public: match.public, maps: cur.maps, roundsToWin: cur.roundsToWin, bots: cur.bots, botDifficulty: Math.round(g.botDifficulty * 100), maxPlayers: cur.maxPlayers, mode: cur.mode ?? 'conquest', ...raw };
-    // a map of the player's own goes with a private match: chosen while the match is public, it's private from then on
-    if (Array.isArray(raw.maps) && raw.maps.some((k) => isOwnMap(parseLevelKey(k))) && raw.public === undefined) { merged.public = false; if (match.public) raw.public = false; }
+    // a map its player hasn't shared goes with a private match: chosen while the match is public, it's private from then on
+    if (match.public && raw.public === undefined && Array.isArray(merged.maps) && merged.maps.some((k) => this.unshared(parseLevelKey(k)))) merged.public = raw.public = false;
     if (cur.hour !== undefined) merged.hour = cur.hour;
     if (cur.weather !== undefined) merged.weather = cur.weather;
     match.ruling = true; g.rulesBusy = true;   // (START waits: commands.js - pressed while its new map was built, the countdown had begun and the old map played)
     try {
-      const loaded = await this.loadSavedFor(merged, by?.pid, g.levels);   // (saved maps chosen: read and checked off the loop first)
+      const loaded = await this.loadSavedFor(merged, { pid: by?.pid, had: g.levels });   // (saved maps chosen: read and checked off the loop first)
       if (!loaded.ok) return loaded;
       const parsed = parseRules(merged, this.levelView(loaded.own));
       if (!parsed.ok) return parsed;
@@ -216,8 +216,9 @@ export class Lobby {
 
   // the saved maps a new match's rules name, read and checked in a worker (library.js) unless read already and the file
   // is unchanged, into the server's saved maps (one Map, shared by every match): then parseRules accepts them
-  // pid: who asks: a map of a player's own is read for its owner alone, or where the match has it already (had: its levels). own: those
-  async loadSavedFor(text, pid = '', had = []) {
+  // pid: who asks: a player's own map is read for its owner, for anybody once it's shared, for the admin, or where the match has it already
+  // (had: its levels). own: those
+  async loadSavedFor(text, { pid = '', had = [], admin = false } = {}) {
     const own = new Set();
     if (!this.mapsDir && !this.ownMaps) return { ok: true, own };
     let raw = text;
@@ -227,10 +228,10 @@ export class Lobby {
     const there = new Set(this.mapsDir ? savedMapsIn(this.mapsDir).map((m) => m.key).filter((k) => !isOwnMap(k)) : []), saved = this.house.game.savedMaps;
     for (const key of new Set(keys)) {
       if (isOwnMap(key)) {
-        const owned = this.ownMaps?.owns(pid, key);
-        if (!owned && !had.includes(key)) continue;   // (parseRules refuses it, as one that isn't there)
+        const may = this.ownMaps?.has(key) && (admin || this.ownMaps.isShared(key) || this.ownMaps.owns(pid, key));
+        if (!may && !had.includes(key)) continue;   // (parseRules refuses it, as one that isn't there)
         own.add(key);
-        if (!owned) continue;   // (the match's already: played on as it is)
+        if (!may) continue;   // (the match's already: played on as it is)
       } else if (!there.has(key)) continue;   // (not a file there: parseRules refuses it, unless loaded at start)
       const dir = isOwnMap(key) ? this.ownMaps.dir : this.mapsDir;
       const known = saved.get(key);
@@ -239,6 +240,16 @@ export class Lobby {
       catch (e) { return { ok: false, error: e.message.replace(dir, 'maps') }; }
     }
     return { ok: true, own };
+  }
+
+  // a player's map others don't get to see: played in private matches alone
+  unshared(key) { return isOwnMap(key) && !this.ownMaps?.isShared(key); }
+  // players' maps the admin has taken down or deleted (server/own-maps.js command): the matches on them end - but for a private one of their
+  // owner's, unless the map is gone altogether (all). -> how many
+  dropMaps(keys, all = false) {
+    const on = [...this.matches.values()].filter((m) => keys.some((k) => (m.game.map.level === k || m.game.levels.includes(k)) && (all || m.public || !this.ownMaps.owns(m.maker, k))));
+    for (const m of on) this.end(m, 'The map was taken down');
+    return on.length;
   }
 
   // the players' own maps no match plays on any more, let go of (~2 MB each); one just asked for is about to be
@@ -266,7 +277,7 @@ export class Lobby {
   // whoever asks may choose (loadSavedFor)
   levelView(own = new Set()) {
     const g = this.house.game;
-    return { allowed: (k) => (isOwnMap(k) ? own.has(k) && g.savedMaps.has(k) : g.levelAllowed(k)), info: (k) => g.levelInfo(k), seedMax: g.seedMax, saved: [...g.savedMaps.keys()].filter((k) => !isOwnMap(k)), rotation: [...g.levels] };
+    return { unshared: (k) => this.unshared(k), allowed: (k) => (isOwnMap(k) ? own.has(k) && g.savedMaps.has(k) : g.levelAllowed(k)), info: (k) => g.levelInfo(k), seedMax: g.seedMax, saved: [...g.savedMaps.keys()].filter((k) => !isOwnMap(k)), rotation: [...g.levels] };
   }
 
   get house() { for (const m of this.matches.values()) if (m.house) return m; return null; }

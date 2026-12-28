@@ -133,6 +133,13 @@ test('the history: a player joining shows online, and a kick ends their session'
   ws.close();
 });
 
+test('players’ maps: signed in only, and off where the server keeps no profiles', async () => {
+  assert.equal((await fetch(`${B}/api/player-maps`)).status, 401);
+  assert.deepEqual(await (await fetch(`${B}/api/player-maps`, { headers: { Cookie: cookie } })).json(), { enabled: false, all: 300, maps: [] });
+  const r = await fetch(`${B}/api/admin`, { method: 'POST', headers: { ...WEB, Cookie: cookie }, body: JSON.stringify({ cmd: 'takedown', key: 'map:x~aaaaaaaaaa' }) });
+  assert.match((await r.json()).error, /keeps no players’ maps/);
+});
+
 test('the profiles: signed in only, and with records off the list is empty', async () => {
   assert.equal((await fetch(`${B}/api/players`)).status, 401);
   const r = await fetch(`${B}/api/players`, { headers: { Cookie: cookie } });

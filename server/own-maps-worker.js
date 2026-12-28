@@ -30,5 +30,5 @@ try {
     placeScenery(liveMap(decodeMap(bytes)));
     if ((size ?? 400) >= STRIKE.size) for (const team of [0, 1]) strikeLayout(decodeMap(bytes), team);
   } catch { throw new Refused('the game couldn’t play it'); }
-  parentPort.postMessage({ ok: true, map: bytes, name });
+  parentPort.postMessage({ ok: true, map: bytes, name, about: { biome, size: size ?? 400, flags: D.flags.length } });
 } catch (e) { parentPort.postMessage({ ok: false, error: e instanceof Refused ? e.message : 'the server couldn’t check it' }); }

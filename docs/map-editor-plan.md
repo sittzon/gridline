@@ -9,8 +9,8 @@ Figures come from throwaway scripts on a copy of that tree (Apple M1 Pro, Node 2
 ## Decisions (2026-11-22)
 
 1. **Localhost only.** No static or public editor. *Changed 2026-12-28 (the user's call): the editor runs in any player's browser too, from the title,
-   saving only there (step 1; `tools/editor/README.md`, In a player's browser), and maps are saved to the server under the player's profile and played in a private
-   match (step 2; the same README, Maps on the server). To come, if wanted: 3. shared, with a way to take maps down.*
+   saving only there (step 1; `tools/editor/README.md`, In a player's browser), and maps are saved to the server under the player's profile, played in a private
+   match, and shared with everybody there if their maker wants, the admin taking down what shouldn't be (the same README, Maps on the server).*
 2. **Saved maps keep what was saved.** They get generator improvements only when an object is rebuilt.
 3. **For now: 6 flags, 2 teams, 90 degree rotation** for buildings and solid props. To be revisited after the first version.
 4. **A 3D editor in the browser**, from its first version. The terminal command only starts its local server.

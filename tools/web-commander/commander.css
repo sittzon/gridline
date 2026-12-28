@@ -130,6 +130,12 @@ tr.acts button { margin: 0 4px 4px 0; padding: 1px 6px; }
 .profiles tr.pr { cursor: pointer; }
 .profiles tr.pr:hover { background: var(--panel); }
 .profiles td.name { max-width: 180px; }
+.profiles td.acts { padding-bottom: 12px; }
+.profiles td.acts > div { position: sticky; left: 0; width: max-content; max-width: calc(100vw - 24px); white-space: normal; }   /* (in view while the table scrolls sideways) */
+.profiles td.acts button { margin-right: 14px; }
+@media (pointer: coarse), (max-width: 760px) { .profiles td.acts button { margin-right: 18px; padding: 9px 0; } }
+#maps th { cursor: default; }
+#maps > p { margin: 6px 0 12px; max-width: 80ch; }
 .profiles tr.more td > div { user-select: text; -webkit-user-select: text; }
 @media (max-width: 1200px) { .hCols { grid-template-columns: minmax(0, 1fr); } }
 
@@ -158,8 +164,8 @@ tr.acts button { margin: 0 4px 4px 0; padding: 1px 6px; }
   .mapPane, .side { grid-area: main; }
   .side { border-left: 0; padding: 10px calc(12px + env(safe-area-inset-right)) 16px calc(12px + env(safe-area-inset-left)); }
   #secBattle > #matches:first-child > div:first-child { font-weight: bold; }
-  main:not([data-panel="map"]):not([data-panel="history"]):not([data-panel="profiles"]) .mapPane { display: none; }
-  main[data-panel="map"] .side, main[data-panel="history"] .side, main[data-panel="profiles"] .side { display: none; }
+  main:not([data-panel="map"]):not([data-panel="history"]):not([data-panel="profiles"]):not([data-panel="maps"]) .mapPane { display: none; }
+  main[data-panel="map"] .side, main[data-panel="history"] .side, main[data-panel="profiles"] .side, main[data-panel="maps"] .side { display: none; }
   main[data-panel="battle"] #secPlayers, main[data-panel="players"] #secBattle { display: none; }
   main[data-panel="history"] .cmdBar, main[data-panel="profiles"] .cmdBar { display: none; }
   .tabs { display: none; }

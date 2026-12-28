@@ -4,7 +4,7 @@
 // played in a private match, and opened again on another device (server/own-maps.js, under their profile).
 //
 // self.GL_LOCAL, for client.js: call(name, body) -> the answer; served: [{ slug, name }], the server's maps; own: [{ key, slug, name,
-// time }], the player's own there; send(rev, slug, replace) / unsend(key) / play(key); exit(); lasting: whether this browser keeps anything
+// time }], the player's own there; send(rev, slug, replace) / share(key, on) / unsend(key) / play(key); exit(); lasting: whether this browser keeps anything
 import { apart } from '/fieldkit/client/pwa.js';
 import { ownMaps } from '/js/own-maps.js';
 
@@ -72,7 +72,9 @@ function trial(m) {
 }
 const local = self.GL_LOCAL = {
   served: [], own: [], lasting: true,
-  async refreshOwn() { const r = await ownMaps('list'); if (r.ok) local.own = r.maps; return r; },
+  stopped: false,   // (the admin has stopped this player sharing)
+  async refreshOwn() { const r = await ownMaps('list'); if (r.ok) { local.own = r.maps; local.stopped = r.stopped; } return r; },
+  async share(key, on) { const r = await ownMaps('share', { key, on: on ? 1 : 0 }); if (r.ok) local.own = local.own.map((o) => (o.key === key ? r.map : o)); return r; },
   // the map as it is, onto the server (replace: over a copy the player said may go)
   async send(rev, slug, replace = null) {
     const m = await ask({ t: 'call', name: 'sendable', body: { rev } });

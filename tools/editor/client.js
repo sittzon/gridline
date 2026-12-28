@@ -176,7 +176,7 @@ function adopt(next, pick = picked) {
   S = next;
   if (S.checking) checkSoon();
   if (objs?.hash !== S.hash) objectsFor(S.hash);
-  if (newSlug) slugIn.value = S.slug ?? '';
+  if (newSlug) { slugIn.value = S.slug ?? ''; showShare(); }
   picked = pick?.kind === 'object' || pick?.kind === 'road' || has(pick) ? pick : null;   // (an object's list comes after)
   hover = null;
   refresh();
@@ -287,29 +287,50 @@ const fileIn = el('input', { id: 'ed-file', type: 'file', accept: '.glproject,.g
   if (f) open({ bytes: new Uint8Array(await f.arrayBuffer()), name: f.name });
 } }, mapBox);
 if (LOCAL) {
-  button('Play in a match', () => toServer(true), mapBox, 'ed-match', 'wide primary').title = 'a private match on this map: friends join with its code. Rounds on a map of your own don’t count toward your level';
+  button('Play in a match', () => toServer((m) => { say('Making the match…'); return LOCAL.play(m.key); }), mapBox, 'ed-match', 'wide primary').title = 'a private match on this map: friends join with its code. Rounds on a map of your own don’t count toward your level';
   const r = row(mapBox), r2 = row(mapBox);
-  button('Save to server', () => toServer(false), r, 'ed-send').title = 'a copy under your profile: open it on any device you play on';
+  button('Save to server', () => toServer(), r, 'ed-send').title = 'a copy under your profile: open it on any device you play on';
   button('Delete', () => removeSaved(), r, 'ed-delete').title = 'takes this map out of the browser, or off the server';
   button('Download', download, r2, 'ed-download').title = 'the map as it is now, with everything you’ve done to it, as a file';
   button('Open a file', () => fileIn.click(), r2, 'ed-file-go');
 }
-// onto the game's server, under the player's profile; and into a private match on it
-function toServer(play, replace = null) {
-  if (S.dirty || !S.slug || typedName() !== S.slug) return save(null, () => toServer(play, replace));   // (saved here first, under its name)
+// in everybody's list on the server, or not
+const shareIn = LOCAL && el('input', { id: 'ed-share', type: 'checkbox', onchange() { share(this.checked); } });
+const shareRow = LOCAL && el('label', { className: 'check' }, mapBox, [shareIn, el('span')]);
+const onServer = () => LOCAL.own.find((o) => o.slug === S?.slug);
+function showShare() {
+  if (!LOCAL || !S) return;
+  const there = onServer();
+  shareIn.checked = !!there?.shared; shareIn.disabled = !!there?.down || LOCAL.stopped;
+  shareRow.lastChild.textContent = !shareIn.disabled ? 'Shared: everybody here can play it' : there?.down ? 'Taken off the list by the server’s admin' : 'Sharing stopped by the server’s admin';
+  shareRow.title = shareIn.disabled ? 'you can still play it in private matches' : 'in the list everybody gets on this server when they make a match, under your callsign';
+}
+// (on: as it is now, so it's sent first)
+function share(on) {
+  const put = async (key) => {
+    const out = await LOCAL.share(key, on);
+    fillOpen(); showShare();
+    if (!out.ok) return say(out.error, true);
+    say(on ? `${out.map.name} is shared: it’s in everybody’s list when they make a match. Save to server again to share what you change.` : `${out.map.name} isn’t shared any more`);
+  };
+  if (on) { shareIn.checked = false; return toServer((m) => put(m.key)); }   // (ticked once it is)
+  return serial(() => put(onServer().key));
+}
+// onto the game's server, under the player's profile; then(map): what comes of it there
+function toServer(then = null, replace = null) {
+  if (S.dirty || !S.slug || typedName() !== S.slug) return save(null, () => toServer(then, replace));   // (saved here first, under its name)
   const slug = S.slug;
   return serial(async () => {
     say('Sending it to the server…');
     const out = await LOCAL.send(S.rev, slug, replace);
-    if (out.code === 'exists') return say(`${out.error}. Replace it?`, true, [['Replace it', () => toServer(play, out.replace)], ['Cancel', null]]);
+    if (out.code === 'exists') return say(`${out.error}. Replace it?`, true, [['Replace it', () => toServer(then, out.replace)], ['Cancel', null]]);
     if (!out.ok) return say(out.error, true);
-    fillOpen();
-    if (!play) return say(`${out.map.name} is on the server too: open it from any device you play on`);
-    say('Making the match…');
-    return LOCAL.play(out.map.key);
+    fillOpen(); showShare();
+    if (then) return then(out.map);
+    say(out.map.shared ? `${out.map.name} is on the server: everybody plays it as it is now` : `${out.map.name} is on the server too: open it from any device you play on`);
   });
 }
-addEventListener('gl-own-maps', () => { if (catalog) fillOpen(); });
+addEventListener('gl-own-maps', () => { if (catalog) fillOpen(); showShare(); });
 function download() {
   return serial(async () => {
     const out = await call('project');
@@ -327,7 +348,7 @@ function removeSaved(from = null) {
     const out = from === 'there' ? await LOCAL.unsend(there.key) : await call('remove', { slug });
     if (!out.ok) return say(out.error, true);
     if (from === 'here') { adopt(out); catalog = await call('catalog'); }
-    fillOpen();
+    fillOpen(); showShare();
     say(from === 'there' ? `${slug} is off the server` : `${slug} is deleted. What’s open is still here, unsaved.`);
   });
 }
@@ -606,7 +627,7 @@ function fillOpen() {
   if (catalog.recover) el('option', { value: 'autosave:1', textContent: `Recover unsaved work: ${catalog.recover.name} (${new Date(catalog.recover.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` }, openIn);
   const own = LOCAL && catalog.maps.length ? el('optgroup', { label: 'Saved in this browser' }, openIn) : openIn;
   for (const slug of catalog.maps) el('option', { value: `slug:${slug}`, textContent: slug }, own);
-  if (LOCAL?.own.length) { const g = el('optgroup', { label: 'Yours on this server' }, openIn); for (const m of LOCAL.own) el('option', { value: `own:${m.key}`, textContent: m.name }, g); }
+  if (LOCAL?.own.length) { const g = el('optgroup', { label: 'Yours on this server' }, openIn); for (const m of LOCAL.own) el('option', { value: `own:${m.key}`, textContent: `${m.name}${m.shared ? ' · shared' : ''}` }, g); }
   if (LOCAL?.served.length) { const g = el('optgroup', { label: 'This server’s maps' }, openIn); for (const m of LOCAL.served) el('option', { value: `served:${m.slug}`, textContent: m.name }, g); }
   if (!LOCAL) for (const l of catalog.levels) el('option', { value: `level:${l.key}`, textContent: `${l.name} (base)` }, openIn);
   if (biomeIn.options.length) return;

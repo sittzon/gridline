@@ -16,7 +16,7 @@
 import { WEATHER_MODES } from './environment.js';
 import { presetWord } from '../shared/biomes.js';
 import { botSkillName, TEAM_NAMES, SQUAD_NAMES, STRIKE } from '../shared/constants.js';
-import { parseLevelKey, isSavedMap, isOwnMap } from '../shared/levels.js';
+import { parseLevelKey, isSavedMap } from '../shared/levels.js';
 
 export const COMMANDER_COMMANDS = ['time', 'weather', 'bots', 'mute', 'team', 'squad', 'teams', 'kick', 'map', 'reset', 'public', 'private', 'code', 'handover', 'end', 'start', 'rules', 'bomb'];
 const HEAVY_EVERY = 30000;          // map / reset: the commander's at most one in this many ms (each rebuilds the world)
@@ -133,7 +133,7 @@ export function runCommand(game, c, ctx = {}) {
     if (!m) return { ok: false, error: 'This match has no commander' };
     if (cmd === 'public' || cmd === 'private') {
       const code = m.setPublic(cmd === 'public');
-      if (cmd === 'public' && game.levels.some(isOwnMap)) return { ok: false, error: 'A player’s own map is played in private matches only' };
+      if (code === false) return { ok: false, error: 'A map that isn’t shared is played in private matches only' };
       return { ok: true, msg: cmd === 'public' ? 'the match is public: listed on the title' : `the match is private · code ${code}`, say: cmd === 'public' ? 'made the match public' : 'made the match private' };
     }
     if (cmd === 'code') {
