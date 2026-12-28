@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { randomBytes, createPublicKey, verify } from 'node:crypto';
 import { proofMessage, moveMessage } from '../shared/protocol.js';
 import { playedOf } from './history.js';
+import { isOwnMap } from '../shared/levels.js';
 
 const DAY = 86400000;
 export const PID = /^[A-Za-z0-9_-]{43}$/;   // 32 bytes of public key, base64url
@@ -171,6 +172,7 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
       index(p);   // (the name may be another: byName)
       p.sessions++; p.secs += playedOf(s);   // (the time really played: server/history.js)
       for (const r of s.rounds || []) {
+        if (isOwnMap(r.level)) continue;   // (a player's own map: played for the fun of it, server/own-maps.js)
         p.rounds++;
         if (r.result === 'win') p.wins++; else if (r.result === 'loss') p.losses++; else if (r.result === 'draw') p.draws++; else p.left++;
         p.kills += r.kills || 0; p.deaths += r.deaths || 0; p.score += r.score || 0; p.medals += r.medals || 0;
@@ -198,6 +200,7 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
       for (const [k, v] of Object.entries(a.st || {})) b.st[k] = r1(sum(b.st[k], v));
       b.best = { score: Math.max(b.best.score, a.best?.score || 0), kills: Math.max(b.best.kills, a.best?.kills || 0) };
       b.names = Object.fromEntries(Object.entries({ ...a.names, ...b.names }).sort((x, y) => y[1] - x[1]).slice(0, MAX_NAMES));
+      if (a.maps?.length) b.maps = [...(b.maps || []), ...a.maps];
       if (!b.name) b.name = a.name;
       if (!b.device) { b.device = a.device; b.form = a.form; }
       const doc = { ...(a.doc || {}) };   // (each field the newer of the two; friends entry by entry)
@@ -207,6 +210,13 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
       store(from, { pid: from, movedTo: to, first: a.first, last: t, secs: 0 }); unindex(from);   // (kept: the old key is refused, not made fresh)
       log(`[profiles] ${from.slice(0, 6)}… moved to ${to.slice(0, 6)}…`);
       return true;
+    },
+    // the marks the player's own maps here carry (server/own-maps.js): one, made with their first, and an earlier key's with its record
+    mapMarks(pid) { return this.get(pid)?.maps ?? []; },
+    mapMark(pid) {
+      const p = load(pid) ?? fresh(pid, now());
+      if (!p.maps?.length) { p.maps = [Array.from(randomBytes(10), (b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b & 31]).join('')]; store(pid, p); index(p); }
+      return p.maps[0];
     },
     // the profile document as this server has it ({} for none)
     doc(pid) { return this.get(pid)?.doc ?? {}; },
@@ -259,7 +269,7 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
     },
     // the record as this server has it (null: never seen, or not kept here)
     get(pid) { return PID.test(pid ?? '') ? load(pid) : null; },
-    // forget the throwaway profiles: little play, not back in a while, no friends (and index the rest). -> how many
+    // forget the throwaway profiles: little play, not back in a while, no friends, no maps of their own (and index the rest). -> how many
     async prune() {
       if (!writable) return 0;
       const cut = now() - pruneDays * DAY;
@@ -269,7 +279,7 @@ export function createProfiles({ dir, enabled = true, log = console.log, now = (
           if (!f.endsWith('.json')) continue;
           try {
             const p = JSON.parse(await readFile(join(players, f), 'utf8'));
-            if (!p.movedTo && p.secs < throwaway && p.last < cut && !Object.keys(p.doc?.friends?.[0] || {}).length) { await unlink(join(players, f)); cache.delete(p.pid); unindex(p.pid); n++; }
+            if (!p.movedTo && p.secs < throwaway && p.last < cut && !p.maps?.length && !Object.keys(p.doc?.friends?.[0] || {}).length) { await unlink(join(players, f)); cache.delete(p.pid); unindex(p.pid); n++; }
             else if (!indexed.has(p.pid)) index(cache.get(p.pid) ?? p);
           } catch { /* unreadable: left for a person to look at */ }
         }

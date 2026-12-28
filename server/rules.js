@@ -4,7 +4,8 @@
 //
 //   public       true | false                      listed on the title (false: private, joined with its code)
 //   maps         'rotation' | 'random' | [level keys]  rotation: the house match's rotation (the default); random: a
-//                                                  draw from what the server may play; a list: played in turn
+//                                                  draw from what the server may play; a list: played in turn (a
+//                                                  map of the player's own only for its owner, and in a private match)
 //   roundsToWin  1-5                               rounds a team must win to win the match
 //   bots         'none' | 'fill' | 0-63            fill: bots in every open place; a number: that many bots
 //   botDifficulty 0-100
@@ -15,7 +16,7 @@
 //                                                  STRIKE.size (600 m) maps only - a rotation or random draw keeps to them
 import { WEATHER_MODES } from './environment.js';
 import { MAX_PLAYERS, DEFAULT_PLAYERS, STRIKE } from '../shared/constants.js';
-import { BASE_MAPS, parseLevelKey } from '../shared/levels.js';
+import { BASE_MAPS, parseLevelKey, isOwnMap } from '../shared/levels.js';
 
 export const RULES_MAX_BYTES = 1024;
 export const MAX_MAP_LIST = 12;
@@ -59,6 +60,7 @@ export function parseRules(text, levels) {
       r.levels.push(levels.info(key).key);
     }
   } else return { ok: false, error: 'Maps: rotation, random or a list' };
+  if (r.public && r.levels.some(isOwnMap)) return { ok: false, error: 'A player’s own map is played in private matches only' };
   if (!r.levels.length) return { ok: false, error: `No ${STRIKE.size} m maps on this server for strike` };
   return { ok: true, rules: r };
 }

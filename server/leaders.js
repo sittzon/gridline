@@ -8,6 +8,7 @@
 // history.js: their rounds, 400 days kept); all time over every map from the profiles' running totals. Boards are
 // kept a little while (they're summed from files).
 import { xpOf, levelOf, rankOf } from '../shared/ranks.js';
+import { isOwnMap } from '../shared/levels.js';
 import { tagOf, PID } from './profiles.js';
 
 const DAY = 86400000, KEEP_MS = 30000;
@@ -34,7 +35,7 @@ export function createLeaders({ history, profiles, now = () => Date.now() }) {
       if (!s.pid) continue;
       for (const r of s.rounds || []) {
         if (r.joined && r.joined < from && r.left < from) continue;
-        if (map && String(r.level) !== map) continue;
+        if (isOwnMap(r.level) || (map && String(r.level) !== map)) continue;   // (players' own maps count nowhere)
         if (cls != null && mainClass(r) !== cls) continue;
         const t = by.get(s.pid) ?? blank(s.pid);
         if (!t.name || s.end >= (t.at || 0)) { t.name = s.name; t.at = s.end; }
@@ -83,7 +84,7 @@ export function createLeaders({ history, profiles, now = () => Date.now() }) {
       const list = [...by.values()].filter((x) => x.rounds >= min).sort((x, y) => value[sort](y) - value[sort](x) || y.rounds - x.rounds);
       // the maps there are rounds of in the window, for the page's choice (their names from the rounds' records)
       const names = new Map();
-      for (const r of history.rounds(from)) if (r.level != null && !names.has(String(r.level))) names.set(String(r.level), r.levelName || String(r.level));
+      for (const r of history.rounds(from)) if (r.level != null && !isOwnMap(r.level) && !names.has(String(r.level))) names.set(String(r.level), r.levelName || String(r.level));
       cache.set(key, all = { at: t, list, maps: [...names].map(([k, name]) => ({ key: k, name })) });
       if (cache.size > 64) cache.delete(cache.keys().next().value);
     }

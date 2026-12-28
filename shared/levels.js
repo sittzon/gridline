@@ -330,9 +330,11 @@ export const LEVEL_RULES = { tickets: [50, 1000], bots: [0, 64] };
 // and its own strike settings (saved.strike, each optional, whole numbers; absent: STRIKE's): the attackers' bombers in
 // reserve, how many may be up at once, the seconds between take-offs and the round's clock in seconds (Game.strikeRule)
 export const STRIKE_RULES = { reserve: [1, 40], inAir: [1, 6], sortie: [0, 120], secs: [180, 3600] };
-const SAVED_KEY = /^map:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+// (a player's own map on a server, server/own-maps.js, is a saved map with its owner's mark behind the name: map:my-island~k3v9q0x7ab)
+const SAVED_KEY = /^map:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?(?:~[a-z0-9]{10})?$/;
 export const isSavedMap = (key) => typeof key === 'string' && SAVED_KEY.test(key);
-export const savedMapName = (key) => key.slice(4).split('-').filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+export const isOwnMap = (key) => isSavedMap(key) && key.includes('~');
+export const savedMapName = (key) => key.slice(4).split('~')[0].split('-').filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
 
 // Canonical keys keep a terrain seed and a base map using that seed distinguishable on the wire.
 // A level key: a seed (its biome from the seed), "seed@biome" (that seed's land in the named biome, e.g.

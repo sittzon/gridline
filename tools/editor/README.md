@@ -115,19 +115,43 @@ editor over it. The same `client.js`, and the same document, model, checks and b
 module worker of the page (`browser-worker.js`) instead of a process: `browser.js` starts it, hands the game a stand-in
 for its socket (`BF.watchLocal`, `net.local`) and gives `client.js` its calls (`self.GL_LOCAL`).
 
-- **The game's server is only asked for its saved maps**, to start from (`GET /maps/saved/<slug>.glmap`, those a match can
-  be made on). Nothing is sent to it, and a map made here can't be played in a match yet: Play it is left out.
+- **The game's server is asked for its saved maps**, to start from (`GET /maps/saved/<slug>.glmap`, those a match can be
+  made on), and keeps the player's own if they want it to: next section. Nothing goes to it until they ask.
 - **Maps stay in the browser** (`browser-store.js`, an IndexedDB `gridline-editor`: `<slug>.glmap`, `<slug>.glproject`, and
   `.kept`, the work since the last save, written 0.7 s after each edit - a closed page takes its worker with it, with no time
   left to write - and gone on with the next time). A browser may clear what a page keeps (Safari after a week without a
   visit): `Download` gives a `.glproject`, `Open a file` takes one or a `.glmap` back, this editor's own files too.
 - **Each browser rounds its own way** (CLAUDE.md, "The map is the server's"), so a project is believed there when its map
-  comes out `alike` (numbers within 1e-9), not only to the byte. A server that is to play one has to build it itself.
+  comes out `alike` (numbers within 1e-9), not only to the byte. That's between browsers; a server plays the finished map it's
+  sent, as it plays any saved one. A project in a file of its own says where its vehicles stand (`stood`), as opening one
+  beside its saved map learns from the map.
 - **Its files are served apart** (`STATIC_APART` in `server/static-files.js`, `apart` in `fieldkit/server/static.js`): under
   `/@<build>/`, found by following the imports from the entries, in neither the page's import map nor the service worker's
   list, so only who opens the editor downloads them (~360 KB, and 0.5-0.7 MB for a server's map). **So nothing it imports
   may import a `node:` module** (`test/browser-editor.test.js`, `test/server.test.js`), and files there import each other by
   relative address; `client.js`, `view.js` and `thumbs.js` take the page's own modules by their absolute ones.
+
+## Maps on the server, and in a match
+
+**Play in a match** saves the map (in the browser, under its name), sends it to the server and makes a private match on it
+(`/#make=<level key>`, `MAKE_ON_LOAD` in `public/js/main.js`): friends join with the code. **Save to server** only sends it,
+so it can be opened from another device under *Yours on this server*. `public/js/own-maps.js` asks, `server/own-maps.js` answers.
+
+- **Whose it is:** every request is signed with the player's profile, as a join is (`GET /api/maps/challenge`, then
+  `POST /api/maps?do=list|save|open|remove`). A map's level key is `map:<slug>~<mark>`; the mark is the owner's, random, kept
+  in their profile record here, and goes along to a new code. Only the owner lists, opens, replaces or deletes one.
+- **What's sent:** the finished map and the project (~0.6-0.8 MB gzipped). The server looks the map over in a thread of its
+  own with a limit on its time and memory (`server/own-maps-worker.js`): the saved maps' check (`server/mapcheck.js`, a closed
+  schema), then five seconds of play with bots, the scenery past its edge and, at 600 m, both strike bases: ~0.4-0.9 s and
+  ~120 MB on an M1 Pro. The project is only kept, for its owner. (Building the map again from the project on the server was
+  tried: 4-6 s and 200-300 MB each, for the same check at the end.)
+- **Where:** `maps/` in the profiles' folder (`PROFILES_DIR`), so on the volume that has to last anyway. 12 maps a player,
+  300 in all (`OWN_MAPS`; 0 turns it off; ~2.5 MB each on disk). Without profiles there are none.
+- **Played in private matches alone**, chosen by the owner alone (somebody else who comes to command the match keeps the map
+  it has); chosen in a public match lobby, the match turns private. In no list, no random draw. **Rounds on one count toward
+  no level, record or leaderboard.**
+- **Tried again and again:** a match its maker made earlier ends as they make the next if everybody has left it; one friends
+  still play goes on beside it.
 
 ## Not done
 

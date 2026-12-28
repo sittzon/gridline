@@ -22,7 +22,7 @@ import { Game, sanitizeName } from './game.js';
 import { parseRules, gameOptions, rulesBots } from './rules.js';
 import { C, S, Writer, Reader, readHello, writeLongStr, JOIN, MATCH_FLAG, writeMatchRules } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, TEAM_NAMES } from '../shared/constants.js';
-import { levelDefinition, parseLevelKey, isSavedMap, levelLabel } from '../shared/levels.js';
+import { levelDefinition, parseLevelKey, isSavedMap, isOwnMap, levelLabel } from '../shared/levels.js';
 import { strikeLevel } from './strike.js';
 
 const RULE_KEYS = ['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers', 'mode'];   // what the commander may change in the match lobby
@@ -50,6 +50,7 @@ export const DEFAULT_CAPS = {
   emptyMs: 120000,     // a player-made match (or a house match beyond the first) with no humans this long ends
   perIp: 1,            // player-made matches open per address
   createsPerIp: 3, createWindow: 600000,   // matches made per address in this many ms
+  ownCreates: 20,      // ... and on maps of the player's own (nothing to generate, and a map being made is tried often)
   codeFails: 10, codeWindow: 60000, codeBlock: 600000,   // wrong codes per address a minute, then refused this long
 };
 const SWEEP_TICKS = 60;
@@ -57,12 +58,13 @@ const SWEEP_TICKS = 60;
 export class Lobby {
   // idleMs: a match nobody has been connected to (no player's socket, no viewer) for this long stops being stepped until
   // someone connects - bots, clock and weather wait where they were - so an empty server idles (0: always stepped)
-  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null, mapsDir = null, idleMs = 0, history = null, profiles = null } = {}) {
+  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null, mapsDir = null, idleMs = 0, history = null, profiles = null, ownMaps = null } = {}) {
     this.idleMs = idleMs;
     this.history = history;   // play sessions on disk (server/history.js): each match's humans joining and leaving
     this.profiles = profiles;   // players' profiles (server/profiles.js): this server's id, which a profile's proof is bound to
     this.serverId = profiles?.serverId ?? randomBytes(12).toString('base64url');
     this.friends = profiles ? new Friends({ lobby: this, profiles, log }) : null;   // who's whose friend, and where they are (server/friends.js)
+    this.ownMaps = ownMaps;   // players' own maps (server/own-maps.js): a private match may be made on one by its owner
     this.mapsDir = mapsDir;   // saved maps (maps/<slug>.glmap) a match may be made on: any there, read when chosen
     this.maps = maps;
     this.log = log;
@@ -80,7 +82,7 @@ export class Lobby {
   }
 
   // a running Game as a match of this lobby (it must use the lobby's map store)
-  add(game, { house = false, isPublic = true, code = null, rules = null, name = null, ip = null } = {}) {
+  add(game, { house = false, isPublic = true, code = null, rules = null, name = null, ip = null, maker = null } = {}) {
     if (game.maps !== this.maps) throw new Error('a match plays from the lobby’s map store');
     const id = this.nextId++;
     if (!isPublic && !code) code = this.newCode();
@@ -88,7 +90,7 @@ export class Lobby {
     const match = {
       id, game, house, public: house || isPublic, code: house || isPublic ? null : code, rules,
       name: name || (house ? (houses ? `Open battle ${houses + 1}` : 'Open battle') : `Match ${id}`),
-      ip, created: Date.now(), faults: [], emptySince: 0,
+      ip, maker, created: Date.now(), faults: [], emptySince: 0,
     };
     this.matches.set(id, match);
     game.onSession = (kind, p, why) => this.history?.session(kind, p, match, why);
@@ -102,10 +104,10 @@ export class Lobby {
     if (!house) {   // a player-made match has a match commander (server/commands.js): the lobby's part of their commands
       game.commandable = true;
       game.matchHooks = {
-        setPublic: (on) => { match.public = on; if (!on && !match.code) match.code = this.newCode(); if (on) match.code = null; this.announce(match); return match.code; },
+        setPublic: (on) => { if (on && game.levels.some(isOwnMap)) return null; match.public = on; if (!on && !match.code) match.code = this.newCode(); if (on) match.code = null; this.announce(match); return match.code; },
         newCode: () => { if (match.public) return null; match.code = this.newCode(); this.announce(match); return match.code; },
         end: (reason) => this.end(match, reason),
-        setRules: (c) => this.setRules(match, c),
+        setRules: (c, by) => this.setRules(match, c, by),
       };
     }
     return match;
@@ -125,29 +127,32 @@ export class Lobby {
 
   // a player-made match from its rules (JSON text, or an object from the admin route). ip: who asked (null: the
   // admin, outside the per-address limits). -> { ok, match } | { ok: false, error }
-  async createFromRules(text, { ip = null, name = '' } = {}) {
+  async createFromRules(text, { ip = null, name = '', pid = '' } = {}) {
     const house = this.house;
     if (!house) return { ok: false, error: 'The server has no battle running' };
-    const loaded = await this.loadSavedFor(text);   // (saved maps chosen: read and checked off the loop first)
+    const loaded = await this.loadSavedFor(text, pid);   // (saved maps chosen: read and checked off the loop first)
     if (!loaded.ok) return loaded;
-    const parsed = parseRules(text, this.levelView());
+    const parsed = parseRules(text, this.levelView(loaded.own));
     if (!parsed.ok) return parsed;
-    const r = parsed.rules, now = Date.now(), c = this.caps;
+    const r = parsed.rules, now = Date.now(), c = this.caps, own = r.levels.some(isOwnMap);
+    // one they made before and everybody has left is over (it would stand two minutes first); one others still play goes on, and doesn't
+    // stand in the way of another try of a map they're making
+    if (ip !== null) for (const m of [...this.matches.values()]) if (m.ip === ip && m.maker === pid && ![...m.game.players.values()].some((p) => !p.bot && p.conn)) this.end(m, 'Its maker made another match');
     if (this.matches.size + this.building >= c.matches) return { ok: false, error: 'The server runs as many matches as it can: join one' };
     if (this.building >= c.builds) return { ok: false, error: 'The server is busy making matches: try again in a moment' };
     if (this.botsWanted() + rulesBots(r) > c.bots) return { ok: false, error: 'Too many bots on the server: try fewer, or none' };
     if (ip !== null) {
-      if ([...this.matches.values()].filter((m) => m.ip === ip).length >= c.perIp) return { ok: false, error: 'You already have a match open' };
-      const times = (this.created.get(ip) || []).filter((t) => now - t < c.createWindow);
-      if (times.length >= c.createsPerIp) return { ok: false, error: 'Too many matches made: try again later' };
-      times.push(now); this.created.set(ip, times);
+      if ([...this.matches.values()].filter((m) => m.ip === ip).length >= c.perIp + (own ? 1 : 0)) return { ok: false, error: 'You already have a match open' };
+      const of = own ? `${ip} own` : ip, times = (this.created.get(of) || []).filter((t) => now - t < c.createWindow);
+      if (times.length >= (own ? c.ownCreates : c.createsPerIp)) return { ok: false, error: 'Too many matches made: try again later' };
+      times.push(now); this.created.set(of, times);
     }
     const who = sanitizeName(name);
     this.building++;
     try {
       const base = this.houseOptions ?? { seedMax: house.game.seedMax, savedMaps: house.game.savedMaps, dayMinutes: 24, startHour: 15.5 };
       const match = await this.create(gameOptions(r, base), {
-        isPublic: r.public, rules: r, ip, name: who ? `${who}’s match` : null,
+        isPublic: r.public, rules: r, ip, maker: pid, name: who ? `${who}’s match` : null,
       });
       this.log(`[lobby] match #${match.id} made${ip ? ` by ${who || 'Soldier'} (${ip})` : ' by the admin'}: ${match.public ? 'public' : 'private'}, ${r.levels.length} map${r.levels.length > 1 ? 's' : ''}, bots ${r.bots}`);
       return { ok: true, match };
@@ -160,7 +165,7 @@ export class Lobby {
   // c: any of public, maps, roundsToWin, bots, botDifficulty, maxPlayers; the rest stay as they are. Checked as a new
   // match's are (parseRules, the server's bot cap); a new first map is built in a worker before it's played, as at
   // create. -> Promise of { ok, msg, say } | { ok: false, error }
-  async setRules(match, c) {
+  async setRules(match, c, by = null) {
     const g = match.game, waiting = () => g.phase === 2 && !(g.phaseTimer > 0);
     if (!waiting()) return { ok: false, error: 'The match has started: its settings stay as they are' };
     if (match.ruling) return { ok: false, error: 'Still changing the last setting' };
@@ -168,13 +173,15 @@ export class Lobby {
     for (const k of RULE_KEYS) if (c[k] !== undefined) raw[k] = c[k];
     if (!Object.keys(raw).length) return { ok: false, error: 'Nothing to change' };
     const merged = { public: match.public, maps: cur.maps, roundsToWin: cur.roundsToWin, bots: cur.bots, botDifficulty: Math.round(g.botDifficulty * 100), maxPlayers: cur.maxPlayers, mode: cur.mode ?? 'conquest', ...raw };
+    // a map of the player's own goes with a private match: chosen while the match is public, it's private from then on
+    if (Array.isArray(raw.maps) && raw.maps.some((k) => isOwnMap(parseLevelKey(k))) && raw.public === undefined) { merged.public = false; if (match.public) raw.public = false; }
     if (cur.hour !== undefined) merged.hour = cur.hour;
     if (cur.weather !== undefined) merged.weather = cur.weather;
     match.ruling = true; g.rulesBusy = true;   // (START waits: commands.js - pressed while its new map was built, the countdown had begun and the old map played)
     try {
-      const loaded = await this.loadSavedFor(merged);   // (saved maps chosen: read and checked off the loop first)
+      const loaded = await this.loadSavedFor(merged, by?.pid, g.levels);   // (saved maps chosen: read and checked off the loop first)
       if (!loaded.ok) return loaded;
-      const parsed = parseRules(merged, this.levelView());
+      const parsed = parseRules(merged, this.levelView(loaded.own));
       if (!parsed.ok) return parsed;
       const r = parsed.rules, newMode = r.mode !== (cur.mode ?? 'conquest'), newMaps = newMode || JSON.stringify(r.maps) !== JSON.stringify(cur.maps);   // (another mode: strike keeps to the big maps, so the rotation is drawn again)
       if (!newMaps) r.levels = cur.levels;   // (random again: the same draw)
@@ -209,21 +216,37 @@ export class Lobby {
 
   // the saved maps a new match's rules name, read and checked in a worker (library.js) unless read already and the file
   // is unchanged, into the server's saved maps (one Map, shared by every match): then parseRules accepts them
-  async loadSavedFor(text) {
-    if (!this.mapsDir) return { ok: true };
+  // pid: who asks: a map of a player's own is read for its owner alone, or where the match has it already (had: its levels). own: those
+  async loadSavedFor(text, pid = '', had = []) {
+    const own = new Set();
+    if (!this.mapsDir && !this.ownMaps) return { ok: true, own };
     let raw = text;
-    if (typeof text === 'string') { try { raw = JSON.parse(text); } catch { return { ok: true }; } }   // (parseRules says what's wrong)
+    if (typeof text === 'string') { try { raw = JSON.parse(text); } catch { return { ok: true, own }; } }   // (parseRules says what's wrong)
     const keys = Array.isArray(raw?.maps) ? raw.maps.map((m) => (typeof m === 'string' || typeof m === 'number' ? parseLevelKey(m) : null)).filter((k) => isSavedMap(k)) : [];
-    if (!keys.length) return { ok: true };
-    const there = new Set(savedMapsIn(this.mapsDir).map((m) => m.key)), saved = this.house.game.savedMaps;
+    if (!keys.length) return { ok: true, own };
+    const there = new Set(this.mapsDir ? savedMapsIn(this.mapsDir).map((m) => m.key).filter((k) => !isOwnMap(k)) : []), saved = this.house.game.savedMaps;
     for (const key of new Set(keys)) {
-      if (!there.has(key)) continue;   // (not a file there: parseRules refuses it, unless loaded at start)
+      if (isOwnMap(key)) {
+        const owned = this.ownMaps?.owns(pid, key);
+        if (!owned && !had.includes(key)) continue;   // (parseRules refuses it, as one that isn't there)
+        own.add(key);
+        if (!owned) continue;   // (the match's already: played on as it is)
+      } else if (!there.has(key)) continue;   // (not a file there: parseRules refuses it, unless loaded at start)
+      const dir = isOwnMap(key) ? this.ownMaps.dir : this.mapsDir;
       const known = saved.get(key);
-      if (known && (!known.stamp || known.stamp === savedMapStamp(key, this.mapsDir))) continue;
-      try { saved.set(key, await readSavedMapOffThread(key, { dir: this.mapsDir })); this.log(`[maps] ${key} read for a new match`); }
-      catch (e) { return { ok: false, error: e.message.replace(this.mapsDir, 'maps') }; }
+      if (known && (!known.stamp || known.stamp === savedMapStamp(key, dir))) { known.asked = Date.now(); continue; }
+      try { saved.set(key, { ...await readSavedMapOffThread(key, { dir }), asked: Date.now() }); this.log(`[maps] ${key} read for a new match`); }
+      catch (e) { return { ok: false, error: e.message.replace(dir, 'maps') }; }
     }
-    return { ok: true };
+    return { ok: true, own };
+  }
+
+  // the players' own maps no match plays on any more, let go of (~2 MB each); one just asked for is about to be
+  dropOwn(now) {
+    const saved = this.house?.game.savedMaps, used = new Set();
+    if (!saved) return;
+    for (const { game } of this.matches.values()) for (const k of [game.map.level, ...game.levels]) used.add(k);
+    for (const [k, m] of saved) if (isOwnMap(k) && !used.has(k) && !(now - m.asked < 60000)) saved.delete(k);
   }
 
   // GET /maps/saved/<slug>.glmap: a saved map a match can be made on, as it would be played, for the level editor in a player's page to
@@ -239,10 +262,11 @@ export class Lobby {
     return this.maps.send(req, res, m.file, 'no-cache', headers);
   }
 
-  // what this server plays, as the house match knows it (seed ceiling, saved maps): for checking rules
-  levelView() {
+  // what this server plays, as the house match knows it (seed ceiling, saved maps): for checking rules. own: the players' own maps
+  // whoever asks may choose (loadSavedFor)
+  levelView(own = new Set()) {
     const g = this.house.game;
-    return { allowed: (k) => g.levelAllowed(k), info: (k) => g.levelInfo(k), seedMax: g.seedMax, saved: [...g.savedMaps.keys()], rotation: [...g.levels] };
+    return { allowed: (k) => (isOwnMap(k) ? own.has(k) && g.savedMaps.has(k) : g.levelAllowed(k)), info: (k) => g.levelInfo(k), seedMax: g.seedMax, saved: [...g.savedMaps.keys()].filter((k) => !isOwnMap(k)), rotation: [...g.levels] };
   }
 
   get house() { for (const m of this.matches.values()) if (m.house) return m; return null; }
@@ -315,6 +339,7 @@ export class Lobby {
     for (const [ip, until] of this.blocked) if (until <= now) this.blocked.delete(ip);
     for (const [ip, t] of this.codeFails) if (!t.some((x) => now - x < this.caps.codeWindow)) this.codeFails.delete(ip);
     for (const [ip, t] of this.created) if (!t.some((x) => now - x < this.caps.createWindow)) this.created.delete(ip);
+    this.dropOwn(now);
     this.ensureHouse();
   }
   ensureHouse() {
@@ -388,7 +413,7 @@ export class Lobby {
       } else if (join.kind === JOIN.CREATE) {
         if (viewer) return this.kick(ws, 'Viewers can’t make a match');
         if (this.humans() >= this.caps.humans) return this.kick(ws, 'Server is full');
-        const made = await this.createFromRules(join.rules, { ip, name: h.name });
+        const made = await this.createFromRules(join.rules, { ip, name: h.name, pid: h.pid });
         if (!made.ok) return this.kick(ws, made.error);
         if (!ws.open) return;   // gone while it was made: the empty match ends by itself
         match = made.match; creator = true;
@@ -403,7 +428,7 @@ export class Lobby {
   levelOf(p, match) {
     if (!p?.pid || !this.profiles) return 0;
     const rec = this.profiles.get(p.pid), t = { score: rec?.score || 0, wins: rec?.wins || 0, medals: rec?.medals || 0 };
-    for (const r of this.history?.sessionRounds(p, match) ?? []) { t.score += r.score || 0; t.wins += r.result === 'win' ? 1 : 0; t.medals += r.medals || 0; }
+    for (const r of this.history?.sessionRounds(p, match) ?? []) { if (isOwnMap(r.level)) continue; t.score += r.score || 0; t.wins += r.result === 'win' ? 1 : 0; t.medals += r.medals || 0; }
     return levelOf(xpOf(t));
   }
   // every human's level again as a round ends (the roster shows it); a level gained is told to them
@@ -495,9 +520,9 @@ export class Lobby {
   levelChoices() {
     const g = this.house?.game;
     if (!g) return { levels: [], seedMax: 0 };
-    const keys = [...new Set([...g.levels, ...g.savedMaps.keys()])];
+    const keys = [...new Set([...g.levels, ...g.savedMaps.keys()])].filter((k) => !isOwnMap(k));
     const levels = keys.map((k) => { const i = g.levelInfo(k); return { key: i.key, name: i.name, biome: i.biome, size: i.size ?? 400 }; });   // (size: strike keeps to the big maps)
-    if (this.mapsDir) for (const m of savedMapsIn(this.mapsDir)) if (!keys.includes(m.key)) levels.push({ key: m.key, name: m.name, biome: null, saved: true, size: null });   // (read when a match is made on it: its size not known yet)
+    if (this.mapsDir) for (const m of savedMapsIn(this.mapsDir)) if (!keys.includes(m.key) && !isOwnMap(m.key)) levels.push({ key: m.key, name: m.name, biome: null, saved: true, size: null });   // (read when a match is made on it: its size not known yet)
     return { levels, seedMax: g.seedMax };
   }
 

@@ -59,6 +59,12 @@ const calls = {
   },
   async keep() { keep(); await store.settled(); return { ok: true }; },   // (the page is being left)
   project() { return { ok: true, name: session.doc.slug ?? 'untitled', bytes: session.doc.project(true) }; },   // (a file of it, to keep or hand over)
+  sendable(b) {   // (for the game's server: the finished map and what it's made from)
+    session.current(b);
+    const { doc } = session;
+    if (doc.built.wrong) throw new Refused(`it can’t be played: ${doc.built.wrong}`);
+    return { ok: true, map: doc.built.bytes, project: doc.project(true) };
+  },
   trialmap(b) {
     session.current(b);
     const { doc } = session;

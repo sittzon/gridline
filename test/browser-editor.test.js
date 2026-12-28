@@ -11,6 +11,7 @@ import { decodeMap, encodeMap } from '../shared/mapfile.js';
 import { checkMap } from '../server/mapcheck.js';
 import { alike } from '../tools/editor/document.js';
 import { Doc } from '../tools/editor/disk.js';
+import { checkOwnMap } from '../server/own-maps.js';
 
 const ROOT = new URL('../', import.meta.url);
 // a worker of the page's, in a thread of Node's: self.onmessage / postMessage, and an IndexedDB that keeps its files in a Map handed in
@@ -110,6 +111,20 @@ test('in the browser: a map out as a file and in again, and what isn’t one ref
     }
     assert.equal((await page.call('state')).hash, e.hash, 'what was open still is');
   } finally { await page.close(); }
+});
+
+test('in the browser: what goes to the server is a map it takes, and a project that opens as the same map on another device', async () => {
+  const page = new Page(), other = new Page();
+  try {
+    await Promise.all([page.start({ seed: 3 }), other.start({ seed: 1 })]);
+    const e = await page.call('edit', flagMove(await page.call('state'), 2)), m = await page.call('sendable', { rev: e.rev });
+    assert.equal(m.ok, true, m.error);
+    assert.equal((await page.call('sendable', { rev: e.rev - 1 })).code, 'stale');
+    const kept = await checkOwnMap(m.map, 'map:my-land~aaaaaaaaaa');
+    assert.equal(decodeMap(kept.map).name, 'My Land');
+    const o = await other.call('open', { what: { bytes: new Uint8Array(m.project), name: 'your copy on the server' }, discard: true });
+    assert.equal(o.ok, true, o.error); assert.equal(o.hash, e.hash);
+  } finally { await page.close(); await other.close(); }
 });
 
 test('in the browser: no room, or no database at all, is said', async () => {

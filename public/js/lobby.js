@@ -110,8 +110,9 @@ export class LobbyScreen {
 
   // ---- making a match: with the server's default rules (server/rules.js DEFAULT_RULES); its maker commands it and
   // sets the rules in the match lobby before starting it
-  create() {
+  // (rules: a map from the level editor, to be played in a private match at once: main.js MAKE_ON_LOAD)
+  create(rules = {}) {
     this.message('Making the match…');
-    this.h.deploy({ kind: JOIN.CREATE, rules: {} });
+    this.h.deploy({ kind: JOIN.CREATE, rules });
   }
 }

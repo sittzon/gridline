@@ -57,7 +57,7 @@ import {
 import { SLING as CARGO, liftY, containerUnder } from '/shared/sling.js';
 import { writeTarget, writeRadarHead, targetSig, floorOf } from './targets.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep, springTo } from '/fieldkit/core/math.js';
-import { levelLabel } from '/shared/levels.js';
+import { levelLabel, isOwnMap } from '/shared/levels.js';
 import { devFlag, hasDevFlag } from './devflags.js';
 import { passPath, jumpTime, dropLine } from '/shared/flyover.js';
 import { writeCanopy, canopyMeshes, CANOPY_DOWN } from './canopy.js';
@@ -11689,7 +11689,7 @@ const lobbyMap = $('#lobbyMap'), lobbyBlur = $('#lobbyBlur');
 const lobby = new LobbyScreen({
   watched: () => (net.spectate ? net.match : null),
   watch: (id, dir) => switchWatch(id, dir),   // the title's viewer watches this match now: loaded in the background, then pushed in
-  deploy(join) { net.join = join; start(); },
+  deploy(join) { G.joinWant = join; start(); },
   back: () => closeLobby(),
 });
 function openLobby() {
@@ -11838,7 +11838,7 @@ hud.onSound = (k) => audio.ui(k);   // (the round-end card's numbers counting, a
 // The XP bar on the round-end card (hud.js xpHtml): where we stood when we first joined this server - its record of our
 // profile, /api/profile, which counts finished sessions - plus the rounds this page has seen end since, each worth what
 // the server counts it (shared/ranks.js xpOf: score, a win, the medals). No bar without a profile record here (a server
-// keeping none: our roster level is 0).
+// keeping none: our roster level is 0), nor for a round on a player's own map, which counts for nothing (server/own-maps.js).
 const xpTrack = { base: null, asked: false, gained: 0, rounds: new Map() };
 function askXpBase() {
   if (xpTrack.asked) return;
@@ -11850,7 +11850,7 @@ function askXpBase() {
     .then((d) => { if (Number.isFinite(d?.record?.standing?.xp)) xpTrack.base = d.record.standing.xp; else if (d?.kept && !d.record) xpTrack.base = 0; }).catch(() => { xpTrack.asked = false; });   // ({ kept, record }: no record yet, a new profile here)
 }
 function roundXp() {
-  if (xpTrack.base == null || !G.summary || G.winner < 0 || !G.roster.get(G.myId)?.level) return null;
+  if (xpTrack.base == null || !G.summary || G.winner < 0 || isOwnMap(map.level) || !G.roster.get(G.myId)?.level) return null;
   let r = xpTrack.rounds.get(G.round);
   if (!r) {
     const S = G.summary;
@@ -11894,6 +11894,7 @@ async function start() {
   if (fsWant && !document.fullscreenElement) enterFullscreen();   // best effort, never in the way of connecting
   if (G.spectating && G.snapA) G.holdView = performance.now();   // the title was live: keep its last frame up while Deploy connects
   G.spectating = false;
+  if (G.joinWant) { net.join = G.joinWant; G.joinWant = null; }   // (only now: while the graphics came in, the match being watched had put itself there, S.MATCH, and Create match joined that one)
   net.connect(name);
   setTimeout(() => { $('#play').disabled = false; }, 2000);
 }
@@ -12012,6 +12013,9 @@ if (PLAY_ON_LOAD) {
   if (m) music.resume(Number(m[1]), Number(m[2]));
   history.replaceState(null, '', location.pathname + location.search);
 }
+// (#make=<level key>: from the level editor, a private match on the map the player just put on the server; server/own-maps.js)
+const MAKE_ON_LOAD = !APP_HOME && !EDITOR && /^#make=(map:[a-z0-9~-]{1,60})$/.exec(location.hash)?.[1];
+if (MAKE_ON_LOAD) history.replaceState(null, '', location.pathname + location.search);
 // the title screen watches the live battle over a viewer connection (no slot, no team); Deploy swaps it for a real join
 function startSpectating() {
   if (APP_HOME || (EDITOR && !net.local) || G.inGame || G.spectating || net.state !== 'idle' || document.hidden) return;
@@ -12035,7 +12039,8 @@ startSpectating();
   const wind = typeof s.wind === 'number' ? ` · WIND ${Math.round(s.wind)} m/s` : '';
   $('#mapLine').textContent = `SHEET ${levelLabel(s.level ?? s.seed ?? 1337)} · ${hh} · ${sky}${wind}`;
   if (G.round === null && typeof s.time === 'number') { G.menuHour = s.time; G.env.time = s.time; G.env.rain = rain; G.env.cloud = cloud; G.env.wet = rain; }
-  if (PLAY_ON_LOAD) openLobby();
+  if (PLAY_ON_LOAD || MAKE_ON_LOAD) openLobby();
+  if (MAKE_ON_LOAD) lobby.create({ public: false, maps: [MAKE_ON_LOAD] });
 }).catch(() => { $('#serverInfo').textContent = APP_HOME ? 'Not connected to a server' : 'Server offline — retrying…'; if (!map && !EDITOR) offlineWorld(); });
 // (the map generator is loaded for this alone: every player had been sent it, a sixth of the game's code, and it never ran)
 async function offlineWorld() { const { createMap } = await import('/shared/mapgen.js'); if (!map) initWorld(1337, null, createMap); }

@@ -100,6 +100,7 @@
   <link rel="modulepreload" href="/js/leafspray.js">
   <link rel="modulepreload" href="/js/mapimage.js">
   <link rel="modulepreload" href="/js/medals.js">
+  <link rel="modulepreload" href="/js/own-maps.js">
   <link rel="modulepreload" href="/js/roadtex.js">
   <link rel="modulepreload" href="/js/roomlight.js">
   <link rel="modulepreload" href="/js/shaders.js">
@@ -286,7 +287,7 @@
           <label>Visibility<select id="mrPublic"><option value="1">Public: in the list</option><option value="0">Private: joined by code</option></select></label>
           <label>Mode<select id="mrMode"><option value="conquest">Conquest</option><option value="strike">Strike</option></select></label>
           <label>Maps<select id="mrMaps"><option value="rotation">Default rotation</option><option value="random">Random</option><option value="list">Other</option></select></label>
-          <div id="mrMapList" hidden><div class="maps"></div><div class="seedRow"><input id="mrSeed" type="number" min="1" placeholder="Seed" aria-label="Seed"><button id="mrAddSeed" class="ghost">Add seed</button></div></div>
+          <div id="mrMapList" hidden><div class="maps"></div><div class="seedRow"><input id="mrSeed" type="number" min="1" placeholder="Seed" aria-label="Seed"><button id="mrAddSeed" class="ghost">Add seed</button></div><p id="mrOwnNote" hidden>A player’s own map: the match is private, and rounds on it don’t count toward levels or leaderboards.</p></div>
           <label>Rounds to win<select id="mrRounds"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
           <label>Bots<select id="mrBots"><option value="fill">Fill open places</option><option value="none">None</option><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="24">24</option></select></label>
           <label>Bot skill <input id="mrSkill" type="range" min="0" max="100" step="5"></label>

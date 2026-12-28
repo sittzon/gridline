@@ -79,7 +79,7 @@
 .ico { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; display: block; }
 
 #ed-panel .head { display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 2px 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
-#ed-panel h1 { margin: 0; font-size: 17px; letter-spacing: .1em; font-weight: 600; overflow-wrap: anywhere; grid-column: 1; }
+#ed-panel h1 { margin: 0; font-size: 16px; letter-spacing: .03em; font-weight: 600; overflow-wrap: anywhere; grid-column: 1; }
 #ed-panel .status { grid-column: 1 / -1; font: 11px/1.5 var(--font); letter-spacing: .03em; color: var(--dim); }
 #ed-panel .status .changed { color: var(--accent); }
 #ed-panel .status .wrong { color: var(--danger); }

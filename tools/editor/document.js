@@ -204,7 +204,8 @@ export class Doc {
   }
   // the document as one project file (open's `bytes` takes it back); unsaved: named and dated, as the work kept is
   project(named = false) {
-    return encodeMap({ ...PROJECT, origin: this.origin, base: decodeMap(this.base.bytes), edits: structuredClone(this.edits), ...(named && { slug: this.slug ?? '', name: this.built.data.name, time: Date.now() }) });
+    // (stood: where its vehicles stand now. A project opened beside its saved map learns that from the map: openBase)
+    return encodeMap({ ...PROJECT, origin: this.origin, base: decodeMap(this.base.bytes), edits: structuredClone(this.edits), ...(named && { slug: this.slug ?? '', name: this.built.data.name, time: Date.now(), stood: structuredClone(this.built.data.vehicleSpawns) }) });
   }
   recoverable() {
     try {
@@ -235,6 +236,7 @@ export class Doc {
       if (P?.format !== PROJECT.format || P.version !== PROJECT.version) throw new Error('not a project this editor reads');
       slug = P.slug && isSavedMap(`map:${P.slug}`) ? P.slug : null; now = slug && this.store.read(slug, 'map');
       if (now) try { stood = decodeMap(now).vehicleSpawns; } catch { /* the saved map can't be read: the work kept still can */ }
+      if (Array.isArray(P.stood)) stood = P.stood;
       base = encodeMap(P.base); { const b = openBase(base, stood); edits = upToDate(b, readEdits(b, P.edits)); }   // (unsaved work needn't make a map that's been saved: made as edits are now)
     } catch (e) { throw new Refused(`the work kept can’t be read: ${e.message}`); }
     this.begin(base, { origin: readOrigin(P.origin), edits, slug, disk: own && now ? this.store.hash(now) : null, note: note(P), stood });

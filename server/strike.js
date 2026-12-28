@@ -7,10 +7,11 @@ import { STRIKE } from '../shared/constants.js';
 export const attackerFor = (round, seed) => ((round - 1) + (seed & 1)) % 2;
 
 // the level a strike round is built from: the level with that round's defenders' base laid out on it
-// (shared/gen/base.js; MapFiles.build), a map of its own under '<key>!strike<team>'
+// (shared/gen/base.js; MapFiles.build), a map of its own under '<key>!strike<team>' - a saved map's with its hash, or one saved again
+// had been played as it was before (MapStore keeps what it built by key)
 export function strikeLevel(info, round) {
   const team = 1 - attackerFor(round, info.seed);
-  return { key: `${info.key}!strike${team}`, strike: team, def: info, seed: info.seed, name: info.name, biome: info.biome, size: info.size };
+  return { key: `${info.key}!strike${team}${info.hash ? `@${info.hash.slice(0, 12)}` : ''}`, strike: team, def: info, seed: info.seed, name: info.name, biome: info.biome, size: info.size };
 }
 
 // Phase 1's targets: the buildings nearest the defenders' HQ (STRIKE.targets of them within STRIKE.reach m; at

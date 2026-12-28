@@ -34,7 +34,7 @@ import { Environment } from './environment.js';
 import { Wildfire, FIRE } from './wildfire.js';
 import { Barrels } from './barrels.js';
 import { BARREL } from '../shared/barrels.js';
-import { BASE_MAPS, levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
+import { BASE_MAPS, levelDefinition, parseLevelKey, isSavedMap, isOwnMap } from '../shared/levels.js';
 import { MapStore } from './map-store.js';
 import { biome } from '../shared/biomes.js';
 import { SKIRT, outsideCombat } from '../shared/skirt.js';
@@ -223,7 +223,7 @@ export class Game {
   // one of the KEPT_SEEDS
   levelAllowed(key) {
     const k = parseLevelKey(key);
-    if (isSavedMap(k)) return this.savedMaps.has(k);
+    if (isSavedMap(k)) return this.savedMaps.has(k) && (!isOwnMap(k) || !!this.levels?.includes(k));   // (a player's own: in the match it was chosen for alone)
     if (!this.seedMax) return true;
     if (k === null) return false;
     const n = typeof k === 'number' ? k : k.includes('@') ? Number(k.split('@')[0]) : null;

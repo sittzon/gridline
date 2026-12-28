@@ -1,12 +1,17 @@
 // The level editor in a player's own browser (/?editor; public/js/early.js puts this into the game's page): the editor's page
 // (client.js) with its server in a worker beside it (browser-worker.js) instead of a process on one's own machine. The maps stay in
-// this browser; all that's asked of the game's server is its saved maps, to start from.
+// this browser. The game's server is asked for its saved maps, to start from, and keeps the player's own if they want it to: to be
+// played in a private match, and opened again on another device (server/own-maps.js, under their profile).
 //
-// self.GL_LOCAL, for client.js: call(name, body) -> the answer; served: [{ slug, name }], the server's maps; exit(); lasting: whether
-// this browser keeps anything
+// self.GL_LOCAL, for client.js: call(name, body) -> the answer; served: [{ slug, name }], the server's maps; own: [{ key, slug, name,
+// time }], the player's own there; send(rev, slug, replace) / unsend(key) / play(key); exit(); lasting: whether this browser keeps anything
 import { apart } from '/fieldkit/client/pwa.js';
+import { ownMaps } from '/js/own-maps.js';
 
 const LAST = 'gl.editor.last';   // the map that was open: opened again the next time
+const SENT = 'gl.editor.sent';   // { level key: time }: the server's copies this browser put there or opened, so its next replaces them unasked
+const sent = () => { try { return JSON.parse(localStorage.getItem(SENT)) || {}; } catch { return {}; } };
+const note = (key, time) => { try { localStorage.setItem(SENT, JSON.stringify({ ...sent(), [key]: time })); } catch { /* none kept: it asks */ } };
 const line = (text) => { const el = document.querySelector('#loading span'); if (el) el.textContent = text; };
 const failed = (why) => { document.documentElement.classList.add('loading'); line(`The level editor couldn’t start: ${why}`); console.error(`[editor] ${why}`); };
 const until = async (ok) => { while (!ok()) await new Promise((r) => setTimeout(r, 50)); };
@@ -66,18 +71,37 @@ function trial(m) {
   });
 }
 const local = self.GL_LOCAL = {
-  served: [], lasting: true,
+  served: [], own: [], lasting: true,
+  async refreshOwn() { const r = await ownMaps('list'); if (r.ok) local.own = r.maps; return r; },
+  // the map as it is, onto the server (replace: over a copy the player said may go)
+  async send(rev, slug, replace = null) {
+    const m = await ask({ t: 'call', name: 'sendable', body: { rev } });
+    if (!m.ok) return m;
+    const there = local.own.find((o) => o.slug === slug);
+    const r = await ownMaps('save', { slug, replace: replace ?? (there && sent()[there.key]) }, [m.map, m.project]);
+    if (r.ok) { note(r.map.key, r.map.time); local.own = [r.map, ...local.own.filter((o) => o.key !== r.map.key)]; }
+    return r;
+  },
+  async unsend(key) { const r = await ownMaps('remove', { key }); if (r.ok) local.own = r.maps; return r; },
+  async play(key) { await local.keep(); location.href = `/#make=${key}`; },   // (main.js MAKE_ON_LOAD)
   async call(name, body = {}) {
     if (name === 'trial') { const m = await ask({ t: 'call', name: 'trialmap', body }); return m.ok ? trial(m) : m; }
     if (name === 'open' && body.what?.served !== undefined) {
       try { body = { ...body, what: await serverMap(body.what.served) }; } catch (e) { return { ok: false, error: e.message }; }
+    }
+    if (name === 'open' && body.what?.own !== undefined) {
+      const o = local.own.find((m) => m.key === body.what.own), r = o ? await ownMaps('open', { key: o.key }) : { error: 'that map isn’t on the server any more' };
+      if (!r.ok) return { ok: false, error: r.error };
+      note(o.key, o.time);
+      body = { ...body, what: { bytes: r.bytes, name: 'your copy on the server' } };
     }
     const out = await ask({ t: 'call', name, body });
     if (out.ok && (name === 'open' || name === 'save' || name === 'remove')) try { if (out.slug) localStorage.setItem(LAST, out.slug); else localStorage.removeItem(LAST); } catch { /* none kept */ }
     if (out.ok && name === 'save') navigator.storage?.persist?.().catch(() => {});   // (asked not to be cleared when the device runs short: the browser may say no)
     return out;
   },
-  async exit() { await Promise.race([ask({ t: 'call', name: 'keep' }), new Promise((r) => setTimeout(r, 3000))]); location.href = '/'; },
+  keep: () => Promise.race([ask({ t: 'call', name: 'keep' }), new Promise((r) => setTimeout(r, 3000))]),
+  async exit() { await local.keep(); location.href = '/'; },
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden) ask({ t: 'call', name: 'keep' }); });
 
@@ -103,5 +127,6 @@ try {
   local.lasting = s.lasting; local.note = twice ? 'The level editor is open in another tab too: only the unsaved work of the one you changed last is kept' : s.error;
   await until(() => window.BF);
   window.BF.watchLocal({ socket: () => new Socket(), map: (hash) => ask({ t: 'file', hash }) });
-  await import('./client.js');
+  await Promise.all([import('./client.js'), local.refreshOwn()]);
+  dispatchEvent(new Event('gl-own-maps'));
 } catch (e) { failed(e.message); }

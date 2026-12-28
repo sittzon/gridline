@@ -13,7 +13,8 @@ import { Lobby } from './lobby.js';
 import { runCommand } from './commands.js';
 import { ensureAdminToken } from './admin-token.js';
 import { TICK_RATE } from '../shared/constants.js';
-import { BASE_MAPS } from '../shared/levels.js';
+import { BASE_MAPS, isOwnMap } from '../shared/levels.js';
+import { createOwnMaps, OWN_MAPS } from './own-maps.js';
 import { loadSavedMaps, readSavedMap, savedMapsIn, MAPS_DIR } from './library.js';
 import { createTelemetry } from './telemetry.js';
 import { DEFAULT_ROTATION } from './rotation.js';   // (server/rotation.js: which maps, and why)
@@ -94,7 +95,10 @@ const idleMs = Math.max(0, Number(env.IDLE_PAUSE ?? 15)) * 1000;
 const profiles = createProfiles({ dir: env.PROFILES_DIR || join(ROOT, 'profiles'), enabled: env.PROFILES !== '0', log });
 const history = createHistory({ dir: env.HISTORY_DIR || join(ROOT, 'history'), enabled: env.HISTORY !== '0', log, onFinish: (s) => profiles.record(s) });
 profiles.prune(); setInterval(() => profiles.prune(), 86400000).unref();
-const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir, idleMs, history, profiles });
+// players' own maps, from the level editor in their browser (server/own-maps.js): beside the profiles, so on the same volume. OWN_MAPS: how
+// many in all (default 300; 0 off)
+const ownMaps = createOwnMaps({ dir: join(env.PROFILES_DIR || join(ROOT, 'profiles'), 'maps'), profiles, all: Number(env.OWN_MAPS ?? OWN_MAPS.all), log });
+const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir, idleMs, history, profiles, ownMaps });
 const leaders = createLeaders({ history, profiles });   // the leaderboards (server/leaders.js): /api/leaders   // (any saved map in maps/ can be chosen for a new match)
 const game = (() => { try { return new Game({ ...houseOptions, maps: lobby.maps }); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
 lobby.add(game, { house: true });
@@ -149,7 +153,7 @@ function statsFor(id) {
   const game = match.game, m = process.memoryUsage();
   return [200, { ...game.info(), ...loop.live(), match: lobby.summary(match, true), matches: [...lobby.matches.values()].map((x) => lobby.summary(x, true)), lobbyHumans: lobby.humans(), sockets: sockets.count(), viewers: game.spectators.size,
     rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.levelInfo(game.nextLevel).seed,
-    levels: game.levels, nextLevel: game.nextLevel, baseMaps: BASE_MAPS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
+    levels: game.levels, nextLevel: game.nextLevel, baseMaps: BASE_MAPS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...[...game.savedMaps.values()].filter((m) => !isOwnMap(m.key)), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
     spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), tags: Object.fromEntries([...game.players.values()].filter((p) => p.pid).map((p) => [p.id, tagOf(p.pid)])), protocol: game.info().version, env: game.env.admin(), telemetry: telemetry.state(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) }];
 }
 
@@ -196,8 +200,14 @@ function playersFor(q = null) {
   return { enabled: profiles.enabled, players };
 }
 
-// ---- presence for another server's page (the desktop app), proven as a join is (server/profiles.js checkProof)
+// ---- a request a profile signs for, as it does a join: a nonce from here, good once and for a minute, and its signature of it
+// (server/profiles.js checkProof). For presence and for players' own maps
 const presenceNonces = new Map(), presenceHits = new Map();   // nonce -> until; address -> [times]
+function proven({ pid, nonce, sig } = {}) {
+  const until = presenceNonces.get(nonce);
+  presenceNonces.delete(nonce);
+  return !!until && until >= Date.now() && checkProof(pid, lobby.serverId, nonce, typeof sig === 'string' ? Buffer.from(sig, 'base64url') : null);
+}
 function presenceChallenge() {
   const t = Date.now();
   for (const [k, until] of presenceNonces) if (until < t) presenceNonces.delete(k);
@@ -206,6 +216,7 @@ function presenceChallenge() {
   presenceNonces.set(nonce, t + 60000);
   return { server: lobby.serverId, nonce };
 }
+// ---- presence for another server's page (the desktop app)
 function presenceRoute(req, res) {
   const ip = ipOf(req), t = Date.now(), hits = (presenceHits.get(ip) || []).filter((x) => t - x < 60000);
   if (hits.push(t) > 30) return sendJson(res, 429, { error: 'slow down' });
@@ -215,14 +226,47 @@ function presenceRoute(req, res) {
   req.on('data', (d) => { body += d; if (body.length > 2048) req.destroy(); });
   req.on('end', () => {
     let q; try { q = JSON.parse(body); } catch { return sendJson(res, 400, { error: 'bad request' }); }
-    const until = presenceNonces.get(q?.nonce);
-    presenceNonces.delete(q?.nonce);
-    const sig = typeof q?.sig === 'string' ? Buffer.from(q.sig, 'base64url') : null;
-    if (!until || until < Date.now() || !checkProof(q.pid, lobby.serverId, q.nonce, sig)) return sendJson(res, 403, { error: 'not proven' });
+    if (!proven(q ?? {})) return sendJson(res, 403, { error: 'not proven' });
     const fr = lobby.friends;
     const friends = fr ? fr.view(q.pid, fr.online()).friends.filter((f) => f.on).map((f) => ({ name: f.name, tag: f.tag, on: f.on, matchName: f.matchName ?? null, team: f.team ?? null, squad: f.squad ?? null })) : [];
     return sendJson(res, 200, { friends }, SECURITY_HEADERS);
   });
+}
+
+// ---- players' own maps (server/own-maps.js; public/js/own-maps.js asks): GET .../challenge -> { ok, server, nonce }, then POST
+// /api/maps?do=list|save|open|remove with the profile's signature in the headers; save's body is the project, open answers with it
+const mapHits = new Map(), sending = new Set();   // address -> [times]; the addresses sending one now
+async function mapsRoute(req, res, q) {
+  const say = (status, o) => { if (!res.writableEnded) sendJson(res, status, o, SECURITY_HEADERS); }, no = (status, error) => { req.resume(); say(status, { ok: false, error }); };
+  if (!ownMaps.enabled) return no(200, 'This server keeps no players’ maps');
+  if (req.method === 'GET') return say(200, { ok: true, ...presenceChallenge() });
+  if (req.method !== 'POST') return no(405, 'POST');
+  const ip = ipOf(req), t = Date.now(), hits = (mapHits.get(ip) || []).filter((x) => t - x < 60000), h = req.headers, pid = h['x-gridline-pid'];
+  hits.push(t); mapHits.set(ip, hits);
+  if (mapHits.size > 5000) mapHits.delete(mapHits.keys().next().value);
+  if (hits.length > 40) return no(429, 'Too many requests: try again in a minute');
+  if (!proven({ pid, nonce: h['x-gridline-nonce'], sig: h['x-gridline-sig'] })) return no(403, 'Could not check your profile: try again');
+  if (profiles.movedTo(pid)) return no(403, 'This profile code was replaced by a newer one: use your new code');
+  const what = q.get('do'), key = q.get('key') ?? '';
+  if (what === 'list') { req.resume(); return say(200, ownMaps.list(pid)); }
+  if (what === 'remove') { req.resume(); return say(200, ownMaps.remove(pid, key)); }
+  if (what === 'open') {
+    req.resume();
+    const file = await ownMaps.open(pid, key);
+    if (!file) return no(404, 'There’s no such map of yours on this server');
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Encoding': 'gzip', 'Content-Length': file.length, 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+    return res.end(file);
+  }
+  if (what !== 'save') return no(400, 'do: list, save, open or remove');
+  // (held in memory while they come in: one at a time from an address, a few in all)
+  if (Number(h['content-length']) > OWN_MAPS.body) return no(413, 'It’s too big');
+  if (sending.has(ip) || sending.size > OWN_MAPS.waiting) return no(429, 'The server is busy with other maps: try again in a moment');
+  sending.add(ip);
+  const parts = []; let size = 0;
+  try {
+    for await (const d of req) { size += d.length; if (size > OWN_MAPS.body) { say(413, { ok: false, error: 'It’s too big' }); return req.destroy(); } parts.push(d); }
+  } finally { sending.delete(ip); }
+  say(200, await ownMaps.save(pid, q.get('slug') ?? '', new Uint8Array(Buffer.concat(parts)), Number(q.get('replace')) || null));
 }
 
 function handleRequest(req, res) {
@@ -275,6 +319,7 @@ function handleRequest(req, res) {
   // the asker's mutual friends on this server now, where they are (none hidden)
   if (pathname === '/api/presence/challenge' && req.method === 'GET') return sendJson(res, 200, presenceChallenge(), SECURITY_HEADERS);
   if (pathname === '/api/presence' && req.method === 'POST') return presenceRoute(req, res);
+  if (pathname === '/api/maps' || pathname === '/api/maps/challenge') return void mapsRoute(req, res, new URL(req.url, 'http://x').searchParams).catch((e) => { log(`[maps] a request failed: ${e.message}`); if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Something went wrong on the server' }, SECURITY_HEADERS); });
   if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list(), ...lobby.levelChoices() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes), and the maps a match can be made on
   const saved = /^\/maps\/saved\/([a-z0-9-]{1,40})\.glmap$/.exec(pathname);   // (one of its saved maps, for the level editor on a player's page: tools/editor/browser.js)
   if (saved) return lobby.serveSaved(req, res, saved[1], SECURITY_HEADERS);

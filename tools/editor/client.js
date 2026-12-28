@@ -229,16 +229,19 @@ function open(what, discard = false) {
     overlook();
   });
 }
-function save(replace = null) {
+// the name to save it under. In the browser any will do: "My Island" is my-island
+const typedName = () => { const t = slugIn.value.trim(); return LOCAL ? t.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-+|-+$/g, '') : t; };
+function save(replace = null, then = null) {
   return serial(async () => {
-    const typed = slugIn.value.trim(), slug = LOCAL ? typed.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) : typed;   // (there any name will do: "My Island" is my-island)
+    const slug = typedName();
     if (LOCAL && !slug) return say('Give it a name first', true);
     const out = await call('save', { rev: S.rev, slug, replace });
-    if (out.code === 'exists') return say(`${out.error}. Replace it?`, true, [['Replace it', () => save(out.replace)], ['Cancel', null]]);
+    if (out.code === 'exists') return say(`${out.error}. Replace it?`, true, [['Replace it', () => save(out.replace, then)], ['Cancel', null]]);
     if (!out.ok) return say(out.error, true);
     adopt(out);
     catalog = await call('catalog'); fillOpen();
     slugIn.value = slug;
+    if (then) return void setTimeout(then);
     say(LOCAL ? `Saved in this browser as ${slug}` : `Saved maps/${slug}.glmap. A server plays it with LEVELS=map:${slug}`);
   });
 }
@@ -263,7 +266,7 @@ const slider = (parent, id, label, min, max, step, value, unit = '') => {
 const thumbs = import('./thumbs.js');   // (drawn in the page once the game's meshes are in)
 const pic = (fn) => thumbs.then((T) => fn(T)).catch(() => null);
 
-const mapBox = drawer('map', 'Map', LOCAL ? 'Start from new land or one of the server’s maps. What you save stays in this browser: download a copy to keep it safe or give it to someone.' : 'Start from a seed, open a saved map, save, or play it.');
+const mapBox = drawer('map', 'Map', LOCAL ? 'Start from new land or one of the server’s maps. What you save stays in this browser. Play it with friends in a private match, or save it to the server to open it on another device.' : 'Start from a seed, open a saved map, save, or play it.');
 const seedIn = el('input', { id: 'ed-seed', type: 'number', min: 0, placeholder: 'seed', value: '1' });
 const biomeIn = el('select', { id: 'ed-biome' }), sizeIn = el('select', { id: 'ed-size' });
 row(mapBox, seedIn, biomeIn, sizeIn);
@@ -273,22 +276,40 @@ button('New map from seed', () => {
 }, mapBox, 'ed-new', 'wide');
 const openIn = el('select', { id: 'ed-open' });
 const openRow = row(mapBox, openIn);
-button('Open', () => { const [kind, v] = openIn.value.split(':'); if (v) open({ [kind]: v }); }, openRow, 'ed-open-go');
+button('Open', () => { const at = openIn.value.indexOf(':'), kind = openIn.value.slice(0, at), v = openIn.value.slice(at + 1); if (v) open({ [kind]: v }); }, openRow, 'ed-open-go');
 el('div', { className: 'rule' }, mapBox);
 const slugIn = el('input', { id: 'ed-slug', placeholder: 'file name', maxLength: 40, spellcheck: false });
 const saveRow = row(mapBox, slugIn);
-button('Save', () => save(), saveRow, 'ed-save', 'primary');
+button('Save', () => save(), saveRow, 'ed-save', LOCAL ? '' : 'primary');
 // in the browser: a map out as a file and in again (a browser may clear what a page keeps), and one taken out of it
 const fileIn = el('input', { id: 'ed-file', type: 'file', accept: '.glproject,.glmap', hidden: true, async onchange() {
   const f = this.files[0]; this.value = '';
   if (f) open({ bytes: new Uint8Array(await f.arrayBuffer()), name: f.name });
 } }, mapBox);
 if (LOCAL) {
-  const r = row(mapBox);
-  button('Download', download, r, 'ed-download').title = 'the map as it is now, with everything you’ve done to it, as a file';
-  button('Open a file', () => fileIn.click(), r, 'ed-file-go');
-  button('Delete', () => removeSaved(), r, 'ed-delete').title = 'takes this map’s saved copy out of the browser';
+  button('Play in a match', () => toServer(true), mapBox, 'ed-match', 'wide primary').title = 'a private match on this map: friends join with its code. Rounds on a map of your own don’t count toward your level';
+  const r = row(mapBox), r2 = row(mapBox);
+  button('Save to server', () => toServer(false), r, 'ed-send').title = 'a copy under your profile: open it on any device you play on';
+  button('Delete', () => removeSaved(), r, 'ed-delete').title = 'takes this map out of the browser, or off the server';
+  button('Download', download, r2, 'ed-download').title = 'the map as it is now, with everything you’ve done to it, as a file';
+  button('Open a file', () => fileIn.click(), r2, 'ed-file-go');
 }
+// onto the game's server, under the player's profile; and into a private match on it
+function toServer(play, replace = null) {
+  if (S.dirty || !S.slug || typedName() !== S.slug) return save(null, () => toServer(play, replace));   // (saved here first, under its name)
+  const slug = S.slug;
+  return serial(async () => {
+    say('Sending it to the server…');
+    const out = await LOCAL.send(S.rev, slug, replace);
+    if (out.code === 'exists') return say(`${out.error}. Replace it?`, true, [['Replace it', () => toServer(play, out.replace)], ['Cancel', null]]);
+    if (!out.ok) return say(out.error, true);
+    fillOpen();
+    if (!play) return say(`${out.map.name} is on the server too: open it from any device you play on`);
+    say('Making the match…');
+    return LOCAL.play(out.map.key);
+  });
+}
+addEventListener('gl-own-maps', () => { if (catalog) fillOpen(); });
 function download() {
   return serial(async () => {
     const out = await call('project');
@@ -298,16 +319,16 @@ function download() {
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   });
 }
-function removeSaved(sure = false) {
-  const slug = S.slug;
-  if (!slug) return say('This map isn’t saved in the browser', true);
-  if (!sure) return say(`Delete ${slug} from this browser? It can’t be brought back.`, true, [['Delete it', () => removeSaved(true)], ['Cancel', null]]);
+function removeSaved(from = null) {
+  const slug = S.slug, there = LOCAL.own.find((o) => o.slug === slug);
+  if (!slug) return say('This map isn’t saved anywhere', true);
+  if (!from) return say(`Delete ${slug}? It can’t be brought back.`, true, [...(catalog.maps.includes(slug) ? [['From this browser', () => removeSaved('here')]] : []), ...(there ? [['From the server', () => removeSaved('there')]] : []), ['Cancel', null]]);
   return serial(async () => {
-    const out = await call('remove', { slug });
+    const out = from === 'there' ? await LOCAL.unsend(there.key) : await call('remove', { slug });
     if (!out.ok) return say(out.error, true);
-    adopt(out);
-    catalog = await call('catalog'); fillOpen();
-    say(`${slug} is deleted. What’s open is still here, unsaved.`);
+    if (from === 'here') { adopt(out); catalog = await call('catalog'); }
+    fillOpen();
+    say(from === 'there' ? `${slug} is off the server` : `${slug} is deleted. What’s open is still here, unsaved.`);
   });
 }
 // the game's fog and haze over the view (off by default: in the editor the far side of the map should be as plain as the near)
@@ -585,6 +606,7 @@ function fillOpen() {
   if (catalog.recover) el('option', { value: 'autosave:1', textContent: `Recover unsaved work: ${catalog.recover.name} (${new Date(catalog.recover.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` }, openIn);
   const own = LOCAL && catalog.maps.length ? el('optgroup', { label: 'Saved in this browser' }, openIn) : openIn;
   for (const slug of catalog.maps) el('option', { value: `slug:${slug}`, textContent: slug }, own);
+  if (LOCAL?.own.length) { const g = el('optgroup', { label: 'Yours on this server' }, openIn); for (const m of LOCAL.own) el('option', { value: `own:${m.key}`, textContent: m.name }, g); }
   if (LOCAL?.served.length) { const g = el('optgroup', { label: 'This server’s maps' }, openIn); for (const m of LOCAL.served) el('option', { value: `served:${m.slug}`, textContent: m.name }, g); }
   if (!LOCAL) for (const l of catalog.levels) el('option', { value: `level:${l.key}`, textContent: `${l.name} (base)` }, openIn);
   if (biomeIn.options.length) return;
