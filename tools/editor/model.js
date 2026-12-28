@@ -154,8 +154,9 @@ function readAirdrop(v, bound) {
   if (!Array.isArray(v) || v.length !== 2) refuse('airdrop: a route for each side, or none');
   const out = v.map((r, team) => {
     if (r === null) return null;
-    const end = (p) => (Array.isArray(p) && p.length === 2 ? [Math.round(number(p[0], 'x')), Math.round(number(p[1], 'z'))] : refuse('airdrop: { from: [x, z], to: [x, z], agl, left } or null'));
-    const q = { from: end(r?.from), to: end(r?.to), agl: Math.round(number(r.agl, 'airdrop height', PASS.aglLeast, PASS.aglMost)), left: r.left === true }, why = dropFault(q, bound);
+    const end = (p) => (Array.isArray(p) && p.length === 2 ? [Math.round(number(p[0], 'x')), Math.round(number(p[1], 'z'))] : refuse('airdrop: { from: [x, z], to: [x, z], agl, left, via: [[x, z], ...] } or null'));
+    if (r?.via !== undefined && !Array.isArray(r.via)) end(null);
+    const q = { from: end(r?.from), to: end(r?.to), agl: Math.round(number(r.agl, 'airdrop height', PASS.aglLeast, PASS.aglMost)), left: r.left === true, ...(r.via?.length && { via: r.via.slice(0, PASS.viaMost + 1).map(end) }) }, why = dropFault(q, bound);
     return why ? refuse(`${['Vael', 'Kessar'][team]}’s airdrop: ${why}`) : q;
   });
   return out.some(Boolean) ? out : null;

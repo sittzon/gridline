@@ -1130,7 +1130,7 @@ void main(){
 // it's through if the page is left meanwhile, so there it's drawn by several (renderer.js BoxParts), each with the materials of one
 // of these alone (MAT's numbers) and only the instances of them. Every material is in exactly one (test/instances.test.js). On a GTX 1080
 // PC a part with no material takes 0.65 s, 24 and 0 0.7 more, 8 0.5, 3, 16 and 19 0.4, the others under 0.3: 1.3-2.5 s a part
-export const BOX_PARTS = [[0, 1, 8, 16, 18], [2, 3, 17, 21, 25], [11, 19, 24, 27], [4, 5, 6, 9, 12, 13, 14, 15, 26, 29, 30, 31, 33], [7, 10, 20, 22, 23, 28, 32, 34]];
+export const BOX_PARTS = [[0, 1, 8, 16, 18], [2, 3, 17, 21, 25], [11, 19, 24, 27], [4, 5, 6, 9, 12, 13, 14, 15, 26, 29, 30, 31, 33, 35], [7, 10, 20, 22, 23, 28, 32, 34]];
 export const boxPart = (mats) => {
   let lo = 0, hi = 0; for (const m of mats) if (m < 32) lo |= 1 << m; else hi |= 1 << (m - 32);
   return `#define B_PART\n#define B_LO ${lo & 0x7fffffff}\n#define B_HI ${hi}\n#define B_MASK uvec2(${lo >>> 0}u, ${hi}u)\n`;
@@ -1292,7 +1292,7 @@ void main(){
 #endif
   // Emissive surfaces and vehicle glass do not use the sun shadow.
   float sun = 1.0;
-  if (mat != 7 && mat != 10) sun = shadowAt(wp, n);
+  if (mat != 7 && mat != 10) sun = shadowAt(mat == 35 ? wp + uSunDir * 1.6 : wp, n);   // (a canopy's fabric lets the sun through: looked for from over it, its own shadow is left out)
   // one way out, so fog, the sun and the point lights are compiled once (Direct3D inlines every call): a branch that
   // isn't lit like the rest sets outC / outA (alpha, premultiplied) and skips the common lighting
   vec3 outC = vec3(0.0), emit = vec3(0.0); float outA = -1.0;
@@ -1527,6 +1527,19 @@ void main(){
     alb *= 0.82 + 0.22 * vnoise(q.xy * 11.0 + q.z * 5.0) + 0.08 * vnoise(q.zy * 40.0);
     alb = mix(alb, vec3(0.16, 0.13, 0.09), smoothstep(0.55, 0.85, vnoise(q.xz * 3.0 + 7.0)) * 0.45);
     spec = 0.02; gloss = 8.0;
+  }
+#endif
+#if HAS(35)
+  else if (mat == 35) { // a parachute canopy (canopy.js): thin fabric between sewn ribs, creased where it's gathered to them, the sun shining through
+    vec3 q = vLocal - 0.5;   // (x across the cell, z along its chord)
+    float rx = abs(q.x), wpx = length(dLx) + length(dLy), rib = smoothstep(0.462 - wpx, 0.485, rx) * 0.03 / (0.03 + wpx), near = smoothstep(0.02, 0.004, wpx);   // (a seam under a pixel wide: as much fainter)
+    float crease = (vnoise(vec2(q.z * 34.0 + vInfo * 5.3, q.x * 2.5)) - 0.5) * smoothstep(0.12, 0.5, rx);
+    float tape = near * smoothstep(0.007 + wpx, 0.004, min(abs(q.z + 0.34), min(abs(q.z + 0.1), abs(q.z - 0.12)))) * step(q.y, 0.0);   // (bands across it where the lines are sewn on)
+    alb *= (0.9 + 0.16 * vnoise(q.xz * vec2(5.0, 9.0) + vInfo * 3.1)) * (1.0 + crease * 0.5) * (1.0 - 0.07 * near * step(0.5, fract(q.x * 60.0)) - 0.07 * near * step(0.5, fract(q.z * 60.0)));
+    alb *= 1.0 - max(rib * 0.42, tape * 0.22);
+    n = normalize(n + vec3(uSunDir.z, 0.0, -uSunDir.x) * crease * 0.55 + (vnoise(q.xz * 7.0 + vInfo) - 0.5) * 0.16);
+    emit = mix(vec3(dot(alb, vec3(0.3, 0.6, 0.1))), alb, 0.7) * 0.6 * uSunColor * max(-dot(n, uSunDir), 0.0) * sun * 0.75 * (1.0 - max(rib * 0.7, tape * 0.35)) * vAO;
+    spec = 0.05; gloss = 14.0;
   }
 #endif
 #if HAS(33)

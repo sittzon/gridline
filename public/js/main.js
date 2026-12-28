@@ -59,7 +59,8 @@ import { writeTarget, writeRadarHead, targetSig, floorOf } from './targets.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep, springTo } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { devFlag, hasDevFlag } from './devflags.js';
-import { passPath, jumpTime } from '/shared/flyover.js';
+import { passPath, jumpTime, dropLine } from '/shared/flyover.js';
+import { writeCanopy, canopyMeshes, CANOPY_DOWN } from './canopy.js';
 import { carrierAt, carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
 import { DAM } from '/shared/dam.js';
 import { ROCKET } from '/shared/rocket.js';
@@ -549,7 +550,7 @@ async function streamDetail() {
 // installs a pack's meshes, one pack at a time (the streamed ones and the scenery's lazy ones share the queue)
 let installing = Promise.resolve();
 function installPack(meshes) {
-  installing = installing.then(async () => meshesMoved(await renderer.installMeshes(meshes)));
+  installing = installing.then(async () => meshesMoved(await renderer.installMeshes(MESH.chute_cell === undefined ? { ...meshes, ...canopyMeshes() } : meshes)));   // (the parachute's, made here, go in with the first)
   return installing;
 }
 // meshes moved to better levels (installMeshes' names): what was cached with the old ones is redone. The buildings'
@@ -4510,8 +4511,7 @@ function killcamStep(kc, dt) {
 // edges of the view): a ram-air wing of nine cells in an arc, flying the way the soldier last looked when it opened and
 // turning after where they look, with its lines down to the shoulders. It bursts open over ~0.35 s from a streamer,
 // then breathes a little. Olive and sand cells, the centre one in the side's colour.
-const CHUTE_COL = [[0.33, 0.37, 0.27], [0.5, 0.45, 0.32]], CHUTE_LINE = [0.18, 0.18, 0.16];
-const chM = new Float32Array(16), chA = [0, 0, 0], chB = [0, 0, 0];
+const chM = new Float32Array(16);
 // The transport planes' passes (shared/flyover.js): each side's flies in over its HQ as a round starts, and while it's over
 // its drop zone the side may deploy from its ramp (AIRDROP_SPAWN). Its path is the map's; only when it set out is sent.
 // passAt(team, tick) -> { P, t } while that side's plane is in the air at that server tick (early: or still mustering, t < 0)
@@ -4538,7 +4538,7 @@ function airdropState() {
   }
   const jt = jumpTime(P, G.dropFrac);   // (where along the drop zone we jump: picked on the deploy map, hud.pickSpawnAt)
   const o = P.at(clamp(Math.max(t, jt), P.drop[0], P.drop[1]), G.airdrop?.at || {});
-  if (!P.line) { const a = P.at(P.drop[0]), b = P.at(P.drop[1]); P.line = [a.x, a.z, b.x, b.z]; }   // (the drop zone along its track, for the deploy map)
+  P.line ??= dropLine(P);   // (the drop zone along its track, for the deploy map)
   return (G.airdrop = { x: o.x, y: o.y, z: o.z, wait: Math.max(0, jt - t), at: o, line: P.line, call, muster: !call && t < 0 });
 }
 // the airship over the battlefield, or there within SHIP_JUMP.soon s: either side may deploy from it (game.js airshipOpen) -> where it is,
@@ -4910,9 +4910,7 @@ function drawParadrop(eye, dt) {
         if (d > 2400) continue;
         const body = PARA_BODY[team];
         if (j.down >= 0) {   // down: the canopy collapsed on the ground beside him as he gathers it in
-          const k1 = Math.min(1, j.down / 2.5);
-          mat4.compose(chM, j.x + 3.5 * R.dir, j.y + 0.25 + (1 - k1) * 2.5, j.z, yaw, 0, 0, 1, 1, 1);
-          dyn.box(chM, 0, 0, 0, 7.5 - k1 * 3.5, 0.4 + (1 - k1) * 2, 2.6, MAST_TEAM[team] || CHUTE_COL[0], MAT.CLOTH);
+          if (j.down < CANOPY_DOWN) drawCanopy(j.x, j.y, j.z, yaw, 99, team, CH_NONE, j.down);
           if (j.down < P.stay - 6) { mat4.compose(chM, j.x, j.y + 0.9, j.z, yaw, Math.PI / 2, 0, 1, 1, 1); dyn.box(chM, 0, 0, 0, 0.5, 0.45, 1.75, body, MAT.CLOTH, SHAPE.CAP); }
           continue;
         }
@@ -5076,9 +5074,7 @@ function drawKites(eye, dt) {
       if (!q || Math.hypot(q.x - eye[0], q.y - eye[1], q.z - eye[2]) > 2000) continue;
       const body = PARA_BODY[team];
       if (q.down >= 0) {
-        const k1 = Math.min(1, q.down / 2.5);
-        mat4.compose(chM, q.x + S.wx * 3.5, q.y + 0.25 + (1 - k1) * 2.5, q.z + S.wz * 3.5, yaw, 0, 0, 1, 1, 1);
-        dyn.box(chM, 0, 0, 0, 2.6, 0.4 + (1 - k1) * 2, 7.5 - k1 * 3.5, MAST_TEAM[team] || CHUTE_COL[0], MAT.CLOTH);
+        if (q.down < CANOPY_DOWN) drawCanopy(q.x, q.y, q.z, yaw, 99, team, CH_NONE, q.down);
         mat4.compose(chM, q.x, q.y + 0.9, q.z, yaw, Math.PI / 2, 0, 1, 1, 1); dyn.box(chM, 0, 0, 0, 0.5, 0.45, 1.75, body, MAT.CLOTH, SHAPE.CAP);
         continue;
       }
@@ -6432,6 +6428,7 @@ function drawChutes(dt) {
     if (id === G.myId || !r.alive || !r.chute || r.veh >= 0) continue;
     r.chuteYaw = lerpAngle(r.chuteYaw ?? r.yaw, r.yaw, Math.min(1, dt * 1.2));
     drawCanopy(r.x, r.y, r.z, r.chuteYaw, G.time - (r.chuteAt || 0), r.team ?? 0, chutePull(r.yawDraw ?? r.yaw, r.chuteYaw, r.y - (map ? map.heightAt(r.x, r.z) : 0)));
+    chuteSeen(id, r.x, r.y, r.z, r.chuteYaw, G.time - (r.chuteAt || 0), r.team ?? 0);
   }
   const s = G.pred;
   if (G.inGame && G.alive && s.alive && s.chute === 2 && s.veh < 0) {
@@ -6442,13 +6439,15 @@ function drawChutes(dt) {
     const a = clamp(G.acc / DT, 0, 1), p = G.prev;
     const cy0 = lerp(p.y, s.y, a) + G.visOff[1], cx0 = lerp(p.x, s.x, a) + G.visOff[0], cz0 = lerp(p.z, s.z, a) + G.visOff[2];
     drawCanopy(cx0, cy0, cz0, G.chuteYaw, G.time - (G.chuteAt ?? -9), G.team, chutePull(input.yaw, G.chuteYaw, cy0 - (map ? map.heightAt(cx0, cz0) : 0)));
+    chuteSeen('me', cx0, cy0, cz0, G.chuteYaw, G.time - (G.chuteAt ?? -9), G.team);
   }
+  drawChutesDown();
   for (const d of window.BF?.debugSoldiers || []) if (d.chute && !(d.dead > 0)) {   // (dev: a debug soldier under one - the model lab's reel; chuteYaw its canopy's heading, chuteAt when it opened)
     drawCanopy(d.x, d.y, d.z, d.chuteYaw ?? d.yaw ?? 0, d.chuteAt === undefined ? 99 : G.time - d.chuteAt, d.team || 0, chutePull(d.yaw ?? 0, d.chuteYaw ?? d.yaw ?? 0, d.y - (map ? map.heightAt(d.x, d.z) : 0)));
   }
-  for (const d of window.BF?.debugChutes || []) {   // (dev: BF.debugChutes = [{ x, y, z, yaw, team, at }] - at: G.time it opened, else open)
+  for (const d of window.BF?.debugChutes || []) {   // (dev: BF.debugChutes = [{ x, y, z, yaw, team, at }] - at: G.time it opened, else open; age, pull, down: held at that)
     if (d.at === undefined) d.at = -99;
-    drawCanopy(d.x, d.y, d.z, d.yaw || 0, d.at < 0 ? 99 : G.time - d.at, d.team || 0, chutePull(d.look ?? d.yaw ?? 0, d.yaw || 0, d.y - (map ? map.heightAt(d.x, d.z) : 0)));
+    drawCanopy(d.x, d.y, d.z, d.yaw || 0, d.age ?? (d.at < 0 ? 99 : G.time - d.at), d.team || 0, d.pull ?? chutePull(d.look ?? d.yaw ?? 0, d.yaw || 0, d.y - (map ? map.heightAt(d.x, d.z) : 0)), d.down ?? -1);
   }
 }
 // the steering toggles' pull (m, [left, right]): the one on the side he's turning to (the canopy follows where he
@@ -6459,41 +6458,31 @@ function chutePull(yaw, chuteYaw, agl, out = chPull) {
   out[0] = Math.min(0.5, clamp(d / CH_PULL.turn, 0, 1) * CH_PULL.most + f); out[1] = Math.min(0.5, clamp(-d / CH_PULL.turn, 0, 1) * CH_PULL.most + f);
   return out;
 }
-// (its lines and toggles are 5 mm cords: 12-sided within CH_LINES[0] m of the camera, square to CH_LINES[1], not drawn
-// further off - under a tenth of a pixel - where a raid's ten jumpers had cost ~10k triangles of them, a phone's most)
-const CH_LINES = [14, 90];
-function drawCanopy(x, y, z, yaw, age, team, pull = CH_NONE) {
-  const open = clamp(age / 0.35, 0, 1), e = 1 - (1 - open) * (1 - open) * (1 - open);   // bursting open, fast then settling
-  const breathe = 1 + Math.sin(age * 2.3) * 0.02 * open, span = 0.25 + 0.75 * e;
-  const H = 1.6 + 4.2 * (0.35 + 0.65 * e), R = 4.4 * breathe;   // the wing's height over the feet; the arc's radius
-  const cy = Math.cos(yaw), sy = Math.sin(yaw), rx = cy, rz = -sy, fx = -sy, fz = -cy;   // right and forward, as the sim's
-  const N = 9, step = 0.21 * span, chord = 2.7 * (0.5 + 0.5 * e), ahead = 1.2;
-  const edge = [];
-  for (let i = 0; i < N; i++) {
-    const th = (i - (N - 1) / 2) * step, lx = Math.sin(th) * R, ly = (Math.cos(th) - 1) * R;
-    const px = x + rx * lx + fx * ahead, py = y + H + ly, pz = z + rz * lx + fz * ahead;
-    // a cell: 15 cm deep at its nose, thinning to a third of that at the trailing edge (local +z, aft: box's taper)
-    mat4.compose(chM, px, py, pz, yaw, -0.12, -th, 2 * R * Math.sin(step / 2) * 1.04, 0.15 * (0.4 + 0.6 * e), chord);
-    dyn.box(chM, 0, 0, 0, 1, 1, 1, i === (N - 1) / 2 ? MAST_TEAM[team] || CHUTE_COL[0] : CHUTE_COL[i & 1], MAT.CLOTH, SHAPE.BOX, 0, 0.65);
-    if (i === 0 || i === 2 || i === N - 3 || i === N - 1) edge.push([px - rx * Math.sin(th) * 0.07, py - Math.cos(th) * 0.07, pz - rz * Math.sin(th) * 0.07, i < N / 2 ? -1 : 1]);
+// The canopy itself (canopy.js) of whoever hangs under it at x, y, z (their feet). o: down, s since they touched down (it falls over)
+const CH = {};
+function drawCanopy(x, y, z, yaw, age, team, pull = CH_NONE, down = -1) {
+  const cam = renderer.camPos, fov = G.camFov || 1.36, d = cam ? Math.hypot(x - cam[0], y + 4 - cam[1], z - cam[2]) * Math.tan(fov / 2) / 0.81 : 0;   // (through a scope: as near as it looks)
+  CH.x = x; CH.y = y; CH.z = z; CH.yaw = yaw; CH.age = age; CH.team = team; CH.pull = pull; CH.d = d * (1 + cpu.level * 0.15); CH.px = d * 1.62 / (renderer.h || 1080); CH.down = down; CH.ground = down >= 0 && map ? chuteGround : null;
+  CH.deck = down >= 0 && map && y - map.heightAt(x, z) > 0.8 ? y : 0;   // (come down on a roof or a deck: it settles level with him there; in water, on the water)
+  const w = writerFor(x, y + 3, z, 9);
+  if (w) writeCanopy(w, CH);
+}
+const chuteGround = (x, z) => Math.max(CH.deck, map.heightAt(x, z));
+// those let go of as their soldiers touched down: over behind them and gathered in (`seen`: who hung under one a moment ago, by id)
+const chutesDown = [], chutesSeen = new Map();
+function chuteSeen(id, x, y, z, yaw, age, team) {
+  let q = chutesSeen.get(id); if (!q) chutesSeen.set(id, q = {});
+  q.x = x; q.y = y; q.z = z; q.yaw = yaw; q.age = age; q.team = team; q.at = G.time;
+}
+function drawChutesDown() {
+  for (const [id, q] of chutesSeen) if (q.at !== G.time) {   // (not under it this frame)
+    chutesSeen.delete(id);
+    if (G.time - q.at < 0.4 && q.age > 0.6 && map && q.y - map.heightAt(q.x, q.z) < 12) { q.t0 = q.at; chutesDown.push(q); if (chutesDown.length > (cpu.level >= 3 ? 3 : 8)) chutesDown.shift(); }
   }
-  const cam = renderer.camPos, far2 = cam ? (x - cam[0]) ** 2 + (y + H / 2 - cam[1]) ** 2 + (z - cam[2]) ** 2 : 0;
-  if (far2 > CH_LINES[1] ** 2) return;
-  const cord = far2 > CH_LINES[0] ** 2 ? SHAPE.BOX : SHAPE.CYL;
-  // the lines: from the underside of the outer and inner cells, front and back, to the risers at each shoulder
-  for (const [ex, ey, ez, side] of edge) for (const fb of [-0.9, 0.9]) {
-    chA[0] = ex + fx * fb * 0.5 * chord; chA[1] = ey; chA[2] = ez + fz * fb * 0.5 * chord;
-    chB[0] = x + rx * side * 0.27 + fx * 0.55; chB[1] = y + 1.72; chB[2] = z + rz * side * 0.27 + fz * 0.55;   // the riser's handle, held up ahead of the head: in first person the lines come down into the top of the view
-    rope(chA, chB, 0.005, CHUTE_LINE, MAT.CLOTH, cord);
-  }
-  for (const side of [-1, 1]) {   // the risers' toggles: a short strap and a handle at each
-    chA[0] = x + rx * side * 0.27 + fx * 0.55; chA[1] = y + 1.72; chA[2] = z + rz * side * 0.27 + fz * 0.55;
-    chB[0] = chA[0] + rx * side * 0.06; chB[1] = chA[1] + 0.32; chB[2] = chA[2] + rz * side * 0.06;
-    rope(chA, chB, 0.0055, CHUTE_LINE, MAT.CLOTH, cord);   // (round and fine: square straps read as blocks in the first-person view, a centimetre a pole)
-    const pl = pull[side > 0 ? 1 : 0];   // (pulled down to steer or flare: its line carried down with it)
-    if (pl > 0.005) { chB[0] = chA[0]; chB[1] = chA[1] - pl; chB[2] = chA[2]; rope(chA, chB, 0.0055, CHUTE_LINE, MAT.CLOTH, cord); chA[1] -= pl; }
-    chB[0] = chA[0]; chB[1] = chA[1] - 0.08; chB[2] = chA[2];
-    rope(chA, chB, 0.022, [0.5, 0.2, 0.1], MAT.CLOTH, SHAPE.CAP);   // the toggle: a grip to see and hold
+  for (let i = chutesDown.length - 1; i >= 0; i--) {
+    const q = chutesDown[i], t = G.time - q.t0;
+    if (t > CANOPY_DOWN || t < 0) { chutesDown.splice(i, 1); continue; }
+    drawCanopy(q.x, q.y, q.z, q.yaw, q.age + t, q.team, CH_NONE, t);
   }
 }
 // the soldiers as they were at the replay's moment (drawn in place of the live ones), and us

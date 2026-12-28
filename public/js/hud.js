@@ -1169,18 +1169,19 @@ export class Hud {
     const dz = g.airdrop?.line;
     this.dropLinePx = null;
     if (dz) {
-      const a = P(dz[0], g.map.heightAt(dz[0], dz[1]), dz[1]), b = P(dz[2], g.map.heightAt(dz[2], dz[3]), dz[3]);
-      if (a && b) {
-        this.dropLinePx = [a.x, a.y, b.x, b.y];   // (pickSpawnAt: a click along it picks where to jump)
-        const sel = this.selectedSpawn === AIRDROP_SPAWN, ang = Math.atan2(b.y - a.y, b.x - a.x);
+      const line = dz.map(([x, z]) => P(x, g.map.heightAt(x, z), z));   // (evenly along it: it curves)
+      if (line.every(Boolean)) {
+        this.dropLinePx = line;   // (pickSpawnAt: a click along it picks where to jump)
+        const b = line.at(-1), q = line.at(-2), m = line[line.length >> 1];
+        const sel = this.selectedSpawn === AIRDROP_SPAWN, ang = Math.atan2(b.y - q.y, b.x - q.x);
         ctx.strokeStyle = sel ? '#fff' : TEAM_CSS[g.team]; ctx.lineWidth = sel ? 3 : 2; ctx.setLineDash([8, 6]);
-        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
+        ctx.beginPath(); for (const p of line) ctx.lineTo(p.x, p.y); ctx.stroke(); ctx.setLineDash([]);
         ctx.fillStyle = ctx.strokeStyle; ctx.beginPath();
         ctx.moveTo(b.x + Math.cos(ang) * 9, b.y + Math.sin(ang) * 9);
         ctx.lineTo(b.x + Math.cos(ang + 2.5) * 9, b.y + Math.sin(ang + 2.5) * 9);
         ctx.lineTo(b.x + Math.cos(ang - 2.5) * 9, b.y + Math.sin(ang - 2.5) * 9); ctx.fill();
         ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
-        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - 12;
+        const mx = m.x, my = m.y - 12;
         ctx.strokeText('DROP ZONE', mx, my); ctx.fillStyle = '#fff'; ctx.fillText('DROP ZONE', mx, my);
       }
     }
@@ -1296,8 +1297,12 @@ export class Hud {
     const r = this.el.deployMap.getBoundingClientRect(), x = clientX - r.left, y = clientY - r.top;
     const L = this.dropLinePx;
     if (L) {   // on the drop zone's line (or just past its ends): the Airdrop, jumping there
-      const dx = L[2] - L[0], dy = L[3] - L[1], len2 = dx * dx + dy * dy, u = len2 > 1 ? ((x - L[0]) * dx + (y - L[1]) * dy) / len2 : -1;
-      if (u > -0.08 && u < 1.08 && Math.hypot(L[0] + dx * u - x, L[1] + dy * u - y) < 18) { this.selectedSpawn = AIRDROP_SPAWN; this.cache.spawnList = ''; return Math.min(1, Math.max(0, u)); }
+      let near = 18, f = -1;
+      for (let k = 1; k < L.length; k++) {
+        const a = L[k - 1], dx = L[k].x - a.x, dy = L[k].y - a.y, u = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(a.x + dx * u - x, a.y + dy * u - y);
+        if (d < near) { near = d; f = (k - 1 + u) / (L.length - 1); }
+      }
+      if (f >= 0) { this.selectedSpawn = AIRDROP_SPAWN; this.cache.spawnList = ''; return f; }
     }
     let best = null, bd = 60;
     for (const p of this.deployPts || []) { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = p; } }

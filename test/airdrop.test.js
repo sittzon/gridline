@@ -128,8 +128,44 @@ test('the two sides\' planes pass well apart, and every side keeps a drop zone',
     for (const p of P) assert.ok(p.drop[1] > p.drop[0], `${seed}: team ${p.team} has a drop zone`);
     let sep = Infinity;
     for (let t = 0; t < Math.min(P[0].dur, P[1].dur); t += 0.5) { P[0].at(t, a); P[1].at(t, b); sep = Math.min(sep, Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)); }
-    assert.ok(sep > 150, `${seed}: ${sep.toFixed(0)} m apart at their closest`);
+    assert.ok(sep > 95, `${seed}: ${sep.toFixed(0)} m apart at their closest`);   // (40 m across; both past the middle, one higher)
   }
+});
+
+test('the usual route: one gentle curve in past the middle of the battle, off the way it was curving, under the airship', async () => {
+  const { airshipCourse } = await import('../shared/airship.js');
+  const { dropFault, dropLine } = await import('../shared/flyover.js');
+  for (const seed of [1337, 7, 18, 20, 47, 99]) {
+    const map = createMap(seed), ship = airshipCourse(map), n = map.flags.length;
+    const mid = [map.flags.reduce((s, f) => s + f.x, 0) / n / 2, map.flags.reduce((s, f) => s + f.z, 0) / n / 2];   // (half way between the map's and the flags')
+    for (const team of [0, 1]) {
+      const P = passPath(map, team), what = `${seed}/${team}`, line = dropLine(P, 5), turn = P.W.turn.at(-1);
+      assert.equal(dropFault({ ...P.route, agl: PASS.agl }, map.playBound), null, what);
+      const near = Math.min(...line.map(([x, z]) => Math.hypot(x - mid[0], z - mid[1])));
+      assert.ok(near > PASS.mid * 0.8 && near < PASS.mid * 1.25, `${what}: ${near.toFixed(0)} m past the middle`);
+      assert.ok(Math.abs(turn) > 0.15 && Math.abs(turn) < 0.7, `${what}: turned ${(turn * 57.3).toFixed(0)} degrees over its drop zone`);
+      const o = {}, was = {}, e = P.at(P.drop[1] + 7, {});
+      assert.ok(Math.sign(turn) === P.k && Math.sign(e.roll) === -P.k, `${what}: leaves the way it was curving`);
+      if (ship) assert.ok(ship.y - P.alt >= 24, `${what}: ${(ship.y - P.alt).toFixed(0)} m under the airship`);
+      for (let t = 0.05; t < P.dur; t += 0.05) {   // smoothly: its speed even, no jump in its heading or bank
+        P.at(t, o); P.at(t - 0.05, was);
+        assert.ok(Math.abs(Math.hypot(o.x - was.x, o.z - was.z) / 0.05 - PASS.speed) < 0.5, `${what}: at ${t.toFixed(2)} s`);
+        assert.ok(Math.abs(Math.sin(o.yaw - was.yaw)) < 0.016 && Math.abs(o.roll - was.roll) < 0.03, `${what}: turns smoothly at ${t.toFixed(2)} s`);
+      }
+    }
+  }
+});
+
+test('a route of a map’s own may bend: through its points, no sharper than the plane can turn, never out of the combat area', async () => {
+  const { dropFault, dropLine } = await import('../shared/flyover.js');
+  const map = createMap(1337), via = [[-60, 0], [50, 0]], own = { from: [-120, 60], via, to: [120, 60], agl: 150, left: true };
+  assert.equal(dropFault(own, map.playBound), null);
+  const P = passPath(Object.create(map, { saved: { value: { airdrop: [own, null] } } }), 0), line = dropLine(P, 1), o = {};
+  for (const [x, z] of [own.from, ...via, own.to]) assert.ok(Math.min(...line.map((p) => Math.hypot(p[0] - x, p[1] - z))) < 0.6, `through ${x}, ${z}`);
+  assert.ok(Math.abs((P.drop[1] - P.drop[0]) * PASS.speed - P.W.L) < 1e-6 && P.W.L > 270, 'the ramp open all along the curve');
+  P.at((P.lead + P.W.knots[1]) / PASS.speed, o); assert.ok(o.roll < -0.2, 'its right wing down in a bend to the right');
+  for (const [bad, why] of [[{ via: [[0, -20], [10, -20]] }, /25 m apart/], [{ from: [-30, 60], via: [[0, -60]], to: [30, 60] }, /turn that sharply/], [{ from: [-172, 40], via: [[-130, -120], [130, -172]], to: [172, 40] }, /out of the combat area/],
+    [{ via: [[0, 400]] }, /inside the combat area/], [{ via: Array.from({ length: 7 }, (_, k) => [-90 + k * 30, 60]) }, /6 points/]]) assert.match(dropFault({ ...own, ...bad }, map.playBound), why);
 });
 
 test('a map’s own route: from one end to the other at its height, set out from out of sight, off to the side it says', async () => {

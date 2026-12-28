@@ -90,7 +90,7 @@ function schemaFor(D) {
   const FR = int(0, (Array.isArray(D.frames) ? D.frames.length : 0) - 1);   // a turned building's frame (shared/frames.js)
   const bridge = obj({ a: P2, b: P2, deck: Bs(2, 1000), piers: Bs(0, 2000), tops: list(Y, 2, 1000), edge: list(Y, 3, 1001), concrete: bool }, { stone: bool, half: num(BRIDGE_HALF, BRIDGE_WIDEST) });   // (half: a wider deck's, set in the level editor)
   const stair = obj({ along: AXIS, up: DIR, s0: C, run: num(0.1, 2), rise: num(0.05, 2), steps: int(1, 24), vWall: C, vOpen: C, y: Y, ids: Bs(1, 24), floor: int(0, 1), rect: RECT });
-  const seconds = tuple(num(1, 300), num(1, 300)), dropEnd = tuple(num(-1000, 1000), num(-1000, 1000)), dropRoute = obj({ from: dropEnd, to: dropEnd, agl: int(PASS.aglLeast, PASS.aglMost), left: bool });
+  const seconds = tuple(num(1, 300), num(1, 300)), dropEnd = tuple(num(-1000, 1000), num(-1000, 1000)), dropRoute = obj({ from: dropEnd, to: dropEnd, agl: int(PASS.aglLeast, PASS.aglMost), left: bool }, { via: list(dropEnd, 1, PASS.viaMost) });   // (via: the points it bends through)
   let yes = null;
   const propObj = (v) => { yes ||= new Set(D.props); if (!yes.has(v)) no('not one of the map’s props'); };
 

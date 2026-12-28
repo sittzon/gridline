@@ -730,9 +730,9 @@ test('level settings: vehicle return times are an edit, saved in the map and kep
 });
 
 test('airdrop routes: a side’s own is an edit, saved in the map, kept by the project, and jumped from in a game', async () => {
-  const { AIRDROP_SPAWN, TICK_RATE } = await import('../shared/constants.js');
+  const { AIRDROP_SPAWN, TICK_RATE } = await import('../shared/constants.js'), { passPath, dropLine } = await import('../shared/flyover.js');
   const d = new Doc(join(dir, 'airdrop')); d.open({ seed: 1337 });
-  const before = d.built.bytes, route = { from: [-60, 120], to: [80, -60], agl: 130, left: true }, set = (airdrop) => ({ do: 'set', kind: 'level', airdrop });
+  const before = d.built.bytes, route = { from: [-60, 120], to: [80, -60], agl: 130, left: true, via: [[-20, 10]] }, set = (airdrop) => ({ do: 'set', kind: 'level', airdrop });
   assert.equal(d.state().airdrop, null); assert.ok(!('airdrop' in decodeMap(before).saved), 'a map without one is what it was');
   d.edit(set([null, route]));
   assert.deepEqual(decodeMap(d.built.bytes).saved.airdrop, [null, route]); assert.equal(d.built.wrong, null, 'the game takes it');
@@ -742,8 +742,9 @@ test('airdrop routes: a side’s own is an edit, saved in the map, kept by the p
   const e = new Doc(join(dir, 'airdrop')); e.open({ slug: 'dropped' });
   assert.equal(e.state().note, '', 'the project still makes the map that’s saved'); assert.deepEqual(e.state().airdrop, [null, route]);
   e.edit(set([null, null])); assert.ok(!('airdrop' in decodeMap(e.built.bytes).saved), 'the usual ones again');
-  for (const [bad, why] of [[[route], /a route for each side/], [[null, { ...route, to: [-60, 100] }], /Kessar’s airdrop: .*120 m long/], [[{ ...route, from: [300, 0] }, null], /Vael’s airdrop: .*inside the combat area/],
-    [[null, { ...route, agl: 20 }], /height/], [[null, { ...route, from: 'x' }], /from/]]) assert.throws(() => e.edit(set(bad)), why);
+  for (const [bad, why] of [[[route], /a route for each side/], [[null, { ...route, via: [], to: [-60, 100] }], /Kessar’s airdrop: .*120 m long/], [[{ ...route, from: [300, 0] }, null], /Vael’s airdrop: .*inside the combat area/],
+    [[null, { ...route, agl: 20 }], /height/], [[null, { ...route, from: 'x' }], /from/],
+    [[null, { ...route, via: 'x' }], /via/], [[null, { ...route, via: [[-55, -100]] }], /turn that sharply/]]) assert.throws(() => e.edit(set(bad)), why);
   // a file that says what the editor wouldn't is refused
   const D = decodeMap(d.built.bytes); D.level = 'map:dropped'; D.name = 'Dropped'; D.saved.airdrop[1].agl = 5;
   assert.match(checkMap(() => decodeMap(encodeMap(D)), 'map:dropped'), /airdrop/);
@@ -755,8 +756,9 @@ test('airdrop routes: a side’s own is an edit, saved in the map, kept by the p
   p.respawnTick = g.tick; p.spawnChoice = AIRDROP_SPAWN; p.dropAt = 0.5;
   for (let i = 0; i < 60 * TICK_RATE && !p.alive; i++) g.update();
   assert.ok(p.alive, 'jumped');
-  const [ax, az] = route.from, [bx, bz] = route.to, L = Math.hypot(bx - ax, bz - az), along = ((p.s.x - ax) * (bx - ax) + (p.s.z - az) * (bz - az)) / L, off = Math.abs((p.s.x - ax) * (bz - az) - (p.s.z - az) * (bx - ax)) / L;
-  assert.ok(off < 1 && along > L * 0.35 && along < L * 0.65, `${off.toFixed(1)} m off the line, ${along.toFixed(0)} of ${L.toFixed(0)} m along it`);
+  const line = dropLine(passPath(g.map, 1), 1), k = line.reduce((b, q, i) => (Math.hypot(q[0] - p.s.x, q[1] - p.s.z) < Math.hypot(line[b][0] - p.s.x, line[b][1] - p.s.z) ? i : b), 0), off = Math.hypot(line[k][0] - p.s.x, line[k][1] - p.s.z);
+  assert.ok(off < 1 && k > line.length * 0.35 && k < line.length * 0.65, `${off.toFixed(1)} m off the curve, ${k} of ${line.length} m along it`);
+  assert.ok(line.some(([x, z]) => Math.hypot(x + 20, z - 10) < 1), 'which bends through its point');
   assert.ok(p.s.y - g.map.heightAt(p.s.x, p.s.z) > 120, 'from its height');
 });
 
