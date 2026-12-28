@@ -93,19 +93,22 @@ async function start(openings) {
 }
 function keep() { clearTimeout(keeping); keeping = 0; try { session?.doc.autosave(); } catch (e) { console.warn(`[editor] the work wasn’t kept: ${e.message}`); } }
 
-// one call at a time, in the order they came: opening and saving wait for the database, and nothing may change the document meanwhile
-let queue = Promise.resolve();
+// one call at a time, in the order they came: opening and saving wait for the database, and nothing may change the document meanwhile.
+// The first waits for the start to be over (a page hidden while it loads asks for its work to be kept, before there's any), and one that
+// fails is answered like any other: the rest come after it
+let begun, queue = new Promise((resolve) => { begun = resolve; });
 onmessage = ({ data: m }) => {
   switch (m.t) {
     case 'start':
-      start(m.what).then((error) => postMessage({ t: 'started', error, lasting: store.lasting }), (e) => { console.error(e); postMessage({ t: 'started', failed: e.message }); });
+      start(m.what).then((error) => postMessage({ t: 'started', error, lasting: store.lasting }), (e) => { console.error(e); postMessage({ t: 'started', failed: e.message }); }).then(begun);
       break;
     case 'call':
       queue = queue.then(async () => {
+        if (!session) return postMessage({ t: 'answer', n: m.n, out: { ok: false, error: 'the editor couldn’t start' } });
         const fn = callOf(m.name), { out } = fn ? await answer(async (b) => fn(b), m.body ?? {}) : { out: { ok: false, error: `the editor has no ${m.name}` } };
         postMessage({ t: 'answer', n: m.n, out });
         if (session.doc.edits !== session.doc.autosaved) { clearTimeout(keeping); keeping = setTimeout(keep, KEEP_AFTER); }
-      });
+      }).catch((e) => { console.error(e); postMessage({ t: 'answer', n: m.n, out: { ok: false, error: `the editor failed: ${e.message}` } }); });
       break;
     case 'file': postMessage({ t: 'answer', n: m.n, out: session.game.maps.files.get(m.hash)?.bytes ?? null }); break;
     case 'open': { const s = new Socket(m.id); sockets.set(m.id, s); session.game.handleConnection(s, 'page'); break; }

@@ -73,6 +73,30 @@ test('in the browser: new land, an edit, saved, and there again the next time', 
   } finally { await two.close(); }
 });
 
+test('in the browser: asked something while it starts (a page hidden as it loads), it answers once it has, and goes on', async () => {
+  const p = new Page();
+  try {
+    const early = [p.call('keep'), p.call('state')];   // (before it's told what to open)
+    const started = p.start({ seed: 1337 });
+    early.push(p.call('keep'));
+    assert.equal((await started).error, null);
+    const [kept, s, again] = await Promise.all(early);
+    assert.deepEqual([kept, again], [{ ok: true }, { ok: true }]);
+    assert.equal(s.flags.length > 0, true);
+    assert.deepEqual(p.files(), [], 'nothing to keep yet');
+    const e = await p.call('edit', flagMove(s, 2));
+    assert.equal(e.ok, true, e.error);
+  } finally { await p.close(); }
+  // nothing it could open: said to whoever asks, not left waiting
+  const q = new Page();
+  try {
+    const waiting = q.call('keep');
+    assert.match((await q.start({ slug: 'no-such-map' })).failed, /no-such-map|no saved map/);
+    assert.equal((await waiting).ok, false);
+    assert.equal((await q.call('state')).ok, false);
+  } finally { await q.close(); }
+});
+
 test('in the browser: work that isn’t saved is kept by itself, and gone on with the next time', async () => {
   const one = new Page();
   let disk, was;
