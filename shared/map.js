@@ -30,7 +30,7 @@ export function impactSurface(box) {
   if (!box) return SURFACE.SOFT;
   switch (box.kind) {
     case KIND.GLASS: return SURFACE.GLASS;
-    case KIND.BRIDGE: return box.surface === 'concrete' ? SURFACE.STONE : SURFACE.WOOD;
+    case KIND.BRIDGE: return box.surface === 'concrete' ? SURFACE.STONE : box.surface === 'metal' ? SURFACE.METAL : SURFACE.WOOD;   // (metal: one that can't be destroyed, set in the level editor)
     case KIND.TRUNK: case KIND.CRATE: case KIND.FENCE: case KIND.SLAB: case KIND.DOOR: return SURFACE.WOOD;
     case KIND.FLOOR: return box.surface === 'wood' ? SURFACE.WOOD : SURFACE.STONE;   // (a jetty's deck)
     case KIND.SANDBAG: return SURFACE.SOFT;

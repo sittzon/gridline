@@ -367,7 +367,7 @@ function ownersOf(base, edits, D) {
   const widthOf = (id) => {
     const mine = legs.get(id), over = Math.max(...mine.map((r) => Math.max(ROAD_HALF, ...(r.wide ?? []))));
     return {
-      ...(spanned.has(id) && { width: 2 * Math.max(...mine.flatMap((r) => r.bridges.map((b) => b.half ?? BRIDGE_HALF))) }),
+      ...(spanned.has(id) && { width: 2 * Math.max(...mine.flatMap((r) => r.bridges.map((b) => b.half ?? BRIDGE_HALF))), firm: mine.every((r) => r.bridges.every((br) => br.deck.every((q) => !D.boxes[q].destructible))) }),
       ...(!mine[0].path && !mine[0].infantry && { road: edits.broad[id] ?? baseBreadth(base, id), widest: 2 * over, tight: Math.round(mine.reduce((s, r) => s + (r[TIGHT] ?? 0), 0)), over }),
     };
   };
@@ -401,6 +401,7 @@ function describe(op) {
   if (op.kind === 'house') return op.copy ? 'copy a house' : `new ${CATALOGUE[op.house]?.name.toLowerCase() ?? 'house'}`;
   if (op.kind === 'piece') return `new ${PIECES[op.piece]?.name.toLowerCase() ?? 'piece'}`;
   if (op.kind === 'mark') return `new ${MARKS[op.mark]?.name.toLowerCase() ?? 'landmark'}`;
+  if (op.do === 'firm') return op.firm ? 'unbreakable bridge' : 'breakable bridge';
   if (op.do === 'width') return op.road !== undefined ? 'road width' : 'bridge width';
   if (op.do === 'length') return 'jetty length';
   if (op.do === 'crates') return 'own ammo crates back';

@@ -551,6 +551,8 @@ const roadIn = slider(roadBox, 'ed-road-w', 'Road width', ...ROAD_W, 3.8, ' m');
 roadIn.parentElement.title = 'the roads you draw from now on; one that’s there already: click it';
 const bridgeIn = slider(roadBox, 'ed-bridge-w', 'Bridge width', ...BRIDGE_W, 6.4, ' m');
 bridgeIn.parentElement.title = 'the bridges of the roads you draw from now on; one that’s there already: click its road';
+const firmIn = el('input', { id: 'ed-bridge-firm', type: 'checkbox', onchange() { this.blur(); } });
+el('label', { className: 'check', title: 'the bridges of the roads you draw from now on; one that’s there already: click its road' }, roadBox, [firmIn, 'Bridges can’t be destroyed']);
 const followIn2 = el('input', { id: 'ed-follow', type: 'checkbox', onchange() { this.blur(); } });
 el('label', { className: 'check' }, roadBox, [followIn2, 'New roads follow the land between their points (as the generator routes them)']);
 el('div', { className: 'rule' }, roadBox);
@@ -711,6 +713,8 @@ function fillPicked() {
     if (o.width !== undefined) {   // its bridges, widened where they stand (let go of: a width with something in its way is refused, and says what)
       const uid = o.id, w = slider(pickBox, 'ed-road-bridge-w', 'Bridge width', Math.max(BRIDGE_W[0], Math.ceil((2 * o.over + 2.6) * 5 - 0.01) / 5), BRIDGE_W[1], BRIDGE_W[2], Math.round(o.width * 10) / 10, ' m');
       w.onchange = () => { w.blur(); edit({ do: 'width', kind: 'road', uid, width: Number(w.value) }).then(() => { const now = roadOf(uid)?.width; if (now !== undefined && w.isConnected) { w.value = now; w.oninput(); } }); };
+      const firm = el('input', { id: 'ed-road-firm', type: 'checkbox', checked: !!o.firm, onchange() { this.blur(); edit({ do: 'firm', kind: 'road', uid, firm: this.checked }); } });
+      el('label', { className: 'check', title: 'its bridges stand whatever hits them: deck, railings and piers' }, pickBox, [firm, 'Bridges can’t be destroyed']);
     }
     button('Remove', remove, el('div', { className: 'grid' }, pickBox), 'ed-remove');
     return;
@@ -1154,7 +1158,7 @@ function finishRoad() {
   drawing = { ...d, ctrl: [], at: null };   // (the next one)
   say(`Click the ground for each point of the next ${d.street ? 'street' : d.path ? 'path' : 'road'}; Esc ends`, false);
   if (d.street) return edit({ do: 'add', kind: 'road', street: true, ctrl: d.ctrl, half: (Number(document.querySelector('#ed-street-w').value) || 4) / 2 }, null);
-  edit({ do: 'add', kind: 'road', ctrl: d.ctrl, path: d.path, ...(followIn2.checked && { follow: true }), ...(!d.path && Number(bridgeIn.value) > BRIDGE_W[0] && { width: Number(bridgeIn.value) }), ...(!d.path && Number(roadIn.value) > ROAD_W[0] && { road: Number(roadIn.value) }) }, null);
+  edit({ do: 'add', kind: 'road', ctrl: d.ctrl, path: d.path, ...(followIn2.checked && { follow: true }), ...(!d.path && Number(bridgeIn.value) > BRIDGE_W[0] && { width: Number(bridgeIn.value) }), ...(!d.path && firmIn.checked && { firm: true }), ...(!d.path && Number(roadIn.value) > ROAD_W[0] && { road: Number(roadIn.value) }) }, null);
 }
 function runTrial() {
   return serial(async () => {

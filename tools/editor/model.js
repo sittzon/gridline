@@ -10,7 +10,7 @@
 // one in map.dormant and new ones go at the end.
 import { buildSkirt } from '../../shared/skirt.js';
 import { KIND, ROAD_HALF, ROAD_WIDEST, BRIDGE_HALF, landmarks, liveMap, roadDistIn, wideRoadGrid, pavedDistIn } from '../../shared/map.js';
-import { settleStruts, BRIDGE_WIDEST } from '../../shared/gen/roads.js';
+import { settleStruts, BRIDGE_WIDEST, BRIDGE_HP } from '../../shared/gen/roads.js';
 import { BRUSHES, pins, stroke, spline, bridgesOn, widen, wideArea, grade, followLand, roomFor, levelAcross, levelTo } from './roads.js';
 import { ground } from './brush.js';
 import { decodeMap } from '../../shared/mapfile.js';
@@ -97,7 +97,7 @@ export function openBase(bytes, stood = null) {
     if (fr !== undefined) o.flat = shapeOf(blds, boxes);
   }
   const edits = Object.freeze({
-    ver: VER, gone: [], at: {}, looks: {}, added: [], strokes: [], roads: [], cut: [], paint: [], streets: [], unpave: [], wide: {}, broad: {}, aside: {},   // (aside: what each house pushed out of its way, makeRoom)  (looks: a barrel's look, by its uid; by a road's uid, in metres - wide: how wide its bridges are, broad: how wide it is itself)
+    ver: VER, gone: [], at: {}, looks: {}, added: [], strokes: [], roads: [], cut: [], paint: [], streets: [], unpave: [], wide: {}, broad: {}, firm: {}, aside: {},   // (firm: by a road's uid, whether its bridges stand whatever hits them, firmBridges)  (aside: what each house pushed out of its way, makeRoom)  (looks: a barrel's look, by its uid; by a road's uid, in metres - wide: how wide its bridges are, broad: how wide it is itself)
     flags: D.flags.map((f, i) => ({ from: i, x: f.x, z: f.z, title: f.title, level: false })),
     hqs: D.hqs.map((h) => ({ x: h.x, z: h.z })),
     spawns: [...D.vehicleSpawns, ...extraVehicleSpawns(live)].map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field || NEWER.has(v.type) })),
@@ -262,7 +262,14 @@ function applyOne(base, edits, op) {
       if (op.follow === true) { if (op.ctrl.length > 12) refuse('a road that follows the land is 2 to 12 points'); try { pts = followLand(landOf(base, edits), pts); } catch (e) { refuse(e.message); } }
       const wide = op.width === undefined || op.path === true ? edits.wide : withWidth(base, edits.wide, `road:${n}`, op.width);
       const broad = op.road === undefined || op.path === true || op.infantry === true ? edits.broad : withBreadth(base, edits.broad, `road:${n}`, op.road);
-      return { ...edits, wide, broad, roads: [...edits.roads, { uid: `road:${n}`, ctrl: pts, ...flagsOf() }] };
+      const firm = op.firm === undefined || op.path === true ? edits.firm : withFirm(base, edits.firm, `road:${n}`, op.firm);
+      return { ...edits, wide, broad, firm, roads: [...edits.roads, { uid: `road:${n}`, ctrl: pts, ...flagsOf() }] };
+    }
+    if (op.do === 'firm') {   // whether its bridges can be destroyed (firm: true, they can't)
+      const own = edits.roads.find((r) => r.uid === op.uid), k = /^base:(\d+)$/.exec(op.uid)?.[1];
+      if (own ? own.path : k === undefined || Number(k) >= base.roadCount || edits.cut.includes(Number(k))) refuse('no such road');
+      if (!own && !base.live.roads[Number(k)].bridges.length) refuse('that road has no bridge');
+      return { ...edits, firm: withFirm(base, edits.firm, op.uid, op.firm) };
     }
     if (op.do === 'width') {   // how wide its bridges are (width), or it is itself (road), in metres (null: as they were)
       const own = edits.roads.find((r) => r.uid === op.uid), k = /^base:(\d+)$/.exec(op.uid)?.[1];
@@ -284,16 +291,16 @@ function applyOne(base, edits, op) {
       const r = base.live.roads[Number(k)], n = edits.roads.reduce((m, q) => Math.max(m, Number(q.uid.slice(5)) + 1), 0);
       const road = { uid: `road:${n}`, ctrl: op.ctrl === undefined ? fit.map((p) => p.slice()) : ctrl(), path: false, infantry: !!r.infantry, base: Number(k) };
       if (r.track) road.track = true;
-      const { [op.uid]: w = baseWidth(base, op.uid), ...wide } = edits.wide, { [op.uid]: b = baseBreadth(base, op.uid), ...broad } = edits.broad;   // (it and its bridges as wide as they were)
-      return { ...edits, cut: [...edits.cut, Number(k)], roads: [...edits.roads, road], wide: withWidth(base, wide, road.uid, w), broad: withBreadth(base, broad, road.uid, b) };
+      const { [op.uid]: w = baseWidth(base, op.uid), ...wide } = edits.wide, { [op.uid]: b = baseBreadth(base, op.uid), ...broad } = edits.broad, { [op.uid]: fm = baseFirm(base, op.uid), ...firm } = edits.firm;   // (it and its bridges as wide, and as firm, as they were)
+      return { ...edits, cut: [...edits.cut, Number(k)], roads: [...edits.roads, road], wide: withWidth(base, wide, road.uid, w), broad: withBreadth(base, broad, road.uid, b), firm: withFirm(base, firm, road.uid, fm) };
     }
     if (op.do === 'set') { if (mine < 0) refuse('only a new road’s points can be moved'); return { ...edits, roads: edits.roads.map((r, i) => (i === mine ? { ...r, ctrl: ctrl() } : r)) }; }
     if (op.do === 'remove') {
-      const { [op.uid]: _, ...wide } = edits.wide, { [op.uid]: __, ...broad } = edits.broad;
-      if (mine >= 0) return { ...edits, wide, broad, roads: edits.roads.filter((_, i) => i !== mine) };
+      const { [op.uid]: _, ...wide } = edits.wide, { [op.uid]: __, ...broad } = edits.broad, { [op.uid]: ___, ...firm } = edits.firm;
+      if (mine >= 0) return { ...edits, wide, broad, firm, roads: edits.roads.filter((_, i) => i !== mine) };
       const k = /^base:(\d+)$/.exec(op.uid)?.[1];
       if (k === undefined || Number(k) >= base.roadCount || edits.cut.includes(Number(k))) refuse('no such road');
-      return { ...edits, wide, broad, cut: [...edits.cut, Number(k)] };
+      return { ...edits, wide, broad, firm, cut: [...edits.cut, Number(k)] };
     }
     return refuse('no such operation');
   }
@@ -512,6 +519,25 @@ function withWidth(base, wide, uid, width) {
   const { [uid]: _, ...rest } = wide, own = baseWidth(base, uid);
   const w = width === null ? own : number(width, 'bridge width', ...BRIDGE_WIDTH);
   return Math.abs(w - own) < 0.005 ? rest : { ...rest, [uid]: w };
+}
+// Whether a road's bridges stand whatever hits them (edits.firm), the same way: kept only where it isn't so anyway
+export const bridgeBoxes = (boxes, br) => [...br.deck, ...br.piers, ...br.deck.flatMap((id) => boxes[id].rails ?? [])];
+export function baseFirm(base, uid) {
+  const k = /^base:(\d+)$/.exec(uid)?.[1], L = base.live, all = k === undefined ? [] : L.roads[Number(k)].bridges;
+  return all.length > 0 && all.every((br) => br.deck.every((id) => !L.boxes[id].destructible));
+}
+function withFirm(base, firm, uid, on) {
+  if (typeof on !== 'boolean') refuse('a bridge can be destroyed, or not');
+  const { [uid]: _, ...rest } = firm;
+  return on === baseFirm(base, uid) ? rest : { ...rest, [uid]: on };
+}
+// A box without hit points is never hurt and never falls (shared/map.js); given them back, it has what the generator gives a bridge
+function firmBridges(D, edits) {
+  for (const r of D.roads) if (edits.firm[r[OWNER]] !== undefined) for (const br of r.bridges) for (const id of new Set(bridgeBoxes(D.boxes, br))) {
+    const b = D.boxes[id], hp = edits.firm[r[OWNER]] ? 0 : BRIDGE_HP[b.pier ? 'pier' : b.rail ? 'rail' : 'deck'] * (br.concrete ? BRIDGE_HP.concrete : 1);
+    const { surface: _, ...rest } = b, surface = !hp && !br.stone ? 'metal' : br.concrete ? 'concrete' : undefined;   // (steel, so players see it by its look: steelBridge in main.js; a masonry one stays as it is)
+    D.boxes[id] = { ...rest, ...(surface && { surface }), hp, maxHp: hp, destructible: hp > 0 };
+  }
 }
 // A road's own width in metres (edits.broad), the same way. Its bridges are never narrower than it and BESIDE m either side (roadsWider)
 export const ROAD_WIDTH = [2 * ROAD_HALF, 2 * ROAD_WIDEST], BESIDE = BRIDGE_HALF - ROAD_HALF;
@@ -865,6 +891,7 @@ export function compile(base, edits) {
   // far land kept - a seed's own, document.js seedLand, for a map made from one - the skirt's own noise drawn again
   // over the edge, its blend into the edge, roads, fields and trees redone); the skirt itself isn't edited
   D.skirt = buildSkirt(D);
+  firmBridges(D, edits);
   return D;
 }
 
@@ -1717,6 +1744,11 @@ export function readEdits(base, v) {
       const k = /^base:(\d+)$/.exec(uid)?.[1];
       if (k === undefined ? !v?.roads?.some((r) => r?.uid === uid && !r.path && !r.infantry) : !base.live.roads[Number(k)] || base.live.roads[Number(k)].infantry || new Set(v?.cut).has(Number(k))) refuse('broad: not a road that can be made wider');
       return [uid, number(w, 'road width', ...ROAD_WIDTH)];
+    })),
+    firm: Object.fromEntries(Object.entries(v?.firm ?? {}).map(([uid, on]) => {
+      const k = /^base:(\d+)$/.exec(uid)?.[1];
+      if (typeof on !== 'boolean' || (k === undefined ? !v?.roads?.some((r) => r?.uid === uid && !r.path) : !base.live.roads[Number(k)]?.bridges.length || new Set(v?.cut).has(Number(k)))) refuse('firm: not a road with bridges');
+      return [uid, on];
     })),
     ...(v?.kept !== undefined && { kept: list('kept', 1, 5000, (uid) => {   // (houses put down under the rules before ver 4)
       if (named.has(`kept${uid}`) || !((base.objects.byUid.get(uid)?.kind === 'house' && v.at?.[uid]) || v.added?.some((a) => a?.uid === uid && a.piece === undefined && a.mark === undefined))) refuse('kept: not a house that was moved or put down, or twice');

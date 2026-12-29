@@ -1357,6 +1357,42 @@ test('a road’s bridges made wider where they stand: deck, railings, piers and 
   assert.ok(playable(own).roads.at(-1).bridges.every((br) => br.half === 4.5), 'a road drawn with a width of its own');
 });
 
+test('a road’s bridges that can’t be destroyed: deck, railings and piers stand through anything, saved, opened, redrawn, and back as they were', async () => {
+  const { liveMap, damageBoxesInRadius, damageBox, settleStructures, impactSurface, KIND } = await import('../shared/map.js'), { SURFACE } = await import('../shared/constants.js');
+  const { bytes, key } = saveLevel('1337', 'firm'), base = openBase(bytes), B = decodeMap(bytes);
+  const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
+  const pieces = (D, br) => [...br.deck, ...br.piers, ...br.deck.flatMap((id) => D.boxes[id].rails ?? [])];
+  const i = B.roads.findIndex((r) => r.bridges.length && r.bridges.some((br) => br.piers.length)), uid = `base:${i}`;
+  // everything a battle has at every piece of it: how many of them went
+  const raze = (D, r) => {
+    const m = liveMap(decodeMap(encodeMap(D))), ids = new Set(r.bridges.flatMap((br) => pieces(D, br))), out = [];
+    for (let n = 0; n < 3; n++) for (const id of ids) { const b = m.boxes[id], c = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2); out.push(...damageBoxesInRadius(m, ...c, 8, 2000)); damageBox(m, id, 99999, out); }
+    settleStructures(m, out);
+    return [...ids].filter((id) => !m.alive[id]).length;
+  };
+  let e = applyOp(base, base.edits, { do: 'firm', kind: 'road', uid, firm: true });
+  const D = playable(e);
+  assert.ok(raze(B, B.roads[i]) > 0, 'as it was, it can be blown up');
+  assert.equal(raze(D, D.roads[i]), 0, 'and now nothing of it goes');
+  const other = B.roads.findIndex((r, k) => k !== i && r.bridges.length); if (other >= 0) assert.ok(raze(D, D.roads[other]) > 0, 'another road’s still does');
+  D.boxes.forEach((b, id) => { const { hp, maxHp, destructible, surface, ...rest } = b, { hp: _, maxHp: __, destructible: ___, surface: s, ...was } = B.boxes[id], steel = !hp && b.kind === KIND.BRIDGE; assert.equal(surface, steel ? 'metal' : s); if (steel) assert.equal(impactSurface(b), SURFACE.METAL); assert.deepEqual(rest, was, 'nothing else of it changed'); });
+  assert.deepEqual(readEdits(base, JSON.parse(JSON.stringify(e))).firm, { [uid]: true }, 'kept in the project');
+  assert.deepEqual(readEdits(base, { ...JSON.parse(JSON.stringify(e)), firm: undefined }).firm, {}, 'a project from before');
+  assert.throws(() => readEdits(base, { ...JSON.parse(JSON.stringify(e)), firm: { [uid]: 1 } }), Refused);
+  // redrawn it stays so; as wide as you like too; taken away, nothing is kept
+  const mine = applyOp(base, applyOp(base, e, { do: 'width', kind: 'road', uid, width: 9 }), { do: 'adopt', kind: 'road', uid }), M = playable(mine), r = M.roads.at(-1);
+  assert.ok(r.bridges.length && r.bridges.every((br) => br.half === 4.5)); assert.equal(raze(M, r), 0);
+  assert.deepEqual(applyOp(base, mine, { do: 'remove', kind: 'road', uid: mine.roads.at(-1).uid }).firm, {});
+  // unticked, the map is as it was; and a map saved with one opened again: it can be made breakable, with the hit points it had
+  assert.ok(same(built(base, applyOp(base, e, { do: 'firm', kind: 'road', uid, firm: false }), key), built(base, base.edits, key)));
+  const again = openBase(built(base, e, key)), back = applyOp(again, again.edits, { do: 'firm', kind: 'road', uid, firm: false });
+  assert.deepEqual([applyOp(again, again.edits, { do: 'firm', kind: 'road', uid, firm: true }).firm, back.firm], [{}, { [uid]: false }]);
+  const G = decodeMap(built(again, back, key)); for (const id of B.roads[i].bridges.flatMap((br) => pieces(B, br))) { assert.ok(Math.abs(G.boxes[id].hp - B.boxes[id].hp) < 1e-6); assert.equal(G.boxes[id].surface, B.boxes[id].surface); }
+  const dry = B.roads.findIndex((q) => !q.bridges.length);
+  assert.throws(() => applyOp(base, base.edits, { do: 'firm', kind: 'road', uid: `base:${dry}`, firm: true }), /no bridge/);
+  assert.throws(() => applyOp(base, base.edits, { do: 'firm', kind: 'road', uid }), Refused);
+});
+
 test('a road made wider: level across, clear, narrower where something stands or it runs into a narrower one, its bridges at least as wide, no box’s id moved', async () => {
   const { liveMap, ROAD_HALF, KIND } = await import('../shared/map.js');
   const { bytes, key } = saveLevel('1337', 'broad'), base = openBase(bytes), B = decodeMap(bytes), W = 9;

@@ -2962,7 +2962,7 @@ export class Renderer {
   // a prop it has no slots for (hidden at the last full write). One that's gone is flattened where it is, and written again if it
   // comes back: a wall falling with a lamp on it had every prop on the map written again, in the frame of the blast
   patchProps(list, shadow = true) {
-    if (!list.length) return;
+    if (!list.length || this.propsDue) return;   // (all of them are written before the next picture: the sets may have been made anew, empty, meanwhile)
     const slots = this.propSlots, m = this.propM;
     if (!slots || !m || !this.propVis) return this.refreshProps();
     const touched = this.propTouched || (this.propTouched = new Set());
@@ -3290,6 +3290,7 @@ export class Renderer {
   // one more prop (a collapse's rubble), put after the others: every prop on the map had been written again for it and the cached shadow
   // map drawn whole, in the frame of the collapse. It goes with what it lies on like the rest
   addProp(p) {
+    if (this.propsDue) return;   // (written with all the others)
     const m = this.propM, look = PROP_LOOK[p.t], sl = [], S = this.slots;
     if (!this.propSlots || !m || !this.propVis || !look || (look.with || []).concat([[p.t]]).some(([q]) => this.propSets[q] && this.propSets[q].n >= this.propSets[q].capacity)) return this.refreshProps();
     if (!this.propStands(p, this.propVis)) return;

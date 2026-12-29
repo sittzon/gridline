@@ -3784,6 +3784,54 @@ function drawStair(b, m, push) {
   put(um, top - 0.05, lu, 0.1, lv + 0.12, ST_DRESSED, MAT.CONCRETE, true);
   put(um, top - course, lu, 0.14, lv + 0.1, ST_DRESSED, MAT.CONCRETE, true);
 }
+// A bridge that can't be destroyed (set in the level editor; its boxes' surface 'metal') is a steel one, and only such a one is: timber and
+// concrete go down, steel doesn't. Plate girders along its sides with stiffeners, cross beams, a dark steel deck, lattice railings
+// as high as any bridge's; solid concrete piers under steel caps, or steel legs down to a gorge's walls. No deeper under the deck than a concrete one
+const ST_STEEL = [0.17, 0.23, 0.24], ST_EDGE = [0.22, 0.29, 0.3], ST_DECK = [0.095, 0.1, 0.1], ST_WEAR = 0.38;
+function steelBridge(br, push, m, dx, dz, yaw, L, seg, w, rx, rz, lay, more, posts) {
+  const ux = dx / L, uz = dz / L, out = (col, mat, info) => { const a = new Float32Array(BOX_STRIDE); a.set(m); a[3] = a[7] = 0; a[11] = info; a.set([...col, mat], 16); push(a); };
+  const bar = (p0, p1, tx, tz, col = ST_STEEL, mat = MAT.PAINT) => { mat4.between(m, p0, p1, tx, tz); out(col, mat, mat === MAT.PAINT ? ST_WEAR : 0); };
+  br.deck.forEach((id, k) => {
+    const b = map.boxes[id], c = b.alongX ? [b.u[0], b.u[1]] : [b.u[1], b.u[0]], R = b.ramp, yMid = (R.ya + R.yb) / 2, slope = (R.yb - R.ya) / seg, pitch = Math.atan(slope), len = (seg + 0.02) / Math.cos(pitch);
+    const at = (o, s, y) => [c[0] + rx * o + ux * s, yMid + slope * s + y, c[1] + rz * o + uz * s];
+    const put = (o, y, sx, sy, col = ST_STEEL, s = 0, sz = len, wear = ST_WEAR) => { const p = at(o, s, y); mat4.compose(m, p[0], p[1], p[2], yaw, pitch, 0, sx, sy, sz); lay(sx); out(col, MAT.PAINT, wear); };
+    put(0, -0.1, w - 0.1, 0.2, ST_DECK, 0, len, 0.6);   // the deck's plates, and a rib across them at every joint
+    put(0, 0.012, w - 0.5, 0.03, ST_EDGE, -seg / 2 + 0.06, 0.1, 0.7);
+    put(0, -0.42, w - 0.3, 0.44, ST_STEEL, 0, 0.16);   // a cross beam
+    for (const sd of [-1, 1]) {
+      const e = sd * (w / 2 - 0.02), f = sd * (w / 2 + 0.04);
+      put(e, -0.42, 0.08, 1.0);   // the girder's web, its flanges, a stiffener
+      put(e, 0.09, 0.34, 0.07, ST_EDGE); put(e, -0.92, 0.38, 0.07, ST_EDGE);
+      put(f, -0.42, 0.14, 0.94, ST_EDGE, 0, 0.07);
+      const r = sd * (w / 2 - 0.06), h = seg / 2, pt = (s, y) => at(r, s, y);   // the railing: chords, a post, a cross of flats with a plate where they meet
+      put(r, 0.9, 0.14, 0.1, ST_EDGE); put(r, 0.24, 0.07, 0.24);
+      put(r, 0.52, 0.1, 0.84, ST_EDGE, -h, 0.1);
+      bar(pt(-h, 0.34), pt(h, 0.86), 0.05, 0.08); bar(pt(-h, 0.86), pt(h, 0.34), 0.05, 0.08);
+      put(r, 0.6, 0.075, 0.2, ST_EDGE, 0, 0.2);
+    }
+  });
+  const conc = [0.47, 0.46, 0.43], foot = [0.42, 0.42, 0.38];
+  for (const pid of br.piers) {
+    const p = map.boxes[pid];
+    if (p.strut) {   // (a raking strut in pieces, as the timber and concrete ones are)
+      const [tx, ty, tz, fx, fy, fz] = p.strut, len = Math.hypot(fx - tx, fy - ty, fz - tz) || 1, lx = (fx - tx) / len, ly = (fy - ty) / len, lz = (fz - tz) / len;
+      if (map.heightAt(tx, tz) > ty + 0.2) continue;
+      const ext = (o, y, t, s = 0) => [tx + rx * o + lx * t + ux * s, ty + ly * t + y, tz + rz * o + lz * t + uz * s], a1 = len + (p.strutFoot ? 0.6 : 0.2);
+      for (const o of [posts[0], posts.at(-1)]) bar(ext(o, 0, -0.2), ext(o, 0, a1), 0.46, 0.46);
+      if (Math.floor(ty / 3.2) !== Math.floor(fy / 3.2)) {
+        const s = Math.floor(ty / 3.2) % 2 ? 1 : -1;
+        bar(ext(posts[0] * s, 0, 0), ext(-posts[0] * s, 0, len), 0.14, 0.2, ST_EDGE); bar(ext(posts[0], 0, len / 2), ext(posts.at(-1), 0, len / 2), 0.2, 0.26, ST_EDGE);
+      }
+      if (p.strutTop) bar(ext(-w / 2 + 0.1, -0.35, 0), ext(w / 2 - 0.1, -0.35, 0), 0.5, 0.6, ST_EDGE);
+      if (p.strutFoot) { const q = ext(0, 0, len); mat4.compose(m, q[0], q[1], q[2], yaw, 0, 0, 2.9 + 2 * more, 1.4, 1.6); lay(2.9 + 2 * more); out(foot, MAT.CONCRETE, 0); }
+      continue;
+    }
+    const cx = (p.min[0] + p.max[0]) / 2, cz = (p.min[2] + p.max[2]) / 2, y0 = p.min[1], y1 = p.max[1], base = Math.max(y0 + 0.5, WATER_LEVEL + 0.45), W = 2.2 + 2 * more;
+    const slab = (yA, yB, sx, sz, col, mat = MAT.CONCRETE) => { if (yB - yA < 0.05) return; mat4.compose(m, cx, (yA + yB) / 2, cz, yaw, 0, 0, sx, yB - yA, sz); lay(sx); out(col, mat, mat === MAT.PAINT ? ST_WEAR : 0); };
+    slab(y0, base, W + 0.9, 1.5, foot); slab(base, y1 - 1.0, W, 0.9, conc); slab(y1 - 1.05, y1 - 0.75, W + 0.5, 1.15, [0.5, 0.49, 0.46]);   // footing, a solid wall of a pier, its cap
+    slab(y1 - 0.75, y1 - 0.2, w - 0.2, 0.5, ST_STEEL, MAT.PAINT);   // the bearing beam out to both girders
+  }
+}
 function defineExtraSources(src, A, push) {
   const m = mat4.create();
   // a turned building's pieces (shared/frames.js): drawn in its own frame from its local boxes, then carried out
@@ -3808,6 +3856,7 @@ function defineExtraSources(src, A, push) {
     const outer = 0.95 + more, posts = wide ? evenly(2 * Math.max(1, Math.round(outer / 1.5)) + 1, outer) : [-0.95, 0, 0.95], columns = wide ? evenly(Math.max(2, Math.round((0.8 + more) / 1.3) + 1), 0.8 + more) : [-0.8, 0.8];
     const seg = L / br.deck.length;
     if (br.stone) { stoneBridge(br, A, push, m, dx, dz, yaw, L, seg, w, rx, rz, lay); return; }
+    if (map.boxes[br.deck[0]].surface === 'metal') { steelBridge(br, push, m, dx, dz, yaw, L, seg, w, rx, rz, lay, more, posts); return; }
     br.deck.forEach((id, k) => {
       if (!A(id)) return;
       const b = map.boxes[id], c = b.alongX ? [b.u[0], b.u[1]] : [b.u[1], b.u[0]];

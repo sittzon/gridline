@@ -241,6 +241,8 @@ export function gradeRoads(land, list, maxGrade, free, { relax = 160, cone = fal
   }
 }
 
+// the hit points of a bridge's pieces, a concrete one's times as much
+export const BRIDGE_HP = { deck: 240, rail: 80, pier: 420, concrete: 1.6 };
 // Where a road dips into the river it is straightened into a timber bridge: deck sections (destructible blocks
 // sliced along the bridge's main axis so neighbours share faces and can hold each other up) on piers standing on
 // the riverbed. Vehicles drive on the decks (groundAt); knock out piers or sections and the spans drop.
@@ -296,7 +298,7 @@ export function buildBridges(land, pts, { over = null, solid = false, stone = fa
     // section boundary heights: the banks at the ends, halfway between neighbouring sections inside
     const edge = [hA, ...tops.slice(1).map((t, k) => (tops[k] + t) / 2), hB];
     // long spans are concrete (tougher, they ring like stone); short ones are timber trestle bridges
-    const concrete = L >= 38 || solid, hpK = concrete ? 1.6 : 1;   // (a base map may want its own viaducts' bridges stone: the coast's castle)
+    const concrete = L >= 38 || solid, hpK = concrete ? BRIDGE_HP.concrete : 1;   // (a base map may want its own viaducts' bridges stone: the coast's castle)
     const bridge = { a: A, b: B, deck: [], piers: [], tops, edge, concrete, ...(stone ? { stone: true } : {}) };
     spans.push([i0, i1]);
     for (let k = 0; k < n; k++) {
@@ -304,7 +306,7 @@ export function buildBridges(land, pts, { over = null, solid = false, stone = fa
       const vlo = vm - half - Math.abs(slope * step) / 2, vhi = vm + half + Math.abs(slope * step) / 2;
       const [x0, x1, z0, z1] = alongX ? [Math.min(u0, u1), Math.max(u0, u1), vlo, vhi] : [vlo, vhi, Math.min(u0, u1), Math.max(u0, u1)];
       const ya = edge[k], yb = edge[k + 1], top = Math.max(ya, yb), low = Math.min(ya, yb);
-      const id = addBox(x0, low - BRIDGE_DECK, z0, x1, top, z1, KIND.BRIDGE, 240 * hpK);
+      const id = addBox(x0, low - BRIDGE_DECK, z0, x1, top, z1, KIND.BRIDGE, BRIDGE_HP.deck * hpK);
       if (concrete) boxes[id].surface = 'concrete';
       boxes[id].u = [um, vm]; boxes[id].alongX = alongX; boxes[id].k = k;
       boxes[id].ramp = { alongX, ua: u0, ub: u1, ya, yb };
@@ -314,7 +316,7 @@ export function buildBridges(land, pts, { over = null, solid = false, stone = fa
       for (const sd of [-1, 1]) {
         const e = vm + sd * reach, r0 = sd < 0 ? e - 0.04 : e - rt + 0.04, r1 = r0 + rt;
         const [rx0, rx1, rz0, rz1] = alongX ? [Math.min(u0, u1), Math.max(u0, u1), r0, r1] : [r0, r1, Math.min(u0, u1), Math.max(u0, u1)];
-        const rid = addBox(rx0, top, rz0, rx1, top + 1.0, rz1, KIND.BRIDGE, 80 * hpK);   // rests on the section (support check)
+        const rid = addBox(rx0, top, rz0, rx1, top + 1.0, rz1, KIND.BRIDGE, BRIDGE_HP.rail * hpK);   // rests on the section (support check)
         if (concrete) boxes[rid].surface = 'concrete';
         boxes[rid].rail = true; (boxes[id].rails || (boxes[id].rails = [])).push(rid);   // [left, right] of the heading
       }
@@ -337,10 +339,10 @@ export function buildBridges(land, pts, { over = null, solid = false, stone = fa
       const ha = stone ? 1.4 : 0.45, hc = stone ? BRIDGE_HALF + 0.3 : 1.1;   // pier: a slab across the deck (half along, half across); a masonry one stout
       const strut = IS || stone ? null : strutPieces(heightAt, s, k, n, alongX, dx / L, dz / L);   // (high up: a raking strut to the wall, each piece one of the bridge's piers)
       if (strut) {
-        for (const q of strut) { const id = addBox(q.min[0], q.min[1], q.min[2], q.max[0], q.max[1], q.max[2], KIND.BRIDGE, 420 * hpK); strutBox(boxes[id], q, k, concrete); bridge.piers.push(id); }
+        for (const q of strut) { const id = addBox(q.min[0], q.min[1], q.min[2], q.max[0], q.max[1], q.max[2], KIND.BRIDGE, BRIDGE_HP.pier * hpK); strutBox(boxes[id], q, k, concrete); bridge.piers.push(id); }
         continue;
       }
-      const pid = addBox(s.cx - (alongX ? ha : hc), s.g - 0.6, s.cz - (alongX ? hc : ha), s.cx + (alongX ? ha : hc), s.low - BRIDGE_DECK, s.cz + (alongX ? hc : ha), KIND.BRIDGE, 420 * hpK);
+      const pid = addBox(s.cx - (alongX ? ha : hc), s.g - 0.6, s.cz - (alongX ? hc : ha), s.cx + (alongX ? ha : hc), s.low - BRIDGE_DECK, s.cz + (alongX ? hc : ha), KIND.BRIDGE, BRIDGE_HP.pier * hpK);
       boxes[pid].pier = true; boxes[pid].k = k; bridge.piers.push(pid);
       if (concrete) boxes[pid].surface = 'concrete';
     }
