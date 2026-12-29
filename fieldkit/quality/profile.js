@@ -14,7 +14,14 @@ export function deviceProfile({ storage, key = 'quality.profile', id = '' } = {}
   };
 }
 
-// The GPU's name where the browser gives it (WEBGL_debug_renderer_info, else the plain renderer string)
-export function gpuName(gl) {
-  try { const ext = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)).slice(0, 80); } catch { return ''; }
+// The GPU's name where the browser gives it (WEBGL_debug_renderer_info, else the plain renderer string), asked once a context: Chrome has
+// the answer from its graphics process, which on Direct3D waits for all that's queued at the card (~90 ms on a GTX 1080 kept busy)
+const names = new WeakMap();
+export function gpuString(gl) {
+  let n = names.get(gl);
+  if (n !== undefined) return n;
+  try { const ext = gl.getExtension('WEBGL_debug_renderer_info'); n = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch { return ''; }
+  if (n && !gl.isContextLost?.()) names.set(gl, n);   // (a lost one doesn't say)
+  return n;
 }
+export const gpuName = (gl) => gpuString(gl).slice(0, 80);

@@ -159,9 +159,9 @@ test('a compressed map goes up level by level on Direct3D, in pieces elsewhere',
 });
 
 test('the graphics\' name is asked once a context, and again if it was lost then', async () => {
-  const { gpuString, noTaa } = await import('../public/js/renderer.js');
+  const { noTaa } = await import('../public/js/renderer.js'), { gpuString, gpuName } = await import('../fieldkit/quality/profile.js');
   const make = (lost) => { const gl = { asked: 0, lost, RENDERER: 1, isContextLost: () => gl.lost, getExtension: () => null, getParameter: () => { gl.asked++; return gl.lost ? null : 'ANGLE (NVIDIA GeForce GTX 1080 Direct3D11)'; } }; return gl; };
-  const gl = make(false); for (let i = 0; i < 5; i++) assert.ok(noTaa(gl)); assert.equal(gl.asked, 1);
+  const gl = make(false); for (let i = 0; i < 5; i++) assert.ok(noTaa(gl)); assert.ok(gpuName(gl).includes('GTX 1080')); assert.equal(gl.asked, 1);
   const g = make(true); gpuString(g); g.lost = false; assert.ok(noTaa(g)); assert.ok(noTaa(g)); assert.equal(g.asked, 2);
   assert.equal(gpuString(null), '');
 });

@@ -28,6 +28,7 @@ import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cullCellsBigF
 import { quantizeMesh } from '/fieldkit/assets/meshpack.js';
 import { loadArmsMesh } from './characters.js';
 import { gpuStepsFor, simpleGroundFor } from './quality-steps.js';
+import { gpuString } from '/fieldkit/quality/profile.js';
 import { deviceClass, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 import { leafSprays, SPRAY_STRIDE } from './leafspray.js';
@@ -695,11 +696,6 @@ export const PROGRAMS = {
 // GPUs that shade only the surface each pixel shows (Apple's: Macs, iPhones) skip the depth pre-passes, which only
 // cost them there (~0.6-0.7 ms, M1 Pro 1080p): the foliage's too
 // (telemetry: on a Mac its first draw shared ~120 ms frames on the title with another program's)
-// what the graphics are called, asked once a context: Chrome has the answer from its graphics process, which stops for all that waits
-// at the card (90 ms before each map that came in, on a GTX 1080 kept busy)
-const gpuNames = new WeakMap();
-export const gpuString = (gl) => { let n = gpuNames.get(gl); if (n === undefined) { n = askGpu(gl); if (n && !gl.isContextLost?.()) gpuNames.set(gl, n); } return n; };   // (a lost one doesn't say)
-const askGpu = (gl) => { try { const e = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch { return ''; } };
 export const hidesUnseen = (gl) => /apple/i.test(gpuString(gl));
 // Windows' browsers (ANGLE on Direct3D 11) compile a program beside the page for its first output alone; drawn into two pictures at
 // once it's compiled again at that draw, in the process that draws the whole browser: TAA's mask (maskTex) had a GTX 1080's
