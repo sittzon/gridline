@@ -7,12 +7,12 @@ import { farGround } from './skirt.js';
 import { edgeMean } from './scenery.js';
 
 // out: how far past the skirt's edge the line runs (along z, behind an HQ); half: how far it runs either way along the
-// side (m: past any far plane); span: an arch's length; deck: the rails' height over the valley floor under the
+// side (m: past any far plane); seen: how much of that must have land under it on a coast; span: an arch's length; deck: the rails' height over the valley floor under the
 // middle (alpine) or over the highest ground along the middle stretch (countryside); speed (m/s), wait: how long the
 // train is gone between crossings (s), each crossing the other way; cars: the wagons behind the locomotive, `car` m
 // each (the locomotive `loco`)
 export const RAILWAY = {
-  out: 120, half: 1600, span: 25, deck: { alpine: 46, flat: 10 }, speed: 22, wait: 70, cars: 14, car: 15.5, loco: 21,
+  out: 120, half: 1600, seen: 1000, span: 25, deck: { alpine: 46, flat: 10 }, speed: 22, wait: 70, cars: 14, car: 15.5, loco: 21,
   biomes: new Set(['countryside', 'alpineSummer', 'alpineWinter']),
 };
 
@@ -29,6 +29,10 @@ export function railwaySite(map) {
   let side;
   if (alpine && map.dam) side = -map.dam.side;
   else { let lo = Infinity; for (const s of [1, -1]) { let sum = 0; for (let z = -400; z <= 400; z += 50) sum += g(s * (E + R.out), z); if (sum < lo) { lo = sum; side = s; } } }
+  if (map.coast) {   // (the sea runs on past the edge: only where the line has land under it as far as it's seen, or there's no railway - it had run along out in the water)
+    const dry = (s) => { for (let z = -R.seen; z <= R.seen; z += 25) if (g(s * (E + R.out), z) < 0.5) return false; return true; };
+    if (!dry(side)) { side = -side; if (!dry(side)) return null; }
+  }
   const x = side * (E + R.out);
   let y;
   if (alpine) { let floor = Infinity; for (let z = -300; z <= 300; z += 10) floor = Math.min(floor, g(x, z)); y = floor + R.deck.alpine; }

@@ -14,6 +14,7 @@ import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail, houseDetailWork } from './houses.js';
+import { dressRuins } from './ruins.js';
 import { CONES } from './beams.js';
 import { selectLights } from './lights.js';
 import { runBench, runStepBench, runReport, runLightTest, measureHere, testViews, FLOOR_CONFIGS, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS  } from './bench.js';
@@ -3704,7 +3705,7 @@ function updateStatic(propsLater = false) {
 const BR_STONE = [0.55, 0.53, 0.49], BR_DARK = [0.47, 0.45, 0.42];
 function stoneBridge(br, A, push, m, dx, dz, yaw, L, seg, w, rx, rz, lay) {
   const ux = dx / L, uz = dz / L, n = br.deck.length;
-  const at = (s, y, sx, sy, sz, col, pitch = 0) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, br.a[0] + ux * s, y, br.a[1] + uz * s, yaw, pitch, 0, sx, sy, sz); lay(sx); a.set(m); a.set([...col, MAT.STONE], 16); push(a); };
+  const at = (s, y, sx, sy, sz, col, pitch = 0) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, br.a[0] + ux * s, y, br.a[1] + uz * s, yaw, pitch, 0, sx, sy, sz); lay(sx); a.set(m); a.set([...col, MAT.RUIN], 16); push(a); };
   const topAt = (s) => { const k = Math.max(0, Math.min(n - 1, Math.floor(s / seg))); return br.tops[k]; };
   const alive = (s) => A(br.deck[Math.max(0, Math.min(n - 1, Math.floor(s / seg)))]);
   // the supports along it: the banks and each pier's faces
@@ -3744,9 +3745,9 @@ function stoneBridge(br, A, push, m, dx, dz, yaw, L, seg, w, rx, rz, lay) {
       const rid = b.rails && b.rails.find((r) => { const rb = map.boxes[r], mx = (rb.min[0] + rb.max[0]) / 2 - (br.a[0] + ux * s), mz = (rb.min[2] + rb.max[2]) / 2 - (br.a[1] + uz * s); return (mx * rx + mz * rz) * sd > 0; });
       if (rid !== undefined && !A(rid)) continue;
       const a = new Float32Array(BOX_STRIDE), o = sd * (w / 2 - 0.05);
-      mat4.compose(m, br.a[0] + ux * s + rx * o, yMid + 0.5, br.a[1] + uz * s + rz * o, yaw, pitch, 0, 0.55, 1.0, len); lay(0.55); a.set(m); a.set([...BR_STONE, MAT.STONE], 16); push(a);
+      mat4.compose(m, br.a[0] + ux * s + rx * o, yMid + 0.5, br.a[1] + uz * s + rz * o, yaw, pitch, 0, 0.55, 1.0, len); lay(0.55); a.set(m); a.set([...BR_STONE, MAT.RUIN], 16); push(a);
       const c = new Float32Array(BOX_STRIDE);
-      mat4.compose(m, br.a[0] + ux * s + rx * o, yMid + 1.05, br.a[1] + uz * s + rz * o, yaw, pitch, 0, 0.7, 0.12, len); lay(0.7); c.set(m); c.set([...BR_DARK, MAT.STONE], 16); push(c);
+      mat4.compose(m, br.a[0] + ux * s + rx * o, yMid + 1.05, br.a[1] + uz * s + rz * o, yaw, pitch, 0, 0.7, 0.12, len); lay(0.7); c.set(m); c.set([...BR_DARK, MAT.RUIN], 16); push(c);
     }
   });
 }
@@ -3761,7 +3762,7 @@ function drawStair(b, m, push) {
     if (lean) mat4.compose(m, x, y, z, yaw, pitch, 0, sv, sy * cos, su / cos + 0.02); else mat4.compose(m, x, y, z, 0, 0, 0, i ? sv : su, sy, i ? su : sv);
     a.set(m); a.set([...col, mat], 16); push(a);
   };
-  const stone = (u, yTop, w) => { if (yTop - y0 > 0.05) put(u, (y0 + yTop) / 2, w, yTop - y0, lv, ST_STONE, MAT.STONE); };
+  const stone = (u, yTop, w) => { if (yTop - y0 > 0.05) put(u, (y0 + yTop) / 2, w, yTop - y0, lv, ST_STONE, MAT.RUIN); };
   if (b.stair) {
     const n = treadsOf(b), w = lu / n, nose = slope ? 0.025 : 0;
     for (let k = 0; k < n; k++) {
@@ -3780,7 +3781,7 @@ function drawStair(b, m, push) {
     return;
   }
   stone(um, Math.min(boxTop(b, u0, u0), boxTop(b, u1, u1)) - 0.3, lu);   // the wall under it, up into the slanting course
-  put(um, top - 0.475, lu, 0.75, lv + 0.02, ST_STONE, MAT.STONE, true);
+  put(um, top - 0.475, lu, 0.75, lv + 0.02, ST_STONE, MAT.RUIN, true);
   put(um, top - 0.05, lu, 0.1, lv + 0.12, ST_DRESSED, MAT.CONCRETE, true);
   put(um, top - course, lu, 0.14, lv + 0.1, ST_DRESSED, MAT.CONCRETE, true);
 }
@@ -3840,6 +3841,10 @@ function defineExtraSources(src, A, push) {
   // a stair (the outlook's: switchStair in shared/gen/castle.js), section by section from its colliders: what's walked as a slope
   // is drawn as treads of dressed stone on the masonry, its parapets with slanting tops under a coping
   for (const b of map.boxes) if (b.ramp && b.kind === KIND.LANDMARK) src(() => { if (A(b.id)) drawStair(b, m, push); });
+  // the Coast's castle and outlook (ruins.js)
+  if (map.coast) dressRuins(map, MAT, (fr, fn) => src(turned(fr, fn)), A, (x, y, z, sx, sy, sz, col, mat, o) => {
+    const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, o.yaw ?? 0, o.pitch ?? 0, o.roll ?? 0, sx, sy, sz); a.set(m); a[3] = a[7] = o.taper ?? 0; a[11] = o.info ?? 0; a.set([...col, mat], 16); push(a);
+  });
   // bridges: each deck section (an axis-aligned collider) is drawn as a plank slab turned to the bridge's heading,
   // with handrails and posts; a destroyed section takes its slab and rail with it
   for (const br of map.bridges || []) src(() => {

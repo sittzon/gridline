@@ -111,3 +111,22 @@ test('coast: the outlook\'s stair has a clear way up and down, a smooth slope un
 test('coast: it passes the saved-map check (server/mapcheck.js: the schema, ids, limits, every flag routable)', () => {
   assert.doesNotThrow(() => saveLevel('coast-base', 'coast'));
 });
+
+test('coast: the ruins\' dressing hangs off the blocks that stand, low where somebody may crouch behind a wall', async () => {
+  const { ruinParts, dressRuins } = await import('../public/js/ruins.js'), P = ruinParts(map), MAT = { RUIN: 36, PAINT: 26, TIMBER: 18, CONCRETE: 8 };
+  assert.equal(P.vaults.length, 2, 'the gatehouse\'s passage and the barbican\'s'); assert.ok(P.floors.length >= 3 && P.tower && P.cols.length > 200 && P.rubble.length > 50);
+  // each source's pieces, whole and with everything gone
+  const lay = (alive) => { let out; const all = []; dressRuins(map, MAT, (fr, fn) => { out = []; fn(); all.push(out); }, alive, (...a) => { assert.ok(a.slice(0, 6).every(Number.isFinite), 'every piece has a place and a size'); out.push(a); }); return all; };
+  const whole = lay(() => true), gone = lay(() => false);
+  assert.ok(whole.flat().length > 1500 && whole.flat().length < 7000, `${whole.flat().length} pieces`);
+  P.cols.forEach((c, i) => {
+    assert.equal(gone[i].length, 0, 'a wall gone takes its dressing');
+    const top = Math.max(...c.ids.map((id) => map.boxes[id].max[1]));
+    if (top - c.ground < 3) for (const p of whole[i]) if (p[1] > top) assert.ok(p[1] + p[4] / 2 < top + 0.4, 'nothing high to hide behind that a shot goes through');
+  });
+});
+
+test('coast: no railway out in the water', async () => {
+  const { railwaySite } = await import('../shared/railway.js');
+  assert.equal(railwaySite(map), null);
+});

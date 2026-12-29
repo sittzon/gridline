@@ -1155,7 +1155,7 @@ void main(){
 // it's through if the page is left meanwhile, so there it's drawn by several (renderer.js BoxParts), each with the materials of one
 // of these alone (MAT's numbers) and only the instances of them. Every material is in exactly one (test/instances.test.js). On a GTX 1080
 // PC a part with no material takes 0.65 s, 24 and 0 0.7 more, 8 0.5, 3, 16 and 19 0.4, the others under 0.3: 1.3-2.5 s a part
-export const BOX_PARTS = [[0, 1, 8, 16, 18], [2, 3, 17, 21, 25], [11, 19, 24, 27], [4, 5, 6, 9, 12, 13, 14, 15, 26, 29, 30, 31, 33, 35], [7, 10, 20, 22, 23, 28, 32, 34]];
+export const BOX_PARTS = [[0, 1, 8, 16, 18], [2, 3, 17, 21, 25, 36], [11, 19, 24, 27], [4, 5, 6, 9, 12, 13, 14, 15, 26, 29, 30, 31, 33, 35], [7, 10, 20, 22, 23, 28, 32, 34]];
 export const boxPart = (mats) => {
   let lo = 0, hi = 0; for (const m of mats) if (m < 32) lo |= 1 << m; else hi |= 1 << (m - 32);
   return `#define B_PART\n#define B_LO ${lo & 0x7fffffff}\n#define B_HI ${hi}\n#define B_MASK uvec2(${lo >>> 0}u, ${hi}u)\n`;
@@ -1362,6 +1362,7 @@ void main(){
   } else if (mat == 11) { alb = vec3(0.05, 0.045, 0.04); emit = vec3(1.5, 0.36, 0.06) * smoothstep(0.82, 0.9, nz); }
   else if (mat == 19) alb = mix(vec3(0.035, 0.032, 0.03), vec3(0.3, 0.13, 0.05), smoothstep(0.42, 0.62, nz));
   else if (mat == 21) { cell = vec2(0.3, 0.17); dark = 0.6; wide = 0.1; }
+  else if (mat == 36) { if (vInfo < 0.5) { cell = vec2(0.7, 0.42); dark = 0.35; wide = 0.05; } alb = mix(alb, vec3(0.17, 0.2, 0.09), smoothstep(0.5, 0.8, nz) * (an.y > 0.5 ? 0.8 : 0.4)); }
   else if (mat == 24) { cell = vec2(0.3, 40.0); dark = 0.28; wide = 0.25; stagger = 0.0; }
   else if (mat == 25) { cell = vec2(40.0, 0.24); dark = 0.6; }
   else if (mat == 27) { cell = vec2(0.44, 0.13); dark = 0.15; }
@@ -1784,6 +1785,41 @@ void main(){
     spec = 0.04; gloss = 12.0;
   }
 #endif
+#if HAS(36)
+  else if (mat == 36) { // a ruin's walls (ruins.js): random rubble brought to courses - stones of every size, some courses split in two, in pale
+    // lime mortar washed back from the face - with putlog holes, rain streaks, lichen, moss; turf on what faces up. vInfo 1: a single stone
+    float px = max(length(dWx), length(dWy)), flat1 = step(0.5, an.y), solo = step(0.5, vInfo);
+    float nA = vnoise(fuv * 0.8 + 3.0), nB = vnoise(fuv * 2.3 + 41.0), nC = 0.5, nD = 0.5;
+    if (px < 0.06) nC = mix(vnoise(fuv * 9.0), 0.5, smoothstep(0.03, 0.06, px));   // (the grain only where it's to be seen)
+    if (px < 0.018) nD = mix(vnoise(fuv * 31.0), 0.5, smoothstep(0.009, 0.018, px));
+    vec2 u = fuv + (vec2(nA, nB) - 0.5) * vec2(0.12, 0.09);   // (no course is laid quite level)
+    float row = floor(u.y / 0.44), w = 0.6 + 0.45 * hash12(vec2(row, 3.0)), cx = u.x / w + hash12(vec2(row, 9.0)) * 7.0;
+    vec2 id = vec2(floor(cx), row), s = vec2(w, 0.44), f = vec2(fract(cx), fract(u.y / 0.44)) * s;
+    float h = hash12(id * 1.7 + 5.0), h2 = fract(h * 7.31);
+    if (h < 0.55) { float c = 0.44 * (0.36 + 0.3 * h2); if (f.y > c) { f.y -= c; s.y -= c; id += 31.7; } else s.y = c; }
+    if (h > 0.4) { float c = w * (0.34 + 0.34 * h2); if (f.x > c) { f.x -= c; s.x -= c; id += 57.3; } else s.x = c; }
+    float k = mix(hash12(id + 2.3), hash12(floor(vColor.rg * 97.0) + floor(wp.xz * 0.5)), solo), k2 = fract(k * 13.7);
+    vec2 d = min(f, s - f), r = max(0.075 - d, 0.0);
+    float in1 = 0.075 - length(r) + (nC - 0.5) * 0.02, far = smoothstep(0.03, 0.12, px);   // m inside the stone's rounded outline
+    float joint = (1.0 - smoothstep(0.014, 0.014 + max(0.014, px * 1.5), in1)) * (1.0 - far) * (1.0 - solo) + far * 0.12 * (1.0 - solo);
+    vec3 stone = alb * mix(vec3(0.8, 0.82, 0.84), vec3(1.06, 1.0, 0.9), k) * (0.74 + 0.32 * k2) * (0.82 + 0.2 * nC + 0.14 * nD) * (1.0 - solo * (0.1 + 0.3 * smoothstep(0.45, 0.7, nB)));
+    alb = mix(stone, alb * vec3(0.8, 0.77, 0.7) * (0.8 + 0.3 * nD), joint);
+    float hole = (1.0 - flat1) * (1.0 - solo) * (1.0 - smoothstep(0.0, 0.02 + px, max(abs(fract(fuv.x / 2.9 + 0.31) - 0.5) * 2.9, abs(fract(fuv.y / 2.2) - 0.5) * 2.2) - 0.08)) * step(0.3, hash12(floor(vec2(fuv.x / 2.9 + 0.31, fuv.y / 2.2))));
+    float streak = (1.0 - flat1) * smoothstep(0.5, 0.8, vnoise(vec2(fuv.x * 1.9, fuv.y * 0.16) + 7.0));
+    alb *= 1.0 - 0.3 * streak - 0.12 * smoothstep(0.45, 0.75, nA);
+    alb = mix(alb, vec3(0.58, 0.55, 0.4), smoothstep(0.74, 0.82, nC * 0.5 + nB * 0.5) * 0.5);   // lichen
+    float moss = smoothstep(0.52, 0.72, nA * 0.6 + nB * 0.4) * (0.55 + 0.45 * joint + 0.2 * (nD - 0.5));
+    float turf = flat1 * step(0.0, pn.y) * smoothstep(0.36, 0.5, nA * 0.45 + nB * 0.35 + nC * 0.2) * (1.0 - 0.55 * solo);
+    alb = mix(alb, vec3(0.17, 0.19, 0.085) * (0.7 + 0.6 * nD), clamp(moss * (1.0 - flat1) * 0.62, 0.0, 1.0));
+    alb = mix(alb, mix(vec3(0.15, 0.18, 0.065), vec3(0.3, 0.27, 0.14), nB) * (0.6 + 0.8 * nD), turf);
+    alb = mix(alb, vec3(0.02), hole);
+    vec3 T, B; faceFrame(an, T, B);
+    vec2 tilt = (r / 0.075) * sign(f - s * 0.5) * (1.0 - far) * (1.0 - solo) * 0.55 + (vec2(k, k2) - 0.5) * 0.2 * (1.0 - solo) + (vec2(nC, nD) - 0.5) * 0.3 * (1.0 - far);
+    n = normalize(n + (T * tilt.x + B * tilt.y) * (1.0 - turf * 0.7));
+    ao = mix(1.0, 0.62, joint) * (1.0 - 0.8 * hole);
+    spec = 0.03; gloss = 10.0;
+  }
+#endif
 #if HAS(20)
   else if (mat == 20) { // standing water (the river shader's look): fresnel sky reflection over a dark, deep body,
     // a breath of wind on the surface and rain rings; the well shaft hides all but the sky straight above
@@ -2144,7 +2180,7 @@ void main(){
     if (mat == 0) L = vInfo > 50000.0 && an.y < 0.5 ? HD_WOOD : HD_PLASTER;   // (a barn's boards)
     else if (mat == 2 || (mat == 18 && !(vInfo > 3.5 && vInfo < 4.5)) || mat == 25) L = HD_WOOD;   // (not timber that moves: laid by the world)
     else if (mat == 8) L = HD_CONCRETE;
-    else if (mat == 17 || mat == 21) { L = HD_ROCK; k = 0.8; }
+    else if (mat == 17 || mat == 21 || mat == 36) { L = HD_ROCK; k = mat == 36 ? 0.6 : 0.8; }
     else if (mat == 27) L = HD_ADOBE;
     else if (mat == 24 || mat == 11 || mat == 19) { L = HD_RUST; k = 0.6; }
     if (L >= 0) {
@@ -2164,7 +2200,7 @@ void main(){
   // vehicles, soldiers, glass or lights
   float snowUp = 0.0;
   vec3 sp = mat == 18 && vInfo > 3.5 && vInfo < 4.5 ? ls : wp;   // (snow and sand laid on timber that moves in its own space, as its grain is)
-  if (uSnow > 0.0 && (mat == 0 || mat == 1 || mat == 2 || mat == 3 || mat == 8 || mat == 17 || mat == 18 || mat == 21 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {
+  if (uSnow > 0.0 && (mat == 0 || mat == 1 || mat == 2 || mat == 3 || mat == 8 || mat == 17 || mat == 18 || mat == 21 || mat == 36 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {
     // a crisp-edged cap of snow on what faces up (thinner, patchy, as the slope steepens), rounded off at the edges
     // (a landmark's concrete: slid off a dam's face, at just the slope where the noise had left it in half-metre specks)
     float up = mat == 1 ? smoothstep(-0.4, -0.2, n.y)   // roofs (stepped boxes): an even layer, over the steps' risers too - all but the undersides
@@ -2174,7 +2210,7 @@ void main(){
     n = normalize(mix(n, vec3(0.0, 1.0, 0.0), snowUp * 0.5));
     spec = mix(spec, 0.06, snowUp); gloss = mix(gloss, 14.0, snowUp);
   }
-  if (uSand > 0.0 && (mat == 0 || mat == 1 || mat == 3 || mat == 8 || mat == 17 || mat == 21 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {   // windblown sand on ledges, roofs and sills, patchy
+  if (uSand > 0.0 && (mat == 0 || mat == 1 || mat == 3 || mat == 8 || mat == 17 || mat == 21 || mat == 36 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {   // windblown sand on ledges, roofs and sills, patchy
     float up = smoothstep(0.55, 0.9, n.y) * uSand * smoothstep(0.35, 0.75, vnoise(sp.xz * 0.9)) * 0.55;
     alb = mix(alb, vec3(0.6, 0.47, 0.3) * (0.9 + 0.15 * vnoise(sp.xz * 6.0)), up);
   }

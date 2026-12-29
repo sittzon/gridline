@@ -176,7 +176,7 @@ test('box in parts (Direct3D): every material in one, each program with its own 
   for (const [k, m] of Object.entries(MAT)) assert.ok(all.includes(m), `${k} (${m}) is in none: nothing would draw it on Windows`);
   // what the preprocessor makes of `#if HAS(n)`, and the vertex shader of its mask
   const blocks = [...BOX_FS.matchAll(/^#if HAS\((\d+)\)\n  else if \((mat [^{]*)\) \{/gm)].map((m) => [+m[1], m[2]]);
-  assert.equal(blocks.length, 34); assert.equal((BOX_FS.match(/^#if HAS/gm) || []).length, 34, 'each a branch of the chain');
+  assert.equal(blocks.length, 35); assert.equal((BOX_FS.match(/^#if HAS/gm) || []).length, 35, 'each a branch of the chain');
   BOX_PARTS.forEach((mats, i) => {
     const D = boxPart(mats), num = (k) => +new RegExp(`${k} (\\d+)`).exec(D)[1], lo = num('B_LO'), hi = num('B_HI'), mask = /uvec2\((\d+)u, (\d+)u\)/.exec(D).slice(1).map(Number);
     assert.ok(lo < 2 ** 31, 'a number the preprocessor takes');

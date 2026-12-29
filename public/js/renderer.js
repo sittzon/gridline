@@ -34,6 +34,7 @@ import { leafSprays, SPRAY_STRIDE } from './leafspray.js';
 import { PassRest, reportUncaught } from './guard.js';
 import { RoomLight, STEP as ROOM_STEP, W as ROOM_W } from './roomlight.js';
 import { BEAMS, CONES, beamSteps, beamSun, openAir, houseNear, beamPlan, coneAir, conePlan, coneRect } from './beams.js';
+import { isRubble } from './ruins.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
@@ -71,12 +72,12 @@ export function softCoverage(d, n, V, eye, k, hw, near, cap = 0) {
   return COVER;
 }
 const CLOTH_SIZE = [2.6, 1.6], PASSES3 = [0, 1, 2], PASSES2 = [0, 1];
-export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27, POLISH: 28, GUNSTEEL: 29, POLY: 30, ANOD: 31, LENS: 32, BRASS: 33, FALLS: 34, CANOPY: 35 };   // CANOPY: a parachute's thin fabric (canopy.js), the sun through it.  PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info). POLISH: a glossy floor mirroring the sky (dev: the model lab's studio plate)
+export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27, POLISH: 28, GUNSTEEL: 29, POLY: 30, ANOD: 31, LENS: 32, BRASS: 33, FALLS: 34, CANOPY: 35, RUIN: 36 };   // RUIN: a ruin's masonry (ruins.js).     // CANOPY: a parachute's thin fabric (canopy.js), the sun through it.  PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info). POLISH: a glossy floor mirroring the sky (dev: the model lab's studio plate)
 // the looks of a strike round's base (shared/gen/base.js), by its blocks' surface: colour and material
 const BASE_LOOK = {
   bunker: [0.46, 0.45, 0.42, 8], base: [0.6, 0.58, 0.53, 8], hangar: [0.33, 0.36, 0.27, 26], hangarRoof: [0.3, 0.32, 0.26, 26],
   fuelTank: [0.72, 0.7, 0.62, 26], mast: [0.62, 0.14, 0.1, 26], mastWhite: [0.82, 0.8, 0.76, 26], ammo: [0.28, 0.31, 0.2, 2],
-  castle: [0.56, 0.54, 0.5, 21],   // the coast's ruined castle (shared/gen/castle.js): weathered fieldstone
+  castle: [0.56, 0.54, 0.5, 36],   // the coast's ruined castle (shared/gen/castle.js): weathered fieldstone
 };
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
@@ -2828,7 +2829,7 @@ export class Renderer {
       put(0.55, 0.62, 0.6, MAT.WINDOW);
       return 3;
     }
-    if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || b.railDeck || b.ramp) return 0;   // (a ramp: the outlook's stair, drawn by drawStair in main.js; railDeck: the railway's deck slabs, drawn along the line by drawTrack) trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
+    if (b.ghost || b.stair || isRubble(b) || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || b.railDeck || b.ramp) return 0;   // (a ramp: the outlook's stair, drawn by drawStair in main.js; railDeck: the railway's deck slabs, drawn along the line by drawTrack) trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
     if (b.kind === KIND.SANDBAG && L.bagsOn) {   // low preset: plain boxes
       const tmp = this.bagTmp || (this.bagTmp = new Float32Array(this.staticBags.capacity * S));
       const c = this.writeBags(b, tmp, 0, m);

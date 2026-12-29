@@ -45,7 +45,7 @@ import { landingSites } from './landing.js';
 
 // what the places hold and mean, by number: raise it when that changes, so a page and a server of different builds never read each
 // other's (the page then places the scenery itself)
-export const SCENERY_V = 1;
+export const SCENERY_V = 2;
 
 // map: a live map as it was generated (nothing destroyed in it yet) -> the places, by piece (null or an empty list: this map
 // has none), and `cut`: which of the land past the edge's trees stood where something does now, by their place in
