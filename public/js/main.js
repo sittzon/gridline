@@ -548,7 +548,8 @@ async function streamDetail() {
   } catch (error) { console.warn('Optional battlefield models unavailable', error); }
   // the startup timeline, once a page load (npm run telemetry prints it as 'startup', per device; warm = from the
   // service worker's cache)
-  telemetry?.event('boot', { warm: !!navigator.serviceWorker?.controller, steps: Object.fromEntries(bootLog.map(([k, t]) => [k.replace(/ \(.*\)/, ''), t])), firstFrame: G.firstStages, audio: { ...audioStart } });
+  const held = await self.GL_EARLY?.held?.();   // (what held a slow start up: early.js)
+  telemetry?.event('boot', { warm: !!navigator.serviceWorker?.controller, steps: Object.fromEntries(bootLog.map(([k, t]) => [k.replace(/ \(.*\)/, ''), t])), firstFrame: G.firstStages, audio: { ...audioStart }, ...(held ? { held: { ...held, wait: G.shaderWait } } : {}) });
 }
 // installs a pack's meshes, one pack at a time (the streamed ones and the scenery's lazy ones share the queue)
 let installing = Promise.resolve();
@@ -1524,7 +1525,7 @@ const net = new Net({
   device: () => deviceFacts({ gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass }),   // (the play history's sessions: shared/device.js)
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
   // menu stays live, and the renderer then starts without stalling behind the compiles
-  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : (earlyLine(), shadersSettled()).then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })]).then(() => unpackAhead(hash)),
+  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : (earlyLine(), shadersSettled()).then((w) => { if (!bootLog.has('shaders compiled')) { boot('shaders compiled'); G.shaderWait = w; } })]).then(() => unpackAhead(hash)),
   status(state, attempt) {
     if (state === 'open') { updates.check(); loadNewBuild(); hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is

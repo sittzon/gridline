@@ -185,11 +185,13 @@ export function startNext(programs, most = 2) {
 // can hold back whatever starts its renderer until this, and keep its main thread free meanwhile.
 export function earlyReady() { return !early || !!early.programs && (early.hand ? early.hand.ready() : programsReady(early.programs)); }
 // resolves once earlyReady(), checked every few ms (timers, not frames: a page may be hidden), or after maxMs anyway; handed
-// over in lots they're waited for while they still come: given up on after `stall` ms without one, or `most` in all
+// over in lots they're waited for while they still come: given up on after `stall` ms without one, or `most` in all. Resolves with
+// { ms, polls, asked: the longest a single look took (Safari's page stands still in one until its graphics answer), late: given up }
 export function whenEarlyReady(maxMs = 4000, stall = 40000, most = 90000) {
-  let t0 = performance.now();
+  const from = performance.now(); let t0 = from, polls = 0, asked = 0;
+  const look = () => { const a = performance.now(), r = earlyReady(); polls++; asked = Math.max(asked, performance.now() - a); return r; };
   const late = () => { const now = performance.now(), h = early?.hand; if (early && !early.programs) t0 = now; return h ? now - h.moved > stall || now - h.t0 > most : now - t0 > maxMs; };
   // (a flush each poll: a driver may only get on with queued work, and report it, after one)
-  return new Promise((done) => { const poll = () => (earlyReady() || late() ? done() : (early?.gl.flush(), setTimeout(poll, 8))); poll(); });
+  return new Promise((done) => { const end = (gaveUp) => done({ ms: Math.round(performance.now() - from), polls, asked: Math.round(asked), late: gaveUp }), poll = () => (look() ? end(false) : late() ? end(true) : (early?.gl.flush(), setTimeout(poll, 8))); poll(); });
 }
 export function takeEarly(canvas) { const e = early?.canvas === canvas ? early : null; early = null; return e; }

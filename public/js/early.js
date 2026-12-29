@@ -67,6 +67,21 @@
   // worker when it opened, before main.js is watching, reloads it onto the new build (at most once a minute). The first
   // install claims a page with no worker: everything came from the network, nothing to mix.
   early.watched = false;
+  // what a start that took very long was held up by (some iPhones' stood 30 s to 20 minutes waiting for the shaders): the page put away or
+  // asleep, or the graphics hanging. early.held() -> { at: [[ms, event]], gaps (startwatch-worker.js; null: none ran) } for the boot telemetry
+  const at = [], mark = (e) => at.length < 20 && at.push([Math.round(performance.now()), e.type === 'visibilitychange' ? document.visibilityState : e.type]);
+  for (const k of ['visibilitychange', 'freeze', 'resume']) document.addEventListener(k, mark);
+  for (const k of ['blur', 'focus', 'pagehide', 'pageshow']) addEventListener(k, mark);
+  let clock = null;
+  if (navigator.maxTouchPoints > 1 && !early.editor) try { clock = new Worker('/js/startwatch-worker.js'); clock.onerror = () => { clock = null; }; } catch {}
+  early.held = () => new Promise((done) => {
+    const w = clock, end = (m) => done({ at: at.slice(), seen: document.visibilityState, gaps: m ? m.gaps.map(([t, ms]) => [Math.round(m.start - performance.timeOrigin + t), ms]) : null });
+    clock = null;
+    if (!w) return end();
+    const late = setTimeout(() => { w.terminate(); end(); }, 1500);
+    w.onmessage = ({ data }) => { clearTimeout(late); end(data); };
+    w.postMessage(0);
+  });
   if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (early.watched || early.purging) return;

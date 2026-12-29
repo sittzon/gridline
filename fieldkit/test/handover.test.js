@@ -69,3 +69,8 @@ test('a driver known to compile beside the page has so many under way all the ti
   assert.equal(known.h.held, false); assert.equal(known.h.slow, true, 'the rest after the first picture, as ever'); assert.ok(tried.h);
   const quick = load({ lanes: 8, ms: 20, stops: false, beside: 4 }); assert.equal(quick.h.slow, false); assert.equal(quick.given.length, 27); assert.ok(quick.now < 400, `${quick.now} ms`);
 });
+
+test('whenEarlyReady tells how long it waited, nothing under way at once', async () => {
+  const { whenEarlyReady } = await import('../gfx/program.js'), w = await whenEarlyReady();
+  assert.equal(w.late, false); assert.equal(w.polls, 1); assert.ok(w.ms < 100 && w.asked <= w.ms + 1);
+});

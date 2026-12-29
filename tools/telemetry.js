@@ -111,6 +111,9 @@ const summary = [...groups.values()].map((g) => {
       const keys = [...new Set(l.flatMap((e) => Object.keys(e.steps)))];
       return { w, n: l.length, steps: keys.map((k) => [k, median(l.map((e) => e.steps[k]).filter((v) => v != null))]).sort((a, b) => a[1] - b[1]) };
     }).filter((x) => x.n),
+    // starts whose shaders took over 10 s, and what held them up (early.js held): `asleep`, the phone ran nothing of the page (put away,
+    // locked); `hung`, its worker's clock went on while the page waited for the graphics; `?`, not told (an older build, no worker)
+    held: g.events.filter((e) => e.kind === 'boot' && e.steps?.['shaders compiled'] > 10000).map((e) => { const off = e.held?.gaps?.reduce((a, [, ms]) => a + ms, 0), all = e.steps['shaders compiled']; return { ms: all, why: off == null ? '?' : off > all / 2 ? 'asleep' : 'hung', asked: e.held?.wait?.asked ?? null, at: e.held?.at ?? null }; }),
     // how the sound started (main.js 'boot' events' audio): at once (autoplay), on a click / key / tap, or by the browser
     // later; 'held' = not running yet when the event went. The music only starts on the title by itself on 'autoplay'
     sound: Object.entries(g.events.filter((e) => e.kind === 'boot' && e.audio?.state).reduce((a, e) => { const k = e.audio.how || 'held'; a[k] = (a[k] || 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]),
@@ -180,6 +183,7 @@ console.log(`${batches.length} batches since ${since} from ${dir}\n`);
 for (const d of summary) {
   console.log(`■ ${d.device}`);
   console.log(`  ${d.sessions} sessions · ${d.samples} samples (${d.playing} in game)`);
+  for (const h of d.held) console.log(`  slow start   ${h.ms} ms to the shaders: ${h.why}${h.asked == null ? '' : `, the longest wait for the graphics ${h.asked} ms`}${h.at?.length ? ` (${h.at.map(([t, k]) => `${k} ${t}`).join(', ')})` : ''}`);
   if (d.stalls.length) console.log(`  stalls       ${d.stalls.length} frames over a second in view (the picture standing still): ${d.stalls.slice(0, 8).map((ms) => `${(ms / 1000).toFixed(1)} s`).join(', ')}`);
   for (const e of d.errors) console.log(`  error        ×${e.n} in ${e.sessions.size} session${e.sessions.size > 1 ? 's' : ''}: ${e.k}`);
   if (!d.counted) { for (const b of d.benches) printBench(b); console.log(''); continue; }
