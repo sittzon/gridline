@@ -2597,17 +2597,24 @@ vec4 plotAt(vec2 p, out vec2 dir) {
 }
 ${SMOOTH_GROUND}
 ${NOISE}
+// a cell's random numbers, in whole numbers: the same to the bit on every GPU and in grasscells.js, which must know which cells have a clump.
+// (From hash12 a card that fuses a multiply and an add grew others than the list held: a GTX 1080, up to 3% of them far from the map's middle.)
+float cellRand(ivec2 g, uint salt){
+  uint n = (uint(g.x) * 1597334677u ^ uint(g.y) * 3812015801u) + salt * 2654435769u;
+  n ^= n >> 15; n *= 739982445u; n ^= n >> 12; n *= 695872825u; n ^= n >> 15;
+  return float(n >> 8) / 16777216.0;
+}
 uint pack8(vec4 v){ uvec4 u = uvec4(clamp(v, 0.0, 1.0) * 255.0 + 0.5); return u.x | u.y << 8 | u.z << 16 | u.w << 24; }
 void main(){
   oClump = uvec4(0u);
   ivec2 g = uOrigin + (ivec2(gl_FragCoord.xy) - uOrigin + uGridN * 4096) % uGridN;   // (the window wraps round: a cell always has the same texel)
   vec2 cell = vec2(g) * uSpacing;
-  float r1 = hash12(cell + uNear * 71.3), r2 = hash12(cell + 17.3), r3 = hash12(cell + 41.7);
+  float r1 = cellRand(g, uNear > 0.5 ? 1u : 0u), r2 = cellRand(g, 2u), r3 = cellRand(g, 3u);
   vec2 pos = cell + vec2(r1, r2) * uSpacing;
   if (max(abs(pos.x), abs(pos.y)) > uMapSize * 0.5) return;
   // the biome's grass: the share of clumps that grow at all, gathered into patches (winter: a little dead straw through
   // the snow; the desert: tufts here and there). 1 in the countryside
-  if (uGrassDens < 0.999 && hash12(cell + 91.7) > uGrassDens * (0.25 + 1.5 * smoothstep(0.35, 0.75, vnoise(pos * 0.11 + 13.0)))) return;
+  if (uGrassDens < 0.999 && cellRand(g, 4u) > uGrassDens * (0.25 + 1.5 * smoothstep(0.35, 0.75, vnoise(pos * 0.11 + 13.0)))) return;
   vec3 gr = groundSmooth(pos, 0.0); float h = gr.x, lift = groundSmooth(pos, 1.0).x - h;
   vec2 grad = gr.yz, fuv = (pos + uMapSize * 0.5) / uMapSize;
   vec4 gfx = texture(uGroundFx, fuv);
@@ -2672,7 +2679,7 @@ void main(){
   float flowers = smoothstep(0.55, 0.78, vnoise(pos * 0.045 + 7.0)) * (1.0 - region.x);
   oClump = uvec4(floatBitsToUint(h),
     pack8(vec4(r1, r3, uWide > 0.5 ? grad * 0.5 + 0.5 : vec2(r2, lift * 4.0 + 0.5))),
-    pack8(vec4(sqrt(root), hash12(cell + 63.1))),
+    pack8(vec4(sqrt(root), cellRand(g, 5u))),
     size | kind << 10 | uint(hash12(cell + 13.1) * 15.0 + 0.5) << 13 | uint(clamp(region.x / 1.1, 0.0, 1.0) * 63.0 + 0.5) << 17 | uint(region.y * 31.0 + 0.5) << 23 | uint(flowers * 15.0 + 0.5) << 28);
 }`;
 

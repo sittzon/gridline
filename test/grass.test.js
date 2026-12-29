@@ -1,7 +1,8 @@
 // The grass's windows on the map (public/js/grass.js): which tiles of clumps are worked out, and when.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { grassCells } from '../public/js/grasscells.js';
+import { grassCells, cellRand } from '../public/js/grasscells.js';
+import { GRASS_BAKE_FS } from '../public/js/shaders.js';
 import { TileWindow, ClumpList, RINGS, FLOOR, CLUMPS, grassGeometry } from '../public/js/grass.js';
 
 // a model of the texture: what each slot holds, filled as the runs say
@@ -81,4 +82,18 @@ test('where grass may stand: open ground has it; roads, paving, flag squares, cl
   assert.ok(count(1, 1, { plots: [3, 3, 1, 0, 20, 20, 3, 0.3] }) > 200, 'standing wheat');
   roads.fill(255); assert.equal(count(1, 1), 0, 'paving'); for (let i = 0; i < roads.length; i += 2) { roads[i] = 255 * (1 - 0.9 / 4); roads[i + 1] = 0; } assert.equal(count(1, 1), 0, 'a wheel track'); roads.fill(0);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) heights[j * N + i] = 5 + i * 3; assert.equal(count(1, 1, { d: RINGS[2] }), 0, 'a cliff');
+});
+
+test("a clump's random numbers: whole-number arithmetic, the shader's own, spread evenly", () => {
+  // the shader's lines run as they stand, in 32-bit unsigned numbers: the same to the bit
+  const lines = GRASS_BAKE_FS.match(/float cellRand\(ivec2 g, uint salt\)\{([\s\S]*?)\n\}/)[1], m = (t) => [...t.matchAll(/(\d+)u/g)].map((q) => BigInt(q[1])), u = (v) => BigInt.asUintN(32, v), [A, B, C, D, E] = m(lines);
+  const ref = (x, y, s) => { let n = u((u(BigInt(x)) * A ^ u(BigInt(y)) * B) + BigInt(s) * C); n ^= n >> 15n; n = u(n * D); n ^= n >> 12n; n = u(n * E); n ^= n >> 15n; return Number(n >> 8n) / 16777216; };
+  for (let k = 0; k < 4000; k++) { const x = (k * 7919) % 3601 - 1800, y = (k * 104729) % 3601 - 1800; assert.equal(cellRand(x, y, k % 6), ref(x, y, k % 6)); }
+  assert.ok(!/hash12\(cell/.test(GRASS_BAKE_FS.slice(GRASS_BAKE_FS.indexOf('void main')).split('bool wheat')[0]), 'what decides where a clump stands is never the rounding kind');
+  for (let salt = 0; salt < 6; salt++) {
+    const bins = new Array(16).fill(0), pair = new Array(16).fill(0), n = 256; let along = 0;
+    for (let y = -n / 2; y < n / 2; y++) for (let x = -n / 2; x < n / 2; x++) { const v = cellRand(x, y, salt), w = cellRand(x, y, (salt + 1) % 6); bins[v * 16 | 0]++; pair[(v * 4 | 0) * 4 + (w * 4 | 0)]++; along += (v - 0.5) * (cellRand(x + 1, y, salt) - 0.5) + (v - 0.5) * (cellRand(x, y + 1, salt) - 0.5); }
+    for (const b of [...bins, ...pair]) assert.ok(Math.abs(b / (n * n / 16) - 1) < 0.08, `salt ${salt}: ${b}`);
+    assert.ok(Math.abs(along / (n * n) / 0.1667) < 0.02, 'no pattern from cell to cell');
+  }
 });
