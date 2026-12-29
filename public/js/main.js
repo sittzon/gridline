@@ -9083,7 +9083,8 @@ function weatherEffects(eye, dt) {
 // first frame, or the offline scenery's (renderMenu) when no live view comes within a few seconds. Faded out two frames
 // on, so the frame under it is on screen, not still being presented, then removed
 function menuIn() {   // (the menu's panel, which waits for the first picture: style.css)
-  document.documentElement.classList.remove('poster', 'loading');
+  document.documentElement.classList.remove('poster');
+  if (G.posterGone || document.getElementById('poster')) document.documentElement.classList.remove('loading');   // (the level editor has no poster: the line stays while restBehindPoster holds the picture still)
   document.documentElement.classList.add('ready');
 }
 function posterOut(now = 0) {

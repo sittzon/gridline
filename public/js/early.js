@@ -88,6 +88,9 @@
   setTimeout(() => root.classList.contains('ready') || root.classList.add('loading'), 2000);
   document.addEventListener('DOMContentLoaded', () => {
     const p = document.getElementById('poster');
+    // the level editor (this page's, or npm run editor's) has none: one comes to it from the title, the game loaded already, and the
+    // still picture over again was only in the way. A loading screen at once (style.css), until the map and the panels fade in
+    if (p && document.querySelector('link[href$="/editor/editor.css"]')) { p.remove(); root.classList.remove('poster'); root.classList.add('noPoster', 'loading'); return; }
     if (!p) { root.classList.remove('poster'); return; }
     const show = () => { if (p.isConnected && !p.classList.contains('out')) p.decode().catch(() => {}).then(() => p.classList.contains('out') || p.classList.add('in')); };
     if (p.complete && p.naturalWidth) show(); else p.addEventListener('load', show, { once: true });

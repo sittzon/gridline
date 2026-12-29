@@ -49,6 +49,13 @@ html.loading #loading { opacity: 1; visibility: visible; transition: opacity .6s
 #loading small { display: none; font-size: 10px; letter-spacing: .08em; text-transform: none; line-height: 1.4; opacity: .8; }
 html.slowGfx #loading small { display: block; }
 @keyframes loadSweep { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
+/* the level editor's (html.noPoster, early.js): a loading screen over everything until the map is drawn and the editor's own panels
+   (its last, #ed-gauge) are in, then it fades and both come in together */
+html.noPoster #loading { inset: 0; transform: none; width: auto; z-index: 990; background: var(--ink); align-items: center; justify-content: center; text-align: center; font-size: 10px; transition: opacity .7s ease-in-out, visibility 0s .7s; }
+html.noPoster #loading::before { content: "Loading"; color: var(--fg); font-size: 20px; text-indent: .3em; }
+html.noPoster #loading i { width: min(260px, 60vw); align-self: center; }
+html.noPoster.loading #loading, html.noPoster:not(.ready) #loading, html.noPoster body:not(:has(#ed-gauge)) #loading { opacity: 1; visibility: visible; pointer-events: auto; transition: none; }
+html.noPoster:not(.loading) body:not(:has(#ed-gauge)) #loading i::after { animation: loadSweep 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { #loading i::after { animation: none; width: 100%; opacity: .35; } }
 @media (max-width: 720px) { #loading { left: 50%; transform: translateX(-50%); align-items: center; text-align: center; } #loading i { align-self: stretch; } }
 [hidden] { display: none !important; }
