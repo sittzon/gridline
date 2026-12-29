@@ -241,6 +241,9 @@ const NO_MARKS = new Float32Array(16);   // a soldier with no hit marks (SKIN_FS
 const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', ao: true, beams: true, reflect: true, motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
 const SLICE = 512 * 1024;   // bytes of a full-size map a frame (trickle)
+// how much of a level goes up in one call: all of it where blocks go to Direct3D, whose browser stops for everything already waiting at
+// the card when a part of a compressed level is changed (a GTX 1080 kept busy: 120-200 ms twice a map; a whole one 0.8 ms at most)
+export const sliceOf = (d3d, blocks) => (d3d && blocks ? Infinity : SLICE);
 // a map's levels ({ w, h, data }) as pieces of whole rows of at most `most` bytes; tall: texels a row of its data stands for
 export function* mapPieces(levels, tall, most = Infinity) {
   for (const [i, l] of levels.entries()) {
@@ -1181,7 +1184,7 @@ export class Renderer {
   async hdLayer(layer, which, levels) {
     const gl = this.gl, H = this.hd, raw = H?.fmt === 'rgba8';
     if (!H?.pending) return;
-    await this.trickle(mapPieces(levels, raw ? 1 : 4, SLICE), () => { if (this.hd !== H) return; this._hdBound = null; gl.bindTexture(gl.TEXTURE_2D_ARRAY, H.pending[which]); }, (p) => {
+    await this.trickle(mapPieces(levels, raw ? 1 : 4, sliceOf(d3d(this.gl), !raw)), () => { if (this.hd !== H) return; this._hdBound = null; gl.bindTexture(gl.TEXTURE_2D_ARRAY, H.pending[which]); }, (p) => {
       if (this.hd !== H) return;   // (switched off meanwhile)
       if (raw) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, p.i, 0, p.y, layer, p.w, p.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, p.data);
       else gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, p.i, 0, p.y, layer, p.w, p.h, 1, H.F[which], p.data);
@@ -1214,7 +1217,7 @@ export class Renderer {
     return { t, tall: etc || bc ? 4 : 1, put: etc || bc ? (p) => gl.compressedTexSubImage2D(gl.TEXTURE_2D, p.i, 0, p.y, p.w, p.h, f, p.data)
       : (p) => gl.texSubImage2D(gl.TEXTURE_2D, p.i, 0, p.y, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, p.data) };
   }
-  // pieces of a map put up SLICE bytes a frame, from the next one on (whole, a full-size map's 5.6 MB of blocks stood a frame
+  // pieces of a map (sliceOf: on Direct3D its levels whole) put up SLICE bytes a frame, a bigger one in a frame of its own, from the next one on (whole, a full-size map's 5.6 MB of blocks stood a frame
   // still for 10 ms on an M1 Pro, more on a weaker machine); false where the graphics have gone meanwhile
   async trickle(pieces, bind, put) {
     let sent = SLICE;
@@ -1233,7 +1236,7 @@ export class Renderer {
     const gl = this.gl;
     if (!img.levels) { await new Promise(requestAnimationFrame); return this.gone || gl.isContextLost() ? null : this.uploadMap(img, srgb); }
     const L = this.levels(img, srgb);
-    return await this.trickle(mapPieces(img.levels, L.tall, SLICE), () => gl.bindTexture(gl.TEXTURE_2D, L.t), L.put) ? L.t : null;
+    return await this.trickle(mapPieces(img.levels, L.tall, sliceOf(d3d(gl), L.tall > 1)), () => gl.bindTexture(gl.TEXTURE_2D, L.t), L.put) ? L.t : null;
   }
   // any map: its levels as above, else a decoded picture as RGBA8 with its mips made here, and let go of
   uploadMap(img, srgb) {

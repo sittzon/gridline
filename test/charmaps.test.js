@@ -149,3 +149,11 @@ test('a full-size map goes up in pieces of whole rows, none over the most a fram
     levels.forEach((l, i) => { assert.equal(rows[i], l.h); assert.ok(Buffer.concat(got[i]).equals(Buffer.from(l.data)), `level ${i}`); if (most === Infinity) assert.equal(got[i].length, 1); });
   }
 });
+
+test('a compressed map goes up level by level on Direct3D, in pieces elsewhere', async () => {
+  const { mapPieces, sliceOf } = await import('../public/js/renderer.js'), levels = [2048, 1024, 512, 4, 1].map((s) => ({ w: s, h: s, data: new Uint8Array(Math.max(1, s / 4) ** 2 * 16) }));
+  const whole = [...mapPieces(levels, 4, sliceOf(true, true))];
+  assert.equal(whole.length, levels.length); whole.forEach((p, i) => { assert.equal(p.data, levels[i].data); assert.deepEqual([p.i, p.y, p.w, p.h], [i, 0, levels[i].w, levels[i].h]); });
+  assert.equal([...mapPieces(levels, 4, sliceOf(false, true))].filter((p) => p.i === 0).length, 8);
+  assert.equal(sliceOf(true, false), sliceOf(false, true), 'plain texels in pieces there too');
+});
