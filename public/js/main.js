@@ -883,9 +883,11 @@ function drawSoldier(p, key) {
       holdFrame(aimM, H);
     }
     const ww = p.portrait ? dyn : p.shadowOnly || st.hid ? dynShadow : writerFor(p.x, p.y + 1, p.z, 1.2), hwW = ww || dynShadow, hargs = heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK, st);
-    const mark = instMark(hwW);
+    // what it writes, kept: the frames between this soldier's updates move it along (carryPose). Not where there are none: alive,
+    // at the CPU levels that pose every soldier in view every frame (a desktop's)
+    const keep = dead > 0 || iv > 0 || cpu.c.anim.near !== Infinity, mark = keep ? instMark(hwW) : null;
     const hw = writeHeldWeapon(hwW, aimM, hargs);
-    instKeep(st, hwW, mark, hargs);   // (what it wrote, kept: the frames between this soldier's updates move it along, carryPose)
+    if (keep) instKeep(st, hwW, mark, hargs); else if (st.wk) st.wk.w = null;
     if ((act.k === 1 || act.k === 3) && !p.seated && !working) throwHand(ww || dynShadow, hw, act, mx, my, mz, p, dist > 30);
     armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL, hw.frames);
     if ((p.weapon || 0) === 0 && ww === dyn && dist < SLING.reach && !working && window.BF?.sling !== false) writeSling(rig, hw.gun, p, st, animDt);   // (the rifle's sling: near, in view)
@@ -1980,7 +1982,11 @@ function nudgeFurniture(dt, eye) {
   for (const p of G.remote.values()) if (p.alive && p.veh < 0 && (p.x - eye[0]) ** 2 + (p.z - eye[2]) ** 2 < 625) movers.push(p);
   const moved = propsMoved; moved.length = 0;
   if (!movers.length) return;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;   // (the ground they stand on: most pieces are nowhere near it)
+  for (const s of movers) { if (s.x < x0) x0 = s.x; if (s.x > x1) x1 = s.x; if (s.z < z0) z0 = s.z; if (s.z > z1) z1 = s.z; }
+  x0 -= 2.5; x1 += 2.5; z0 -= 2.5; z1 += 2.5;
   for (const f of furniture) {
+    if (f.x < x0 || f.x > x1 || f.z < z0 || f.z > z1) continue;
     const F = FURN[f.t], hx = F[0], hz = F[1], give = F[2];
     for (const s of movers) {
       if (Math.abs(s.y - f.y) > 1.2 || Math.abs(s.x - f.x) > 2.5 || Math.abs(s.z - f.z) > 2.5) continue;
@@ -2069,15 +2075,9 @@ function drawWires(dt, eye) {
     const out = writerFor(mx, sp.my, mz, sp.span / 2 + 1); if (!out) continue;
     const sw2 = amp ? Math.sin(G.time * 3.1 + sp.ph * 2) * amp * 0.25 : 0;   // (the faster sway, the same on both wires)
     for (let w = 0; w < 2; w++) {
-      const E = sp.ends[w], x0 = E[0], y0 = E[1], z0 = E[2], x1 = E[3], y1 = E[4], z1 = E[5], side = w ? 1 : -1;
+      const side = w ? 1 : -1;
       const swing = amp ? Math.sin(G.time * (1.2 + heli * 6) + sp.ph + side) * amp + sw2 : 0, drop = sag + Math.abs(swing) * 0.3;
-      let px = x0, py = y0, pz = z0;
-      for (let k = 1; k <= 8; k++) {
-        const t = k / 8, shape = 4 * t * (1 - t);
-        const cx = x0 + (x1 - x0) * t + nx * swing * shape, cy = y0 + (y1 - y0) * t - drop * shape, cz = z0 + (z1 - z0) * t + nz * swing * shape;
-        out.rod((cx + px) / 2, (cy + py) / 2, (cz + pz) / 2, cx - px, cy - py, cz - pz, r, WIRE_COL, MAT.METAL);
-        px = cx; py = cy; pz = cz;
-      }
+      out.wire(sp.ends[w], nx * swing, drop, nz * swing, 8, r, WIRE_COL, MAT.METAL);
     }
   }
 }
@@ -6293,12 +6293,14 @@ function drawRailway(eye) {
   if (!Q || showOff('railway')) return;
   const dx = Math.abs(Q.x - eye[0]);
   if (dx > 1700) return;
-  const R = RAILWAY, per = 4, n = Q.spans.length;
+  // the track lies between parapets 1.1 m high, 3.1 m out from its middle: hidden from anywhere under one in five up from them (13,000 triangles
+  // of rails and sleepers in a view of it, seen by nobody on the ground)
+  const R = RAILWAY, per = 4, n = Q.spans.length, track = eye[1] - Q.y - 1.1 > 0.2 * (dx - 3.1);
   for (let i = 0; i < n; i += per) {
     const zc = (Q.spans[i].z + Q.spans[Math.min(n, i + per) - 1].z) / 2, d = Math.hypot(dx, zc - eye[2]);
     if (d > 1600) continue;
     const w = writerFor(Q.x, Q.y - 20, zc, 60);
-    if (w) writeViaduct(w, Q, i, Math.min(n, i + per), d < 300 ? 0 : d < 750 ? 1 : 2);
+    if (w) writeViaduct(w, Q, i, Math.min(n, i + per), d < 300 ? 0 : d < 750 ? 1 : 2, track);
   }
   const t = window.BF?.trainT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, T = trainAt(t, map.seed ?? 0, rail.T);
   if (!T) return;
@@ -7076,8 +7078,8 @@ function processEvents(renderTick) {
         if (hit && hit.kind === 'box' && hit.box) under = hit.box.id;   // (what it lies on: a floor or slab that goes in the next collapse takes it with it - left, it hung in the air)
       }
       if (gy > WATER_LEVEL + 0.1) {
-        map.props.push({ t: 'rubble', x: fx_, y: gy, z: fz, yaw: Math.random() * 6.28, s: 1.2 + Math.random() * 0.4, boxId: -1, support: under });   // what's burning
-        renderer.refreshProps();
+        const heap = { t: 'rubble', x: fx_, y: gy, z: fz, yaw: Math.random() * 6.28, s: 1.2 + Math.random() * 0.4, boxId: -1, support: under };   // what's burning
+        map.props.push(heap); renderer.addProp(heap);
         addPlume(fx_, gy + 0.3, fz, 40 + Math.random() * 40, 0.75, -1, under);
       }
       G.staticDirty = true;

@@ -1180,6 +1180,7 @@ export class Audio extends AudioCore {
     }
     if (!e) {
       if (this.engines.size >= 8 || (!this._warmed && !this.offline)) return;   // (its buffers not made yet: _warmBuffers)
+      if (!this.offline) { if (this._newVoice === frame) return; this._newVoice = frame; }   // (one new voice a frame: each is ~40 nodes, 2 ms on a quick machine, 13 on a slow one, and an HQ's yard is heard all at once)
       e = type === 2 || type === 7 ? this._makeHeli(type === 7) : this._makeEngine(type);   // (7: the HC-40's two rotors)
       e.type = type; e.rpm = type === 2 || type === 7 ? 0 : Audio.ENGINE[type].idle; e.gear = 0; e.load = 0; e.last = t; e.shiftT = 0; e.boost = 0; e.prevLoad = 0; e.slew = 0; e.slewWas = 0;
       this.engines.set(id, e);

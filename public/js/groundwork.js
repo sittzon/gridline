@@ -89,22 +89,34 @@ export function ringMesh(G, wide) {
   return { verts, ib, sectors, loops };
 }
 // the ring's heights and normals from the map, and its sectors' spheres: again whenever the edge moves (a crater, a brush). far(x, z,
-// mean): the ground out there (shared/skirt.js farGround), mean its height at the skirt's edge
-export function ringHeights(R, G, far) {
+// mean): the ground out there (shared/skirt.js farGround), mean its height at the skirt's edge. near ([x0, z0, x1, z1], optional): only the
+// square's own heights in there have changed since the last time, the skirt's not - a crater: the map's edge reaches SKIRT.fade m out and
+// straight across it, so the rest of the ring stands as it was (all of it had been a crater's whole stall, 20 ms on a slow laptop).
+// R.from .. R.to: the vertices written
+export const EDGE_FADE = 20;   // (SKIRT.fade, shared/ground.js: no imports here)
+export function ringHeights(R, G, far, near = null) {
   const V = R.verts, W = G.skirt.width, cell = G.size / G.res, outer = R.loops.find((L) => L.d === W).idx;
-  let mean = 0;
+  let mean = 0, from = Infinity, to = -1; const half = G.half, reach = EDGE_FADE + cell + 2.5, on = near && new Uint8Array(V.length / 6);
   for (const v of outer) mean += G.heightAt(V[v * 6], V[v * 6 + 2]);
   mean /= outer.length;
   for (const L of R.loops) {
+    if (near && L.d > reach) continue;
     const e = L.d === 0 ? cell : L.d <= 40 ? 2.5 : L.d <= W ? 5 : 30, ny = 2 * e;   // (on the edge: as the terrain's own edge normals)
     for (const v of L.idx) {
       const k = v * 6, x = V[k], z = V[k + 2];
+      if (near) {
+        const cx = Math.max(-half, Math.min(half, x)), cz = Math.max(-half, Math.min(half, z)), m = e + cell;
+        if (cx < near[0] - m || cx > near[2] + m || cz < near[1] - m || cz > near[3] + m) continue;
+        on[v] = 1;
+      }
+      if (v < from) from = v; if (v > to) to = v;
       const nx = far(x - e, z, mean) - far(x + e, z, mean), nz = far(x, z - e, mean) - far(x, z + e, mean), l = Math.sqrt(nx * nx + ny * ny + nz * nz);
       V[k + 1] = far(x, z, mean); V[k + 3] = nx / l; V[k + 4] = ny / l; V[k + 5] = nz / l;
     }
   }
   for (const S of R.sectors) {
     if (!S.count) continue;
+    if (near) { let i = S.off; const n = S.off + S.count; while (i < n && !on[R.ib[i]]) i++; if (i === n) continue; }
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (let i = S.off; i < S.off + S.count; i++) {
       const k = R.ib[i] * 6, x = V[k], y = V[k + 1], z = V[k + 2];
@@ -112,6 +124,7 @@ export function ringHeights(R, G, far) {
     }
     S.x = (x0 + x1) / 2; S.y = (y0 + y1) / 2; S.z = (z0 + z1) / 2; S.r = Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 + 1;
   }
+  R.from = from; R.to = to;
   return R;
 }
 // the ring whole, and the roads over the skirt's square (paint: roadtex.js paintRoads)

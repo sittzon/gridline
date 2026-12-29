@@ -112,6 +112,7 @@ test('trees change mesh and come in little by little: never more than a share of
   let turned = false, now = 1000;
   const r = Object.assign(Object.create(Renderer.prototype), { gl: { bindBuffer() {}, bufferSubData() {} }, h: 555, cam: { fov: 1.1 }, camPos: [0, 1.7, 0], overhead: 0, foliage: [f],
     q: { lodDist: 13.5, treeDist: 440, bushDist: 105, treeTiny: 100 }, landHides: () => false, sphereInside: () => false, sphereVisible: (x) => !turned || x > -20 });
+  Object.defineProperty(r, 'planes', { get: () => turned ? [1, 0, 0, 20 - (11 * 0.6 + 3), ...Array(20).fill(0)] : Array(24).fill(0) });   // (turned: only what stands past x -20)
   // each tree's share in the three meshes (near, low-card, its picture), as TREE_VS reads it
   const frame = () => { now += 33; r.cullFoliageMain(); const S = new Map(); f.meshes.forEach((m, k) => { for (let i = 0; i < m.count; i++) { const o = i * 8, id = `${m.data[o].toFixed(2)} ${m.data[o + 2].toFixed(2)}`; (S.get(id) || S.set(id, [0, 0, 0]).get(id))[k] = 1 - m.data[o + 7]; } }); return S; };
   performance.now = () => now;

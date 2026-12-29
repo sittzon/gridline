@@ -165,8 +165,11 @@ export class RoomLight {
     return any ? { x: p.alongX, c: p.c, a0, w, n, cover } : null;
   }
   // The light map of one building into `data`: per cell (daylight, the way it comes from in the building's frame times it, warm)
-  bake(h, alive, sun) {
-    if (h.dirty > 1 || !h.holes) { h.sig = this.signature(h, alive); h.holes = this.openings(h, alive); h.wall = this.inner(h, alive); }
+  // Only the sun moved on: only the warm light again, what comes in from the sky stands as it was (most of the work); false where nothing
+  // changed at all, the sun reaching in neither then nor now
+  bake(h, alive, sun, whole = false) {   // (whole: all of it, by the openings it has)
+    const look = h.dirty > 1 || !h.holes, all = look || whole;
+    if (look) { h.sig = this.signature(h, alive); h.holes = this.openings(h, alive); h.wall = this.inner(h, alive); }
     const P = h.wall, f0 = h.fr, S = sun ? [f0 ? f0.c * sun[0] + f0.s * sun[2] : sun[0], sun[1], f0 ? f0.c * sun[2] - f0.s * sun[0] : sun[2]] : [0, -1, 0];
     // the sun through each opening: how much, and where its patch lies on the floor or the wall across
     const spots = [];
@@ -179,6 +182,9 @@ export class RoomLight {
       t = Math.max(0, t);
       spots.push({ f: o.f, x: o.x - S[0] * t, y: o.y - S[1] * t, z: o.z - S[2] * t, e: o.area * into });
     }
+    const lit = spots.length > 0;
+    if (!all && !lit && !h.lit) { h.dirty = 0; return false; }
+    h.lit = lit;
     const past = (x, z, x2, z2) => {   // how much of the light between two points of a floor the inner wall lets by
       if (!P) return 1;
       const u = P.x ? x : z, u2 = P.x ? x2 : z2;
@@ -194,7 +200,7 @@ export class RoomLight {
         for (let j = 0; j < h.nz; j++) for (let i = 0; i < h.nx; i++) {
           const x = h.x0 + (h.x1 - h.x0) * i / (h.nx - 1), z = h.z0 + (h.z1 - h.z0) * j / (h.nz - 1);
           let e = 0, ex = 0, ez = 0, warm = 0;
-          for (const o of holes) {
+          if (all) for (const o of holes) {
             const dx = o.x - x, dy = o.y - y, dz = o.z - z, d2 = dx * dx + dy * dy + dz * dz + 0.05, d = Math.sqrt(d2), c = (dx * o.nx + dy * o.ny + dz * o.nz) / d;
             if (c <= 0) continue;
             const g = o.area * c * o.sky / (Math.PI * d2 + o.area) * (wall ? past(x, z, o.x, o.z) : 1);
@@ -205,11 +211,11 @@ export class RoomLight {
             warm += o.e * 0.35 / (Math.PI * (dx * dx + dy * dy + dz * dz) + 1.5) * (wall ? past(x, z, o.x, o.z) : 1);
           }
           const at = ((h.v + (f * 2 + lv) * h.nz + j) * W + h.u + i) * 4;
-          D[at] = half(e); D[at + 1] = half(ex); D[at + 2] = half(ez); D[at + 3] = half(warm);
+          if (all) { D[at] = half(e); D[at + 1] = half(ex); D[at + 2] = half(ez); } D[at + 3] = half(warm);
         }
       }
     }
-    h.dirty = 0;
+    h.dirty = 0; return true;
   }
   // A frame's share: a few buildings looked over for a change, at most `most` worked out again; what was goes to `each`.
   // near: a building to look over every frame (the one the camera is in)
@@ -221,7 +227,7 @@ export class RoomLight {
     for (let k = 0; k < Math.min(n, 8); k++) { this.turn = (this.turn + 1) % n; look(this.houses[this.turn]); }
     if (near >= 0 && this.houses[near]) look(this.houses[near]);
     let done = 0;
-    const work = (h) => { if (h.dirty && done < most) { this.bake(h, alive, this.sun); each?.(h); done++; } };
+    const work = (h) => { if (h.dirty && done < most && this.bake(h, alive, this.sun)) { each?.(h); done++; } };
     if (near >= 0 && this.houses[near]) work(this.houses[near]);
     for (const h of this.houses) if (h.dirty === 2) work(h);
     if (!done) for (const h of this.houses) { work(h); if (done) break; }

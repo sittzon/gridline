@@ -57,7 +57,7 @@ test('light falls off from a window into the room, and comes from it', () => {
   let seen = 0;
   for (const h of R.houses) {   // (each house with all but one of its windows shut)
     const o = h.holes.find((q) => q.f === 0 && q.ny === 0 && q.area > 0.3); if (!o || h.wall || Math.min(h.nx, h.nz) < 12) continue;
-    h.holes = [o]; h.dirty = 1; R.bake(h, map.alive, null);
+    h.holes = [o]; h.dirty = 1; R.bake(h, map.alive, null, true);
     const at = (d) => cell(R, h, 0, 1, Math.min(h.nx - 1, Math.max(0, Math.round((o.x - o.nx * d - h.x0) / (h.x1 - h.x0) * (h.nx - 1)))), Math.min(h.nz - 1, Math.max(0, Math.round((o.z - o.nz * d - h.z0) / (h.z1 - h.z0) * (h.nz - 1)))));
     const near = at(1), far = at(4);
     assert.ok(near[0] > far[0] * 4, `${near[0]} near, ${far[0]} far`);
@@ -101,6 +101,18 @@ test('the sun coming round warms the room again without looking the walls over; 
   all(R, map.alive, [0.02, 0.999, 0.03]);
   assert.ok(warm() < low * 0.5, 'a high sun reaches little of a room'); assert.equal(looked, 0);
   all(R, map.alive, [0.6, 0.35, 0.72]); all(R, map.alive, null); assert.equal(warm(), 0);
+});
+
+test('the sun moved on: the warm light worked out alone gives what the whole of it would, and a house it reaches neither then nor now is left', () => {
+  for (const m of [map, turned]) {
+    const R = new RoomLight(m), Q = new RoomLight(m); all(R, m.alive);
+    for (const sun of [[0.6, 0.35, 0.72], [-0.7, 0.2, 0.68], null, [0.1, 0.9, -0.42]]) {
+      for (const h of R.houses) { h.dirty = 1; R.bake(h, m.alive, sun); }
+      for (const h of Q.houses) { h.dirty = 2; Q.bake(h, m.alive, sun); }
+      assert.deepEqual(R.data, Q.data);
+    }
+    for (const h of R.houses) { h.dirty = 1; R.bake(h, m.alive, null); h.dirty = 1; assert.equal(R.bake(h, m.alive, null), false); assert.equal(h.dirty, 0); }
+  }
 });
 
 test('the shader reads the layout as it is written', () => {

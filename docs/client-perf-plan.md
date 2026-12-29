@@ -247,6 +247,30 @@ each house. The instances come out the same, in the same order (five maps). The 
 CPU slowed four times (no profiler): Opus Crossing 335 -> 125 ms, Copper Pines 180 -> 95, the Coast 196 -> 115; the new picture 20-60 ms
 later. The longest left is `initWorld` (the map file read, the renderer's `setMap`).
 
+## Phase 3f: a Windows laptop's frame, and what else two hours found (built 2026-12-29)
+
+Counted on the Direct3D path run on a Mac (the page told of an Intel UHD 620); **no real laptop measured yet**. The picture is the same.
+
+| What | Before -> after |
+|---|---|
+| The trees' depth laid before the ground is shaded, the ground drawn near to far (every GPU but Apple's) | the ground's pixels shaded, a share of the picture: Opus Crossing 0.56 -> 0.43, Copper Pines 0.58 -> 0.52, South Gate 0.80 -> 0.57 |
+| Each of `box`'s five programs draws its own boxes (Direct3D) | in town 1,175k -> 473k vertices; the whole frame 1,980k -> 1,300k, by a flag 1,251k -> 633k, at an HQ 1,410k -> 764k (with the grass) |
+| Grass: only the clumps that are there | clumps drawn 15,104 -> 1,100-4,000 (medium), triangles in view a third to two thirds fewer |
+| The ground: what snow, sand or rock covers isn't worked out, nor the clouds' shadow where the sun doesn't reach | South Gate's ground up to a tenth |
+| The viaduct's track left out where its parapets hide it | up to 14k triangles |
+
+A whole frame on an M1 Pro at 1440x810, new against old: the Direct3D path at medium on South Gate 6.3 -> 4.6 ms, at high on Opus Crossing 7.4 -> 7.1;
+the usual path at high on South Gate 7.6 -> 7.0, elsewhere the same within the noise. The page's own work a frame: the same (the grass lists cost
+what the rest saved).
+
+Stops, the CPU as it is here (a slow laptop 4-6 times that): a crater by the map's edge worked out all the land past it, 1.2 -> 0.2 ms
+(`ringHeights`' `near`); a collapse's burning rubble wrote every prop again and drew the cached shadow map whole, 0.6 ms -> nothing
+(`Renderer.addProp`); engine voices are made one a frame, 2 ms each, not an HQ yard's at once; a room's light by the sun's step 3.5 -> 1.4 ms at most.
+
+Looked at and left: the composite (its fixed cost is the canvas, not the shader), `Math.hypot` (20 us a frame), the mesh's box as an
+attribute instead of a uniform (nothing), the page's own style and layout (0.04 ms), the HUD's fonts (~50 us), garbage (460 KB a
+frame, thinly spread).
+
 ## Phase 4: needs the devices
 
 | What | Why it waits |

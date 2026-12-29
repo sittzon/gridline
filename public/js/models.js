@@ -130,6 +130,27 @@ export class ShapeWriter {
     d[o + 16] = col[0]; d[o + 17] = col[1]; d[o + 18] = col[2]; d[o + 19] = mat;
     b.n++;
   }
+  // a wire of `n` rods between two ends (E: x, y, z twice), hanging `drop` in its middle and blown (sx, sz) aside there: rod() for
+  // each, in one call (eleven numbers handed over a rod had been ~28 KB of garbage a frame along a road of poles)
+  wire(E, sx, drop, sz, n, w, col, mat, shape = BOX) {
+    const b = this.buckets[shape] || this.bucket(shape), x0 = E[0], y0 = E[1], z0 = E[2], x1 = E[3], y1 = E[4], z1 = E[5], c0 = col[0], c1 = col[1], c2 = col[2];
+    let px = x0, py = y0, pz = z0;
+    for (let k = 1; k <= n; k++) {
+      if (b.n >= b.cap) return;
+      const t = k / n, sh = 4 * t * (1 - t), cx = x0 + (x1 - x0) * t + sx * sh, cy = y0 + (y1 - y0) * t - drop * sh, cz = z0 + (z1 - z0) * t + sz * sh;
+      const dx = cx - px, dy = cy - py, dz = cz - pz, h2 = dx * dx + dz * dz, h = Math.sqrt(h2), L = Math.sqrt(h2 + dy * dy) || 1e-6;
+      const ry = h > 1e-9 ? -dz / h : 1, sy = h > 1e-9 ? -dx / h : 0, cp = h / L, sp = dy / L, o = b.n * BOX_STRIDE;
+      if (o >= b.data.length) fitBucket(b, b.n + 1);
+      const d = b.data;
+      d[o] = ry * w; d[o + 1] = 0; d[o + 2] = -sy * w; d[o + 3] = 0;
+      d[o + 4] = sy * sp * w; d[o + 5] = cp * w; d[o + 6] = ry * sp * w; d[o + 7] = 0;
+      d[o + 8] = sy * cp * L; d[o + 9] = -sp * L; d[o + 10] = ry * cp * L; d[o + 11] = 0;
+      d[o + 12] = (cx + px) / 2; d[o + 13] = (cy + py) / 2; d[o + 14] = (cz + pz) / 2; d[o + 15] = 1;
+      d[o + 16] = c0; d[o + 17] = c1; d[o + 18] = c2; d[o + 19] = mat;
+      b.n++;
+      px = cx; py = cy; pz = cz;
+    }
+  }
   raw(m, col, mat, shape = BOX) {   // (shape: the unit primitive m stretches - SHAPE.CYL / CAP run along local Y)
     const b = this.buckets[shape] || this.bucket(shape);
     if (b.n >= b.cap) return;
@@ -2335,7 +2356,7 @@ export function writeParaglider(w, o, col, lod) {
 // the spans from i0 to i1 (each with its pier down to the ground at its far end, where there's room under the deck);
 // writeTrain: the train t (trainAt's) on the rails at Q.x, Q.y
 const VD_STONE = [0.6, 0.56, 0.5], VD_RAIL = [0.2, 0.18, 0.16], TR_LOCO = [0.66, 0.2, 0.12], TR_DARK = [0.08, 0.08, 0.08], TR_BOX = [0.4, 0.24, 0.16], TR_TANK = [0.12, 0.12, 0.13];
-export function writeViaduct(w, Q, i0, i1, lod) {
+export function writeViaduct(w, Q, i0, i1, lod, track = true) {   // (track: false where nobody sees over the parapets)
   LODK = lod; FAR = lod >= 2;
   if (MESH.vd_span === undefined) return;
   const R = RAILWAY;
@@ -2344,7 +2365,7 @@ export function writeViaduct(w, Q, i0, i1, lod) {
     if (sp.g > Q.y - 1.5) continue;   // (the line in a cutting or a tunnel here)
     mat4.compose(dM, Q.x, Q.y, sp.z, 0, 0, 0, 1, 1, 1);
     w.box(dM, 0, 0, 0, 1, 1, 1, VD_STONE, MAT.STONE, lm('vd_span'));
-    if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, VD_RAIL, MAT.METAL, lm('vd_rail'));
+    if (!FAR && track) w.box(dM, 0, 0, 0, 1, 1, 1, VD_RAIL, MAT.METAL, lm('vd_rail'));
     if (sp.pier !== null && Q.y - 12 > sp.pier) { const h = Q.y - 12 - sp.pier + 24;   /* (sunk deep: the ring past the skirt draws the ground coarser than its formula) */ w.box(dM, 0, -12 - h / 2, R.span / 2, 6.0, h, 4.2, VD_STONE, MAT.STONE, BOX); }
   }
 }

@@ -100,6 +100,7 @@ const SHADOW_FADE = 0.3;       // shortest fade of a re-cast shadow map in over 
 const SHADOW_FADE_MAX = 1.6;   // longest: each fade lasts as long as the sun takes to move on a step, so they run into each other
 const LAMP_PASSES = [[false], [false, true], [true]];   // (renderer.terrainLamps: the terrain's variants to draw with)
 const VM_DEPTH = SH.VM_DEPTH;   // the weapon in hand's share of the depth buffer (weaponDepth)
+const NEAR_BANDS = [25, 70, 140, Infinity];   // m: drawTerrainChunks
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 // the smooth patch of ground round the camera (SMOOTH_GROUND in shaders.js; visual only): its half size in grid
 // cells, vertices per cell side, and the width (m) at its edge over which it eases back into the coarse mesh
@@ -192,7 +193,7 @@ const EACH_WITHIN = 50;   // m: a cell of boxes this near has its smaller ones t
 const TRIM_K = { low: 1.8, medium: 1.25 }, TRIM_SIZE = 0.8;
 // landHides: how far the eye may move before a cell is tried again, and how far over the line of sight the ground must
 // stand: more than that and the move cullStatic waits for before it culls again
-const LAND_MOVE = 1, LAND_MARGIN = 2;
+const LAND_MOVE = 1, LAND_STILL = 3, LAND_MARGIN = 2;   // (LAND_STILL: what's in sight is asked about again only after this far: drawn a little longer than need be, never left out)
 // a prop's mesh level (`_l1`, `_l2`, from build_models.py) by its size on screen: full detail over PROP_LOD_PX[0] pixels
 // across, the middle level over [1], the far one below - a 6 m vehicle's size at 16 and 48 m (vehLod in main.js keeps vehicles' a
 // little longer, 20 and 56 m);
@@ -707,6 +708,8 @@ export class BoxParts {
 }
 for (const how of ['f', 'i', 'v2', 'v3', 'v4', 'm4']) BoxParts.prototype[how] = function (name, ...args) { return this.put(how, name, args); };
 const PART_BIT = new Uint8Array(64); SH.BOX_PARTS.forEach((mats, i) => { for (const m of mats) PART_BIT[m] = 1 << i; });
+const PART_OF = new Uint8Array(64), partOf = (data, o) => PART_OF[data[o + 19] + 0.5 | 0];   // (which one draws an instance)
+ SH.BOX_PARTS.forEach((mats, i) => { for (const m of mats) PART_OF[m] = i; });
 export const noTaa = (gl) => /Direct3D/i.test(gpuString(gl));
 // what sways writing its own motion (the VEL programs), only where Auto's steps use TAA: not on phones, tablets or Intel's
 // integrated graphics, slow to compile them (TAA picked there by hand has them made then: taaJitter)
@@ -2086,10 +2089,11 @@ export class Renderer {
     gl.bindVertexArray(null);
   }
   far() { const map = this.map; return (x, z, mean) => farGround(map, x, z, mean); }
-  // the ring's heights and normals again, whenever the edge moves
-  skirtHeights() {
-    const gl = this.gl, R = ringHeights(this.ring, this.map, this.far());
-    gl.bindBuffer(gl.ARRAY_BUFFER, R.vb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, R.verts);
+  // the ring's heights and normals again, whenever the edge moves (near: where alone it did, ringHeights)
+  skirtHeights(near = null) {
+    const gl = this.gl, R = ringHeights(this.ring, this.map, this.far(), near);
+    if (R.to < 0) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, R.vb); gl.bufferSubData(gl.ARRAY_BUFFER, R.from * 24, R.verts, R.from * 6, (R.to - R.from + 1) * 6);
   }
   // the ring's sectors in view, drawn with the terrain program PT as it is set up (its textures swapped for the skirt's)
   drawSkirtRing(PT) {
@@ -2155,12 +2159,21 @@ export class Renderer {
   // the visible chunks; pads true / false: only those with / without depot pads on them (null: all); lamps true / false:
   // only those a lamp reaches / doesn't (undefined: all)
   // seen(chunk): in place of the view's own test (the shadow pass: the chunks that can cast into its map)
+  // On a GPU that shades what it's given in the order it comes (vmPrepass) the near ones come first, by NEAR_BANDS: a hill's far side drawn
+  // before what stands in front of it had been worked out for nothing, 5-12% of the ground's pixels
   drawTerrainChunks(pads = null, lamps, seen = null) {
+    if (seen || !this.vmPrepass || this.skip?.nearFirst) return this.chunkRuns(pads, lamps, seen, 0, Infinity);
+    const c = this.camPos; let from = -Infinity;
+    for (const k of this.terrain.chunks) k.d = Math.sqrt((k.x - c[0]) ** 2 + (k.z - c[2]) ** 2) - k.r;
+    for (const to of NEAR_BANDS) { this.chunkRuns(pads, lamps, null, from, to); from = to; }
+  }
+  // the chunks from `from` to `to` m off (their d), those beside each other in one draw
+  chunkRuns(pads, lamps, seen, from, to) {
     const gl = this.gl, T = this.terrain, pick = lamps !== undefined && this.lampAny;
     let run = -1, end = 0;
     const flush = () => { if (run >= 0) { gl.drawElements(gl.TRIANGLES, end - run, gl.UNSIGNED_INT, run * 4); this.stats.draws++; this.stats.tris += (end - run) / 3; run = -1; } };
     for (const c of T.chunks) {
-      if ((pads !== null && !!c.pads !== pads) || (pick && c.lamp !== lamps) || !(seen ? seen(c) : this.sphereVisible(c.x, c.y, c.z, c.r))) { flush(); continue; }
+      if ((pads !== null && !!c.pads !== pads) || (pick && c.lamp !== lamps) || (to < Infinity || from > 0) && !(c.d >= from && c.d < to) || !(seen ? seen(c) : this.sphereVisible(c.x, c.y, c.z, c.r))) { flush(); continue; }
       if (run >= 0 && c.off === end) end = c.off + c.count;
       else { flush(); run = c.off; end = c.off + c.count; }
     }
@@ -2209,7 +2222,7 @@ export class Renderer {
     const i1 = Math.min(MAP_RES, (rect ? rect[2] : MAP_RES) + 1), j1 = Math.min(MAP_RES, (rect ? rect[3] : MAP_RES) + 1);
     writeVerts(this.map, this.terrainVerts, i0, j0, i1, j1);
     this.uploadTerrain(i0, j0, i1, j1);
-    if (this.ring && (i0 <= 1 || j0 <= 1 || i1 >= MAP_RES - 1 || j1 >= MAP_RES - 1)) { this.skirtHeights(); this.ringMoved = true; }   // (the edge moved: the ring meets it again)
+    if (this.ring && (i0 <= 1 || j0 <= 1 || i1 >= MAP_RES - 1 || j1 >= MAP_RES - 1)) { const c = MAP_SIZE / MAP_RES, o = MAP_SIZE / 2; this.skirtHeights(rect && [i0 * c - o, j0 * c - o, i1 * c - o, j1 * c - o]); this.ringMoved = true; }   // (the edge moved: the ring meets it again)
   }
   // the samples i0..i1 by j0..j1 of the mesh and the height textures to the GPU, and their chunks' bounds
   uploadTerrain(i0, j0, i1, j1) {
@@ -2644,7 +2657,7 @@ export class Renderer {
       const own = this.cellMeasure, tk = 1 / (TRIM_K[this.qualityName] || 1);
       this.trimMeasure = tk < 1 ? (d, o) => { const v = own(d, o); return v < TRIM_SIZE ? v * tk : v; } : own;
       const trim = this.trimMeasure, trimAt = nBox * S;
-      const { sorted, cells } = buildSizedCells(data, n, S, 32, this.sortedBuf, sl.perm, tk < 1 ? (d, o) => (o < trimAt ? own : trim)(d, o) : own);
+      const { sorted, cells } = buildSizedCells(data, n, S, 32, this.sortedBuf, sl.perm, tk < 1 ? (d, o) => (o < trimAt ? own : trim)(d, o) : own, this.parted ? partOf : null);
       this.staticSorted = sorted; this.staticChunks = cells;
       // where everything landed: each box's slot, each extra group's slots, and each slot's cell
       for (let id = 0; id < NB; id++) if (sl.box[id] >= 0) sl.box[id] = sl.perm[sl.box[id]];
@@ -2687,7 +2700,7 @@ export class Renderer {
     const props = [], refit = new Set(), markBox = (id, more = 0) => { const b = map.boxes[id], a = b.min, z = b.max; this.shadowMark((a[0] + z[0]) / 2, (a[1] + z[1]) / 2, (a[2] + z[2]) / 2, Math.hypot(z[0] - a[0], z[1] - a[1], z[2] - a[2]) / 2 + more); };
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
-      if (!slots || items.length > slots.length) return fail('source grew');
+      if (!slots || items.length > slots.length || this.parted && !this.matchSlots(slots, items)) return fail('source grew');
       for (let j = 0; j < slots.length; j++) {
         const cell = cells[sl.cellOf[slots[j]]];
         if (cell.refitted || (j < items.length && !cellContainsInstance(cell, items[j]))) refit.add(cell);
@@ -2748,6 +2761,18 @@ export class Renderer {
     if (props.length) { const was = this.shadowStaticDirty; this.patchProps(props, false); this.shadowStaticDirty = was; }   // (their shadows: markBox)
     if (ids.length) this.updateIntact(visible);   // (a wall gone: its house's furniture shows from afar)
     this.stageMark?.('static.props');
+    return true;
+  }
+  // A group's slots put in such an order that each of its items comes to one among the cells of the program that draws it (parted: a cell
+  // is one program's alone); false where there's none left
+  matchSlots(slots, items) {
+    const cells = this.staticChunks, of = this.slots.cellOf;
+    for (let j = 0; j < items.length; j++) {
+      const kind = partOf(items[j], 0); let q = j;
+      while (q < slots.length && cells[of[slots[q]]].kind !== kind) q++;
+      if (q === slots.length) return false;
+      if (q !== j) { const s = slots[q]; slots.copyWithin(j + 1, j, q); slots[j] = s; }   // (the others in their order still)
+    }
     return true;
   }
   // A box's look, once: 0 drawn elsewhere (or not at all), 1 a box instance in L.inst, 2 sandbags (L.bags), 3 glass
@@ -3058,7 +3083,7 @@ export class Renderer {
   landHides(c, eye, reach) {
     if (this.skip?.behindLand || Math.abs(eye[0]) > this.map.half || Math.abs(eye[2]) > this.map.half) return false;
     const L = c.land || (c.land = { x: Infinity, y: 0, z: 0, gen: -1, reach: null, seen: 0, hid: false });
-    if (L.gen === this.landGen && L.reach === reach && (eye[0] - L.x) ** 2 + (eye[1] - L.y) ** 2 + (eye[2] - L.z) ** 2 < LAND_MOVE * LAND_MOVE) return L.hid;
+    if (L.gen === this.landGen && L.reach === reach && (eye[0] - L.x) ** 2 + (eye[1] - L.y) ** 2 + (eye[2] - L.z) ** 2 < (L.hid ? LAND_MOVE * LAND_MOVE : LAND_STILL * LAND_STILL)) return L.hid;
     L.x = eye[0]; L.y = eye[1]; L.z = eye[2]; L.gen = this.landGen; L.reach = reach;
     const at = overLand(this.map.heightAt, eye[0], eye[1], eye[2], reach, LAND_MARGIN, L.seen);
     if (at >= 0) L.seen = at;
@@ -3069,7 +3094,7 @@ export class Renderer {
   landHidesMover(o, eye, x, top, z, r) {
     if (this.skip?.behindLand || Math.abs(eye[0]) > this.map.half || Math.abs(eye[2]) > this.map.half) return false;
     const L = o.hill || (o.hill = { x: Infinity, y: 0, z: 0, ox: 0, oy: 0, oz: 0, gen: -1, seen: 0, hid: false, box: [0, 0, 0, 0, 0] });
-    if (L.gen === this.landGen && Math.sqrt((eye[0] - L.x) ** 2 + (eye[1] - L.y) ** 2 + (eye[2] - L.z) ** 2) + Math.sqrt((x - L.ox) ** 2 + (top - L.oy) ** 2 + (z - L.oz) ** 2) < LAND_MOVE) return L.hid;
+    if (L.gen === this.landGen && Math.sqrt((eye[0] - L.x) ** 2 + (eye[1] - L.y) ** 2 + (eye[2] - L.z) ** 2) + Math.sqrt((x - L.ox) ** 2 + (top - L.oy) ** 2 + (z - L.oz) ** 2) < (L.hid ? LAND_MOVE : LAND_STILL)) return L.hid;
     L.x = eye[0]; L.y = eye[1]; L.z = eye[2]; L.ox = x; L.oy = top; L.oz = z; L.gen = this.landGen;
     const B = L.box; B[0] = x - r; B[1] = z - r; B[2] = x + r; B[3] = z + r; B[4] = top;
     const at = overLand(this.map.heightAt, eye[0], eye[1], eye[2], B, LAND_MARGIN, L.seen);
@@ -3126,10 +3151,10 @@ export class Renderer {
       const cells = this.skip?.cellOrder ? this.staticChunks : this.cellOrder.sort(byD2);
       // the ones big enough to hide something first: the depth pre-pass draws only those (prepassN)
       const inView = (x, y, z, r, c) => sphereVisible(P, x, y, z, r) && !this.landHides(c, cp, c.reach || (c.reach = cellReach(c, this.staticSorted, S)));
-      const got = pxk ? cullCellsBigFirst(cells, this.staticSorted, this.staticView, S, inView, (c) => cellTake(c, cp, pxk, SMALL_PX), (c) => cellTake(c, cp, pxk, PREPASS_PX), { eye: cp, k: pxk, minPx: SMALL_PX, within: EACH_WITHIN, P }) : null;
-      const k = got ? got.n : cullCells(cells, this.staticSorted, this.staticView, S, inView);
-      this.prepassN = got ? got.big : k;
-      this.uploadInstances(this.staticBoxesView, this.staticView, k);
+      const each = { eye: cp, k: pxk, minPx: SMALL_PX, within: EACH_WITHIN, P }, small = (c) => cellTake(c, cp, pxk, SMALL_PX), large = (c) => cellTake(c, cp, pxk, PREPASS_PX);
+      const cull = (list, out) => { if (pxk) return cullCellsBigFirst(list, this.staticSorted, out, S, inView, small, large, each); const n = cullCells(list, this.staticSorted, out, S, inView); return { n, big: n }; };
+      if (this.parted && !this.lodView && !this.skip?.ownLists) this.splitStatic(cells, cull);
+      else { const got = cull(cells, this.staticView); this.prepassN = got.big; this.uploadInstances(this.staticBoxesView, this.staticView, got.n); this.staticSplit = null; }
     }
     this.cullGlass(cp, pxk);
     // the house the camera is in (its furniture is always drawn); furniture in a whole house more than INTERIOR_DIST
@@ -3162,6 +3187,27 @@ export class Renderer {
       this.uploadInstances(set, out, k);
       if (set.lv) { this.uploadInstances(set.lv.s1, set.lv.o1, k1); this.uploadInstances(set.lv.s2, set.lv.o2, k2); }   // (none taken while 'propLod' is on: emptied)
     }
+  }
+  // Direct3D (parted): the boxes in view, a list for each of box's programs of those it draws, out of the cells it has to itself
+  // (updateStatic). Every program had been handed all of them and put the others' out of view, vertex by vertex: in a town 1.2 of a
+  // frame's 2 million vertices for 0.23 million that drew something. `cull` copies the visible instances of some cells into an array: { n, big }
+  splitStatic(cells, cull) {
+    const sets = this.staticSets ||= PARTS.map((_, i) => ({ ...this.makeBoxSet(512), max: Infinity, bit: 1 << i, data: new Float32Array(0), big: 0, cells: [] }));
+    for (const s of sets) s.cells.length = 0;
+    for (const c of cells) sets[c.kind].cells.push(c);   // (the nearest first still)
+    let n = 0;
+    for (const s of sets) {
+      let most = 0; for (const c of s.cells) most += c.n;
+      if (s.data.length < most * BOX_STRIDE) s.data = new Float32Array(Math.ceil(most * 1.1) * BOX_STRIDE);
+      const got = cull(s.cells, s.data); s.big = got.big; n += got.n;
+      this.uploadInstances(s, s.data, got.n, s.bit);
+    }
+    this.staticBoxesView.count = n; this.staticSplit = sets;
+  }
+  // the static boxes in view (big: only those the pre-pass wants)
+  drawStatic(p, big = false) {
+    if (!this.staticSplit) { this.drawBoxes(p, this.staticBoxesView, big ? this.prepassN : Infinity); return; }
+    for (const s of this.staticSplit) this.drawBoxes(p, s, big ? s.big : Infinity);
   }
   // The LOD view over buildings: the eye and its pixels per radian for BOX_FS, and how many of the boxes in view are
   // well over the size cut, small, or within 3x of it (SMALL_PX; shownSize, as the cut measures them)
@@ -3199,6 +3245,21 @@ export class Renderer {
       out.set(src.subarray(o, o + S), k * S); k++;
     }
     this.uploadInstances(this.glassView, out, k);
+  }
+  // one more prop (a collapse's rubble), put after the others: every prop on the map had been written again for it and the cached shadow
+  // map drawn whole, in the frame of the collapse. It goes with what it lies on like the rest
+  addProp(p) {
+    const m = this.propM, look = PROP_LOOK[p.t], sl = [], S = this.slots;
+    if (!this.propSlots || !m || !this.propVis || !look || (look.with || []).concat([[p.t]]).some(([q]) => this.propSets[q] && this.propSets[q].n >= this.propSets[q].capacity)) return this.refreshProps();
+    if (!this.propStands(p, this.propVis)) return;
+    this.propMatrix(p, m); if (p.h === undefined) p.h = propSeed(p);
+    const h = p.h, bi = this.propBuilding(p);
+    this.writePropSlot(p, look, m, p.t, look.cols[Math.floor(h * look.cols.length)], look.mat, bi, sl);
+    for (const [name, col, mat] of look.with || []) this.writePropSlot(p, look, m, name, col, mat, bi, sl);
+    if (sl.length) this.propSlots.set(p, sl);
+    if (S?.propsOn && S.map === this.map) for (const id of new Set([p.boxId, p.support])) if (id >= 0) { S.propRef[id] = 1; const on = S.propsOn.get(id); if (on) on.push(p); else S.propsOn.set(id, [p]); }
+    for (let i = 0; i < sl.length; i += 4) { const set = this.propSets[sl[i]]; this.uploadInstances(set.all, set.data, set.n); this.markInstance(set.data, sl[i + 1] * BOX_STRIDE, (this.meshRadius[sl[i]] || 1) * 1.05); }
+    this.staticDirtyCull = true;
   }
   refreshProps() { if (this.propVis) this.writeProps(this.propVis); }
 
@@ -4050,13 +4111,17 @@ export class Renderer {
     const S = BOX_STRIDE, R = this.shapeRadius[t.shape] ?? 0.87;
     if (data.length < n * S || n > t.max && t.max) return n;
     let k = 0, away = 0, out = this._awayBuf;
+    // (castsIn, its numbers taken out once a list: a thousand or two of instances go through here a frame)
+    const V = this.lightVP, half = this.shadowRect[2], fading = !!this.shadowMatPrev && ((this.shadowFade ?? 1) < 1 || this.time - this.shadowFadeAt < (this.shadowFadeLen || SHADOW_FADE)), W = fading ? this.lightVPPrev : V;
+    const v0 = V[0], v4 = V[4], v8 = V[8], vx = V[12], v1 = V[1], v5 = V[5], v9 = V[9], vy = V[13], w0 = W[0], w4 = W[4], w8 = W[8], wx = W[12], w1 = W[1], w5 = W[5], w9 = W[9], wy = W[13];
     for (let i = 0; i < n; i++) {
       const o = i * S, a = data[o] * data[o] + data[o + 1] * data[o + 1] + data[o + 2] * data[o + 2], b = data[o + 4] * data[o + 4] + data[o + 5] * data[o + 5] + data[o + 6] * data[o + 6], c = data[o + 8] * data[o + 8] + data[o + 9] * data[o + 9] + data[o + 10] * data[o + 10];
-      if (this.castsIn(data[o + 12], data[o + 13], data[o + 14], R * Math.sqrt(a > b ? (a > c ? a : c) : b > c ? b : c))) {
+      const x = data[o + 12], y = data[o + 13], z = data[o + 14], m = 1 + R * Math.sqrt(a > b ? (a > c ? a : c) : b > c ? b : c) / half;
+      if (Math.abs(v0 * x + v4 * y + v8 * z + vx) < m && Math.abs(v1 * x + v5 * y + v9 * z + vy) < m || fading && Math.abs(w0 * x + w4 * y + w8 * z + wx) < m && Math.abs(w1 * x + w5 * y + w9 * z + wy) < m) {
         if (k !== i) for (let q = 0, d = k * S; q < S; q++) data[d + q] = data[o + q];
         k++;
       } else {
-        if (!out || out.length < (away + 1) * S) { const m = new Float32Array(Math.max(512, (away + 1) * 2) * S); if (out) m.set(out); out = this._awayBuf = m; }
+        if (!out || out.length < (away + 1) * S) { const l = new Float32Array(Math.max(512, (away + 1) * 2) * S); if (out) l.set(out); out = this._awayBuf = l; }
         for (let q = 0, d = away * S; q < S; q++) out[d + q] = data[o + q];
         away++;
       }
@@ -4064,7 +4129,7 @@ export class Renderer {
     for (let q = 0, d = k * S; q < away * S; q++) data[d + q] = out[q];
     return k;
   }
-  uploadInstances(target, data, count) {
+  uploadInstances(target, data, count, parts = 0) {   // (parts: which of box's draw it, where that's known)
     const gl = this.gl;
     if (count > target.capacity && target.max > target.capacity) {   // (a list that grows: doubled until the frame's instances fit, at most its max)
       let c = target.capacity; while (c < count) c *= 2;
@@ -4074,7 +4139,7 @@ export class Renderer {
     target.count = count;
     if (!count) return;
     const n = count * BOX_STRIDE;
-    if (this.parted) { let b = 0; for (let o = 19; o < n; o += BOX_STRIDE) b |= PART_BIT[data[o] + 0.5 | 0]; target.parts = b; }   // (which of box's parts draw any of it)
+    if (parts) target.parts = parts; else if (this.parted) { let b = 0; for (let o = 19; o < n; o += BOX_STRIDE) b |= PART_BIT[data[o] + 0.5 | 0]; target.parts = b; }   // (which of box's parts draw any of it)
     if (count <= SAME_MOST) {   // (a small list, the same as what's there: nothing to send. Half a frame's ~90 were - parked vehicles, masts, the scenery past the edge, props)
       let L = target.last, i = 0;
       if (target.lastN === n) { while (i < n && L[i] === data[i]) i++; if (i === n) return; }
@@ -4304,6 +4369,8 @@ export class Renderer {
     const cam = this.cullPos || this.camPos, ring = !!this.skip?.treeLodRing;
     const pk = this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2)), lodDist = this.q.lodDist, tiny = this.q.treeTiny || 0;
     const V = this.folVis || (this.folVis = { t: [], g: [], s: new Float32Array(1024), e: new Float32Array(1024), far: new Uint8Array(1024), sort: new Float32Array(1024) });
+    // (the frustum's planes at hand: a tree is tried where it stands, no call and no numbers boxed for it)
+    const F = this.planes, a0 = F[0], a1 = F[1], a2 = F[2], a3 = F[3], b0 = F[4], b1 = F[5], b2 = F[6], b3 = F[7], c0 = F[8], c1 = F[9], c2 = F[10], c3 = F[11], d0 = F[12], d1 = F[13], d2_ = F[14], d3_ = F[15], e0 = F[16], e1 = F[17], e2_ = F[18], e3 = F[19], f0 = F[20], f1 = F[21], f2_ = F[22], f3 = F[23];
     let n = 0, nq = 0; const at = (this.folFrame || 0) + 1, was = this.folCut || (this.folCut = [0, 0]), left = [0, 0], Q = this.folQuick || (this.folQuick = []);
     for (let g = 0; g < this.foliage.length; g++) {   // what's in view, with its size on screen
       const f = this.foliage[g];
@@ -4325,7 +4392,10 @@ export class Renderer {
         for (const t of C.list) {
           const tx = t.x - cam[0], tz = t.z - cam[2], d2 = tx * tx + tz * tz, hh = t.h * 0.55;
           if (!near && d2 > maxD2) continue;
-          if (!inside && !this.sphereVisible(t.x, t.y + hh, t.z, t.h * 0.6 + t.r)) continue;
+          if (!inside) {
+            const x = t.x, y = t.y + hh, z = t.z, m = -(t.h * 0.6 + t.r);
+            if (a0 * x + a1 * y + a2 * z + a3 < m || b0 * x + b1 * y + b2 * z + b3 < m || c0 * x + c1 * y + c2 * z + c3 < m || d0 * x + d1 * y + d2_ * z + d3_ < m || e0 * x + e1 * y + e2_ * z + e3 < m || f0 * x + f1 * y + f2_ * z + f3 < m) continue;
+          }
           const edge = near || ring || d2 <= whole * whole ? 1 : (maxD - Math.sqrt(d2)) / (maxD - whole);
           let s, far = 0;
           if (t.fall > 0) s = Infinity;   // (falling: always the near mesh)
@@ -4337,7 +4407,7 @@ export class Renderer {
             // goes back)
             if (px < small * (t.level > 1.5 ? 1.12 : 1) && -ty < 1.7 * Math.sqrt(d2) && !t.burn && !t.fire) far = 1;
           }
-          if (n >= V.s.length) { const s2 = new Float32Array(V.s.length * 2), e2 = new Float32Array(s2.length); far = new Uint8Array(s2.length); s2.set(V.s); e2.set(V.e); far.set(V.far); V.s = s2; V.e = e2; V.far = far; V.sort = new Float32Array(s2.length); }
+          if (n >= V.s.length) { const s2 = new Float32Array(V.s.length * 2), e2 = new Float32Array(s2.length), f2 = new Uint8Array(s2.length); s2.set(V.s); e2.set(V.e); f2.set(V.far); V.s = s2; V.e = e2; V.far = f2; V.sort = new Float32Array(s2.length); }
           V.t[n] = t; V.g[n] = g; V.s[n] = s; V.e[n] = edge; V.far[n] = far; n++;
         }
       }
@@ -4795,7 +4865,8 @@ export class Renderer {
     // the grass's clumps that came into its rings, and the wind over it (grass.js)
     { const gc = f.grassCenter || cam.pos, x = gc[0], z = gc[gc.length === 2 ? 1 : 2]; this.grassFlags = f.flags;
       this.pmark('grassBake');
-      if (!sk.grass && !this.noFoliage) this.grassField.prepare(this, [x, z], { high: cam.pos[1] - this.map.heightAt(cam.pos[0], cam.pos[2]), near: sk.grassNear ? 0 : this.q.grassNear, n: this.q.grass, floor: f.overhead ? 0 : this.grassFloor ?? FLOOR.n }); }
+      if (!sk.grass && !this.noFoliage) this.grassField.prepare(this, [x, z], { high: cam.pos[1] - this.map.heightAt(cam.pos[0], cam.pos[2]), near: sk.grassNear ? 0 : this.q.grassNear, n: this.q.grass, floor: f.overhead ? 0 : this.grassFloor ?? FLOOR.n,
+        reads: !this.light && !this.gentle && this.pace.done() }); }
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
 
     // ---- main pass ----
@@ -4818,10 +4889,33 @@ export class Renderer {
     if (!sk.static && !sk.staticShade && !sk.noPrepass && this.staticBoxesView.count) {
       this.pmark('prepass');
       gl.colorMask(false, false, false, false);
-      this.preDepth(true); P.boxD.use().m4('uViewProj', this.viewProj).f('uSway', 0); this.drawBoxes(P.boxD, this.staticBoxesView, this.prepassN); this.preDepth(false);
+      this.preDepth(true); P.boxD.use().m4('uViewProj', this.viewProj).f('uSway', 0); this.drawStatic(P.boxD, true); this.preDepth(false);
       gl.colorMask(true, true, true, true);
       this.pmark('terrain');
     }
+
+    // A depth pre-pass, then the shading pass over it, writing no depth: leaf cards discard their cut-outs, and a shader that may
+    // discard and writes depth keeps the GPU from skipping hidden pixels, so every card behind another was shaded in full (the
+    // shadow taps, the lights, fog) - an Intel laptop's dearest pass in a forest. The depth is laid a hair further off (preDepth) and
+    // the leaves drawn at it or nearer: at EQUAL depth, the two programs working a leaf's place out a last digit apart on Windows, it
+    // had its depth and no colour, and nor the sky's over it - bits of the trees flickered in the pale colour the picture was cleared to. Not on Apple GPUs (vmPrepass: they skip
+    // hidden pixels themselves; there the pre-pass cost ~0.7 ms more in the forest, M1 Pro 1080p). BF.bench
+    // 'foliagePre' draws it without (its cost: what the pre-pass saves).
+    // And before the ground, the buildings and all else are shaded, not after: these GPUs shade in the order they're given things, so what
+    // stands behind the leaves was worked out and then covered - the ground, a frame's dearest pixels there, 15-25% of it on three maps
+    // (to compare: renderer.skip = { treesFirst: true } lays it after them, { nearFirst } the ground in the order it lies in, { ownLists } the
+    // boxes in one list for all of box's programs, { clumpLists } every cell of the grass)
+    const pre = this.vmPrepass && !sk.foliagePre && !sk.foliage, treesFirst = pre && !sk.treesFirst;
+    const treeDepth = () => {
+      this.pmark('foliage'); this.cullFoliage('main');
+      gl.disable(gl.CULL_FACE); this.coverage(this.samples > 1);
+      gl.colorMask(true, true, true, false);   // (a dim leaf colour with it, PRE_LEAF: along a leaf's edge the two passes may cover different pixels)
+      P.treeD.use(); this.setCommon(P.treeD, this.viewProj); P.treeD.f('uCut', 0.35);   // (the shadow program, cut where the shading pass discards)
+      gl.uniform4fv(P.treeD.u('uBenders[0]'), this.benders);
+      this.preDepth(true); this.drawFoliage(P.treeD); this.preDepth(false);
+      gl.colorMask(true, true, true, true); this.coverage(false, false); gl.enable(gl.CULL_FACE);
+    };
+    if (treesFirst) { treeDepth(); this.pmark('terrain'); }
 
     if (!this.padData) {   // vehicle depots: (x, z, yaw, type) - asphalt bays, helipads (terrain decals)
       this.padData = new Float32Array(96);   // (the depots: up to 24 pads, LIMITS.pads in server/mapcheck.js and the shader's uPads[24]; the cable car cabins and the jeeps parked out by buildings have none)
@@ -4867,7 +4961,10 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PT.i('uRoad', 5);
       gl.uniform4f(PT.u('uExt'), 1 / MAP_SIZE, 1 / MAP_SIZE, 0.5, 0.5); PT.f('uLine', this.showCombatLine ? this.map.playBound : 0);   // (the level editor's: the combat area's line on the ground)
       if (ringPass) { if (!sk.terrain) { this.pmark('skirt'); this.drawSkirtRing(PT); this.pmark('terrain'); } continue; }   // (BF.bench 'skirt': without the land beyond)
-      gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) { this.drawTerrainChunks(pads, lamps); if (pads === this.smoothOnPads() && lamps === this.lampSmooth) this.drawSmoothPatch(PT); }
+      if (sk.terrain) continue;
+      const patch = pads === this.smoothOnPads() && lamps === this.lampSmooth, first = patch && this.vmPrepass && !sk.nearFirst;   // (the ground underfoot before what's behind it: drawTerrainChunks)
+      if (first) this.drawSmoothPatch(PT);
+      gl.bindVertexArray(this.terrain.vao); this.drawTerrainChunks(pads, lamps); if (patch && !first) this.drawSmoothPatch(PT);
     }
 
     this.pmark('static');
@@ -4877,8 +4974,8 @@ export class Renderer {
     // which may be in a fight
     if (this.maskTex && !(this.bothMasks ||= this.shown && this.calm && (this.shownFor = (this.shownFor || 0) + 1) > 20)) { this.mask(true); P.box.v2('uMask', 0, 0); }
     if (sk.staticShade) {   // BF.bench 'staticShade': the same boxes with a trivial shader (what their pixel shading costs)
-      this.mask(false); P.boxD.use().m4('uViewProj', this.viewProj); this.drawBoxes(P.boxD, this.staticBoxesView); P.box.use(); this.mask(!this.bothMasks);
-    } else if (!sk.static) { this.drawBoxes(P.box, this.staticBoxesView); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); this.drawBoxes(P.box, this.staticBagBoxes); }
+      this.mask(false); P.boxD.use().m4('uViewProj', this.viewProj); this.drawStatic(P.boxD); P.box.use(); this.mask(!this.bothMasks);
+    } else if (!sk.static) { this.drawStatic(P.box); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); this.drawBoxes(P.box, this.staticBagBoxes); }
     if (!sk.props) {
       for (const name in this.propSets) {
         const set = this.propSets[name];
@@ -4918,24 +5015,9 @@ export class Renderer {
       gl.disable(gl.BLEND); gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true);
     }
     this.pmark('foliage');
-    this.cullFoliage('main');
+    if (!pre) this.cullFoliage('main'); else if (!treesFirst) { treeDepth(); gl.disable(gl.CULL_FACE); }
     this.coverage(this.samples > 1);
-    // A depth pre-pass, then the shading pass over it, writing no depth: leaf cards discard their cut-outs, and a shader that may
-    // discard and writes depth keeps the GPU from skipping hidden pixels, so every card behind another was shaded in full (the
-    // shadow taps, the lights, fog) - an Intel laptop's dearest pass in a forest. The depth is laid a hair further off (preDepth) and
-    // the leaves drawn at it or nearer: at EQUAL depth, the two programs working a leaf's place out a last digit apart on Windows, it
-    // had its depth and no colour, and nor the sky's over it - bits of the trees flickered in the pale colour the picture was cleared to. Not on Apple GPUs (vmPrepass: they skip
-    // hidden pixels themselves; there the pre-pass cost ~0.7 ms more in the forest, M1 Pro 1080p). BF.bench
-    // 'foliagePre' draws it without (its cost: what the pre-pass saves).
-    const pre = this.vmPrepass && !sk.foliagePre;
-    if (!sk.foliage && pre) {
-      gl.colorMask(true, true, true, false);   // (a dim leaf colour with it, PRE_LEAF: along a leaf's edge the two passes may cover different pixels)
-      P.treeD.use(); this.setCommon(P.treeD, this.viewProj); P.treeD.f('uCut', 0.35);   // (the shadow program, cut where the shading pass discards)
-      gl.uniform4fv(P.treeD.u('uBenders[0]'), this.benders);
-      this.preDepth(true); this.drawFoliage(P.treeD); this.preDepth(false);
-      gl.colorMask(true, true, true, true);
-      gl.depthMask(false);
-    }
+    if (pre) gl.depthMask(false);   // (their depth is down already)
     const vel = this.velOn && !sk.taaVel, PF = vel ? P.treeV : P.tree;
     PF.use(); this.setCommon(PF, this.viewProj); if (vel) { this.velSetup(PF); this.mask(true); }
     gl.uniform4fv(PF.u('uBenders[0]'), this.benders);

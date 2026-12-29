@@ -141,7 +141,7 @@ float shadowMapAt(vec3 wp, vec3 n){
   if (uShadowFade < 1.0) s = mix(shadowTap(uShadowPrev, uShadowMatPrev, wp, n), s, smoothstep(0.0, 1.0, uShadowFade));   // a re-cast blending in, not popping
   return s;
 }
-float shadowAt(vec3 wp, vec3 n){ return shadowMapAt(wp, n) * cloudShadow(wp); }
+float shadowAt(vec3 wp, vec3 n){ float s = shadowMapAt(wp, n); return s > 0.0 ? s * cloudShadow(wp) : 0.0; }   // (in the shade already: no cloud to look for)
 ${FOOTPRINT_GLSL}vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
   vec3 acc = vec3(0);
   if (uNumLights == 0) return acc;
@@ -605,6 +605,47 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
   vec2 hg = vnoiseD(p * 1.3).yz * (1.3 * 0.15) * flatK;
   vec3 n = normalize(vNormal + vec3(-hg.x, 0.0, -hg.y) * 0.9 + vec3(gx, 0.0, gz) * 3.0 + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
 #endif
+  // What lies over the rest is worked out first, so that what it hides isn't: under whole snow, bare rock or drifted sand none of
+  // the meadow's colours show (on an alpine map's snow they had been a third of its shading). The same picture to the bit.
+  // Every texture is read out here, never in a branch
+  vec2 euv = p * uExt.xy + uExt.zw;   // (the road and vegetation textures: the map's, or the skirt's)
+  vec4 veg = texture(uVeg, euv);
+  vec2 roadS = texture(uRoad, euv).rg;
+  float conifer = smoothstep(0.15, 0.7, veg.r), broad = smoothstep(0.15, 0.7, veg.g), canopy = max(conifer, broad);
+  float rd = (1.0 - roadS.r) * 4.0, slope = steep;
+  float n1 = fld.r, n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
+  float rockAmt = smoothstep(0.13, 0.26, slope + (n2 - 0.5) * 0.08 + (n3 - 0.5) * 0.05);   // rock from ~30 deg, all rock by ~42
+  // snow: lying on everything flat enough to hold it (none on the rock faces), in drifts, thinner under the trees;
+  // (summer: the old snow left on the high peaks above uSnowLine, its edge ragged and reaching lower in the hollows)
+  float snowAmt = 0.0, snowDrift = 0.0;
+  float snowK = uSnowLine > 0.0 ? max(uSnow, smoothstep(uSnowLine, uSnowLine + 12.0, wp.y + (vnoise(p * 0.03 + 5.0) - 0.5) * 16.0 + (n2 - 0.5) * 6.0)) : uSnow;
+  if (snowK > 0.0) {
+    // cover: thick in the hollows and broad drifts, scoured thin off exposed ground; where it gives out (steep ground,
+    // rock, under the trees) the edge is crisp and ragged - snow lies or it doesn't, it doesn't fade to grey
+    float hold = 1.0 - smoothstep(0.2, 0.42, slope + (n2 - 0.5) * 0.12);
+    snowDrift = vnoise(p * 0.035 + 11.0);
+    float cov = hold * (0.72 + 0.55 * snowDrift) - canopy * 0.3, rag = 0.35 + 0.65 * hold;
+    if (cov < 0.561 + 0.185 * rag) {   // (past it whole however its edge runs: 0.185 is the most the noise takes off, 0.56 whole cover)
+      cov += ((vnoise(p * 0.9 + 3.0) - 0.5) * 0.28 + (vnoise(p * 4.3) - 0.5) * 0.09) * rag;
+      // on the steep rock it lies on the ledges, in streaks along the contours, and fills the gullies down the fall line
+      float steepK = (1.0 - hold) * (1.0 - smoothstep(0.3, 0.45, slope));
+      if (steepK > 0.0 && cov < 0.56) {
+        float ledge = smoothstep(0.62, 0.8, vnoise(vec2(wp.y * 1.7 + vnoise(p * 0.2) * 3.0, (p.x + p.y) * 0.06)));
+        float gully = smoothstep(0.66, 0.85, vnoise(vec2(dot(p, vec2(0.7, -0.7)) * 0.35, wp.y * 0.08) + 4.0));
+        cov += (ledge * 0.55 + gully * 0.4) * steepK;
+      }
+    }
+    snowAmt = snowK * smoothstep(0.42, 0.56, cov);
+  }
+  // sand: drifted over everything flat enough to hold it, thinning to the gravel hardpan in broad patches (where the
+  // dry grass grows) and off the rock faces
+  float sandAmt = 0.0, pan = 0.0;
+  if (uSand > 0.0) {
+    float hold = 1.0 - smoothstep(0.17, 0.32, slope + (n2 - 0.5) * 0.1);
+    pan = smoothstep(0.55, 0.78, vnoise(p * 0.017 + 21.0) + n2 * 0.12);
+    sandAmt = uSand * clamp(hold * (1.0 - pan * 0.7) - canopy * 0.3, 0.0, 1.0);
+  }
+  bool under = hd || max(snowAmt, sandAmt) < 1.0;   // whether anything of the ground itself shows
   // steep ground is rock, in relief at every size alike, as broken rock is: buttresses and gullies (~14 m, drawn out down
   // the face), crags (~6 m, upright), blocks (~2 m), and near, weathered lumps and creases and the baked
   // detail laid on from the sides. Each is noise in space, bent by another size, so nothing repeats and nothing lines up.
@@ -663,28 +704,32 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
       }
     }
 #endif
+    g -= vNormal * dot(g, vNormal);
+    n = normalize(n - g * rk);
+    if (rockAmt > 0.0 && under) {
     rkTone = mix(0.7, 1.18, a.x) * mix(1.0, mix(0.74, 1.18, c.x), mix(0.45, 1.0, off)) * mix(1.0, mix(0.72, 1.24, e.x), pk * mix(0.35, 1.0, off)) * (1.0 + grain);
     float b = q.y + rkMass * 30.0 + c.x * 1.6 + e.x * 0.7;   // the height in the beds, folded with the massif and broken at the blocks
     rkBed = vnoise(vec2(b * 0.3, q.x * 0.025)) * 0.6 + vnoise(vec2(b * 0.95, q.z * 0.05 + 9.0)) * 0.4;   // beds of uneven thickness, each dying out along its length
-    g -= vNormal * dot(g, vNormal);
-    n = normalize(n - g * rk);
     // moss and lichen: in patches with ragged edges, the more where the relief turns the face up
     rkMoss = smoothstep(0.5, 0.95, vnoise(p * 0.11 + wp.y * 0.13 + 13.0) + mix(up * 0.9, (n.y - vNormal.y) * 0.8, off * 0.5) + grain * 0.9 + (0.5 - rkMass) * 0.4) * (1.0 - uSand);
+    }
   }
-  float n1 = fld.r, n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
-  vec3 grass = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, n1)) * (0.8 + 0.35 * n2);   // (uPal: the biome's palette)
-  grass = mix(grass, uPal[2], smoothstep(0.5, 0.78, fld.g) * 0.6);    // dry, trampled grass
+  float dirtAmt = smoothstep(0.07, 0.15, slope + (n2 - 0.5) * 0.1);   // scree and bare earth from ~23 deg
+  dirtAmt = max(dirtAmt, smoothstep(0.56, 0.74, fld.a) * 0.75);                    // worn earth between positions
+  vec3 needles = vec3(0.0), leaves = vec3(0.0), grass = vec3(0.0);
   float green = 1.0 - uSand;   // (the desert has no heath, moss or lush water meadows)
-  grass = mix(grass, vec3(0.19, 0.13, 0.11) * (0.8 + 0.4 * n2), smoothstep(0.6, 0.8, vnoise(p * 0.012 + 41.0)) * 0.55 * green);   // heather: brown-purple heath in broad patches
+  bool meadow = hd || rd < 2.5 || (under && max(dirtAmt, rockAmt) < 1.0);   // (rd: a road's crown and verges are of it, whatever lies beside them)
+  if (meadow) {
+  grass = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, n1)) * (0.8 + 0.35 * n2);   // (uPal: the biome's palette)
+  grass = mix(grass, uPal[2], smoothstep(0.5, 0.78, fld.g) * 0.6);    // dry, trampled grass
+  if (green > 0.0) grass = mix(grass, vec3(0.19, 0.13, 0.11) * (0.8 + 0.4 * n2), smoothstep(0.6, 0.8, vnoise(p * 0.012 + 41.0)) * 0.55 * green);   // heather: brown-purple heath in broad patches
   grass = mix(grass, vec3(0.08, 0.12, 0.05), smoothstep(0.45, 0.7, fld.b) * 0.3 * green);  // darker, mossy patches
   grass = mix(grass, vec3(0.07, 0.12, 0.045) * (0.85 + 0.3 * n2), (1.0 - smoothstep(1.5, 6.0, wp.y)) * 0.45 * green);   // lush, damp low ground by the water
   grass = mix(grass, vec3(0.31, 0.29, 0.17) * (0.8 + 0.35 * n2), smoothstep(18.0, 30.0, wp.y) * 0.5);           // wind-dried upland
   // forest floor where the trees really stand: needles under conifers, leaf litter under broadleaves, scrub under bushes
-  vec2 euv = p * uExt.xy + uExt.zw;   // (the road and vegetation textures: the map's, or the skirt's)
-  vec4 veg = texture(uVeg, euv);
-  float conifer = smoothstep(0.15, 0.7, veg.r), broad = smoothstep(0.15, 0.7, veg.g), canopy = max(conifer, broad);
-  vec3 needles = vec3(0.2, 0.13, 0.075) * (0.75 + 0.5 * n3);
-  vec3 leaves = mix(vec3(0.17, 0.12, 0.06), vec3(0.29, 0.21, 0.09), n3) * (0.8 + 0.3 * n2);
+  needles = vec3(0.2, 0.13, 0.075) * (0.75 + 0.5 * n3);
+  leaves = mix(vec3(0.17, 0.12, 0.06), vec3(0.29, 0.21, 0.09), n3) * (0.8 + 0.3 * n2);
+  }
   if (hd) {   // the meadow's ground (the desert's: its gravel), and under the trees their litter
     vec4 t = hdGround(uSand > 0.5 ? HD_HARDPAN : HD_GRASS, p); grass *= hdK(t); gHh = t.a; gHp = gHq;
     if (canopy > 0.01) {
@@ -694,20 +739,18 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
       hdMix(canopy * 0.85, mix(vec4(ql, tl.a), vec4(gHq, tn.a), c));
     }
   }
+  if (meadow) {
   grass = mix(grass, mix(leaves, needles, conifer / max(conifer + broad, 1e-3)), canopy * 0.85);
   grass = mix(grass, vec3(0.07, 0.1, 0.04), smoothstep(0.2, 0.8, veg.b) * 0.35);
+  }
   vec3 dirt = uPal[3] * (0.78 + 0.4 * n3);
   vec3 sand = uPal[5] * (0.9 + 0.15 * n3);
   vec4 hDirt = vec4(1.0, 1.0, 1.0, 0.5); vec3 qDirt = vec3(0.0);
   if (hd) { hDirt = hdGround(uSand > 0.5 ? HD_HARDPAN : HD_DIRT, p); qDirt = gHq; dirt *= hdK(hDirt); }
-  float slope = 1.0 - vNormal.y;
   vec3 col = grass;
-  float dirtAmt = smoothstep(0.07, 0.15, slope + (n2 - 0.5) * 0.1);   // scree and bare earth from ~23 deg
-  dirtAmt = max(dirtAmt, smoothstep(0.56, 0.74, fld.a) * 0.75);                    // worn earth between positions
   if (hd) { dirtAmt = hdBlend(dirtAmt, hDirt.a - gHh); hdMix(dirtAmt, vec4(qDirt, hDirt.a)); }   // (the earth showing between the grass's tufts first)
   col = mix(col, dirt, dirtAmt);
-  float rockAmt = smoothstep(0.13, 0.26, slope + (n2 - 0.5) * 0.08 + (n3 - 0.5) * 0.05);   // rock from ~30 deg, all rock by ~42
-  if (rockAmt > 0.0) {
+  if (rockAmt > 0.0 && under) {
     vec3 rock = uPal[4] * mix(0.56, 0.92, smoothstep(0.25, 0.75, rkMass)) * rkTone;
     float bedK = mix(0.3, 1.0, max(uSand, smoothstep(0.42, 0.66, rkMass)));                       // (some of a mountain is bedded, some massive)
     rock *= 1.0 + (smoothstep(0.35, 0.65, rkBed) - 0.5) * 0.6 * bedK;
@@ -717,7 +760,7 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
     col = mix(col, rock, rockAmt);
   }
   float beach = 1.0 - smoothstep(0.35, 1.3, wp.y + n2 * 0.6);
-  if (uRocky > 0.5) {   // a coast: wave-cut rock and shingle up to the cliff's foot - grey stones, dark and wet low down, wrack at the tide line
+  if (uRocky > 0.5 && wp.y < 2.95) {   // (above it none: the beach's share below is nought) a coast: wave-cut rock and shingle up to the cliff's foot - grey stones, dark and wet low down, wrack at the tide line
     beach = 1.0 - smoothstep(1.7, 2.9, wp.y + n2 * 0.8);
     float peb = vnoise(p * 2.3 + 4.0), cob = vnoise(p * 0.7 - 2.0);
     sand = mix(uPal[4] * 0.8, vec3(0.42, 0.4, 0.37), 0.5) * (0.62 + 0.5 * peb) * (0.8 + 0.35 * cob);
@@ -771,7 +814,7 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
   // sward: where grass grows (the same density the grass layer uses), the ground takes the colour of a dense stand
   // seen from above, so that where only the sparse far blades are drawn it doesn't read as pale earth - and the dense
   // near layer round the camera or vehicle has no ring. The same at every distance.
-  {
+  if (under && bare < 1.0) {
     float sw = (smoothstep(0.30, 0.55, vnoise(p * 0.07)) * 0.85 + 0.15) * smoothstep(0.6, 1.2, wp.y) * (1.0 - max(max(gfx.r, gfx.g), gfx.b));
     sw *= (1.0 - smoothstep(0.3, 0.8, canopy) * 0.85) * (1.0 - bare);
     float dryR = smoothstep(0.5, 0.78, fld.g) * 0.7 + smoothstep(18.0, 30.0, wp.y) * 0.4;
@@ -781,37 +824,22 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
   col *= 1.0 - canopy * 0.18;   // the shade under a canopy
   float town = 0.0;
   for (int i = 0; i < 6; i++){
-    vec4 f = uFlags[i];
-    float d = distance(p, f.xy);
-    float t = smoothstep(30.0, 14.0, d) * (0.55 + 0.4 * n2);
+    vec2 fd = p - uFlags[i].xy; float d = dot(fd, fd);
+    if (d >= 900.0) continue;   // (over 30 m off: none of it)
+    float t = smoothstep(30.0, 14.0, sqrt(d)) * (0.55 + 0.4 * n2);
     town = max(town, t);
     col = mix(col, dirt * 0.9, t);
   }
   if (hd) hdMix(town, vec4(qDirt, hDirt.a));
   col = mix(col, stoneCol, stoneAmt);
-  // snow: lying on everything flat enough to hold it (none on the rock faces), in drifts, thinner under the trees;
-  // trampled grey where the ground is churned. Roads and tracks are drawn over it below (ploughed: packed snow).
-  float snowAmt = 0.0;
-  // (summer: the old snow left on the high peaks above uSnowLine, its edge ragged and reaching lower in the hollows)
-  float snowK = uSnowLine > 0.0 ? max(uSnow, smoothstep(uSnowLine, uSnowLine + 12.0, wp.y + (vnoise(p * 0.03 + 5.0) - 0.5) * 16.0 + (n2 - 0.5) * 6.0)) : uSnow;
-  if (snowK > 0.0) {
-    // cover: thick in the hollows and broad drifts, scoured thin off exposed ground; where it gives out (steep ground,
-    // rock, under the trees) the edge is crisp and ragged - snow lies or it doesn't, it doesn't fade to grey
-    float hold = 1.0 - smoothstep(0.2, 0.42, slope + (n2 - 0.5) * 0.12);
-    float drift = vnoise(p * 0.035 + 11.0);
-    float cov = hold * (0.72 + 0.55 * drift) - canopy * 0.3;
-    cov += ((vnoise(p * 0.9 + 3.0) - 0.5) * 0.28 + (vnoise(p * 4.3) - 0.5) * 0.09) * (0.35 + 0.65 * hold);
-    // on the steep rock it lies on the ledges, in streaks along the contours, and fills the gullies down the fall line
-    float steepK = 1.0 - hold;
-    float ledge = smoothstep(0.62, 0.8, vnoise(vec2(wp.y * 1.7 + vnoise(p * 0.2) * 3.0, (p.x + p.y) * 0.06)));
-    float gully = smoothstep(0.66, 0.85, vnoise(vec2(dot(p, vec2(0.7, -0.7)) * 0.35, wp.y * 0.08) + 4.0));
-    cov += steepK * (ledge * 0.55 + gully * 0.4) * (1.0 - smoothstep(0.3, 0.45, slope));
-    snowAmt = snowK * smoothstep(0.42, 0.56, cov);
+  // snow (snowAmt, above): trampled grey where the ground is churned. Roads and tracks are drawn over it below (ploughed:
+  // packed snow)
+  if (snowAmt > 0.0) {
     vec4 hSnow = vec4(1.0, 1.0, 1.0, 0.5);
     if (hd && snowAmt > 0.0) { hSnow = hdGround(HD_SNOW, p); snowAmt = hdBlend(snowAmt, 0.15 + hSnow.a * 0.3 - gHh); hdMix(snowAmt, vec4(gHq, hSnow.a)); }   // (filling the hollows first: the stones and tussocks poke through)
     // colour: bright and clean, whiter on the drifts, a little dull and blue-grey in the hollows and old snow; the shade's
     // blue comes from the lighting (snowLit)
-    vec3 snowCol = mix(vec3(0.5, 0.53, 0.58), vec3(0.62, 0.635, 0.66), smoothstep(0.25, 0.8, drift * 0.6 + vnoise(p * 0.21) * 0.4)) * (0.97 + 0.04 * n3);
+    vec3 snowCol = mix(vec3(0.5, 0.53, 0.58), vec3(0.62, 0.635, 0.66), smoothstep(0.25, 0.8, snowDrift * 0.6 + vnoise(p * 0.21) * 0.4)) * (0.97 + 0.04 * n3);
     snowCol = mix(snowCol, vec3(0.5, 0.49, 0.47), max(gfx.r, gfx.b) * 0.7);   // churned: grey slush
     snowCol *= hdK(hSnow);
     col = mix(col, snowCol, snowAmt);
@@ -825,12 +853,8 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
     col *= 1.0 - snowAmt * (0.04 * smoothstep(0.4, 0.8, vnoise(p * 0.5 + 9.0)) - 0.03 * rip * dk);   // wind-packed crust and loose powder
 #endif
   }
-  // sand: drifted over everything flat enough to hold it, thinning to the gravel hardpan in broad patches (where the
-  // dry grass grows) and off the rock faces; paler on the crests, wind ripples across it near the camera
-  if (uSand > 0.0) {
-    float hold = 1.0 - smoothstep(0.17, 0.32, slope + (n2 - 0.5) * 0.1);
-    float pan = smoothstep(0.55, 0.78, vnoise(p * 0.017 + 21.0) + n2 * 0.12);
-    float sandAmt = uSand * clamp(hold * (1.0 - pan * 0.7) - canopy * 0.3, 0.0, 1.0);
+  // sand (sandAmt, above): paler on the crests, wind ripples across it near the camera
+  if (sandAmt > 0.0) {
     vec4 hSand = vec4(1.0, 1.0, 1.0, 0.5);
     if (hd && sandAmt > 0.0) { hSand = hdGround(HD_SAND, p); sandAmt = hdBlend(sandAmt, 0.2 + hSand.a * 0.4 - gHh); hdMix(sandAmt, vec4(gHq, hSand.a)); }   // (drifted into the hollows between the stones first)
     vec3 sandC = mix(uPal[5] * 0.9, uPal[5] * vec3(1.12, 1.08, 1.0), smoothstep(0.3, 0.8, vnoise(p * 0.045 + 7.0))) * (0.94 + 0.1 * n3);
@@ -860,8 +884,6 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
   if (hd && churn > 0.01) { vec4 t = hdGround(HD_MUD, p); mud *= hdK(t); hdMix(churn * 0.9 * (1.0 - uSand * 0.85), vec4(gHq, t.a)); }
   col = mix(col, mud, churn * 0.9 * (1.0 - uSand * 0.85));   // (the desert's churned ground stays sand)
   // dirt roads: packed earth & gravel, two wheel ruts, a grassy crown, ragged verges
-  vec2 roadS = texture(uRoad, euv).rg;
-  float rd = (1.0 - roadS.r) * 4.0;
   float road = 0.0;
   // Verge noise can move the road edge by at most 0.25 m.
   if (rd < 2.5 && wp.y > -0.1) {
@@ -988,7 +1010,7 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
     if (sheet > 0.0) { spec = mix(spec, 1.0, sheet); gloss = mix(gloss, 160.0, sheet); n = normalize(mix(n, vec3(0.0, 1.0, 0.0), sheet * 0.8)); }
     col = mix(col, vec3(0.62, 0.62, 0.58), rim * 0.8);
   }
-  float sun = shadowAt(wp, n);   // (looked up once, lit once: a puddle only changes what's lit)
+  float sun = snowAmt > 0.01 || uPuddles || dot(n, uSunDir) > 0.0 ? shadowAt(wp, n) : 1.0;   // (turned away from the sun: whatever it is, it lights nothing. Looked up once, lit once: a puddle only changes what's lit)
   vec3 pudRefl = vec3(0.0); float pudK = 0.0, pudCrest = 0.0;
 #ifdef T_LITE
   // Keep nearby sky reflections and fade them out before the distant terrain.
@@ -2676,7 +2698,7 @@ uniform vec3 uCamPos;
 uniform float uTime;
 uniform highp usampler2D uClumps;   // the ring's clumps (GRASS_BAKE_FS)
 uniform int uGridN;       // the texture's cells a side
-uniform ivec4 uRect;      // the run of cells drawn by this call: first x, z on the map's grid, width, height
+layout(location=3) in ivec2 aCell;   // the clump's cell on the map's grid (grass.js: of those there are, only)
 uniform float uSpacing;
 uniform float uNear, uWide;   // 1 = the dense ring round the player; clumps on the ground's slope
 uniform float uTall;      // the ring's blade height
@@ -2724,8 +2746,7 @@ vec2 bendAt(vec2 pos, float r1, float r2, float r3, float tm, vec4 wd, vec2 gw, 
 }
 vec4 unpack8(uint v){ return vec4(v & 255u, v >> 8 & 255u, v >> 16 & 255u, v >> 24) / 255.0; }
 void main(){
-  int id = gl_InstanceID;
-  ivec2 g = uRect.xy + ivec2(id % uRect.z, id / uRect.z);
+  ivec2 g = aCell;
   uvec4 k = texelFetch(uClumps, (g + uGridN * 4096) % uGridN, 0);
   float scale = float(k.w & 1023u) * (1.6 / 1023.0);
   if (scale < 0.01) { CLUMP_NONE }   // a bare cell (road, flag square, crater, too sparse here)

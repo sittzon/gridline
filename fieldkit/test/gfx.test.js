@@ -149,6 +149,17 @@ test('buildSizedCells: the same sorted instances, cells, sizes and perm as the p
   }
 });
 
+test('buildSizedCells with kinds: a square has a cell for each, each of its own kind alone, none lost, largest first', () => {
+  const S = 20, n = 3000, data = new Float32Array(n * S); let seed = 11; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+  for (let i = 0; i < n; i++) { const o = i * S; data[o] = data[o + 5] = data[o + 10] = 0.1 + rnd() * 3; data[o + 12] = (rnd() - 0.5) * (i % 50 ? 500 : 9000); data[o + 14] = (rnd() - 0.5) * 500; data[o + 16] = i; data[o + 19] = Math.floor(rnd() * 5); }
+  const perm = new Int32Array(n), { sorted, cells } = buildSizedCells(data, n, S, 32, new Float32Array(n * S), perm, undefined, (d, o) => d[o + 19]), seen = new Set(), keys = new Set();
+  for (const c of cells) {
+    const k = `${Math.floor(sorted[c.off * S + 12] / 32)},${Math.floor(sorted[c.off * S + 14] / 32)},${c.kind}`; assert.ok(!keys.has(k)); keys.add(k);
+    for (let i = c.off; i < c.off + c.n; i++) { assert.equal(sorted[i * S + 19], c.kind); seen.add(sorted[i * S + 16]); if (i > c.off) assert.ok(c.sizes[i - c.off] <= c.sizes[i - c.off - 1]); }
+  }
+  assert.equal(seen.size, n); for (let i = 0; i < n; i++) assert.equal(sorted[perm[i] * S + 16], i);
+});
+
 test('round primitives: closed, facing out, and no triangle without area', () => {
   for (const [name, make] of Object.entries({ cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry })) {
     const { verts, idx } = make(), at = (i) => [verts[i * 6], verts[i * 6 + 1], verts[i * 6 + 2]];

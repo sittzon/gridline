@@ -3,18 +3,20 @@
 
 // frustum planes from a column-major viewProj (Gribb-Hartmann), normalised, into P (Float32Array(24))
 export function extractPlanes(m, P) {
-  const rows = [[m[3] + m[0], m[7] + m[4], m[11] + m[8], m[15] + m[12]], [m[3] - m[0], m[7] - m[4], m[11] - m[8], m[15] - m[12]],
-    [m[3] + m[1], m[7] + m[5], m[11] + m[9], m[15] + m[13]], [m[3] - m[1], m[7] - m[5], m[11] - m[9], m[15] - m[13]],
-    [m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14]], [m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]]];
-  rows.forEach((r, i) => { const l = Math.hypot(r[0], r[1], r[2]); P.set([r[0] / l, r[1] / l, r[2] / l, r[3] / l], i * 4); });
+  for (let i = 0; i < 6; i++) {
+    const a = i >> 1, k = i & 1 ? -1 : 1, x = m[3] + k * m[a], y = m[7] + k * m[4 + a], z = m[11] + k * m[8 + a], w = m[15] + k * m[12 + a], l = Math.hypot(x, y, z), o = i * 4;
+    P[o] = x / l; P[o + 1] = y / l; P[o + 2] = z / l; P[o + 3] = w / l;
+  }
   return P;
 }
+// (written out: a frame asks thousands of times)
 export function sphereVisible(P, x, y, z, r) {
-  for (let i = 0; i < 6; i++) if (P[i * 4] * x + P[i * 4 + 1] * y + P[i * 4 + 2] * z + P[i * 4 + 3] < -r) return false;
-  return true;
+  const m = -r;
+  return !(P[0] * x + P[1] * y + P[2] * z + P[3] < m || P[4] * x + P[5] * y + P[6] * z + P[7] < m || P[8] * x + P[9] * y + P[10] * z + P[11] < m
+    || P[12] * x + P[13] * y + P[14] * z + P[15] < m || P[16] * x + P[17] * y + P[18] * z + P[19] < m || P[20] * x + P[21] * y + P[22] * z + P[23] < m);
 }
 
-const GRID_N = 128, GRID_HALF = 64, CELL_OF = new Int32Array(GRID_N * GRID_N).fill(-1);   // (buildSizedCells' table: -1 between calls)
+const KINDS = 8, GRID_N = 128, GRID_HALF = 64, CELL_OF = new Int32Array(GRID_N * GRID_N * KINDS).fill(-1);   // (buildSizedCells' table: -1 between calls)
 
 function instanceRadius(data, o) {
   const ax = data[o], ay = data[o + 1], az = data[o + 2];
@@ -69,21 +71,22 @@ const SIZE_BITS = new Float32Array(1), SIZE_U32 = new Uint32Array(SIZE_BITS.buff
 // sizes in that order (views into one array), so a cull can take only the part of a cell that's big enough to see from
 // where it stands (cullCells' take, cellTake). Largest first also draws a cell's big occluders before what they hide.
 // perm (optional, an Int32Array of n): filled with each instance's index in `out`, so a caller can find and change one
-// instance later without sorting again. measure(data, o): an instance's size.
+// instance later without sorting again. measure(data, o): an instance's size. kindOf(data, o) (optional): 0 to 7, what it's drawn with,
+// say: a cell for each kind of instance in a square then (c.kind), so that a cull can take one kind alone.
 // A bucket sort, since there are few cells and many instances (a comparison sort over 30k instances was most of a static
 // rebuild): each instance's cell - from a table over the 128 x 128 cells round the origin, a Map for one beyond it - and
 // size worked out from data as it stands, the order found on indices alone, and each instance copied once
 const SC = { slot: new Int32Array(0), order: new Int32Array(0), tmp: new Int32Array(0), ks: new Uint32Array(0), cnt: new Int32Array(65536) };   // (scratch, kept between calls)
-export function buildSizedCells(data, n, stride, cell = 32, out, perm = null, measure = diameter) {
+export function buildSizedCells(data, n, stride, cell = 32, out, perm = null, measure = diameter, kindOf = null) {
   const S = stride;
   if (SC.slot.length < n) { const m = Math.ceil(n * 1.2); SC.slot = new Int32Array(m); SC.order = new Int32Array(m); }
   const slot = SC.slot, sizes = new Float32Array(n);   // (the cells' sizes: theirs to keep, one array)
   const index = new Map(), counts = [], keys = [], touched = [];
   for (let i = 0; i < n; i++) {
-    const cz = Math.floor(data[i * S + 14] / cell), cx = Math.floor(data[i * S + 12] / cell), k = cz * 4096 + cx;
+    const cz = Math.floor(data[i * S + 14] / cell), cx = Math.floor(data[i * S + 12] / cell), kind = kindOf ? kindOf(data, i * S) : 0, k = kindOf ? (cz * 4096 + cx) * KINDS + kind : cz * 4096 + cx;
     let c;
     if (cx >= -GRID_HALF && cx < GRID_HALF && cz >= -GRID_HALF && cz < GRID_HALF) {
-      const t = (cz + GRID_HALF) * GRID_N + cx + GRID_HALF;
+      const t = ((cz + GRID_HALF) * GRID_N + cx + GRID_HALF) * KINDS + kind;
       c = CELL_OF[t];
       if (c < 0) { c = CELL_OF[t] = counts.length; touched.push(t); keys.push(k); counts.push(0); }
     } else {
@@ -117,6 +120,7 @@ export function buildSizedCells(data, n, stride, cell = 32, out, perm = null, me
     if (perm) perm[i] = at;
     includeInstance(bc, data, o);
   }
+  if (kindOf) for (const bc of cells) bc.kind = ((bc.key % KINDS) + KINDS) % KINDS;
   for (const bc of cells) { bc.sizes = sizes.subarray(bc.off, bc.off + bc.n); finishCellBounds(bc); }
   return { sorted: out, cells };
 }

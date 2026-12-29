@@ -6,11 +6,11 @@ import { readFileSync } from 'node:fs';
 import { liveMap, groundOf } from '../shared/map.js';
 import { generateMap } from '../shared/mapgen.js';
 import { decodeMap, encodeMap } from '../shared/mapfile.js';
-import { farGround, ringLoops } from '../shared/skirt.js';
+import { SKIRT, farGround, ringLoops } from '../shared/skirt.js';
 import { levelDefinition } from '../shared/levels.js';
 import { biome } from '../shared/biomes.js';
 import { paintRoads } from '../public/js/roadtex.js';
-import { buildRing, canopy, canopyTexels, ringHeights, terrainVerts, writeVerts } from '../public/js/groundwork.js';
+import { EDGE_FADE, buildRing, canopy, canopyTexels, ringHeights, terrainVerts, writeVerts } from '../public/js/groundwork.js';
 
 // the worker itself, its imports as Node finds them, asked about a map file: what it sends back
 const root = new URL('..', import.meta.url).href, sent = [];
@@ -58,4 +58,21 @@ test('the ring meets the mesh at the edge, and faces up', () => {
   }
   assert.equal(R.sectors.reduce((n, S) => n + S.count, 0), R.ib.length);
   const before = R.verts.slice(); ringHeights(R, map, far); assert.deepEqual(R.verts, before, 'worked out again: the same');
+});
+
+test('a crater at the edge: only the part of the ring it reaches is worked out again, and comes out as the whole ring would', () => {
+  assert.equal(EDGE_FADE, SKIRT.fade);
+  for (const lv of ['18', '42', '99']) {
+    const map = liveMap(generateMap(levelDefinition(lv))), far = (x, z, mean) => farGround(map, x, z, mean), R = buildRing(map, ringLoops(map.skirt.width), far, paintRoads);
+    const N = map.res + 1, c = map.size / map.res, h = map.half;
+    for (const [i, j] of [[2, 100], [N - 1, 60], [70, 0], [0, 0], [N - 2, N - 3], [90, N - 1]]) {
+      let moved = false; const i0 = Math.max(0, i - 3), i1 = Math.min(N - 1, i + 3), j0 = Math.max(0, j - 3), j1 = Math.min(N - 1, j + 3);
+      for (let b = Math.max(0, j - 2); b <= Math.min(N - 1, j + 2); b++) for (let a = Math.max(0, i - 2); a <= Math.min(N - 1, i + 2); a++) map.heights[b * N + a] -= 0.9;
+      const was = R.verts.slice(); ringHeights(R, map, far, [i0 * c - h, j0 * c - h, i1 * c - h, j1 * c - h]);
+      const whole = buildRing(map, ringLoops(map.skirt.width), far, paintRoads);
+      assert.deepEqual(R.verts, whole.verts, `${lv}: ${i}, ${j}`); assert.deepEqual(R.sectors, whole.sectors);
+      for (let k = 0; k < was.length; k++) if (was[k] !== R.verts[k]) { moved = true; assert.ok(k >= R.from * 6 && k < R.to * 6 + 6, 'inside what is sent'); }
+      assert.ok(moved);
+    }
+  }
 });
