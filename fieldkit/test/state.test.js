@@ -66,3 +66,21 @@ test('Rehearsal: each kind of draw into the scene once more into its own target,
   const scene = drawn.filter((d) => d[0] === 'scene'); assert.equal(scene.length, frames * 5, 'the scene itself drawn as ever'); assert.ok(scene.every((d) => d[1] === '0,0,800,600' && !d[3]));
   assert.ok(!Object.hasOwn(g, 'drawArrays'), 'the context\'s own calls are back'); r.free();
 });
+
+test('Rehearsal: in play what is new is only noted, and built off it with the state each draw had, put back after', () => {
+  const drawn = [], g = Object.assign(context(), { BLEND: 7, SAMPLE_ALPHA_TO_COVERAGE: 9, RGBA8: 11, DEPTH_COMPONENT24: 12, FRAMEBUFFER: 40, RENDERBUFFER: 43, READ_FRAMEBUFFER: 41, COLOR_ATTACHMENT0: 44, DEPTH_ATTACHMENT: 45,
+    fbo: null, vp: null, bindFramebuffer(t, f) { g.fbo = f; }, viewport: (...v) => { g.vp = v; }, blendFuncSeparate(...a) { g.bl = a.join(); }, blendFunc() {}, colorMask() {}, createRenderbuffer: () => ({}), bindRenderbuffer() {}, renderbufferStorageMultisample() {}, createFramebuffer: () => 'warm', framebufferRenderbuffer() {} });
+  delete g.drawArrays; Object.setPrototypeOf(g, { drawArrays(...a) { drawn.push([g.fbo, g.S.program?.n, g.S.vao, g.S.on.has(7), g.bl, g.S.tex['3:1'], ...a]); }, drawElements() {}, drawArraysInstanced() {}, drawElementsInstanced() {} });
+  leanState(g); const r = new Rehearsal(g, 2), box = { n: 'box' }, glass = { n: 'glass' }, V = { layout: 1 };
+  const play = () => { g.bindFramebuffer(40, 'scene'); g.viewport(0, 0, 80, 60); r.watch('scene', false); g.activeTexture(103); g.bindTexture(1, 'wood'); g.useProgram(box); g.bindVertexArray(V); g.disable(7); g.drawArrays(4, 0, 30); g.bindTexture(1, 'pane'); g.useProgram(glass); g.enable(7); g.blendFuncSeparate(1, 2, 3, 4); g.drawArrays(4, 0, 6); g.disable(7); return r.end(true); };
+  let done = false; for (let i = 0; i < 60; i++) done ||= play();
+  assert.ok(!done && r.due.length === 2 && !drawn.some((d) => d[0] === 'warm'), 'nothing built in play, nor is it done');
+  // a deploy map: next to nothing drawn, and what was noted is built, one a frame and then a rest
+  const map = () => { g.bindFramebuffer(40, 'scene'); g.viewport(0, 0, 80, 60); g.useProgram(box); g.bindVertexArray(null); g.activeTexture(103); g.bindTexture(1, 'map'); r.watch('scene'); assert.deepEqual([g.fbo, String(g.vp), g.S.program, g.S.vao, g.S.on.has(7)], ['scene', '0,0,80,60', box, null, false], 'the state is back'); g.drawArrays(4, 0, 3); assert.equal(drawn.at(-1)[5], 'map'); const n = r.took; done = r.end(false); return n; };
+  const took = []; while (!done && took.length < 20) took.push(map());
+  assert.ok(done); assert.equal(took.reduce((a, b) => a + b), 2, 'the two'); assert.ok(took.every((n) => n < 2));
+  assert.deepEqual(drawn.filter((d) => d[0] === 'warm').slice(0, 2).map((d) => d.slice(1)), [['box', V, false, '1,2,3,4', 'wood', 4, 0, 3], ['glass', V, true, '1,2,3,4', 'pane', 4, 0, 3]]);
+  // what was deleted meanwhile is left alone
+  const W = { layout: 2 }; g.bindFramebuffer(40, 'scene'); r.watch('scene', false); g.useProgram(box); g.bindVertexArray(W); g.drawArrays(4, 0, 9); r.end(true); assert.equal(r.due.length, 1); g.deleteVertexArray(W);
+  const n = drawn.length; for (let i = 0; i < 4; i++) { r.watch('scene'); r.end(false); } assert.equal(r.due.length, 0); assert.equal(drawn.length, n);
+});

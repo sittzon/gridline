@@ -55,3 +55,15 @@ test('graphics refused: the page asks again and reloads itself once they are bac
   back = false; queue.length = 0; start(); run(3600); assert.equal(queue.length, 0, 'never given: it stops asking');
   back = true; const n = reloads; start({ getItem: () => null, setItem() { throw new Error('no storage'); } }); run(60); assert.equal(reloads, n, 'nowhere to count: no reload of its own');
 });
+
+test('nothing that may stop a frame is put into the killcam: dead counts as off live play only once the deploy screen is up', async () => {
+  const s = (await import('node:fs')).readFileSync(new URL('../public/js/main.js', import.meta.url), 'utf8');
+  const body = (n) => s.match(new RegExp(`const ${n} = \\(\\) => ([^;]+);`))[1];
+  const run = (G, hidden) => new Function('G', 'hud', `const calmNow = () => ${body('calmNow')}, offPlay = () => ${body('offPlay')}; return [offPlay(), calmNow()].map(Boolean);`)({ inGame: true, menuOpen: false, mapOpen: false, overhead: 0, ...G }, { el: { deploy: { hidden } } });
+  assert.deepEqual(run({ alive: true }, true), [false, false], 'playing');
+  assert.deepEqual(run({ alive: false, deathCam: 2, overhead: 0.4 }, true), [false, false], 'the fall, the flight, the replay');
+  assert.deepEqual(run({ alive: false, overhead: 1 }, true), [true, true], 'over the deploy map');
+  assert.deepEqual(run({ alive: false }, false), [true, true], 'the deploy screen');
+  assert.ok(run({ alive: true, menuOpen: true }, true)[0] && run({ inGame: false, alive: false }, true)[0], 'a menu, the title');
+  assert.match(s, /safe: \(\) => !G\.inGame \|\| calmNow\(\)/); assert.match(s, /warmShaders\(offPlay\(\)/);
+});

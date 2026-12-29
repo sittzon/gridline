@@ -6558,7 +6558,7 @@ function drawKillcamSoldiers(kc, eye) {
 }
 const DEATH_EXTRA = 0.7;   // s: how much longer the first-person collapse takes (the whole death cam shifts by this)
 function onSelfDeath() {
-  G.deathCam = 0.0001;
+  G.deathCam = 0.0001; note('death');
   const ds = G.pred;
   G.deathPos = [ds.x, ds.z]; G.deathTick = net.serverTick();
   hud.selectedSpawn = hud.nearestSpawn({ ...G, map }, G.deathPos);   // default: the closest base to where you fell
@@ -8996,13 +8996,14 @@ function frameBody(now) {
   const repeat = G.benchHook ? Math.max(1, renderer.benchRepeat | 0) : 1;
   guard.run('hulls', waterHulls);
   lastDrawn = frameArgs;
-  const calm = TOOL_PAGE || !(G.inGame && G.alive && !G.menuOpen); renderer.calm = calm && !G.benchHook && !G.benching; renderer.shown = !!G.firstFrame;   // (off live play; the title's first picture up)
+  const calm = TOOL_PAGE || offPlay(); renderer.calm = calm && !G.benchHook && !G.benching; renderer.shown = !!G.firstFrame;   // (off live play; the title's first picture up)
   if (G.firstFrame ? restBehindPoster(frameArgs) : firstSteps(frameArgs)) { input.endFrame(); return; }
   if (!G.benchHook) { const t = performance.now(); guard.run('render', drawFrame, frameArgs); drawMs = performance.now() - t; }
   else for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
   renderer.benchHold = false;
   if (G.captureNext) { const f = G.captureNext; G.captureNext = null; f(); }   // (the frame just drawn, read before it's composited: the lobby's swap)
-  if (G.firstFrame && !G.benchHook) warmShaders(!(G.inGame && G.alive && !G.menuOpen) && !G.benching);
+  if (renderer.rehearsal?.took) note('built for edges');
+  if (G.firstFrame && !G.benchHook) warmShaders(offPlay() && !G.benching);
   pm('render');
   if (G.firstStep?.over && !G.posterGone) posterOut();   // (the live picture is under it)
   if (!G.firstFrame) {
@@ -10761,7 +10762,7 @@ function startGovernor() {
   renderer.maxScale = targetScale(policy);   // (the targets' size: the top step's, a phone's the step in use's)
   gov = new QualityGovernor({
     device, policy, cpuLevels: 5, maxFps: 60, fractionalCap: device === 'desktop',
-    safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
+    safe: () => !G.inGame || calmNow(),   // (not while the killcam is watched)
     gpuFrame: gpuFrameHere,
     pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
     profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${{ desktop: 4, phone: 5 }[device] || 2}` }),   // (a number for each list: the desktop's got TAA at 3 and its middle at 4, the phone's medium at 1218x563 at 4)
@@ -10802,6 +10803,10 @@ function gpuFrameHere(i) {
 }
 // a moment to remake a phone's render targets (150-400 ms): the deploy screen, a menu or the map - not the instant of a
 // death, with the fight still going on round the death cam
+// Off live play, for what may stop a frame (a program built or first drawn with, the picture made whole): the title, a menu, the deploy
+// screen. Not from the killing shot on till that is up: dead, but the fall, the flight to the killer and the replay are being watched
+// (a phone stuttered there: 2026-12-29)
+const offPlay = () => !G.inGame || G.menuOpen || (!G.alive && calmNow());
 const calmNow = () => !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || (!G.alive && G.overhead >= 1);
 // after each drawn frame, in game or on the title screen watching the battle (a live view like any other: the
 // governor adapts it too, so a slow title steps down rather than sitting at its first step)

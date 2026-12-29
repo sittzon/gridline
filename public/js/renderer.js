@@ -1473,8 +1473,8 @@ export class Renderer {
     M.prev.set(R); M.pos.set(p); M.fwd[0] = fx; M.fwd[1] = fy; M.fwd[2] = fz; M.has = true; M.aspect = aspect;
   }
   // How many samples MSAA may have now, of those asked for. On an Apple device the first frame at a count stood still for 3-5 s
-  // (every program built again for it: fieldkit's rehearse.js), so a count not drawn at yet is rehearsed first, off live play
-  // (`calm`, main.js), the picture going without it - or at the best count there is - till then. Not asked for by the
+  // (every program built again for it: fieldkit's rehearse.js), so a count not drawn at yet is rehearsed first - play's draws
+  // noted, built and switched to off live play (`calm`, main.js) - the picture going without it - or at the best count there is - till then. Not asked for by the
   // title's or the deploy map's lighter view, which do without (nor is it done from high over the map: no grass there, nothing near)
   smoothed(n) {
     if (n >= 2 && this.benchSync) this.smooth.add(n);   // (a benchmark times what it asks for)
@@ -4917,7 +4917,7 @@ export class Renderer {
     // ---- main pass ----
     this.pmark('terrain');
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo);
-    if (this.rehearsal && this.calm) this.rehearsal.watch(this.samples > 1 ? this.msFbo : this.sceneFbo);
+    if (this.rehearsal && (this.calm || !((this.peek = (this.peek | 0) + 1) % 8))) this.rehearsal.watch(this.samples > 1 ? this.msFbo : this.sceneFbo, this.calm);   // (in play what's new is only noted, now and then: built off it)
     gl.viewport(0, 0, this.w, this.h);
     gl.clearColor(E.hor[0], E.hor[1], E.hor[2], 1);   // (the sky covers it; should a pixel ever show it, it's as bright as what's round it - one pale blue at every hour blazed at night)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -5085,7 +5085,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.cloudDome.tex); P.sky.i('uClouds', 3);
     gl.depthMask(false);
     gl.bindVertexArray(this.fsTri); if (!sk.sky) gl.drawArrays(gl.TRIANGLES, 0, 3);
-    const rehearsed = this.rehearsal?.end(!f.overhead);   // (the scene's solid part, all that's drawn with MSAA)
+    const rehearsed = this.rehearsal?.end(!f.overhead) && this.calm;   // (the scene's solid part, all that's drawn with MSAA)
     if (this.samples > 1) this.resolveScene();
 
     const aoOn = this.q.ao && (this.postFx || POST_DEFAULTS).ao !== false && !sk.ao && !f.overhead, sun = this.planBeams(f, cam, sk), beams = sun || this.planCones(f, cam, sk);
