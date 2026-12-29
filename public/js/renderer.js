@@ -27,7 +27,7 @@ import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
 import { extractPlanes, sphereVisible, buildSizedCells, cullCells, cullCellsBigFirst, cellContainsInstance, refitCellBounds, cellTake, castCells, fitsSlot, shownSize, diameter, overLand, cellReach } from '/fieldkit/gfx/cull.js';
 import { quantizeMesh } from '/fieldkit/assets/meshpack.js';
 import { loadArmsMesh } from './characters.js';
-import { gpuStepsFor } from './quality-steps.js';
+import { gpuStepsFor, simpleGroundFor } from './quality-steps.js';
 import { deviceClass, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 import { leafSprays, SPRAY_STRIDE } from './leafspray.js';
@@ -1441,6 +1441,9 @@ export class Renderer {
     // upscale) sets them directly
     const up = this.noTaa ? 0 : aa === 'taa' ? 1 : aa === 'taaUp' ? 1.5 : !aa || aa === 'both' ? this.stepUp || 0 : 0;
     if (!this.taaDev) { this.taa = up > 0; this.upscale = up || 1; }
+    const simple = Renderer.simpleGround;   // (Settings > Graphics > Simple ground, 'on' / 'off' / 'auto': every renderer's, one made anew after a lost context too)
+    this.simpleNow = simple === 'on' || simple === 'auto' && (this.simpleHere ??= simpleGroundFor(deviceClass(), gpuString(this.gl)));
+    if (this.simpleNow) q.terrainLite = true;
     this.wantsLite = !!q.terrainLite;   // (needsLite)
     if (this.light) { q.terrainLite = true; q.rays = 0; if (!this.taaDev) this.taa = false; }   // (none of the programs still to come: see LIGHT)
     if (this.taa) q.msaa = 0;

@@ -113,9 +113,6 @@ vec3 skyColor(vec3 d){
 // under broken cloud; a clear sky has none and an overcast one has already dimmed the sun itself.
 uniform highp sampler2D uCloudT;
 float cloudShadow(vec3 wp){
-#ifdef T_LITE
-  return 1.0;
-#endif
 ${CLOUD_SHADOW}// (textureLod: the shadow maps have one level, so it reads what texture() would, but it isn't a gradient op - in a loop
 // under a branch one is, and ANGLE on Direct3D then flattens every branch round it, in every shader that calls this:
 // both kernels of both maps paid for per pixel, and BOX_FS's compile went to 23-35 s)
@@ -125,6 +122,10 @@ float shadowTap(highp sampler2DShadow S, mat4 M, vec3 wp, vec3 n){
   if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
   float s = 0.0;
   float spread = 1.2 + uCloud * 2.5;
+#ifdef T_LITE   // (the simple ground: four looks, each the mean of four texels, over about the same width)
+  for (int k = 0; k < 4; k++) s += textureLod(S, vec3(p.xy + (vec2(k & 1, k >> 1) - 0.5) * (uShadowTexel * spread * 1.6), p.z - 0.0006), 0.0);
+  s *= 0.25;
+#else
   if (uShadowSoft > 0.5) {
     for (int x = 0; x < 4; x++) for (int y = 0; y < 4; y++)
       s += textureLod(S, vec3(p.xy + (vec2(x, y) - 1.5) * (uShadowTexel * spread * 0.75), p.z - 0.0006), 0.0);
@@ -134,6 +135,7 @@ float shadowTap(highp sampler2DShadow S, mat4 M, vec3 wp, vec3 n){
       s += textureLod(S, vec3(p.xy + vec2(x, y) * uShadowTexel * spread, p.z - 0.0006), 0.0);
     s /= 9.0;
   }
+#endif
   vec2 e = abs(p.xy - 0.5) * 2.0;
   return mix(s, 1.0, smoothstep(0.85, 1.0, max(e.x, e.y)));
 }

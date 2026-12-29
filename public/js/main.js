@@ -1215,7 +1215,7 @@ const settings = {
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
   music: Number(localStorage.getItem('gl.music') ?? 0.6),   // the score's level, times Volume
   grain: localStorage.getItem('gl.grain') !== '0',
-  deploySoldier: localStorage.getItem('gl.deploySoldier') === '1',
+  deploySoldier: localStorage.getItem('gl.deploySoldier') === '1', simpleGround: { 0: 'off', 1: 'on' }[localStorage.getItem('gl.simpleGround')] || 'auto',
   lineup: localStorage.getItem('gl.lineup') === '1',   // the round end's line-up of the winners' top three (portraitSoldier: off unless switched on)   // the soldier beside the deploy panel (portraitSoldier: off unless switched on)   // film grain in the final image (on unless switched off)
   post: postFxStored(),   // the post effects on (Settings > Post effects, POST_FX)
   // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (offered
@@ -1247,7 +1247,7 @@ $('#uiSound').value = audio.uiLevel;
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
-$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier; $('#lineupOpt').checked = settings.lineup;
+$('#grain').checked = settings.grain; $('#deploySoldier').checked = settings.deploySoldier; $('#simpleGround').value = settings.simpleGround; groundChoice(); $('#lineupOpt').checked = settings.lineup;
 $('#scenery').value = settings.scenery;
 // what the scenery choice draws, said under it (Auto names the level it picked)
 function sceneryNote() {
@@ -1276,6 +1276,12 @@ $('#resMode').value = settings.resMode;
 function nativeBase() {   // the budget's share of the display (renderSize at scale 1), 1 where the display is smaller
   const d = absDpr(), [tw, th] = RES_TARGET[deviceClass()];
   return Math.min(1, Math.sqrt((tw * th) / (Math.round(innerWidth * d) * Math.round(innerHeight * d))));
+}
+// Settings > Graphics > Simple ground, as the renderers take it (once as the page starts, before there is one); under a preset picked by hand Auto
+// leaves the ground as chosen
+function groundChoice() {
+  const g = settings.simpleGround === 'auto' && settings.gfx !== 'auto' ? 'off' : settings.simpleGround;
+  if (Renderer.simpleGround !== g) { Renderer.simpleGround = g; if (renderer?.q) renderer.applyQuality(); }
 }
 function modeScale(mode) {
   if (/p$/.test(mode)) { const d = absDpr(); return resScale(mode, Math.round(innerWidth * d), Math.round(innerHeight * d)); }
@@ -1342,14 +1348,16 @@ const SAVE = {
   vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), uiSound: () => localStorage.setItem('gl.uiSound', String(audio.uiLevel)), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
-  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), lineupOpt: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
+  scenery: () => localStorage.setItem('gl.scenery', settings.scenery), deploySoldier: () => localStorage.setItem('gl.deploySoldier', settings.deploySoldier ? '1' : '0'), simpleGround: () => (settings.simpleGround === 'auto' ? localStorage.removeItem('gl.simpleGround') : localStorage.setItem('gl.simpleGround', settings.simpleGround === 'on' ? '1' : '0')), lineupOpt: () => localStorage.setItem('gl.lineup', settings.lineup ? '1' : '0'),
 };
 for (const [id, k, kind] of POST_FX) SAVE[id] = () => localStorage.setItem('gl.post.' + k, kind === 'select' ? settings.post[k] : settings.post[k] ? '1' : '0');
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
   settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); audio.uiLevel = Number($('#uiSound').value); settings.grain = $('#grain').checked; settings.deploySoldier = $('#deploySoldier').checked; settings.lineup = $('#lineupOpt').checked; settings.scenery = $('#scenery').value; sceneryNote(); soundHint();
   for (const [id, k, kind] of POST_FX) settings.post[k] = kind === 'select' ? $('#' + id).value : $('#' + id).checked;
+  settings.simpleGround = $('#simpleGround').value;
   renderer?.setPostFx(settings.post);
+  groundChoice();
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
   settings.fpsCap = $('#fpsCap').value === 'auto' ? 'auto' : Number($('#fpsCap').value); settings.resMode = $('#resMode').value; settings.prefer = $('#prefer').value;
   resLabels();
@@ -10756,7 +10764,7 @@ function startGovernor() {
     safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
     gpuFrame: gpuFrameHere,
     pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
-    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${{ desktop: 4, phone: 4 }[device] || 2}` }),   // (a number for each list: the desktop's got TAA at 3 and its middle at 4, the phone's medium at 1218x563 at 4)
+    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${{ desktop: 4, phone: 5 }[device] || 2}` }),   // (a number for each list: the desktop's got TAA at 3 and its middle at 4, the phone's medium at 1218x563 at 4)
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
     // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
     onExternal: (fps) => {
@@ -10790,7 +10798,7 @@ function gpuFrameHere(i) {
   const now = performance.now(), st = gov?.P.steps[i];
   if (!st) return null;
   const cs = cssSize(renderer.canvas), dpr = absDpr(), [w, h] = renderSize(Math.round(cs.w * dpr), Math.round(cs.h * dpr), st[0]), px = w * h / (st[4] || 1) ** 2;
-  return gpuSeen.least(st, px, now) ?? (probeSeen && now - probeSeen.at <= 240000 ? estimateFrame(probeSeen, st, px) : null);
+  return gpuSeen.least(st, px, now) ?? (probeSeen && now - probeSeen.at <= 240000 ? estimateFrame(probeSeen, st, px, renderer.simpleNow) : null);
 }
 // a moment to remake a phone's render targets (150-400 ms): the deploy screen, a menu or the map - not the instant of a
 // death, with the fight still going on round the death cam

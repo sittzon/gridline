@@ -184,3 +184,13 @@ test('what a chip takes with time to spare is not taken for what it can do: Auto
   assert.ok(Math.min(...out.filter(([, fps]) => fps < 40).map((q) => q[2])) < 0.75, 'where the clock goes down with it');
   assert.ok(at(150, 210) > 55, `and back within twenty seconds (${at(150, 210).toFixed(1)} fps; it had been five minutes)`);
 });
+
+test('Auto draws the simple ground on phones and on Intel graphics, whatever draws for them, nowhere else', async () => {
+  const { simpleGroundFor } = await import('../public/js/quality-steps.js');
+  assert.ok(simpleGroundFor('phone', 'Apple GPU') && simpleGroundFor('desktop', intelRenderer) && simpleGroundFor('desktop', 'ANGLE (Intel, Intel Iris OpenGL)'));
+  for (const [cls, gpu] of [['tablet', 'Apple GPU'], ['desktop', nvidia], ['desktop', ''], ['desktop', 'ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro)'], ['desktop', 'ANGLE (Intel, Intel Arc A770 Graphics Direct3D11)']]) assert.ok(!simpleGroundFor(cls, gpu), `${cls} ${gpu}`);
+  // its frame is reckoned cheaper where the ground was drawn in full before, and no different where it never was
+  const probe = { ms: 12, px: 1218 * 563, preset: 'low', relief: 7 }, px = probe.px;
+  assert.ok(estimateFrame(probe, [1, 'medium', 0], px, true) < estimateFrame(probe, [1, 'medium', 0], px));
+  assert.equal(estimateFrame(probe, [1, 'medium', 5], px, true), estimateFrame(probe, [1, 'medium', 5], px));
+});

@@ -80,6 +80,10 @@ export class DrawWait {
   }
 }
 
+// where Auto draws the simple ground (renderer.js T_LITE) at every step: phones, whose screens hardly show what it lacks (rock close by
+// in flat facets, no ripples in the sand), and Intel's integrated graphics, with nothing to spare: the user's call, 2026-12-29, from pictures
+export const simpleGroundFor = (device, gpu = '') => device === 'phone' || device === 'desktop' && /\bIntel\b/i.test(gpu) && !/\b(?:Arc|SwiftShader)\b/i.test(gpu);
+
 export function gpuStepsFor(device, renderer = '') {
   if (device === 'desktop' && /Direct3D/i.test(renderer)) return /\bIntel\b/i.test(renderer) && !/\b(?:Arc|SwiftShader)\b/i.test(renderer) ? INTEL : WINDOWS;
   return GPU_STEPS[device];
@@ -94,8 +98,9 @@ const COST = {
   low: [1.55, 1.5, 1.5, 1.5, 1.4, 1.15, 1.05, 1, 1],
   medium: [2.2, 1.77, 1.61, 1.43, 1.27, 1.06, 1.03, 1, 1],
 };
-export function estimateFrame(probe, [, preset, relief = 0], px) {
-  const a = COST[probe?.preset]?.[probe.relief || 0], b = COST[preset]?.[relief];
+// simple: the simple ground is on (simpleGroundFor): a tenth off the levels that had the full one (0-4; measured 9-17% at a phone's size)
+export function estimateFrame(probe, [, preset, relief = 0], px, simple = false) {
+  const cost = (p, l) => COST[p]?.[l] * (simple && l < 5 ? 0.9 : 1), a = cost(probe?.preset, probe?.relief || 0), b = cost(preset, relief);
   return a && b && probe.px > 0 ? probe.ms * (b / a) * (px + 5e5) / (probe.px + 5e5) : null;
 }
 
