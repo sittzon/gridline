@@ -271,6 +271,24 @@ Looked at and left: the composite (its fixed cost is the canvas, not the shader)
 attribute instead of a uniform (nothing), the page's own style and layout (0.04 ms), the HUD's fonts (~50 us), garbage (460 KB a
 frame, thinly spread).
 
+## Phase 3g: weak laptops again (built 2026-12-29)
+
+**A fault of 3f's, fixed:** the grass's lists were read back from the card, and Chrome's `getBufferSubData` waits for the whole
+graphics process: 16-57 ms a call here with the card busy; on the GTX 1080 PC 11-22 ms on average, 207 at most. A worker makes the
+lists now (`grasscells.js`), and nothing is read back in play. Found by timing every GL call with the card kept busy: an idle card hides it.
+
+| What | Before | After |
+|---|---|---|
+| Lamps at night: from one light of the cell's mask straight to the next | 0.75 ms | 0.66 |
+| The soldiers' and vehicles' maps encoded on a first visit, an M1 core | ~95 s | ~40 |
+| Longest stop at a change of map, 1/4 speed (to South Gate / the Coast) | 151 / 118 ms | 100 / 84 |
+| The clouds' shadow from a picture, medium | 6.0 ms a frame | 5.9 |
+
+Looked at and left: the ground's shading is a quarter to a third of a weak laptop's frame, spread thin over textures, noise, fields and
+the shadow; only a cache of the ground's look round the player would cut it, a large job with a risk to the look, and most of
+the ground in view lies within 25 m, where it gains least. Bigger slices for the first map's buildings: the first picture no sooner.
+The rest of the frame with every pass off is the page's own calls, not the effects.
+
 ## Phase 4: needs the devices
 
 | What | Why it waits |

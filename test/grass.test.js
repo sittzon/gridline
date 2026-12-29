@@ -1,6 +1,7 @@
 // The grass's windows on the map (public/js/grass.js): which tiles of clumps are worked out, and when.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { grassCells } from '../public/js/grasscells.js';
 import { TileWindow, ClumpList, RINGS, FLOOR, CLUMPS, grassGeometry } from '../public/js/grass.js';
 
 // a model of the texture: what each slot holds, filled as the runs say
@@ -39,21 +40,23 @@ test('the rings hand over to each other, sparser and coarser outward', () => {
   assert.ok(RINGS.at(-1).tall < 1, 'the far ring stays low: a soldier lying out there shows over it');
 });
 
-test('the clumps read back: every one the shader leaves anything of is drawn, wherever the eye has gone meanwhile', () => {
+test('the clumps listed: every one the shader leaves anything of is drawn, wherever the eye has gone meanwhile', () => {
   const step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-  const T = 16, W = 3, def = RINGS[1], m = def.spacing, reach = 40, band = [10, 17, reach * 0.48, reach], L = new ClumpList(W), row = T * W;
+  const T = 16, W = 3, def = RINGS[1], m = def.spacing, reach = 40, band = [10, 17, reach * 0.48, reach], L = new ClumpList(W);
   let seed = 5; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
-  const px = new Uint32Array(row * row * 4), u32 = () => Math.floor(rnd() * 4294967296);
-  for (let i = 0; i < px.length; i++) px[i] = u32();
-  for (let i = 3; i < px.length; i += 4) if (rnd() < 0.7) px[i] &= ~1023;   // (most cells have none)
-  const tile = (s) => [s % W - 1, Math.floor(s / W) - 1], out = new Int32Array(T * T * W * W);
-  assert.equal(L.unread, W * W); assert.equal(L.put(4, 0, 0, band, 2, 0, 99, 0, 0, out, 0), T * T, 'not known yet: all its cells');
-  for (let s = 0; s < W * W; s++) { const [tx, tz] = tile(s); L.take(s, tx, tz, px, (Math.floor(s / W) * T * row + (s % W) * T) * 4, row, def); }
+  const tile = (s) => [s % W - 1, Math.floor(s / W) - 1], out = new Int32Array(T * T * W * W), clumps = new Map();
+  for (let s = 0; s < W * W; s++) L.hold(s, ...tile(s));
+  assert.equal(L.put(4, 0, 0, band, 2, 0, 99, 0, 0, out, 0), T * T, 'not known yet: all its cells');
+  for (let s = 0; s < W * W; s++) {
+    const [tx, tz] = tile(s), v = [];   // (as grasscells.js gives them; most cells have none)
+    for (let q = 0; q < T * T; q++) if (rnd() < 0.3) { const i = tx * T + q % T, j = tz * T + Math.floor(q / T), c = [(i + rnd()) * m, (j + rnd()) * m, 0.2 + rnd() * 0.799, 0.02 + rnd() * 1.4]; clumps.set(`${i},${j}`, c); v.push(q, ...c); }
+    L.take(s, v.length / 5, Float32Array.from(v), 0);
+  }
   // the size GRASS_VS comes to for a cell, from (cx, cz)
   const sizeAt = (i, j, cx, cz) => {
-    const q = ((j + T) * row + i + T) * 4, y = px[q + 1], r1 = (y & 255) / 255, r2 = def.wide ? (r1 * 37.7 + (y >>> 8 & 255) / 255 * 11.3) % 1 : (y >>> 16 & 255) / 255;
-    const d = Math.hypot((i + r1) * m - cx, (j + r2) * m - cz), th = 0.2 + (px[q + 2] >>> 24) / 255 * 0.799, ft = step(band[2], band[3], d);
-    return (px[q + 3] & 1023) * 1.6 / 1023 * (1 - ft * 0.4) * step(0, 0.2, th - ft) * step(0, 0.2, step(band[0], band[1], d) * 1.2 - 1 + th);
+    const c = clumps.get(`${i},${j}`); if (!c) return 0;
+    const d = Math.hypot(c[0] - cx, c[1] - cz), th = c[2], ft = step(band[2], band[3], d);
+    return c[3] * (1 - ft * 0.4) * step(0, 0.2, th - ft) * step(0, 0.2, step(band[0], band[1], d) * 1.2 - 1 + th);
   };
   let drawn = 0, all = 0;
   for (const [cx, cz] of [[0, 0], [1.2, 0.8], [1.9, -0.5], [5, 5], [30, 4], [31.5, 5], [-20, 26]]) {
@@ -62,5 +65,20 @@ test('the clumps read back: every one the shader leaves anything of is drawn, wh
     for (let j = -T; j < 2 * T; j++) for (let i = -T; i < 2 * T; i++) { all++; if (sizeAt(i, j, cx, cz) >= 0.01) assert.ok(got.has(i & 0xffff | j << 16), `cell ${i}, ${j} from ${cx}, ${cz}`); }
   }
   assert.ok(drawn < all * 0.4, `and few of the others: ${drawn} of ${all}`);
-  L.forget(4); assert.equal(L.put(4, 0, 0, band, 2, 0, 99, 0, 0, out, 0), T * T, 'its ground changed: all of them again');
+  L.hold(4, 0, 0); assert.ok(L.put(4, 0, 0, band, 2, 0, 99, 0, 0, out, 0) < T * T, 'worked out again: still known');
+  L.hold(4, 7, 0); assert.equal(L.put(4, 7, 0, band, 2, 0, 99, 0, 0, out, 0), T * T, 'another tile in its place: all of its cells');
+  L.hold(4, 0, 0); assert.equal(L.put(4, 0, 0, band, 2, 0, 99, 0, 0, out, 0), T * T);
+});
+
+test('where grass may stand: open ground has it; roads, paving, flag squares, cliffs and fields have none', () => {
+  const size = 80, res = 32, N = res + 1, S = 256, heights = new Float32Array(N * N).fill(5), roads = new Uint8Array(S * S * 2), T = 16, def = RINGS[1], out = new Float32Array(T * T * 5);
+  const count = (x, z, { flags = [], plots = [], dens = 1, d = def } = {}) => { const m = d.spacing * T, n = grassCells({ heights, size, res }, roads, S, flags, plots, dens)(Math.floor(x / m), Math.floor(z / m), d, T, out, 0); for (let k = 0; k < n; k++) { assert.ok(out[k * 5] >= 0 && out[k * 5] < T * T); assert.ok(Math.abs(out[k * 5 + 1] - x) < m + 1 && Math.abs(out[k * 5 + 2] - z) < m + 1); } return n; };
+  const open = count(1, 1); assert.ok(open > 60, `open ground: ${open}`);
+  assert.ok(count(1, 1, { dens: 0.1 }) < open * 0.5, 'a thin biome');
+  assert.ok(count(1, 1, { flags: [3, 3, 0, 0] }) < open * 0.35, 'a flag square: the odd one');
+  assert.equal(count(1, 1, { flags: [3, 3, 0, 0], d: RINGS[2] }), 0, 'and none in the wide rings');
+  assert.equal(count(1, 1, { plots: [3, 3, 1, 0, 20, 20, 0, 0.3] }), 0, 'a ploughed field');
+  assert.ok(count(1, 1, { plots: [3, 3, 1, 0, 20, 20, 3, 0.3] }) > 200, 'standing wheat');
+  roads.fill(255); assert.equal(count(1, 1), 0, 'paving'); for (let i = 0; i < roads.length; i += 2) { roads[i] = 255 * (1 - 0.9 / 4); roads[i + 1] = 0; } assert.equal(count(1, 1), 0, 'a wheel track'); roads.fill(0);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) heights[j * N + i] = 5 + i * 3; assert.equal(count(1, 1, { d: RINGS[2] }), 0, 'a cliff');
 });

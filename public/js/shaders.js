@@ -2,6 +2,7 @@
 export const VM_DEPTH = 0.05;
 export const PAD_CELL = 1.25;   // m a square of the depot pads' index (renderer.padIndex)
 // GLSL sources. All world shaders share COMMON (lighting, shadows, fog, sky, weather).
+import { CLOUD_TILE, CLOUD_LOW, CLOUD_SPAN } from './cloudmap.js';
 export const NOISE = /* glsl */ `
 float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float hash13(vec3 p3){ p3 = fract(p3 * .1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
@@ -27,13 +28,12 @@ vec3 vnoiseD(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.-2.*f), d
 float fbm2(vec2 p){ float s = 0., a = .5; for(int i = 0; i < 4; i++){ s += a * vnoise(p); p = p * 2.03 + 17.1; a *= .5; } return s / .9375; }
 `;
 
-// the cloud shadow's body (cloudShadow in COMMON; the grass works it out per vertex, GRASS_VS's vCloud)
+// the cloud shadow's body (cloudShadow in COMMON)
 const CLOUD_SHADOW = /* glsl */ `  float k = smoothstep(0.05, 0.3, uCloud) * (1.0 - smoothstep(0.72, 0.95, uCloud)) * (1.0 - uNight);
   if (k <= 0.0 || uSunDir.y <= 0.02) return 1.0;
   vec2 p = wp.xz + uSunDir.xz / uSunDir.y * (600.0 - wp.y);
   p -= uDrift.xy * 2.0 + uDrift.zw * 1.2;
-  p *= 0.0045;
-  float cl = vnoise(p) * 0.62 + vnoise(p * 2.3 + 7.1) * 0.28 + vnoise(p * 5.1 + 3.3) * 0.1;
+  float cl = textureLod(uCloudT, p * ${(1 / CLOUD_TILE).toExponential(8)}, 0.0).r * ${CLOUD_SPAN} + ${CLOUD_LOW};   // (cloudmap.js)
   float thr = mix(0.66, 0.36, uCloud);
   return 1.0 - smoothstep(thr, thr + 0.16, cl) * 0.72 * k;
 }
@@ -111,6 +111,7 @@ vec3 skyColor(vec3 d){
 }
 // Drifting cloud shadows: a world-space cloud layer ~600 m up, projected along the sun and blown by the wind. Strongest
 // under broken cloud; a clear sky has none and an overcast one has already dimmed the sun itself.
+uniform highp sampler2D uCloudT;
 float cloudShadow(vec3 wp){
 #ifdef T_LITE
   return 1.0;
@@ -149,11 +150,11 @@ ${FOOTPRINT_GLSL}vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
   int gk = gc.y * 8 + gc.x;
   uvec4 g4 = uLightGrid[gk >> 2]; int gq = gk & 3;
   uint m = gq < 2 ? (gq == 0 ? g4.x : g4.y) : (gq == 2 ? g4.z : g4.w);   // (selects: a vector indexed by a varying is lowered to a switch)
-  if (uLightGridO.z <= 0.0) m = 4095u;   // (no grid: every light)
+  if (uLightGridO.z <= 0.0) m = (1u << uint(uNumLights)) - 1u;   // (no grid: every light)
   if (m == 0u) return acc;
-  for (int i = 0; i < 12; i++){
-    if (i >= uNumLights || (m >> uint(i)) == 0u) break;
-    if (((m >> uint(i)) & 1u) == 0u) continue;
+  for (int k = 0; k < 12; k++){
+    if (m == 0u) break;
+    int i = (floatBitsToInt(float(m & (~m + 1u))) >> 23) - 127; m &= m - 1u;   // (straight from one light of the cell's to the next: the lowest bit's number, out of a float's exponent)
     vec3 L = uLightPos[i].xyz - wp; float d2 = dot(L, L), r = uLightPos[i].w;
     if (d2 >= r * r) continue;
     float d = sqrt(d2);

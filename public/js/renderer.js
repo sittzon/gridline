@@ -16,6 +16,7 @@ import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
 let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
 import { farGround, ringLoops } from '/shared/skirt.js';
+import { cloudBytes, CLOUD_MAP } from './cloudmap.js';
 import { canopy, canopyTexels, terrainVerts, writeVerts, buildRing, ringHeights, RING_VEG, RING_ROAD } from './groundwork.js';
 import { straightPicture } from '/fieldkit/assets/picture.js';
 import { Rehearsal } from '/fieldkit/gfx/rehearse.js';
@@ -815,7 +816,7 @@ const PASS_OFF = {
   sky: { sky: true }, water: { water: true }, particles: { particles: true, rain: true }, viewmodel: { viewmodel: true }, post: { post: true, portrait: true }, rays: { post: true },
 };
 // (units past the 16 a fragment shader's own passes share, and past those prewarm() hands out)
-const PAD_UNIT = 30, NOISE_UNIT = 31;
+const CLOUD_UNIT = 29, PAD_UNIT = 30, NOISE_UNIT = 31;   // (texture units nothing else uses: what's bound there stays)
 // The depot pads' index (padIndex): for each PAD_CELL m square the pads (x, z, yaw, kind each) that may reach into it, up to four, + 1
 const PAD_REACH = [5.75, 4.1, 5.2];   // m from its middle, by kind: a large bay's corner, a small one's, a helipad's rim, their crumbling edge with them (depotPad)
 export function padSquares(pads, size) {
@@ -999,6 +1000,15 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0 + PAD_UNIT); gl.bindTexture(gl.TEXTURE_2D, this.padIx);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8UI, N, N); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  // the clouds' shadow (cloudmap.js)
+  cloudTex() {
+    if (this._cloudT) return;
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + CLOUD_UNIT); gl.bindTexture(gl.TEXTURE_2D, this._cloudT = gl.createTexture()); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, CLOUD_MAP, CLOUD_MAP); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CLOUD_MAP, CLOUD_MAP, gl.RED, gl.UNSIGNED_BYTE, cloudBytes());
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     gl.activeTexture(gl.TEXTURE0);
   }
   // hash12x4's table (NOISE_T in shaders.js): each cell's four corners
@@ -2216,7 +2226,33 @@ export class Renderer {
     if (this.water) this.waterTiles(rect);
     if (rect) { const c = MAP_SIZE / MAP_RES, o = MAP_SIZE / 2; this.grassField?.dirty((rect[0] - 3) * c - o, (rect[1] - 3) * c - o, (rect[2] + 3) * c - o, (rect[3] + 3) * c - o); } else this.grassField?.dirty();
   }
+  // Where the ground isn't as it was last drawn (terrainVerts), as rectangles of samples, at most one a chunk; null: over half of it. A match
+  // joined from the title's view of it had all of the ground and the land past the edge worked out again, twice, for a few craters
+  landDiff() {
+    const H = this.map.heights, V = this.terrainVerts, N = MAP_RES + 1, CH = TERRAIN_CHUNK, NC = Math.ceil(N / CH), out = [];
+    for (let cj = 0; cj < NC; cj++) for (let ci = 0; ci < NC; ci++) {
+      let i0 = N, i1 = -1, j0 = N, j1 = -1;
+      for (let j = cj * CH, je = Math.min(N, j + CH); j < je; j++) for (let i = ci * CH, ie = Math.min(N, i + CH), k = j * N + i; i < ie; i++, k++) if (H[k] !== V[k * 6 + 1]) { if (i < i0) i0 = i; if (i > i1) i1 = i; if (j < j0) j0 = j; j1 = j; }
+      if (i1 >= 0) { out.push([i0, j0, i1, j1]); if (out.length * 2 > NC * NC) return null; }
+    }
+    return out;
+  }
+  // rect: the samples that changed; null: any of them may have
   updateTerrain(rect) {
+    const parts = rect ? null : this.landDiff();
+    if (parts) {
+      this.landGen = (this.landGen || 0) + 1; this.shadowStaticDirty = true; this.grassField?.dirty();
+      if (!parts.length) return;
+      let j0 = MAP_RES, j1 = 0, edge = false;
+      for (const q of parts) {   // (the normals a sample further)
+        const a = Math.max(0, q[0] - 1), b = Math.max(0, q[1] - 1), c = Math.min(MAP_RES, q[2] + 1), d = Math.min(MAP_RES, q[3] + 1);
+        writeVerts(this.map, this.terrainVerts, a, b, c, d); if (b < j0) j0 = b; if (d > j1) j1 = d; if (a <= 1 || b <= 1 || c >= MAP_RES - 1 || d >= MAP_RES - 1) edge = true;
+      }
+      if (this.water) this.waterTiles(null);
+      this.uploadTerrain(0, j0, MAP_RES, j1);
+      if (this.ring && edge) { this.skirtHeights(); this.ringMoved = true; }
+      return;
+    }
     this.landChanged(rect);
     const i0 = Math.max(0, (rect ? rect[0] : 0) - 1), j0 = Math.max(0, (rect ? rect[1] : 0) - 1);
     const i1 = Math.min(MAP_RES, (rect ? rect[2] : MAP_RES) + 1), j1 = Math.min(MAP_RES, (rect ? rect[3] : MAP_RES) + 1);
@@ -2391,7 +2427,7 @@ export class Renderer {
   // of four fbm evaluations per terrain pixel
   bakeTerrainFields() {
     const gl = this.gl, S = mapTex(1024);
-    const prog = this.bakeProgram('fieldGen');
+    const prog = this.fieldProg ||= this.bakeProgram('fieldGen');   // (kept: a map of another size has them made again, and compiling it anew then held everything up)
     this.fieldTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.fieldTex);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, S, S);
@@ -2405,7 +2441,7 @@ export class Renderer {
     prog.use().f('uMapSize', MAP_SIZE);
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.deleteFramebuffer(fbo); gl.deleteProgram(prog.p);
+    gl.deleteFramebuffer(fbo);
   }
 
   // Tileable ground detail (normal, tone, stones), baked once; mipmapped + anisotropic for grazing views.
@@ -2580,7 +2616,7 @@ export class Renderer {
     if (instant) t.fall = t.fallTarget; else this.falling.add(t);
     return true;
   }
-  resetTrees() { for (const f of this.foliage) for (const t of f.list) { t.fall = 0; t.fallTarget = 0; t.burn = 0; t.fire = null; } for (const f of this.foliage) f.cellsOf = null; this.falling.clear(); }
+  resetTrees() { for (const f of this.foliage) for (const t of f.list) { t.fall = 0; t.fallTarget = 0; t.burn = 0; t.fire = null; } for (const f of this.foliage) if (f.cellsOf === f.list) for (const C of f.cells) if (C.touched) { C.touched = false; C.list.forEach((t, i) => putTree(C.block, i * TREE_STRIDE, t, 1)); } this.falling.clear(); }
   // Felled, alight or burnt: its cell's trees are gone through one by one from then on (cullFoliageMain). To be told of any
   // change to a tree that shows
   treeTouched(t) { if (t.cell) t.cell.touched = true; }
@@ -2615,7 +2651,8 @@ export class Renderer {
   // in groups: `groups` = how many items each of main.js's extra sources gave, in order), sorted into 32 m cells.
   // It also notes where each box's and each group's instances landed (this.slots), so patchStatic can change only
   // those after a destruction.
-  updateStatic(visible, extra = [], groups = null) {
+  // propsLater: the props in a turn of their own (propsNow, at the latest before the next picture)
+  updateStatic(visible, extra = [], groups = null, propsLater = false) {
     const map = this.map, S = BOX_STRIDE, L = this.looksNow();
     const need = map.boxes.length + extra.length;
     if (!this.staticData || this.staticData.length < need * S) this.staticData = new Float32Array(Math.ceil(need * 1.1) * S);
@@ -2677,7 +2714,7 @@ export class Renderer {
     this.shadowStaticDirty = true;
     this.uploadInstances(this.glassSet, glass, ng); this.glassCount = ng;
     this.stageMark?.('static.upload');
-    this.writeProps(visible);
+    if (propsLater) { this.propVis = visible; this.propsDue = true; } else this.writeProps(visible);
     this.stageMark?.('static.props');
     this.staticBoxes.count = n;   // (the full list isn't drawn: the views made from staticSorted are)
   }
@@ -2850,6 +2887,7 @@ export class Renderer {
   // whether a prop is there to be drawn: not once its collider is gone (unless it was knocked over) or what it stood on
   propStands(p, visible) { return !((p.boxId >= 0 && !visible[p.boxId] && p.fallYaw === undefined) || (p.support >= 0 && !visible[p.support])); }
   writeProps(visible) {
+    this.propsDue = false;
     const m = this.propM || (this.propM = mat4.create());
     this.propVis = visible;
     const slots = this.propSlots || (this.propSlots = new Map());   // each prop's instances: [set's name, n, col, mat, ...] (patchProps)
@@ -3261,7 +3299,9 @@ export class Renderer {
     for (let i = 0; i < sl.length; i += 4) { const set = this.propSets[sl[i]]; this.uploadInstances(set.all, set.data, set.n); this.markInstance(set.data, sl[i + 1] * BOX_STRIDE, (this.meshRadius[sl[i]] || 1) * 1.05); }
     this.staticDirtyCull = true;
   }
-  refreshProps() { if (this.propVis) this.writeProps(this.propVis); }
+  // (written once, as the frame is drawn, however many ask: a match joined had them all written three times over)
+  refreshProps() { this.propsDue = true; }
+  propsNow() { if (this.propsDue && this.propVis) this.writeProps(this.propVis); }
 
   // A sandbag wall box becomes courses of individual bags: laid lengthwise along the wall, two rows deep, every course
   // offset half a bag, each bag a little different in size, sag and angle. vInfo = course + per-bag random (0..0.9).
@@ -4021,7 +4061,8 @@ export class Renderer {
     return { ix, tx };
   }
   // a frame's share of working them out, and what changed sent to the GPU; every house at once on a new map
-  updateRooms(alive) {
+  // ahead: a frame that draws nothing, the shaders still on their way: a house worked out, nothing sent to the card
+  updateRooms(alive, ahead = false) {
     if (!this.map?.buildings || !alive) return;
     const gl = this.gl;
     if (this.rooms?.map !== this.map) {
@@ -4038,8 +4079,8 @@ export class Renderer {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, h.u, h.v, h.nx, rows, gl.RGBA, gl.HALF_FLOAT, u, 0);
       gl.activeTexture(gl.TEXTURE0);
     };
-    m.step(alive, sun && sun[1] > 0 ? sun : null, this.roomTex ? 1 : 3, each, c ? m.at(c[0], c[2]) : -1);
-    if (!this.roomTex && !m.houses.some((h) => h.dirty === 2)) this.roomTex = this.makeRoomTex(m);
+    m.step(alive, sun && sun[1] > 0 ? sun : null, this.roomTex || ahead ? 1 : 3, each, c ? m.at(c[0], c[2]) : -1, 3);
+    if (!ahead && !this.roomTex && !m.houses.some((h) => h.dirty === 2)) this.roomTex = this.makeRoomTex(m);
   }
 
   // ---------------- per-frame ----------------
@@ -4056,6 +4097,7 @@ export class Renderer {
   setCommon(p, viewProj) {
     if (p.parts) { p.vp = viewProj; p.ver++; return; }   // (eachPart)
     const gl = this.gl, E = this.E;
+    this.cloudTex();
     p.m4('uViewProj', viewProj);
     if (p._commonFrame !== this.frameNo || p._commonVP !== viewProj) {
     p._commonFrame = this.frameNo; p._commonVP = viewProj;
@@ -4070,7 +4112,7 @@ export class Renderer {
       gl.uniform4uiv(p.u('uLightGrid[0]'), this.lightGrid); p.v3('uLightGridO', this.lightGridO);
       p.f('uLampExp', this.hdr ? E.exposure : Math.min(1.6, E.exposure * 1.2));   // (as the composite's uExposure)
     }
-    p.i('uShadow', 0).i('uShadowPrev', 9).f('uShadowFade', this.shadowFade ?? 1).m4('uShadowMatPrev', this.shadowMatPrev);
+    p.i('uCloudT', CLOUD_UNIT).i('uShadow', 0).i('uShadowPrev', 9).f('uShadowFade', this.shadowFade ?? 1).m4('uShadowMatPrev', this.shadowMatPrev);
     if (p.u('uHdA')) {   // (the terrain and the boxes: the HD pack's arrays, or a blank one while it's off)
       p.i('uHdA', 11).i('uHdN', 12).f('uHd', this.hd?.tex ? this.hdK || 0 : 0);
       if (this.hd?.info) gl.uniform4fv(p.u('uHdL[0]'), this.hd.info);
@@ -4340,7 +4382,7 @@ export class Renderer {
     gl.uniform3fv(PG.u('uPal[0]'), pal.ground);
   }
   // what the clumps are made from besides the ground's textures, as one string: they're all worked out again when it changes
-  grassKey() { const F = this.grassFlags; let k = this.map.biome + this.map.seed + '|' + (this.map.plots?.length || 0); for (let i = 0; i < F.length; i += 4) k += ',' + F[i] + ',' + F[i + 1]; return k; }
+  grassKey() { const F = this.grassFlags; let k = this.map.hash + this.map.biome + this.map.seed + '|' + (this.map.plots?.length || 0); for (let i = 0; i < F.length; i += 4) k += ',' + F[i] + ',' + F[i + 1]; return k; }
 
   // frustum planes from viewProj (Gribb-Hartmann), normalized
   extractPlanes(m) { extractPlanes(m, this.planes); }
@@ -4585,6 +4627,7 @@ export class Renderer {
   render(f) {
     const gl = this.gl, P = this.programs, benchT0 = this.benchSync ? performance.now() : 0;
     this.stats.draws = 0; this.stats.tris = 0; this.pmark('setup');   // (BF.prof: r.setup - environment, culling, lights, uploads, up to the shadow pass)
+    this.propsNow();
     // the level editor's LOD view: once it has been on, every main-pass draw sets its tint (none when off), so no program
     // keeps a stale one; the game never turns it on
     // the model lab's highlight (null, { shape }: a mesh's instances, { cls }: a soldier class's bodies, { arms }: the
@@ -4865,8 +4908,7 @@ export class Renderer {
     // the grass's clumps that came into its rings, and the wind over it (grass.js)
     { const gc = f.grassCenter || cam.pos, x = gc[0], z = gc[gc.length === 2 ? 1 : 2]; this.grassFlags = f.flags;
       this.pmark('grassBake');
-      if (!sk.grass && !this.noFoliage) this.grassField.prepare(this, [x, z], { high: cam.pos[1] - this.map.heightAt(cam.pos[0], cam.pos[2]), near: sk.grassNear ? 0 : this.q.grassNear, n: this.q.grass, floor: f.overhead ? 0 : this.grassFloor ?? FLOOR.n,
-        reads: !this.light && !this.gentle && this.pace.done() }); }
+      if (!sk.grass && !this.noFoliage) this.grassField.prepare(this, [x, z], { high: cam.pos[1] - this.map.heightAt(cam.pos[0], cam.pos[2]), near: sk.grassNear ? 0 : this.q.grassNear, n: this.q.grass, floor: f.overhead ? 0 : this.grassFloor ?? FLOOR.n }); }
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
 
     // ---- main pass ----

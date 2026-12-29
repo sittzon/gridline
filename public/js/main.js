@@ -1,5 +1,7 @@
 // Gridline client entry point.
 import { warmUi } from './warmui.js';
+import { cloudBytes } from './cloudmap.js';
+import { GrassField } from './grass.js';
 import { Renderer, FIRST_STEPS, STEP_WORK, QUANT_MESHES, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, FUEL_INFO, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, absDpr, RES_TARGET } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes, loadPack } from '/fieldkit/assets/meshes.js';
@@ -1486,10 +1488,26 @@ function startMapJobs(hash, bytes) {
   mapJobs.set(hash, job);
   roadWorker.postMessage({ id: hash, bytes, base: fxBase(), water: WATER_LEVEL, looks: groundLooks() });
 }
+// (the grass's clumps: grass.js. Not in the tools: their maps' ground is brushed and built on)
+let grassJob = null, grassNo = 0;
+if (!TOOL_PAGE) GrassField.source = (R, want, T) => new Promise((done) => {
+  const m = R.map; if (!mapJobs.has(m.hash)) { done(null); return; }
+  grassJob?.(null); grassJob = done;
+  roadWorker.onmessage = ({ data }) => { if ('grass' in data && data.no === grassNo) { grassJob(data.grass); grassJob = null; } };   // (one overtaken by another map's: dropped)
+  roadWorker.postMessage({ op: 'grass', no: ++grassNo, id: m.hash, key: R.grassKey(), flags: Float32Array.from(R.grassFlags), plots: R.plotData(), dens: R.biomePal().grass, want, T });
+});
 Renderer.roadJob = (m, S) => mapJobs.get(m.hash)?.roads.then((r) => (r && r.S === S ? r.v : null)) ?? null;
 // (taken once: play digs into the arrays)
 Renderer.groundJob = (m) => { const job = mapJobs.get(m.hash), v = job?.landed || null; if (v) job.land = job.landed = null; return v; };
 const landReady = (hash) => { const job = mapJobs.get(hash); return job && Promise.race([job.land, new Promise((done) => setTimeout(done, LAND_WAIT))]); };
+// The map unpacked and made live in a turn of its own, just before the server is told it's here: a third of the stop when its world
+// comes in (~45 of 130 ms on a slow laptop). Taken once (initWorld): play digs into it
+let unpacked = null;
+async function unpackAhead(hash) {
+  const bytes = net.files.get(hash); if (!bytes || map?.hash === hash) return;   // (the map being played: Deploy, a reconnect - it's kept as it is)
+  await new Promise((done) => setTimeout(done));
+  try { const data = decodeMap(bytes); unpacked = { hash, data, map: liveMap(data) }; } catch { unpacked = null; }   // (initWorld says what's wrong with it)
+}
 const net = new Net({
   mapArrived: startMapJobs,
   ownScenery: TOOL_PAGE,   // (the level editor's map is another after every edit: quicker placed here than asked for)
@@ -1497,7 +1515,7 @@ const net = new Net({
   device: () => deviceFacts({ gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass }),   // (the play history's sessions: shared/device.js)
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
   // menu stays live, and the renderer then starts without stalling behind the compiles
-  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : (earlyLine(), shadersSettled()).then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })]),
+  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : (earlyLine(), shadersSettled()).then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })]).then(() => unpackAhead(hash)),
   status(state, attempt) {
     if (state === 'open') { updates.check(); loadNewBuild(); hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is
@@ -1532,7 +1550,7 @@ const net = new Net({
       deformCrater(map, x, z, r, d); noteCrater(x, z, r);
       renderer.splat(x, z, r * 1.25, r * 1.25, 0, 0, 0.85, 0); renderer.splat(x, z, r, r, 0, 0, 0, 0.9);
     }
-    if (w.craters.length) renderer.updateTerrain(null);
+    if (w.craters.length || !newRound) renderer.updateTerrain(null);
     for (const id of w.destroyed) {
       map.alive[id] = 0; G.visAlive[id] = 0;
       if (map.boxes[id].kind === KIND.TRUNK) renderer.fellTree(id, (id * 2.399) % 6.283, true);
@@ -3500,7 +3518,7 @@ function driftLeaves(dt, eye) {
 // came back): on Deploy the welcome restates the map the title was watching, and a rebuild in full there was the
 // deploy screen's hitch (68 ms of the page's own work on an M1, up to 435). So what a patch can't see is handed to it:
 // the shoved containers resetMap puts back, and the lamps it mends (their sources drawn again).
-function resetWorldState() {
+function resetWorldState() {   // (the ground itself is drawn anew by whoever calls: once, with the craters it has by then)
   for (const b of map.loose) if (b.orig) G.movedBoxes.add(b.id);   // (carried off by a transport)
   for (const b of map.boxes) if (b.home && (b.min[0] !== b.home[0] || b.min[1] !== b.home[1] || b.min[2] !== b.home[2])) G.movedBoxes.add(b.id);
   for (const i of G.lampsBroken) extras.redo.add(i);
@@ -3513,7 +3531,6 @@ function resetWorldState() {
   renderer.clearGroundFx();
   depotPads();
   renderer.resetTrees();
-  renderer.updateTerrain(null);
   fx.clearDebris();
   G.lampsBroken.clear();
   burns.length = 0;   // (renderer.resetTrees above took the charring off)
@@ -3525,8 +3542,9 @@ function resetWorldState() {
 // offlineWorld) the level is generated here, and nothing is ever played on that.
 function initWorld(level, file = null, createMap = null) {
   const first = !renderer;
-  const data = file ? decodeMap(file.bytes) : null;
-  map = data ? liveMap(data) : createMap(level);
+  const had = file && unpacked?.hash === file.hash ? unpacked : null; unpacked = null;
+  const data = had ? had.data : file ? decodeMap(file.bytes) : null;
+  map = had ? had.map : data ? liveMap(data) : createMap(level);
   map.hash = file?.hash ?? null;
   G.startTickets = data?.saved?.tickets ?? START_TICKETS;   // (a saved map's own: the ticket bars fill from it)
   MAP_SIZE = map.size; PLAY_BOUND = map.playBound;
@@ -3624,7 +3642,7 @@ const LAY_SLICE = 11;
 const lay = { map: null, work: null };
 function layStatic() {
   if (!map || !renderer || renderer.map !== map || G.alive || (lay.map === map && !lay.work)) return false;
-  if (lay.map !== map) { lay.map = map; lay.work = extrasStale() ? (function* () { yield* extrasWork(); yield* renderer.looksWork(G.visAlive); yield true; if (G.staticDirty) updateStatic(); })() : null; note('map laid out'); }
+  if (lay.map !== map) { lay.map = map; lay.work = extrasStale() ? (function* () { yield* extrasWork(); yield* renderer.looksWork(G.visAlive); yield true; if (G.staticDirty) { updateStatic(true); yield true; renderer.propsNow(); } })() : null; note('map laid out'); }
   const t0 = performance.now();
   if (!lay.work) return false;
   try { while (lay.work && performance.now() - t0 < LAY_SLICE) { const q = lay.work.next(); if (q.done) lay.work = null; else if (q.value) break; } }   // (sorted into cells and handed to the GPU in a refresh of its own)
@@ -3660,12 +3678,12 @@ const extraGroups = () => extras.srcs.map((s) => s.items.length);
 // iPhone) only when it can't, or when G.staticFull says so (a new map or round, the looks changed, a box moved).
 // the daylight in the houses, kept up with what stands and which doors are open (public/js/roomlight.js)
 function updateRooms() { renderer.updateRooms(G.visAlive); pm('rooms'); }
-function updateStatic() {
+function updateStatic(propsLater = false) {
   const ch = buildExtraStatic(); pm('static.extra');
   const patched = !G.staticFull && !ch.full && renderer.patchStatic(G.visAlive, ch.boxes, ch.srcs.map((g) => ({ g, items: extras.srcs[g].items })), G.movedBoxes);
   G.movedBoxes.clear();   // (a full rebuild finds moved boxes itself: updateStatic re-looks a box whose instance isn't where it is)
   if (!patched) {
-    renderer.updateStatic(G.visAlive, extraStaticList(), extraGroups()); pm('static.update');
+    renderer.updateStatic(G.visAlive, extraStaticList(), extraGroups(), propsLater); pm('static.update');
     const why = G.staticFull || (ch.full ? 'new map' : renderer.patchFail || 'unknown');   // (telemetry: why a full rebuild ran)
     G.rebuilds[why] = (G.rebuilds[why] || 0) + 1; note('static rebuild: ' + why);
   } else { G.rebuilds.patched = (G.rebuilds.patched || 0) + 1; note('static patch'); }
@@ -6764,7 +6782,7 @@ function onEvents(r) {
       }
       case E.SMOKE: G.events.push({ tick, type, x: r.pos(), y: r.pos(), z: r.pos() }); break;   // a smoke grenade popped (its cloud: smokeScreens)
       case E.RESET: {
-        if (map) resetWorldState();
+        if (map) { resetWorldState(); renderer.updateTerrain(null); }
         G.events.remove((e) => e.type === E.DESTROY || e.type === E.EXPLODE || e.type === E.RESTORE || e.type === E.IGNITE || e.type === E.CARGO);
         break;
       }
@@ -8086,6 +8104,12 @@ function warmShaders(calm) {
   renderer.moreShaders(false, calm);
   if (calm) renderer.prewarm(true);
 }
+// What the first frame would otherwise do on top of drawing, done in the frames before it that only wait for the shaders: the clouds'
+// shadow, then a house's daylight a frame
+let aheadAt = 0;
+function meanwhile() {
+  if (!aheadAt++) cloudBytes(); else if (map && renderer) renderer.updateRooms(G.visAlive, true);
+}
 function spareFrame() {
   if (drew || !map || !renderer || !lastDrawn || glLoss.down) return;
   let cam = lastDrawn.cam;
@@ -8197,7 +8221,7 @@ function frameBody(now) {
     const now = performance.now();
     G.titleHold ||= now;
     const coming = gfxStillComing(now);
-    if (!G.titleHoldGaveUp && (now - G.titleHold < TITLE_HOLD_MAX || coming)) { gfxLoadingLine(now); renderer.gl.flush(); input.endFrame(); return; }
+    if (!G.titleHoldGaveUp && (now - G.titleHold < TITLE_HOLD_MAX || coming)) { gfxLoadingLine(now); renderer.gl.flush(); guard.run('ahead', meanwhile); input.endFrame(); return; }
     if (!G.titleHoldGaveUp) {
       G.titleHoldGaveUp = true;
       const waiting = renderer.pendingPrograms();
@@ -8228,7 +8252,7 @@ function frameBody(now) {
       telemetry?.event('titleWarm', { ms: Math.round(now - G.titleWarm), programs: w.ms });
     } else {
       let k = 0; while (k < 2 && renderer.prewarm()) k++;
-      if (k && now - G.titleWarm < TITLE_WARM_MAX) { renderer.gl.flush(); input.endFrame(); return; }
+      if (k && now - G.titleWarm < TITLE_WARM_MAX) { renderer.gl.flush(); guard.run('ahead', meanwhile); input.endFrame(); return; }
     }
     G.titleWarmed = true; boot('shaders warmed');
   }
@@ -8697,8 +8721,8 @@ function frameBody(now) {
   const labT = window.BF?.labTally ? dyn.buckets.map((b) => b.n) : null, labRows = charFrame.list.length;   // (the model lab: what these add, below)
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, d.key || 'dbg' + i));
   // the class picked on the deploy screen: its first-person arms fetched and uploaded now (renderer.fpArms: once a class),
-  // not on the first frame of play, in the middle of the drop
-  if (!hud.el.deploy.hidden && renderer.chars && CHARS && G.team != null) renderer.fpArms(renderer.chars.classes[classDef(settings.cls ?? 0, G.team).name]);
+  // not on the first frame of play, in the middle of the drop (nor on the deploy screen's own first)
+  if (!hud.el.deploy.hidden && renderer.chars && CHARS && G.team != null && G.frame - G.welcomeFrame > 8) renderer.fpArms(renderer.chars.classes[classDef(settings.cls ?? 0, G.team).name]);
   guard.run('portrait', portraitSoldier);   // (key: a pose state of its own - the lab's reel starts each scene's soldiers afresh)
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { askSheet(OWN_SHEET[d.type]); const D = Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2]); d.lod = d.forceLod ?? vehLod(D); d.close = d.lod === 0 && vehClose(D); if (renderer.taaOn) noteMover(d, d.x, d.y + 1.2, d.z, d.yaw || 0, moverReach(d.type)); writeVehicle(dyn, d); }
   // dev (the model lab): a strike bunker dressed as drawBunkers does, { b: a map.base.bunkers entry with its cx, y0, cz
@@ -9037,7 +9061,7 @@ function frameBody(now) {
   input.slingBtn = !slingNow ? '' : slingNow.carry ? (slingNow.rest ? 'UNHOOK' : 'DROP') : slingNow.ready ? 'HOOK' : 'HOOK-';
   hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null, bombSight: inVeh ? bombSight(inVeh) : null, slingSight: slingNow }), renderer);
   } catch (e) { guard.fail('overlay', e); }
-  try { guard.at('minimap'); if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
+  try { guard.at('minimap'); if (cpu.due('minimap', cpu.c.miniHz, dt) && !(G.frame - G.welcomeFrame < 4)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
   } catch (e) { guard.fail('minimap', e); }
   // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
   try { guard.at('map'); if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList })); } catch (e) { guard.fail('map', e); }

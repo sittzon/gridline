@@ -103,29 +103,27 @@ export class TileWindow {
   }
 }
 
-// A ring's clumps by tile, as read back from its texture: for each tile's slot the cells that have one, where it stands, how large it is
+// A ring's clumps by tile, as the map's worker works them out (grasscells.js): for each tile's slot the cells that have one, where it stands, how large it is
 // and when it drops out at the ring's edges (GRASS_VS works all of it out again; this only says which are worth asking about)
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 export class ClumpList {
   constructor(W) {
     const n = W * W;
     this.n = new Int16Array(n).fill(-1);   // how many (-1: not known, all its cells)
-    this.asked = new Uint8Array(n); this.unread = n;   // being read back; how many are neither known nor asked for (at most)
+    this.asked = new Uint8Array(n); this.unread = n;   // asked for; how many are neither known nor asked for (at most)
+    this.tx = new Int32Array(n).fill(1 << 30); this.tz = new Int32Array(n);   // the tile each slot's are of
     this.cell = new Int32Array(n * T * T); this.at = new Float32Array(n * T * T * 4);   // x and z on the map's grid, 16 bits each (cellOf); x, z (m), threshold, size
     // those of them the ring's edges leave anything of, seen from (cx, cz) or up to `slack` m from there: how many (-1: to be worked out)
     this.kept = new Int16Array(n).fill(-1); this.keep = new Int32Array(n * T * T); this.cx = new Float32Array(n); this.cz = new Float32Array(n);
   }
-  forget(s) { this.n[s] = this.kept[s] = -1; this.asked[s] = 0; this.unread++; }
-  // slot s holds tile (tx, tz): its clumps out of `px`, four numbers a cell, a row of cells `row` of them after the last, the first at `o`
-  take(s, tx, tz, px, o, row, def) {
-    const C = this.cell, A = this.at, m = def.spacing; let k = s * T * T;
-    for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) {
-      const q = o + (j * row + i) * 4, size = (px[q + 3] & 1023) * (1.6 / 1023);
-      if (size < 0.0099) continue;
-      const y = px[q + 1], r1 = (y & 255) / 255, r2 = def.wide ? (r1 * 37.7 + (y >>> 8 & 255) / 255 * 11.3) % 1 : (y >>> 16 & 255) / 255, gx = tx * T + i, gz = tz * T + j;
-      C[k] = cellOf(gx, gz); A[k * 4] = (gx + r1) * m; A[k * 4 + 1] = (gz + r2) * m; A[k * 4 + 2] = 0.2 + (px[q + 2] >>> 24) / 255 * 0.799; A[k * 4 + 3] = size; k++;
-    }
-    this.n[s] = k - s * T * T; this.kept[s] = -1; this.asked[s] = 0;
+  // slot s holds tile (tx, tz) now: another than before, and its clumps aren't known (the same worked out again, a crater in it: they are)
+  hold(s, tx, tz) { if (this.tx[s] === tx && this.tz[s] === tz) return; this.tx[s] = tx; this.tz[s] = tz; this.n[s] = this.kept[s] = -1; this.asked[s] = 0; this.unread++; }
+  clear() { this.tx.fill(1 << 30); this.n.fill(-1); this.kept.fill(-1); this.asked.fill(0); this.unread = this.n.length; }
+  // slot s's clumps, n of them out of `v` from o on, five numbers each (grasscells.js)
+  take(s, n, v, o) {
+    const C = this.cell, A = this.at, tx = this.tx[s] * T, tz = this.tz[s] * T; let k = s * T * T;
+    for (const e = o + n * 5; o < e; o += 5, k++) { const q = v[o]; C[k] = cellOf(tx + q % T, tz + (q / T | 0)); A[k * 4] = v[o + 1]; A[k * 4 + 1] = v[o + 2]; A[k * 4 + 2] = v[o + 3]; A[k * 4 + 3] = v[o + 4]; }
+    this.n[s] = n; this.kept[s] = -1; this.asked[s] = 0;
   }
   // slot s's cells that may show, of the tile (tx, tz) between d0 and d1 m from the field's centre (cx, cz), put into `out` from k on:
   // where to go on from
@@ -151,7 +149,7 @@ export class ClumpList {
 }
 const cellOf = (x, z) => x & 0xffff | z << 16;   // (two shorts, as the vertex array reads them)
 const cellsOf = (tx, tz, out, k) => { for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) out[k++] = cellOf(tx * T + i, tz * T + j); return k; };   // (all of a tile's)
-const LOT = 32, EVERY = 6;   // tiles read back at a time, and in how many frames: a read costs the page by the call more than by its size
+const LOT = 32;   // tiles asked for at a time (~4 ms of the worker's)
 
 class Ring {
   constructor(gl, def, n) {
@@ -175,6 +173,7 @@ class Ring {
 }
 
 export class GrassField {
+  static source = null;   // (R, want, T) -> a promise of { n: how many clumps each tile has, v: them (grasscells.js) }, or of null (main.js: the map's worker)
   constructor(gl) {
     this.gl = gl; this.geo = {}; this.sets = {}; this.key = null; this.baked = 0;   // (baked: tiles worked out in the last frame)
     this.gusts = [0, 1, 2].map(() => {
@@ -220,15 +219,14 @@ export class GrassField {
   // The rings this frame draws, with what they need worked out: called before the scene pass (switching targets inside it
   // would make a tiled GPU write the multisampled scene out and read it back). R: the renderer; c: the field's centre
   // (x, z); high: the camera's height over the ground; near / n: cells a side, the first ring's and the others'
-  // reads: whether to ask the GPU for the tiles' clumps (not while the driver is building programs: it would wait for them)
-  prepare(R, c, { high = 0, near = 0, n = 0, floor = 0, reads = true } = {}) {
+  prepare(R, c, { high = 0, near = 0, n = 0, floor = 0 } = {}) {
     const lite = !(n > 0), size = lite ? floor : n;
     this.active = null; this.baked = 0;
     if (!(size > 0) || high > GRASS_HIGH) return;
     const gl = this.gl, defs = lite ? FLOOR.rings : RINGS, set = this.sets[lite ? 'floor' : 'field'] ||= defs.map((d) => new Ring(gl, d, d.near ? Math.max(near, T) : size));
     // what the clumps depend on besides the ground's own textures (dirty): a map's flags, fields and palette
     const key = R.grassKey();
-    if (key !== this.key) { this.key = key; this.dirty(); }
+    if (key !== this.key) { this.key = key; this.job = null; this.deaf = !GrassField.source; this.dirty(); for (const k in this.sets) for (const r of this.sets[k]) r.list.clear(); }
     const active = []; let inner = null, P = null;
     for (const r of set) {
       const cells = r.def.near ? near : size;
@@ -243,7 +241,7 @@ export class GrassField {
         this.baked++;
         let lo = Infinity, hi = -Infinity; const S = r.def.wide ? 4 : 2;
         for (let j = 0; j <= S; j++) for (let i = 0; i <= S; i++) { const y = R.map.heightAt((tx + i / S) * m, (tz + j / S) * m); if (y < lo) lo = y; if (y > hi) hi = y; }
-        r.lo[s] = lo; r.hi[s] = hi; r.list.forget(s);
+        r.lo[s] = lo; r.hi[s] = hi; r.list.hold(s, tx, tz);
       });
       if (!runs.length) continue;
       if (!P) { P = R.programs.grassBake; R.grassBakeSetup(P); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.bindVertexArray(R.fsTri); }
@@ -254,7 +252,7 @@ export class GrassField {
       for (const [i, j, k] of runs) { gl.scissor(i * T, j * T, k * T, T); gl.drawArrays(gl.TRIANGLES, 0, 3); }
       gl.disable(gl.SCISSOR_TEST);
     }
-    if (reads) this.read(active);
+    if (!this.deaf && !this.job) this.ask(R, active);
     // the gusts and the clouds' shadow round the field, on whole texels of the map (so they don't swim). Drawn for the
     // next frame, this one reading the last one's: read by the vertices of the frame that drew it, a tiled GPU can't
     // start on the scene's vertices until every pass before it is done (~1 ms on an M1 Pro)
@@ -272,40 +270,27 @@ export class GrassField {
     this.active = active; this.lite = lite; this.c = [c[0], c[1]];
   }
 
-  // The tiles worked out and not known yet, asked back from the GPU into a buffer, one lot at a time, the nearest ring's first; looked at
-  // once it's there, so nobody waits
-  read(active) {
-    const gl = this.gl, J = this.job;
-    if (J) {
-      if (gl.getSyncParameter(J.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return;
-      gl.deleteSync(J.sync); this.job = null;
-      const px = this.px?.length >= J.size ? this.px : this.px = new Uint32Array(LOT * T * T * 4);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px, 0, J.size); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      for (const [r, i, j, k, o] of J.runs) for (let q = 0, W = r.win.W, L = r.list; q < k; q++) { const s = j * W + i + q; if (J.lists.get(r) === L && L.asked[s]) L.take(s, r.win.tx[s], r.win.tz[s], px, o + q * T * 4, k * T, r.def); }   // (worked out again meanwhile, or the ring made larger: asked for again)
-    }
-    if ((this.turn = (this.turn || 0) + 1) < EVERY || !active.some((r) => r.list.unread)) return;
-    this.turn = 0;
-    const runs = [], lists = new Map(); let size = 0, left = LOT;
-    for (const r of active) {
-      const L = r.list, W = r.win.W; if (!L.unread) continue;
-      L.unread = 0; lists.set(r, L);
-      for (let j = 0; j < W; j++) for (let i = 0, run = null; i < W; i++) {
-        const s = j * W + i;
-        if (L.n[s] >= 0 || L.asked[s] || !r.win.ok[s]) { run = null; continue; }
+  // The tiles not known yet, asked of the map's worker one lot at a time, the nearest ring's first. (deaf: there's no such worker, or it hasn't
+  // this map: every cell is drawn)
+  ask(R, active) {
+    const lists = [], want = []; let left = LOT;
+    for (let q = 0; q < active.length && left; q++) {
+      const r = active[q], L = r.list, W = r.win.W; if (!L.unread) continue;
+      L.unread = 0;
+      for (let s = 0; s < W * W; s++) {
+        if (L.n[s] >= 0 || L.asked[s] || !r.win.ok[s]) continue;
         if (!left) { L.unread++; continue; }
-        L.asked[s] = 1; left--;
-        if (run) run[3]++; else runs.push(run = [r, i, j, 1, 0]);
+        L.asked[s] = 1; left--; lists.push(L); want.push(s, L.tx[s], L.tz[s], r.def.spacing, r.def.near ? 1 : 0, r.def.wide ? 1 : 0);
       }
     }
-    if (!runs.length) return;
-    for (const q of runs) { q[4] = size; size += q[3] * T * T * 4; }
-    if (!this.pbo) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo = gl.createBuffer()); gl.bufferData(gl.PIXEL_PACK_BUFFER, LOT * T * T * 16, gl.STREAM_READ); }
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
-    let on = null;
-    for (const [r, i, j, k, o] of runs) { if (on !== r) gl.bindFramebuffer(gl.FRAMEBUFFER, (on = r).fbo); gl.readPixels(i * T, j * T, k * T, T, gl.RGBA_INTEGER, gl.UNSIGNED_INT, o * 4); }
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    if (sync) this.job = { sync, runs, lists, size };   // (none: the context is lost)
+    if (!lists.length) return;
+    const job = this.job = {};
+    GrassField.source(R, want, T).then((got) => {
+      if (this.job !== job) return;   // (another map's by now)
+      this.job = null;
+      if (!got) { this.deaf = true; return; }
+      for (let k = 0, o = 0; k < lists.length; o += got.n[k++] * 5) { const L = lists[k], s = want[k * 6]; if (L.asked[s] && L.tx[s] === want[k * 6 + 1] && L.tz[s] === want[k * 6 + 2]) L.take(s, got.n[k], got.v, o); }   // (else the tile has gone meanwhile)
+    });
   }
   // The clumps to draw, ring by ring and each ring's meshes in turn (r.from: where each one's begin), from the tiles in view, the row the
   // player's in first and then one behind and one ahead in turn; sent in one go, into three buffers used in turn (the last frames' may still

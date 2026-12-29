@@ -219,15 +219,16 @@ export class RoomLight {
   }
   // A frame's share: a few buildings looked over for a change, at most `most` worked out again; what was goes to `each`.
   // near: a building to look over every frame (the one the camera is in)
-  step(alive, sun, most, each, near = -1) {
+  // ms: and no more begun once that long has gone by
+  step(alive, sun, most, each, near = -1, ms = Infinity) {
     const n = this.houses.length; if (!n) return 0;
     if (sun && (!this.sun || (sun[0] - this.sun[0]) ** 2 + (sun[1] - this.sun[1]) ** 2 + (sun[2] - this.sun[2]) ** 2 > SUN_STEP)) { this.sun = [sun[0], sun[1], sun[2]]; for (const h of this.houses) h.dirty = Math.max(h.dirty, 1); }
     else if (!sun && this.sun) { this.sun = null; for (const h of this.houses) h.dirty = Math.max(h.dirty, 1); }   // (down)
     const look = (h) => { const s = this.signature(h, alive); if (s !== h.sig) { h.sig = s; h.dirty = 2; } };
     for (let k = 0; k < Math.min(n, 8); k++) { this.turn = (this.turn + 1) % n; look(this.houses[this.turn]); }
     if (near >= 0 && this.houses[near]) look(this.houses[near]);
-    let done = 0;
-    const work = (h) => { if (h.dirty && done < most && this.bake(h, alive, this.sun)) { each?.(h); done++; } };
+    let done = 0; const t0 = ms < Infinity ? performance.now() : 0;
+    const work = (h) => { if (h.dirty && done < most && (!done || ms === Infinity || performance.now() - t0 < ms) && this.bake(h, alive, this.sun)) { each?.(h); done++; } };
     if (near >= 0 && this.houses[near]) work(this.houses[near]);
     for (const h of this.houses) if (h.dirty === 2) work(h);
     if (!done) for (const h of this.houses) { work(h); if (done) break; }
