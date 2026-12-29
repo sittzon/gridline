@@ -33,7 +33,7 @@ export class Audio extends AudioCore {
   // (engine()): a vehicle within earshot on the deploy screen had built them in its frame anyway - 65 ms on an iPhone.
   _warmBuffers() {
     if (this.offline) return;
-    const jobs = [() => this._pulseBuffer('jeep'), () => this._pulseBuffer('tank'), () => this._pulseBuffer('boat'), () => this._gurgleBuffer(), () => this._squealBuffer(), () => this._clankBuffer(), () => this._gravelBuffer(), () => this._slapBuffer()];
+    const jobs = [() => this._popsBuffer(), () => this._pulseBuffer('jeep'), () => this._pulseBuffer('tank'), () => this._pulseBuffer('boat'), () => this._gurgleBuffer(), () => this._squealBuffer(), () => this._clankBuffer(), () => this._gravelBuffer(), () => this._slapBuffer()];
     const next = () => { const job = jobs.shift(); if (!job) { this._warmed = true; return; } job(); setTimeout(next, 30); };
     setTimeout(next, 30);
   }

@@ -231,6 +231,14 @@ On an M1 Pro with its CPU slowed four times, a phone's settings, how long the pi
 What's left of a change is its first frame, most of it the buildings' boxes and trim (`updateStatic`, `buildExtraStatic`), by the
 device's own quality and the meshes it has; and reading the map file (`decodeMap`, ~10 ms at full speed). Not measured on a phone yet.
 
+## Phase 3d: what lands in a blast's frame (built 2026-12-29)
+
+A bot battle at a laptop's settings, the CPU slowed four times: 99% of frames within 36-39 ms, no single cause of the longer ones. Taken out of
+the frame a wall falls in: every prop on the map written again when one went with it (`patchProps` flattens that one in its slot,
+`slots.propsOn`: ~1.7 ms at full speed to 0.05, the instances the same as written afresh after 45 s of battle on two maps); every shelf's
+wall looked up again (`p.wall`, its blocks' ids, kept from the map as it was); a fire's pops made at the first fire near (~2 ms; now with
+the engines' sounds, off play). The ~500 ms at the start of a profile is the profiler's own.
+
 ## Phase 4: needs the devices
 
 | What | Why it waits |

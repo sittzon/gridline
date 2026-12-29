@@ -2604,7 +2604,7 @@ export class Renderer {
     const glass = this.glassData || (this.glassData = new Float32Array(this.glassSet.capacity * S));
     let ng = 0;
     const NB = map.boxes.length, sl = this.slots && this.slots.box.length === NB ? this.slots : (this.slots = {
-      box: new Int32Array(NB), bagOff: new Int32Array(NB), bagLen: new Int32Array(NB), glass: new Int32Array(NB), propRef: new Uint8Array(NB) });
+      box: new Int32Array(NB), bagOff: new Int32Array(NB), bagLen: new Int32Array(NB), glass: new Int32Array(NB), propRef: new Uint8Array(NB), propsOn: new Map() });
     sl.box.fill(-1); sl.bagOff.fill(-1); sl.glass.fill(-1);   // (sl.box holds the input index until the sort, then the slot)
     const walls = this.bagWalls = [];   // the sandbag walls' boxes, in bagData order (cullStatic: bags near, the box far)
     this.staticVis = visible;
@@ -2645,8 +2645,9 @@ export class Renderer {
         for (const c of groups) { sl.src.push(sl.perm.slice(at, at + c)); at += c; }
       }
       cells.forEach((c, ci) => sl.cellOf.fill(ci, c.off, c.off + c.n));
-      sl.propRef.fill(0);
-      for (const p of map.props || []) { if (p.boxId >= 0) sl.propRef[p.boxId] = 1; if (p.support >= 0) sl.propRef[p.support] = 1; }
+      sl.propRef.fill(0); sl.propsOn.clear();   // (the props that go with a box: their own collider's, or what they stand on)
+      const goes = (p, id) => { if (!(id >= 0)) return; sl.propRef[id] = 1; const on = sl.propsOn.get(id); if (on) on.push(p); else sl.propsOn.set(id, [p]); };
+      for (const p of map.props || []) { goes(p, p.boxId); if (p.support !== p.boxId) goes(p, p.support); }
       sl.L = L; sl.map = map; sl.n = n;
       if (!this.staticView || this.staticView.length < n * S) this.staticView = new Float32Array(Math.ceil(n * 1.1) * S); }
     this.stageMark?.('static.cells');
@@ -2674,7 +2675,7 @@ export class Renderer {
     if (L.bagsOn !== (this.q.bags !== 0) || L.props !== Object.keys(this.propSets).length) return fail('looks changed');
     if (srcs.length && !sl.src) return fail('no source slots');
     const hide = (arr, s) => { const o = s * S; arr[o] = arr[o + 1] = arr[o + 2] = arr[o + 4] = arr[o + 5] = arr[o + 6] = arr[o + 8] = arr[o + 9] = arr[o + 10] = 0; };
-    const refit = new Set(), markBox = (id, more = 0) => { const b = map.boxes[id], a = b.min, z = b.max; this.shadowMark((a[0] + z[0]) / 2, (a[1] + z[1]) / 2, (a[2] + z[2]) / 2, Math.hypot(z[0] - a[0], z[1] - a[1], z[2] - a[2]) / 2 + more); };
+    const props = [], refit = new Set(), markBox = (id, more = 0) => { const b = map.boxes[id], a = b.min, z = b.max; this.shadowMark((a[0] + z[0]) / 2, (a[1] + z[1]) / 2, (a[2] + z[2]) / 2, Math.hypot(z[0] - a[0], z[1] - a[1], z[2] - a[2]) / 2 + more); };
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
       if (!slots || items.length > slots.length) return fail('source grew');
@@ -2702,7 +2703,7 @@ export class Renderer {
         if (on) this.glassData.set(L.inst.subarray(id * S, id * S + S), g * S); else hide(this.glassData, g);
         this.glassPatched = true;
       }
-      if (sl.propRef[id]) this.propsPatched = true;
+      if (sl.propRef[id]) props.push(...sl.propsOn.get(id));
     }
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
@@ -2718,7 +2719,7 @@ export class Renderer {
       if (was === 255) { if (visible[id]) return fail('unseen box moved'); continue; }
       const k = L.kind[id] = this.boxLook(b, L);
       if (k !== was) return fail('moved box changed look');
-      if (sl.propRef[id]) this.propsPatched = true;
+      if (sl.propRef[id]) props.push(...sl.propsOn.get(id));
       markBox(id, 0.5); this.markInstance(L.inst, id * S);
       if (k !== 1) { if (k === 0) continue; return fail('moved sandbags or glass'); }
       const s = sl.box[id];
@@ -2734,8 +2735,9 @@ export class Renderer {
     this.stageMark?.('static.patch');
     this.staticDirtyCull = true;   // the views are copied from staticSorted again (the cached shadow map: the marks above)
     if (this.glassPatched) { this.uploadInstances(this.glassSet, this.glassData, this.glassCount); this.glassPatched = false; }
-    if (this.propsPatched) { const was = this.shadowStaticDirty; this.writeProps(visible); this.shadowStaticDirty = was; this.propsPatched = false; }   // (what changed of them is marked)
-    else if (ids.length) this.updateIntact(visible);   // (a wall gone: its house's furniture shows from afar)
+    this.propVis = visible;
+    if (props.length) { const was = this.shadowStaticDirty; this.patchProps(props, false); this.shadowStaticDirty = was; }   // (their shadows: markBox)
+    if (ids.length) this.updateIntact(visible);   // (a wall gone: its house's furniture shows from afar)
     this.stageMark?.('static.props');
     return true;
   }
@@ -2811,6 +2813,8 @@ export class Renderer {
     if (v === undefined) { v = this.buildingAt(p.x, p.y, p.z); C.of.set(p, v); }
     return v;
   }
+  // whether a prop is there to be drawn: not once its collider is gone (unless it was knocked over) or what it stood on
+  propStands(p, visible) { return !((p.boxId >= 0 && !visible[p.boxId] && p.fallYaw === undefined) || (p.support >= 0 && !visible[p.support])); }
   writeProps(visible) {
     const m = this.propM || (this.propM = mat4.create());
     this.propVis = visible;
@@ -2818,7 +2822,7 @@ export class Renderer {
     slots.clear();
     for (const set of Object.values(this.propSets)) set.n = 0;
     for (const p of this.map.props || []) {
-      if (p.broken || (p.boxId >= 0 && !visible[p.boxId] && p.fallYaw === undefined) || (p.support >= 0 && !visible[p.support])) continue;   // broken: smashed into debris
+      if (!this.propStands(p, visible)) continue;
       const look = PROP_LOOK[p.t]; if (!look) continue;
       this.propMatrix(p, m);
       if (p.h === undefined) p.h = propSeed(p);   // fixed per prop, even if it is moved
@@ -2880,7 +2884,8 @@ export class Renderer {
   // again where they are, the sets they're in uploaded, nothing else. A full writeProps - every prop on the map, the
   // cached shadow map re-cast - had run every frame any of them moved (~0.5 ms on an M1, several times a second with
   // soldiers walking through furnished houses). shadow: their part of the cached shadow map too. Falls back to writeProps for
-  // a prop it has no slots for (hidden at the last full write)
+  // a prop it has no slots for (hidden at the last full write). One that's gone is flattened where it is, and written again if it
+  // comes back: a wall falling with a lamp on it had every prop on the map written again, in the frame of the blast
   patchProps(list, shadow = true) {
     if (!list.length) return;
     const slots = this.propSlots, m = this.propM;
@@ -2889,12 +2894,15 @@ export class Renderer {
     touched.clear();
     for (const p of list) {
       const sl = slots.get(p), look = PROP_LOOK[p.t];
-      if (!sl || !look) return this.refreshProps();
-      this.propMatrix(p, m);
+      if (!look) continue;   // (drawn elsewhere, or not at all)
+      const stands = this.propStands(p, this.propVis);
+      if (!sl) { if (stands) return this.refreshProps(); continue; }
+      if (stands) this.propMatrix(p, m);
       for (let i = 0; i < sl.length; i += 4) {
         const set = this.propSets[sl[i]], n = sl[i + 1];
         if (!set || n >= set.n) return this.refreshProps();   // (the sets made again since: installMeshes)
         const R = shadow ? (this.meshRadius[sl[i]] || 1) * 1.05 : 0; if (shadow) this.markInstance(set.data, n * BOX_STRIDE, R);   // (where it was, and where it is)
+        if (!stands) { const o = n * BOX_STRIDE; for (let q = 0; q < 11; q++) if (q % 4 < 3) set.data[o + q] = 0; if (set.sc) set.sc[n] = 0; touched.add(set); continue; }
         this.writePropSlot(p, look, m, null, sl[i + 2], sl[i + 3], set.bld[n], null, n, set); touched.add(set); if (shadow) this.markInstance(set.data, n * BOX_STRIDE, R);
       }
     }

@@ -3147,12 +3147,12 @@ const toppling = new Set();
 const TALL = { shelf: 0.18, wardrobe: 0.3, dresser: 0.25 };
 const wallBehind = (p) => {
   const k = TALL[p.t] + 0.24, bx = p.x + Math.sin(p.yaw) * k, bz = p.z + Math.cos(p.yaw) * k;   // just behind its back panel
-  return map.queryBoxes(bx - 0.18, p.y + 0.4, bz - 0.18, bx + 0.18, p.y + 1.7, bz + 0.18, []).some((b) => b.kind === KIND.WALL);
+  return map.queryBoxes(bx - 0.18, p.y + 0.4, bz - 0.18, bx + 0.18, p.y + 1.7, bz + 0.18, []).filter((b) => b.kind === KIND.WALL).map((b) => b.id);
 };
-function markShelfWalls() { for (const p of map.props) if (TALL[p.t] && !p.tilt) p.hadWall = wallBehind(p); }   // on the pristine map
+function markShelfWalls() { for (const p of map.props) if (TALL[p.t] && !p.tilt) p.wall = wallBehind(p); }   // on the pristine map: the blocks' ids, so a destruction looks at those alone
 function checkShelves(initial) {
   for (const p of map.props) {
-    if (!TALL[p.t] || !p.hadWall || p.tilt || toppling.has(p) || wallBehind(p)) continue;
+    if (!TALL[p.t] || !p.wall?.length || p.tilt || toppling.has(p) || p.wall.some((id) => map.alive[id])) continue;
     p.pivot = -TALL[p.t];   // tip about the back bottom edge
     if (initial) p.tilt = Math.PI / 2;   // its wall was already gone when we joined
     else { p.fallV = 0.3; p.tilt = 0.001; toppling.add(p); }
