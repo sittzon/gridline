@@ -157,3 +157,11 @@ test('a compressed map goes up level by level on Direct3D, in pieces elsewhere',
   assert.equal([...mapPieces(levels, 4, sliceOf(false, true))].filter((p) => p.i === 0).length, 8);
   assert.equal(sliceOf(true, false), sliceOf(false, true), 'plain texels in pieces there too');
 });
+
+test('the graphics\' name is asked once a context, and again if it was lost then', async () => {
+  const { gpuString, noTaa } = await import('../public/js/renderer.js');
+  const make = (lost) => { const gl = { asked: 0, lost, RENDERER: 1, isContextLost: () => gl.lost, getExtension: () => null, getParameter: () => { gl.asked++; return gl.lost ? null : 'ANGLE (NVIDIA GeForce GTX 1080 Direct3D11)'; } }; return gl; };
+  const gl = make(false); for (let i = 0; i < 5; i++) assert.ok(noTaa(gl)); assert.equal(gl.asked, 1);
+  const g = make(true); gpuString(g); g.lost = false; assert.ok(noTaa(g)); assert.ok(noTaa(g)); assert.equal(g.asked, 2);
+  assert.equal(gpuString(null), '');
+});
