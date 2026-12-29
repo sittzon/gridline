@@ -1815,7 +1815,9 @@ void main(){
     alb = mix(alb, vec3(0.02), hole);
     vec3 T, B; faceFrame(an, T, B);
     vec2 tilt = (r / 0.075) * sign(f - s * 0.5) * (1.0 - far) * (1.0 - solo) * 0.55 + (vec2(k, k2) - 0.5) * 0.2 * (1.0 - solo) + (vec2(nC, nD) - 0.5) * 0.3 * (1.0 - far);
+    float faces = dot(n, uSunDir);
     n = normalize(n + (T * tilt.x + B * tilt.y) * (1.0 - turf * 0.7));
+    n = normalize(n - uSunDir * max(dot(n, uSunDir) - max(faces, 0.0) * 4.0, 0.0));   // (no stone's edge catches the sun on a wall turned from it: they stood in thin lit rims)
     ao = mix(1.0, 0.62, joint) * (1.0 - 0.8 * hole);
     spec = 0.03; gloss = 10.0;
   }

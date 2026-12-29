@@ -77,7 +77,7 @@ export function dressRuins(map, MAT, src, A, put) {
         }
       }
     }
-    const thick = Math.min(W, D) >= 2.5, loose = high ? 2 + Math.floor(r(1) * 2) : 1;
+    const thick = Math.min(W, D) >= 2.5, loose = high ? 1 + Math.floor(r(1) * 2) : 1;
     for (let k = 0; k < loose; k++) {
       let u = (r(q++) - 0.5) * 0.8, v = (r(q++) - 0.5) * 0.8;
       if (thick) { const e = 0.5 - 0.35 / (c.along ? W : D); if (c.along) u = Math.sign(u) * e; else v = Math.sign(v) * e; }   // (a wall walk: along its edges, not in the way)
@@ -90,7 +90,7 @@ export function dressRuins(map, MAT, src, A, put) {
     if (box(up[0]).min[1] - c.ground > 1.4 && box(up[0]).min[1] - c.ground < 4) gaps.push([c.ground, box(up[0]).min[1], true]);
     for (let k = 1; k < up.length; k++) { const a = box(up[k - 1]).max[1], b = box(up[k]).min[1]; if (b - a > 1.2 && b - a < 2.9) gaps.push([a, b, false]); }
     const len = c.along ? D : W, deep = c.along ? W : D;
-    const at = (u, y, v, su, sy, sv, o, col) => (c.along ? one(mx + v, y, mz + u, sv, sy, su, o && { pitch: -(o.tilt ?? 0) }, col) : one(mx + u, y, mz + v, su, sy, sv, o && { roll: o.tilt ?? 0 }, col));
+    const at = (u, y, v, su, sy, sv, o, col) => (c.along ? one(mx + v, y, mz + u, sv, sy, su, o && { ...o, pitch: -(o.tilt ?? 0) }, col) : one(mx + u, y, mz + v, su, sy, sv, o && { ...o, roll: o.tilt ?? 0 }, col));
     for (const [ya, yb, door] of gaps) for (const f of [-1, 1]) {
       const v = f * (deep / 2 - 0.12);
       for (let k = 0; k < 5; k++) { const w = len / 5 + 0.06, s = k - 2; at(s * w, yb + 0.24 + (s ? 0 : 0.05), v, w - 0.025, s ? 0.46 : 0.58, 0.36, { tilt: -s * 0.07 }, s ? DRESSED : STONE); }   // a flat arch, its keystone
@@ -105,7 +105,7 @@ export function dressRuins(map, MAT, src, A, put) {
     // arrow loops, long walled up, in the high blank walls
     if (!gaps.length && top - c.ground > 6.5 && r(3) < 0.24) for (const f of [-1, 1]) {
       const y = c.ground + 3.6 + r(4) * 0.8 + (top - c.ground > 13 && r(5) < 0.6 ? 5.5 : 0), v = f * (deep / 2 + 0.01), dark = (su, sy) => (c.along ? put(mx + v + f * 0.05, y, mz, 0.06, sy, su, [0.02, 0.02, 0.02], MAT.RUIN, { info: 1 }) : put(mx, y, mz + v + f * 0.05, su, sy, 0.06, [0.02, 0.02, 0.02], MAT.RUIN, { info: 1 }));
-      for (const sd of [-1, 1]) for (let k = 0; k < 4; k++) at(sd * (0.09 + (k % 2 ? 0.2 : 0.14)), y - 0.6 + k * 0.4, v, k % 2 ? 0.4 : 0.28, 0.38, 0.1, null, DRESSED);
+      for (const sd of [-1, 1]) at(sd * 0.25, y, v, 0.34, 1.6, 0.1, { info: 0 }, DRESSED);   // (its jambs' courses from the shader)
       at(0, y + 0.92, v, 0.74, 0.26, 0.12, null, DRESSED); at(0, y - 0.9, v, 0.7, 0.18, 0.14, null, DRESSED);
       dark(0.15, 1.6); dark(0.4, 0.14);
     }
@@ -120,7 +120,7 @@ export function dressRuins(map, MAT, src, A, put) {
       const w = sx / nx, d = sz / nz, h = sy * (0.88 + 0.14 * r(q++));
       one(lo[0] + (i + 0.5) * w, hi[1] - sy + h / 2, lo[2] + (j + 0.5) * d, w * 1.0, h, d * 1.0, { yaw: (r(q++) - 0.5) * 0.7, pitch: (r(q++) - 0.5) * 0.24, roll: (r(q++) - 0.5) * 0.24, taper: 0.12 + 0.16 * r(q++) }, r(q++) < 0.35 ? DARK : STONE);
     }
-    for (let k = 0; k < 2; k++) { const a = r(q++) * 6.28, s = 0.22 + 0.25 * r(q++), R = Math.max(sx, sz) * 0.62; one(mx + Math.cos(a) * R, my - sy * 0.18, mz + Math.sin(a) * R, s, s * 0.7, s * 0.85, { yaw: r(q++) * 3, pitch: r(q++) * 0.5, taper: 0.25 }); }
+    { const a = r(q++) * 6.28, s = 0.22 + 0.25 * r(q++), R = Math.max(sx, sz) * 0.62; one(mx + Math.cos(a) * R, my - sy * 0.18, mz + Math.sin(a) * R, s, s * 0.7, s * 0.85, { yaw: r(q++) * 3, pitch: r(q++) * 0.5, taper: 0.25 }); }
   });
 
   // a passage's vault: the arch under it from end to end, a ring of dressed stones on each face, the portcullis stuck in its slot
