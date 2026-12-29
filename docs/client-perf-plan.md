@@ -239,6 +239,14 @@ the frame a wall falls in: every prop on the map written again when one went wit
 wall looked up again (`p.wall`, its blocks' ids, kept from the map as it was); a fire's pops made at the first fire near (~2 ms; now with
 the engines' sounds, off play). The ~500 ms at the start of a profile is the profiler's own.
 
+## Phase 3e: a new map's buildings laid out in slices (built 2026-12-29)
+
+`layStatic` in `main.js`: the houses' trim, every extra source and the boxes' looks at most ~11 ms a refresh, then the sort and upload in
+a refresh of its own, the picture before it left standing; and a carried house's boxes are found once, not among all of the map's for
+each house. The instances come out the same, in the same order (five maps). The longest stop at a change of map, a laptop's settings, the
+CPU slowed four times (no profiler): Opus Crossing 335 -> 125 ms, Copper Pines 180 -> 95, the Coast 196 -> 115; the new picture 20-60 ms
+later. The longest left is `initWorld` (the map file read, the renderer's `setMap`).
+
 ## Phase 4: needs the devices
 
 | What | Why it waits |

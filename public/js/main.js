@@ -11,7 +11,7 @@ import { Sheets } from './sheets.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
-import { houseDetail } from './houses.js';
+import { houseDetail, houseDetailWork } from './houses.js';
 import { CONES } from './beams.js';
 import { selectLights } from './lights.js';
 import { runBench, runStepBench, runReport, runLightTest, measureHere, testViews, FLOOR_CONFIGS, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS  } from './bench.js';
@@ -3602,27 +3602,50 @@ const extraA = (id) => {   // does box id stand? (and the running source depends
 const extraPush = (a) => extras.cur.items.push(a);
 // Works out again the extra sources whose boxes changed, and says what changed: { full: every source was run (a new
 // map), boxes: the ids whose visibility changed, srcs: the indices of the sources run again } - for renderer.patchStatic
+function runExtra(s) {
+  extras.cur = s; s.items.length = 0; s.fn(); extras.cur = null;
+  for (let i = 0, n = s.items.length; i < n; i++) { const a = s.items[i]; if (a[3] || a[7]) { const b = Float32Array.from(a); b[15] = -1; s.items.push(b); } }   // (a tapered box goes in twice: BOX_VS uCorner)
+}
+const extrasStale = () => extras.map !== map || !extras.vis || extras.vis.length !== G.visAlive.length;
+// a new map's sources, all of them, some at a time. What falls meanwhile is a difference from `vis` like any later one
+function* extrasWork() {
+  yield* houseDetailWork(map);
+  Object.assign(extras, { map, srcs: [], byBox: new Map(), vis: G.visAlive.slice(), lampsOn: G.lampsOn, lampSrc: [], fresh: false });
+  extras.redo.clear();
+  defineExtraSources((fn, lamp = false) => { const s = { fn, lamp, deps: new Set(), items: [] }; extras.srcs.push(s); return s; }, extraA, extraPush);
+  yield;
+  for (const s of extras.srcs) { runExtra(s); yield; }
+  extras.fresh = true;   // (all of them new: the next build says so)
+}
+// A new map's buildings laid out ahead of its first frame, a slice a refresh with the picture before it left standing: at once, they
+// were most of the longest stop at a change of map (~270 ms of 450 on a slow laptop), every button dead for it. True while it goes on. Never while
+// one's soldier is alive; if anything throws, that frame does it all at once as before
+const LAY_SLICE = 11;
+const lay = { map: null, work: null };
+function layStatic() {
+  if (!map || !renderer || renderer.map !== map || G.alive || (lay.map === map && !lay.work)) return false;
+  if (lay.map !== map) { lay.map = map; lay.work = extrasStale() ? (function* () { yield* extrasWork(); yield* renderer.looksWork(G.visAlive); yield true; if (G.staticDirty) updateStatic(); })() : null; note('map laid out'); }
+  const t0 = performance.now();
+  if (!lay.work) return false;
+  try { while (lay.work && performance.now() - t0 < LAY_SLICE) { const q = lay.work.next(); if (q.done) lay.work = null; else if (q.value) break; } }   // (sorted into cells and handed to the GPU in a refresh of its own)
+  catch (e) { lay.work = null; extras.cur = null; extras.map = null; guard.fail('map laid out', e); }
+  return true;
+}
 function buildExtraStatic() {
-  const A = extraA, push = extraPush, changed = { full: false, boxes: [], srcs: [] };
-  const run = (s) => {
-    extras.cur = s; s.items.length = 0; s.fn(); extras.cur = null;
-    for (let i = 0, n = s.items.length; i < n; i++) { const a = s.items[i]; if (a[3] || a[7]) { const b = Float32Array.from(a); b[15] = -1; s.items.push(b); } }   // (a tapered box goes in twice: BOX_VS uCorner)
-  };
-  if (extras.map !== map || !extras.vis || extras.vis.length !== G.visAlive.length) {
-    Object.assign(extras, { map, srcs: [], byBox: new Map(), vis: G.visAlive.slice(), lampsOn: G.lampsOn, lampSrc: [] });
-    extras.redo.clear();
-    defineExtraSources((fn, lamp = false) => { const s = { fn, lamp, deps: new Set(), items: [] }; extras.srcs.push(s); return s; }, A, push);
-    for (const s of extras.srcs) run(s);
-    changed.full = true;
-  } else {
+  const changed = { full: false, boxes: [], srcs: [] };
+  if (lay.work && !extras.fresh) { lay.work = null; extras.map = null; }   // (wanted now, half done: all of it at once)
+  if (extrasStale()) { const w = extrasWork(); while (!w.next().done); }
+  if (extras.fresh) changed.full = true;
+  {
     const dirty = new Set(), vis = extras.vis;
     for (let i = 0; i < vis.length; i++) if (vis[i] !== G.visAlive[i]) { vis[i] = G.visAlive[i]; changed.boxes.push(i); for (const s of extras.byBox.get(i) || []) dirty.add(s); }
     if (extras.lampsOn !== G.lampsOn) { extras.lampsOn = G.lampsOn; for (const s of extras.srcs) if (s.lamp) dirty.add(s); }
     for (const i of extras.redo) if (extras.lampSrc[i]) dirty.add(extras.lampSrc[i]);
     extras.redo.clear();
-    for (const s of dirty) run(s);
-    for (const s of dirty) changed.srcs.push(extras.srcs.indexOf(s));
+    for (const s of dirty) runExtra(s);
+    if (!changed.full) for (const s of dirty) changed.srcs.push(extras.srcs.indexOf(s));
   }
+  extras.fresh = false;
   return changed;
 }
 // the extra pieces as one list, and how many each source gave (renderer.updateStatic's groups)
@@ -8114,6 +8137,7 @@ function frameBody(now) {
   const raw = now - lastFrame;
   if (renderer && !gov) startGovernor();
   try { gov?.tick(now); } catch (e) { guard.fail('governor', e); }
+  if (layStatic()) { input.endFrame(); return; }
   // frame pacing: the governor skips refreshes to hold its frame rate (an even divisor of the refresh)
   // dev (the model lab's reel, BF.fixedDt = seconds): every frame is that step of game time, however fast or slowly
   // frames come, and none is paced away - so a recorded scene is the same frames on any machine, in view or not

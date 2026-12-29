@@ -313,21 +313,29 @@ function houseDetailAt(map) {
 // (b.placed: shared/placed.js) gets the trim of where it came from, carried with it: it looks the same wherever it
 // stands and whichever way it faces.
 export function houseDetail(map) {
-  if (map._houseDetail) return map._houseDetail;
-  const out = houseDetailAt({ buildings: map.buildings.filter((b) => !b.placed && b.fr === undefined), doors: map.doors, boxes: map.boxes });
+  if (!map._houseDetail) { const work = houseDetailWork(map); while (!work.next().done); }
+  return map._houseDetail;
+}
+// the same a house at a time, for a caller that has other things to do in between (main.js layStatic)
+export function* houseDetailWork(map) {
+  if (map._houseDetail) return;
+  const out = [], own = new Map();   // (each carried house's boxes: looked for among all of the map's, house by house, they were a third of it)
+  for (const b of map.buildings) if (b.fr !== undefined || b.placed) own.set(b.id, []);
+  for (const box of map.boxes) own.get(box.building)?.push(box);
+  for (const b of map.buildings) if (!b.placed && b.fr === undefined) { for (const d of houseDetailAt({ buildings: [b], doors: map.doors, boxes: map.boxes })) out.push(d); yield; }
   for (const b of map.buildings) {
     if (b.fr !== undefined) {   // turned to any angle (shared/frames.js): built in its own frame from its local boxes, then carried out
       const f = map.frames[b.fr], boxes = {};
-      for (const box of map.boxes) if (box.building === b.id) boxes[box.id] = { ...box, min: box.lmin, max: box.lmax };
+      for (const box of own.get(b.id)) boxes[box.id] = { ...box, min: box.lmin, max: box.lmax };
       const local = { buildings: [b], doors: map.doors.filter((d) => d.building === b.id), boxes };
       for (const d of houseDetailAt(local)) out.push({ deps: d.deps, a: turnInstance(Float32Array.from(d.a), f) });
-      continue;
-    }
-    if (!b.placed) continue;
-    const back = inverse(b.placed), boxes = {};
-    for (const box of map.boxes) if (box.building === b.id) boxes[box.id] = boxTo(box, back);
-    const local = { buildings: [buildingTo(b, back)], doors: map.doors.filter((d) => d.building === b.id).map((d) => doorTo(d, back)), boxes };
-    for (const d of houseDetailAt(local)) out.push({ deps: d.deps, a: matrixTo(d.a, b.placed, MAT.PLASTER) });
+    } else if (b.placed) {
+      const back = inverse(b.placed), boxes = {};
+      for (const box of own.get(b.id)) boxes[box.id] = boxTo(box, back);
+      const local = { buildings: [buildingTo(b, back)], doors: map.doors.filter((d) => d.building === b.id).map((d) => doorTo(d, back)), boxes };
+      for (const d of houseDetailAt(local)) out.push({ deps: d.deps, a: matrixTo(d.a, b.placed, MAT.PLASTER) });
+    } else continue;
+    yield;
   }
-  return (map._houseDetail = out);
+  map._houseDetail = out;
 }

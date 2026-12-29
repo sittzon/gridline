@@ -2572,17 +2572,9 @@ export class Renderer {
   // change to a tree that shows
   treeTouched(t) { if (t.cell) t.cell.touched = true; }
 
-  // The static world as instance lists: buildings and other boxes sorted into 32 m cells (cullStatic draws the cells
-  // in view, cullStaticShadow those under the shadow camera), sandbags, glass, props. Called on every change to what
-  // stands (destruction, lamps): each box's instance is worked out once and kept (boxLooks), so a rebuild is copies,
-  // the cell sort and the uploads.
-  // The full rebuild: every static box's instance (looks worked out once, boxLooks), the pieces drawn over them (extra,
-  // in groups: `groups` = how many items each of main.js's extra sources gave, in order), sorted into 32 m cells.
-  // It also notes where each box's and each group's instances landed (this.slots), so patchStatic can change only
-  // those after a destruction.
-  updateStatic(visible, extra = [], groups = null) {
-    const map = this.map, S = BOX_STRIDE, bagsOn = this.q.bags !== 0;
-    let L = this.boxLooks;
+  // the kept looks, made or cleared for the map, the sandbag style and the meshes as they are now
+  looksNow() {
+    const map = this.map, S = BOX_STRIDE, bagsOn = this.q.bags !== 0; let L = this.boxLooks;
     const props = Object.keys(this.propSets).length;   // (until the prop meshes arrive, a container is drawn as a box)
     if (!L || L.map !== map || L.kind.length !== map.boxes.length) {
       L = this.boxLooks = { map, bagsOn, props, kind: new Uint8Array(map.boxes.length), inst: new Float32Array(map.boxes.length * S), bags: new Map() };
@@ -2595,6 +2587,23 @@ export class Renderer {
       L.bagsOn = bagsOn; L.props = props;
       if (this.slots) this.slots.L = null;   // (patchStatic: the slots were for the old looks)
     }
+    return L;
+  }
+  // the looks of a new map's boxes worked out some at a time ahead of its first full rebuild (main.js layStatic)
+  *looksWork(visible) {
+    const L = this.looksNow(); let n = 0;
+    for (const b of this.map.boxes) if (visible[b.id] && L.kind[b.id] === 255) { L.kind[b.id] = this.boxLook(b, L); if (!(++n % 256)) yield; }
+  }
+  // The static world as instance lists: buildings and other boxes sorted into 32 m cells (cullStatic draws the cells
+  // in view, cullStaticShadow those under the shadow camera), sandbags, glass, props. Called on every change to what
+  // stands (destruction, lamps): each box's instance is worked out once and kept (boxLooks), so a rebuild is copies,
+  // the cell sort and the uploads.
+  // The full rebuild: every static box's instance (looks worked out once, boxLooks), the pieces drawn over them (extra,
+  // in groups: `groups` = how many items each of main.js's extra sources gave, in order), sorted into 32 m cells.
+  // It also notes where each box's and each group's instances landed (this.slots), so patchStatic can change only
+  // those after a destruction.
+  updateStatic(visible, extra = [], groups = null) {
+    const map = this.map, S = BOX_STRIDE, L = this.looksNow();
     const need = map.boxes.length + extra.length;
     if (!this.staticData || this.staticData.length < need * S) this.staticData = new Float32Array(Math.ceil(need * 1.1) * S);
     const data = this.staticData;
