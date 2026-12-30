@@ -37,7 +37,9 @@ export function leanState(gl) {
   const once = (k, name, of) => { if (raw[k]) gl[k] = (...a) => { const v = of(a); if (S[name] !== v) { S[name] = v; raw[k](...a); } }; };   // (one value holds the lot)
   once('blendFunc', 'blend', (a) => `${a[0]},${a[1]},${a[0]},${a[1]}`); once('blendFuncSeparate', 'blend', (a) => a.join());
   once('colorMask', 'colorMask', (a) => a.map(Number).join('')); once('depthMask', 'depthMask', (a) => !!a[0]);
-  if (raw.bindFramebuffer) gl.bindFramebuffer = (t, f) => { if (t !== gl.READ_FRAMEBUFFER) S.fbo = f; raw.bindFramebuffer(t, f); };   // (told apart, never left out)
+  // S.eager: what's drawn so far is handed to the GPU as another target is taken up, so it begins on a frame's first passes while the rest
+  // are still being called for (a browser that draws a frame's steps one after another otherwise leaves it waiting for the last call)
+  if (raw.bindFramebuffer) gl.bindFramebuffer = (t, f) => { if (t !== gl.READ_FRAMEBUFFER) { if (S.eager && f !== S.fbo && S.fbo !== undefined) gl.flush(); S.fbo = f; } raw.bindFramebuffer(t, f); };   // (told apart, never left out)
   if (raw.deleteFramebuffer) gl.deleteFramebuffer = (f) => { if (f && f === S.fbo) S.fbo = null; raw.deleteFramebuffer(f); };
   if (raw.viewport) gl.viewport = (x, y, w, h) => { S.viewport = [x, y, w, h]; raw.viewport(x, y, w, h); };
   return gl;

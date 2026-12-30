@@ -84,3 +84,13 @@ test('Rehearsal: in play what is new is only noted, and built off it with the st
   const W = { layout: 2 }; g.bindFramebuffer(40, 'scene'); r.watch('scene', false); g.useProgram(box); g.bindVertexArray(W); g.drawArrays(4, 0, 9); r.end(true); assert.equal(r.due.length, 1); g.deleteVertexArray(W);
   const n = drawn.length; for (let i = 0; i < 4; i++) { r.watch('scene'); r.end(false); } assert.equal(r.due.length, 0); assert.equal(drawn.length, n);
 });
+
+test('leanState: eager hands over what is drawn as another target is taken up, and only then', () => {
+  let flushed = 0;
+  const g = Object.assign(context(), { FRAMEBUFFER: 40, READ_FRAMEBUFFER: 41, DRAW_FRAMEBUFFER: 42, bindFramebuffer() {}, flush() { flushed++; } });
+  leanState(g); const S = stateOf(g);
+  g.bindFramebuffer(40, 'shadow'); g.bindFramebuffer(40, 'scene'); assert.equal(flushed, 0, 'not unless asked for');
+  S.eager = true;
+  g.bindFramebuffer(40, 'scene'); g.bindFramebuffer(41, 'shadow'); assert.equal(flushed, 0, 'the same target, or one only read from');
+  g.bindFramebuffer(40, 'bloom'); g.bindFramebuffer(42, null); assert.equal(flushed, 2);
+});

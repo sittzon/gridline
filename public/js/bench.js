@@ -45,7 +45,7 @@ export const SOLDIER_TESTS = ['charsShade', 'charsLow', 'charsCull', 'bonesOnce'
 // moves; a frozen benchmark camera otherwise keeps them as they were, so play paid for something the frames here didn't
 
 // ---------------- the device tests' own views ----------------------------------------------------------------------
-// The tests run on a device from the address (main.js: ?shottest, ?blasttest, ?passtest, ?frametest, ?tracetest) each
+// The tests run on a device from the address (main.js: ?shottest, ?blasttest, ?passtest, ?frametest, ?phonetest, ?tracetest) each
 // stand the camera in a view worked out from the map alone, so a test draws the same scene wherever the tester stood
 // and whatever the fight has done (with the battle held still and a clear noon: stageTest in main.js). `meadow`: where
 // the grass stands thickest, looking across trees to houses 50-170 m off (the pass, shot and frame tests: in an HQ's

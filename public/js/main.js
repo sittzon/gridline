@@ -102,6 +102,7 @@ import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps, estimateFrame, GpuSeen, DrawWait, SHARP_MORE, PHONE_60 } from './quality-steps.js';
+import { stateOf } from '/fieldkit/gfx/state.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
@@ -7325,7 +7326,7 @@ function boxUnder(x, y, z, nx, ny, nz) {
 // the flash's particles, the tracer, the impact's particles, the bullet hole (its decal upload), the sounds - then
 // all of them, then none, twice over; bursts of four shots 7 m in front, every third frame. Sent as telemetry.
 // ---------------- where the device tests stand ------------------------------------------------------------------------
-// Run from the address (?shottest, ?blasttest, ?passtest, ?frametest, ?tracetest; `fixed: true` from the console) a test
+// Run from the address (?shottest, ?blasttest, ?passtest, ?frametest, ?phonetest, ?tracetest; `fixed: true` from the console) a test
 // stands the camera in a view of its own worked out from the map (testViews in bench.js: a meadow looking across trees
 // to houses, or 19 m off a house's wall), holds the battle still (G.benchFreeze) and draws a clear noon
 // (LIGHT_ENVS.day), so it times the same scene on every run wherever the tester stood - at an HQ the grass had cost
@@ -7648,6 +7649,74 @@ addressTest('frametest', 'FRAME TEST', (played) => {
     telemetry?.bench({ source: 'frametest', kind: 'frames', result: { ...r, played } });
     return Object.entries(r.parts).map(([c, v]) => `${c} ${v.mean}`).join(' · ');
   }, 20);
+});
+// ---------------- the phone test (BF.phoneTest(), or ?phonetest in the address: once, 6 s after deploying) ---------
+// Why an iPhone 12 mini stays at ~47 fps with a frame it draws in ~9 ms back to back and ~3.5 ms of the page's own work, at any
+// picture size: the browser takes the steps of a frame one after another, or the chips slow down as they wait for each other. At
+// the lightest step (PHONE_60's), in a view of its own, frames running free:
+//   normal, normal2    as in play, first and last in the list: how far apart they come is the noise
+//   early              the GPU given each pass as it's called for (stateOf(gl).eager)
+//   ahead, aheadEarly  a frame worked out and drawn right after the browser has taken the last one, not when it asks for the next (frameAhead)
+//   sharp, sharpEarly  at 1218x563 in place of 848x391: what pixels cost
+//   twice              the frame drawn twice: what a whole frame costs once everything is under way
+//   spin               the page kept busy 4 ms more, and
+//   busy               the GPU given ~2 ms more: where the frames don't grow by it, the chip had been waiting or running slowly
+const PHONE_TEST = ['normal', 'early', 'ahead', 'aheadEarly', 'sharp', 'sharpEarly', 'twice', 'spin', 'busy', 'normal2'];
+const PHONE_SPIN = 4, PHONE_LOAD = 400;
+let frameAhead = false, aheadPort = null;   // (frame: drawn in a task of its own after the browser's callback)
+function drawAhead(now) {
+  if (!aheadPort) { const c = new MessageChannel(); c.port1.onmessage = (e) => frameNow(e.data); aheadPort = c.port2; }
+  aheadPort.postMessage(now);
+}
+// work for the GPU that shows nowhere: a small target gone over `n` steps a pixel
+function gpuLoad() {
+  const gl = renderer.gl, sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); return x; };
+  const p = gl.createProgram(), vs = sh(gl.VERTEX_SHADER, '#version 300 es\nvoid main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }');
+  const fs = sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; uniform int uN; out vec4 o;\nvoid main() { vec2 a = gl_FragCoord.xy * 0.01; for (int i = 0; i < uN; i++) a = fract(a * 1.37 + a.yx * 0.71 + 0.13); o = vec4(a, 0.0, 1.0); }');
+  gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
+  const n = gl.getUniformLocation(p, 'uN'), rb = gl.createRenderbuffer(), fbo = gl.createFramebuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, rb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 512, 512); gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return {
+    draw() {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, 512, 512); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+      gl.useProgram(p); gl.uniform1i(n, PHONE_LOAD); gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    },
+    end() { gl.useProgram(null); gl.deleteProgram(p); gl.deleteShader(vs); gl.deleteShader(fs); gl.deleteFramebuffer(fbo); gl.deleteRenderbuffer(rb); },
+  };
+}
+async function runPhoneTest({ secs = 2.5, warm = 0.6, rounds = 2, rest = 0.2, progress = null, fixed = false } = {}) {
+  testReady();
+  const [scale, preset, relief] = PHONE_60.steps[PHONE_60.steps.length - 1], big = PHONE_60.steps[0][0], got = noFrames(PHONE_TEST), sizes = {}, gl = renderer.gl;
+  shotTest = { part: null, free: true };   // (Auto stands by from here on)
+  const spot = fixed ? await testSpot('meadow').catch((e) => { shotTest = null; throw e; }) : null, unstage = spot ? stageTest(spot) : null;
+  let load = null;
+  const size = (k) => { if (renderer.absScale !== k) { renderer.absScale = k; if (renderer.maxScale < k) renderer.maxScale = k; renderer.resize(); } };
+  const set = (c) => {
+    size(/^sharp/.test(c) ? big : scale); sizes[c] = `${renderer.w}x${renderer.h}`;
+    stateOf(gl).eager = /early/i.test(c); frameAhead = /^ahead/.test(c); renderer.benchRepeat = c === 'twice' ? 2 : 1;
+  };
+  try {
+    load = gpuLoad();
+    renderer.maxScale = Math.max(renderer.maxScale || 0, big); renderer.setStep(preset, relief); size(scale);   // (the targets made once, at the larger size: no part pays for that)
+    for (let t = 0; t < 40 && renderer.q.lean && !(renderer.ground?.whole && !renderer.ground.todo.length); t++) await sleep(150);   // (the ground's pictures)
+    await sleep(1500);
+    await runParts(PHONE_TEST, got, { secs, warm, rounds, rest, progress, before: set, each: (c) => {
+      if (c === 'busy') load.draw();
+      if (c === 'spin') { const t = performance.now(); while (performance.now() - t < PHONE_SPIN); }
+    } });
+  } finally {
+    set('normal'); load?.end(); unstage?.(); shotTest = null;
+    if (gov) { renderer.maxScale = targetScale(gpuPolicy()); gov.apply(gov.state); } renderer.resize();
+  }
+  return { sizes, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset, relief, ground: !!renderer.ground?.whole, spot: spotInfo(spot), parts: Object.fromEntries(PHONE_TEST.map((c) => [c, frameStat(got[c])])) };
+}
+addressTest('phonetest', 'PHONE TEST', (played) => {
+  shotTestBox('PHONE TEST: ABOUT 80 S · THE CAMERA GOES TO ITS OWN SPOT');
+  return testDone('PHONE TEST', runPhoneTest({ fixed: true, progress: (i, n, c) => shotTestBox(`PHONE TEST ${i}/${n} · ${c}`) }), (r) => {
+    telemetry?.bench({ source: 'phonetest', kind: 'phone', result: { ...r, played } });
+    return Object.entries(r.parts).map(([c, v]) => `${c} ${v.mean}`).join(' · ');
+  }, 25);
 });
 // ---------------- the trace test (?tracetest in the address: once, 6 s after deploying) ----------------------------
 // For a GPU trace taken from outside the page (Instruments' Metal System Trace on an iPhone): the same switches as the
@@ -8118,6 +8187,9 @@ function gpuProbe({ frames = 6, warm = 2, repeat = 4, timeout = 4000 } = {}) {
 // browser and the GPU
 function frame(now) {
   requestAnimationFrame(frame);
+  if (frameAhead) drawAhead(now); else frameNow(now);
+}
+function frameNow(now) {
   const t0 = performance.now(), tl = telLive;
   if (tl) {
     { const n = frameNotes, c = n.prev; n.prev = n.cur; n.cur = c; if (c.size) c.clear(); }   // (an empty Map isn't cleared: clear() makes it a new table)
@@ -12482,6 +12554,8 @@ window.BF = { watchLocal(local) { net.local = local; startSpectating(); }, guard
   passTestHere(opts) { return runPassTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'passes', result: r }); return r; }); },
   // BF.vehicleKeys(): each vehicle's cache key now (vehicleKey: what draws it; dev, to see what changes frame to frame)
   vehicleKeys() { return [...G.vehicles.values()].map((v) => ({ id: v.id, occ: v.occ, lod: v.lod, key: vehicleKey(v) })); },
+  // BF.phoneTest(opts): why a phone's frames take longer than their steps do (runPhoneTest; sent as telemetry)
+  phoneTest(opts) { return runPhoneTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'phone', result: r }); return r; }); },
   // BF.frameTest(opts): free-running frames with the HUD's layers and the 3D drawing taken away in turn (runFrameTest; sent as telemetry)
   frameTest(opts) { return runFrameTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'frames', result: r }); return r; }); },
   // BF.traceTest(opts): the frame test's switches and the HUD's parts one at a time, each frame tagged on the GPU for an outside trace (runTraceTest)
