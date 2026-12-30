@@ -303,6 +303,9 @@ export class QualityGovernor {
         this.probe = { mid: w.mid, g: this.g, cap, calls: [] }; this.g = this.P.steps.length - 1; this.why = 'probing for an outside limit'; this.restart(); this.push('probe');
         return;
       }
+      // the page's work over the slot, all its levels given up and no slower rate to go to, and the frames longer still than that work: the
+      // rest of it is the GPU's, and the picture goes (an old laptop had stayed at 11-14 fps, 62 ms of GPU a frame, for work of 30-64)
+      if (track === 'rate' && last && w.mid > Math.max(slot * 1.4, w.work * 1.1)) track = 'gpu';
       if (track === 'gpu') {
         const floor = this.floorNow(last, slot, w.mid);
         if (pins.gpu == null && this.g < floor) {

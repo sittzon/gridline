@@ -772,7 +772,7 @@ const SOON = ['flag', 'flagD', 'sheet', 'skin', 'skinD', 'part', 'glass'];
 const oneByOne = (gl) => !gl.getExtension('KHR_parallel_shader_compile') && !hidesUnseen(gl), STAY_LIGHT = 12000, REST = ['rain', 'decal', 'lens'];
 const atOnce = (gl) => (d3d(gl) ? clamp((navigator.hardwareConcurrency || 4) >> 1, 2, 6) : 0);
 const LONGEST = ['terrainLite', 'water', 'terrainPlain', 'boxLite', 'comp', 'tree', 'groundGen'];   // (1.1 s down to 0.7 on that PC, no other over 0.4)
-const lots = (gl) => (hidesUnseen(gl) ? null : { beside: atOnce(gl), first: d3d(gl) ? [...LONGEST, ...LIGHT.filter((k) => !LONGEST.includes(k) && (oneByOne(gl) || !SOON.includes(k)))] : LIGHT, then: [...(d3d(gl) ? SOON : []), 'box', ...PARTS, 'terrain', ...(deviceClass() === 'desktop' ? FIRST_DESKTOP : [])] });
+const lots = (gl) => (hidesUnseen(gl) ? null : { beside: atOnce(gl), single: oneByOne(gl), first: d3d(gl) ? [...LONGEST, ...LIGHT.filter((k) => !LONGEST.includes(k) && (oneByOne(gl) || !SOON.includes(k)))] : LIGHT, then: [...(d3d(gl) ? SOON : []), 'box', ...PARTS, 'terrain', ...(deviceClass() === 'desktop' ? FIRST_DESKTOP : [])] });
 // (`all`: every one at once - the graphics made again in the middle of a match, whose next frame uses most of them; but a phone's still not those it never draws with)
 export const startShaders = (canvas, all = false, wait = null) => startPrograms(canvas, programTable, { head: SH.withHead, wait, lots: all ? null : lots, later: all ? (name) => LANDS.includes(name) || deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
 export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)

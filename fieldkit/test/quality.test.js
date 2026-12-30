@@ -683,3 +683,10 @@ test('governor: while the picture is lighter than its step (climb false) it goes
   const down = gov({ device: 'desktop', policy }); down.probedAt = 0; down.probeWait = 1e9; down.downOnly = true;
   down.decide(lateWin(1000 / 60, 0.4), 0); assert.equal(down.g, 2, 'and down as ever');
 });
+
+test('governor: the page\'s work too long and nothing of it left to give up, the picture goes if the frames are longer still', () => {
+  const laptop = { cls: 'desktop', hz: 60, serial: true, out: 0.1, cpu: () => 45, gpu: (s) => 8 + 60 * s * s };
+  const G = gov({ device: 'desktop', policy: { steps: [[1, 0], [0.8, 0], [0.6, 0], [0.4, 0]], keep: 3, trial: 1, start: 0 } });
+  run(laptop, G, 40);
+  assert.equal(G.last, true); assert.equal(G.g, 3);
+});

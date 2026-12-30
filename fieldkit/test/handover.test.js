@@ -4,10 +4,10 @@ import { Handover } from '../gfx/handover.js';
 
 const F = Array.from({ length: 24 }, (_, i) => 'p' + i), REST = ['x', 'y', 'z'];
 // a browser: `lanes` programs compile at a time, each `ms`; `stops`: no frame comes while any does. -> how it went
-function load({ lanes, ms, stops, busy = null, beside = false }) {
+function load({ lanes, ms, stops, busy = null, beside = false, single = false }) {
   let now = 0; const free = Array(lanes).fill(0), P = {}, given = [];
   for (const k of [...F, ...REST]) P[k] = { begun: false, at: Infinity, ready() { return now >= this.at; }, start() { this.begun = true; const i = free.indexOf(Math.min(...free)); this.at = free[i] = Math.max(now, free[i]) + ms; given.push([k, now]); } };
-  const h = new Handover(P, { first: F, then: REST, beside, now: 0 });
+  const h = new Handover(P, { first: F, then: REST, beside, single, now: 0 });
   let last = 0, longest = 0, nextFrame = 0;
   for (; now < 120000 && !h.over(); now += 4) {
     const still = (stops && free[0] > now) || (busy && now >= busy[0] && now < busy[1]);
@@ -86,4 +86,10 @@ test('Program.ready where the browser says nothing of a program (Firefox): a fen
   gl.sync.in = true; assert.equal(p.ready(), true); assert.equal(p.ready(), true); assert.equal(gl.gone, 1); assert.equal(gl.asked, 0);
   const q = new Program({ ...gl, fenceSync: undefined }, 'v', 'f'); assert.equal(q.ready(), true, 'no fence: as before, its use waits');
   const lost = new Program({ ...gl, isContextLost: () => true }, 'v', 'f'); assert.equal(lost.ready(), true);
+});
+
+test('one at a time where the page is drawn in turn with them, quick as they may come', () => {
+  const r = load({ lanes: 1, ms: 700, stops: true, beside: 2, single: true }), two = load({ lanes: 1, ms: 700, stops: true, beside: 2 });
+  assert.ok(r.longest < 800, `a frame between any two: ${r.longest} ms`); assert.ok(two.longest > 5000, `${two.longest} ms with two under way`);
+  assert.ok(r.now < two.now * 1.1); assert.equal(load({ lanes: 1, ms: 5, stops: true, single: true }).h.held, true);
 });

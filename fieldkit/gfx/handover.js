@@ -12,15 +12,17 @@
 // own work as it loads had looked like the driver's stops there, and the programs had gone over one by one, the other cores idle. Never
 // all at once: Chrome builds what it draws the page itself with on the same few threads, and behind thirty programs in the queue the
 // whole browser stood still for 3.5 s. The longest go first in `first`, or everything ends up waiting for the one begun last.
+// single: one at a time whatever comes, a frame of the page's between two, for a browser known to draw its page in the same turn as it builds
+// them (Firefox: with two always under way a laptop's page had no frame for 15 s, its loading line standing still).
 //   const hand = new Handover(programs, { first, then });   first: names the page waits for, then: those it needn't
 //   hand.step(now) from a timer, hand.frame(now) as each animation frame comes, until hand.over()
 const FIRST_LOT = 2, HELD = 180, SLOW = 2500;
 export class Handover {
-  constructor(programs, { first, then = [], beside = 0, now = performance.now() }) {
-    this.programs = programs; this.beside = beside;
+  constructor(programs, { first, then = [], beside = 0, single = false, now = performance.now() }) {
+    this.programs = programs; this.beside = single ? 0 : beside; this.single = single;
     this.first = first.filter((k) => programs[k]); this.then = then.filter((k) => programs[k] && !this.first.includes(k));
     this.names = [...this.first, ...this.then]; this.n = 0;   // (how many have been handed over)
-    this.lot = FIRST_LOT; this.held = false;   // held: the page stood still for the last ones
+    this.lot = single ? 1 : FIRST_LOT; this.held = single;   // held: the page stood still for the last ones
     this.out = []; this.at = this.seen = this.t0 = now; this.frames = 0; this.stop = 0;
     this.done = 0; this.moved = now;   // of `first`, those compiled, and when that last changed
     this.slow = false;   // so slow that the first picture should do with `first`
@@ -38,7 +40,7 @@ export class Handover {
     if (this.beside ? left.length >= this.beside : this.held ? left.length || this.frames < 1 : this.n && this.frames < 2) return;
     if (this.n >= this.first.length && (this.slow || done < this.first.length)) return;   // (the rest once those are in; where it goes slowly, after the first picture)
     if (this.beside) this.lot = this.beside - left.length;
-    else if (this.n) { if (this.held && this.stop <= HELD) this.held = false; if (!this.held) this.lot *= this.lot > 1 ? 4 : 2; }
+    else if (this.n) { if (this.held && this.stop <= HELD && !this.single) this.held = false; if (!this.held) this.lot *= this.lot > 1 ? 4 : 2; }
     const end = this.n < this.first.length ? this.first.length : this.names.length;   // (a lot never runs on from `first` into `then`)
     this.out = left; this.stop = 0; this.frames = 0;
     for (let k = 0; k < this.lot && this.n < end; k++) { const name = this.names[this.n++]; P[name].start(); this.out.push(name); }
