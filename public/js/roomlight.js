@@ -17,6 +17,7 @@ import { toWorldX, toWorldZ } from '/shared/frames.js';
 export const CELL = 0.4, STEP = 0.5, W = 256, PER = 4, FLOOR = 3.2, LOW = 0.3, HIGH = 2.1, MOST = 254;
 const RES = 0.2, HEAD = 3.0;             // the walls are looked over in squares of RES m, from the floor to HEAD m
 const SUN_STEP = (1.5 * Math.PI / 180) ** 2;   // the sun turned this far (radians, squared): the warm part again
+const SUN_WAIT = 120;                    // steps the warm part alone may be kept waiting by houses that changed
 
 const split = (v) => { const hi = Math.round(v / 4) * 4; return [hi, v - hi]; };
 const own = (b, lo) => (b.fr === undefined ? (lo ? b.min : b.max) : (lo ? b.lmin : b.lmax));   // a box in its building's own frame
@@ -51,7 +52,7 @@ export class RoomLight {
       for (const r of b.rooms) { x0 = Math.min(x0, r.x0); z0 = Math.min(z0, r.z0); x1 = Math.max(x1, r.x1); z1 = Math.max(z1, r.z1); }
       const nx = Math.max(2, Math.ceil((x1 - x0) / CELL) + 1), nz = Math.max(2, Math.ceil((z1 - z0) / CELL) + 1);
       if (nx > W) return;
-      list.push({ i, b, x0, z0, x1, z1, nx, nz, floors: b.storeys || 1, y: b.y0, t: b.t || 0.4, fr: b.fr === undefined ? null : map.frames[b.fr], near: by(i), u: 0, v: 0, sig: -1, holes: null, dirty: 2 });
+      list.push({ i, b, x0, z0, x1, z1, nx, nz, floors: b.storeys || 1, y: b.y0, t: b.t || 0.4, fr: b.fr === undefined ? null : map.frames[b.fr], near: by(i), u: 0, v: 0, sig: -1, holes: null, dirty: 2, since: 0 });
     });
     // the light maps packed in rows, the tallest first (a building's floors one above the other, two heights a floor)
     row = Math.ceil(list.length * PER / W);
@@ -64,7 +65,7 @@ export class RoomLight {
     this.houses = list; this.h = Math.max(1, row + tall);
     this.data = new Uint16Array(W * this.h * 4);
     list.forEach((h, k) => { this.stand(h, k); this.mark(h, k); });
-    this.turn = 0; this.sun = null;
+    this.turn = 0; this.sun = null; this.job = null; this.tick = 0;
   }
   // where building k stands: its interior's middle, turn, half sizes, floor, storeys and its light map's place
   stand(h, k) {
@@ -167,7 +168,13 @@ export class RoomLight {
   // The light map of one building into `data`: per cell (daylight, the way it comes from in the building's frame times it, warm)
   // Only the sun moved on: only the warm light again, what comes in from the sky stands as it was (most of the work); false where nothing
   // changed at all, the sun reaching in neither then nor now
-  bake(h, alive, sun, whole = false) {   // (whole: all of it, by the openings it has)
+  bake(h, alive, sun, whole = false) {   // (whole: all of it, by the openings it has; at once: step() does it in slices)
+    const J = this.begin(h, alive, sun, whole); if (!J) return false;
+    this.rows(J); return true;
+  }
+  // The work on one building begun: what it's worked out from, taken as it stands now, for rows() to go on with; null: nothing to do.
+  // Its `dirty` is off from here on, so a block that falls while it's under way has it done again after
+  begin(h, alive, sun, whole = false) {
     const look = h.dirty > 1 || !h.holes, all = look || whole;
     if (look) { h.sig = this.signature(h, alive); h.holes = this.openings(h, alive); h.wall = this.inner(h, alive); }
     const P = h.wall, f0 = h.fr, S = sun ? [f0 ? f0.c * sun[0] + f0.s * sun[2] : sun[0], sun[1], f0 ? f0.c * sun[2] - f0.s * sun[0] : sun[2]] : [0, -1, 0];
@@ -183,8 +190,14 @@ export class RoomLight {
       spots.push({ f: o.f, x: o.x - S[0] * t, y: o.y - S[1] * t, z: o.z - S[2] * t, e: o.area * into });
     }
     const lit = spots.length > 0;
-    if (!all && !lit && !h.lit) { h.dirty = 0; return false; }
+    h.dirty = 0;
+    if (!all && !lit && !h.lit) return null;
     h.lit = lit;
+    return { h, P, spots, all, row: 0, n: h.floors * 2 * h.nz };
+  }
+  // Rows of its light map worked out until `until` (performance.now(); one at least): true once it's whole
+  rows(J, until = Infinity) {
+    const { h, P, all } = J, D = this.data;
     const past = (x, z, x2, z2) => {   // how much of the light between two points of a floor the inner wall lets by
       if (!P) return 1;
       const u = P.x ? x : z, u2 = P.x ? x2 : z2;
@@ -192,47 +205,71 @@ export class RoomLight {
       const k = (P.c - u) / (u2 - u), v = P.x ? z + (z2 - z) * k : x + (x2 - x) * k, i = Math.floor((v - P.a0) / P.w);
       return i < 0 || i >= P.n ? 0 : Math.max(0, 1 - P.cover[i]);
     };
-    const D = this.data;
-    for (let f = 0; f < h.floors; f++) {
-      const wall = f === 0, holes = h.holes.filter((o) => o.f === f), sp = spots.filter((o) => o.f === f);
-      for (let lv = 0; lv < 2; lv++) {
-        const y = h.y + f * FLOOR + (lv ? HIGH : LOW);
-        for (let j = 0; j < h.nz; j++) for (let i = 0; i < h.nx; i++) {
-          const x = h.x0 + (h.x1 - h.x0) * i / (h.nx - 1), z = h.z0 + (h.z1 - h.z0) * j / (h.nz - 1);
-          let e = 0, ex = 0, ez = 0, warm = 0;
-          if (all) for (const o of holes) {
-            const dx = o.x - x, dy = o.y - y, dz = o.z - z, d2 = dx * dx + dy * dy + dz * dz + 0.05, d = Math.sqrt(d2), c = (dx * o.nx + dy * o.ny + dz * o.nz) / d;
-            if (c <= 0) continue;
-            const g = o.area * c * o.sky / (Math.PI * d2 + o.area) * (wall ? past(x, z, o.x, o.z) : 1);
-            e += g; ex += g * dx / d; ez += g * dz / d;
-          }
-          for (const o of sp) {
-            const dx = o.x - x, dy = o.y - y, dz = o.z - z;
-            warm += o.e * 0.35 / (Math.PI * (dx * dx + dy * dy + dz * dz) + 1.5) * (wall ? past(x, z, o.x, o.z) : 1);
-          }
-          const at = ((h.v + (f * 2 + lv) * h.nz + j) * W + h.u + i) * 4;
-          if (all) { D[at] = half(e); D[at + 1] = half(ex); D[at + 2] = half(ez); } D[at + 3] = half(warm);
+    let holes = null, sp = null, of = -1;
+    while (J.row < J.n) {
+      const j = J.row % h.nz, lv = Math.floor(J.row / h.nz) & 1, f = J.row / (h.nz * 2) | 0, wall = f === 0;
+      if (f !== of) { of = f; holes = h.holes.filter((o) => o.f === f); sp = J.spots.filter((o) => o.f === f); }
+      const y = h.y + f * FLOOR + (lv ? HIGH : LOW), z = h.z0 + (h.z1 - h.z0) * j / (h.nz - 1);
+      for (let i = 0; i < h.nx; i++) {
+        const x = h.x0 + (h.x1 - h.x0) * i / (h.nx - 1);
+        let e = 0, ex = 0, ez = 0, warm = 0;
+        if (all) for (const o of holes) {
+          const dx = o.x - x, dy = o.y - y, dz = o.z - z, d2 = dx * dx + dy * dy + dz * dz + 0.05, d = Math.sqrt(d2), c = (dx * o.nx + dy * o.ny + dz * o.nz) / d;
+          if (c <= 0) continue;
+          const g = o.area * c * o.sky / (Math.PI * d2 + o.area) * (wall ? past(x, z, o.x, o.z) : 1);
+          e += g; ex += g * dx / d; ez += g * dz / d;
         }
+        for (const o of sp) {
+          const dx = o.x - x, dy = o.y - y, dz = o.z - z;
+          warm += o.e * 0.35 / (Math.PI * (dx * dx + dy * dy + dz * dz) + 1.5) * (wall ? past(x, z, o.x, o.z) : 1);
+        }
+        const at = ((h.v + J.row) * W + h.u + i) * 4;
+        if (all) { D[at] = half(e); D[at + 1] = half(ex); D[at + 2] = half(ez); } D[at + 3] = half(warm);
       }
+      J.row++;
+      if (until < Infinity && performance.now() >= until) break;
     }
-    h.dirty = 0; return true;
+    return J.row >= J.n;
   }
   // A frame's share: a few buildings looked over for a change, at most `most` worked out again; what was goes to `each`.
-  // near: a building to look over every frame (the one the camera is in)
-  // ms: and no more begun once that long has gone by
+  // near: a building to look over every frame (the one the camera is in), and the first to be worked out
+  // ms: the time it may take. A building not done by then is gone on with the next frame (`job`): a house half shot away has up to
+  // ten times the openings of a whole one, and done in one go it had stopped a hot phone's frame for 27-70 ms, one after the
+  // other while houses fell. Till it's whole, what `each` sent before stays on show
   step(alive, sun, most, each, near = -1, ms = Infinity) {
     const n = this.houses.length; if (!n) return 0;
-    if (sun && (!this.sun || (sun[0] - this.sun[0]) ** 2 + (sun[1] - this.sun[1]) ** 2 + (sun[2] - this.sun[2]) ** 2 > SUN_STEP)) { this.sun = [sun[0], sun[1], sun[2]]; for (const h of this.houses) h.dirty = Math.max(h.dirty, 1); }
-    else if (!sun && this.sun) { this.sun = null; for (const h of this.houses) h.dirty = Math.max(h.dirty, 1); }   // (down)
-    const look = (h) => { const s = this.signature(h, alive); if (s !== h.sig) { h.sig = s; h.dirty = 2; } };
+    const until = ms < Infinity ? performance.now() + ms : Infinity, late = () => until < Infinity && performance.now() >= until;
+    this.tick++;
+    const soil = (h, d) => { if (!h.dirty) h.since = this.tick; h.dirty = Math.max(h.dirty, d); };
+    if (sun && (!this.sun || (sun[0] - this.sun[0]) ** 2 + (sun[1] - this.sun[1]) ** 2 + (sun[2] - this.sun[2]) ** 2 > SUN_STEP)) { this.sun = [sun[0], sun[1], sun[2]]; for (const h of this.houses) soil(h, 1); }
+    else if (!sun && this.sun) { this.sun = null; for (const h of this.houses) soil(h, 1); }   // (down)
+    const look = (h) => { const s = this.signature(h, alive); if (s !== h.sig) { h.sig = s; soil(h, 2); } };
     for (let k = 0; k < Math.min(n, 8); k++) { this.turn = (this.turn + 1) % n; look(this.houses[this.turn]); }
     if (near >= 0 && this.houses[near]) look(this.houses[near]);
-    let done = 0; const t0 = ms < Infinity ? performance.now() : 0;
-    const work = (h) => { if (h.dirty && done < most && (!done || ms === Infinity || performance.now() - t0 < ms) && this.bake(h, alive, this.sun)) { each?.(h); done++; } };
-    if (near >= 0 && this.houses[near]) work(this.houses[near]);
-    for (const h of this.houses) if (h.dirty === 2) work(h);
-    if (!done) for (const h of this.houses) { work(h); if (done) break; }
+    let done = 0;
+    while (done < most) {
+      if (!this.job) {
+        const h = this.next(near); if (!h) break;
+        this.job = this.begin(h, alive, this.sun);
+        if (!this.job) { if (late()) break; continue; }
+      }
+      if (!this.rows(this.job, until)) break;
+      const h = this.job.h; this.job = null; each?.(h); done++;
+      if (late()) break;
+    }
     return done;
+  }
+  // The building to work out next: the one the camera is in, else what has waited longest - one whose blocks or doors changed before
+  // one the sun alone moved on for, unless that has waited SUN_WAIT frames (houses may go on falling for minutes)
+  next(near) {
+    const q = this.houses[near]; if (q?.dirty) return q;
+    let best = null, k = Infinity;
+    for (const h of this.houses) {
+      if (!h.dirty) continue;
+      const v = h.since + (h.dirty > 1 ? 0 : SUN_WAIT);
+      if (v < k) { k = v; best = h; }
+    }
+    return best;
   }
   // the house at a point of the world (its number in `houses`), or -1
   at(x, z) {

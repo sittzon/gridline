@@ -115,6 +115,34 @@ test('the sun moved on: the warm light worked out alone gives what the whole of 
   }
 });
 
+test('worked out a slice a frame it comes to the same as at once, and no frame takes more than its share', () => {
+  const R = new RoomLight(map), Q = new RoomLight(map), alive = map.alive.slice();
+  R.houses.slice(0, 12).forEach((h, k) => h.b.wallIds.concat(h.b.roofIds || []).forEach((id, i) => { if ((i * 7 + k) % 10 < 6) alive[id] = 0; }));
+  const clock = performance.now; let t = 0, rows = 0; const f = R.rows;
+  R.rows = function (J, until) { const was = J.row, r = f.call(this, J, until); rows += J.row - was; return r; };
+  performance.now = () => (t += 0.1);   // (each look at the clock a tenth of a millisecond on: twenty rows to the 2 ms)
+  try {
+    let frames = 0, sent = 0;
+    for (; frames < 5000 && (frames < 40 || R.job || R.houses.some((h) => h.dirty)); frames++) { rows = 0; sent += R.step(alive, SUN, 1, (h) => assert.ok(R.job === null && h.nx), -1, 2); assert.ok(rows <= 21, `${rows} rows in a frame`); }
+    assert.ok(frames < 5000 && sent >= R.houses.length);
+  } finally { performance.now = clock; }
+  all(Q, alive); assert.deepEqual(R.data, Q.data);
+});
+
+test('a block that falls while its house is being worked out has it done again; houses falling on and on keep none waiting', () => {
+  const R = new RoomLight(map), Q = new RoomLight(map), alive = map.alive.slice(); all(R, alive);
+  const h = R.houses[0], ids = h.b.wallIds, tick = () => R.step(alive, SUN, 1, null, 0, 0);   // (ms 0: a row a frame)
+  alive[ids[0]] = 0; tick(); assert.equal(R.job?.h, h); assert.ok(R.job.row < R.job.n);
+  alive[ids[1]] = 0; tick(); assert.equal(h.dirty, 2, 'to be done again');
+  for (let k = 0; k < 2000 && (R.job || R.houses.some((q) => q.dirty)); k++) tick();
+  all(Q, alive); assert.deepEqual(R.data, Q.data);
+  // two houses hit again and again, a third once: it gets its turn, and so does the sun's part of the others
+  const done = new Set(), a = R.houses[1].b.wallIds, b = R.houses[2].b.wallIds, c = R.houses[R.houses.length - 1];
+  alive[c.b.wallIds[0]] = 0;
+  for (let k = 0; k < 6000; k++) { alive[a[0]] = k >> 3 & 1; alive[b[0]] = k >> 4 & 1; R.step(alive, [0.6, 0.35, 0.72], 1, (q) => done.add(q), -1, 0); }
+  assert.ok(done.has(c)); assert.ok(done.size > 5, `${done.size} houses`);
+});
+
 test('the shader reads the layout as it is written', () => {
   const s = readFileSync(`${root}/public/js/shaders.js`, 'utf8'), g = s.slice(s.indexOf('const ROOM_GLSL'), s.indexOf('const HEAD'));
   assert.equal(W, 256); assert.equal(PER, 4); assert.equal(FLOOR, 3.2);

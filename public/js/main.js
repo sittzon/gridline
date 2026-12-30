@@ -9114,6 +9114,7 @@ function frameBody(now) {
   hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped, scopeShift: G.scoped ? scopeShift(s, dt) : null }));
   if (!((squadT -= dt) > 0)) { squadT = 0.25; squads.drawPanel(net.serverTick(), cam.pos); }
   } catch (e) { guard.fail('hud', e); }
+  pm('hud');   // (its parts told apart, for a long frame's entry: the page's own elements, the overlay's canvas, the maps', the quality governor)
   const grenades = hudGrenades, vehList = hudVehicles;   // (kept lists, filled again each frame: the HUD only reads them)
   grenades.length = 0; vehList.length = 0;
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
@@ -9125,8 +9126,10 @@ function frameBody(now) {
   input.slingBtn = !slingNow ? '' : slingNow.carry ? (slingNow.rest ? 'UNHOOK' : 'DROP') : slingNow.ready ? 'HOOK' : 'HOOK-';
   hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null, bombSight: inVeh ? bombSight(inVeh) : null, slingSight: slingNow }), renderer);
   } catch (e) { guard.fail('overlay', e); }
+  pm('hud.overlay');
   try { guard.at('minimap'); if (cpu.due('minimap', cpu.c.miniHz, dt) && !(G.frame - G.welcomeFrame < 4)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
   } catch (e) { guard.fail('minimap', e); }
+  pm('hud.minimap');
   // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
   try { guard.at('map'); if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList })); } catch (e) { guard.fail('map', e); }
   try { guard.at('deploy');
@@ -9153,8 +9156,9 @@ function frameBody(now) {
   const wantHint = freeMouse && !G.menuOpen && hud.el.deploy.hidden && G.phase !== 1;   // (not over the round-end card: its vote buttons are there)
   if (unlockHint.hidden === wantHint) unlockHint.hidden = !wantHint;
   audio.pruneEngines(G.frame);
+  pm('hud.screens');
   adaptResolution(dt, performance.now() - perfT0);
-  pm('hud');
+  pm('quality');
   input.endFrame();
 }
 

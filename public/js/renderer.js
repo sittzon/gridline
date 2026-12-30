@@ -186,6 +186,7 @@ const SHADOW_BIAS = new Float32Array([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 
 // view) isn't drawn. Seen from an HQ or a hilltop, half to two thirds of the town's boxes - trim, sills, shutters,
 // timbering - came to under 3 px, each drawn twice (the depth pre-pass); found with the level editor's player camera
 const SMALL_PX = 1.5;
+const ROOM_MS = 2;   // (updateRooms: what the houses' daylight may take of a frame)
 // Buildings' boxes at least this many pixels across go into the depth pre-pass (render): the smaller ones hide next to
 // nothing, and were most of its triangles
 const PREPASS_PX = 12;
@@ -4087,8 +4088,8 @@ export class Renderer {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, h.u, h.v, h.nx, rows, gl.RGBA, gl.HALF_FLOAT, u, 0);
       gl.activeTexture(gl.TEXTURE0);
     };
-    m.step(alive, sun && sun[1] > 0 ? sun : null, this.roomTex || ahead ? 1 : 3, each, c ? m.at(c[0], c[2]) : -1, 3);
-    if (!ahead && !this.roomTex && !m.houses.some((h) => h.dirty === 2)) this.roomTex = this.makeRoomTex(m);
+    m.step(alive, sun && sun[1] > 0 ? sun : null, this.roomTex || ahead ? 1 : 3, each, c ? m.at(c[0], c[2]) : -1, this.roomTex ? ROOM_MS : 3);
+    if (!ahead && !this.roomTex && !m.job && !m.houses.some((h) => h.dirty === 2)) this.roomTex = this.makeRoomTex(m);
   }
 
   // ---------------- per-frame ----------------
