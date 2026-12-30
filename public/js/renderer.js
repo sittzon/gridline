@@ -239,6 +239,7 @@ export const QUALITY = {
 };
 // TAA's reactive mask (maskTex): the scene's draw buffers with it written or not (constants of WebGL2's, 0x8CE0 = COLOR_ATTACHMENT0)
 const MASK_ON = [0x8CE0, 0x8CE1], MASK_OFF = [0x8CE0, 0];
+const CALM = [1, 0, 0, 0], CALM16 = new Float32Array(16);   // (castStill's trees)
 const NO_MARKS = new Float32Array(16);   // a soldier with no hit marks (SKIN_FS uMarks)
 const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', ao: true, beams: true, reflect: true, motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
@@ -289,7 +290,13 @@ export const RELIEF_TOUCH = [
   { grassNearK: 0, terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },                       // 5: no dense grass, lite terrain shading, a coarser cloud dome
   { shadowMax: 512, shadowEvery: 3, bushK: 0.7, grassK: 0.35, compositeLite: true },                   // 6: smaller shadows every third frame, nearer bushes, simpler composite
   { grassK: 0, lodK: 0.45, cloudsMax: 256, bloomDrop: 1 }, RELIEF[8],                                  // 7: no grass blades, low-card trees early, the coarsest clouds
+  // 9, a phone's for 60 fps (quality-steps.js PHONE_60): frames alike, and fewer passes and draws in each. The trees' shadows lie in the
+  // kept map, still; it's drawn again for the sun without the old one fading out under it (what moves was drawn twice then; at this
+  // size a step moves an edge about a texel); what moves casts within LEAN_CAST, every other frame, the clouds taking the frames
+  // between; the glow in two levels; meshes a band nearer and nothing under LEAN_PX. Soldiers and what hides them are drawn as ever
+  { lean: true, shadowEvery: 2, bloomMax: 2 },
 ];
+const LEAN_CAST = 40, LEAN_PX = 2.2;
 export const reliefTable = (cls = deviceClass()) => (cls === 'desktop' ? RELIEF : RELIEF_TOUCH);
 export function withRelief(base, level, terrainLite = false, table = reliefTable()) {
   const q = { ...base }, even = (v) => Math.max(0, Math.round(v / 2) * 2);
@@ -298,8 +305,10 @@ export function withRelief(base, level, terrainLite = false, table = reliefTable
     const r = table[i];
     if (r.rays !== undefined) q.rays = r.rays;
     if (r.bloomDrop) q.bloomLevels = Math.max(3, q.bloomLevels - r.bloomDrop);
+    if (r.bloomMax) q.bloomLevels = Math.min(q.bloomLevels, r.bloomMax);
     if (r.msaaMax !== undefined) q.msaa = Math.min(q.msaa, r.msaaMax);
-    if (r.shadowEvery) q.shadowEvery = Math.max(q.shadowEvery || 1, r.shadowEvery);
+    if (r.lean) q.lean = true;
+    if (r.shadowEvery) q.shadowEvery = r.lean ? r.shadowEvery : Math.max(q.shadowEvery || 1, r.shadowEvery);
     if (r.shadowMax) q.shadow = Math.min(q.shadow, r.shadowMax);
     if (r.softShadow === false) q.softShadow = false;
     if (r.shortFade) q.shortFade = true;
@@ -650,6 +659,9 @@ export const PROGRAMS = {
   terrainNL: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_NOLAMPS\n'],
   terrainLiteNL: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n#define T_NOLAMPS\n'],
   terrainPlain: [SH.TERRAIN_VS, SH.TERRAIN_PLAIN_FS],   // the first picture's on Direct3D, and till the ground for a map's land is in (groundFor)
+  // the ground painted into two pictures, and drawn out of them (bakeGround): made only once a step wants it (BAKED)
+  terrainBake: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n#define T_NOLAMPS\n#define T_BAKE\n'],
+  terrainBaked: [SH.TERRAIN_VS, SH.TERRAIN_BAKED_FS], terrainBakedNL: [SH.TERRAIN_VS, SH.TERRAIN_BAKED_FS, '#define T_NOLAMPS\n'],
   terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
   box: [SH.BOX_VS, SH.BOX_FS],
   boxD: [SH.BOX_VS, SH.DEPTH_FS],
@@ -730,7 +742,7 @@ const TABLED = [...PARTS, 'boxLite', 'terrain', 'terrainLite', 'terrainPlain', '
 const TOOLS = typeof document !== 'undefined' && document.querySelector?.('meta[name="gl-music"]')?.content === 'off', ownLand = (gl) => !TOOLS && d3d(gl);
 const tabled = (gl, T) => (d3d(gl) ? Object.fromEntries(Object.entries(T).map(([k, v]) => [k, TABLED.includes(k) ? [v[0], v[1], (v[2] || '') + TABLE_DEF] : v])) : T);
 const programTable = (gl) => {
-  const own = tabled(gl, without(PROGRAMS, [...(hidesUnseen(gl) ? ['boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS), ...(ownLand(gl) ? ['terrain', 'terrainLite'] : ['terrainPlain'])]));
+  const own = tabled(gl, without(PROGRAMS, [...BAKED, ...(hidesUnseen(gl) ? ['boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS), ...(ownLand(gl) ? ['terrain', 'terrainLite'] : ['terrainPlain'])]));
   return gpuStepsFor(deviceClass(), gpuString(gl)).steps.some((st) => st[4]) ? own : without(own, SWAY);
 };
 // What the title's first picture draws with, handed over at page load; the rest once it's up (Renderer.moreShaders), so the wait for
@@ -738,6 +750,7 @@ const programTable = (gl) => {
 // the low preset
 const FIRST = ['leafGen', 'treeBake', 'needleGen', 'fieldGen', 'groundGen', 'groundNormal', 'terrain', 'terrainLite', 'terrainPlain', 'terrainD', 'box', 'boxD', 'glass', 'sheet', 'tree', 'treeD', 'grassBake', 'grassGust', 'grassLite', 'water', 'sky', 'clouds', 'part', 'splat', 'down', 'up', 'comp', 'flag', 'flagD', 'skin', 'skinD'];
 const FIRST_DESKTOP = ['grass', 'treeV', 'grassV', 'taa', 'ao', 'aoApply', 'partDown', 'partUp', 'rays', 'sunVis'];
+const BAKED = ['terrainBake', 'terrainBaked', 'terrainBakedNL'];
 const NOT_ON_PHONES = ['beams', 'beamsApply', 'cone', 'taa'];   // (nor on tablets: made should one be used after all, TAA picked by hand)
 const LANDS = ['terrainNL', 'terrainLiteNL'], LITES = ['terrainLite', 'terrainLiteNL'], landNum = (v) => (+v || 0).toFixed(4);
 const landDef = (P) => `#define LAND\n#define L_SNOW ${landNum(P.snow)}\n#define L_SNOWLINE ${landNum(P.snowLine)}\n#define L_SAND ${landNum(P.sand)}\n#define L_ROCKY ${landNum(P.rocky)}\n`;
@@ -821,7 +834,9 @@ const PASS_OFF = {
   sky: { sky: true }, water: { water: true }, particles: { particles: true, rain: true }, viewmodel: { viewmodel: true }, post: { post: true, portrait: true }, rays: { post: true },
 };
 // (units past the 16 a fragment shader's own passes share, and past those prewarm() hands out)
-const CLOUD_UNIT = 29, PAD_UNIT = 30, NOISE_UNIT = 31;   // (texture units nothing else uses: what's bound there stays)
+const CLOUD_UNIT = 29, PAD_UNIT = 30, NOISE_UNIT = 31, GROUND_UNIT = 27;   // (texture units nothing else uses: what's bound there stays; GROUND_UNIT and the next)
+// the ground's pictures (bakeGround): texels a side, a tile's, tiles painted a frame, and how long a crater's wait (ms)
+const GROUND_PX = 2048, GROUND_TILE = 256, GROUND_LOT = 2, GROUND_WAIT = 700;
 // The depot pads' index (padIndex): for each PAD_CELL m square the pads (x, z, yaw, kind each) that may reach into it, up to four, + 1
 const PAD_REACH = [5.75, 4.1, 5.2];   // m from its middle, by kind: a large bay's corner, a small one's, a helipad's rim, their crumbling edge with them (depotPad)
 export function padSquares(pads, size) {
@@ -1420,7 +1435,7 @@ export class Renderer {
   // title: start in the title screen's view (titlePreset), so the first shadow map and render targets are the small ones
   setQuality(name, title = false) {
     this.qualityName = QUALITY[name] ? name : 'high';
-    this.relief = 0;
+    this.relief = 0; if (this.q?.lean) this.shadowStaticDirty = this.shadowMoved = true;
     this.viewPreset = title && this.titleLight && titlePreset(this.qualityName) !== this.qualityName ? titlePreset(this.qualityName) : null;
     this.q = this.withPost({ ...QUALITY[this.presetNow()], bags: QUALITY[this.qualityName].bags });
     this.q.msaa = this.smoothed(this.q.msaa);
@@ -1493,6 +1508,8 @@ export class Renderer {
     const prev = this.q;
     this.q = this.withPost({ ...withRelief(QUALITY[this.presetNow()], this.relief || 0, this.stepTerrainLite), bags: QUALITY[this.qualityName].bags });
     this.q.msaa = this.smoothed(this.q.msaa);
+    if (!this.q.lean) this.dropGround();
+    if (!!prev?.lean !== !!this.q.lean) { this.shadowStaticDirty = this.shadowMoved = this.staticDirtyCull = true; this.shadowFade = 1; this.shadowFadeAt = -1; }   // (the trees' shadows into the kept map, or out of it)
     if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
     // (the targets follow at the next frame's own resize(), before it's drawn: the governor steps right after a frame, and
     // resized there, that frame was shown at the new step's scale - stretched, or small in a corner of a black screen)
@@ -1915,6 +1932,7 @@ export class Renderer {
     this.ringMoved = false;
     this.landChanged(null);
     this.landHash = map.hash; this.built = null; this.sameLand = false;
+    this.groundDirty();
   }
 
   // the terrain mesh and height texture, for the current level's grid (rebuilt by setMap when a level of another
@@ -2270,7 +2288,8 @@ export class Renderer {
   }
   // the samples i0..i1 by j0..j1 of the mesh and the height textures to the GPU, and their chunks' bounds
   uploadTerrain(i0, j0, i1, j1) {
-    const gl = this.gl, N = MAP_RES + 1;
+    const gl = this.gl, N = MAP_RES + 1, cm = MAP_SIZE / MAP_RES, hm = MAP_SIZE / 2;
+    this.groundDirty((i0 - 1) * cm - hm, (j0 - 1) * cm - hm, (i1 + 1) * cm - hm, (j1 + 1) * cm - hm);
     this.terrainBounds(Math.floor(i0 / TERRAIN_CHUNK), Math.floor(j0 / TERRAIN_CHUNK), Math.min(this.terrain.NC - 1, Math.floor(i1 / TERRAIN_CHUNK)), Math.min(this.terrain.NC - 1, Math.floor(j1 / TERRAIN_CHUNK)));
     gl.bindBuffer(gl.ARRAY_BUFFER, this.terrain.vb);
     if (i0 === 0 && i1 === MAP_RES) gl.bufferSubData(gl.ARRAY_BUFFER, j0 * N * 24, this.terrainVerts, j0 * N * 6, (j1 - j0 + 1) * N * 6);
@@ -2562,6 +2581,7 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     if (prev) gl.bindTexture(gl.TEXTURE_2D, prev);
+    this.groundDirty();
     this.grassField?.dirty();
   }
 
@@ -2627,7 +2647,7 @@ export class Renderer {
   resetTrees() { for (const f of this.foliage) for (const t of f.list) { t.fall = 0; t.fallTarget = 0; t.burn = 0; t.fire = null; } for (const f of this.foliage) if (f.cellsOf === f.list) for (const C of f.cells) if (C.touched) { C.touched = false; C.list.forEach((t, i) => putTree(C.block, i * TREE_STRIDE, t, 1)); } this.falling.clear(); }
   // Felled, alight or burnt: its cell's trees are gone through one by one from then on (cullFoliageMain). To be told of any
   // change to a tree that shows
-  treeTouched(t) { if (t.cell) t.cell.touched = true; }
+  treeTouched(t) { if (t.cell) t.cell.touched = true; if (this.q?.lean) this.shadowMark(t.x, t.y + t.h * 0.5, t.z, t.h + t.r); }   // (lean: its shadow is in the kept map)
 
   // the kept looks, made or cleared for the map, the sandbag style and the meshes as they are now
   looksNow() {
@@ -3054,6 +3074,12 @@ export class Renderer {
     this.drawBoxes(P.boxD, this.staticBagsCast);
     for (const name in this.propSets) { const set = this.propSets[name]; if (set.sh && !NO_SHADOW.has(name)) this.drawBoxes(P.boxD, set.sh); }
     this.drawShapesLow(P.boxD, this.stillShapes);
+    if (this.q.lean && !this.skip?.leanTrees) {   // (the trees too, as they stand without wind: redrawn a part at a time, two different sways would meet at a seam)
+      gl.disable(gl.CULL_FACE); this.cullFoliage('still', lx, ly, R);
+      P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', 0).v4('uWind', CALM).f('uWet', this.E.wet).f('uCut', 0.5);
+      gl.uniform4fv(P.treeD.u('uBenders[0]'), CALM16);
+      this.drawFoliage(P.treeD, true); gl.enable(gl.CULL_FACE);
+    }
   }
   // The cached shadow map slid by whole texels (the shadow camera moved, the light didn't): what's still in it copied to
   // where it lies now; the strips that came in are put on `parts`. It's centred 35 m ahead of the eye, so just turning
@@ -3161,6 +3187,7 @@ export class Renderer {
     // pixels per radian at the render height, for what's too small to see (SMALL_PX; BF.bench 'smallCull' draws it all)
     const pxk = this.skip?.smallCull ? 0 : this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2));
     this.staticDirtyCull = false;
+    const minPx = this.q.lean ? LEAN_PX : SMALL_PX;
     const BAG_NEAR = this.qualityName === 'low' ? 0 : this.qualityName === 'medium' ? 28 : 40;
     const BAG_FAR = this.skip?.bagBoxes ? 1e9 : this.qualityName === 'medium' ? 70 : 90;   // (BF.bench 'bagBoxes': bags all the way)
     const src = this.bagData, sl = this.slots, L = this.boxLooks, vis = this.staticVis;
@@ -3197,7 +3224,7 @@ export class Renderer {
       const cells = this.skip?.cellOrder ? this.staticChunks : this.cellOrder.sort(byD2);
       // the ones big enough to hide something first: the depth pre-pass draws only those (prepassN)
       const inView = (x, y, z, r, c) => sphereVisible(P, x, y, z, r) && !this.landHides(c, cp, c.reach || (c.reach = cellReach(c, this.staticSorted, S)));
-      const each = { eye: cp, k: pxk, minPx: SMALL_PX, within: EACH_WITHIN, P }, small = (c) => cellTake(c, cp, pxk, SMALL_PX), large = (c) => cellTake(c, cp, pxk, PREPASS_PX);
+      const each = { eye: cp, k: pxk, minPx, within: EACH_WITHIN, P }, small = (c) => cellTake(c, cp, pxk, minPx), large = (c) => cellTake(c, cp, pxk, PREPASS_PX);
       const cull = (list, out) => { if (pxk) return cullCellsBigFirst(list, this.staticSorted, out, S, inView, small, large, each); const n = cullCells(list, this.staticSorted, out, S, inView); return { n, big: n }; };
       if (this.parted && !this.lodView && !this.skip?.ownLists) this.splitStatic(cells, cull);
       else { const got = cull(cells, this.staticView); this.prepassN = got.big; this.uploadInstances(this.staticBoxesView, this.staticView, got.n); this.staticSplit = null; }
@@ -3221,7 +3248,7 @@ export class Renderer {
         const dd = (x - cp[0]) ** 2 + (y - cp[1]) ** 2 + (z - cp[2]) ** 2, reach = maxD + r0 * sc;
         if (dd > reach * reach) continue;   // (too far)
         const d = Math.sqrt(dd);
-        if (pxk && r0 * sc * 2 * pxk < SMALL_PX * d) continue;   // (too small to see)
+        if (pxk && r0 * sc * 2 * pxk < minPx * d) continue;   // (too small to see)
         const bi = set.bld ? set.bld[i] : -1;
         if (bi >= 0 && bi !== camB && d > INTERIOR_DIST && intact && intact[bi] && !this.skip?.interiors) continue;
         if (d > AROUND && !this.sphereVisible(x, y, z, r0 * sc)) continue;
@@ -4019,6 +4046,72 @@ export class Renderer {
   // The cloud dome (CLOUD_FS): a square texture of sky directions, ray-marched a quarter at a time (one band of rows a
   // frame), so the cost is a fixed slice of a texture rather than the sky's share of the screen. Rebuilt whole when
   // it's (re)made. skip: leave it as it is.
+  // The ground's pictures (TERRAIN_BAKED_FS): what the simple ground comes to anywhere on the map before weather and light, painted by its
+  // own shader from straight above, GROUND_LOT tiles a frame; till all of it is there the ground is worked out as before. Where
+  // the land changes (a crater) its tiles are painted again
+  groundDirty(x0 = -Infinity, z0 = -Infinity, x1 = Infinity, z1 = Infinity) {
+    const B = this.ground; if (!B) return;
+    const N = GROUND_PX / GROUND_TILE, at = (v) => Math.max(0, Math.min(N - 1, Math.floor((v / MAP_SIZE + 0.5) * N)));
+    if (x0 === -Infinity) B.whole = false;
+    for (let j = at(z0); j <= at(z1); j++) for (let i = at(x0); i <= at(x1); i++) if (!B.todo.includes(j * N + i)) B.todo.push(j * N + i);
+    if (B.whole) B.after = performance.now() + GROUND_WAIT;
+  }
+  dropGround() { const B = this.ground, gl = this.gl; if (!B) return; for (const t of B.tex) gl.deleteTexture(t); gl.deleteFramebuffer(B.fbo); this.ground = null; }
+  bakeGround(f) {
+    const gl = this.gl, P = this.programs;
+    if (!this.q.lean || this.skip?.baked) return;
+    if (!P.terrainBake) Object.assign(P, makePrograms(gl, Object.fromEntries(BAKED.map((k) => [k, PROGRAMS[k]])), SH.withHead));
+    if (this.roadPending || !this.padData || !BAKED.every((k) => P[k].ready())) return;
+    let B = this.ground;
+    if (!B) {
+      B = this.ground = { fbo: gl.createFramebuffer(), tex: [], todo: [], whole: false, after: 0 };
+      gl.bindFramebuffer(gl.FRAMEBUFFER, B.fbo);
+      const levels = Math.log2(GROUND_PX) + 1, aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+      [gl.SRGB8_ALPHA8, gl.RGBA8].forEach((fmt, i) => {
+        const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + GROUND_UNIT + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, levels, fmt, GROUND_PX, GROUND_PX);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+        if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, i ? 2 : 4);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0); B.tex.push(t);
+      });
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      this.groundDirty();
+    }
+    if (!B.todo.length || (B.whole && performance.now() < B.after)) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, B.fbo); gl.viewport(0, 0, GROUND_PX, GROUND_PX);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.enable(gl.SCISSOR_TEST);
+    const PT = P.terrainBake.use(), M = this._groundVP ||= new Float32Array(16);   // (x and z to the picture's two sides, no depth)
+    M[0] = M[9] = 2 / MAP_SIZE; M[15] = 1;
+    this.setCommon(PT, M); this.bindHeightF(PT); PT.i('uPuddles', 0);
+    this.groundUniforms(PT, f, true);
+    gl.bindVertexArray(this.terrain.vao);
+    const N = GROUND_PX / GROUND_TILE, w = MAP_SIZE / N, hw = (TERRAIN_CHUNK * MAP_SIZE) / MAP_RES / 2;
+    for (let n = Math.min(this.calm ? GROUND_LOT * 4 : GROUND_LOT, B.todo.length); n > 0; n--) {
+      const t = B.todo.shift(), i = t % N, j = (t - i) / N, x = (i + 0.5) * w - MAP_SIZE / 2, z = (j + 0.5) * w - MAP_SIZE / 2;
+      gl.scissor(i * GROUND_TILE, j * GROUND_TILE, GROUND_TILE, GROUND_TILE);
+      this.chunkRuns(null, undefined, (c) => Math.abs(c.x - x) < w / 2 + hw && Math.abs(c.z - z) < w / 2 + hw, 0, Infinity);
+    }
+    if (!B.todo.length) { B.tex.forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + GROUND_UNIT + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); }); B.whole = true; }
+    gl.activeTexture(gl.TEXTURE0); gl.disable(gl.SCISSOR_TEST); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.bindVertexArray(null);
+  }
+  // what the ground's programs are given besides the frame's own: the map's flags, fields, palette and pictures
+  groundUniforms(PT, f, pads) {
+    const gl = this.gl;
+    gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
+    { const t = this.map.town; gl.uniform3f(PT.u('uTown'), t ? t.x : 0, t ? t.z : 0, t ? t.r : 0); }
+    gl.uniform4fv(PT.u('uPlots[0]'), this.plotData());
+    gl.uniform3fv(PT.u('uPal[0]'), this.biomePal().ground);
+    gl.uniform4fv(PT.u('uOverlay'), this.overlay);   // (the level editor's; zeros in the game)
+    gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, this.overlayTex()); PT.i('uEdTex', 10);
+    if (pads) gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', pads ? this.padCount : 0).i('uPadIx', PAD_UNIT); gl.activeTexture(gl.TEXTURE0 + PAD_UNIT); gl.bindTexture(gl.TEXTURE_2D, this.padIx);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
+    PT.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); PT.i('uDetail', 4);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); PT.i('uFields', 3);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.vegTex); PT.i('uVeg', 6);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PT.i('uRoad', 5);
+    gl.uniform4f(PT.u('uExt'), 1 / MAP_SIZE, 1 / MAP_SIZE, 0.5, 0.5); PT.f('uLine', this.showCombatLine ? this.map.playBound : 0);   // (the level editor's: the combat area's line on the ground)
+  }
+
   drawCloudDome(skip) {
     const gl = this.gl, P = this.programs, size = this.q.clouds || 768;
     let D = this.cloudDome;
@@ -4149,6 +4242,7 @@ export class Renderer {
   // Whether a sphere can cast into the shadow map: the light sees it square on (an orthographic view), so one outside its
   // square casts nothing into it. While the last light's map fades out, that one's square too
   castsIn(x, y, z, r) {
+    if (this.leanCast && (x - this.camPos[0]) ** 2 + (z - this.camPos[2]) ** 2 > (LEAN_CAST + r) ** 2) return false;
     const V = this.lightVP, k = 1 + r / this.shadowRect[2];
     if (Math.abs(V[0] * x + V[4] * y + V[8] * z + V[12]) < k && Math.abs(V[1] * x + V[5] * y + V[9] * z + V[13]) < k) return true;
     if (!this.shadowMatPrev || (this.shadowFade ?? 1) >= 1 && !(this.time - this.shadowFadeAt < (this.shadowFadeLen || SHADOW_FADE))) return false;
@@ -4165,10 +4259,12 @@ export class Renderer {
     // (castsIn, its numbers taken out once a list: a thousand or two of instances go through here a frame)
     const V = this.lightVP, half = this.shadowRect[2], fading = !!this.shadowMatPrev && ((this.shadowFade ?? 1) < 1 || this.time - this.shadowFadeAt < (this.shadowFadeLen || SHADOW_FADE)), W = fading ? this.lightVPPrev : V;
     const v0 = V[0], v4 = V[4], v8 = V[8], vx = V[12], v1 = V[1], v5 = V[5], v9 = V[9], vy = V[13], w0 = W[0], w4 = W[4], w8 = W[8], wx = W[12], w1 = W[1], w5 = W[5], w9 = W[9], wy = W[13];
+    const lean = this.leanCast, ex = lean ? this.camPos[0] : 0, ez = lean ? this.camPos[2] : 0; let m0 = 0;
     for (let i = 0; i < n; i++) {
       const o = i * S, a = data[o] * data[o] + data[o + 1] * data[o + 1] + data[o + 2] * data[o + 2], b = data[o + 4] * data[o + 4] + data[o + 5] * data[o + 5] + data[o + 6] * data[o + 6], c = data[o + 8] * data[o + 8] + data[o + 9] * data[o + 9] + data[o + 10] * data[o + 10];
       const x = data[o + 12], y = data[o + 13], z = data[o + 14], m = 1 + R * Math.sqrt(a > b ? (a > c ? a : c) : b > c ? b : c) / half;
-      if (Math.abs(v0 * x + v4 * y + v8 * z + vx) < m && Math.abs(v1 * x + v5 * y + v9 * z + vy) < m || fading && Math.abs(w0 * x + w4 * y + w8 * z + wx) < m && Math.abs(w1 * x + w5 * y + w9 * z + wy) < m) {
+      if (lean && (x - ex) ** 2 + (z - ez) ** 2 > (LEAN_CAST + (m - 1) * half) ** 2) m0 = 0; else m0 = m;
+      if (m0 && (Math.abs(v0 * x + v4 * y + v8 * z + vx) < m && Math.abs(v1 * x + v5 * y + v9 * z + vy) < m || fading && Math.abs(w0 * x + w4 * y + w8 * z + wx) < m && Math.abs(w1 * x + w5 * y + w9 * z + wy) < m)) {
         if (k !== i) for (let q = 0, d = k * S; q < S; q++) data[d + q] = data[o + q];
         k++;
       } else {
@@ -4515,13 +4611,15 @@ export class Renderer {
   // (shadow: every tree within R of the shadow camera's middle, by its low-card mesh; bushes only near the eye)
   cullFoliage(mode, cx, cz, R) {
     if (mode === 'main') return this.cullFoliageMain();
+    const still = mode === 'still';   // (into the kept shadow map, lean: every tree and bush that can cast into the parts being drawn, castsNow)
+    if (still) { cx = this.shadowC[0]; cz = this.shadowC[1]; R = this.shadowC[2] * 1.1; }
     const cam = this.cullPos || this.camPos;   // (cullPos: the eye culled from, which the editor's player camera parts from the one drawn from)
     for (const f of this.foliage) {
-      const [near, far] = f.meshes, D = far.data, bush = f.type === 3, reach = 45 * (1 + this.overhead * 1.5);
+      const [near, far] = f.meshes, D = far.data, bush = !still && f.type === 3, reach = 45 * (1 + this.overhead * 1.5);
       let o = 0;
       for (const C of f.cellsOf === f.list ? f.cells : this.foliageCells(f)) {
         const ax = Math.abs(C.x - cx), az = Math.abs(C.z - cz);
-        if (ax > R + C.r || az > R + C.r) continue;   // (a whole cell out of reach)
+        if (still ? !this.castsNow(C.x, C.y, C.z, C.r) : ax > R + C.r || az > R + C.r) continue;   // (a whole cell out of reach)
         if (C.touched) {
           for (const t of C.list) {
             if (Math.abs(t.x - cx) > R + t.h || Math.abs(t.z - cz) > R + t.h || (bush && (t.x - cam[0]) ** 2 + (t.z - cam[2]) ** 2 > reach * reach)) continue;
@@ -4726,6 +4824,7 @@ export class Renderer {
         if (!t.bounced && t.fallV > 0.8) { t.fallV = -t.fallV * 0.18; t.bounced = true; }
         else { t.fallV = 0; this.falling.delete(t); }
       }
+      if (this.q.lean) this.shadowMark(t.x, t.y + t.h * 0.5, t.z, t.h + t.r);
     }
 
     // At night only the moon casts shadows, dim and soft: half the shadow-map resolution, re-rendered every other
@@ -4744,6 +4843,7 @@ export class Renderer {
     const rest = this.passRest.skip, lack = this.lacks && !this.apple ? this.lacking() : null, sk = rest || lack ? { ...this.skip, ...lack, ...rest } : this.skip || {};   // BF.bench(): passes switched off to measure what they cost (rest: those that threw, draw())
     const every = Math.max(this.nightShadow ? 2 : 1, this.q.shadowEvery || 1);
     const doShadow = (every < 2 || this.frameNo % every === 0 || !this.shadowC) && !(sk.shadow && this.shadowC);
+    this.leanCast = !!this.q.lean && !(this.overhead > 0);
     if (doShadow) {
     const R = 72 + this.overhead * 170;
     // the shadow camera only moves in coarse steps (sun direction quantised, centre snapped to 64 texels), so the
@@ -4783,7 +4883,7 @@ export class Renderer {
       // keep the old maps and fade the new ones in over them (SHADOW_FADE s) instead of popping. The camera's snapping
       // steps keep the texel grid where it was, so they change nothing to see and just re-cast.
       const lightChanged = SK[2] !== kr || SK[3] !== D[0] || SK[4] !== D[1] || SK[5] !== D[2];
-      if (this.shadowC && this.shadowLightKey && lightChanged) {
+      if (this.shadowC && this.shadowLightKey && lightChanged && !this.q.lean) {
         [this.shadowStaticTex, this.shadowPrevStaticTex] = [this.shadowPrevStaticTex, this.shadowStaticTex];
         [this.shadowStaticFbo, this.shadowPrevStaticFbo] = [this.shadowPrevStaticFbo, this.shadowStaticFbo];
         this.lightVPPrev.set(this.lightVP); this.shadowMatPrev.set(this.shadowMat); this.shadowLightPrev = [SK[3], SK[4], SK[5]];
@@ -4879,11 +4979,13 @@ export class Renderer {
     this.drawCharacters(f.chars, true);
     gl.disable(gl.CULL_FACE);
     if (P.flagD.ready()) this.drawFlagCloths(P.flagD.use().m4('uViewProj', this.lightVP), f.cloths, true);
+    if (!this.q.lean) {   // (lean: in the kept map)
     this.pmark('shadowFoliage');
     this.cullFoliage('shadow', this.shadowC[0], this.shadowC[1], this.shadowC[2] * 1.1);
     P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet).f('uCut', 0.5);
     { const lb = P.treeD.u('uBenders[0]'); if (lb) gl.uniform4fv(lb, this.benders); }
     this.drawFoliage(P.treeD, true);
+    }
     // fading from the previous light: its map gets this frame's moving casters too (so soldiers, vehicles and swaying
     // trees don't fade out and back), drawn with its camera over its static cache
     this.shadowFade = this.shadowFadeAt < 0 ? 1 : Math.min(1, (this.time - this.shadowFadeAt) / (this.shadowFadeLen || SHADOW_FADE));
@@ -4913,7 +5015,8 @@ export class Renderer {
     // the cloud dome, before the scene pass starts: switching targets in the middle of it would make a tiled GPU
     // write the multisampled scene out and read it back in
     this.pmark('clouds');
-    this.drawCloudDome(sk.clouds);
+    this.bakeGround(f);
+    this.drawCloudDome(sk.clouds || this.q.lean && doShadow);   // (lean: the shadows' frames and the clouds' take turns)
     // the grass's clumps that came into its rings, and the wind over it (grass.js)
     { const gc = f.grassCenter || cam.pos, x = gc[0], z = gc[gc.length === 2 ? 1 : 2]; this.grassFlags = f.flags;
       this.pmark('grassBake');
@@ -4994,23 +5097,12 @@ export class Renderer {
       // (the variant without comes after the first picture and is drawn with once off live play first, prewarm: till then the one with
       // them draws it all, the same to look at; at most NL_WAIT frames, should there be no such moment)
       const NL = li ? P.terrainLiteNL : P.terrainNL, full = lamps || ed || !this.settled(NL);
-      const PT = full ? this.groundFor(li) : NL;
+      const baked = !ringPass && !pads && !ed && !sk.baked && this.q.lean && !!this.ground?.whole;   // (out of its pictures; not where the vehicles' bays are: their lines are finer than a texel)
+      const PT = baked ? lamps ? P.terrainBaked : P.terrainBakedNL : full ? this.groundFor(li) : NL;
       PT.use(); this.setCommon(PT, this.viewProj); this.bindHeightF(PT);
       PT.i('uPuddles', wet ? 1 : 0);
-      gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
-      { const t = this.map.town; gl.uniform3f(PT.u('uTown'), t ? t.x : 0, t ? t.z : 0, t ? t.r : 0); }
-      gl.uniform4fv(PT.u('uPlots[0]'), this.plotData());
-      gl.uniform3fv(PT.u('uPal[0]'), this.biomePal().ground);
-      gl.uniform4fv(PT.u('uOverlay'), this.overlay);   // (the level editor's; zeros in the game)
-      gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, this.overlayTex()); PT.i('uEdTex', 10);
-      if (pads) gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', pads ? this.padCount : 0).i('uPadIx', PAD_UNIT); gl.activeTexture(gl.TEXTURE0 + PAD_UNIT); gl.bindTexture(gl.TEXTURE_2D, this.padIx);
-      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
-      PT.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
-      gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); PT.i('uDetail', 4);
-      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); PT.i('uFields', 3);
-      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.vegTex); PT.i('uVeg', 6);
-      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PT.i('uRoad', 5);
-      gl.uniform4f(PT.u('uExt'), 1 / MAP_SIZE, 1 / MAP_SIZE, 0.5, 0.5); PT.f('uLine', this.showCombatLine ? this.map.playBound : 0);   // (the level editor's: the combat area's line on the ground)
+      this.groundUniforms(PT, f, pads);
+      if (baked) for (let i = 0; i < 2; i++) { gl.activeTexture(gl.TEXTURE0 + GROUND_UNIT + i); gl.bindTexture(gl.TEXTURE_2D, this.ground.tex[i]); PT.i(i ? 'uGroundN' : 'uGroundC', GROUND_UNIT + i); }
       if (ringPass) { if (!sk.terrain) { this.pmark('skirt'); this.drawSkirtRing(PT); this.pmark('terrain'); } continue; }   // (BF.bench 'skirt': without the land beyond)
       if (sk.terrain) continue;
       const patch = pads === this.smoothOnPads() && lamps === this.lampSmooth, first = patch && this.vmPrepass && !sk.nearFirst;   // (the ground underfoot before what's behind it: drawTerrainChunks)

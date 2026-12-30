@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { GPU_STEPS, gpuStepsFor, uselessSteps, estimateFrame, atLeast } from '../public/js/quality-steps.js';
+import { GPU_STEPS, gpuStepsFor, uselessSteps, estimateFrame, atLeast, PHONE_60 } from '../public/js/quality-steps.js';
 
 // the renderer's preset and relief tables, taken from its source (it only loads in a browser)
 const src = fs.readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');
@@ -193,4 +193,24 @@ test('Auto draws the simple ground on phones and on Intel graphics, whatever dra
   const probe = { ms: 12, px: 1218 * 563, preset: 'low', relief: 7 }, px = probe.px;
   assert.ok(estimateFrame(probe, [1, 'medium', 0], px, true) < estimateFrame(probe, [1, 'medium', 0], px));
   assert.equal(estimateFrame(probe, [1, 'medium', 5], px, true), estimateFrame(probe, [1, 'medium', 5], px));
+});
+
+test("a phone's 60 fps list: its own lightest level, which no other list uses, and nothing left out that hides a soldier", () => {
+  const T = reliefTable('phone'), used = Object.values(GPU_STEPS).flatMap((P) => P.steps.map((st) => st[2] || 0));
+  const top = Math.max(...PHONE_60.steps.map((st) => st[2]));
+  assert.equal(top, T.length - 1); assert.ok(T[top].lean); assert.ok(!used.includes(top), 'only when smoothness is asked for');
+  assert.ok(T.slice(0, top).every((r) => !r?.lean));
+  for (const k of ['keep', 'trial', 'start']) assert.ok(PHONE_60[k] >= 0 && PHONE_60[k] < PHONE_60.steps.length, k);
+  for (let i = 1; i < PHONE_60.steps.length; i++) assert.ok(PHONE_60.steps[i][0] < PHONE_60.steps[i - 1][0]);
+  const now = withRelief(QUALITY.low, top - 2, false, T), lean = withRelief(QUALITY.low, top, false, T);   // (the lightest of the usual list, and this one)
+  assert.ok(lean.lean && lean.terrainLite);
+  const may = new Set(['lean', 'shadowEvery', 'bloomLevels', 'scaleFloor']);
+  for (const k of new Set([...Object.keys(now), ...Object.keys(lean)])) if (!may.has(k)) assert.deepEqual(lean[k], now[k], k);   // (grass that hides, smoke, lights, how far trees are drawn: the same)
+});
+
+test("the ground's pictures: painted by the ground's own shader, their programs made only when a step wants them", () => {
+  const sh = fs.readFileSync(new URL('../public/js/shaders.js', import.meta.url), 'utf8');
+  assert.match(src, /terrainBake: \[SH\.TERRAIN_VS, SH\.TERRAIN_FS, .*T_BAKE/);
+  assert.match(src, /without\(PROGRAMS, \[\.\.\.BAKED,/);
+  for (const u of ['uGroundC', 'uGroundN']) { assert.ok(sh.includes(u)); assert.ok(src.includes(`'${u}'`), u); }
 });

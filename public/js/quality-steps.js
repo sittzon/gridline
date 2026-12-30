@@ -25,6 +25,10 @@ const PHONE = [
 ];
 // what Auto preferring sharpness may ask for beyond them
 export const SHARP_MORE = { phone: [[1.35, 'medium', 0], [1.2, 'medium', 0]] };
+// A phone's for 60 fps (Auto preferring smoothness, the rate held at 60 and let float under it): the lightest level, `lean`, made for
+// even frames - an iPhone 12 mini's took ~19 ms at 1218x563 on the lightest of PHONE's, and a quarter of the pixels saved it 5 of 28 (its
+// tests of 9 and 21 December): what costs there is passes, draws and triangles, and a third frame dearer than the two before it
+export const PHONE_60 = { steps: [[0.8625, 'low', 9], [0.72, 'low', 9], [0.6, 'low', 9]], keep: 2, trial: 1, start: 1, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true };
 // A desktop's, in the user's order: a middling size (3/4 of the budget a side: 1920x1080 of 2560x1440, 1440x810 on a 1080p
 // screen) and medium first, 60 fps held there by giving up single effects (renderer.js RELIEF), then high, then full size.
 // Low at a middling size at 30 fps is the least, for integrated graphics (floor; `enough` lets a machine that can't hold that
@@ -95,8 +99,8 @@ export function gpuStepsFor(device, renderer = '') {
 // By the effects (COST, a phone's: the lightest 1): low's and medium's ends from the same probes (12-15 ms and 30 at
 // 1218x563), what lies between by each step's time on an M1 Pro. Null for a preset without figures.
 const COST = {
-  low: [1.55, 1.5, 1.5, 1.5, 1.4, 1.15, 1.05, 1, 1],
-  medium: [2.2, 1.77, 1.61, 1.43, 1.27, 1.06, 1.03, 1, 1],
+  low: [1.55, 1.5, 1.5, 1.5, 1.4, 1.15, 1.05, 1, 1, 1],   // (9, lean: not timed on a phone, so no lighter than 7)
+  medium: [2.2, 1.77, 1.61, 1.43, 1.27, 1.06, 1.03, 1, 1, 1],
 };
 // simple: the simple ground is on (simpleGroundFor): a tenth off the levels that had the full one (0-4; measured 9-17% at a phone's size)
 export function estimateFrame(probe, [, preset, relief = 0], px, simple = false) {

@@ -522,7 +522,11 @@ bool hdSetup(vec2 p, vec3 wp) {
 }
 uniform vec4 uExt;   // the road and vegetation textures' place: uv = p * xy + zw (the map's square; the skirt's for the land beyond it)
 uniform float uLine; // the level editor's combat line (map.playBound; 0 in the game): a dashed red line on the ground
+#ifdef T_BAKE   // (the ground painted into pictures: TERRAIN_BAKED_FS)
+layout(location=0) out vec4 outColor; layout(location=1) out vec4 oGround;
+#else
 out vec4 outColor;
+#endif
 // the level editor's overlays over the shaded ground: contour lines (every fifth darker), slope bands by grade (green
 // up to a road's 13%, yellow 35%, orange 70%, red beyond), the shore and the depth a soldier starts to swim at
 vec3 editorOverlay(vec3 c, vec3 wp, vec3 n) {
@@ -580,8 +584,12 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
   vec3 wp = vWorld;
   vec2 p = wp.xz;
   // ground detail at two scales (non-integer ratio hides tiling), fading out with distance
+#ifdef T_BAKE   // (as from a middling way off, none of what's only seen close by: that's laid over the picture as it's drawn)
+  float camD = 60.0, dk = 0.0;
+#else
   float camD = distance(uCamPos, wp);
   float dk = 1.0 - smoothstep(35.0, 140.0, camD);
+#endif
   bool hd = hdSetup(p, wp);
   float pk = 1.0 - uHd * 0.8;   // the procedural fine detail, given way to the photographs
   vec4 d1 = texture(uDetail, p * 0.29);
@@ -596,7 +604,11 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
   float tone = mix(0.5, d1.b * 0.55 + d2.b * 0.45, dk * pk * mix(0.15, 1.0, flatK));
   float stoneM = max(d1.a, d2.a * 0.8) * dk * pk * flatK;
   vec2 guv = (p + uMapSize * 0.5) / uMapSize;
+#ifdef T_BAKE
+  vec4 gfx = vec4(0.0);   // (ruts and scorch come and go: drawn over the picture)
+#else
   vec4 gfx = texture(uGroundFx, guv);
+#endif
   vec4 fld = texture(uFields, guv);
 #ifdef T_LITE
   vec3 n = normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
@@ -987,6 +999,11 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
   col = mix(col, pad.rgb, pad.a);
   n = normalize(mix(n, normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.08), pad.a));
   if (hd) n = normalize(n + gHp * (1.0 - pad.a) * uHd);   // the photographs' relief, mixed as their colours were
+#ifdef T_BAKE   // colour and how much of it is snow; the normal's x and z, how much of the near detail lies on it, how it takes the wet
+  outColor = vec4(max(col, 0.0), snowAmt);
+  oGround = vec4(n.x * 0.5 + 0.5, n.z * 0.5 + 0.5, (1.0 - paved * 0.8) * (1.0 - pad.a * 0.8) * (1.0 - road * 0.5) * (1.0 - snowAmt * 0.85) * (1.0 - sandAmt * 0.6),
+    0.55 + 0.45 * max(max(max(dirtAmt, town), churn), field) * (1.0 - pad.a * 0.8) * (1.0 - paved * 0.75));
+#else
   // scorch
   col = mix(col, vec3(0.045, 0.04, 0.035) * (0.7 + 0.6 * n3), gfx.g * 0.9);
   // weather: wetness + puddles in flat, muddy, low spots
@@ -1075,6 +1092,37 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
   if (uOverlay.x + uOverlay.y + uOverlay.z + uOverlay.w + uLine > 0.0) outL = editorOverlay(outL, vWorld, normalize(vNormal));
 #endif
   outColor = vec4(outL, 1.0);
+#endif
+}`;
+// The ground out of two pictures of it (T_BAKE's, renderer.bakeGround) in place of working it out: the phone's 60 fps steps
+// (RELIEF_TOUCH's lean). What comes and goes is laid over them here: the near detail, ruts and scorch, the wet, light and haze
+export const TERRAIN_BAKED_FS = TERRAIN_DEFS + /* glsl */ `
+uniform sampler2D uGroundC, uGroundN;
+void main(){
+  vec3 wp = vWorld; vec2 p = wp.xz, guv = (p + uMapSize * 0.5) / uMapSize;
+  vec4 c = texture(uGroundC, guv), g = texture(uGroundN, guv), gfx = texture(uGroundFx, guv);
+  float dk = 1.0 - smoothstep(35.0, 140.0, distance(uCamPos, wp)), flatK = 1.0 - smoothstep(0.12, 0.3, 1.0 - vNormal.y);
+  // the near detail in one tap: from above on flat ground, from the side the face turns to on steep, none where the one gives way to
+  // the other (the picture alone, 0.2-0.3 m a texel, was a blur on a slope close by)
+  vec3 dx = dFdx(wp), dy = dFdy(wp), fn = abs(cross(dx, dy)); float ax = step(fn.z, fn.x), up = step(0.5, flatK), k = abs(flatK * 2.0 - 1.0) * dk * g.b;
+  vec2 du = up > 0.5 ? dx.xz * 0.29 : ax > 0.5 ? dx.zy * 0.23 : dx.xy * 0.19, dv = up > 0.5 ? dy.xz * 0.29 : ax > 0.5 ? dy.zy * 0.23 : dy.xy * 0.19;
+  vec4 d = textureGrad(uDetail, up > 0.5 ? p * 0.29 : ax > 0.5 ? wp.zy * 0.23 : wp.xy * 0.19 + 0.4, du, dv);
+  d.rgb = mix(d.rgb, vec3(0.5), d.a * 0.8 * (1.0 - up));   // (not its stones on a face: they were pocks)
+  vec2 nx = g.xy * 2.0 - 1.0, t = (d.rg - 0.5) * k;
+  vec3 n = normalize(vec3(nx.x, sqrt(max(1.0 - dot(nx, nx), 0.01)), nx.y) + (up > 0.5 ? vec3(t.x, 0.0, t.y) * 2.07 : -vec3(t.x * (1.0 - ax), t.y, t.x * ax) * 0.9));
+  float tone = (d.b - 0.5) * k, snow = c.a;
+  vec3 col = c.rgb * (1.0 + mix(0.8, 0.56, up) * tone);
+  col = mix(col, mix(mix(vec3(0.2, 0.15, 0.1), vec3(0.11, 0.08, 0.055), uWet), vec3(0.5, 0.49, 0.47), snow * 0.7), max(gfx.r, gfx.b) * 0.9 * (1.0 - uSand * 0.85) * clamp(max(g.b * 2.0 - 1.0, snow), 0.0, 1.0));   // (under the roads and paving, whose near detail is half or less)
+  col = mix(col, vec3(0.045, 0.04, 0.035), gfx.g * 0.9);
+  float spec = 0.04 + snow * 0.06, gloss = 16.0 + snow * 14.0;
+  wetten(col, spec, gloss, max(uWet * g.a, (1.0 - smoothstep(0.05, 0.3, wp.y - WATER_Y)) * (1.0 - snow)));
+  float sun = snow > 0.01 || dot(n, uSunDir) > 0.0 ? shadowAt(wp, n) : 1.0;
+#ifdef T_NOLAMPS
+  vec3 lit = sunLit(col, n, wp, spec, gloss, 1.0, sun);
+#else
+  vec3 lit = shadeSh(col, n, wp, spec, gloss, 1.0, sun);
+#endif
+  outColor = vec4(fog(snowLitSh(lit, col, n, wp, snow, p, sun), wp), 1.0);
 }`;
 // The ground of the first picture on Direct3D, till the one for the map's land is compiled (renderer.js ownLand): the same colours in the
 // same places - meadow, woods, rock, roads, fields, paving, snow, sand - without what is only seen close by: 1 s of its compiler where

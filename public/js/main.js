@@ -101,7 +101,7 @@ import { flaresAt } from '/shared/flares.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
-import { gpuStepsFor, uselessSteps, estimateFrame, GpuSeen, DrawWait, SHARP_MORE } from './quality-steps.js';
+import { gpuStepsFor, uselessSteps, estimateFrame, GpuSeen, DrawWait, SHARP_MORE, PHONE_60 } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
@@ -400,7 +400,8 @@ const eyeCell = (eye, step = 16) => `${Math.round(eye[0] / step)},${Math.round(e
 // the desert structures' detail levels (fort, oil field, radar: their _l1 / _l2 meshes, build_models.py) by distance,
 // sooner on the lighter presets and CPU levels as vehicles' (vehLod); the shadows always take _l2. The fort's stairs
 // alone were 8208 triangles each, four of them, drawn whole at any distance.
-const structK = () => { const q = viewQuality(); return (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK; };
+const meshK = () => cpu.c.lodK * (renderer?.q?.lean ? 0.7 : 1);   // (lean: renderer.js RELIEF_TOUCH 9)
+const structK = () => { const q = viewQuality(); return (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * meshK(); };
 const LOD_SUF = ['', '_l1', '_l2'];
 const structLod = (x, z, eye, k) => { const d = Math.hypot(x - eye[0], z - eye[2]); return d < 45 * k ? 0 : d < 130 * k ? 1 : 2; };
 const sm = (name, lod) => MESH[name + LOD_SUF[lod]] ?? MESH[name];
@@ -1160,7 +1161,7 @@ const viewQuality = () => (G.inGame || settings.gfx !== 'auto' ? renderer?.stepP
 const VEH_REF_H = 1080, VEH_REF_T = Math.tan((78 * Math.PI) / 360);
 const vehClose = (d) => lookNear(d) < 9 && viewQuality() === 'high';   // right beside it: a sheet vehicle's track links in full (models.js writeSheetTank)
 const vehLod = (d) => {
-  const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK, c = renderer?.cam;
+  const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * meshK(), c = renderer?.cam;
   const px = window.BF?.vehPx !== false && c?.fov && renderer.h ? d * (VEH_REF_H / renderer.h) * (Math.tan(c.fov / 2) / VEH_REF_T) : 0;
   const dd = window.BF?.vehPx === false ? d : Math.max(lookNear(d), px);
   return dd < 20 * k ? 0 : dd < 56 * k ? 1 : 2;
@@ -10762,10 +10763,12 @@ function addStepRun(views) {
 }
 // the GPU steps for the settings: the device class's list less the steps that buy nothing here, with what the
 // player pinned taken out of it
+// Auto preferring smoothness on a phone: 60 fps, let float under it (quality-steps.js PHONE_60)
+const phone60 = () => settings.prefer === 'smooth' && settings.gfx === 'auto' && settings.resMode === 'auto' && settings.fpsCap === 'auto' && deviceClass() === 'phone';
 function gpuPolicy() {
   const fit = (i, from, to) => Math.round(i * Math.max(0, to - 1) / Math.max(1, from - 1));
   // (keep, trial and start stay on the steps they named: a step left out moves them to the kept one before it)
-  const all = gpuStepsFor(deviceClass(), qualityGpuName), useless = savedUseless(), kept = all.steps.map((st) => !useless.includes(st.join(' ')));
+  const all = phone60() ? PHONE_60 : gpuStepsFor(deviceClass(), qualityGpuName), useless = savedUseless(), kept = all.steps.map((st) => !useless.includes(st.join(' ')));
   const at = (i) => kept.slice(0, i + 1).filter(Boolean).length - 1;
   const base = { ...all, steps: all.steps.filter((_, i) => kept[i]), keep: at(all.keep), trial: at(all.trial), start: at(all.start), floor: at(all.floor ?? all.keep) };
   let steps = base.steps;
@@ -10830,7 +10833,7 @@ function startGovernor() {
     device, policy, cpuLevels: 5, maxFps: 60, fractionalCap: device === 'desktop',
     safe: () => !G.inGame || calmNow(),   // (not while the killcam is watched)
     gpuFrame: gpuFrameHere,
-    pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
+    pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : phone60() ? 60 : null }),
     profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${{ desktop: 4, phone: 5 }[device] || 2}` }),   // (a number for each list: the desktop's got TAA at 3 and its middle at 4, the phone's medium at 1218x563 at 4)
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
     // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
