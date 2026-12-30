@@ -1133,6 +1133,26 @@ test('lying in long grass hides you from bots; standing in it does not', async (
   assert.equal(bot.bot.target, null, `prone in grass (cover ${grassCover(m, x, z).toFixed(2)}): not seen at 35 m`);
 });
 
+test('no grass hides a soldier in a house, nor on anything over the ground; in a roofless ruin without a floor it does', async () => {
+  const { grassCover, concealment } = await import('../shared/grass.js');
+  let turned = 0, bare = 0, ruins = 0, hid = 0;
+  for (const seed of [1337, 28, 99]) {
+    const m = createMap(seed), was = { ...m, buildings: [] }, prone = (x, y, z) => ({ x, y, z, vx: 0, vz: 0, prone: 1, crouch: 0, veh: -1 });
+    for (const b of m.buildings) {
+      const f = b.fr === undefined ? null : m.frames[b.fr], ruin = b.floorId === undefined && b.cond === 2;
+      if (f) turned++; if (ruin) ruins++; else if (b.floorId === undefined) bare++;
+      for (let i = 1; i < 6; i++) for (let j = 1; j < 6; j++) {
+        const u = b.x0 + (b.x1 - b.x0) * i / 6, v = b.z0 + (b.z1 - b.z0) * j / 6, x = f ? f.ox + f.c * u - f.s * v : u, z = f ? f.oz + f.s * u + f.c * v : v, y = m.heightAt(x, z), open = concealment(was, prone(x, y, z));
+        if (open > 0.2) hid++;
+        assert.equal(concealment(m, prone(x, y, z)), ruin ? open : 0, `seed ${seed}, house ${b.id}`);
+      }
+    }
+    let x = 0, z = 0; for (let i = 0; i < 4000 && !(grassCover(m, x, z) > 0.6); i++) { x = Math.sin(i * 12.9898) * 150; z = Math.cos(i * 78.233) * 150; }
+    if (grassCover(m, x, z) > 0.6) { const y = m.heightAt(x, z); assert.ok(concealment(m, prone(x, y, z)) > 0.5); assert.equal(concealment(m, prone(x, y + 3, z)), 0, 'on something 3 m up'); }
+  }
+  assert.ok(turned && bare && ruins && hid > 50, `${turned} turned, ${bare} without a floor, ${ruins} ruins, ${hid} spots that had counted as grass`);
+});
+
 test('three-storey houses: kept up, two flights one after the other take you to the top floor', async () => {
   const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
   let tried = 0;

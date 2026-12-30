@@ -25,7 +25,7 @@ const FILES = [
   // netcode, prediction, the wire
   'prediction', 'vehicle', 'wire', 'maps', 'server', 'lobby', 'rejoin', 'idle', 'savedmaps', 'startup', 'browser-editor', 'placement', 'groundwork',
   // the battle: sim and bots, movement, hits, vehicles
-  'sim', 'moves', 'hitbox', 'frames', 'bounds', 'skirt', 'vehicles2', 'sling', 'helicrash', 'heliride', 'bot-rockets', 'botcover', 'wildfire', 'barrels',
+  'sim', 'moves', 'hitbox', 'frames', 'bounds', 'skirt', 'vehicles2', 'sling', 'helicrash', 'heliride', 'bot-rockets', 'botcover', 'tactics', 'wildfire', 'barrels',
   // soldiers and squads
   'classes', 'gadgets', 'squad', 'lookout', 'loadouts', 'medals', 'bonus', 'hold', 'chars-lean', 'charmaps', 'etc2-maps', 'sheets', 'packs',
   // modes and what's being worked on

@@ -5,6 +5,7 @@
 // players see them. Standing wheat counts as the tallest cover there is.
 import { smoothstep, clamp } from '../fieldkit/core/math.js';
 import { biome } from './biomes.js';
+import { toLocalX, toLocalZ } from './frames.js';
 
 const f = Math.fround;
 const fract = (v) => f(v - Math.floor(v));
@@ -22,7 +23,20 @@ function vnoise(x, y) {
   return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy;
 }
 
+const LIFT = 0.5;   // m over the ground: higher than this nobody lies in the grass, but on something over it
+
+// in a house: none grows there, floor or trodden earth (main.js depotPads clears it to the walls), but in a ruin without a floor
+function indoors(map, x, z) {
+  for (const b of map.buildings || []) {
+    if (b.floorId === undefined && b.cond === 2) continue;
+    const f = b.fr === undefined ? null : map.frames[b.fr], u = f ? toLocalX(f, x, z) : x, v = f ? toLocalZ(f, x, z) : z;
+    if (u > b.x0 && u < b.x1 && v > b.z0 && v < b.z1) return true;
+  }
+  return false;
+}
+
 export function grassCover(map, x, z) {
+  if (indoors(map, x, z)) return 0;
   // in a field: wheat hides you, ploughed earth, rows and stubble don't
   for (const p of map.plots || []) {
     const dx = x - p.x, dz = z - p.z;
@@ -65,6 +79,7 @@ export function concealment(map, s, firedRecently = false) {
   if (s.veh >= 0) return 0;
   const low = s.prone ? 0.95 : s.crouch ? 0.45 : 0.08;
   if (low < 0.1 && !s.prone) return 0;
+  if (s.y > map.heightAt(s.x, s.z) + LIFT) return 0;   // on a roof, a bridge, a tower's floor: the grass is down below
   let c = grassCover(map, s.x, s.z) * low;
   if (Math.hypot(s.vx || 0, s.vz || 0) > 1) c *= 0.6;   // crawling about shakes the grass
   if (firedRecently) c *= 0.2;                           // the muzzle flash gives you away

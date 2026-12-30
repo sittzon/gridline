@@ -39,6 +39,7 @@ export const HELI_BOARD = { reach: 25, alt: 3, speed: 4, chance: 0.4, reroll: 20
 import { wrapAngle, clamp } from '../fieldkit/core/math.js';
 import { routeToFlag, parkFor } from './routes.js';
 import { footPath, FOOT } from './footpath.js';
+import { TACTICS, flagScore, flankSpot, threatTo, postAt, moveFacing } from './tactics.js';
 import { railCut, railPieceAt, railMendGoal, onRail, TRAIN } from '../shared/train.js';
 
 // how far bots fight (m): on foot foot + skill * footSkill, at vehicles veh + skill * vehSkill; whoever shot them they
@@ -87,6 +88,7 @@ export class BotBrain {
     this.wantVeh = null; this.route = null; this.goal = null; this.ferry = null;
     this.cover = null; this.suppressedUntil = 0; this.detourUntil = 0; this.reverseUntil = 0;
     this.dropMast(); this.avenge = null; this.job = null; this.run = null;
+    this.goalFlag = -1; this.flank = null; this.flankFor = -1; this.lost = null; this.round = 0; this.look = null;
     // a defending engineer deployed by a downed part of the base: that first, no vehicle
     if (this.g.strike && this.p.cls === CLASS.ENGINEER && this.p.team !== this.g.strike.attacker) { this.pickJob(); if (this.job) return; }
     // a strike round's defender at a bunker: its gun first, if it's free (or a bot's of ours: game.js takeable)
@@ -232,26 +234,16 @@ export class BotBrain {
     g.map.flags.forEach((f, i) => { const d = Math.hypot(f.x - s.x, f.z - s.z); if (d < bd && g.flags[i].owner === this.p.team && g.contested(i)) { bd = d; best = i; } });
     return best;
   }
-  // teammates on flag i (not ours): a capture under way, worth backing up
-  capturing(i) {
-    const f = this.g.map.flags[i];
-    for (const o of this.g.players.values()) if (o !== this.p && o.alive && o.team === this.p.team && Math.hypot(o.s.x - f.x, o.s.z - f.z) < FLAG.radius) return true;
-    return false;
-  }
-
   pickGoal() {
     const g = this.g, p = this.p, flags = g.map.flags;
     if (this.mast && this.flagUnderAttack() >= 0) this.dropMast();   // a flag of ours being taken comes before a mast
     if (this.mast || (this.flagUnderAttack() < 0 && this.tryMast())) return;
+    // the flag that needs him most (tactics.js: how many of ours go there already, how many of theirs are known there); a bot
+    // leading its squad looks for one with room for all four, and the others keep to its flag unless another needs them more
+    const lead = g.squadLeader(p.team, p.squad), leads = lead === p, with4 = !leads && lead?.bot && lead.alive ? lead.bot.goalFlag : -1;
     let best = -1, bestScore = -Infinity;
     flags.forEach((f, i) => {
-      const st = g.flags[i];
-      const d = Math.hypot(f.x - p.s.x, f.z - p.s.z);
-      let score = -d * 0.02 + Math.random() * 1.5;
-      if (st.owner !== p.team) score += 3;
-      if (st.owner === p.team && g.contested(i)) score += 12;          // ours, being taken: go and hold it
-      else if (st.owner !== p.team && this.capturing(i)) score += 6;  // a capture under way: back it up
-      if (st.owner === -1) score += 1;
+      const score = flagScore(g, p.team, i, p.s.x, p.s.z, this, leads ? p.squad : -1) + Math.random() * 1.2 + (i === with4 ? TACTICS.squad : 0);
       if (score > bestScore) { bestScore = score; best = i; }
     });
     this.goalFlag = best;
@@ -273,8 +265,8 @@ export class BotBrain {
     // the squad leader's order comes first: its flag, or the point to move to or hold
     // (a bot follows it most of the time, not always: a whole team on one flag never meets the other)
     const ord = g.squadOrder(p), obey = Math.random() < 0.7;
-    if (ord && obey && ord.kind === CALLOUT.OBJECTIVE) { if (ord.target < nf) this.goalFlag = ord.target; }
-    else if (ord && obey && g.squadLeader(p.team, p.squad) !== p) {
+    if (ord && ord.kind === CALLOUT.OBJECTIVE) { if (obey && ord.target < nf && !lead.bot) this.goalFlag = ord.target; }   // (a bot leader's flag is weighed above)
+    else if (ord && obey && !leads) {
       const a = Math.random() * Math.PI * 2, r = 1.5 + Math.random() * 5;
       this.goalFlag = -1; this.goal = [ord.x + Math.cos(a) * r, ord.z + Math.sin(a) * r];
       this.nextGoalTick = g.tick + TICK_RATE * (8 + Math.random() * 6);
@@ -295,9 +287,33 @@ export class BotBrain {
       if (crate && cd < 120) { this.goalFlag = -1; this.goal = [crate.x + 1.2, crate.z + 1.2]; this.nextGoalTick = g.tick + TICK_RATE * 12; return; }
     }
     const f = flags[this.goalFlag];
+    // on foot: somewhere in its circle to stand with cover toward the enemy, kept to once he's there
+    const near = p.s.veh < 0 && Math.hypot(f.x - p.s.x, f.z - p.s.z) < 60, had = near && this.post?.flag === this.goalFlag && Math.hypot(this.post.at[0] - p.s.x, this.post.at[1] - p.s.z) < 3 && Math.random() < 0.7;
+    const at = had ? this.post.at : near ? postAt(g, this, this.goalFlag) : null;
+    this.post = at ? { flag: this.goalFlag, at } : null;
+    this.look = near ? threatTo(g, p.team, this.goalFlag) : null;
     const a = Math.random() * Math.PI * 2, r = 2.5 + Math.random() * (FLAG.radius - 6.5);   // not into the (solid) flagpole base
-    this.goal = [f.x + Math.cos(a) * r, f.z + Math.sin(a) * r];
+    this.goal = at || [f.x + Math.cos(a) * r, f.z + Math.sin(a) * r];
     this.nextGoalTick = g.tick + TICK_RATE * (6 + Math.random() * 6);
+  }
+
+  // on the way to a flag that isn't ours: some come in from the side, off the road, half a squad one way and half the other
+  // (tactics.js flankSpot). The point to walk to first, or null
+  comeRound() {
+    const g = this.g, s = this.p.s, F = TACTICS.flank, i = this.goalFlag;
+    if (i < 0 || g.flags[i].owner === this.p.team) return this.flank = null;
+    const f = g.map.flags[i], d = Math.hypot(f.x - s.x, f.z - s.z);
+    if (this.flankFor !== i) {
+      this.flank = null;
+      if (d > F.from[1]) return null;
+      this.flankFor = i;   // (one roll a flag)
+      if (d > F.from[0] && Math.random() < F.chance + F.skill * this.skill) {
+        const at = flankSpot(g, i, s.x, s.z, this.p.id & 1 ? 1 : -1);
+        if (at) this.flank = { at, until: g.tick + TICK_RATE * F.secs };
+      }
+    }
+    if (this.flank && (g.tick > this.flank.until || Math.hypot(this.flank.at[0] - s.x, this.flank.at[1] - s.z) < 5)) this.flank = null;
+    return this.flank && this.flank.at;
   }
 
   waypoint(x, z, driving) {
@@ -360,7 +376,12 @@ export class BotBrain {
       return;
     }
     const flagPts = pts.filter((q) => q.id !== 255);
-    const pick = flagPts.length && Math.random() < 0.65 ? flagPts[Math.floor(Math.random() * flagPts.length)] : pts[0];
+    // the held flag nearest where he's needed (as pickGoal weighs it), a quarter of the time the HQ, for its vehicles
+    let pick = pts[0], most = -Infinity;
+    if (flagPts.length && Math.random() < 0.75) for (const q of flagPts) {
+      let k = -Infinity; this.g.map.flags.forEach((_, i) => { k = Math.max(k, flagScore(this.g, this.p.team, i, q.x, q.z)); });
+      k += Math.random() * 2; if (k > most) { most = k; pick = q; }
+    }
     this.p.spawnChoice = pick.id;
     if (this.g.squadBeacon(this.p.team, this.p.squad) && Math.random() < 0.45) this.p.spawnChoice = BEACON_SPAWN;   // (the squad's beacon)
     if ((this.g.holds || []).some((h) => h.owner === this.p.team) && Math.random() < 0.2) this.p.spawnChoice = TRAIN_SPAWN;   // (aboard the armoured train its side holds)
@@ -425,6 +446,15 @@ export class BotBrain {
       // already facing the shooter from cover: it answers quicker than it picks up someone new
       this.reactUntil = g.tick + Math.round(TICK_RATE * (0.95 - sk * 0.72 + Math.random() * (0.35 - sk * 0.15)) * (avenging ? 0.5 : 1));
       this.aimErr = 0.05 + (1 - sk) * 0.22;
+    }
+    // gone out of sight: he keeps his gun on where that was a while (think)
+    const had = this.target;
+    if (best || bestVeh) this.lost = null;
+    else if (had && had.alive) this.lost = { x: had.s.x, y: had.s.y + 1.2, z: had.s.z, until: g.tick + TICK_RATE * TACTICS.lost };
+    // two or more of ours at the same enemy: every other one works round to the side while the rest hold him
+    if (best && best !== had) {
+      let n = 0; for (const q of g.players.values()) if (q !== p && q.team === p.team && q.alive && q.bot?.target === best) n++;
+      this.round = n % 2 && Math.random() < 0.3 + sk * 0.6 ? (p.id & 2 ? 1 : -1) : 0;
     }
     this.target = bestVeh ? null : best;
     this.targetVeh = bestVeh;
@@ -670,7 +700,8 @@ export class BotBrain {
       mx = this.strafe * (dist < 50 ? 0.9 : 0.4);
       mz = dist > 40 ? 0.6 : dist < 8 ? -0.5 : 0;
       if (dist > 25 && this.ads) buttons |= BTN.ADS;
-      if (this.crouchShoot && dist > 30) { buttons |= BTN.CROUCH; mx = 0; }
+      if (this.round && dist > 14 && dist < 65) { mx = this.round; mz = 0.5; buttons &= ~BTN.ADS; }   // (round to his side: scan)
+      else if (this.crouchShoot && dist > 30) { buttons |= BTN.CROUCH; mx = 0; }
       if (g.tick > this.reactUntil && a.err < 0.06 && g.tick > this.pauseUntil) {
         buttons |= BTN.FIRE;
         if (++this.burst > 3 + this.skill * 6 + Math.random() * 6) { this.burst = 0; this.pauseUntil = g.tick + Math.round(TICK_RATE * (0.2 + Math.random() * 0.3) * (1.8 - this.skill)); }
@@ -700,13 +731,26 @@ export class BotBrain {
       return;
     } else {
       this.weapon = 0;
-      const [gx, gz] = this.waypoint(s.x, s.z, false);
+      const [gx, gz] = this.comeRound() || this.waypoint(s.x, s.z, false);
       const dx = gx - s.x, dz = gz - s.z, dist = Math.hypot(dx, dz);
       let wantYaw = Math.atan2(-dx, -dz);
       if (g.tick < this.detourUntil) wantYaw = this.detourYaw;
-      this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate, turnRate);
-      this.pitch += clamp(-this.pitch, -turnRate, turnRate);
-      if (dist > 2.5) { mz = 1; if (Math.hypot(this.goal[0] - s.x, this.goal[1] - s.z) > 18) buttons |= BTN.SPRINT; }
+      const post = this.post && this.goal === this.post.at, there = dist < (post ? 0.8 : 2.5), L = this.lost && g.tick < this.lost.until ? this.lost : null;
+      let face = wantYaw, up = 0;
+      if (L) { face = Math.atan2(-(L.x - s.x), -(L.z - s.z)); up = Math.atan2(L.y - s.y - eyeHeight(s), Math.hypot(L.x - s.x, L.z - s.z)); }   // the gun where he last saw one, whichever way he walks
+      else if (there && this.look) face = Math.atan2(-(this.look[0] - s.x), -(this.look[1] - s.z)) + Math.sin(g.tick * 0.012 + p.id) * 0.6;   // holding a flag: watching where they'd come from
+      this.yaw += clamp(wrapAngle(face - this.yaw), -turnRate, turnRate);
+      this.pitch += clamp(up - this.pitch, -turnRate, turnRate);
+      if (!there) {
+        mz = 1;
+        if (L) [mx, mz] = moveFacing(wantYaw, this.yaw);
+        else if (Math.hypot(this.goal[0] - s.x, this.goal[1] - s.z) > 18) buttons |= BTN.SPRINT;
+      } else if (post && this.skill > 0.25 && !L) buttons |= BTN.CROUCH;
+      // a grenade over whatever he went behind
+      if (L && s.grenades > 0 && g.tick > this.nextNade && Math.abs(wrapAngle(face - this.yaw)) < 0.12) {
+        const d = Math.hypot(L.x - s.x, L.z - s.z);
+        if (d > 12 && d < 28 && Math.random() < 0.004 + this.skill * 0.012) { buttons |= BTN.GRENADE; this.nextNade = g.tick + TICK_RATE * 8; }
+      }
       // asking: hurt with no medic about, or short of ammo - now and then, to the squad
       if (g.tick > (this.nextAsk || 0)) {
         this.nextAsk = g.tick + TICK_RATE * (8 + Math.random() * 8);
@@ -735,7 +779,7 @@ export class BotBrain {
       else if (Math.random() < 0.01) this.pickGoal();
       if (s.mag[0] < weaponIn(s, 0).mag * 0.4 && s.reserve[0] > 0) buttons |= BTN.RELOAD;
       if (g.tick > this.stuckCheck) {
-        if (mz > 0 && this.stuckOnFoot()) buttons |= this.sidestep();
+        if ((mz > 0 || mx) && this.stuckOnFoot()) { buttons |= this.sidestep(wantYaw); this.flank = this.lost = null; }
         this.lastPos[0] = s.x; this.lastPos[1] = s.z; this.lastPos[2] = s.y;
         this.stuckCheck = g.tick + TICK_RATE;
       }
@@ -830,9 +874,9 @@ export class BotBrain {
     return out.sort((a, b) => Math.hypot(a[0] - s.x, a[1] - s.z) - Math.hypot(b[0] - s.x, b[1] - s.z));
   }
   // stuck: off to one side for a second or so, with a hop -> the button for it
-  sidestep() {
+  sidestep(from = this.yaw) {   // (from: the way he walks, where that isn't the way he looks)
     this.detourUntil = this.g.tick + TICK_RATE * (0.8 + Math.random());
-    this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
+    this.detourYaw = from + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
     return BTN.JUMP;
   }
   // walking, but hardly anywhere since the last look a second ago (lastPos). Climbing is getting somewhere: up steep
