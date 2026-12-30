@@ -1699,8 +1699,9 @@ function depotPads() {
   for (const sp of map.vehicleSpawns) if (sp.type !== VT.GONDOLA && !sp.field) renderer.splat(sp.x, sp.z, PAD_KIND[sp.type] === 2 ? 5.8 : PAD_KIND[sp.type] === 0 ? 5.5 : 4.1, PAD_KIND[sp.type] === 2 ? 5.8 : PAD_KIND[sp.type] === 0 ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
   for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
   for (const w of map.wires || []) renderer.splat(w.x, w.z, 2.9, 1.8, Math.atan2(w.uz, w.ux), 0, 0, 0.8);   // trampled strip: wire you can see before you walk into it
-  // no grass growing up through building floors (rectangular rut-channel splat covers the footprint)
-  for (const b of map.buildings) if (b.floorId !== undefined) {
+  // no grass growing up through building floors (rectangular rut-channel splat covers the footprint), nor on the trodden earth of the
+  // houses without one (one in seven); a ruin without a floor stands open to the sky, and grass grows in it
+  for (const b of map.buildings) if (b.floorId !== undefined || b.cond !== 2) {
     const f = b.fr === undefined ? null : map.frames[b.fr], cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;   // (a turned house: its floor turned with it)
     const X = f ? toWorldX(f, cx, cz) : cx, Z = f ? toWorldZ(f, cx, cz) : cz, A = f ? Math.atan2(f.s, f.c) : 0;
     renderer.splat(X, Z, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, A, 0.85, 0, 0);
@@ -3834,6 +3835,7 @@ function steelBridge(br, push, m, dx, dz, yaw, L, seg, w, rx, rz, lay, more, pos
     slab(y1 - 0.75, y1 - 0.2, w - 0.2, 0.5, ST_STEEL, MAT.PAINT);   // the bearing beam out to both girders
   }
 }
+const EARTH_FLOOR = [0.5, 0.35, 0.2];
 function defineExtraSources(src, A, push) {
   const m = mat4.create();
   // a turned building's pieces (shared/frames.js): drawn in its own frame from its local boxes, then carried out
@@ -3846,6 +3848,11 @@ function defineExtraSources(src, A, push) {
   if (map.coast) dressRuins(map, MAT, (fr, fn) => src(turned(fr, fn)), A, (x, y, z, sx, sy, sz, col, mat, o) => {
     const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, o.yaw ?? 0, o.pitch ?? 0, o.roll ?? 0, sx, sy, sz); a.set(m); a[3] = a[7] = o.taper ?? 0; a[11] = o.info ?? 0; a.set([...col, mat], 16); push(a);
   });
+  // the houses without a floor (one in seven): trodden earth, a hair over the ground, which lies level under a house whatever falls on it.
+  // The ground itself knows no daylight indoors (roomLight) and grass grew on it (depotPads clears it); a ruin's is left to the weather
+  for (const b of map.buildings) if (b.floorId === undefined && b.cond !== 2) src(turned(b.fr, () => {
+    const t = b.t ?? 0.4; add((b.x0 + b.x1) / 2, b.y0 - 0.038, (b.z0 + b.z1) / 2, b.x1 - b.x0 - 2 * t, 0.1, b.z1 - b.z0 - 2 * t, EARTH_FLOOR, MAT.ADOBE);
+  }));
   // bridges: each deck section (an axis-aligned collider) is drawn as a plank slab turned to the bridge's heading,
   // with handrails and posts; a destroyed section takes its slab and rail with it
   for (const br of map.bridges || []) src(() => {
