@@ -30,6 +30,31 @@ export const SHARP_MORE = { phone: [[1.35, 'medium', 0], [1.2, 'medium', 0]] };
 // tests of 9 and 21 December): what costs there is passes, draws and triangles, and a third frame dearer than the two before it. `ahead`: each frame drawn as soon as
 // Safari has taken the last (main.js frame): 19 ms a frame -> 16.7, held, in the phone test of 30 December
 export const PHONE_60 = { steps: [[0.8625, 'low', 9], [0.72, 'low', 9], [0.6, 'low', 9]], keep: 2, trial: 1, start: 1, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true, ahead: true };
+// Whether 60 fps is worth aiming for on this phone when nobody asked for it by hand (Auto, main.js phone60): what its lightest step gives in play.
+// Two of the last three stretches of 20 s there under 50 fps on average and it's given up, for 30 and a fuller picture: until tomorrow the first
+// time, twice as long each time after (the phone may have been hot), 16 days at most; five minutes held clear that
+export const SIXTY = { secs: 20, least: 50, held: 300, day: 86400000, most: 16 };
+export class Sixty {
+  constructor(storage = null, id = '', now = Date.now) {
+    this.storage = storage; this.id = id; this.now = now; this.n = 0; this.until = 0; this.ms = 0; this.frames = 0; this.good = 0; this.last = [];
+    try { const v = JSON.parse(storage?.getItem('gl.sixty') || 'null'); if (v?.id === id) { this.n = v.n || 0; this.until = v.until || 0; } } catch {}
+  }
+  get off() { return this.now() < this.until; }
+  save() { try { this.storage?.setItem('gl.sixty', JSON.stringify({ id: this.id, n: this.n, until: this.until })); } catch {} }
+  // a frame of play, ms after the last; least: drawn at the lightest step, nothing being tried. True: just given up
+  frame(ms, least) {
+    if (this.off || !(ms < 1000)) return false;
+    if (!least) { if ((this.good += ms) > SIXTY.held * 1000 && this.n) { this.n = 0; this.save(); } return false; }
+    this.ms += ms; this.frames++;
+    if (this.ms < SIXTY.secs * 1000) return false;
+    const slow = this.frames * 1000 / this.ms < SIXTY.least;
+    this.good = slow ? 0 : this.good + this.ms; this.ms = this.frames = 0; this.last = [...this.last.slice(-2), slow];
+    if (this.good > SIXTY.held * 1000 && this.n) { this.n = 0; this.save(); }
+    if (this.last.filter(Boolean).length < 2) return false;
+    this.until = this.now() + SIXTY.day * Math.min(SIXTY.most, 2 ** this.n++); this.last = []; this.save();
+    return true;
+  }
+}
 // A desktop's, in the user's order: a middling size (3/4 of the budget a side: 1920x1080 of 2560x1440, 1440x810 on a 1080p
 // screen) and medium first, 60 fps held there by giving up single effects (renderer.js RELIEF), then high, then full size.
 // Low at a middling size at 30 fps is the least, for integrated graphics (floor; `enough` lets a machine that can't hold that

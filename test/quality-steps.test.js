@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { GPU_STEPS, gpuStepsFor, uselessSteps, estimateFrame, atLeast, PHONE_60 } from '../public/js/quality-steps.js';
+import { LEAN, FLOOR, CLUMPS } from '../public/js/grass.js';
+import { GPU_STEPS, gpuStepsFor, uselessSteps, estimateFrame, atLeast, PHONE_60, Sixty, SIXTY } from '../public/js/quality-steps.js';
 
 // the renderer's preset and relief tables, taken from its source (it only loads in a browser)
 const src = fs.readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');
@@ -204,7 +205,7 @@ test("a phone's 60 fps list: its own lightest level, which no other list uses, a
   for (let i = 1; i < PHONE_60.steps.length; i++) assert.ok(PHONE_60.steps[i][0] < PHONE_60.steps[i - 1][0]);
   const now = withRelief(QUALITY.low, top - 2, false, T), lean = withRelief(QUALITY.low, top, false, T);   // (the lightest of the usual list, and this one)
   assert.ok(lean.lean && lean.terrainLite);
-  const may = new Set(['lean', 'shadowEvery', 'bloomLevels', 'scaleFloor']);
+  const may = new Set(['lean', 'leanGrass', 'shadowEvery', 'bloomLevels', 'scaleFloor']);
   for (const k of new Set([...Object.keys(now), ...Object.keys(lean)])) if (!may.has(k)) assert.deepEqual(lean[k], now[k], k);   // (grass that hides, smoke, lights, how far trees are drawn: the same)
 });
 
@@ -213,4 +214,22 @@ test("the ground's pictures: painted by the ground's own shader, their programs 
   assert.match(src, /terrainBake: \[SH\.TERRAIN_VS, SH\.TERRAIN_FS, .*T_BAKE/);
   assert.match(src, /without\(PROGRAMS, \[\.\.\.BAKED,/);
   for (const u of ['uGroundC', 'uGroundN']) { assert.ok(sh.includes(u)); assert.ok(src.includes(`'${u}'`), u); }
+});
+
+test('60 fps as an iPhone\'s standard: given up where its lightest step doesn\'t hold it, tried again later, longer each time', () => {
+  const kept = {}, storage = { getItem: (k) => kept[k] ?? null, setItem: (k, v) => { kept[k] = v; } }; let t = 1e12; const now = () => t;
+  const play = (S, fps, secs, least = true) => { for (let i = 0; i < fps * secs; i++) { t += 1000 / fps; if (S.frame(1000 / fps, least)) return true; } return false; };
+  const S = new Sixty(storage, 'a', now);
+  assert.equal(play(S, 57, 1200), false); assert.equal(play(S, 40, 21), false, 'one slow stretch');
+  assert.equal(play(S, 57, 90), false); assert.equal(play(S, 35, 600, false), false, 'a heavier step says nothing');
+  assert.equal(play(S, 44, 65), true); assert.ok(S.off); assert.ok(new Sixty(storage, 'a', now).off, 'the next visit too'); assert.ok(!new Sixty(storage, 'b', now).off);
+  t += SIXTY.day * 1.01; const again = new Sixty(storage, 'a', now); assert.ok(!again.off);
+  assert.equal(play(again, 44, 65), true); t += SIXTY.day * 1.01; assert.ok(again.off, 'two days the second time'); t += SIXTY.day; assert.ok(!again.off);
+  assert.equal(play(again, 58, 400), false); assert.equal(new Sixty(storage, 'a', now).n, 0, 'held: forgotten');
+});
+
+test("a phone's lean grass: dense close by, out as far as the floor of grass it stands in for (it hides soldiers)", () => {
+  const reach = (r, n) => (r.n || n) * r.spacing / 2, far = (R, n) => Math.max(...R.map((r) => reach(r, n)));
+  assert.ok(far(LEAN.rings) >= far(FLOOR.rings, FLOOR.n)); assert.ok(LEAN.rings[0].near && LEAN.rings[0].spacing <= 0.25);
+  for (const r of LEAN.rings) assert.ok(r.geos.every((g) => CLUMPS[g]));
 });

@@ -34,6 +34,10 @@ export const RINGS = [
 // (BF.renderer.grassFloor = 0 to compare)
 export const FLOOR = { n: 64, rings: [{ spacing: 0.55, geos: ['floor'] }, { spacing: 1.2, geos: ['floorFar'], wide: true }] };
 
+// A phone's at 60 fps (renderer.js RELIEF_TOUCH, leanGrass): the dense grass close by all the same, drawn by the light program, each ring with its own
+// `n` cells a side
+export const LEAN = { rings: [{ spacing: 0.2, n: 64, near: true, geos: ['nearLo'] }, { spacing: 0.42, n: 72, geos: ['mid'], tall: 0.8 }, { spacing: 1.1, n: 72, geos: ['far'], wide: true, tall: 0.85 }] };
+
 // clumps by name (grassGeometry)
 export const CLUMPS = {
   near: { blades: 11, spread: 0.11, wMin: 0.007, wMax: 0.016, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 },
@@ -219,17 +223,17 @@ export class GrassField {
   // The rings this frame draws, with what they need worked out: called before the scene pass (switching targets inside it
   // would make a tiled GPU write the multisampled scene out and read it back). R: the renderer; c: the field's centre
   // (x, z); high: the camera's height over the ground; near / n: cells a side, the first ring's and the others'
-  prepare(R, c, { high = 0, near = 0, n = 0, floor = 0 } = {}) {
-    const lite = !(n > 0), size = lite ? floor : n;
+  prepare(R, c, { high = 0, near = 0, n = 0, floor = 0, lean = false } = {}) {
+    const lite = !(n > 0), size = lite ? floor : n; lean = lean && lite;
     this.active = null; this.baked = 0;
     if (!(size > 0) || high > GRASS_HIGH) return;
-    const gl = this.gl, defs = lite ? FLOOR.rings : RINGS, set = this.sets[lite ? 'floor' : 'field'] ||= defs.map((d) => new Ring(gl, d, d.near ? Math.max(near, T) : size));
+    const gl = this.gl, defs = lean ? LEAN.rings : lite ? FLOOR.rings : RINGS, set = this.sets[lean ? 'lean' : lite ? 'floor' : 'field'] ||= defs.map((d) => new Ring(gl, d, d.n || (d.near ? Math.max(near, T) : size)));
     // what the clumps depend on besides the ground's own textures (dirty): a map's flags, fields and palette
     const key = R.grassKey();
     if (key !== this.key) { this.key = key; this.job = null; this.deaf = !GrassField.source; this.dirty(); for (const k in this.sets) for (const r of this.sets[k]) r.list.clear(); }
     const active = []; let inner = null, P = null;
     for (const r of set) {
-      const cells = r.def.near ? near : size;
+      const cells = r.def.n || (r.def.near ? near : size);
       if (!(cells > 0)) continue;
       r.grow(cells);
       r.reach = cells * r.def.spacing / 2;

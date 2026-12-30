@@ -294,7 +294,7 @@ export const RELIEF_TOUCH = [
   // kept map, still; it's drawn again for the sun without the old one fading out under it (what moves was drawn twice then; at this
   // size a step moves an edge about a texel); what moves casts within LEAN_CAST, every other frame, the clouds taking the frames
   // between; the glow in two levels; meshes a band nearer and nothing under LEAN_PX. Soldiers and what hides them are drawn as ever
-  { lean: true, shadowEvery: 2, bloomMax: 2 },
+  { lean: true, leanGrass: true, shadowEvery: 2, bloomMax: 2 },
 ];
 const LEAN_CAST = 40, LEAN_PX = 2.2;
 export const reliefTable = (cls = deviceClass()) => (cls === 'desktop' ? RELIEF : RELIEF_TOUCH);
@@ -308,6 +308,7 @@ export function withRelief(base, level, terrainLite = false, table = reliefTable
     if (r.bloomMax) q.bloomLevels = Math.min(q.bloomLevels, r.bloomMax);
     if (r.msaaMax !== undefined) q.msaa = Math.min(q.msaa, r.msaaMax);
     if (r.lean) q.lean = true;
+    if (r.leanGrass !== undefined) q.leanGrass = r.leanGrass;
     if (r.shadowEvery) q.shadowEvery = r.lean ? r.shadowEvery : Math.max(q.shadowEvery || 1, r.shadowEvery);
     if (r.shadowMax) q.shadow = Math.min(q.shadow, r.shadowMax);
     if (r.softShadow === false) q.softShadow = false;
@@ -5029,7 +5030,7 @@ export class Renderer {
     // the grass's clumps that came into its rings, and the wind over it (grass.js)
     { const gc = f.grassCenter || cam.pos, x = gc[0], z = gc[gc.length === 2 ? 1 : 2]; this.grassFlags = f.flags;
       this.pmark('grassBake');
-      if (!sk.grass && !this.noFoliage) this.grassField.prepare(this, [x, z], { high: cam.pos[1] - this.map.heightAt(cam.pos[0], cam.pos[2]), near: sk.grassNear ? 0 : this.q.grassNear, n: this.q.grass, floor: f.overhead ? 0 : this.grassFloor ?? FLOOR.n }); }
+      if (!sk.grass && !this.noFoliage) this.grassField.prepare(this, [x, z], { high: cam.pos[1] - this.map.heightAt(cam.pos[0], cam.pos[2]), near: sk.grassNear ? 0 : this.q.grassNear, n: this.q.grass, floor: f.overhead ? 0 : this.grassFloor ?? FLOOR.n, lean: this.q.leanGrass && !sk.leanGrass }); }
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
 
     // ---- main pass ----

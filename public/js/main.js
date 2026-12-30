@@ -101,7 +101,7 @@ import { flaresAt } from '/shared/flares.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
-import { gpuStepsFor, uselessSteps, estimateFrame, GpuSeen, DrawWait, SHARP_MORE, PHONE_60 } from './quality-steps.js';
+import { gpuStepsFor, uselessSteps, estimateFrame, GpuSeen, DrawWait, SHARP_MORE, PHONE_60, Sixty } from './quality-steps.js';
 import { stateOf } from '/fieldkit/gfx/state.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
@@ -10845,9 +10845,22 @@ function addStepRun(views) {
 }
 // the GPU steps for the settings: the device class's list less the steps that buy nothing here, with what the
 // player pinned taken out of it
-// 60 fps on a phone, let float under it (quality-steps.js PHONE_60): asked for as such, whatever Auto prefers, or by Auto preferring
-// smoothness. With the preset or the size picked by hand it's those that are kept, the frames drawn ahead all the same (P.ahead)
-const phone60 = () => (settings.fpsCap === 60 || settings.fpsCap === 'auto' && settings.prefer === 'smooth') && settings.gfx === 'auto' && settings.resMode === 'auto' && deviceClass() === 'phone';
+// 60 fps on a phone, let float under it (quality-steps.js PHONE_60): asked for as such, whatever Auto prefers; by Auto preferring
+// smoothness; and by Auto's own balance on an iPhone - those two only where it holds (Sixty) and the browser allows it (its power saving's 30:
+// the fuller picture then). With the preset or the size picked by hand it's those that are kept, the frames drawn ahead all the same (P.ahead)
+let sixty = null;
+const phone60 = () => {
+  if (deviceClass() !== 'phone' || settings.gfx !== 'auto' || settings.resMode !== 'auto') return false;
+  if (settings.fpsCap !== 'auto') return settings.fpsCap === 60;
+  if (settings.prefer !== 'smooth' && !(settings.prefer === 'balanced' && /apple/i.test(qualityGpuName))) return false;
+  sixty ||= new Sixty(localStorage, `${qualityGpuName}|1`);
+  return !sixty.off && !gov?.pacer.limit;
+};
+// (another list from here on: 60 fps given up, the browser's limit met or lifted; at a moment that may take a while, the sizes and programs being others)
+function sixtyChanged() {
+  if (!gov || !renderer || gov.P.sixty === phone60() || !calmNow() || renderer.benchSync || shotTest) return;
+  const P = gpuPolicy(); renderer.maxScale = targetScale(P); gov.setPolicy(P);
+}
 function gpuPolicy() {
   const prefer = phone60() ? 'smooth' : settings.prefer;
   const fit = (i, from, to) => Math.round(i * Math.max(0, to - 1) / Math.max(1, from - 1));
@@ -10872,7 +10885,7 @@ function gpuPolicy() {
   if (prefer === 'sharp' && settings.gfx === 'auto' && settings.resMode === 'auto') steps = sharpFirst([...(SHARP_MORE[deviceClass()] || []), ...base.steps].map(noUp));
   const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n), floor: fit(base.floor, base.steps.length, n) };
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
-  P.cpuIfLate = base.cpuIfLate; P.inTurn = base.inTurn; P.ahead = base.ahead || deviceClass() === 'phone' && settings.fpsCap === 60;
+  P.sixty = phone60(); P.cpuIfLate = base.cpuIfLate; P.inTurn = base.inTurn; P.ahead = base.ahead || deviceClass() === 'phone' && settings.fpsCap === 60;
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && prefer === 'balanced') P.enough = base.enough;
   if (prefer === 'smooth') P.keep = n - 1;                                  // any step before the frame rate drops
   if (prefer === 'sharp') P.keep = Math.min(P.keep, fit(Math.round(base.steps.length * 0.45), base.steps.length, n));   // a lower rate sooner
@@ -10970,6 +10983,9 @@ function adaptResolution(dt, workMs) {
   gov?.frame(dt * 1000, gov.P?.inTurn ? workMs : drawWait.take(workMs, drawMs), { hold: (G.inGame && !G.alive) || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest, climb: !renderer.light || !!renderer.weak });
   if (G.wasLight && !renderer.light) gov?.setPolicy(gov.P);   // (the whole picture in: what the light one's frames took says nothing about it)
   G.wasLight = renderer.light;
+  if (gov?.P.sixty && sixty && settings.fpsCap === 'auto' && G.inGame && G.alive && !G.menuOpen && !G.mapOpen && !document.hidden && !renderer.light && !renderer.benchSync && !shotTest && !gov.pacer.limit
+    && sixty.frame(dt * 1000, gov.g === gov.P.steps.length - 1 && !gov.trial && !gov.probe)) note('60 fps given up');
+  if (gov) sixtyChanged();
   // a phone's targets fitted to a step down, once it's safe to allocate (targetScale)
   if (gov && fitTargets() && !renderer.benchSync && !shotTest && renderer.absScale != null && renderer.maxScale > renderer.absScale * 1.001 && calmNow()) renderer.maxScale = renderer.absScale;   // (allocated as the next frame starts: here it had cleared the one just drawn)
 }
@@ -10977,6 +10993,7 @@ function adaptResolution(dt, workMs) {
 function autoSummary() {
   if (!gov || !renderer) return '';
   const w = gov.why, limit = gov.pacer.limit ? `the browser limits it to ${Math.round(1000 / gov.pacer.limit)} fps (power saving)` : /cpu/.test(w) ? 'limited by the CPU' : /gpu|floor/.test(w) ? 'limited by the GPU' : gov.g === 0 && gov.k === 0 ? 'nothing holds it back' : 'settling';
+  if (sixty?.off && !gov.P.sixty && settings.fpsCap === 'auto' && ['balanced', 'smooth'].includes(settings.prefer) && settings.gfx === 'auto' && settings.resMode === 'auto') return `Auto: ${Math.round(gov.fps)} fps · ${renderer.w}×${renderer.h} · this phone didn't hold 60`;
   return `Auto: ${Math.round(gov.fps)} fps · ${renderer.taa && renderer.ow > renderer.w ? `${renderer.ow}×${renderer.oh} from ${renderer.w}×${renderer.h}` : `${renderer.w}×${renderer.h}`} · ${limit}`;
 }
 
