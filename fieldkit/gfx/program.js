@@ -19,6 +19,7 @@ export function checkShader(gl, sh, src) {
 // makes the driver finish each one before the next is even handed over, while checking later lets it work on them
 // all together (KHR_parallel_shader_compile, where offered) - a game's ~30 programs were a large part of startup.
 // Program.onFirstUse(program): called the first time a program is used (program.name: its key in a makePrograms table)
+const FENCE_MOST = 90000;
 export class Program {
   // head(src, defines): the full source (a shared #version / precision / common block, then the defines); by default
   // just the defines in front. later: made without a word to the driver; it compiles once start() says so, or at its first use
@@ -38,6 +39,7 @@ export class Program {
     gl.attachShader(p, this.sh[0]); gl.attachShader(p, this.sh[1]);
     gl.linkProgram(p);
     this.begun = p;
+    if (!this.tells) { this.fence = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) || null; this.fenceAt = performance.now(); }
     return this;
   }
   get p() { return this.begun || this.start().begun; }
@@ -51,14 +53,22 @@ export class Program {
     }
     this.checked = true; this.src = null;
   }
-  // whether the driver has finished compiling and linking it (KHR_parallel_shader_compile; without the extension a
-  // program counts as ready: using it just waits for it). A frame that would use one not ready yet blocks until it is,
+  // whether the browser says when a program is compiled (KHR_parallel_shader_compile)
+  get tells() { return !!(this.ksc ??= this.gl.getExtension?.('KHR_parallel_shader_compile') || false); }
+  // whether the driver has finished compiling and linking it. Where the browser doesn't say (Firefox) a fence behind the link does:
+  // asking after that waits for nothing, while asking for the program itself, or for anything else the graphics must answer, stops the page
+  // until all that's queued is built - a laptop's page stood still for 33 s so, every program taken for ready at once. (No
+  // fence to be had, or none come through in FENCE_MOST: it counts as ready, and using it waits.) A frame that would use one not ready yet blocks until it is,
   // so a page can draw something lighter meanwhile and keep its menus and input live.
   ready() {
     if (this.checked) return true;
     if (!this.begun) return false;
-    const ext = (this.ksc ??= this.gl.getExtension('KHR_parallel_shader_compile') || false);
-    return !ext || !!this.gl.getProgramParameter(this.p, ext.COMPLETION_STATUS_KHR);
+    const gl = this.gl;
+    if (this.tells) return !!gl.getProgramParameter(this.p, this.ksc.COMPLETION_STATUS_KHR);
+    if (!this.fence) return true;
+    if (!gl.isContextLost?.() && performance.now() - this.fenceAt < FENCE_MOST && gl.getSyncParameter(this.fence, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
+    gl.deleteSync(this.fence); this.fence = null;
+    return true;
   }
   use() {
     if (!this.used) { this.used = true; Program.onFirstUse?.(this); }   // (a game can note it: a first draw is when a driver may build the pipeline)

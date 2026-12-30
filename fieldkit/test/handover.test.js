@@ -74,3 +74,16 @@ test('whenEarlyReady tells how long it waited, nothing under way at once', async
   const { whenEarlyReady } = await import('../gfx/program.js'), w = await whenEarlyReady();
   assert.equal(w.late, false); assert.equal(w.polls, 1); assert.ok(w.ms < 100 && w.asked <= w.ms + 1);
 });
+
+test('Program.ready where the browser says nothing of a program (Firefox): a fence behind the link tells, and nothing is asked that would wait', async () => {
+  const { Program } = await import('../gfx/program.js');
+  const gl = { VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, SYNC_GPU_COMMANDS_COMPLETE: 3, SYNC_STATUS: 4, SIGNALED: 5, LINK_STATUS: 6, made: [], asked: 0, gone: 0,
+    getExtension: () => null, createProgram: () => ({}), createShader: () => ({}), shaderSource() {}, compileShader() {}, attachShader() {}, linkProgram() { gl.made.push('link'); },
+    fenceSync() { gl.made.push('fence'); return gl.sync = { in: false }; }, getSyncParameter: (s) => (s.in ? 5 : 0), deleteSync() { gl.gone++; }, getProgramParameter() { gl.asked++; return true; } };
+  const p = new Program(gl, 'v', 'f', '', undefined, true);
+  assert.equal(p.ready(), false, 'not handed over yet');
+  p.start(); assert.deepEqual(gl.made, ['link', 'fence']); assert.equal(p.ready(), false); assert.equal(gl.asked, 0);
+  gl.sync.in = true; assert.equal(p.ready(), true); assert.equal(p.ready(), true); assert.equal(gl.gone, 1); assert.equal(gl.asked, 0);
+  const q = new Program({ ...gl, fenceSync: undefined }, 'v', 'f'); assert.equal(q.ready(), true, 'no fence: as before, its use waits');
+  const lost = new Program({ ...gl, isContextLost: () => true }, 'v', 'f'); assert.equal(lost.ready(), true);
+});

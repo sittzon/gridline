@@ -27,8 +27,9 @@ const PHONE = [
 export const SHARP_MORE = { phone: [[1.35, 'medium', 0], [1.2, 'medium', 0]] };
 // A phone's for 60 fps (Auto preferring smoothness, the rate held at 60 and let float under it): the lightest level, `lean`, made for
 // even frames - an iPhone 12 mini's took ~19 ms at 1218x563 on the lightest of PHONE's, and a quarter of the pixels saved it 5 of 28 (its
-// tests of 9 and 21 December): what costs there is passes, draws and triangles, and a third frame dearer than the two before it
-export const PHONE_60 = { steps: [[0.8625, 'low', 9], [0.72, 'low', 9], [0.6, 'low', 9]], keep: 2, trial: 1, start: 1, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true };
+// tests of 9 and 21 December): what costs there is passes, draws and triangles, and a third frame dearer than the two before it. `ahead`: each frame drawn as soon as
+// Safari has taken the last (main.js frame): 19 ms a frame -> 16.7, held, in the phone test of 30 December
+export const PHONE_60 = { steps: [[0.8625, 'low', 9], [0.72, 'low', 9], [0.6, 'low', 9]], keep: 2, trial: 1, start: 1, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true, ahead: true };
 // A desktop's, in the user's order: a middling size (3/4 of the budget a side: 1920x1080 of 2560x1440, 1440x810 on a 1080p
 // screen) and medium first, 60 fps held there by giving up single effects (renderer.js RELIEF), then high, then full size.
 // Low at a middling size at 30 fps is the least, for integrated graphics (floor; `enough` lets a machine that can't hold that

@@ -765,9 +765,14 @@ const LIGHT_OVER = 15000;
 // SOON: what the first picture does without there, begun as it's being made: the soldiers' and vehicles' programs, 2.5 s of compiling that all else had waited
 // behind, have nothing to draw till the models are down (whenIn), and the flags, panes and particles come a moment later (lacking)
 const SOON = ['flag', 'flagD', 'sheet', 'skin', 'skinD', 'part', 'glass'];
+// Firefox says nothing of a program being ready, builds them one after another, and what's drawn meanwhile waits behind them (Program.ready): there
+// the title waits for all the first picture draws with, SOON too, the rest is begun once that is up and off live play alone, one at a time -
+// and on Intel's integrated graphics where the first lot took over STAY_LIGHT ms the light picture stays, under Auto: each program of the full one
+// had stopped such a laptop's title for seconds (7.7 for the light cones), for a picture it has no time to draw. REST: what the light one uses now and then
+const oneByOne = (gl) => !gl.getExtension('KHR_parallel_shader_compile') && !hidesUnseen(gl), STAY_LIGHT = 12000, REST = ['rain', 'decal', 'lens'];
 const atOnce = (gl) => (d3d(gl) ? clamp((navigator.hardwareConcurrency || 4) >> 1, 2, 6) : 0);
 const LONGEST = ['terrainLite', 'water', 'terrainPlain', 'boxLite', 'comp', 'tree', 'groundGen'];   // (1.1 s down to 0.7 on that PC, no other over 0.4)
-const lots = (gl) => (hidesUnseen(gl) ? null : { beside: atOnce(gl), first: d3d(gl) ? [...LONGEST, ...LIGHT.filter((k) => !LONGEST.includes(k) && !SOON.includes(k))] : LIGHT, then: [...(d3d(gl) ? SOON : []), 'box', ...PARTS, 'terrain', ...(deviceClass() === 'desktop' ? FIRST_DESKTOP : [])] });
+const lots = (gl) => (hidesUnseen(gl) ? null : { beside: atOnce(gl), first: d3d(gl) ? [...LONGEST, ...LIGHT.filter((k) => !LONGEST.includes(k) && (oneByOne(gl) || !SOON.includes(k)))] : LIGHT, then: [...(d3d(gl) ? SOON : []), 'box', ...PARTS, 'terrain', ...(deviceClass() === 'desktop' ? FIRST_DESKTOP : [])] });
 // (`all`: every one at once - the graphics made again in the middle of a match, whose next frame uses most of them; but a phone's still not those it never draws with)
 export const startShaders = (canvas, all = false, wait = null) => startPrograms(canvas, programTable, { head: SH.withHead, wait, lots: all ? null : lots, later: all ? (name) => LANDS.includes(name) || deviceClass() !== 'desktop' && NOT_ON_PHONES.includes(name) : laterShader });
 export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)
@@ -929,6 +934,7 @@ export class Renderer {
     this.beside = d3d(gl); this.many = atOnce(gl) || 2; this.own = ownLand(gl);   // (many: programs compiling at a time off live play; own: the ground made for each land)
     this.lacks = true;   // (some passes' programs may not be in yet: lacking)
     this.light = !!this.hand?.slow;   // (drawn light until the rest of the programs are in: see LIGHT)
+    this.oneByOne = oneByOne(gl); this.weak = this.oneByOne && this.light && this.hand.moved - this.hand.t0 > STAY_LIGHT && simpleGroundFor(deviceClass(), gpuString(gl));   // (weak: the light picture stays, under Auto)
     {   // (everything drawn with box goes by the table)
       const P = this.programs, lite = P.boxLite; this.fuller = Object.fromEntries((this.beside ? [...SOON, ...FULLER] : FULLER).filter((k) => P[k]).map((k) => [k, P[k]]));   // (what the light picture lacks)
       delete P.boxLite;
@@ -1044,6 +1050,9 @@ export class Renderer {
   // Where the page stands still while one compiles (hand.held) only off live play (`calm`), one at a time, what the light picture lacks first
   moreShaders(all = false, calm = true) {
     this.landPrograms();
+    const alone = this.oneByOne || !!this.hand?.held;
+    if (this.oneByOne && !all && (!this.shown || !calm)) return;
+    if (this.weak && this.titleLight && !all) { startNext(Object.fromEntries(REST.map((k) => [k, this.programs[k]])), 1); return; }
     if (this.light) {
       // (each first draw and the targets made again are a stop of their own: off live play, or once they've been ready LIGHT_OVER ms)
       // Off live play each has been drawn with once before, a frame each (prewarm): all in the first whole frame, that took a second
@@ -1054,13 +1063,13 @@ export class Renderer {
       if (all.every(here)) { this.light = false; this.applyQuality(); }
       this.toCome = ground ? { ground, ...this.fuller } : this.fuller;   // (the ground first: the longest)
     }
-    if (this.hand?.held && !calm) return;
+    if (alone && !calm) return;
     if (this._allBegun) {
       if (this.ahead && !startNext(this.ahead, 1)) this.ahead = null;
       if (this.needsLite()) for (const k of LITES) { const p = this.programs[k]; if (p && !p.begun) { p.start(); break; } }
       return;
     }
-    const most = this.hand?.held ? 1 : calm ? this.many : 2;
+    const most = alone ? 1 : calm ? this.many : 2;
     if (this.light) { startNext(this.toCome, !this.shown && this.beside ? 2 : most); return; }   // (the first picture still to come: its own work wants the others)
     // (beside the page, the ground without the lamps last: it saves a GTX 1080 0.1-0.2 ms a frame, and is 3 s of compiling)
     this._wanted ||= this.beside ? { ...without(this.programs, this.own ? [...LANDS, 'terrainLite'] : LANDS), terrainNL: this.programs.terrainNL } : deviceClass() === 'desktop' ? this.programs : without(this.programs, NOT_ON_PHONES);

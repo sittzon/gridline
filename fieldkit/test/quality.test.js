@@ -408,6 +408,16 @@ test('governor: a better step whose measured frame leaves nothing over is not cl
   assert.equal(best(true), 2, 'measured, it stays where a fight has room');
 });
 
+test('governor: drawn ahead (P.ahead), the page\'s work and the GPU\'s go on side by side and a step is judged by the GPU alone', () => {
+  const phone = { cls: 'phone', hz: 60, out: 0.1, cpu: () => 4, gpu: (s) => 14 * s * s };   // (60 fps: 14 ms at the best step, 9 at the last)
+  const best = (ahead) => {
+    const G = gov({ device: 'phone', policy: { steps: [[1, 0], [0.8, 0]], keep: 1, trial: 1, start: 1, inTurn: true, ahead }, pins: () => ({ fps: 60 }) }); G.gpuFrame = (i) => phone.gpu(G.P.steps[i][0]);
+    let top = 99; run(phone, G, 120, () => { top = Math.min(top, G.g); });
+    return top;
+  };
+  assert.equal(best(false), 1, 'one after the other they fill the slot'); assert.equal(best(true), 0);
+});
+
 test('pacer: held on the display\'s refreshes, a phone\'s frames reach the screen two refreshes apart', () => {
   // Safari on an iPhone, 60 Hz at 30 fps: after a drawn frame the next callback comes at the next refresh, or as soon as the
   // frame is handed on if that's later; after one turned away, at the next refresh. A frame shows at the first refresh after it's done.

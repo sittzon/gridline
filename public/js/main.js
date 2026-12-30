@@ -7651,23 +7651,19 @@ addressTest('frametest', 'FRAME TEST', (played) => {
   }, 20);
 });
 // ---------------- the phone test (BF.phoneTest(), or ?phonetest in the address: once, 6 s after deploying) ---------
-// Why an iPhone 12 mini stays at ~47 fps with a frame it draws in ~9 ms back to back and ~3.5 ms of the page's own work, at any
+// Why an iPhone 12 mini stayed at ~47 fps with a frame it draws in ~9 ms back to back and ~3.5 ms of the page's own work, at any
 // picture size: the browser takes the steps of a frame one after another, or the chips slow down as they wait for each other. At
 // the lightest step (PHONE_60's), in a view of its own, frames running free:
 //   normal, normal2    as in play, first and last in the list: how far apart they come is the noise
 //   early              the GPU given each pass as it's called for (stateOf(gl).eager)
-//   ahead, aheadEarly  a frame worked out and drawn right after the browser has taken the last one, not when it asks for the next (frameAhead)
+//   ahead, aheadEarly  a frame worked out and drawn right after the browser has taken the last one, not when it asks for the next (drawAhead)
 //   sharp, sharpEarly  at 1218x563 in place of 848x391: what pixels cost
 //   twice              the frame drawn twice: what a whole frame costs once everything is under way
 //   spin               the page kept busy 4 ms more, and
 //   busy               the GPU given ~2 ms more: where the frames don't grow by it, the chip had been waiting or running slowly
+// 30 December: normal 18.5-19 ms, early 17.9, ahead 16.7 (every refresh), sharp 22.6, twice 24.7, spin 21.5, busy 22.9 - one after another it is
 const PHONE_TEST = ['normal', 'early', 'ahead', 'aheadEarly', 'sharp', 'sharpEarly', 'twice', 'spin', 'busy', 'normal2'];
 const PHONE_SPIN = 4, PHONE_LOAD = 400;
-let frameAhead = false, aheadPort = null;   // (frame: drawn in a task of its own after the browser's callback)
-function drawAhead(now) {
-  if (!aheadPort) { const c = new MessageChannel(); c.port1.onmessage = (e) => frameNow(e.data); aheadPort = c.port2; }
-  aheadPort.postMessage(now);
-}
 // work for the GPU that shows nowhere: a small target gone over `n` steps a pixel
 function gpuLoad() {
   const gl = renderer.gl, sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); return x; };
@@ -7687,14 +7683,14 @@ function gpuLoad() {
 }
 async function runPhoneTest({ secs = 2.5, warm = 0.6, rounds = 2, rest = 0.2, progress = null, fixed = false } = {}) {
   testReady();
-  const [scale, preset, relief] = PHONE_60.steps[PHONE_60.steps.length - 1], big = PHONE_60.steps[0][0], got = noFrames(PHONE_TEST), sizes = {}, gl = renderer.gl;
+  const [scale, preset, relief] = PHONE_60.steps[PHONE_60.steps.length - 1], big = PHONE_60.steps[0][0], got = noFrames(PHONE_TEST), sizes = {}, A = drawAhead;
   shotTest = { part: null, free: true };   // (Auto stands by from here on)
   const spot = fixed ? await testSpot('meadow').catch((e) => { shotTest = null; throw e; }) : null, unstage = spot ? stageTest(spot) : null;
   let load = null;
   const size = (k) => { if (renderer.absScale !== k) { renderer.absScale = k; if (renderer.maxScale < k) renderer.maxScale = k; renderer.resize(); } };
   const set = (c) => {
     size(/^sharp/.test(c) ? big : scale); sizes[c] = `${renderer.w}x${renderer.h}`;
-    stateOf(gl).eager = /early/i.test(c); frameAhead = /^ahead/.test(c); renderer.benchRepeat = c === 'twice' ? 2 : 1;
+    A.test = { ahead: /^ahead/.test(c), early: /early/i.test(c) }; renderer.benchRepeat = c === 'twice' ? 2 : 1;
   };
   try {
     load = gpuLoad();
@@ -7706,7 +7702,7 @@ async function runPhoneTest({ secs = 2.5, warm = 0.6, rounds = 2, rest = 0.2, pr
       if (c === 'spin') { const t = performance.now(); while (performance.now() - t < PHONE_SPIN); }
     } });
   } finally {
-    set('normal'); load?.end(); unstage?.(); shotTest = null;
+    set('normal'); A.test = null; load?.end(); unstage?.(); shotTest = null;
     if (gov) { renderer.maxScale = targetScale(gpuPolicy()); gov.apply(gov.state); } renderer.resize();
   }
   return { sizes, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset, relief, ground: !!renderer.ground?.whole, spot: spotInfo(spot), parts: Object.fromEntries(PHONE_TEST.map((c) => [c, frameStat(got[c])])) };
@@ -8187,7 +8183,20 @@ function gpuProbe({ frames = 6, warm = 2, repeat = 4, timeout = 4000 } = {}) {
 // browser and the GPU
 function frame(now) {
   requestAnimationFrame(frame);
-  if (frameAhead) drawAhead(now); else frameNow(now);
+  const A = drawAhead, on = A.test ? A.test.ahead : aheadNow();
+  if (renderer) stateOf(renderer.gl).eager = A.test ? A.test.early : on;
+  if (A.waiting) return;   // (the last one is still to be drawn)
+  if (on) A(now); else frameNow(now);
+}
+// Drawn ahead: Safari on an iPhone takes a frame's steps one after another - the page's work, its own handing over, the GPU -
+// and asks for the next once all are done, so ~12 ms of work came out as frames of 19-21. Worked out and drawn in a task right after
+// the browser has taken the last one, a frame is under way while that is shown, and is there when it asks. What the 60 fps list
+// asks for (PHONE_60's `ahead`), on the title too once the poster's gone; the GPU given each pass as it's called for with it
+const aheadNow = () => !!(gov?.P?.ahead && renderer?.apple && G.posterGone && !renderer.benchSync);
+function drawAhead(now) {
+  const A = drawAhead;
+  if (!A.port) { const c = new MessageChannel(); c.port1.onmessage = (e) => { A.waiting = false; frameNow(e.data); }; A.port = c.port2; }
+  A.waiting = true; A.port.postMessage(now);
 }
 function frameNow(now) {
   const t0 = performance.now(), tl = telLive;
@@ -8244,8 +8253,9 @@ function restBehindPoster(f) {
 // first time: only those reported compiled, never a frame blocked on one still compiling; cheap once all are warm (programs made
 // later join them)
 function warmShaders(calm) {
+  if (renderer.oneByOne && calm && renderer.prewarm(true)) return;   // (first what is in, then the next: asked for anything while that is being built, the page stops: Firefox)
   renderer.moreShaders(false, calm);
-  if (calm) renderer.prewarm(true);
+  if (calm && !renderer.oneByOne) renderer.prewarm(true);
 }
 // What the first frame would otherwise do on top of drawing, done in the frames before it that only wait for the shaders: the clouds'
 // shadow, then a house's daylight a frame
@@ -10860,7 +10870,7 @@ function gpuPolicy() {
   if (settings.prefer === 'sharp' && settings.gfx === 'auto' && settings.resMode === 'auto') steps = sharpFirst([...(SHARP_MORE[deviceClass()] || []), ...base.steps].map(noUp));
   const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n), floor: fit(base.floor, base.steps.length, n) };
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
-  P.cpuIfLate = base.cpuIfLate; P.inTurn = base.inTurn;
+  P.cpuIfLate = base.cpuIfLate; P.inTurn = base.inTurn; P.ahead = base.ahead;
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && settings.prefer === 'balanced') P.enough = base.enough;
   if (settings.prefer === 'smooth') P.keep = n - 1;                                  // any step before the frame rate drops
   if (settings.prefer === 'sharp') P.keep = Math.min(P.keep, fit(Math.round(base.steps.length * 0.45), base.steps.length, n));   // a lower rate sooner
@@ -10906,7 +10916,7 @@ function startGovernor() {
     safe: () => !G.inGame || calmNow(),   // (not while the killcam is watched)
     gpuFrame: gpuFrameHere,
     pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : phone60() ? 60 : null }),
-    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${{ desktop: 4, phone: 5 }[device] || 2}` }),   // (a number for each list: the desktop's got TAA at 3 and its middle at 4, the phone's medium at 1218x563 at 4)
+    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${{ desktop: 4, phone: 5 }[device] || 2}${phone60() ? 'ahead' : ''}` }),   // (a number for each list: the desktop's got TAA at 3 and its middle at 4, the phone's medium at 1218x563 at 4)
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
     // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
     onExternal: (fps) => {
@@ -12343,7 +12353,7 @@ boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(
 var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   scenery: () => sceneryChoice(),
   // the graphics dials the player set by hand (Auto's own choices are in gov and preset): a phone at one step for minutes had to be guessed at
-  pinned: () => ({ ...(settings.gfx !== 'auto' ? { gfx: settings.gfx } : {}), ...(settings.fpsCap !== 'auto' ? { fps: settings.fpsCap } : {}), ...(settings.resMode !== 'auto' ? { res: settings.resMode } : {}), ...(settings.prefer !== 'balanced' ? { prefer: settings.prefer } : {}) }),
+  pinned: () => ({ ...(settings.gfx !== 'auto' ? { gfx: settings.gfx } : {}), ...(settings.fpsCap !== 'auto' ? { fps: settings.fpsCap } : {}), ...(settings.resMode !== 'auto' ? { res: settings.resMode } : {}), ...(settings.prefer !== 'balanced' ? { prefer: settings.prefer } : {}), ...(aheadNow() ? { ahead: true } : {}) }),
   ready: () => !!(renderer && map && fx && gov), busy: () => prof.on || !!G.benchHook || !!G.benching || !!window.BF?.camOverride || !!window.BF?.watch?.last?.running,
   renderer: () => renderer, gov: () => gov, cpuLevel: () => cpu.level, gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass, protocol: PROTOCOL_VERSION,
   watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),

@@ -28,7 +28,8 @@
 // P.enough: a share of the time. The picture at policy.keep is worth a few late frames: at the slowest rate the steps past it are
 // taken only once more than that share of the last five seconds was lost (or frames take half as long again), the page's
 // own work going down before them, and a climb back as far as keep is judged by the same measure.
-// P.inTurn: the device has one frame under way at a time (Safari on an iPhone), so the page's work adds to the GPU's.
+// P.inTurn: the device has one frame under way at a time (Safari on an iPhone), so the page's work adds to the GPU's. P.ahead: but the game
+// draws each frame as soon as the last is handed on, so the two go on side by side after all.
 // P.floor: at the slowest rate the steps P.enough guards start past this one, further down than P.keep (which is then for the
 // faster rates alone): a machine whose least at the slowest rate is a lighter picture than its least at the others. A rate the
 // player set is the slowest there is: its picture goes past P.keep rather than its frames come late for good.
@@ -71,6 +72,7 @@ export class QualityGovernor {
   get now() { return this.clock(); }
   get fps() { return this.pacer.tiers()[Math.min(this.k, this.pacer.tiers().length - 1)]; }
   get slot() { return 1000 / this.fps; }
+  get adds() { return !!this.P.inTurn && !this.P.ahead; }   // (the page's work on top of the GPU's)
   // A game may reserve CPU headroom at minimum graphics detail. The temporary GPU probe changes graphics alone.
   get cpuFloor() { return (this.probe?.g ?? this.g) === this.P.steps.length - 1 ? Math.min(this.cpuMax, this.P.cpuAtGpuFloor ?? 0) : 0; }
   // the browser's own cap on callbacks, if the last window of them shows one: every interval but the odd one at
@@ -368,7 +370,7 @@ export class QualityGovernor {
       // tried 60 fps again and again, each time a second of late frames)
       const gm = this.gpuFrame?.(pins.gpu != null ? this.g : Math.max(this.g, this.P.trial ?? 0)) ?? null;
       // (but asked for all the same now and then: a GPU clocked down at the slower rate takes longer over a frame than it would at the faster)
-      if (gm != null && gm + (this.P.inTurn ? w.work : 0) > faster * 0.85 && now - (this.triedRate ??= now) < RATE_WAIT / 2) this.next.rate = now + 20000;
+      if (gm != null && gm + (this.adds ? w.work : 0) > faster * 0.85 && now - (this.triedRate ??= now) < RATE_WAIT / 2) this.next.rate = now + 20000;
       else if (w.work * (1 - this.cpuGain) ** spare < faster * 0.8) {
         this.triedRate = now; this.stood[this.k] = this.g;
         return begin('rate', 4, 'headroom for a faster rate', () => {
@@ -387,7 +389,7 @@ export class QualityGovernor {
       // quiet, 29 of its 33 ms gone, and the first explosions two seconds later came at 5 frames a second. One frame at a time, a
       // fifth of the slot stays free: past it frames miss the refresh they're for now and then, see Pacer.gate)
       const gm = this.gpuFrame?.(this.g - 1) ?? null;
-      if (gm != null && gm + (this.P.inTurn ? w.work : 0) > slot * (this.P.enough && last && this.g > this.floorStep ? 1 : this.P.inTurn ? 0.8 : 0.9)) { this.next['g' + this.g] = now + 20000; return; }
+      if (gm != null && gm + (this.adds ? w.work : 0) > slot * (this.P.enough && last && this.g > this.floorStep ? 1 : this.adds ? 0.8 : 0.9)) { this.next['g' + this.g] = now + 20000; return; }
       const waited = now - (this.allocSince ??= now);
       if (!this.P.alloc?.[this.g - 1] || this.safe() || waited > 20000) {
         const held = this.holds(this.g - 1);
