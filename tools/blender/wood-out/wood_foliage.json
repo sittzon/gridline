@@ -1,0 +1,30 @@
+{
+ "beech_a": {
+  "levels": [
+   {
+    "offset": 0,
+    "vertices": 4200
+   },
+   {
+    "offset": 42000,
+    "vertices": 450
+   }
+  ],
+  "height": 16.275,
+  "radius": 3.495
+ },
+ "fern_a": {
+  "levels": [
+   {
+    "offset": 46500,
+    "vertices": 480
+   },
+   {
+    "offset": 51300,
+    "vertices": 84
+   }
+  ],
+  "height": 0.482,
+  "radius": 0.591
+ }
+}

@@ -13,6 +13,7 @@ args = sys.argv[sys.argv.index('--') + 1:]
 def opt(n, v): return type(v)(args[args.index(n) + 1]) if n in args else v
 SIZE, SCALE, ANGLE, PAD = opt('--size', 2048), (1.0, 0.36, 0.14), 50, 2   # (PAD: texels round an island)
 LIT = {'lamp': 'lamps', 'redlens': 'tail'}   # what isn't on the sheet, by material: its mesh (a vehicle's own: LIT in its script, as DENS and MAIN)
+SMOOTH = 38   # an edge that turns further is a hard one, degrees (SMOOTH in the script: 180 for what has grown)
 MAIN = 'hull'   # the joint that stands on the ground (or a tuple of them: two vehicles on one sheet, the second's joints named SECOND + ...)
 DENS = {'dark': 0.25, 'wheel': 1.15, 'sprocket': 1.0, 'link': 1.35, 'barrel': 0.85}   # how fine on the sheet, against the rest
 
@@ -91,7 +92,7 @@ def mesh(name, P, idx):
         p = P[i]; base[i] = (n, len(fs)); v = p['v']; vs.append(np.stack([v[:, 0], -v[:, 2], v[:, 1]], 1)); fs += [tuple(k + n for k in f) for f in p['f']]; part += [i] * len(p['f']); n += len(v)
     me = bpy.data.meshes.new(name); me.from_pydata(np.concatenate(vs).tolist(), [], fs); me.update()
     me.attributes.new('part', 'INT', 'FACE').data.foreach_set('value', part); me.attributes.new('twin', 'INT', 'FACE').data.foreach_set('value', [int(P[i]['twin'] is not None) for i in part])
-    me.uv_layers.new(name='sheet'); me.shade_smooth(); me.set_sharp_from_angle(angle=math.radians(38))
+    me.uv_layers.new(name='sheet'); me.shade_smooth(); me.set_sharp_from_angle(angle=math.radians(SMOOTH))
     ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob); return ob, base
 
 def dirs(n):   # evenly over the sphere
@@ -244,8 +245,8 @@ def select(obs):
     bpy.context.view_layer.objects.active = obs[0]
 
 def main():
-    global LIT, MAIN
-    T = importlib.import_module(opt('--module', 'tank')); near = getattr(T, 'NEAR', None); LIT, MAIN = getattr(T, 'LIT', LIT), getattr(T, 'MAIN', MAIN); MAIN = (MAIN,) if isinstance(MAIN, str) else MAIN; two = getattr(T, 'SECOND', None); DENS.update(getattr(T, 'DENS', {})); kit.ROUND, kit.CAPS = getattr(T, 'ROUND', 1.0), getattr(T, 'CAPS', 0.0); bpy.ops.wm.read_factory_settings(use_empty=True); t0 = time.time(); obs, info, uvs, whole = [], {}, {}, {}
+    global LIT, MAIN, SMOOTH
+    T = importlib.import_module(opt('--module', 'tank')); near = getattr(T, 'NEAR', None); LIT, MAIN = getattr(T, 'LIT', LIT), getattr(T, 'MAIN', MAIN); SMOOTH = getattr(T, 'SMOOTH', SMOOTH); MAIN = (MAIN,) if isinstance(MAIN, str) else MAIN; two = getattr(T, 'SECOND', None); DENS.update(getattr(T, 'DENS', {})); kit.ROUND, kit.CAPS = getattr(T, 'ROUND', 1.0), getattr(T, 'CAPS', 0.0); bpy.ops.wm.read_factory_settings(use_empty=True); t0 = time.time(); obs, info, uvs, whole = [], {}, {}, {}
     AXIS = getattr(T, 'MIRROR', 0)
     for q in (0, 1, 2):
         P = level(T, q); gone = cull(P, q, getattr(T, 'ROOMS', {}), AXIS); print(f'L{q}: {gone} faces nobody sees left out', flush=True)
