@@ -40,6 +40,7 @@ import { TORN, brokenOf, fine, tearsOf, tornSides, wallColour, wallsOf } from '.
 import { woodPlan, mistNow, woodFloor, cratered } from './wood.js';
 import { WoodField, WOOD_PROGRAMS } from './woodfield.js';
 import { CragField, CRAG_PROGRAMS } from './cragfield.js';
+import { TrenchField, MUD_PROGRAMS } from './trenchfield.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
@@ -686,6 +687,7 @@ export const PROGRAMS = {
   grassGust: [SH.FS_TRI_VS, SH.GRASS_GUST_FS],
   treeV: [SH.TREE_VS, SH.TREE_FS, '#define VEL\n'], grassV: [SH.GRASS_VS, SH.GRASS_FS, '#define VEL\n'],   // what sways, writing its own motion for TAA (velOn)
   // a detailed wood's trees (woodfield.js), made only on a map that has one
+  mud: [SH.CRAG_VS, SH.MUD_FS], mudD: [SH.CRAG_VS, SH.DEPTH_FS],   // the trenches' (trenchfield.js), on a map that has them
   crag: [SH.CRAG_VS, SH.CRAG_FS], cragD: [SH.CRAG_VS, SH.DEPTH_FS],   // the outcrops' (cragfield.js), on a map that has them
   treeW: [SH.TREE_VS, SH.TREE_FS, WOOD], treeWD: [SH.TREE_VS, SH.TREE_FS, WOOD + SHADOW], treeWV: [SH.TREE_VS, SH.TREE_FS, WOOD + '#define VEL\n'], treeWBake: [SH.TREE_VS, SH.TREE_FS, WOOD + '#define BAKE\n'],
   grassLite: [SH.GRASS_VS, SH.GRASS_FS, '#define G_LITE\n'],   // the low preset's floor of grass (grass.js FLOOR): the cover's every rule, fewer looks
@@ -745,13 +747,13 @@ const without = (table, names) => Object.fromEntries(Object.entries(table).filte
 // The programs that are mostly noise take it from a table on Direct3D (NOISE_T in shaders.js), whose compiler works through every hash
 // written out: on the GTX 1080 PC box took 15.5 s in place of 29.4, terrain 6.2 for 11.6, terrainLite 3.7 for 6.0, sheet 0.8 for 1.2
 const PARTS = SH.BOX_PARTS.map((_, i) => `box${i + 1}`), d3d = (gl) => /Direct3D/i.test(gpuString(gl));
-const TABLED = [...PARTS, 'boxLite', 'terrain', 'terrainLite', 'terrainPlain', 'terrainNL', 'terrainLiteNL', 'skin', 'water', 'sheet', 'crag'], TABLE_DEF = '#define NOISE_T\n';
+const TABLED = [...PARTS, 'boxLite', 'terrain', 'terrainLite', 'terrainPlain', 'terrainNL', 'terrainLiteNL', 'skin', 'water', 'sheet', 'crag', 'mud'], TABLE_DEF = '#define NOISE_T\n';
 // There the first ground is a plain one of its own (terrainPlain, 1 s on that PC), and the full and the simple one are made for the map's land
 // alone (landPrograms: 6.2 -> 4.2 s), any land's only for the level editor's overlays
 const TOOLS = typeof document !== 'undefined' && document.querySelector?.('meta[name="gl-music"]')?.content === 'off', ownLand = (gl) => !TOOLS && d3d(gl);
 const tabled = (gl, T) => (d3d(gl) ? Object.fromEntries(Object.entries(T).map(([k, v]) => [k, TABLED.includes(k) ? [v[0], v[1], (v[2] || '') + TABLE_DEF] : v])) : T);
 const programTable = (gl) => {
-  const own = tabled(gl, without(PROGRAMS, [...BAKED, ...WOOD_PROGRAMS, ...CRAG_PROGRAMS, ...(hidesUnseen(gl) ? ['boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS), ...(ownLand(gl) ? ['terrain', 'terrainLite'] : ['terrainPlain'])]));
+  const own = tabled(gl, without(PROGRAMS, [...BAKED, ...WOOD_PROGRAMS, ...CRAG_PROGRAMS, ...MUD_PROGRAMS, ...(hidesUnseen(gl) ? ['boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS), ...(ownLand(gl) ? ['terrain', 'terrainLite'] : ['terrainPlain'])]));
   return gpuStepsFor(deviceClass(), gpuString(gl)).steps.some((st) => st[4]) ? own : without(own, SWAY);
 };
 // What the title's first picture draws with, handed over at page load; the rest once it's up (Renderer.moreShaders), so the wait for
@@ -1679,9 +1681,9 @@ export class Renderer {
     this.shapeFar = [];   // the mesh a full or middle one casts its shadow with, its far one, by shape id (drawShapesLow)
     this.shapeRadius = [];   // a mesh shape's reach from its origin, by shape id (main.js culls still instances with it)
     const pillow = (g) => ({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 });
-    this.staticBags = mkBoxVAO(4000, 1, null, pillow(pillowGeometry()));
+    this.pillow = pillow(pillowGeometry()); this.staticBags = mkBoxVAO(4000, 1, null, this.pillow);
     const lowPillow = pillow(pillowGeometry(6, 4));
-    this.staticBagsLo = mkBoxVAO(4000, 1, null, lowPillow);
+    this.staticBagsLo = mkBoxVAO(4000, 1, null, lowPillow); this.lowPillow = lowPillow;
     // far off, a sandbag wall's segment is drawn as its plain box (the low preset's look: the bags painted on by the box
     // shader) instead of its bags: from an HQ or a hilltop 650-1160 bags of 48 triangles stood over BAG_FAR off
     this.staticBagBoxes = mkBoxVAO(2000);
@@ -1882,7 +1884,7 @@ export class Renderer {
     const gl = this.gl;
     this.treeByBox = new Map(this.map.trees.map((t) => [t.boxId, t]));
     for (const group of this.foliage) group.list = [];
-    this.planWood(); this.planCrags();
+    this.planWood(); this.planCrags(); this.planMud();
     for (const t of this.map.trees) (this.wood?.groupOf(t) || this.foliage[t.type]).list.push(t);
     for (const t of this.map.skirt?.trees || []) this.foliage[t.type].list.push(t);   // (the land beyond the combat area: drawn, never hit)
     for (const b of this.map.bushes) (this.wood?.groupOf(b) || this.foliage[3]).list.push(b);
@@ -2072,11 +2074,14 @@ export class Renderer {
   }
   // the terrain programs read the float heights on unit 8 (bound for every draw with them: a sampler left on unit 0
   // would meet the shadow map, a compare texture, or the target the shadow pass draws into)
-  bindHeightF(p) { const gl = this.gl; gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.heightTexF); gl.activeTexture(gl.TEXTURE0); p.i('uHeightF', 8).v4('uSmooth', ZERO4); }
+  bindHeightF(p) { const gl = this.gl; gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.heightTexF); gl.activeTexture(gl.TEXTURE0); p.i('uHeightF', 8).v4('uSmooth', ZERO4).i('uDugN', 0); }
+  // where the smooth patch keeps to the ground's own triangles: the trenches and shell holes
+  dugOf() { const m = this.map; if (this.dug?.map !== m) this.dug = { map: m, list: new Float32Array([...(m.trenches || []).map((t) => [t.x, t.z, t.r + 3]), ...(m.shellHoles || []).map((h) => [h.x, h.z, h.r * 1.75])].slice(0, 24).flat()) }; return this.dug.list; }
+  setDug(p) { const l = this.dugOf(), n = l.length / 3; p.i('uDugN', n); if (n) this.gl.uniform3fv(p.u('uDug[0]'), l); }
   drawSmoothPatch(p) {
     if (!this.smoothV[2]) return;
     const gl = this.gl, S = this.terrain.smooth;
-    p.f('uHeightRes', MAP_RES).f('uMapSize', MAP_SIZE).v4('uSmooth', this.smoothV);
+    p.f('uHeightRes', MAP_RES).f('uMapSize', MAP_SIZE).v4('uSmooth', this.smoothV); this.setDug(p);
     gl.bindVertexArray(S.vao);
     // the blocks the view holds: 25k triangles all the way round, each vertex 16 reads of the heights, had been drawn whole, a tenth
     // of a phone's frame at medium
@@ -3152,7 +3157,7 @@ export class Renderer {
     this.cullStaticShadow();
     this.drawBoxes(P.boxD, this.staticShadowView);
     this.drawBoxes(P.boxD, this.staticBagsCast);
-    this.crags?.cast(this.lightVP);
+    this.crags?.cast(this.lightVP); this.mud?.cast(this.lightVP);
     for (const name in this.propSets) { const set = this.propSets[name]; if (set.sh && !NO_SHADOW.has(name)) this.drawBoxes(P.boxD, set.sh); }
     this.drawShapesLow(P.boxD, this.stillShapes);
     if (this.q.lean && !this.skip?.leanTrees) {   // (the trees too, as they stand without wind: redrawn a part at a time, two different sways would meet at a seam)
@@ -4545,7 +4550,7 @@ export class Renderer {
   grassSetup(PG, cam) {
     const gl = this.gl;
     PG.use(); this.setCommon(PG, this.viewProj);
-    PG.v4('uSmooth', this.smoothV);   // (blades rooted on the smooth patch)
+    PG.v4('uSmooth', this.smoothV); this.setDug(PG);   // (blades rooted on the smooth patch)
     // anti-aliasing: blades thinner than ~1 px are widened and fade by coverage (alpha-to-coverage under MSAA)
     const aa = this.samples > 1, c = this.grassField.c;
     PG.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);
@@ -4828,6 +4833,22 @@ export class Renderer {
     while (made && !Object.values(made).every((p) => p.ready())) { await new Promise(requestAnimationFrame); if (gl.isContextLost()) return false; }
     if (made) Object.assign(this.programs, made);
     if (this.crags !== C) return false;   // (another map meanwhile)
+    C.takePictures(D); C.takeMeshes(M);
+    return true;
+  }
+  // the trenches' earth (shared/trenches.js, trenchmesh.js, trenchfield.js), the same way
+  planMud() {
+    if (this.mud?.map === this.map) return;
+    this.mud?.dispose(); this.mud = this.map.trenches?.length ? new TrenchField(this, this.map, MAT.ADOBE, BOX_STRIDE, MAT.SANDBAG) : null; this.shadowStaticDirty = true;
+  }
+  async takeMud(meshes, pictures) {
+    const C = this.mud, gl = this.gl;
+    if (!C || C.list) return false;
+    const made = this.programs.mud ? null : makePrograms(gl, tabled(gl, Object.fromEntries(MUD_PROGRAMS.map((k) => [k, PROGRAMS[k]]))), SH.withHead);
+    const [M, D] = await Promise.all([meshes, pictures]);
+    while (made && !Object.values(made).every((p) => p.ready())) { await new Promise(requestAnimationFrame); if (gl.isContextLost()) return false; }
+    if (made) Object.assign(this.programs, made);
+    if (this.mud !== C) return false;
     C.takePictures(D); C.takeMeshes(M);
     return true;
   }
@@ -5279,6 +5300,7 @@ export class Renderer {
       this.mask(false); P.boxD.use().m4('uViewProj', this.viewProj); this.drawStatic(P.boxD); P.box.use(); this.mask(!this.bothMasks);
     } else if (!sk.static) { this.drawStatic(P.box); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); this.drawBoxes(P.box, this.staticBagBoxes); if (this.brokenView?.count) this.drawBoxes(P.box, this.brokenView); }
     if (!sk.crags) this.crags?.draw();
+    if (!sk.mud) this.mud?.draw();
     if (!sk.props) {
       for (const name in this.propSets) {
         const set = this.propSets[name];

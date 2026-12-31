@@ -1,5 +1,6 @@
 // Deterministic vehicle simulation shared by server (authority) and client (driver prediction).
 // Local frame: x = right, y = up, z = forward. World: right = (cos yaw, 0, -sin yaw), fwd = (-sin yaw, 0, -cos yaw).
+import { atEdge } from './trenches.js';
 import { BTN, PROJ, KW, BOOM, PLAYER, STRIKE } from './constants.js';
 import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../fieldkit/core/math.js';
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
@@ -567,7 +568,7 @@ export function hullBoxes(v, type, pitch = 0, roll = 0) {
 }
 
 // ---------- simulation ----------
-const tmp = [], near = [0, 0];
+const tmp = [], near = [0, 0], edge = [0, 0, 0];
 const NEUTRAL = { buttons: 0, mx: 0, mz: 0, yaw: 0, pitch: 0 };
 
 function crushable(D, b) {
@@ -642,6 +643,7 @@ function moveGround(v, map, dt, D, ev, speed) {
     const cx = v.x + fx * oz, cz = v.z + fz * oz;
     const hits = map.queryBoxes(cx - r, v.y + 0.35, cz - r, cx + r, v.y + 2.2, cz + r, tmp).slice();
     for (const b of hits) {
+      if (b.trench !== undefined) continue;   // a trench's earth is driven on (groundAt), the trench itself stops it (below)
       if (b.kind === KIND.AMMO) continue;   // ammo crates: tanks and jeeps drive over them (low, and a resupply point, not an obstacle)
       if (D.tracked && climbable(b, map)) continue;   // logs and boulders: a tank climbs them (trackRest)
       // a bridge deck edge within reach is a ramp, not a wall: the ground sampling (groundAt) lifts the hull onto it
@@ -676,6 +678,10 @@ function moveGround(v, map, dt, D, ev, speed) {
       v.x += nx * push; v.z += nz * push;
       const vn = v.vx * nx + v.vz * nz;
       if (vn < 0) { v.vx -= vn * nx; v.vz -= vn * nz; ev.impact = Math.max(ev.impact, -vn); }
+    }
+    if (map.trenches?.length && atEdge(map.trenches, v.x + fx * oz, v.z + fz * oz, r + 0.2, edge)) {
+      v.x += edge[0] * edge[2]; v.z += edge[1] * edge[2];
+      const vn = v.vx * edge[0] + v.vz * edge[1]; if (vn < 0) { v.vx -= vn * edge[0]; v.vz -= vn * edge[1]; }
     }
   }
   // fences (vehicle-only colliders): driving through one smashes it and costs a little speed

@@ -70,7 +70,7 @@ const inCircle = (b, x, z, r) => d2(Math.max(b.min[0], Math.min(x, b.max[0])), M
 // one no longer passed (Hillside's transport, on ground that falls 1.4 m, once the HC-40 had grown)
 export const vehicleKey = (v) => `${v.type}/${v.team}:${v.x},${v.z},${v.yaw}`;
 export function openBase(bytes, stood = null) {
-  const D = decodeMap(bytes), taken = new Set(), live = liveMap(decodeMap(bytes));
+  const D = decodeMap(bytes), taken = new Set(), live = liveMap(decodeMap(bytes), false);
   const crates = (p, reach) => {
     const mine = D.ammo.map((a, i) => [i, dist(a.x, a.z, p.x, p.z)])
       .filter(([i, d]) => !taken.has(i) && d < reach && Math.abs(D.ammo[i].y - p.y) < 4).sort((a, b) => a[1] - b[1]).slice(0, 2).map(([i]) => i);

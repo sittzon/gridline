@@ -1,6 +1,7 @@
 // The seed atlas's renderer: one level built as the server builds it, drawn north up from above (the land out to the
 // skirt's edge, the combat area's square bright and its line dashed red), and its facts. Used by the atlas's workers
 // (tools/atlas/worker.js); node tools/atlas/render.js <level> [out.png] renders one alone.
+import { inTrench } from '../../shared/trenches.js';
 import { deflateSync } from 'node:zlib';
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -83,6 +84,7 @@ export function renderLevel(key, stamp = '', { dir } = {}) {
   }
   const fill = (b, c) => { for (let x = b.min[0]; x <= b.max[0]; x += k * 0.5) for (let z = b.min[2]; z <= b.max[2]; z += k * 0.5) set(I(x), I(z), c); };
   for (const b of map.boxes) if (b.outcrop !== undefined) fill(b, [122, 120, 112]);
+  for (const b of map.boxes) if (b.trench !== undefined && b.max[1] < map.trenches[b.trench].ground(...inTrench(map.trenches[b.trench], (b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2)) - 0.1) fill(b, [66, 50, 36]);
   for (const b of map.boxes) if (b.building >= 0 && map.alive[b.id] !== 0 && b.max[1] - b.min[1] > 1.5) fill(b, [70, 58, 52]);
   for (const br of map.bridges || []) for (const id of br.deck) fill(map.boxes[id], [120, 90, 62]);
   // the railway along the front (shared/map.js RAIL) and its line on out: a dark line with ties every few metres

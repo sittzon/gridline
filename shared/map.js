@@ -12,7 +12,8 @@ import { rocketSite, rocketColliders } from './rocket.js';
 import { wreckSite, wreckColliders } from './wreck.js';
 import { outcropsOn } from './outcrops.js';
 import { hardBound } from './skirt.js';
-import { groundOf } from './ground.js';
+import { fineGround, groundOf } from './ground.js';
+import { earthAt, trenchesOn } from './trenches.js';
 export { groundOf };
 import { framedOverlaps, nearestXZ, toLocalX, toLocalZ, toWorldX, toWorldZ, worldBounds } from './frames.js';
 
@@ -38,7 +39,7 @@ export function impactSurface(box) {
     case KIND.POLE: return box.prop === 'tpole' ? SURFACE.WOOD : SURFACE.METAL;
     case KIND.PROP: return box.hay ? SURFACE.SOFT : SURFACE.METAL;
     case KIND.AMMO: return SURFACE.METAL;
-    default: return box.surface === 'metal' ? SURFACE.METAL : SURFACE.STONE;
+    default: return box.surface === 'metal' ? SURFACE.METAL : box.surface === 'earth' ? SURFACE.SOFT : SURFACE.STONE;
   }
 }
 export const DOOR_W = 1.1, DOOR_H = 2.15;   // door opening (m)
@@ -191,8 +192,11 @@ export function pavedDistIn(streets) {
 // saved file and editor project made before stays to the byte (no migration, the fingerprints standing). Read them
 // with this, or the live map's oils / forts / radars.
 export const landmarks = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
-export function liveMap(data) {
-  const { dormant, bridges, heights, iceY } = data;
+// dig false: the land as the file has it, no trenches let into it (the level editor's base, whose heights go back into a file)
+export function liveMap(data, dig = true) {
+  const { dormant, bridges, iceY } = data;
+  // trenches (shared/trenches.js): the ground let down for them, on a copy; what stands in it is solid, added below
+  const dug = dig ? trenchesOn(data.level, data.heights, data.size, data.res, fineGround) : null, heights = dug ? dug.heights : data.heights, trenches = dug ? dug.list : [];
   let boxes = data.boxes;
   let frames = data.frames || NO_FRAMES;   // (placeBox adds to it) buildings turned to any angle (shared/frames.js); generated maps have none
   const HALF = data.half, HASH_DIM = Math.ceil(data.size / HASH_CELL);
@@ -224,6 +228,24 @@ export function liveMap(data) {
         const f = { ox: q.x, oz: q.z, c: q.c, s: q.s, yaw: Math.atan2(-q.s, q.c) }, lmin = [-q.hx, q.y0, -q.hz], lmax = [q.hx, q.y1, q.hz], [min, max] = worldBounds(f, lmin, lmax);   // (yaw: for drawing alone)
         boxes.push({ id: boxes.length, min, max, kind: KIND.LANDMARK, hp: 0, maxHp: 0, destructible: false, building: -1, color: null, ghost: true, surface: 'stone', fr: frames.length, lmin, lmax, outcrop: k, showpiece: true });
         frames.push(f);
+      }
+    });
+  }
+  let { wires, props } = data;
+  if (trenches.length) {
+    if (boxes === data.boxes) boxes = boxes.slice();
+    if (frames === data.frames || frames === NO_FRAMES) frames = frames.slice();
+    wires = (wires || []).slice(); props = props.slice();
+    trenches.forEach((t, k) => {
+      const f = { ox: t.x, oz: t.z, c: t.c, s: t.s, yaw: Math.atan2(-t.s, t.c) };
+      for (const [u0, v0, u1, v1, y0, y1] of t.blocks) {
+        const lmin = [u0, y0, v0], lmax = [u1, y1, v1], [min, max] = worldBounds(f, lmin, lmax);
+        boxes.push({ id: boxes.length, min, max, kind: KIND.LANDMARK, hp: 0, maxHp: 0, destructible: false, building: -1, color: null, ghost: true, surface: 'earth', fr: frames.length, lmin, lmax, trench: k, showpiece: true });
+      }
+      frames.push(f);
+      for (const [u, v] of t.wire || []) {
+        const x = t.X(u, v), z = t.Z(u, v), y = heightAt(x, z);
+        wires.push({ x, y, z, ux: t.c, uz: t.s }); props.push({ t: 'wire', x, y, z, yaw: f.yaw, s: 1, boxId: -1, support: -1 });
       }
     });
   }
@@ -415,11 +437,23 @@ export function liveMap(data) {
     return r.kind === null;
   }
 
-  // ground under (x, z) for something at height y: terrain, or the top of an intact bridge deck it is on/above
+  // where somebody put down at (x, z) stands: the land, or in and round a trench its floor or its earth (the land's let down there)
+  function footing(x, z) {
+    for (const t of trenches) {
+      if (Math.abs(x - t.x) > t.r + 1 || Math.abs(z - t.z) > t.r + 1) continue;
+      let top = heightAt(x, z);
+      for (const b of queryBoxes(x - 0.02, top - 0.1, z - 0.02, x + 0.02, top + 6, z + 0.02, gTmp)) if (b.trench !== undefined && b.max[1] > top) top = b.max[1];
+      return top;
+    }
+    return heightAt(x, z);
+  }
+  // ground under (x, z) for something at height y: terrain, or the top of an intact bridge deck it is on/above, or the earth of a trench
   const gTmp = [];
   function groundAt(x, z, y) {
     let g = solidAt(x, z);   // frozen water carries whatever's on it (but for the holes blasts broke in it)
-    if (!bridges.length || y < g - 0.5) return g;
+    if (y < g - 0.5) return g;
+    if (trenches.length) g = Math.max(g, earthAt(trenches, x, z, y + 0.9));   // (a trench's earth, over the ground let down for it)
+    if (!bridges.length) return g;
     for (const b of queryBoxes(x - 0.02, y - 3, z - 0.02, x + 0.02, y + 0.9, z + 0.02, gTmp)) {
       if (b.kind === KIND.BRIDGE && !b.pier && !b.rail) { const t = boxTop(b, x, z); if (t > g && t <= y + 0.9) g = t; }
     }
@@ -432,15 +466,15 @@ export function liveMap(data) {
     level: data.level, name: data.name, seed: data.seed, biome: data.biome, snowDepth: data.snowDepth, roadDist: roadDistIn(roadGrid, wideRoadGrid(data.roads)), routeVersion: 0, size: data.size, res: data.res, cell: data.cell, half: HALF, playBound: data.playBound, heights, origHeights: heights.slice(), heightAt, normalAt,
     skirt: data.skirt || null, hardBound: hardBound(data),   // (the land beyond the combat area and the hard limit out in it: shared/skirt.js)
     doors: data.doors,
-    wires: data.wires,
+    wires,
     plots: data.plots, farms: data.farms,
     moveBox, placeBox, homeBox, loose: boxes.filter((b) => b.shove),   // (loose: the containers, which blasts shove and an HC-40 lifts)
     cableLines: data.cableLines, ...(data.saved ? { saved: data.saved } : {}), ...(data.railways ? { railways: data.railways } : {}), ...(data.coast ? { coast: data.coast } : {}), ...(data.battery ? { battery: data.battery } : {}), pistes: data.pistes, iceY, iceHoles, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
     // the landmarks as lists, which is how everything reads them (landmarks(): the data's field is one or a list)
     oils: landmarks(data.oil), forts: landmarks(data.fort), radars: landmarks(data.radar),
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
-    frames: outcrops.length ? frames : data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
-    boxes, dam, plant, refinery, rocket, wreck, outcrops, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    frames: outcrops.length || trenches.length ? frames : data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
+    boxes, dam, plant, refinery, rocket, wreck, outcrops, trenches, footing, shellHoles: dug ? dug.holes : [], firm: dug ? dug.firm : null, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
     roadPts: data.roadPts,
     base: data.base || null,   // (a strike round's defenders' base: shared/gen/base.js, laid out on the server)
   };
@@ -635,7 +669,7 @@ export function deformCrater(map, x, z, radius, depth) {
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
     const vx = -HALF + i * CELL, vz = -HALF + j * CELL;
     const d = Math.hypot(vx - x, vz - z) / radius;
-    if (d >= 1.25) continue;
+    if (d >= 1.25 || map.firm?.[j * N + i]) continue;   // (firm: the ground let down for a trench, shared/trenches.js)
     // keep building foundations intact
     if (map.buildings.some((b) => {
       const f = b.fr === undefined ? null : map.frames[b.fr], x = f ? toLocalX(f, vx, vz) : vx, z = f ? toLocalZ(f, vx, vz) : vz;   // (a framed one: in its own frame)

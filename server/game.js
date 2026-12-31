@@ -1006,7 +1006,7 @@ export class Game {
         ({ x, y, z } = v);
       } else if (kind === CALLOUT.DANGER || kind === CALLOUT.GO || kind === CALLOUT.DEFEND) {
         if (Math.abs(x) > this.map.playBound || Math.abs(z) > this.map.playBound || Math.hypot(x - p.s.x, z - p.s.z) > 205) return;
-        y = this.map.heightAt(x, z);
+        y = this.map.footing(x, z);
       } else if (kind === CALLOUT.MEDIC || kind === CALLOUT.AMMO) {   // (at the one asking)
         ({ x, y, z } = p.s); target = 0; life = 12;
       } else return;
@@ -1030,7 +1030,7 @@ export class Game {
     if (!p.alive || s.veh >= 0 || !s.onGround || !this.isLeader(p) || this.tick < (p.beaconReady ?? 0)) return false;
     const old = this.squadBeacon(p.team, p.squad);
     if (old) this.projectiles.splice(this.projectiles.indexOf(old), 1);
-    const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw), x = s.x + fx * 0.7, z = s.z + fz * 0.7, y = this.map.groundAt(x, z, s.y + 0.5);
+    const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw), x = s.x + fx * 0.7, z = s.z + fz * 0.7, y = Math.max(this.map.groundAt(x, z, s.y + 0.5), Math.min(this.map.footing(x, z), s.y + 0.6));
     this.projectiles.push({ id: this.projId++ & 0xffff, type: PROJ.BEACON, owner: p.id, team: p.team, squad: p.squad, veh: -1, born: this.tick,
       x, y: y + 0.02, z, vx: 0, vy: 0, vz: 0, life: BEACON.life, g: 0, rest: true, hp: BEACON.hp });
     const expires = this.tick + BEACON.life * TICK_RATE;
@@ -1303,7 +1303,7 @@ export class Game {
     }
     if (!found) for (const [ox, oz] of offsets) {
       toWorld(v.x, v.y, v.z, v.yaw, ox, 0, oz, pos);
-      const g = map.heightAt(pos[0], pos[2]);
+      const g = map.footing(pos[0], pos[2]);
       const y = (D.ground && !slung) || v.onGround ? g : Math.max(g, v.y);
       pos[1] = y;
       if (clear(pos[0], y, pos[2])) break;
@@ -2833,7 +2833,7 @@ export class Game {
     if (beacon) {   // on the squad's beacon: a pace off it, clear ground
       for (let k = 0; k < 8; k++) {
         const a = k * Math.PI / 4 + Math.random() * 0.3, x = beacon.x + Math.cos(a) * 1.3, z = beacon.z + Math.sin(a) * 1.3;
-        const y = this.map.groundAt(x, z, beacon.y + 0.6);
+        const y = Math.max(this.map.groundAt(x, z, beacon.y + 0.6), this.map.footing(x, z));
         if (y < -0.3 || Math.abs(y - beacon.y) > 1 || this.map.queryBoxes(x - 0.36, y + 0.04, z - 0.36, x + 0.36, y + PLAYER.height, z + 0.36, []).length) continue;
         this.deployAt(p, x, y, z, Math.atan2(-(x - beacon.x), -(z - beacon.z)) + Math.PI);
         return;

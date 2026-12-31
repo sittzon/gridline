@@ -39,6 +39,7 @@ export const HELI_BOARD = { reach: 25, alt: 3, speed: 4, chance: 0.4, reroll: 20
 import { wrapAngle, clamp } from '../fieldkit/core/math.js';
 import { routeToFlag, parkFor } from './routes.js';
 import { footPath, FOOT } from './footpath.js';
+import { inTrench } from '../shared/trenches.js';
 import { TACTICS, flagScore, flankSpot, threatTo, postAt, moveFacing } from './tactics.js';
 import { railCut, railPieceAt, railMendGoal, onRail, TRAIN } from '../shared/train.js';
 
@@ -56,16 +57,26 @@ const bodyY = (st) => (st.prone ? 0.35 : st.crouch ? 0.9 : 1.3);
 // an outcrop (shared/outcrops.js) standing across the straight way to (gx, gz) within ROCK_AHEAD m: the point beside it to make for
 // first, on the side that's less of a way round; null: nothing in the way (or it's to the rock itself). pad: room to pass it by
 const ROCK_AHEAD = 28;
-export function pastRock(map, x, z, gx, gz, pad) {
+export function pastRock(map, x, z, gx, gz, pad, driving = false) {
   const dx = gx - x, dz = gz - z, l = Math.hypot(dx, dz); let best = null, near = Infinity;
-  if (!map.outcrops?.length || l < 1) return null;
+  if (!(map.outcrops?.length || map.trenches?.length) || l < 1) return null;
   const ux = dx / l, uz = dz / l;
-  for (const o of map.outcrops) {
-    const ox = o.x - x, oz = o.z - z, along = ox * ux + oz * uz, off = ox * uz - oz * ux, R = o.ridge + pad;
+  for (const o of driving && map.trenches?.length ? [...map.outcrops, ...map.trenches] : map.outcrops || []) {   // (a trench stops what drives; on foot it's crossed)
+    const ox = o.x - x, oz = o.z - z, along = ox * ux + oz * uz, off = ox * uz - oz * ux, R = (o.ridge ?? o.r) + pad;
     if (along <= 0 || along - R > Math.min(l, ROCK_AHEAD) || along >= near || Math.abs(off) >= R || Math.hypot(gx - o.x, gz - o.z) < R) continue;
     near = along; const s = (off > 0 ? -1.15 : 1.15) * R; best = [o.x + uz * s, o.z - ux * s];
   }
   return best;
+}
+
+// down in a trench (shared/trenches.js) with its wall ahead the way he's going: time to climb
+export function walledIn(map, s, yaw) {
+  for (const t of map.trenches || []) {
+    if (Math.abs(s.x - t.x) > t.r || Math.abs(s.z - t.z) > t.r) continue;
+    const [u, v] = inTrench(t, s.x, s.z); if (t.at(u, v) === null || s.y > t.ground(u, v)) continue;
+    for (const d of [0.5, 0.8]) { const [a, b] = inTrench(t, s.x - Math.sin(yaw) * d, s.z - Math.cos(yaw) * d), y = t.at(a, b); if (y === null ? t.earth(a, b) > s.y + PLAYER.stepHeight : y > s.y + PLAYER.stepHeight) return true; }
+  }
+  return false;
 }
 
 export class BotBrain {
@@ -333,7 +344,7 @@ export class BotBrain {
 
   waypoint(x, z, driving) {
     const at = this.nextPoint(x, z, driving);
-    return pastRock(this.g.map, x, z, at[0], at[1], driving ? 2.6 : 0.9) || at;
+    return pastRock(this.g.map, x, z, at[0], at[1], driving ? 2.6 : 0.9, driving) || at;
   }
   nextPoint(x, z, driving) {
     const map = this.g.map, flag = map.flags[this.goalFlag];
@@ -535,6 +546,8 @@ export class BotBrain {
       buttons &= ~BTN.JUMP;
       if (s0.chute === 1 && s0.y - this.g.map.groundAt(s0.x, s0.z, s0.y) < this.openAt) buttons |= BTN.JUMP;
     } else this.openAt = null;
+    // in a trench, making for somewhere past its wall: up over it (a press, let go of between tries)
+    if (s0.veh < 0 && s0.onGround && mz > 0.3 && this.g.tick % 30 < 4 && this.g.map.trenches?.length && walledIn(this.g.map, s0, this.yaw)) buttons = buttons & ~(BTN.CROUCH | BTN.PRONE) | BTN.JUMP;
     // at an ammo crate and short of anything: reload to resupply (crates only refill on the reload button)
     const s = this.p.s;
     if (s.reserve[0] < weaponIn(s, 0).reserve || s.reserve[1] < WEAPONS[1].reserve) {

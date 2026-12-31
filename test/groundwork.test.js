@@ -11,6 +11,8 @@ import { levelDefinition } from '../shared/levels.js';
 import { biome } from '../shared/biomes.js';
 import { readSavedMap } from '../server/library.js';
 import { turnOf } from '../shared/outcrops.js';
+import { CELL, TRENCH } from '../shared/trenches.js';
+import { mudOf } from '../public/js/trenchmesh.js';
 import { cragsOf } from '../public/js/crags.js';
 import { paintRoads } from '../public/js/roadtex.js';
 import { EDGE_FADE, buildRing, canopy, canopyTexels, ringHeights, terrainVerts, writeVerts } from '../public/js/groundwork.js';
@@ -39,11 +41,13 @@ test('the worker’s ground is the live map’s, to the bit, on land and islands
     assert.deepEqual(land.ring, buildRing(map, ringLoops(map.skirt.width), (x, z, mean) => farGround(map, x, z, mean), paintRoads), `${lv}: the land past the edge`);
   }
   {   // (and where there are outcrops, their rock as the page would make it: shared/outcrops.js)
-    const bytes = readSavedMap('map:opus-crossing').bytes, map = liveMap(decodeMap(bytes)), { crags } = work(bytes, { countryside: { snow: false, sand: false, islands: false } });
+    const bytes = readSavedMap('map:opus-crossing').bytes, map = liveMap(decodeMap(bytes)), { crags, land, mud } = work(bytes, { countryside: { snow: false, sand: false, islands: false } });
     assert.equal(crags.length, map.outcrops.length); assert.deepEqual(crags, cragsOf(map.outcrops, map.heightAt, turnOf));
+    // (and the ground let down for its trenches, and their earth: shared/trenches.js)
+    assert.deepEqual(land.verts, terrainVerts(map)); assert.deepEqual(mud, mudOf({ list: map.trenches, holes: map.shellHoles }, map.heightAt, CELL, TRENCH.deep));
   }
   const none = work(new Uint8Array(8), {});
-  assert.deepEqual(none, { kind: null, land: null, roads: null, picture: null, crags: null }, 'a file it can’t read: all of it left to the page');
+  assert.deepEqual(none, { kind: null, land: null, roads: null, picture: null, mud: null, crags: null }, 'a file it can’t read: all of it left to the page');
 });
 
 test('a crater written into the mesh leaves what the whole mesh made afresh would be', () => {

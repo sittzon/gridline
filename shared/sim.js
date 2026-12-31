@@ -313,6 +313,12 @@ function obstacleTop(map, x, z, y0, y1, pr = PROBE) {
   }
   return top;
 }
+// a trench's lip is bare earth, never quite level: the highest of it under a whole soldier at (x, z), if that's within a step of top
+function lipOf(map, x, z, top) {
+  const r = PLAYER.radius; let t = top;
+  for (const b of map.queryBoxes(x - r, top - 0.05, z - r, x + r, top + PLAYER.stepHeight, z + r, tmp2)) if (b.surface === 'earth' && b.max[1] > t && b.max[1] <= top + PLAYER.stepHeight && touches(map, b, x, z)) t = b.max[1];
+  return t;
+}
 // what a soldier landing at (x, z) from above y would stand on: the highest box top under y, or the ground
 function groundUnder(map, x, z, y) {
   let g = map.solidAt ? map.solidAt(x, z) : map.heightAt(x, z);
@@ -347,8 +353,9 @@ function startClimb(s, map) {
   for (const d of MOVE.reach) {
     if (fence && fence.t <= d + PROBE) return vaultFence(s, map, fx, fz, fence);   // (a fence before any wall)
     const x = s.x + fx * d, z = s.z + fz * d;
-    const top = obstacleTop(map, x, z, s.y + PLAYER.stepHeight, s.y + MOVE.mantleMax + 0.4);
+    let top = obstacleTop(map, x, z, s.y + PLAYER.stepHeight, s.y + MOVE.mantleMax + 0.4);
     if (top === -Infinity) continue;
+    if (map.trenches?.length) top = Math.max(lipOf(map, x, z, top), lipOf(map, x + fx * 0.3, z + fz * 0.3, top));
     const h = top - s.y;
     if (h <= PLAYER.stepHeight || h > MOVE.mantleMax) return false;
     if (blocked(map, x, top + EPS, z, PLAYER.crouchHeight)) return false;   // no room over it
@@ -363,7 +370,7 @@ function startClimb(s, map) {
       }
     }
     const mx = x + fx * 0.3, mz = z + fz * 0.3;   // mantle: stand on the top, a little in from its edge
-    if (Math.abs(obstacleTop(map, mx, mz, top - 0.3, top + 0.05) - top) < 0.06 && !blocked(map, mx, top + EPS, mz, PLAYER.height)) {
+    if (Math.abs(obstacleTop(map, mx, mz, top - 0.3, top + 0.05) - top) < (map.trenches?.length ? 0.31 : 0.06) && !blocked(map, mx, top + EPS, mz, PLAYER.height)) {
       const k = (h - PLAYER.stepHeight) / (MOVE.mantleMax - PLAYER.stepHeight);
       return beginMove(s, MOVE.MANTLE, mx, top, mz, top, MOVE.mantleDur[0] + (MOVE.mantleDur[1] - MOVE.mantleDur[0]) * k);
     }

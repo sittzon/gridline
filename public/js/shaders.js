@@ -328,9 +328,13 @@ export const withHead = (src, defines = '') => HEAD + defines + src;
 export const SMOOTH_GROUND = /* glsl */ `
 uniform vec4 uSmooth;   // the patch: centre x, z, half size (0: off), width of the easing at its edge
 uniform highp sampler2D uHeightF;
+uniform vec3 uDug[24];   // trenches and shell holes (shared/trenches.js), x, z, radius: the ground's own triangles there, what's drawn over them lies close
+uniform int uDugN;
 float smoothK(vec2 p){
   vec2 d = uSmooth.z - abs(p - uSmooth.xy);
-  return uSmooth.z > 0.0 ? smoothstep(0.0, uSmooth.w, min(d.x, d.y)) : 0.0;
+  float k = uSmooth.z > 0.0 ? smoothstep(0.0, uSmooth.w, min(d.x, d.y)) : 0.0;
+  for (int i = 0; i < 24; i++) { if (i >= uDugN) break; k *= smoothstep(uDug[i].z, uDug[i].z + 3.0, distance(p, uDug[i].xy)); }
+  return k;
 }
 vec4 crW(float t){ float t2 = t * t, t3 = t2 * t; return 0.5 * vec4(-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2); }
 vec4 crD(float t){ float t2 = t * t; return 0.5 * vec4(-3.0 * t2 + 4.0 * t - 1.0, 9.0 * t2 - 10.0 * t, -9.0 * t2 + 8.0 * t + 1.0, 3.0 * t2 - 2.0 * t); }
@@ -2507,6 +2511,50 @@ void main(){
   }
   wetten(alb, spec, gloss, uWet * (0.55 + 0.45 * clamp(n.y, 0.0, 1.0)));
   outColor = vec4(fog(lodTint(shadeSh(alb * (0.8 + 0.2 * ao), n, wp, spec, gloss, ao, shadowAt(wp + n0 * 0.16 + uSunDir * 0.3, n0))), wp), 1.0);   // (the sun's shadow asked for a little off the face: what casts it is the coarser middle level, up to 0.3 m proud of this one here and there, and the face lay blotched in its own shadow)
+}`;
+// The trenches' earth and the water in the shell holes (trenchfield.js; drawn with CRAG_VS). vLook: open to the sky, what it is (0 spoil,
+// 1/3 wall, 2/3 floor, 1 water), m under the ground's own height (of 2), how thin it lies: it runs out in patches
+// there. On the spoil the third is how far out it is instead: the grass comes back. Kept a mid brown: soldiers are dark
+export const MUD_FS = /* glsl */ `
+${COMMON}
+in vec3 vWorld; in vec3 vNormal; in vec4 vLook;
+uniform sampler2D uRockA, uRockN;
+layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 oMask;
+uniform vec2 uMask;
+const vec3 MEAN = vec3(0.041, 0.0216, 0.0078);   // (the scan's mean colour, linear: textures/hd/manifest.json)
+void main(){
+  oMask = vec4(uMask.x, 0.0, 0.0, -uMask.y);
+  vec3 wp = vWorld, n0 = normalize(vNormal);
+  float under = vLook.b * 2.0, pool = step(0.9, vLook.g), inside = smoothstep(0.15, 0.3, vLook.g);
+  vec3 w = n0 * n0; w *= w; w /= w.x + w.y + w.z;
+  vec3 q = wp * 0.43;
+  vec3 A = texture(uRockA, q.zy).rgb * w.x + texture(uRockA, q.xz).rgb * w.y + texture(uRockA, q.xy).rgb * w.z;
+  vec3 Nx = texture(uRockN, q.zy).rgb, Ny = texture(uRockN, q.xz).rgb, Nz = texture(uRockN, q.xy).rgb;
+  float h = Nx.b * w.x + Ny.b * w.y + Nz.b * w.z;
+  vec2 tx = Nx.rg * 2.0 - 1.0, ty = Ny.rg * 2.0 - 1.0, tz = Nz.rg * 2.0 - 1.0;
+  vec3 g = vec3(0.0, tx.y, tx.x) * w.x + vec3(ty.x, 0.0, ty.y) * w.y + vec3(tz.x, tz.y, 0.0) * w.z;
+  vec3 n = normalize(n0 + (g - n0 * dot(g, n0)) * 0.9);
+  float k = dot(A, vec3(0.3, 0.55, 0.15)) / dot(MEAN, vec3(0.3, 0.55, 0.15));
+  float m1 = vnoise(wp.xz * 0.45 + 3.0), m2 = vnoise(wp.xz * 2.1 + wp.y * 1.3), m3 = vnoise(wp.xz * 7.3 + wp.y * 5.1);
+  if (pool < 0.5 && vLook.a > 0.02 && vLook.a * 1.15 > m2 * 0.45 + m3 * 0.3 + h * 0.4) discard;   // (it runs out into the grass in patches, by its own clods)
+  vec3 dry = mix(vec3(0.165, 0.12, 0.078), vec3(0.235, 0.177, 0.118), smoothstep(0.25, 0.75, m1)), damp = vec3(0.115, 0.082, 0.052);
+  float wet = clamp((1.0 - inside) * min(vLook.g, 0.14) * 6.0 + inside * 0.55 + under * inside * 0.25 + under * (1.0 - inside) * 0.12 + smoothstep(0.55, 0.3, h) * 0.45 + (m1 - 0.5) * 0.5 + uWet * 0.7, 0.0, 1.0);
+  vec3 alb = mix(dry, damp, wet) * mix(1.0, clamp(k, 0.3, 1.8), 0.45) * (0.85 + 0.3 * m3);
+  // trodden grass coming back over it further out
+  float far = (1.0 - inside) * (1.0 - pool) * smoothstep(0.35, 0.85, under * 0.5 + (m2 - 0.5) * 0.7 + (m1 - 0.5) * 0.6);
+  alb = mix(alb, mix(vec3(0.085, 0.092, 0.035), vec3(0.15, 0.145, 0.06), m3) * mix(0.8, 1.2, h), far * 0.75);
+  float ao = vLook.r, spec = mix(0.05, 0.5, wet * wet), gloss = mix(12.0, 60.0, wet);
+  // wet lying in the hollows of the floor and the spoil: the scan's own low places, smooth and mirroring the sky
+  float lie = max(pool, smoothstep(0.42, 0.3, h + (m2 - 0.5) * 0.25 - inside * 0.05) * smoothstep(0.8, 0.95, n0.y) * wet);
+  vec3 v = normalize(uCamPos - wp);
+  vec3 pn = normalize(vec3((vnoise(wp.xz * 3.0 + uDrift.xz * 0.5) - 0.5) * 0.05, 1.0, (vnoise(wp.zx * 3.0 - uDrift.xz * 0.4) - 0.5) * 0.05));
+  n = normalize(mix(n, pn, lie)); alb = mix(alb, vec3(0.075, 0.056, 0.036), lie * mix(0.8, 1.0, pool)); spec *= 1.0 - lie * 0.5;
+  if (uSnow > 0.0) { float cap = uSnow * smoothstep(0.6, 0.85, n0.y + (m2 - 0.5) * 0.3) * (1.0 - lie); alb = mix(alb, vec3(0.6, 0.62, 0.65), cap); }
+  vec3 c = shadeSh(alb * (0.75 + 0.25 * ao), n, wp, spec, gloss, ao, shadowAt(wp + n0 * 0.05, n0));
+  float fr = 0.03 + 0.05 * pool + 0.92 * pow(1.0 - clamp(dot(v, n), 0.0, 1.0), 5.0);
+  c = mix(c, skyColor(reflect(-v, n)) * mix(0.55, 1.0, ao), lie * fr * 0.85);
+  outColor = vec4(fog(lodTint(c), wp), 1.0);
 }`;
 
 // ---------------- Foliage: trees & bushes with procedural leaf cards ----------------

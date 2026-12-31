@@ -257,6 +257,11 @@ export class Hud {
       const X = (v) => (v / MAP_SIZE + 0.5) * S;
       g.beginPath(); for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.lineTo(X(b.x + b.c * b.hx * u - b.s * b.hz * v), X(b.z + b.s * b.hx * u + b.c * b.hz * v)); g.closePath(); g.fill();
     }
+    // the trenches: the way through them, dark, on their spoil (shared/trenches.js)
+    for (const [style, more] of [['rgba(122,98,68,0.9)', 1.6], ['rgba(38,30,22,0.95)', 0]]) {
+      g.fillStyle = style;
+      for (const t of map.trenches || []) for (const r of t.plan) { const X = (v) => (v / MAP_SIZE + 0.5) * S; g.beginPath(); for (const [u, v] of [[r[0] - more, r[1] - more], [r[2] + more, r[1] - more], [r[2] + more, r[3] + more], [r[0] - more, r[3] + more]]) g.lineTo(X(t.X(u, v)), X(t.Z(u, v))); g.closePath(); g.fill(); }
+    }
     // buildings
     g.fillStyle = 'rgba(30,28,26,0.9)';
     for (const b of map.buildings) {
