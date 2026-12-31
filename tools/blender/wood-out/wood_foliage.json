@@ -3,28 +3,182 @@
   "levels": [
    {
     "offset": 0,
-    "vertices": 4200
+    "vertices": 3666
    },
    {
-    "offset": 42000,
+    "offset": 36660,
     "vertices": 450
    }
   ],
-  "height": 16.275,
-  "radius": 3.495
+  "height": 16.603,
+  "radius": 4.015
+ },
+ "beech_b": {
+  "levels": [
+   {
+    "offset": 41160,
+    "vertices": 3720
+   },
+   {
+    "offset": 78360,
+    "vertices": 450
+   }
+  ],
+  "height": 15.87,
+  "radius": 4.393
+ },
+ "spruce_a": {
+  "levels": [
+   {
+    "offset": 82860,
+    "vertices": 4200
+   },
+   {
+    "offset": 124860,
+    "vertices": 450
+   }
+  ],
+  "height": 16.948,
+  "radius": 3.207
+ },
+ "spruce_b": {
+  "levels": [
+   {
+    "offset": 129360,
+    "vertices": 4200
+   },
+   {
+    "offset": 171360,
+    "vertices": 450
+   }
+  ],
+  "height": 16.348,
+  "radius": 3.576
+ },
+ "birch_a": {
+  "levels": [
+   {
+    "offset": 175860,
+    "vertices": 3732
+   },
+   {
+    "offset": 213180,
+    "vertices": 450
+   }
+  ],
+  "height": 14.517,
+  "radius": 2.489
+ },
+ "sapling_a": {
+  "levels": [
+   {
+    "offset": 217680,
+    "vertices": 654
+   },
+   {
+    "offset": 224220,
+    "vertices": 120
+   }
+  ],
+  "height": 3.794,
+  "radius": 1.42
+ },
+ "sapling_b": {
+  "levels": [
+   {
+    "offset": 225420,
+    "vertices": 660
+   },
+   {
+    "offset": 232020,
+    "vertices": 120
+   }
+  ],
+  "height": 2.763,
+  "radius": 1.24
+ },
+ "dead_a": {
+  "levels": [
+   {
+    "offset": 233220,
+    "vertices": 3906
+   },
+   {
+    "offset": 272280,
+    "vertices": 450
+   }
+  ],
+  "height": 11.318,
+  "radius": 2.987
  },
  "fern_a": {
   "levels": [
    {
-    "offset": 46500,
+    "offset": 276780,
     "vertices": 480
    },
    {
-    "offset": 51300,
+    "offset": 281580,
     "vertices": 84
    }
   ],
   "height": 0.482,
   "radius": 0.591
+ },
+ "fern_b": {
+  "levels": [
+   {
+    "offset": 282420,
+    "vertices": 468
+   },
+   {
+    "offset": 287100,
+    "vertices": 84
+   }
+  ],
+  "height": 0.414,
+  "radius": 0.593
+ },
+ "bramble_a": {
+  "levels": [
+   {
+    "offset": 287940,
+    "vertices": 480
+   },
+   {
+    "offset": 292740,
+    "vertices": 90
+   }
+  ],
+  "height": 0.459,
+  "radius": 1.018
+ },
+ "bush_a": {
+  "levels": [
+   {
+    "offset": 293640,
+    "vertices": 780
+   },
+   {
+    "offset": 301440,
+    "vertices": 132
+   }
+  ],
+  "height": 1.532,
+  "radius": 1.141
+ },
+ "bush_b": {
+  "levels": [
+   {
+    "offset": 302760,
+    "vertices": 780
+   },
+   {
+    "offset": 310560,
+    "vertices": 132
+   }
+  ],
+  "height": 1.335,
+  "radius": 1.186
  }
 }

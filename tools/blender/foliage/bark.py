@@ -61,10 +61,10 @@ def lines(n, soft):
     gx, gy = slope(n); g = np.sqrt(gx * gx + gy * gy); return np.abs(n) / (g + soft), np.abs(gx) / (g + 1e-6)
 def oak():
     # ridges that part and join again, deep furrows of any width between them, cracked across, flaking in layers down their sides
-    x = X + fbm(X, Y, 2, 3, 2, 1) * 0.035 + fbm(X, Y, 9, 9, 3, 5, 0.6) * 0.011 + fbm(X, Y, 46, 40, 3, 9, 0.6) * 0.0034; y = Y + fbm(X, Y, 3, 4, 2, 11) * 0.05 + fbm(X, Y, 12, 18, 3, 15, 0.6) * 0.013
-    wide = 0.0165 * np.exp(0.95 * fbm(X, Y, 6, 5, 3, 21, 0.6))
-    d, r, rx, ry = cells(x, y, 17, 9, 4, lambda e, k, s: e / (wide[s] * mix(0.5, 1.0, sm(k, 0.2, 0.8))) + (1 - sm(k, 0.1, 0.6)) * 0.22, 1.0)
-    n = noise(x, y, 9, 4, 101) + 0.3 * noise(x, y, 18, 8, 102); e, up = lines(n, 6.0); d = np.minimum(d, e / (wide * 0.6) + 0.38)   # (a shallower split down some of them)
+    x = X + fbm(X, Y, 2, 3, 2, 1) * 0.03 + fbm(X, Y, 9, 7, 3, 5, 0.6) * 0.0095 + fbm(X, Y, 50, 34, 3, 9, 0.6) * 0.003; y = Y + fbm(X, Y, 3, 4, 2, 11) * 0.05 + fbm(X, Y, 12, 18, 3, 15, 0.6) * 0.013
+    wide = 0.0125 * np.exp(0.95 * fbm(X, Y, 6, 5, 3, 21, 0.6))
+    d, r, rx, ry = cells(x, y, 20, 7, 4, lambda e, k, s: e / (wide[s] * mix(0.4, 1.0, sm(k, 0.2, 0.8))) + (1 - sm(k, 0.15, 0.7)) * 0.42, 1.0)
+    n = noise(x, y, 12, 3, 101) + 0.3 * noise(x, y, 24, 7, 102); e, up = lines(n, 6.0); d = np.minimum(d, e / (wide * 0.6) + 0.3)   # (a shallower split down some of them)
     d = d + 0.16 * fbm(X, Y, 60, 34, 3, 25, 0.65); t = np.clip(d, 0, 1); z = 1 - (1 - t) ** 1.9; crest = sm(d, 0.7, 1.5); z = (0.8 * z + 0.2 * np.minimum(np.maximum(d, 0) / 1.9, 1)) * (1 + 0.16 * (r[..., 0] - 0.5)) + 0.1 * (1 - t) * (0.5 + fbm(X, Y, 24, 12, 3, 27))
     # plates of bark lying over each other: each its own height, their edges broken
     fx_, fy_ = X + fbm(X, Y, 34, 30, 3, 31, 0.6) * 0.0062, Y + fbm(X, Y, 26, 34, 3, 35, 0.6) * 0.0085
@@ -80,7 +80,56 @@ def oak():
     col = mix(col, grey, (ridge * 0.95)[..., None]) * (1 + 0.24 * fibre + 0.2 * grain + 0.16 * (q[..., 2] - 0.5) + 0.12 * (q2[..., 1] - 0.5))[..., None]; col = mix(col, col * np.array((0.55, 0.45, 0.38), F), (np.clip(crack, 0, 1) * 0.4 * ridge)[..., None])
     li = sm(fbm(X, Y, 8, 11, 6, 81, 0.66) + 0.25 * grain, 0.5, 0.72) * sm(z, 0.6, 0.95); col = mix(col, mix(np.array((0.3, 0.315, 0.245), F), np.array((0.38, 0.38, 0.32), F), sm(tone, -0.3, 0.5)[..., None]) * (1 + 0.3 * grain)[..., None], (li * 0.6)[..., None])
     return relief, col, 0.93 - 0.1 * ridge * (1 - li) + 0.05 * grain
-KINDS = {'oak': oak}
+def spots(x, y, nx, ny, seed, shape, reach=1):
+    """marks strewn over the bark, one in each of nx a metre by ny to the two metres (or none): shape(dx, dy in metres from it, its four random numbers) -> how much of it is here, 0..1; the most of all of them, and whose"""
+    g = np.random.default_rng(seed); P = g.random((ny, nx, 2)).astype(F); Q = g.random((ny, nx, 4)).astype(F)
+    def band(s):
+        p, q = x[s] * nx, y[s] * (ny / 2); i, j = np.floor(p).astype(np.int32), np.floor(q).astype(np.int32); out = np.zeros(p.shape, F); who = np.zeros(p.shape + (4,), F)
+        for dj in range(-reach, reach + 1):
+            for di in range(-reach, reach + 1): a, b = i + di, j + dj; c, r = P[b % ny, a % nx], Q[b % ny, a % nx]; m = shape((p - a - c[..., 0]) / nx, (q - b - c[..., 1]) * 2 / ny, r); t = m > out; out = np.where(t, m, out); who = np.where(t[..., None], r, who)
+        return out.astype(F), who
+    return each(band)
+C3 = lambda *c: np.array(c, F)
+def beech():
+    # smooth and grey: soft swellings, fine wrinkles round the trunk, the eyes left by fallen branches, crusts of pale lichen
+    x = X + fbm(X, Y, 6, 6, 3, 1) * 0.01; y = Y + fbm(X, Y, 5, 4, 3, 5) * 0.02; big = fbm(X, Y, 3, 3, 3, 9); mid = fbm(X, Y, 11, 10, 4, 13, 0.6); fine = fbm(X, Y, 90, 90, 4, 19, 0.65)
+    n = noise(x, y, 7, 150, 23) + 0.5 * noise(x, y, 15, 290, 24); e, up = lines(n, 60.0); wr = (1 - np.clip(e / 0.0011, 0, 1)) * sm(fbm(X, Y, 5, 7, 3, 27), -0.25, 0.5) * (1 - sm(up, 0.3, 0.7))
+    def eye(dx, dy, r):   # (an eye under its brow: two folds that run down to both sides)
+        k = np.where(r[..., 0] < 0.77, 0.0, 1.0); w = 0.02 + 0.022 * r[..., 1]; h_ = w * (0.42 + 0.3 * r[..., 2]); d = np.sqrt((dx / w) ** 2 + (dy / h_) ** 2); return k * np.maximum(1 - np.abs(d - 0.8) / 0.32, np.where(d < 0.8, 0.42, 0))
+    def brow(dx, dy, r): k = np.where(r[..., 0] < 0.77, 0.0, 1.0); w = 0.02 + 0.022 * r[..., 1]; a = np.abs(dx); top = w * 1.5 - a * a / w * 0.42; return k * np.clip(1 - np.abs(dy - top) / (0.0032 + 0.02 * a), 0, 1) * np.clip(1.25 - a / (w * 3.0), 0, 1)
+    ex, ey = X + fbm(X, Y, 26, 24, 3, 33) * 0.004, Y + fbm(X, Y, 24, 28, 3, 37) * 0.004; eyes, _ = spots(ex, ey, 4, 8, 41, eye); brows, _ = spots(ex, ey, 4, 8, 41, brow)
+    wart, _ = spots(X, Y, 60, 120, 47, lambda dx, dy, r: np.where(r[..., 0] < 0.62, 0, np.clip(1.4 - np.sqrt(dx * dx * 0.6 + dy * dy) / (0.0008 + 0.0014 * r[..., 1]), 0, 1)))
+    lx, ly = X + fbm(X, Y, 22, 22, 4, 51, 0.68) * 0.019, Y + fbm(X, Y, 22, 22, 4, 55, 0.68) * 0.019; crust, cr = spots(lx, ly, 16, 32, 59, lambda dx, dy, r: np.clip((1 - np.sqrt(dx * dx + dy * dy) / (0.004 + 0.034 * r[..., 1] ** 2.6)) * 4, 0, 1) * (r[..., 0] < 0.62)); crust = crust * sm(fbm(X, Y, 3, 4, 3, 63) + 0.3 * mid + 0.5 * fine, -0.3, 0.25)   # (grown together, frayed)
+    relief = big * 0.0022 + mid * 0.0011 - wr * 0.0007 + eyes * 0.0034 - brows * 0.0019 + wart * 0.0011 + fine * 0.00022 + crust * (0.00035 + 0.0003 * fine)
+    col = mix(C3(0.135, 0.128, 0.106), C3(0.23, 0.22, 0.187), sm(0.7 * big + 0.8 * mid + 0.45 * fine, -0.9, 0.9)[..., None]); col = mix(col, C3(0.13, 0.14, 0.092), (0.38 * sm(fbm(X, Y, 4, 3, 5, 67, 0.62), 0.12, 0.7))[..., None])
+    col = mix(col, mix(C3(0.235, 0.25, 0.2), C3(0.33, 0.335, 0.29), cr[..., 2:3]) * (1 + 0.4 * fine)[..., None], (crust * (0.35 + 0.4 * cr[..., 3]))[..., None]); dark = np.clip(0.5 * wr + 0.5 * brows + 0.5 * np.clip(eyes, 0, 1) + 0.3 * wart, 0, 0.85); col = mix(col, C3(0.05, 0.044, 0.035), dark[..., None]) * (1 + 0.14 * fine)[..., None]
+    return relief, col, 0.8 + 0.06 * fine + 0.08 * crust
+def spruce():
+    # thin round scales, each lying over the next like shingles, lifting at the lower edge; red-brown where one has come off
+    x = X + fbm(X, Y, 8, 8, 3, 1) * 0.016 + fbm(X, Y, 38, 34, 4, 5, 0.66) * 0.0062; y = Y + fbm(X, Y, 7, 8, 3, 9) * 0.03 + fbm(X, Y, 38, 40, 4, 13, 0.66) * 0.0075; grown = sm(fbm(X, Y, 20, 18, 3, 101), -0.1, 0.55); broad = fbm(X, Y, 4, 5, 4, 17); fine = fbm(X, Y, 130, 140, 4, 21, 0.65)
+    c, q, qx, qy = cells(x, y, 38, 44, 25, lambda e, k, s: np.clip(e / 0.005 + grown[s] * (0.35 + 0.6 * k), 0, 1), 1.0); c2, q2, _, py = cells(x + 0.004 * fbm(X, Y, 50, 50, 2, 29), y, 90, 104, 33, lambda e, k, s: np.clip(e / 0.003 + 0.5 * grown[s], 0, 1), 1.0); dome = 1 - (1 - c) ** 2
+    lift = -qy; off = sm(q[..., 1] + 0.35 * broad + 0.3 * fine, 0.8, 1.0); z = dome * (0.4 + 0.5 * q[..., 0]) + 0.95 * lift * dome * (1 - off) + 0.22 * c2 * (0.4 + q2[..., 0]) - 0.45 * off * dome + 0.22 * broad + 0.12 * fine; relief = z * 0.0062
+    grey = mix(C3(0.1, 0.076, 0.06), C3(0.225, 0.187, 0.155), sm(0.45 * (q[..., 3] - 0.5) + 0.35 * (q2[..., 3] - 0.5) + 0.8 * broad + 0.6 * fine + 0.7 * lift, -0.6, 0.65)[..., None]); col = mix(C3(0.045, 0.027, 0.018), grey, (0.12 + 0.88 * sm(z, 0.0, 0.62))[..., None]); col = mix(col, mix(C3(0.115, 0.066, 0.043), C3(0.185, 0.115, 0.077), sm(fine, -0.4, 0.4)[..., None]), (off * dome * 0.75)[..., None])
+    li = sm(fbm(X, Y, 9, 10, 5, 41, 0.66) + 0.3 * fine, 0.42, 0.6) * sm(z, 0.3, 0.7); col = mix(col, C3(0.235, 0.255, 0.2) * (1 + 0.4 * fine)[..., None], (li * 0.42)[..., None]) * (1 + 0.18 * fine)[..., None]
+    return relief, col, 0.9 + 0.05 * fine - 0.05 * dome
+def birch():
+    # white paper in thin layers that split and peel round the trunk, dark dashes across it, black rough bark breaking through
+    x = X + fbm(X, Y, 5, 6, 3, 1) * 0.012; y = Y + fbm(X, Y, 4, 5, 3, 5) * 0.016 + fbm(X, Y, 30, 40, 3, 9) * 0.0016; broad = fbm(X, Y, 3, 4, 4, 13); fine = fbm(X, Y, 80, 260, 4, 17, 0.65); band = fbm(X, Y, 3, 60, 4, 21, 0.6)
+    def dash(dx, dy, r): L = 0.006 + 0.034 * r[..., 1] ** 1.6; t = np.clip(1 - np.abs(dx) / L, 0, 1); return np.clip(1.35 - np.abs(dy) / ((0.0007 + 0.0016 * r[..., 2]) * np.sqrt(t) + 1e-6), 0, 1) * (r[..., 0] < 0.8) * (t > 0)
+    da, dr = spots(x, y, 9, 120, 25, dash)
+    n = noise(x, y, 5, 26, 29) + 0.5 * noise(x, y, 11, 60, 30); e, up = lines(n, 25.0); tear = np.sign(n) * np.exp(-e / 0.006) * sm(fbm(X, Y, 6, 9, 3, 33), 0.05, 0.4) * (1 - sm(up, 0.35, 0.8))   # (the edge of a layer: over it on one side, under it on the other)
+    # black: the scars over old branches (two arms that hang down from a lump), rough bark in wide ragged holes, thick short bars; all frayed along the paper's layers
+    fray = fbm(X, Y, 26, 110, 4, 49, 0.62); wx, wy = X + fbm(X, Y, 14, 12, 5, 37, 0.62) * 0.03, Y + fbm(X, Y, 13, 16, 5, 41, 0.62) * 0.03
+    def scar(dx, dy, r): L = 0.035 + 0.075 * r[..., 1]; t = np.abs(dx) / L; mid = -(0.35 + 0.35 * r[..., 2]) * np.abs(dx) - 0.35 * dx * dx / L; return np.clip(1.25 - np.abs(dy - mid) / (0.004 + 0.011 * np.exp(-(t / 0.22) ** 2) * (0.5 + r[..., 3]) + 0.004 * (1 - np.minimum(t, 1))) - 0.9 * np.clip(t - 0.55, 0, 9) / 0.45, 0, 1) * (r[..., 0] < 0.62)
+    def hole(dx, dy, r): w, h_ = 0.016 + 0.075 * r[..., 1] ** 2.2, 0.008 + 0.034 * r[..., 1] ** 1.8 * (0.5 + r[..., 2]); return np.clip(1.3 - np.sqrt((dx / w) ** 2 + (dy / h_) ** 2), 0, 1) * (r[..., 0] < 0.36)
+    def bar(dx, dy, r): L = 0.012 + 0.045 * r[..., 1] ** 2; return np.clip(1.3 - np.abs(dy) / (0.0016 + 0.0032 * r[..., 2]) - np.clip(np.abs(dx) / L - 0.6, 0, 9) / 0.4, 0, 1) * (r[..., 0] < 0.4)
+    s1, _ = spots(X + (wx - X) * 0.35, Y + (wy - Y) * 0.35, 2, 7, 45, scar, 1); s2, _ = spots(wx, wy, 5, 11, 47, hole); s3, _ = spots(x, y, 7, 46, 48, bar); black = np.maximum(np.maximum(sm(s1 + 0.4 * fray, 0.3, 0.55), sm(s2 + 0.62 * fray, 0.42, 0.62)), sm(s3 + 0.35 * fray, 0.35, 0.6))
+    c, q, _, _ = cells(X + fbm(X, Y, 40, 40, 3, 53) * 0.004, Y + fbm(X, Y, 40, 40, 3, 57) * 0.005, 74, 60, 61, lambda e, k, s: np.clip(e / 0.0045, 0, 1), 1.0)
+    relief = broad * 0.0014 + band * 0.0004 + tear * 0.0012 - da * 0.0008 + fine * 0.00016 + black * ((1 - (1 - c) ** 2) * (0.0028 + 0.003 * q[..., 0]) - 0.002 + 0.0012 * fbm(X, Y, 90, 80, 3, 65))
+    col = mix(C3(0.34, 0.322, 0.278), C3(0.585, 0.565, 0.51), sm(0.6 * broad + 0.7 * band + 0.3 * fine, -0.8, 0.45)[..., None]); bx, by = X + fbm(X, Y, 9, 9, 5, 77, 0.65) * 0.07, Y + fbm(X, Y, 8, 12, 5, 81, 0.65) * 0.05; col = mix(col, C3(0.4, 0.29, 0.21), (0.42 * sm(fbm(bx, by, 5, 14, 4, 69) + 0.5 * band + 0.2 * fine, 0.2, 0.8))[..., None]); col = col * (1 - 0.42 * np.clip(-tear, 0, 1) + 0.08 * np.clip(tear, 0, 1))[..., None]
+    col = mix(col, C3(0.2, 0.21, 0.145), (0.26 * sm(fbm(bx, by, 4, 5, 5, 73, 0.62) + 0.2 * fine, 0.2, 0.8))[..., None]); col = mix(col, mix(C3(0.085, 0.058, 0.042), C3(0.16, 0.115, 0.085), dr[..., 3:4]), (da * 0.9)[..., None]); col = mix(col, mix(C3(0.018, 0.015, 0.012), C3(0.075, 0.065, 0.055), (sm(c, 0.3, 1.0) * (0.3 + 0.7 * q[..., 1]))[..., None]), black[..., None]) * (1 + 0.08 * fine)[..., None]
+    return relief, col, 0.62 + 0.3 * black + 0.06 * fine
+KINDS = {'oak': oak, 'beech': beech, 'spruce': spruce, 'birch': birch}
 
 def png(path, px):
     hh, ww, ch = px.shape; part = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d)); rows = np.concatenate([np.zeros((hh, 1), np.uint8), px.reshape(hh, ww * ch)], 1).tobytes()

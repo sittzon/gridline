@@ -31,7 +31,7 @@ def twig(W, r0, r1, wood=1.0, tint=0.5, k=5):
     S.add(v, [(i * k + j, i * k + (j + 1) % k, (i + 1) * k + (j + 1) % k, (i + 1) * k + j) for i in range(len(P) - 1) for j in range(k)] + [tuple(range((len(P) - 1) * k, len(P) * k))], a)
 SHAPE = {   # half the width along a leaf (0 its foot, 1 its tip), 1 at the widest; its teeth
     'beech': (lambda s: math.sin(math.pi * s ** 0.9) ** 0.82 * (1 - 0.35 * s ** 6), 0.03, 7), 'birch': (lambda s: min(1, (s / 0.24) ** 0.7) * (1 - max(0, s - 0.24) / 0.76) ** 0.85 * 1.04, 0.09, 9),
-    'hazel': (lambda s: math.sin(math.pi * s ** 1.25) ** 0.62 * (1 - 0.5 * max(0, s - 0.86) / 0.14), 0.07, 9), 'lobe': (lambda s: (1 - s ** 3) ** 0.5 * min(1, 0.55 + s * 3), 0.0, 1)}
+    'hazel': (lambda s: math.sin(math.pi * s ** 1.25) ** 0.62 * (1 - 0.5 * max(0, s - 0.86) / 0.14), 0.07, 9), 'bramble': (lambda s: math.sin(math.pi * s ** 0.82) ** 0.75 * (1 - 0.3 * s ** 5), 0.1, 8), 'lobe': (lambda s: (1 - s ** 3) ** 0.5 * min(1, 0.55 + s * 3), 0.0, 1)}
 def leaf(p, ang, L, W, kind='beech', tilt=0.5, tint=None, n=13, lift=0.0, curl=None, wood=0.0):
     """a leaf's blade from p the way ang, L long and W wide; tilt: how far it may be turned from facing us"""
     fn, tooth, k = SHAPE[kind]; f = Vector((math.sin(ang), math.cos(ang), u(-0.35, 0.2) * tilt)).normalized(); x = Vector((math.cos(ang), -math.sin(ang), 0)); ro = max(-1.25, min(1.25, R.gauss(0, tilt))); x = (Matrix.Rotation(ro, 3, f) @ x).normalized(); up = x.cross(f); up = up if up.z > 0 else -up
@@ -78,11 +78,46 @@ def frond(L, width, pairs, seed):
                 q, b = on(B, (j + 0.6) / n); size = gap * 0.62 * (1 - 0.72 * ((j + 0.5) / n) ** 1.4)
                 for k in (-1, 1): leaf(q, b + k * (1.22 - 0.2 * j / n), size * u(0.9, 1.1), 0.0078 * small * u(0.85, 1.05), 'lobe', 0.16, min(1, max(0, tint + u(-0.12, 0.12))), 4)
             leaf(on(B, 0.97)[0], B[-1][1], 0.007 * small, 0.005 * small, 'lobe', 0.1, tint, 4)
+def needles(W, L=0.017, step=0.0041, t0=0.0, tint=None, fresh=0.0):
+    """a spruce's twig: needles all round it, the sides' longest, leaning forward, a pointed tuft at its end"""
+    n = max(3, int(sum((b[0] - a[0]).length for a, b in zip(W, W[1:])) / step)); tint = R.random() if tint is None else tint; v, a, f = [], [], []
+    for i in range(n):
+        t = t0 + (1 - t0) * (i + R.random()) / n; p, h = on(W, t)
+        for side in (-1, 1):
+            for _ in range(2 if t > 0.88 else 1):
+                l = L * u(0.7, 1.12) * (1 - 0.35 * max(0, t - 0.8) / 0.2); b = h + side * (u(0.62, 1.12) * (1 - 0.6 * max(0, t - 0.86) / 0.14)); d = Vector((math.sin(b), math.cos(b), u(-0.25, 0.7))).normalized(); w = Vector((math.cos(b), -math.sin(b), u(-1.1, 1.1))) * 0.0013 * u(0.85, 1.15); k = len(v); g = min(1, max(0, tint + u(-0.2, 0.2) + fresh * t)); q = u(0.3, 0.75)
+                v += [p - w * 0.7, p + d * l * 0.55 - w, p + d * l, p + d * l * 0.55 + w, p + w * 0.7]; a += [(g, 0.0, q, 0.08)] * 5; f.append((k, k + 1, k + 2, k + 3, k + 4))
+    S.add(v, f, a)
+def fir(L, side, reach, seed_droop=0.0, gaps=0.0, fan=(1.05, 0.7), own=0.86):
+    """a spruce's bough seen from above (or hanging, as a curtain): twigs close together to both sides, each with short ones of its own, needles on them all"""
+    W = way((0, 0, 0), u(-0.05, 0.05), L, 16, u(-0.16, 0.16), 0.03); twig(W, 0.0058, 0.0014); base = R.random(); needles(W, 0.0175, 0.0044, 0.1, base)
+    for i in range(side):
+        for s in (-1, 1):
+            if R.random() < gaps: continue
+            t = 0.035 + 0.92 * (i + u(0.1, 0.9)) / side; p, a = on(W, t); l = reach * (min(1, 0.55 + t * 2.1) * (1 - max(0, t - 0.34) / 0.7) ** 0.8) * u(0.62, 1.12)
+            if l < 0.03: continue
+            B = way(p, a + s * lerp_(fan, t) * u(0.9, 1.1), l, 7, -s * (0.35 + seed_droop) * u(0.5, 1.4), 0.03, u(-0.05, 0.05)); twig(B, 0.0021, 0.0008, k=4); g = min(1, max(0, base * 0.4 + R.random() * 0.6)); needles(B, 0.0165, 0.0042, 0.06, g, 0.1); m = int(l / 0.038)
+            for j in range(m):
+                q, b = on(B, 0.16 + 0.76 * (j + u(0.2, 0.8)) / m); e = 1 if j % 2 else -1; k = min(0.1, l * 0.4) * (1 - 0.6 * j / m) * u(0.7, 1.15)
+                if k > 0.022: C = way(q, b + e * u(0.6, 0.85), k, 3, -e * 0.2); twig(C, 0.0011, 0.0007, k=3); needles(C, 0.0135, 0.0042, 0.1, min(1, max(0, g + u(-0.12, 0.16))), 0.15)
+def lerp_(f, t): return f[0] + (f[1] - f[0]) * t
+def brambles(L, leaves, seed_lean):
+    """an arching bramble shoot: leaves of three or five toothed leaflets on long stalks, thorns"""
+    W = way((0, 0, 0), seed_lean, L, 16, -seed_lean * 2.2, 0.05); twig(W, 0.0046, 0.0017, 0.8); sgn = R.choice((-1, 1))
+    for i in range(70): p, a = on(W, u(0.02, 0.95)); s = R.choice((-1, 1)); b = a + s * 1.9; q = p + Vector((math.sin(b), math.cos(b), 0)) * 0.0085; w = Vector((math.sin(a), math.cos(a), 0)) * 0.0021; S.add([p - w, q, p + w], [(0, 1, 2)], [(0.8, 0.6, 0.5, 0.6)] * 3)
+    def branch(W, n, t0, size):
+        for i in range(n):
+            t = t0 + (1 - t0) * (i + u(0.25, 0.75)) / n; p, a = on(W, min(1, t)); s = (1 if i % 2 else -1) * sgn; b = a + s * u(0.75, 1.2) * (1 - 0.5 * t); st = u(0.045, 0.085) * size; B = way(p, b, st, 3, -s * 0.3); twig(B, 0.0015, 0.0011, 0.6, k=4); p, b = B[-1]; five = R.random() < 0.4; tint = R.random(); z = u(0.055, 0.075) * size * (1 - 0.35 * max(0, t - 0.7) / 0.3)
+            for k in ((0, 1.0), (-1.15, 0.86), (1.15, 0.86)) + (((-2.0, 0.66), (2.0, 0.66)) if five else ()):
+                st = 0.02 if k[0] == 0 else 0.004; q = p + Vector((math.sin(b + k[0]), math.cos(b + k[0]), 0)) * st; twig([(p, b), (q, b)], 0.0009, 0.0008, 0.6, k=3); l = z * k[1] * u(0.92, 1.08); leaf(q, b + k[0] + u(-0.12, 0.12), l, l * u(0.66, 0.76), 'bramble', 0.42, min(1, max(0, tint + u(-0.15, 0.15))), 17, lift=u(0, 0.02))
+    branch(W, leaves, 0.1, 1.0)
+    for i in range(6): p, a = on(W, 0.1 + 0.15 * i + u(-0.04, 0.04)); s = 1 if i % 2 else -1; B = way(p, a + s * u(0.95, 1.2), u(0.3, 0.43) * (1 - 0.07 * i), 6, -s * 0.5, 0.05); twig(B, 0.0028, 0.0013, 0.8); branch(B, 5, 0.3, 0.92)
 MAKE = {
     'beech1': (11, lambda: spray('beech', (0.058, 0.08), 0.62, 13, 0.45, 9, 0.5, span=(0.03, 0.86), fan=(1.2, 0.7), own=12)), 'beech2': (24, lambda: spray('beech', (0.056, 0.078), 0.62, 13, 0.5, 10, 0.52, span=(0.05, 0.86), lean=0.1, fan=(1.15, 0.65), own=12)),
     'fern1': (5, lambda: frond(0.64, 0.25, 30, 5)), 'fern2': (8, lambda: frond(0.64, 0.27, 27, 8)), 'dead1': (33, lambda: bare(0.93, 14, 0.5, True)), 'bare1': (38, lambda: bare(0.93, 15, 0.46)),
-    'birch1': (41, lambda: spray('birch', (0.036, 0.05), 0.82, 15, 0.42, 10, 0.55, span=(0.03, 0.88), st=0.013, fan=(1.0, 0.55), curve=0.2, own=11)), 'sapling1': (43, lambda: spray('beech', (0.055, 0.075), 0.6, 9, 0.46, 5, 0.55, span=(0.08, 0.86), fan=(1.15, 0.7), every=0.72, own=5)), 'sapling2': (47, lambda: spray('beech', (0.05, 0.07), 0.6, 8, 0.48, 5, 0.6, span=(0.06, 0.84), fan=(1.1, 0.65), every=0.72, own=5, lean=0.1)),
-    'bush1': (53, lambda: spray('hazel', (0.046, 0.066), 0.78, 14, 0.44, 8, 0.52, span=(0.02, 0.87), fan=(1.25, 0.7), st=0.011, own=9)), 'bush2': (59, lambda: spray('hazel', (0.042, 0.062), 0.78, 14, 0.47, 9, 0.55, span=(0.02, 0.86), fan=(1.2, 0.65), st=0.011, lean=0.1, own=9))}
+    'birch1': (41, lambda: spray('birch', (0.04, 0.054), 0.84, 17, 0.42, 13, 0.5, span=(0.03, 0.9), st=0.013, fan=(1.0, 0.55), curve=0.2, own=16)), 'sapling1': (43, lambda: spray('beech', (0.055, 0.075), 0.6, 9, 0.46, 5, 0.55, span=(0.08, 0.86), fan=(1.15, 0.7), every=0.72, own=5)), 'sapling2': (47, lambda: spray('beech', (0.05, 0.07), 0.6, 8, 0.48, 5, 0.6, span=(0.06, 0.84), fan=(1.1, 0.65), every=0.72, own=5, lean=0.1)),
+    'bush1': (53, lambda: spray('hazel', (0.048, 0.068), 0.8, 15, 0.45, 10, 0.46, span=(0.02, 0.88), fan=(1.25, 0.7), st=0.011, own=13)), 'bush2': (59, lambda: spray('hazel', (0.046, 0.066), 0.8, 15, 0.47, 11, 0.48, span=(0.02, 0.88), fan=(1.2, 0.65), st=0.011, lean=0.1, own=13)),
+    'spruce1': (61, lambda: fir(0.93, 18, 0.58, 0.05, 0.0, (1.3, 0.72))), 'spruce2': (67, lambda: fir(0.95, 18, 0.6, 0.75, 0.05, (1.5, 0.75))), 'spruce3': (71, lambda: fir(0.92, 18, 0.6, 0.2, 0.15, (1.3, 0.7))), 'bramble1': (73, lambda: brambles(0.92, 11, 0.12)), 'bramble2': (79, lambda: brambles(0.92, 10, -0.2))}
 
 def tile(name, col, row):
     """a spray in its tile: shrunk evenly where it's too big for it"""
