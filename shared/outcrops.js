@@ -1,10 +1,9 @@
-// Outcrops: bare rock standing out of a hillside, big enough to fight round (a trial: Opus Crossing alone). Each is a ridge of
+// Outcrops: bare rock standing out of a hillside, big enough to fight round. Each is a ridge of
 // bedded blocks along the slope, steep on its downhill side and going back into the hill in ledges, with a few blocks fallen
 // off its face. They're part of the fight: liveMap (map.js) adds the blocks as colliders on the server and every client alike,
 // and the rock that's drawn is worked out from the same blocks (public/js/crags.js), so what's seen is what stops a shot.
 //
-// Where they stand is a list by level key, found once by tools/outcrops.js and looked at by eye; how each is built comes from
-// its size and seed here. Whole numbers, + - * / and comparisons only, and turns whose cosine and sine are fractions: every
+// How each is built comes from its size and seed here. Whole numbers, + - * / and comparisons only, and turns whose cosine and sine are fractions: every
 // engine gets the same to the bit. This file imports nothing (the map's worker takes it: fieldkit/server/static.js).
 
 // the first quarter's turns, [a, b, c]: cosine a / c, sine b / c (0 to 82 degrees); turn t: TURNS[t % 15] and t / 15 quarters on
@@ -25,16 +24,10 @@ export const SIZES = {
 const DOWN = 2.6;   // m the blocks go into the ground (a shell's crater at the foot doesn't come out under one)
 const LEAST = 0.3;  // m over the ground: a block lower than this is left out
 
-// x, z: the ridge's middle; turn: which way it runs, its face on the side of +v (turnOf); seed: its own shape
-export const OUTCROPS = {
-  'map:opus-crossing': [   // (seven a side: tools/outcrops.js)
-    { x: -157, z: 75, turn: 13, size: 'tor', seed: 1 }, { x: -107, z: -29, turn: 9, size: 'ledge', seed: 2 }, { x: -89, z: -118, turn: 35, size: 'tor', seed: 3 },
-    { x: -57, z: 119, turn: 28, size: 'knoll', seed: 4 }, { x: -111, z: 61, turn: 56, size: 'knoll', seed: 5 }, { x: -4, z: 43, turn: 38, size: 'ledge', seed: 6 },
-    { x: -5, z: -50, turn: 40, size: 'tor', seed: 7 }, { x: 147, z: 61, turn: 13, size: 'tor', seed: 8 }, { x: 133, z: -83, turn: 32, size: 'ledge', seed: 9 },
-    { x: 49, z: -87, turn: 21, size: 'knoll', seed: 10 }, { x: 54, z: -135, turn: 42, size: 'tor', seed: 11 }, { x: 84, z: 2, turn: 7, size: 'ledge', seed: 12 },
-    { x: 47, z: 54, turn: 11, size: 'knoll', seed: 13 }, { x: 89, z: 127, turn: 1, size: 'knoll', seed: 14 },
-  ],
-};
+// A map says where its own stand (its data's `outcrops`, put down in the level editor: tools/editor/pieces.js):
+//   [{ x, z: the ridge's middle, c, s: which way it runs (a unit way, worked out once by whoever made the map), its face on the side
+//   of +v; size: one of SIZES; seed: its own shape }]
+export const MOST_OUTCROPS = 30;
 
 const draws = (seed) => { let a = seed | 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 
@@ -77,7 +70,7 @@ export function layBlocks(o) {
 
 // an outcrop's blocks on this ground, in the world: [{ x, z, c, s, hx, hz, y0, y1, loose }] (its box, turned: a frame's c and s)
 export function blocksOn(o, heightAt) {
-  const [C, S] = turnOf(o.turn), base = heightAt(o.x, o.z), out = [];
+  const C = o.c, S = o.s, base = heightAt(o.x, o.z), out = [];
   for (const b of layBlocks(o)) {
     const [c, s] = turnOf(b.t), x = o.x + C * b.u - S * b.v, z = o.z + S * b.u + C * b.v, g = heightAt(x, z), y1 = (b.loose ? g : base) + b.h;
     if (y1 < g + LEAST) continue;
@@ -86,9 +79,9 @@ export function blocksOn(o, heightAt) {
   return out;
 }
 
-// the level's outcrops, laid on its ground: [{ x, z, y, r (how far its blocks reach from the middle), ridge (without the loose ones), size, seed, blocks }], none for most levels
-export function outcropsOn(level, heightAt) {
-  return (OUTCROPS[level] || []).map((o) => {
+// a map's outcrops, laid on its ground: [{ x, z, y, r (how far its blocks reach from the middle), ridge (without the loose ones), size, seed, blocks }]
+export function outcropsOn(list, heightAt) {
+  return (list || []).map((o) => {
     const blocks = blocksOn(o, heightAt); let r = 0, ridge = 0;
     for (const b of blocks) { const dx = b.x - o.x, dz = b.z - o.z, d = Math.sqrt(dx * dx + dz * dz) + Math.sqrt(b.hx * b.hx + b.hz * b.hz); if (d > r) r = d; if (!b.loose && d > ridge) ridge = d; }
     return { ...o, y: heightAt(o.x, o.z), r, ridge, blocks };

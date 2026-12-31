@@ -30,3 +30,7 @@ export function jettyAt(h, at, to = null, deg = null, range = [4, 60]) {
   for (let d = 0; d < 360; d += 15) { const q = along(d); if (q && (!best || q.cost < best.cost)) best = q; }
   return best?.spot ?? null;
 }
+
+// a piece's outline seen from above about where it's put, its front at -z (pieces.js PIECES: rect, or by its size; here since the page
+// is given this file and not that one)
+export const pieceRect = (piece, rect, len) => (piece === 'trench' ? [-4 * len - 1.2, -2, 4 * len + 1.2, 9.2] : piece === 'hole' ? [-len, -len, len, len] : len ? [rect[0], -len, rect[2], 0] : rect);

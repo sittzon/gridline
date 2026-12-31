@@ -47,7 +47,7 @@ export const paintable = (key) => KEYS.has(key);
 // D: the map, at the end of compile (lists filtered). paint: [{ kind: put | scatter | erase, ... }] in order.
 // ctx: { bury, roadDist, addBox(min, max, fields) }
 const GIVES_WAY = (what) => what.startsWith('tree:') || ['bush', 'fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c'].includes(what);
-export function applyPaint(D, paint, { bury, roadDist, ground, standing }) {
+export function applyPaint(D, paint, { bury, roadDist, ground, standing, over = () => null }) {   // (over: a trench or an outcrop there, pieces.js)
   if (!paint.length) return;
   // what stands, on a 4 m grid, to keep new things off it
   const cells = new Map(), key = (x, z) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
@@ -90,6 +90,7 @@ export function applyPaint(D, paint, { bury, roadDist, ground, standing }) {
   }
   const fits = (what, x, z) => {
     if (Math.abs(x) > D.playBound - 2 || Math.abs(z) > D.playBound - 2 || ground(x, z) < 0.4 || roadDist(x, z) < 3) return false;
+    if (over(x, z, 1)) return false;
     const r = what.startsWith('tree:') ? 1.2 : what === 'bush' || what === 'fern' ? 0.3 : 0.8;
     if (!clear(x, z, r)) return false;
     if (what.startsWith('tree:') && D.trees.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 9)) return false;
@@ -99,6 +100,7 @@ export function applyPaint(D, paint, { bury, roadDist, ground, standing }) {
   for (const s of paint) {
     if (s.kind === 'put') {   // (foliage and stones put down where something has since been moved give way to it)
       if (Math.abs(s.x) > D.playBound - 2 || Math.abs(s.z) > D.playBound - 2) continue;   // (on the map, where its collider stays inside the map's limits)
+      if (over(s.x, s.z, 0.4)) continue;
       if (GIVES_WAY(s.what) && !clearOfBuilt(s.x, s.z, s.what.startsWith('tree:') ? 0.4 : 0.2)) continue;
       put(s.what, s.x, s.z, mulberry32(s.seed), s.turns ?? 0); continue;
     }

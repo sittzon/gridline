@@ -192,11 +192,10 @@ export function pavedDistIn(streets) {
 // saved file and editor project made before stays to the byte (no migration, the fingerprints standing). Read them
 // with this, or the live map's oils / forts / radars.
 export const landmarks = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
-// dig false: the land as the file has it, no trenches let into it (the level editor's base, whose heights go back into a file)
-export function liveMap(data, dig = true) {
+export function liveMap(data) {
   const { dormant, bridges, iceY } = data;
   // trenches (shared/trenches.js): the ground let down for them, on a copy; what stands in it is solid, added below
-  const dug = dig ? trenchesOn(data.level, data.heights, data.size, data.res, fineGround) : null, heights = dug ? dug.heights : data.heights, trenches = dug ? dug.list : [];
+  const dug = trenchesOn(data.earthworks, data.heights, data.size, data.res, fineGround), heights = dug ? dug.heights : data.heights, trenches = dug ? dug.list : [];
   let boxes = data.boxes;
   let frames = data.frames || NO_FRAMES;   // (placeBox adds to it) buildings turned to any angle (shared/frames.js); generated maps have none
   const HALF = data.half, HASH_DIM = Math.ceil(data.size / HASH_CELL);
@@ -219,7 +218,7 @@ export function liveMap(data, dig = true) {
     }
   }
   // the outcrops (shared/outcrops.js): each block a box in a frame of its own, on a copy as the showpieces' are
-  const outcrops = outcropsOn(data.level, heightAt);
+  const outcrops = outcropsOn(data.outcrops, heightAt);
   if (outcrops.length) {
     if (boxes === data.boxes) boxes = boxes.slice();
     frames = frames.slice();
@@ -231,11 +230,9 @@ export function liveMap(data, dig = true) {
       }
     });
   }
-  let { wires, props } = data;
   if (trenches.length) {
     if (boxes === data.boxes) boxes = boxes.slice();
     if (frames === data.frames || frames === NO_FRAMES) frames = frames.slice();
-    wires = (wires || []).slice(); props = props.slice();
     trenches.forEach((t, k) => {
       const f = { ox: t.x, oz: t.z, c: t.c, s: t.s, yaw: Math.atan2(-t.s, t.c) };
       for (const [u0, v0, u1, v1, y0, y1] of t.blocks) {
@@ -243,10 +240,6 @@ export function liveMap(data, dig = true) {
         boxes.push({ id: boxes.length, min, max, kind: KIND.LANDMARK, hp: 0, maxHp: 0, destructible: false, building: -1, color: null, ghost: true, surface: 'earth', fr: frames.length, lmin, lmax, trench: k, showpiece: true });
       }
       frames.push(f);
-      for (const [u, v] of t.wire || []) {
-        const x = t.X(u, v), z = t.Z(u, v), y = heightAt(x, z);
-        wires.push({ x, y, z, ux: t.c, uz: t.s }); props.push({ t: 'wire', x, y, z, yaw: f.yaw, s: 1, boxId: -1, support: -1 });
-      }
     });
   }
   const roadGrid = new Map();
@@ -466,7 +459,7 @@ export function liveMap(data, dig = true) {
     level: data.level, name: data.name, seed: data.seed, biome: data.biome, snowDepth: data.snowDepth, roadDist: roadDistIn(roadGrid, wideRoadGrid(data.roads)), routeVersion: 0, size: data.size, res: data.res, cell: data.cell, half: HALF, playBound: data.playBound, heights, origHeights: heights.slice(), heightAt, normalAt,
     skirt: data.skirt || null, hardBound: hardBound(data),   // (the land beyond the combat area and the hard limit out in it: shared/skirt.js)
     doors: data.doors,
-    wires,
+    wires: data.wires,
     plots: data.plots, farms: data.farms,
     moveBox, placeBox, homeBox, loose: boxes.filter((b) => b.shove),   // (loose: the containers, which blasts shove and an HC-40 lifts)
     cableLines: data.cableLines, ...(data.saved ? { saved: data.saved } : {}), ...(data.railways ? { railways: data.railways } : {}), ...(data.coast ? { coast: data.coast } : {}), ...(data.battery ? { battery: data.battery } : {}), pistes: data.pistes, iceY, iceHoles, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
@@ -474,7 +467,7 @@ export function liveMap(data, dig = true) {
     oils: landmarks(data.oil), forts: landmarks(data.fort), radars: landmarks(data.radar),
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
     frames: outcrops.length || trenches.length ? frames : data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
-    boxes, dam, plant, refinery, rocket, wreck, outcrops, trenches, footing, shellHoles: dug ? dug.holes : [], firm: dug ? dug.firm : null, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, dam, plant, refinery, rocket, wreck, outcrops, trenches, footing, shellHoles: dug ? dug.holes : [], firm: dug ? dug.firm : null, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
     roadPts: data.roadPts,
     base: data.base || null,   // (a strike round's defenders' base: shared/gen/base.js, laid out on the server)
   };

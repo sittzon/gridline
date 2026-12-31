@@ -3,7 +3,7 @@
 import { View } from './view.js';
 import { spline } from './spline.js';
 import { strokeOn, pins } from './brush.js';
-import { jettyAt } from './shore.js';
+import { jettyAt, pieceRect } from './shore.js';
 import { frameAbout, toWorldX, toWorldZ } from '/shared/frames.js';
 import { towerLay } from '/shared/map.js';
 import { passPath, dropFault, dropLine, dropPoint } from '/shared/flyover.js';
@@ -565,9 +565,14 @@ const pieceShelf = el('div', { className: 'tiles' }, paintBox);
 el('p', { className: 'hint', textContent: 'Click to put one down, or press and drag: fences, wire and poles are laid in a line, a light turns its arm that way. R turns (Shift+R back). A pole is strung to the nearest one within 40 m. A jetty starts at the water’s edge nearest the pointer and runs out to where a boat floats, if the water gets that deep; drag out over the water for another way or length, and put a boat (Battle) beside its end. Picked, any of them turns to any angle by its white knob.' }, paintBox);
 function fillPieces() {
   if (pieceShelf.childElementCount || !catalog?.pieces) return;
-  for (const p of catalog.pieces) placeBtns.set(`piece:${p.key}`, tile(p.name, () => startPlacing({ kind: 'piece', piece: p.key, deg: null }), p.tab === 'battle' ? shelf : pieceShelf, `ed-piece-${p.key}`, pic((T) => T.thumb(`piece:${p.key}`, T.pieceParts(p.key)))));
+  for (const p of catalog.pieces) placeBtns.set(`piece:${p.key}`, tile(p.name, () => startPlacing({ kind: 'piece', piece: p.key, deg: null }), p.tab === 'battle' ? shelf : p.tab === 'earth' ? earthShelf : pieceShelf, `ed-piece-${p.key}`, pic((T) => T.thumb(`piece:${p.key}`, T.pieceParts(p.key)))));
   if (placeBtns.has('piece:ammo')) placeBtns.get('flag').after(placeBtns.get('piece:ammo'));   // (beside the flag it goes round)
 }
+el('h3', { textContent: 'Trenches, shell holes and rock' }, paintBox);
+const earthShelf = el('div', { className: 'tiles' }, paintBox);
+const wireIn = el('input', { id: 'ed-trench-wire', type: 'checkbox', checked: true, onchange() { this.blur(); } });
+el('label', { className: 'check', title: 'coils of barbed wire 8 m before it, with a gap to go out by' }, paintBox, [wireIn, 'New trenches with wire in front']);
+el('p', { className: 'hint', textContent: 'Click to put one down, or press and drag the way it faces; R turns it. Left alone a trench faces the enemy and rock faces downhill. Click one that’s there for its size, or another shape of rock.' }, paintBox);
 el('h3', { textContent: 'Trees, stones and props' }, paintBox);
 const paintIn = el('select', { id: 'ed-paint', hidden: true });
 const paintRow = el('div', { className: 'tiles tools' }, paintBox);
@@ -679,7 +684,7 @@ function toolOn() {
   if (brush) return brush.tool === 'scatter' || brush.tool === 'erase' ? { tab: 'nature', name: `${cap(brush.tool)} ${brush.tool === 'erase' && eraseAll.checked ? 'every kind' : kindName(paintIn.value).toLowerCase()}` } : { tab: 'ground', name: `${cap(brush.tool)} brush` };
   if (placing) {
     if (placing.kind === 'paint') return { tab: 'nature', name: `Put down: ${kindName(placing.what).toLowerCase()}` };
-    if (placing.kind === 'piece') return { tab: pieceType(placing.piece).tab ?? 'nature', name: `Put down: ${pieceType(placing.piece).name.toLowerCase()}` };
+    if (placing.kind === 'piece') return { tab: pieceType(placing.piece).tab === 'battle' ? 'battle' : 'nature', name: `Put down: ${pieceType(placing.piece).name.toLowerCase()}` };
     if (placing.kind === 'house') return { tab: 'buildings', name: `Put down: ${(catalog?.houses?.find((h) => h.key === placing.house)?.name ?? 'house').toLowerCase()}` };
     if (placing.kind === 'mark') return { tab: 'buildings', name: `Put down: ${(catalog?.marks?.find((m) => m.key === placing.mark)?.name ?? 'landmark').toLowerCase()}` };
     return { tab: 'battle', name: `Put down: ${placing.kind === 'flag' ? 'flag' : `${TYPE.get(placing.type)?.name.toLowerCase()} for ${TEAMS[team]}`}` };
@@ -732,8 +737,9 @@ function fillPicked() {
       const deg = el('input', { id: 'ed-deg', type: 'number', min: 0, max: 359, step: 1, value: degOf(o.at), onchange() { this.blur(); const v = round(Number(this.value)); if (Number.isFinite(v)) edit({ do: 'move', kind: 'object', uid: o.uid, ...o.at, deg: ((v % 360) + 360) % 360 }); } });
       acts.before(el('label', { className: 'degrees', title: 'turned by so many degrees (its white knob: Shift for whole degrees)' }, null, [el('span', { textContent: 'Turned' }), deg, el('span', { textContent: '°' })]));
     }
-    if (o.len) {   // a jetty: its length from the shore (let go of; refused with why if something's in its way)
-      const w = slider(el('div', {}), 'ed-len', 'Length', ...(pieceType(o.piece)?.len ?? [4, 60]), 0.5, o.len, ' m');
+    if (o.seed !== undefined) button('Another shape', () => edit({ do: 'shape', kind: 'object', uid: o.uid, seed: (o.seed * 31 + 7) % 99991 }), acts, 'ed-shape');
+    if (o.len) {   // a jetty's length from the shore, a trench's bays, a shell hole's radius (let go of; refused with why if something's in its way)
+      const P = pieceType(o.piece), w = slider(el('div', {}), 'ed-len', P?.sized ?? 'Length', ...(P?.len ?? [4, 60]), P?.step ?? 0.5, o.len, P?.unit ?? ' m');
       acts.before(w.parentElement);
       w.onchange = () => { w.blur(); edit({ do: 'length', kind: 'object', uid: o.uid, len: Number(w.value) }).then(() => { const now = itemOf(picked)?.len; if (now && w.isConnected) { w.value = now; w.oninput(); } }); };
     }
@@ -783,7 +789,7 @@ const degOf = (at) => at?.deg ?? (at?.turns ?? 0) * 90;
 const quarter = (deg, by) => (((Math.round(deg / 90) + (by > 0 ? 1 : -1)) * 90) % 360 + 360) % 360;
 function turn(by) {
   if (placing?.kind === 'house') { placing.deg = quarter(placing.deg, by); return aimPlacing(); }
-  if (placing?.kind === 'piece') { if (!placing.at) return; const d = pieceType(placing.piece).len ? pieceSpots()[0][2] : pieceDeg(placing.piece, ...placing.at); placing.deg = (((round(d / 15) + (by > 0 ? 1 : -1)) * 15) % 360 + 360) % 360; return aimPlacing(); }
+  if (placing?.kind === 'piece') { if (!placing.at) return; const d = placing.piece === 'jetty' ? pieceSpots()[0][2] : pieceDeg(placing.piece, ...placing.at); placing.deg = (((round(d / 15) + (by > 0 ? 1 : -1)) * 15) % 360 + 360) % 360; return aimPlacing(); }
   if (placing?.kind === 'paint') { placing.turns = (placing.turns + (by > 0 ? 1 : 3)) % 4; return aimPlacing(); }
   if (picked?.kind === 'object') {
     const p = picked;
@@ -869,15 +875,18 @@ const front = (dx, dz) => ((round(atan2(-dx, -dz) * 180 / PI) % 360) + 360) % 36
 // turned by hand (R, a drag), else as it would stand there: a light's arm out over the road, a pole's wires toward the next pole
 function pieceDeg(key, x, z) {
   if (placing.deg !== null) return placing.deg;
-  const m = view.map, nearest = (pts, r) => { let best = null, bd = r; for (const p of pts) { const d = hypot(p[0] - x, p[1] - z); if (d < bd && d > 0.5) { bd = d; best = p; } } return best; };
+  const m = view.map, { faces } = pieceType(key);
+  if (faces === 'enemy') { const [far] = m.hqs.slice().sort((a, b) => hypot(b.x - x, b.z - z) - hypot(a.x - x, a.z - z)); return round(front(far.x - x, far.z - z) / 5) * 5 % 360; }   // (the farther HQ)
+  if (faces === 'downhill') { const h = (a, b) => m.heightAt(x + a, z + b), dx = h(-5, 0) - h(5, 0), dz = h(0, -5) - h(0, 5); return hypot(dx, dz) > 0.2 ? front(dx, dz) : 0; }
+  const nearest = (pts, r) => { let best = null, bd = r; for (const p of pts) { const d = hypot(p[0] - x, p[1] - z); if (d < bd && d > 0.5) { bd = d; best = p; } } return best; };
   const to = pieceType(key).aim ? nearest(m.roads.flatMap((r) => (r.path ? [] : r.pts)), 16) : key === 'tpole' ? nearest(m.props.filter((p) => p.t === 'tpole').map((p) => [p.x, p.z]), 40) : null;
   return to ? front(to[0] - x, to[1] - z) : 0;
 }
 // where they'd stand: one, or a line of them from where the pointer went down to where it is (a fence left open where a road crosses)
 function pieceSpots() {
   const { piece, at, from } = placing, P = pieceType(piece), [x, z] = from ?? at, L = from ? hypot(at[0] - x, at[1] - z) : 0;
-  if (P.len) return [jettyAt((px, pz) => view.map.heightAt(px, pz), [x, z], L >= 2 ? at : null, L >= 2 ? null : placing.deg, P.len) ?? [x, z, placing.deg ?? 0, 12]];   // (no shore near: the server says so)
-  if (!from || L < 1 || !P.line) return [[x, z, from && L >= 1 ? front(at[0] - x, at[1] - z) : pieceDeg(piece, x, z)]];
+  if (piece === 'jetty') return [jettyAt((px, pz) => view.map.heightAt(px, pz), [x, z], L >= 2 ? at : null, L >= 2 ? null : placing.deg, P.len) ?? [x, z, placing.deg ?? 0, 12]];   // (no shore near: the server says so)
+  if (!from || L < 1 || !P.line) return [[x, z, from && L >= 1 ? front(at[0] - x, at[1] - z) : pieceDeg(piece, x, z), P.usual]];
   const ux = (at[0] - x) / L, uz = (at[1] - z) / L, deg = front(ux, uz), pole = P.line > 10, out = [];
   const n = pole ? Math.max(1, Math.ceil(L / 32)) : Math.max(1, round(L / P.line)), gap = pole ? L / n : P.line;
   for (let i = 0; i < n + (pole ? 1 : 0) && i < 200; i++) {
@@ -888,6 +897,10 @@ function pieceSpots() {
 }
 function pieceOp() {
   const ops = pieceSpots().map(([x, z, deg, len]) => ({ do: 'add', kind: 'piece', piece: placing.piece, x, z, deg, ...(len && { len }) }));
+  if (placing.piece === 'trench' && wireIn.checked) {   // its wire: a coil every 4 m along the front, a gap about its middle
+    const { x, z, deg, len } = ops[0], a = deg * PI / 180, fx = -sin(a), fz = -cos(a), n = 2 * len + 1;
+    for (let i = 0; i < n; i++) { if (i === (n >> 1) + 1) continue; const u = (i - (n - 1) / 2) * 4, v = 8.4 + 0.5 * sin(i * 2.4 + x); ops.push({ do: 'add', kind: 'piece', piece: 'wire', x: x + fz * u + fx * v, z: z - fx * u + fz * v, deg: front(fz, -fx) }); }
+  }
   return ops.length === 1 ? ops[0] : ops.length ? { do: 'batch', kind: 'batch', ops } : null;
 }
 function aimPlacing() { const op = placing?.at && placingOp(); if (op) ask(placing, op); }
@@ -1452,8 +1465,7 @@ function draw() {
     rings.push([shapeOf(hover.kind, o.x, o.z, o), 'hover']);
   }
   if (placing?.at && placing.kind === 'piece') {
-    const R = pieceType(placing.piece).rect;
-    for (const [x, z, deg, len] of pieceSpots()) rings.push([quadPath(turnedRect([x + R[0], z + (len ? -len : R[1]), x + R[2], z + R[3]], deg, x, z, 0, 0), groundY(x, z), groundY(x, z) + (/pole/.test(placing.piece) ? 7 : placing.piece === 'ammo' ? 0.8 : placing.piece === 'street' ? 5.4 : placing.piece === 'post' ? 4.2 : 1.2)), placing.why ? 'bad' : 'pick']);
+    for (const [x, z, deg, len] of pieceSpots()) { const R = pieceRect(placing.piece, pieceType(placing.piece).rect, len); rings.push([quadPath(turnedRect([x + R[0], z + R[1], x + R[2], z + R[3]], deg, x, z, 0, 0), groundY(x, z), groundY(x, z) + (/pole/.test(placing.piece) ? 7 : placing.piece === 'ammo' ? 0.8 : placing.piece === 'street' ? 5.4 : placing.piece === 'post' ? 4.2 : placing.piece === 'tor' ? 4 : placing.piece === 'knoll' ? 2.8 : placing.piece === 'ledge' ? 2.2 : 1.2)), placing.why ? 'bad' : 'pick']); }
   } else if (placing?.at) rings.push([shapeOf(placing.kind, placing.at[0], placing.at[1], { yaw: placing.yaw ?? yawFor(team), type: placing.type, w: placing.w, d: placing.d, deg: placing.deg, turns: placing.turns }), placing.why ? 'bad' : 'pick']);
   else if (drag?.moved && drag.p && has(drag.p)) {
     const o = itemOf(drag.p);
@@ -1593,6 +1605,9 @@ function pickAt(x, y) {
     const i = view.map.flags.findIndex((f) => f.poleId === hit.box.id || f.baseId === hit.box.id);
     if (i >= 0 && i < S.flags.length) return { kind: 'flag', i };
   }
+  // what's dug, and the rock: their boxes are the live map's alone; a shell hole has none
+  const earth = !objs || !hit ? -1 : hit.box?.trench !== undefined ? objs.trenches[hit.box.trench] : hit.box?.outcrop !== undefined ? objs.outcrops[hit.box.outcrop] : hit.box ? -1 : objs.shellHoles[view.map.shellHoles.findIndex((h) => hypot(h.x - hit.at[0], h.z - hit.at[2]) < h.r)] ?? -1;
+  if (earth >= 0) return { kind: 'object', uid: objs.uids[earth] };
   if (hit?.box && objs && objs.boxes[hit.box.id] >= 0) {
     const k = objs.boxes[hit.box.id];
     if (!S.flags.some((f) => hypot(f.x - hit.at[0], f.z - hit.at[2]) < 2)) return { kind: 'object', uid: objs.uids[k] };

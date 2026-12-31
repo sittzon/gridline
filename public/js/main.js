@@ -69,7 +69,7 @@ import { writeCanopy, canopyMeshes, CANOPY_DOWN } from './canopy.js';
 import { loadWood } from './woodfield.js';
 import { loadRock } from './cragfield.js';
 import { cragField, cragsOf, onRock, plantsOf } from './crags.js';
-import { SIZES, turnOf } from '/shared/outcrops.js';
+import { SIZES } from '/shared/outcrops.js';
 import { CELL as DUG_CELL, TRENCH } from '/shared/trenches.js';
 import { mudOf } from './trenchmesh.js';
 import { BAGS_TO, loadMud } from './trenchfield.js';
@@ -629,7 +629,7 @@ function askCrags() {
   const R = renderer, m = map, job = mapJobs.get(m.hash);
   if (!R?.crags || R.crags.asked) return;
   R.crags.asked = true;
-  const rock = Promise.resolve(job?.crags).then((v) => { if (job) job.crags = null; return v || cragsOf(m.outcrops, m.heightAt, turnOf); });
+  const rock = Promise.resolve(job?.crags).then((v) => { if (job) job.crags = null; return v || cragsOf(m.outcrops, m.heightAt); });
   R.takeCrags(rock, loadRock(smallMaps())).then((ok) => ok && boot('outcrops in'), (e) => console.warn('the outcrops\' rock unavailable:', e?.message || e));
 }
 // the trenches' earth, on a map that has them (trenchfield.js), the same way
@@ -1543,7 +1543,7 @@ function startMapJobs(hash, bytes) {
   job.land.then((v) => { job.landed = v; });
   job.kind.then((v) => { if (v && renderer && !renderer.light && renderer.map) renderer.landAhead(v); });
   mapJobs.set(hash, job);
-  roadWorker.postMessage({ id: hash, bytes, base: fxBase(), water: WATER_LEVEL, looks: groundLooks() });
+  roadWorker.postMessage({ id: hash, bytes, base: fxBase(), water: WATER_LEVEL, looks: groundLooks(), edit: EDITOR || TOOL_PAGE });
 }
 // (the grass's clumps: grass.js. Not in the tools: their maps' ground is brushed and built on)
 let grassJob = null, grassNo = 0;
@@ -1747,7 +1747,7 @@ function depotPads() {
   for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
   // the outcrops: broken ground under the face, where the scree lies, and no grass up through the rock
   for (const o of map.outcrops) {
-    const [C, S] = turnOf(o.turn), Z = SIZES[o.size], ang = Math.atan2(S, C), v = Z.deep / 2 + 1.2;
+    const { c: C, s: S } = o, Z = SIZES[o.size], ang = Math.atan2(S, C), v = Z.deep / 2 + 1.2;
     renderer.splat(o.x - S * v, o.z + C * v, Z.long / 2 + 1.5, 3.2, ang, 0, 0, 0.5);
     for (const b of o.blocks) if (b.y0 < map.heightAt(b.x, b.z)) renderer.splat(b.x, b.z, Math.max(0.2, b.hx - 0.12), Math.max(0.2, b.hz - 0.12), Math.atan2(b.s, b.c), 1.85, 0, 0);
   }

@@ -2076,7 +2076,16 @@ export class Renderer {
   // would meet the shadow map, a compare texture, or the target the shadow pass draws into)
   bindHeightF(p) { const gl = this.gl; gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.heightTexF); gl.activeTexture(gl.TEXTURE0); p.i('uHeightF', 8).v4('uSmooth', ZERO4).i('uDugN', 0); }
   // where the smooth patch keeps to the ground's own triangles: the trenches and shell holes
-  dugOf() { const m = this.map; if (this.dug?.map !== m) this.dug = { map: m, list: new Float32Array([...(m.trenches || []).map((t) => [t.x, t.z, t.r + 3]), ...(m.shellHoles || []).map((h) => [h.x, h.z, h.r * 1.75])].slice(0, 24).flat()) }; return this.dug.list; }
+  dugOf() {
+    const m = this.map, [x, , z] = this.camPos || [0, 0, 0];
+    if (this.dug?.map !== m) { const all = [...(m.trenches || []).map((t) => [t.x, t.z, t.r + 3]), ...(m.shellHoles || []).map((h) => [h.x, h.z, h.r * 1.75])]; this.dug = { map: m, all, x: 1e9, z: 0, list: new Float32Array(all.slice(0, 24).flat()) }; }
+    const D = this.dug;
+    if (D.all.length > 24 && Math.abs(D.x - x) + Math.abs(D.z - z) > 6) {   // (more than the shader takes: the nearest)
+      D.x = x; D.z = z; const d = (q) => Math.hypot(q[0] - x, q[1] - z) - q[2];
+      D.list = new Float32Array(D.all.slice().sort((a, b) => d(a) - d(b)).slice(0, 24).flat());
+    }
+    return D.list;
+  }
   setDug(p) { const l = this.dugOf(), n = l.length / 3; p.i('uDugN', n); if (n) this.gl.uniform3fv(p.u('uDug[0]'), l); }
   drawSmoothPatch(p) {
     if (!this.smoothV[2]) return;
@@ -4822,7 +4831,15 @@ export class Renderer {
   // a field for the map's, its blocks as plain boxes till the rest is in; kept while the map is the same land
   planCrags() {
     if (this.crags?.map === this.map) return;
-    this.crags?.dispose(); this.crags = this.map.outcrops?.length ? new CragField(this, this.map, MAT.ROCK, BOX_STRIDE) : null; this.shadowStaticDirty = true;
+    this.crags = this.nextField(this.crags, this.map.outcrops?.length ? new CragField(this, this.map, MAT.ROCK, BOX_STRIDE) : null);
+  }
+  // a field in another's place: the one before goes at once, or is drawn on till the new one's made if it's the same map's
+  nextField(was, now) {
+    this.shadowStaticDirty = true;
+    const last = was && !was.up && was.old ? was.old : was;
+    if (last !== was) { was.old = null; was.dispose(); }
+    if (now && last?.up && last.map.level === now.map.level) now.old = last; else last?.dispose();
+    return now;
   }
   // its meshes (a promise of cragsOf's) and pictures (loadRock's), its programs begun meanwhile
   async takeCrags(meshes, pictures) {
@@ -4839,7 +4856,7 @@ export class Renderer {
   // the trenches' earth (shared/trenches.js, trenchmesh.js, trenchfield.js), the same way
   planMud() {
     if (this.mud?.map === this.map) return;
-    this.mud?.dispose(); this.mud = this.map.trenches?.length ? new TrenchField(this, this.map, MAT.ADOBE, BOX_STRIDE, MAT.SANDBAG) : null; this.shadowStaticDirty = true;
+    this.mud = this.nextField(this.mud, this.map.trenches?.length || this.map.shellHoles?.length ? new TrenchField(this, this.map, MAT.ADOBE, BOX_STRIDE, MAT.SANDBAG) : null);
   }
   async takeMud(meshes, pictures) {
     const C = this.mud, gl = this.gl;

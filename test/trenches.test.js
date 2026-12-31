@@ -9,7 +9,7 @@ import { readSavedMap } from '../server/library.js';
 import { decodeMap } from '../shared/mapfile.js';
 import { deformCrater, liveMap, WATER_LEVEL } from '../shared/map.js';
 import { fineGround } from '../shared/ground.js';
-import { CELL, TRENCH, TRENCHES, inTrench, trenchesOn } from '../shared/trenches.js';
+import { CELL, MOST, TRENCH, inTrench, trenchFault, trenchOn, trenchesOn } from '../shared/trenches.js';
 import { createPlayerState, stepPlayer } from '../shared/sim.js';
 import { createVehicle, stepVehicle, VT } from '../shared/vehicles.js';
 import { quantizeInput } from '../shared/protocol.js';
@@ -30,15 +30,26 @@ function go(s, t, u, v, secs, jump = false) {
   return false;
 }
 
-test('trenches: on Opus Crossing alone, as many fire bays a side, with arithmetic every engine does alike', () => {
-  assert.ok(PROTOCOL_VERSION >= 156); assert.deepEqual(Object.keys(TRENCHES), ['map:opus-crossing']);
+test('trenches: a map\'s own, in its data, dug with arithmetic every engine does alike; as many fire bays a side on Opus Crossing', () => {
+  assert.ok(PROTOCOL_VERSION >= 157);
   const bays = (side) => map.trenches.filter((t) => Math.sign(t.x) === side).reduce((n, t) => n + t.bays, 0);
   assert.equal(map.trenches.length, 4); assert.equal(bays(-1), bays(1));
-  assert.equal(map.shellHoles.filter((h) => h.x < 0).length, 8);
-  for (const l of [18, 1337, 'map:coast', 'map:opus-crossing~ab12']) assert.equal(trenchesOn(l, data.heights, data.size, data.res, fineGround), null);
+  assert.equal(map.shellHoles.length, 20); assert.equal(map.shellHoles.filter((h) => h.x < 0).length, 8);
+  for (const none of [undefined, { trenches: [], holes: [] }]) assert.equal(trenchesOn(none, data.heights, data.size, data.res, fineGround), null);
+  const holes = trenchesOn({ trenches: [], holes: data.earthworks.holes }, data.heights, data.size, data.res, fineGround); assert.equal(holes.list.length, 0); assert.equal(holes.holes.length, 20);
   const src = readFileSync(new URL('../shared/trenches.js', import.meta.url), 'utf8');
   assert.ok(!/^import /m.test(src)); assert.ok(!/Math\.(sin|cos|tan|atan2?|hypot|pow|exp)\b/.test(src));
-  for (const o of TRENCHES['map:opus-crossing'].lines) { const [a, b, c] = o.way; assert.equal(a * a + b * b, c * c); }
+  for (const t of map.trenches) assert.equal(trenchFault(t), null);
+});
+
+test('trenches: of any length', () => {
+  const g = () => 10;
+  for (let bays = 1; bays <= MOST.bays; bays++) {
+    const t = trenchOn({ x: 0, z: 0, c: 1, s: 0, bays }, g); assert.equal(trenchFault(t), null); assert.equal(t.plan.filter((r) => r[4] === 'step').length, bays); assert.equal(t.plan.filter((r) => r[4] === 'up').length, 3);
+    // all of it one piece: from its first bay to every rectangle by ones that touch
+    const seen = new Set([0]), q = [0]; while (q.length) { const a = t.plan[q.pop()]; t.plan.forEach((b, k) => { if (!seen.has(k) && Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > -1e-6 && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > -1e-6) { seen.add(k); q.push(k); } }); } assert.equal(seen.size, t.plan.length);
+  }
+  assert.match(trenchFault(trenchOn({ x: 0, z: 0, c: 1, s: 0, bays: 2 }, (x, z) => 10 + z * 0.4)), /too steeply/);
 });
 
 test('trenches: the map file is as it was, what a round restores is the dug ground, and the earth fills all that was let down', () => {
@@ -54,8 +65,7 @@ test('trenches: the map file is as it was, what a round restores is the dug grou
   }
 });
 
-test('trenches: the level editor has the land without them, and no house stands where the ground was let down', () => {
-  const plain = liveMap(data, false); assert.deepEqual(plain.heights, data.heights); assert.equal(plain.trenches.length + plain.shellHoles.length, 0);
+test('trenches: no house stands where the ground was let down', () => {
   const N = map.res + 1;
   for (const b of map.buildings) {
     const q = map.boxes[b.floorId] ?? map.boxes.find((o) => o.building === map.buildings.indexOf(b)); if (!q) continue;

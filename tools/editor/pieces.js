@@ -4,6 +4,10 @@
 // light's arm reaches out that way, and a pole's wires run along it. A pole is strung by itself to the nearest one within REACH,
 // and on to one the other way: worked out afresh each time, so its wires follow it wherever it's put.
 import { KIND, ROAD_HALF } from '../../shared/map.js';
+import { fineGround } from '../../shared/ground.js';
+import { CELL, MOST, holeDeep, inTrench, trenchFault, trenchOn, trenchesOn } from '../../shared/trenches.js';
+import { MOST_OUTCROPS, SIZES, blocksOn } from '../../shared/outcrops.js';
+import { pieceRect } from './shore.js';
 import { toLocalX, toLocalZ, toWorldX, toWorldZ, frameAbout, worldBounds, framedOverlaps } from '../../shared/frames.js';
 
 export const STEP = 0.05;   // (metres: panels laid in a line meet end to end)
@@ -17,8 +21,16 @@ export const PIECES = {
   pole: { name: 'Pole, no wires', rect: [-0.65, -0.15, 0.65, 0.15], line: 25 },
   ammo: { name: 'Ammo crate', rect: [-0.5, -0.3, 0.5, 0.3], tab: 'battle' },   // (on the Battle tab, beside the flags; a flag's or HQ's own two: model.js crateOp)
   jetty: { name: 'Jetty', rect: [-1.1, -12, 1.1, 0], len: [4, 60] },   // (its shore end where it stands, running out len m to its front)
+  // what's dug into the ground and what stands out of it, its front toward the enemy, or downhill. len: its size, in what unit and steps,
+  // and as it's put down (usual); big: it stays where it's put, nothing pushes it aside; shapes: a rock's own, from its seed
+  trench: { name: 'Trench', rect: [-9.2, -2, 9.2, 9.2], len: [1, MOST.bays], step: 1, usual: 2, sized: 'Fire bays', unit: '', faces: 'enemy', big: true, tab: 'earth' },
+  hole: { name: 'Shell hole', rect: [-3.2, -3.2, 3.2, 3.2], len: MOST.r, step: 0.1, usual: 3.2, sized: 'Radius', unit: ' m', big: true, tab: 'earth' },
+  tor: { name: 'Crag', rect: [-5.5, -3.1, 5.5, 3.1], faces: 'downhill', big: true, shapes: true, tab: 'earth' },
+  ledge: { name: 'Rock ledge', rect: [-6.5, -2.3, 6.5, 2.3], faces: 'downhill', big: true, shapes: true, tab: 'earth' },
+  knoll: { name: 'Rock knoll', rect: [-3.3, -2.5, 3.3, 2.5], faces: 'downhill', big: true, shapes: true, tab: 'earth' },
 };
-export const rectOfPiece = (a) => (a.len ? [PIECES[a.piece].rect[0], -a.len, PIECES[a.piece].rect[2], 0] : PIECES[a.piece].rect);
+PIECES.jetty.big = true;
+export const rectOfPiece = (a) => pieceRect(a.piece, PIECES[a.piece].rect, a.len);
 const HEAD = 6.9, STAY = 6.55, REACH = 40, SPAN = 52, SPANS = 3;   // (mapgen.js's heights and reach; no wire longer than SPAN)
 const rad = (deg) => { const a = deg * Math.PI / 180; return Math.atan2(Math.sin(a), Math.cos(a)); };
 
@@ -78,13 +90,113 @@ function placeJetty(D, a, { own, g, solid, soft, parked, named, bury, refuse }) 
 
 // D: the map near the end of compile, its lists filtered. g(x, z): the ground. solid(): the boxes standing. take(what, i): a tree,
 // bush or stone out of the way
+// Trenches, shell holes and outcrops go into the map as what they are (D.earthworks, D.outcrops: shared/trenches.js, shared/outcrops.js), and
+// every map is dug and built from that as it's made live. Here: whether one can be where it's put, and what's loose in its way taken away.
+export const turnTo = (deg) => { const y = rad(deg), to0 = (v) => (Math.abs(v) < 1e-12 ? 0 : v); return [to0(-Math.cos(y)), to0(Math.sin(y))]; };   // (its u axis, its front on +v)
+export const degOfTurn = (c, s) => ((Math.round(Math.atan2(s, -c) * 180 / Math.PI) % 360) + 360) % 360;
+// the pieces a map's own are, for the edits to start with (model.js openBase)
+export function earthPieces(D) {
+  const W = D.earthworks ?? { trenches: [], holes: [] }, at = (q, deg = 0) => ({ dx: q.x, dz: q.z, deg });
+  return [...W.trenches.map((q) => ({ piece: 'trench', at: at(q, degOfTurn(q.c, q.s)), len: q.bays })), ...W.holes.map((q) => ({ piece: 'hole', at: at(q), len: q.r })),
+    ...(D.outcrops ?? []).map((q) => ({ piece: q.size, at: at(q, degOfTurn(q.c, q.s)), seed: q.seed }))].map((a, i) => ({ uid: `added:${i}`, ...a }));
+}
+const APART = 8.8, EDGE = 3.6, NEAR = 1.3;   // m from a trench's own cells: to another's (each fills in what was let down round it), to a road (the ground's let down that far), to anything that stands
+function placeEarth(D, added, { own, g, roadDist, standing, soft, parked, named, bury, refuse }) {
+  const trenches = [], holes = [], rocks = [], P = D.playBound - 2, inside = (x, z) => Math.abs(x) < P && Math.abs(z) < P;
+  const paved = (x, z, m) => (D.town?.streets ?? []).some((st) => st.pts.some(([a, b], i) => { const [p, q] = st.pts[Math.max(0, i - 1)], dx = a - p, dz = b - q, l = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - p) * dx + (z - q) * dz) / l)); return Math.hypot(p + dx * t - x, q + dz * t - z) < st.half + m; }));
+  const boxGap = (b, x, z) => { const f = b.fr === undefined ? null : D.frames[b.fr], u = f ? toLocalX(f, x, z) : x, v = f ? toLocalZ(f, x, z) : z, lo = f ? b.lmin : b.min, hi = f ? b.lmax : b.max; return Math.hypot(Math.max(lo[0] - u, 0, u - hi[0]), Math.max(lo[2] - v, 0, v - hi[2])); };
+  const stood = standing();   // (asked for once: what goes from it on the way is in bury)
+  const about = (x, z, r) => stood.filter((b) => b.kind !== KIND.FENCE && b.min[0] < x + r && b.max[0] > x - r && b.min[2] < z + r && b.max[2] > z - r && !bury.has(b.id) && b.min[1] < g(x, z) + 6);   // (not a bridge high over it)
+  const firm = (b) => b.building >= 0 || b.surface === 'castle' || b.surface === 'bunker';
+  // what's loose within `gap` of it goes; a coil of wire or a fence there is in its way
+  const clear = (what, gap, x, z, r, bush = 0.8) => {
+    const far = (e) => Math.hypot(e.x - x, e.z - z) > r + 3;
+    D.trees = D.trees.filter((t) => far(t) || gap(t.x, t.z) > NEAR || (bury.add(t.boxId), false));
+    D.bushes = D.bushes.filter((b) => far(b) || gap(b.x, b.z) > bush);
+    for (const p of D.props) if (!far(p) && (p.t === 'wire' || p.t === 'fence') && gap(p.x, p.z) < 1.2) refuse(`${what}: ${p.t === 'wire' ? 'barbed wire' : 'a fence'} in the way`);
+    D.props = D.props.filter((p) => far(p) || p.support >= 0 || (p.boxId >= 0 ? !soft(D.boxes[p.boxId]) : p.t !== 'fern') || gap(p.x, p.z) > NEAR || (p.boxId >= 0 && bury.add(p.boxId), false));
+  };
+  const most = (l, n, what) => { if (l.length >= n) refuse(`${n} ${what} is all a map takes`); };
+  const at = (a) => ({ x: a.at.dx, z: a.at.dz });
+  for (const a of added) if (a.piece === 'hole') {
+    const { x, z } = at(a), r = a.len, what = 'Shell hole'; most(holes, MOST.holes, 'shell holes');
+    if (![[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([p, q]) => inside(x + p * r * 1.4, z + q * r * 1.4))) refuse(`${what}: outside the battlefield`);
+    if (g(x, z) - holeDeep(r) < 0.1) refuse(`${what}: too near the water`);
+    if (roadDist(x, z) < ROAD_HALF + r + 0.4 || paved(x, z, r + 0.4)) refuse(`${what}: on a road`);
+    const hit = about(x, z, r * 1.4 + 3).find((b) => !soft(b) && boxGap(b, x, z) < (firm(b) ? r * 1.4 + 1.5 : r + 0.3)); if (hit) refuse(`${what}: ${named(hit)} in the way`);
+    if (holes.some((q) => Math.hypot(q.x - x, q.z - z) < (q.r + r) * 1.1)) refuse(`${what}: too near another`);
+    const v = parked([x, z], r + 0.5, r + 0.5, 0); if (v) refuse(`${what}: a ${v} is parked there`);
+    clear(what, (px, pz) => Math.hypot(px - x, pz - z) - r + 0.6, x, z, r);
+    holes.push(own({ x, z, r }, a.uid));
+  }
+  const works = { trenches, holes }, dugNow = () => trenchesOn(works, D.heights, D.size, D.res, fineGround);
+  const pocked = holes.length ? fineGround(dugNow().heights, D.size, D.res) : g;   // (the ground with its shell holes: what a trench is dug in)
+  const lines = [];
+  for (const a of added) if (a.piece === 'trench') {
+    const { x, z } = at(a), [c, s] = turnTo(a.at.deg), what = 'Trench', q = { x, z, c, s, bays: a.len }, t = trenchOn(q, pocked), R = 4 * a.len + 11; most(trenches, MOST.trenches, 'trenches');
+    const cells = t.plan.flatMap((r) => { const out = []; for (let v = r[1]; v <= r[3] + 0.01; v += CELL * 2) for (let u = r[0]; u <= r[2] + 0.01; u += CELL * 2) out.push([t.X(u, v), t.Z(u, v)]); return out; });
+    if (!cells.every(([px, pz]) => inside(px, pz))) refuse(`${what}: outside the battlefield`);
+    if (cells.some(([px, pz]) => pocked(px, pz) < 1.9)) refuse(`${what}: too near the water, it would flood`);
+    if (cells.some(([px, pz]) => roadDist(px, pz) < ROAD_HALF + EDGE || paved(px, pz, EDGE))) refuse(`${what}: too near a road`);
+    // (nor under a building where the ground's let down: the nodes round its cells)
+    const down = new Map(); for (const [px, pz] of cells) { const i = Math.floor((px + D.half) / D.cell), j = Math.floor((pz + D.half) / D.cell); for (const [p, q] of [[0, 0], [1, 0], [0, 1], [1, 1]]) down.set(`${i + p},${j + q}`, [(i + p) * D.cell - D.half, (j + q) * D.cell - D.half]); }
+    const nodes = [...down.values()], hit = about(x, z, R + EDGE).find((b) => !soft(b) && (cells.some(([px, pz]) => boxGap(b, px, pz) < NEAR) || (firm(b) && nodes.some(([px, pz]) => boxGap(b, px, pz) < 0.2)))); if (hit) refuse(`${what}: ${named(hit)} in the way`);
+    if (lines.some((o) => cells.some(([px, pz]) => o.near(...inTrench(o, px, pz)) < APART))) refuse(`${what}: too near another (${Math.round(APART)} m between them)`);
+    if (holes.some((h) => t.near(...inTrench(t, h.x, h.z)) < h.r + 2.05)) refuse(`${what}: a shell hole in the way`);
+    const lie = trenchFault(t); if (lie) refuse(`${what}: ${lie} (the ground brushes level it)`);
+    const v = parked([t.X(0, -3.6), t.Z(0, -3.6)], 4 * a.len + 3.7, 8, Math.atan2(-s, c)); if (v) refuse(`${what}: a ${v} is parked in its way`);
+    clear(what, (px, pz) => t.near(...inTrench(t, px, pz)), x, z, R, 2.6);   // (no bush on its earth)
+    trenches.push(own(q, a.uid)); lines.push(t);
+  }
+  for (const a of added) if (SIZES[a.piece]) {
+    const { x, z } = at(a), [c, s] = turnTo(a.at.deg), what = PIECES[a.piece].name, q = { x, z, c, s, size: a.piece, seed: a.seed }, B = blocksOn(q, pocked); most(rocks, MOST_OUTCROPS, 'outcrops');
+    const reach = (b, px, pz) => { const dx = px - b.x, dz = pz - b.z; return Math.hypot(Math.max(0, Math.abs(b.c * dx + b.s * dz) - b.hx), Math.max(0, Math.abs(b.c * dz - b.s * dx) - b.hz)); }, gap = (px, pz) => Math.min(...B.map((b) => reach(b, px, pz)));
+    if (B.filter((b) => !b.loose).length < 6) refuse(`${what}: the ground is too steep, there’d be nothing of it left`);
+    if (!B.every((b) => inside(b.x * 1.02, b.z * 1.02))) refuse(`${what}: outside the battlefield`);
+    if (B.some((b) => g(b.x, b.z) < 0.4)) refuse(`${what}: in the water`);
+    if (B.some((b) => roadDist(b.x, b.z) < ROAD_HALF + 0.8 + Math.max(b.hx, b.hz) || paved(b.x, b.z, Math.max(b.hx, b.hz)))) refuse(`${what}: on a road`);
+    const hit = about(x, z, 14).find((b) => !soft(b) && B.some((k) => boxGap(b, k.x, k.z) < 5 && (reach(k, Math.max(b.min[0], Math.min(b.max[0], k.x)), Math.max(b.min[2], Math.min(b.max[2], k.z))) < 0.8 || [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]].some(([p, r]) => boxGap(b, k.x + k.c * p * k.hx - k.s * r * k.hz, k.z + k.s * p * k.hx + k.c * r * k.hz) < 0.8))));
+    if (hit) refuse(`${what}: ${named(hit)} in the way`);
+    if (lines.some((t) => B.some((b) => t.near(...inTrench(t, b.x, b.z)) < 5.6))) refuse(`${what}: too near a trench`);
+    if (holes.some((h) => gap(h.x, h.z) < h.r * 1.3)) refuse(`${what}: a shell hole in the way`);
+    for (const b of B) { const v = parked([b.x, b.z], b.hx + 2, b.hz + 2, Math.atan2(-b.s, b.c)); if (v) refuse(`${what}: a ${v} is parked in its way`); }
+    clear(what, (px, pz) => gap(px, pz) + 0.6, x, z, 12);
+    rocks.push(own(q, a.uid)); rocks.at(-1)[BLOCKS] = B;
+  }
+  delete D.earthworks; delete D.outcrops;
+  if (trenches.length || holes.length) D.earthworks = works;
+  if (rocks.length) D.outcrops = rocks;
+  // soldiers can still deploy at every flag and HQ near it (server/game.js spawnSpot's rings)
+  const rock = rocks.flatMap((r) => r[BLOCKS]), taken = (x, z) => lines.some((t) => t.near(...inTrench(t, x, z)) < 4.6) || rock.some((b) => Math.hypot(b.x - x, b.z - z) < 0.6 + Math.hypot(b.hx, b.hz));
+  for (const [p, r0, r1, what] of [...D.hqs.map((h) => [h, 3, 14, 'the HQ']), ...D.flags.map((f) => [f, 5, 20, `flag ${f.name}`])]) {
+    if (![...lines, ...rocks].some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 50)) continue;
+    let was = 0, free = 0;
+    for (let n = 0; n < 36; n++) {
+      const k = n * Math.PI / 18, r = r0 + ((n * 7) % 12) / 11 * (r1 - r0), x = p.x + Math.cos(k) * r, z = p.z + Math.sin(k) * r;
+      if (g(x, z) < -0.3 || about(x, z, 0.5).some((b) => b.max[1] > g(x, z) + 0.3)) continue;
+      was++; if (!taken(x, z)) free++;
+    }
+    if (free < 8 && free < was) refuse(`too little room left for soldiers to deploy at ${what}`);
+  }
+  const W = lines.length || holes.length ? dugNow() : null, land = W && fineGround(W.heights, D.size, D.res);
+  return {
+    // the ground as it'll be: a trench's earth over what's let down, a shell hole's bowl
+    g: !W ? g : (x, z) => { for (const t of W.list) if (Math.hypot(t.x - x, t.z - z) < t.r + 1) { const [u, v] = inTrench(t, x, z); if (t.near(u, v) < 8) return t.earth(u, v); } return land(x, z); },
+    over: (x, z, m = 0.3) => (lines.some((t) => t.near(...inTrench(t, x, z)) < m) ? 'a trench' : rock.some((b) => { const dx = x - b.x, dz = z - b.z; return Math.abs(b.c * dx + b.s * dz) < b.hx + m && Math.abs(b.c * dz - b.s * dx) < b.hz + m; }) ? 'an outcrop' : null),
+  };
+}
+const BLOCKS = Symbol('blocks');
+
 export function placePieces(D, added, { own, g, roadDist, standing, soft, parked, named, bury, refuse }) {
-  const put = [], bare = new Set();
+  const put = [], bare = new Set(), earth = placeEarth(D, added, { own, g, roadDist, standing, soft, parked, named, bury, refuse });
+  g = earth.g;
   for (const a of added) {
+    if (PIECES[a.piece].tab === 'earth') continue;
     if (a.piece === 'jetty') { placeJetty(D, a, { own, g, solid: standing, soft, parked, named, bury, refuse }); continue; }
     const P = PIECES[a.piece], what = P.name, x = a.at.dx, z = a.at.dz, y = g(x, z), yaw = rad(a.at.deg), fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     if (Math.abs(x) > D.playBound - 2 || Math.abs(z) > D.playBound - 2) refuse(`${what}: outside the battlefield`);
     if (y < 0.3) refuse(`${what}: in the water`);
+    const on = earth.over(x, z); if (on) refuse(`${what}: ${on} there`);
     if (a.piece !== 'wire' && a.piece !== 'ammo' && roadDist(x, z) < ROAD_HALF) refuse(`${what}: on a road`);   // (vehicles drive over a crate)
     const box = (min, max, kind, more = {}) => own({ id: D.boxes.length, min, max, kind, hp: 0, maxHp: 0, destructible: false, building: -1, color: null, ...more }, a.uid);
     const prop = (t, turn, boxId) => { const p = own({ t, x, y, z, yaw: turn, s: 1, boxId, support: -1 }, a.uid); D.props.push(p); return p; };
@@ -121,6 +233,7 @@ export function placePieces(D, added, { own, g, roadDist, standing, soft, parked
     if (a.piece === 'tpole') put.push(p); else if (a.piece === 'pole') bare.add(p);
   }
   if (put.length) string(D, put, bare, g);
+  return earth;
 }
 const headOf = (p) => [p.x, p.y + HEAD, p.z, p.yaw, 0.55];
 // the wires of poles put down: each to the nearest pole it can reach, and to the nearest one lying the other way

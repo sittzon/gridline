@@ -2487,7 +2487,7 @@ void main(){
   float k = dot(A, vec3(0.3, 0.55, 0.15)) / dot(MEAN, vec3(0.3, 0.55, 0.15));
   float m1 = vnoise(wp.xz * 0.33 + wp.y * vec2(0.41, -0.29) + 5.0), m2 = vnoise(wp.xz * 1.7 + wp.y * vec2(1.3, 0.9)), m3 = vnoise(wp.xy * 6.1 + wp.z * vec2(4.3, 5.1));
   vec3 alb = mix(vec3(0.5, 0.49, 0.46), vec3(0.565, 0.53, 0.46), smoothstep(0.3, 0.7, m1)) * mix(vec3(1.0), mix(vec3(k), A / MEAN, 0.35), 0.62);   // (the scan's own shadows, whole, were black blotches on rock this pale)
-  alb *= mix(1.0, big, 0.3) * mix(0.84, 1.14, vLook.g);
+  alb *= mix(1.0, big, 0.3) * mix(0.84, 1.14, vLook.g) * mix(vec3(1.0), vec3(1.04, 0.74, 0.5), uSand);   // (the desert's is its cliffs' ochre)
   float steep = 1.0 - smoothstep(0.35, 0.75, abs(n0.y)), rock = 1.0 - stone;
   float bed = vnoise(vec2((wp.y + wp.x * 0.07 - wp.z * 0.05) * 2.1 + m2 * 0.5, dot(wp.xz, vec2(0.13, 0.17))));   // (the beds, as crags.js dips them)
   alb *= mix(1.0, 0.84 + 0.32 * bed, steep * rock);
@@ -2540,10 +2540,11 @@ void main(){
   if (pool < 0.5 && vLook.a > 0.02 && vLook.a * 1.15 > m2 * 0.45 + m3 * 0.3 + h * 0.4) discard;   // (it runs out into the grass in patches, by its own clods)
   vec3 dry = mix(vec3(0.165, 0.12, 0.078), vec3(0.235, 0.177, 0.118), smoothstep(0.25, 0.75, m1)), damp = vec3(0.115, 0.082, 0.052);
   float wet = clamp((1.0 - inside) * min(vLook.g, 0.14) * 6.0 + inside * 0.55 + under * inside * 0.25 + under * (1.0 - inside) * 0.12 + smoothstep(0.55, 0.3, h) * 0.45 + (m1 - 0.5) * 0.5 + uWet * 0.7, 0.0, 1.0);
+  dry = mix(dry, vec3(0.42, 0.31, 0.19), uSand * 0.85); damp = mix(damp, vec3(0.27, 0.19, 0.115), uSand * 0.85);   // (the desert's: sand and hardpan)
   vec3 alb = mix(dry, damp, wet) * mix(1.0, clamp(k, 0.3, 1.8), 0.45) * (0.85 + 0.3 * m3);
   // trodden grass coming back over it further out
   float far = (1.0 - inside) * (1.0 - pool) * smoothstep(0.35, 0.85, under * 0.5 + (m2 - 0.5) * 0.7 + (m1 - 0.5) * 0.6);
-  alb = mix(alb, mix(vec3(0.085, 0.092, 0.035), vec3(0.15, 0.145, 0.06), m3) * mix(0.8, 1.2, h), far * 0.75);
+  alb = mix(alb, mix(vec3(0.085, 0.092, 0.035), vec3(0.15, 0.145, 0.06), m3) * mix(0.8, 1.2, h), far * 0.75 * (1.0 - uSand));
   float ao = vLook.r, spec = mix(0.05, 0.5, wet * wet), gloss = mix(12.0, 60.0, wet);
   // wet lying in the hollows of the floor and the spoil: the scan's own low places, smooth and mirroring the sky
   float lie = max(pool, smoothstep(0.42, 0.3, h + (m2 - 0.5) * 0.25 - inside * 0.05) * smoothstep(0.8, 0.95, n0.y) * wet);

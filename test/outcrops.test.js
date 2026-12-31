@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { readSavedMap } from '../server/library.js';
 import { decodeMap, encodeMap } from '../shared/mapfile.js';
 import { liveMap, KIND } from '../shared/map.js';
-import { OUTCROPS, SIZES, TURN_COUNT, outcropsOn, turnOf } from '../shared/outcrops.js';
+import { SIZES, TURN_COUNT, outcropsOn, turnOf } from '../shared/outcrops.js';
 import { LEVELS, LOW, STRIDE, cragField, cragMesh, onRock, plantsOf, screeOf } from '../public/js/crags.js';
 import { pastRock } from '../server/bots.js';
 const log = console.log; console.log = () => {};
@@ -15,11 +15,10 @@ const rnd = (() => { let a = 7; return () => { a = (Math.imul(a, 1103515245) + 1
 const reach = (b, x, z) => { const dx = x - b.x, dz = z - b.z; return Math.hypot(Math.max(0, Math.abs(b.c * dx + b.s * dz) - b.hx), Math.max(0, Math.abs(b.c * dz - b.s * dx) - b.hz)); };
 const near = map.outcrops.map((o) => cragMesh(o, map.heightAt, LEVELS[0].cell)), floats = (m) => new Float32Array(m.v.buffer);
 
-test('they stand on the map named alone, as many on each side', () => {
-  assert.equal(map.outcrops.length, 14);
-  assert.equal(map.outcrops.filter((o) => o.x < 0).length, 7);
-  for (const l of [18, 1337, '42@desert', 'map:coast', 'map:opus-crossing~ab12']) assert.equal(outcropsOn(l, () => 0).length, 0, String(l));
-  assert.equal(new Set(OUTCROPS['map:opus-crossing'].map((o) => o.seed)).size, 14, 'each its own shape');
+test('a map\'s own, in its data; as many on each side of Opus Crossing', () => {
+  assert.equal(map.outcrops.length, 14); assert.equal(map.outcrops.filter((o) => o.x < 0).length, 7);
+  assert.equal(outcropsOn(undefined, () => 0).length, 0);
+  assert.equal(new Set(map.outcrops.map((o) => o.seed)).size, 14, 'each its own shape');
 });
 
 test('the same on every engine: nothing in them that engines round differently', () => {
@@ -98,7 +97,7 @@ test('each level lies along the blocks, the far ones too, and its normals point 
 
 test('scree and ferns stay low: nothing to lie down behind but the rock', () => {
   for (const o of map.outcrops) {
-    const s = screeOf(o, map.heightAt, ...turnOf(o.turn)), F = floats(s); let top = 0;
+    const s = screeOf(o, map.heightAt, o.c, o.s), F = floats(s); let top = 0;
     for (let i = 0; i < F.length; i += STRIDE) top = Math.max(top, F[i + 1] - map.heightAt(F[i], F[i + 2]));
     assert.ok(top <= LOW + 0.02 && s.stones.length > 100, `${o.size} ${o.seed}: ${top.toFixed(2)} m`);
   }

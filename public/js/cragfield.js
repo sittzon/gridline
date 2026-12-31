@@ -20,7 +20,7 @@ export async function loadRock(small = false) {
 export class CragField {
   // R: the renderer; map: a map with outcrops; mat: MAT.ROCK
   constructor(R, map, mat, stride) {
-    this.R = R; this.map = map; this.list = null; this.tex = null; this.on = true;
+    this.R = R; this.map = map; this.list = null; this.tex = null; this.on = true; this.old = null;   // (old: the field before it, of the same map: drawn till this one's rock is made - the level editor has a new map at every step)
     const n = map.outcrops.reduce((k, o) => k + o.blocks.length, 0), D = new Float32Array(n * stride), m = mat4.create(); let i = 0;
     this.boxes = R.makeBoxSet(n);
     for (const o of map.outcrops) for (const b of o.blocks) {
@@ -70,7 +70,8 @@ export class CragField {
   draw() {
     const R = this.R, gl = R.gl, P = R.programs;
     if (!this.on) return;
-    if (!this.up) { R.drawBoxes(P.box, this.boxes); return; }
+    if (!this.up) { if (this.old) this.old.draw(); else R.drawBoxes(P.box, this.boxes); return; }
+    if (this.old) { this.old.dispose(); this.old = null; R.shadowStaticDirty = true; }
     const e = R.cullPos || R.camPos, pk = R.h / (2 * Math.tan((R.cam?.fov || 1.2) / 2)) * (R.qualityName === 'low' ? 0.8 : 1); let used = false;
     for (const q of this.list) {
       const d = Math.hypot(q.x - e[0], q.y - e[1], q.z - e[2]);
@@ -90,7 +91,7 @@ export class CragField {
   cast(viewProj) {
     const R = this.R, P = R.programs;
     if (!this.on) return;
-    if (!this.up) { R.drawBoxes(P.boxD, this.boxes); return; }
+    if (!this.up) { if (this.old) this.old.cast(viewProj); else R.drawBoxes(P.boxD, this.boxes); return; }
     P.cragD.use().m4('uViewProj', viewProj);
     for (const q of this.list) if (R.castsNow(q.x, q.y, q.z, q.r)) this.mesh(q.levels[1]);
     P.boxD.use();
@@ -108,7 +109,7 @@ export class CragField {
     }
   }
   dispose() {
-    const gl = this.R.gl;
+    const gl = this.R.gl; this.old?.dispose(); this.old = null;
     for (const q of this.list || []) for (const m of [...q.levels, q.scree]) { gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.vb); gl.deleteBuffer(m.ib); }
     if (this.tex) for (const t of [this.tex.a, this.tex.n]) { this.R.anisoTex = this.R.anisoTex.filter((q) => q !== t); gl.deleteTexture(t); }
     this.list = this.tex = null;

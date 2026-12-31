@@ -1,5 +1,4 @@
-// Trenches: fire trenches dug into the open ground, with their spoil thrown up round them, wire before them and shell holes full of
-// water about (a trial: Opus Crossing alone). They're part of the fight: a soldier stands in one with his head under the parapet,
+// Trenches: fire trenches dug into the open ground, with their spoil thrown up round them, and shell holes full of water. They're part of the fight: a soldier stands in one with his head under the parapet,
 // steps up on the fire step to shoot over it, walks out by the steps or climbs out anywhere; a vehicle is stopped at its edge.
 //
 // The land is a grid of 2.5 m squares, far too coarse for a wall of earth. So the ground is let down under a trench wherever its
@@ -19,24 +18,11 @@ export const TRENCH = {
   slope: 3,        // m out from the edge the spoil runs down over
   under: 0.4,      // m the ground is let down under the floor
 };
-// x, z: its middle; way: [a, b, c], its u axis (a / c, b / c), a whole-numbered right triangle; bays: how many fire bays
-export const TRENCHES = {
-  'map:opus-crossing': {
-    // wire: [u, v] of each 4 m coil before it, a gap left to go through
-    lines: [
-      { x: -140, z: 94, way: [0, -1, 1], bays: 3, wire: [[-15, 8.1], [-11, 8.6], [-7, 8], [-3, 8.4], [5, 8.6], [9, 8.9], [13, 8.1]] },
-      { x: -107, z: -81, way: [-5, -12, 13], bays: 2, wire: [[6, 7.8], [10, 8]] },
-      { x: 118, z: -120, way: [0, 1, 1], bays: 3, wire: [[-3, 8.8], [5, 8.2], [9, 8.7], [13, 8.7]] },
-      { x: 69, z: 120, way: [-9, 40, 41], bays: 2, wire: [[-10, 8.1], [-6, 8.5], [-2, 7.8], [6, 8.1], [10, 8.3]] },
-    ],
-    // shell holes: [x, z, radius, depth]
-    holes: [
-      [-157, 115, 2.8, 1.14], [-125, 116.5, 3.9, 1.3], [-156, 87.5, 3.3, 1.22], [-149, 70.5, 3.7, 1.26], [-85.5, -101.5, 4, 1.32], [-122.5, -98.5, 3, 1.18], [-92.5, -96.5, 3, 1.17], [-115.5, -65, 3, 1.17],
-      [94.5, -108.5, 3.8, 1.29], [92.5, -122, 3.8, 1.29], [138, -136, 3.1, 1.18], [90.5, -97, 2.8, 1.14], [106, -96.5, 3.9, 1.3], [106, -139.5, 4.1, 1.33], [135, -102, 2.9, 1.16], [135.5, -143.5, 3.7, 1.26],
-      [53, 113.5, 3.2, 1.19], [49.5, 106.5, 3.3, 1.21], [47, 96, 3, 1.18], [53.5, 127, 2.9, 1.15],
-    ],
-  },
-};
+// A map says where its own are (its data's `earthworks`, put down in the level editor: tools/editor/pieces.js):
+//   trenches: [{ x, z: its middle, c, s: its u axis, a unit way worked out once by whoever made the map, bays: how many fire bays }]
+//   holes: [{ x, z, r }]
+export const MOST = { trenches: 10, bays: 5, holes: 40, r: [2.5, 4.5] };
+export const holeDeep = (r) => Math.floor((0.72 + 0.148 * r) * 100 + 0.5) / 100;   // m a shell hole of radius r goes down
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const ease = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -58,8 +44,8 @@ export function planOf(bays) {
     out.push([c - 2.8, 0, c + 2.8, 1.2, 'way'], [c - 2.8, 1.2, c + 2.8, 2, 'step']);
     if (k < bays - 1) out.push([c + 1.2, -1.2, c + 2.8, 0, 'way'], [c + 5.2, -1.2, c + 6.8, 0, 'way'], [c + 1.2, -2.8, c + 6.8, -1.2, 'way']);
   }
-  const m = c0 + 4;
-  out.push([m - 0.8, -6.8, m + 0.8, -2.8, 'way'], [m - 0.8, -9.2, m + 0.8, -6.8, 'up', 1, -1]);
+  const m = bays > 1 ? c0 + 4 + PITCH * Math.floor((bays - 2) / 2) : 0;   // (from behind the middle traverse; one bay alone has none: straight back from it)
+  out.push([m - 0.8, -6.8, m + 0.8, bays > 1 ? -2.8 : 0, 'way'], [m - 0.8, -9.2, m + 0.8, -6.8, 'up', 1, -1]);
   out.push([last + 2.8, 0, last + 5.2, 1.2, 'up', 0, 1], [c0 - 5.2, 0, c0 - 2.8, 1.2, 'up', 0, -1]);
   return out;
 }
@@ -67,7 +53,7 @@ const distTo = (r, u, v) => { const a = Math.max(r[0] - u, 0, u - r[2]), b = Mat
 
 // One trench on the ground g(x, z) as it was: its frame, and the heights of the earth and the floor in the world
 export function trenchOn(o, g) {
-  const [a, b, h] = o.way, c = a / h, s = b / h, plan = planOf(o.bays), T = TRENCH;
+  const { c, s } = o, plan = planOf(o.bays), T = TRENCH;
   const X = (u, v) => o.x + c * u - s * v, Z = (u, v) => o.z + s * u + c * v;
   const ground = (u, v) => g(X(u, v), Z(u, v));
   const near = (u, v) => { let d = 99; for (const r of plan) { const q = distTo(r, u, v); if (q < d) d = q; } return d; };
@@ -97,17 +83,32 @@ export function trenchOn(o, g) {
   return { ...o, c, s, plan, X, Z, ground, near, spoil, earth, floor, at };
 }
 
-// the trenches of a level over its ground as it came, and the ground let down for them
-// -> null, or { list: [{ x, z, c, s, bays, blocks: [[u0, v0, u1, v1, y0, y1, in the trench]] ... }], holes: [{ x, z, r, y (its water) }], heights, wires }
-export function trenchesOn(level, heights, size, res, fineGround) {
-  const D = TRENCHES[level]; if (!D || !(D.lines.length || D.holes.length)) return null;
+// why one can't be dug on this ground, or null: a man standing on its floor is to be hidden, and to see over it from the fire step
+export function trenchFault(t) {
+  for (const r of t.plan) if (r[4] === 'step') for (let u = r[0] + 0.3; u < r[2]; u += 0.5) {
+    const lip = Math.max(t.earth(u, 2.3), t.earth(u, 2.7), t.earth(u, 3.1)), floor = t.floor(u, 0.6);
+    if (floor + TRENCH.step + 1.62 < lip + 0.08) return 'the ground rises too steeply before it to see over';
+    if (floor + 1.62 > lip + 0.04) return 'the ground falls away too steeply before it to hide anybody';
+  }
+  for (const r of t.plan) for (let v = r[1]; v <= r[3] + 0.01; v += CELL) for (let u = r[0]; u <= r[2] + 0.01; u += CELL) {
+    const f = t.floor(u, v), up = t.ground(u, v) - f - TRENCH.deep, a = t.floor(u + 0.5, v) - f, b = t.floor(u, v + 0.5) - f;
+    if (up > 0.45 || up < -0.45 || a * a + b * b > 0.0625) return 'the ground is too steep or uneven';
+  }
+  return null;
+}
+
+// the trenches of a map (its earthworks) over its ground as it came, and the ground let down for them
+// -> null, or { list: [{ x, z, c, s, bays, blocks: [[u0, v0, u1, v1, y0, y1, in the trench]] ... }], holes: [{ x, z, r, y (its water) }], heights }
+export function trenchesOn(D, heights, size, res, fineGround) {
+  if (!D || !(D.trenches.length || D.holes.length)) return null;
   const N = res + 1, C = size / res, half = size / 2, H = new heights.constructor(heights), holes = [];
   const nodes = (x, z, r, fn) => {
     const i0 = Math.max(0, Math.floor((x - r + half) / C)), i1 = Math.min(res, Math.floor((x + r + half) / C) + 1), j0 = Math.max(0, Math.floor((z - r + half) / C)), j1 = Math.min(res, Math.floor((z + r + half) / C) + 1);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) fn(j * N + i, i * C - half, j * C - half);
   };
   // the shell holes: bowls with a rim, as a crater's (deformCrater)
-  for (const [x, z, r, deep] of D.holes) {
+  for (const { x, z, r } of D.holes) {
+    const deep = holeDeep(r);
     const was = fineGround(heights, size, res)(x, z);
     nodes(x, z, r * 1.4, (k, X, Z) => {
       const d = Math.sqrt((X - x) * (X - x) + (Z - z) * (Z - z)) / r; if (d >= 1.4) return;
@@ -115,7 +116,7 @@ export function trenchesOn(level, heights, size, res, fineGround) {
     });
     holes.push({ x, z, r, deep, was });
   }
-  const was = new heights.constructor(H), g = fineGround(was, size, res), list = D.lines.map((o) => trenchOn(o, g));
+  const was = new heights.constructor(H), g = fineGround(was, size, res), list = D.trenches.map((o) => trenchOn(o, g));
   // (water in each, to over half-way up from its lowest place - on so coarse a grid not always its middle)
   const round = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]];
   for (const q of holes) { const at = (r) => Math.min(...round.map(([a, b]) => g(q.x + a * q.r * r, q.z + b * q.r * r))), low = Math.min(g(q.x, q.z), at(0.25), at(0.5)), lip = at(0.85); q.y = low + Math.max(0.2, (lip - low) * 0.6); }
@@ -126,7 +127,7 @@ export function trenchesOn(level, heights, size, res, fineGround) {
   }
   // (nodes a shell's crater leaves alone: those let down, and under the spoil)
   const firm = new Uint8Array(N * N);
-  for (const t of list) nodes(t.x, t.z, 30, (k, x, z) => { const [u, v] = inTrench(t, x, z); if (H[k] !== was[k] || t.near(u, v) < TRENCH.slope + 1.2) firm[k] = 1; });
+  for (const t of list) nodes(t.x, t.z, PITCH * t.bays / 2 + 18, (k, x, z) => { const [u, v] = inTrench(t, x, z); if (H[k] !== was[k] || t.near(u, v) < TRENCH.slope + 1.2) firm[k] = 1; });
   const dug = fineGround(H, size, res);
   for (const t of list) Object.assign(t, blocksOf(t, dug));
   return { list, holes, heights: H, firm };

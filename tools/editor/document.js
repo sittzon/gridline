@@ -21,6 +21,9 @@ import { PIECES, STEP as PIECE_STEP, pieceOf, rectOfPiece } from './pieces.js';
 import { PAINTS } from './paint.js';
 import { lookOf } from '../../shared/barrels.js';
 import { liveMap, ROAD_HALF, BRIDGE_HALF } from '../../shared/map.js';
+import { SIZES } from '../../shared/outcrops.js';
+import { frameAbout, toWorldX, toWorldZ } from '../../shared/frames.js';
+import { ground } from './brush.js';
 import { routeToFlag } from '../../server/routes.js';
 
 const PROJECT = { format: 'gridline-project', version: 1 };
@@ -292,7 +295,7 @@ function ownersOf(base, edits, D) {
       index.set(uid, uids.length); uids.push(uid);
       const o = base.objects.byUid.get(uid), added = edits.added.find((a) => a.uid === uid), crate = /^crate:([fh])(\d+)/.exec(uid);
       if (crate) { info.push({ uid, kind: 'piece', label: PIECES.ammo.name, piece: 'ammo', of: { kind: crate[1] === 'f' ? 'flag' : 'hq', i: Number(crate[2]) }, b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] }); return uids.length - 1; }   // (a flag's or an HQ's own)
-      info.push({ uid, kind: o?.kind ?? (added.piece ? 'piece' : added.mark ? 'mark' : 'house'), label: o?.label ?? (added.piece ? PIECES[added.piece].name : added.mark ? MARKS[added.mark].name : added.house ? CATALOGUE[added.house].name : base.objects.byUid.get(added.copy).label), ...(added && { added: true }), ...(added?.piece && { piece: added.piece, ...(added.len && { len: added.len }) }), ...(added?.house && { house: added.house }), ...(added?.mark && { mark: added.mark }), ...(added?.copy && { copy: added.copy }), b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] });
+      info.push({ uid, kind: o?.kind ?? (added.piece ? 'piece' : added.mark ? 'mark' : 'house'), label: o?.label ?? (added.piece ? PIECES[added.piece].name : added.mark ? MARKS[added.mark].name : added.house ? CATALOGUE[added.house].name : base.objects.byUid.get(added.copy).label), ...(added && { added: true }), ...(added?.piece && { piece: added.piece, ...(added.len && { len: added.len }), ...(added.seed !== undefined && { seed: added.seed }) }), ...(added?.house && { house: added.house }), ...(added?.mark && { mark: added.mark }), ...(added?.copy && { copy: added.copy }), b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] });
     }
     return index.get(uid);
   };
@@ -312,6 +315,13 @@ function ownersOf(base, edits, D) {
       return k;
     });
   }
+  // trenches, shell holes and outcrops: which each of the live map's is (map.trenches, .shellHoles, .outcrops), and the land each is on
+  const land = ground(D).at;
+  for (const [name, list] of [['trenches', D.earthworks?.trenches], ['shellHoles', D.earthworks?.holes], ['outcrops', D.outcrops]]) lists[name] = (list ?? []).map((e) => {
+    const k = idOf(e[OWNER]), a = edits.added.find((q) => q.uid === e[OWNER]), [x0, z0, x1, z1] = rectOfPiece(a), f = frameAbout(a.at.deg * Math.PI / 180, 0, 0, a.at.dx, a.at.dz);
+    for (const [u, v] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [0, 0]]) { const x = toWorldX(f, u, v), z = toWorldZ(f, u, v), y = land(x, z); grow(k, x, y, z, x, y + (SIZES[a.piece]?.high ?? 0.5), z); }
+    return k;
+  });
   // a house's pivot and pose, for an outline that follows a drag before the server has the move
   for (const o of info) {
     if (o.kind !== 'house') continue;
@@ -403,7 +413,8 @@ function describe(op) {
   if (op.kind === 'mark') return `new ${MARKS[op.mark]?.name.toLowerCase() ?? 'landmark'}`;
   if (op.do === 'firm') return op.firm ? 'unbreakable bridge' : 'breakable bridge';
   if (op.do === 'width') return op.road !== undefined ? 'road width' : 'bridge width';
-  if (op.do === 'length') return 'jetty length';
+  if (op.do === 'length') return 'size';
+  if (op.do === 'shape') return 'another shape';
   if (op.do === 'crates') return 'own ammo crates back';
   const what = /^crate:/.test(op.uid ?? '') ? 'ammo crate' : op.kind === 'object' ? String(op.uid).replace(/:\d+$/, '').replace(/^base$/, 'road') : op.kind === 'road' && op.street ? 'street' : op.kind;
   return `${{ add: 'new', remove: 'take away', move: 'move', turn: 'turn', set: 'change', home: 'send home', adopt: 'reshape', restore: 'put back' }[op.do] ?? op.do} ${what}`;

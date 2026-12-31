@@ -180,7 +180,7 @@ export function plantsOf(outcrops, heightAt) {
   return out;
 }
 
-// everything that's drawn of a level's outcrops: [{ levels: [{ v, idx } x 3], scree }]. turn: turnOf (shared/outcrops.js)
-export function cragsOf(outcrops, heightAt, turn) {
-  return outcrops.map((o) => { const f = cragField(o); return { levels: LEVELS.map((L) => cragMesh(o, heightAt, L.cell, f)), scree: screeOf(o, heightAt, ...turn(o.turn)) }; });
+// everything that's drawn of a map's outcrops: [{ levels: [{ v, idx } x 3], scree }]
+export function cragsOf(outcrops, heightAt) {
+  return outcrops.map((o) => { const f = cragField(o); return { levels: LEVELS.map((L) => cragMesh(o, heightAt, L.cell, f)), scree: screeOf(o, heightAt, o.c, o.s) }; });
 }

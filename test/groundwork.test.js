@@ -10,7 +10,6 @@ import { SKIRT, farGround, ringLoops } from '../shared/skirt.js';
 import { levelDefinition } from '../shared/levels.js';
 import { biome } from '../shared/biomes.js';
 import { readSavedMap } from '../server/library.js';
-import { turnOf } from '../shared/outcrops.js';
 import { CELL, TRENCH } from '../shared/trenches.js';
 import { mudOf } from '../public/js/trenchmesh.js';
 import { cragsOf } from '../public/js/crags.js';
@@ -42,7 +41,7 @@ test('the worker’s ground is the live map’s, to the bit, on land and islands
   }
   {   // (and where there are outcrops, their rock as the page would make it: shared/outcrops.js)
     const bytes = readSavedMap('map:opus-crossing').bytes, map = liveMap(decodeMap(bytes)), { crags, land, mud } = work(bytes, { countryside: { snow: false, sand: false, islands: false } });
-    assert.equal(crags.length, map.outcrops.length); assert.deepEqual(crags, cragsOf(map.outcrops, map.heightAt, turnOf));
+    assert.equal(crags.length, map.outcrops.length); assert.deepEqual(crags, cragsOf(map.outcrops, map.heightAt));
     // (and the ground let down for its trenches, and their earth: shared/trenches.js)
     assert.deepEqual(land.verts, terrainVerts(map)); assert.deepEqual(mud, mudOf({ list: map.trenches, holes: map.shellHoles }, map.heightAt, CELL, TRENCH.deep));
   }

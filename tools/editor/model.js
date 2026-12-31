@@ -28,7 +28,7 @@ import { mapRefs } from './refs.js';
 import { moveThings, MOVES } from './things.js';
 import { applyPaint, paintable } from './paint.js';
 import { BARREL, lookOf } from '../../shared/barrels.js';
-import { PIECES, STEP as PIECE_STEP, rectOfPiece, placePieces, rehang } from './pieces.js';
+import { earthPieces, PIECES, STEP as PIECE_STEP, rectOfPiece, placePieces, rehang } from './pieces.js';
 
 export const YARD = { inner: 20, outer: 32, clear: 26 };          // an HQ's levelled yard (as generated)
 const STROKES = 20000;   // a held brush dabs ten times a second, each dab a stroke
@@ -70,7 +70,9 @@ const inCircle = (b, x, z, r) => d2(Math.max(b.min[0], Math.min(x, b.max[0])), M
 // one no longer passed (Hillside's transport, on ground that falls 1.4 m, once the HC-40 had grown)
 export const vehicleKey = (v) => `${v.type}/${v.team}:${v.x},${v.z},${v.yaw}`;
 export function openBase(bytes, stood = null) {
-  const D = decodeMap(bytes), taken = new Set(), live = liveMap(decodeMap(bytes), false);
+  // (its trenches, shell holes and outcrops are pieces from the start, and the land the one they're put on: pieces.js earthPieces)
+  const plain = decodeMap(bytes); delete plain.earthworks; delete plain.outcrops;
+  const D = decodeMap(bytes), taken = new Set(), live = liveMap(plain);
   const crates = (p, reach) => {
     const mine = D.ammo.map((a, i) => [i, dist(a.x, a.z, p.x, p.z)])
       .filter(([i, d]) => !taken.has(i) && d < reach && Math.abs(D.ammo[i].y - p.y) < 4).sort((a, b) => a[1] - b[1]).slice(0, 2).map(([i]) => i);
@@ -97,7 +99,7 @@ export function openBase(bytes, stood = null) {
     if (fr !== undefined) o.flat = shapeOf(blds, boxes);
   }
   const edits = Object.freeze({
-    ver: VER, gone: [], at: {}, looks: {}, added: [], strokes: [], roads: [], cut: [], paint: [], streets: [], unpave: [], wide: {}, broad: {}, firm: {}, aside: {},   // (firm: by a road's uid, whether its bridges stand whatever hits them, firmBridges)  (aside: what each house pushed out of its way, makeRoom)  (looks: a barrel's look, by its uid; by a road's uid, in metres - wide: how wide its bridges are, broad: how wide it is itself)
+    ver: VER, gone: [], at: {}, looks: {}, added: earthPieces(D), strokes: [], roads: [], cut: [], paint: [], streets: [], unpave: [], wide: {}, broad: {}, firm: {}, aside: {},   // (firm: by a road's uid, whether its bridges stand whatever hits them, firmBridges)  (aside: what each house pushed out of its way, makeRoom)  (looks: a barrel's look, by its uid; by a road's uid, in metres - wide: how wide its bridges are, broad: how wide it is itself)
     flags: D.flags.map((f, i) => ({ from: i, x: f.x, z: f.z, title: f.title, level: false })),
     hqs: D.hqs.map((h) => ({ x: h.x, z: h.z })),
     spawns: [...D.vehicleSpawns, ...extraVehicleSpawns(live)].map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field || NEWER.has(v.type) })),
@@ -327,7 +329,7 @@ function applyOne(base, edits, op) {
     if (!Object.hasOwn(PIECES, op.piece)) refuse('not one of the pieces');
     if (edits.added.length >= ADDED) refuse(`${ADDED} things put down is all a map takes`);
     const n = edits.added.reduce((m, a) => Math.max(m, Number(a.uid.slice(6)) + 1), 0);
-    return { ...edits, added: [...edits.added, { uid: `added:${n}`, piece: op.piece, at: piecePose(number(op.x, 'x'), number(op.z, 'z'), op.deg ?? 0), ...pieceLen(op.piece, op.len) }] };
+    return { ...edits, added: [...edits.added, { uid: `added:${n}`, piece: op.piece, at: piecePose(number(op.x, 'x'), number(op.z, 'z'), op.deg ?? 0), ...pieceLen(op.piece, op.len ?? PIECES[op.piece].usual), ...pieceSeed(op.piece, op.seed ?? 1 + n * 37 % 9973) }] };
   }
   if (/^crate:/.test(op.uid ?? '')) return crateOp(base, edits, op);
   if (op.do === 'crates' && (kind === 'flag' || kind === 'hq')) {   // its own two put out again
@@ -355,7 +357,8 @@ function applyOne(base, edits, op) {
       if (at >= 0) refuse('it’s gone');
       return { ...edits, looks: withLook(edits, op.uid, b, readLook(op.look), !!edits.at[op.uid]) };
     }
-    if (added >= 0 && op.do === 'length') { const a = edits.added[added]; if (!a.piece || !PIECES[a.piece].len) refuse('only a jetty has a length'); return { ...edits, added: edits.added.map((q, i) => (i === added ? { ...q, ...pieceLen(q.piece, op.len) } : q)) }; }
+    if (added >= 0 && op.do === 'length') { const a = edits.added[added]; if (!a.piece || !PIECES[a.piece].len) refuse('it has no size to set'); return { ...edits, added: edits.added.map((q, i) => (i === added ? { ...q, ...pieceLen(q.piece, op.len) } : q)) }; }
+    if (added >= 0 && op.do === 'shape') { const a = edits.added[added]; if (!PIECES[a.piece]?.shapes) refuse('only an outcrop has shapes to pick from'); return { ...edits, added: edits.added.map((q, i) => (i === added ? { ...q, ...pieceSeed(q.piece, op.seed) } : q)) }; }
     if (added >= 0) { if (op.do !== 'remove') refuse('no such operation'); return { ...edits, added: edits.added.filter((_, i) => i !== added) }; }
     if (op.do === 'remove') { if (at >= 0) refuse('it’s gone already'); list.push(op.uid); const moved = { ...edits.at }; delete moved[op.uid]; next.at = moved; return next; }
     if (op.do === 'restore') { if (at < 0) refuse('it’s still there'); list.splice(at, 1); return next; }
@@ -476,10 +479,16 @@ function piecePose(x, z, deg) {
   if (!Number.isInteger(deg)) refuse('it turns by whole degrees');
   return { dx: at(x), dz: at(z), deg: ((deg % 360) + 360) % 360 };
 }
-// how long one is that has a length (a jetty), to the half metre
+// how big one is that has a size (a jetty's length to the half metre, a trench's fire bays, a shell hole's radius)
 function pieceLen(piece, len) {
-  const range = PIECES[piece].len;
-  return range ? { len: Math.round(number(len, 'length', ...range) * 2) / 2 } : {};
+  const { len: range, step = 0.5, sized = 'length' } = PIECES[piece];
+  return range ? { len: Math.round(Math.round(number(len, sized.toLowerCase(), ...range) / step) * step * 100) / 100 } : {};
+}
+// which shape an outcrop has (shared/outcrops.js)
+function pieceSeed(piece, seed) {
+  if (!PIECES[piece].shapes) return {};
+  if (!Number.isInteger(seed) || seed < 0 || seed > 99999) refuse('not one of an outcrop’s shapes');
+  return { seed };
 }
 // a catalogue landmark: whole 2.5 m cells (its ground is copied cell for cell), and no turn
 function markPose(dx, dz, deg = 0) {
@@ -870,13 +879,15 @@ export function compile(base, edits) {
   const G1 = ground(D).at, roadNow = liveRoads(D, base).roadDist;
   if (edits.ver >= 2) rehang(D, new Map(base.live.props.filter((p) => p.t === 'tpole').map((p) => [p.boxId, p])), G1);
   const pieces = edits.added.filter((a) => a.piece);
+  delete D.earthworks; delete D.outcrops;   // (the base's own: pieces too, those that are left)
+  let earth = null;
   if (pieces.length) {
     const loose = new Set([...D.trees, ...D.props.filter((p) => p.support < 0 && SCATTER.has(p.t))].map((e) => e.boxId));
-    placePieces(D, pieces, { own: (e, uid) => { e[OWNER] = uid; return e; }, g: G1, roadDist: roadNow, standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)), soft: (b) => loose.has(b.id), bury, refuse, named: (b) => blocker(D, b, base.objects),
+    earth = placePieces(D, pieces, { own: (e, uid) => { e[OWNER] = uid; return e; }, g: G1, roadDist: roadNow, standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)), soft: (b) => loose.has(b.id), bury, refuse, named: (b) => blocker(D, b, base.objects),
       parked: ([x, z], hw, hl, yaw) => { const r = rectOf(x, z, hw, hl, yaw), v = D.vehicleSpawns.find((q) => q.type !== VT.GONDOLA && overlap(r, hull(q))); return v ? VDEF[v.type].name.toLowerCase() : null; } });
   }
   if (edits.ver >= 2) D.wires = wiresOf(D);
-  applyPaint(D, edits.paint, { bury, roadDist: roadNow, ground: G1, standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)) });
+  applyPaint(D, edits.paint, { bury, roadDist: roadNow, ground: earth?.g ?? G1, over: earth?.over, standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)) });
   // a box knows its prop as that very object, whatever was copied on the way
   const propOf = new Map(D.props.filter((p) => p.boxId >= 0).map((p) => [p.boxId, p]));
   for (const b of D.boxes) {
@@ -1295,7 +1306,7 @@ function makeRoom(base, before, uid, mates = new Set()) {
     put.push({ uid: o.uid, was: edits.at[o.uid] ?? null, now: at[o.uid] ?? null });
   }
   const added = edits.added.flatMap((a) => {
-    if (!a.piece || a.piece === 'jetty' || mates.has(a.uid)) return [a];
+    if (!a.piece || PIECES[a.piece].big || mates.has(a.uid)) return [a];
     const p = pieceBox(a);
     if (!under(p)) return [a];
     const to = out(a, p, PIECE_STEP, false, a.piece === 'fence');
@@ -1444,7 +1455,7 @@ function clearWay(base, before, edits) {
   // pieces put down where it runs now: taken away (barbed wire may lie across a road, vehicles drive over an ammo crate, and a road may run down to a jetty)
   // (beside a road made wider they go out to its new edge instead, where there's room)
   const aside = (a) => {
-    if (!a.piece || ['wire', 'jetty', 'ammo'].includes(a.piece)) return a;
+    if (!a.piece || PIECES[a.piece].big || ['wire', 'ammo'].includes(a.piece)) return a;
     const w = wider.find((q) => { const e = pastEdge(q, a.at.dx, a.at.dz); return e.half > ROAD_HALF + 0.05 && e.off < 0.5; });
     if (!w) return a;
     const e = pastEdge(w, a.at.dx, a.at.dz), flat = a.piece !== 'fence' || across({ ux: 0, uz: 1 }, a.at.deg * Math.PI / 180, e.nx, e.nz) < 0.35;
@@ -1454,7 +1465,7 @@ function clearWay(base, before, edits) {
     }
     return a;
   };
-  const added = edits.added.map(aside).filter((a) => !a.piece || a.piece === 'wire' || a.piece === 'jetty' || !ways.some((w) => (w.area ? w.area.at(a.at.dx, a.at.dz, 0.5) !== null : w.wide ? a.piece !== 'ammo' && pastEdge(w, a.at.dx, a.at.dz).off < 0.3 : a.piece !== 'ammo' && segDist(a.at.dx, a.at.dz, w.pts) < w.half + 0.5)));
+  const added = edits.added.map(aside).filter((a) => !a.piece || a.piece === 'wire' || PIECES[a.piece].big || !ways.some((w) => (w.area ? w.area.at(a.at.dx, a.at.dz, 0.5) !== null : w.wide ? a.piece !== 'ammo' && pastEdge(w, a.at.dx, a.at.dz).off < 0.3 : a.piece !== 'ammo' && segDist(a.at.dx, a.at.dz, w.pts) < w.half + 0.5)));
   return { ...edits, at, added, gone: [...gone] };
 }
 
@@ -1762,7 +1773,7 @@ export function readEdits(base, v) {
           const a = m.piece;
           if (!Object.hasOwn(PIECES, a.piece) || !/^added:\d{1,6}$/.test(a.uid)) refuse('aside: not a piece the editor puts down');
           const p = (q) => piecePose(q?.dx, q?.dz, q?.deg);
-          return { piece: { uid: a.uid, piece: a.piece, at: p(a.at), ...pieceLen(a.piece, a.len) }, now: m.now ? p(m.now) : null };
+          return { piece: { uid: a.uid, piece: a.piece, at: p(a.at), ...pieceLen(a.piece, a.len), ...pieceSeed(a.piece, a.seed) }, now: m.now ? p(m.now) : null };
         }
         if (m?.crate) {
           const [, t, from] = /^([fh])(\d+):[01]$/.exec(m.crate) ?? [];
@@ -1779,7 +1790,7 @@ export function readEdits(base, v) {
       if (a?.piece !== undefined) {
         if (!Object.hasOwn(PIECES, a.piece) || !/^added:\d{1,6}$/.test(a.uid) || named.has(a.uid)) refuse('added: not a piece the editor puts down');
         named.add(a.uid);
-        return { uid: a.uid, piece: a.piece, at: piecePose(a.at?.dx, a.at?.dz, a.at?.deg), ...pieceLen(a.piece, a.len) };
+        return { uid: a.uid, piece: a.piece, at: piecePose(a.at?.dx, a.at?.dz, a.at?.deg), ...pieceLen(a.piece, a.len), ...pieceSeed(a.piece, a.seed) };
       }
       const house = Object.hasOwn(CATALOGUE, a?.house), mark = Object.hasOwn(MARKS, a?.mark), copy = typeof a?.copy === 'string' && base.objects.byUid.get(a.copy)?.kind === 'house';
       if (!/^added:\d{1,6}$/.test(a?.uid) || named.has(a.uid) || house + mark + copy !== 1 || (!copy && (!Number.isInteger(a.seed) || a.seed < 0 || a.seed > 0xffffffff))) refuse('added: not a house or landmark from the catalogue, nor a copy of a house');

@@ -16,9 +16,9 @@ export async function loadMud(small = false) {
 }
 export class TrenchField {
   constructor(R, map, mat, stride, bagMat) {
-    this.R = R; this.map = map; this.list = null; this.tex = null; this.on = true;
+    this.R = R; this.map = map; this.list = null; this.tex = null; this.on = true; this.old = null;   // (old: cragfield.js)
     const n = map.trenches.reduce((k, t) => k + t.blocks.length, 0), D = new Float32Array(n * stride), m = mat4.create(); let i = 0;
-    this.boxes = R.makeBoxSet(n);
+    this.boxes = R.makeBoxSet(Math.max(1, n));   // (none: shell holes alone)
     for (const t of map.trenches) for (const [u0, v0, u1, v1, y0, y1] of t.blocks) {
       const hu = u1 - u0, hv = v1 - v0, u = (u0 + u1) / 2, v = (v0 + v1) / 2;
       m.fill(0); m[0] = t.c * hu; m[2] = t.s * hu; m[5] = y1 - y0; m[8] = -t.s * hv; m[10] = t.c * hv; m[12] = t.X(u, v); m[13] = (y0 + y1) / 2; m[14] = t.Z(u, v); m[15] = 1;
@@ -63,7 +63,8 @@ export class TrenchField {
   mesh(m) { const gl = this.R.gl; gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.n, m.type, 0); this.R.stats.draws++; this.R.stats.tris += m.n / 3; }
   draw() {
     const R = this.R, gl = R.gl, P = R.programs; if (!this.on) return;
-    if (!this.up) { R.drawBoxes(P.box, this.boxes); return; }
+    if (!this.up) { if (this.old) this.old.draw(); else R.drawBoxes(P.box, this.boxes); return; }
+    if (this.old) { this.old.dispose(); this.old = null; R.shadowStaticDirty = true; }
     const e = R.cullPos || R.camPos; let used = false;
     for (const q of this.list) {
       if (!q.water && Math.hypot(q.x - e[0], q.z - e[2]) > q.r + 4 && !R.sphereVisible(q.x, q.y, q.z, q.r)) continue;
@@ -78,14 +79,14 @@ export class TrenchField {
   }
   cast(viewProj) {
     const R = this.R, P = R.programs; if (!this.on) return;
-    if (!this.up) { R.drawBoxes(P.boxD, this.boxes); return; }
+    if (!this.up) { if (this.old) this.old.cast(viewProj); else R.drawBoxes(P.boxD, this.boxes); return; }
     P.mudD.use().m4('uViewProj', viewProj);
     for (const q of this.list) if (!q.water && R.castsNow(q.x, q.y, q.z, q.r)) this.mesh(q);
     P.boxD.use().m4('uViewProj', viewProj);
     this.map.trenches.forEach((t, k) => { if (R.castsNow(t.x, t.ground(0, 0), t.z, t.r)) R.drawBoxes(P.boxD, this.bags[k].set); });
   }
   dispose() {
-    const gl = this.R.gl;
+    const gl = this.R.gl; this.old?.dispose(); this.old = null;
     for (const m of this.list || []) { gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.vb); gl.deleteBuffer(m.ib); }
     if (this.tex) for (const t of [this.tex.a, this.tex.n]) { this.R.anisoTex = this.R.anisoTex.filter((q) => q !== t); gl.deleteTexture(t); }
     this.list = this.tex = null;
