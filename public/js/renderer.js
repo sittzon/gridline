@@ -36,6 +36,7 @@ import { PassRest, reportUncaught } from './guard.js';
 import { RoomLight, STEP as ROOM_STEP, W as ROOM_W } from './roomlight.js';
 import { BEAMS, CONES, beamSteps, beamSun, openAir, houseNear, beamPlan, coneAir, conePlan, coneRect } from './beams.js';
 import { isRubble } from './ruins.js';
+import { TORN, brokenOf, fine, tearsOf, tornSides, wallColour, wallsOf } from './masonry.js';
 import { woodPlan, mistNow, woodFloor, cratered } from './wood.js';
 import { WoodField, WOOD_PROGRAMS } from './woodfield.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
@@ -223,6 +224,7 @@ const TREE_NEAR_LEAST = 28, TREE_SWAP = 550, TREE_EDGE = 0.22;
 const SAME_MOST = 256;    // (uploadInstances)
 const SPLAT_WAIT = 200;   // (flushSplats)
 const MARKS_MOST = 5;   // the parts of the cached shadow map drawn again in one go (shadowMark), before they're joined into fewer
+const RUBBLE_AFTER = 900, BROKEN_DIST = 110;   // ms till what fell is down; m the broken masonry is drawn to
 const THIN_CAST = 0.5;   // a static box whose middle side is under this share of a shadow texel casts nothing (cullStaticShadow): at best a line of dots. 7 cm at the low preset's 1024, 3.5 at 2048
 const INTERIOR_DIST = 30;   // furniture inside a whole house is drawn within this of the camera (or with the camera in that house)
 // The water plane's tiles (m): one drawn only where water can show. Drawn whole, the plane was rasterized under all
@@ -2719,12 +2721,14 @@ export class Renderer {
     sl.box.fill(-1); sl.bagOff.fill(-1); sl.glass.fill(-1);   // (sl.box holds the input index until the sort, then the slot)
     const walls = this.bagWalls = [];   // the sandbag walls' boxes, in bagData order (cullStatic: bags near, the box far)
     this.staticVis = visible;
+    const torn = fine(map); this.brokenAll(torn);
     for (const b of map.boxes) {
       if (!visible[b.id]) continue;
       let k = L.kind[b.id];
       if (k === 1 && (Math.abs(L.inst[b.id * S + 12] - (b.min[0] + b.max[0]) / 2) > 1e-3 || Math.abs(L.inst[b.id * S + 14] - (b.min[2] + b.max[2]) / 2) > 1e-3 || Math.abs(L.inst[b.id * S + 13] - (b.min[1] + b.max[1]) / 2) > 1e-3)) k = 255;   // moved (map.moveBox)
       if (k === 255) k = L.kind[b.id] = this.boxLook(b, L);
       if (k === 0) continue;
+      if (torn && b.kind === KIND.WALL && b.building >= 0) this.setTorn(L, b.id, visible);
       const src = k === 3 ? null : L.inst, o = b.id * S;
       if (k === 1) { for (let q = 0; q < S; q++) data[n * S + q] = src[o + q]; sl.box[b.id] = n; n++; }
       else if (k === 2) { const bg = L.bags.get(b.id), c = Math.min(bg.length / S, this.staticBags.capacity - nb); bags.set(c < bg.length / S ? bg.subarray(0, c * S) : bg, nb * S); sl.bagOff[b.id] = nb; sl.bagLen[b.id] = c; walls.push(b.id); nb += c; }
@@ -2795,6 +2799,10 @@ export class Renderer {
         if (cell.refitted || (j < items.length && !cellContainsInstance(cell, items[j]))) refit.add(cell);
       }
     }
+    if (fine(map)) for (const id of ids) for (const w of tearsOf(map, id)) {   // (the walls it stood against, and itself come back: torn or whole again)
+      this.setTorn(L, w.id, visible); const s = sl.box[w.id]; if (s >= 0) sorted[s * S + 16] = L.inst[w.id * S + 16];
+      this.brokenDue(w.b.id, visible[id] ? -1 : id);
+    }
     for (const id of ids) {
       const on = !!visible[id], k = L.kind[id]; markBox(id, sl.propRef[id] ? 3 : 0.2);   // (and the props on it)
       if (k === 255) { if (on) return fail('unseen box back'); continue; }   // (never looked at: it wasn't in view at the last full rebuild)
@@ -2852,6 +2860,51 @@ export class Renderer {
     this.stageMark?.('static.props');
     return true;
   }
+  // Broken masonry (masonry.js: the houses in more detail). A wall block's torn sides ride in its colour's red (TORN)
+  setTorn(L, id, visible) {
+    const bld = this.map.buildings[this.map.boxes[id].building], w = bld && wallsOf(this.map, bld)?.byId.get(id); if (!w) return;
+    const o = id * BOX_STRIDE + 16, r = L.inst[o]; L.inst[o] = r - Math.floor(r / TORN) * TORN + TORN * tornSides(w, visible);
+  }
+  // What stands out from the tears and lies under them: a list a house, worked out again as its walls go, one house a frame, and once
+  // more when what fell is down (RUBBLE_AFTER)
+  brokenAll(on) {
+    const B = this.broken = { map: this.map, by: new Map(), due: new Map(), gone: new Map() };
+    if (on) for (const b of this.map.buildings) B.due.set(b.id, 0);
+  }
+  brokenDue(bid, id) { const B = this.broken; if (!B || B.map !== this.map) return; B.due.set(bid, 0); if (id >= 0) B.gone.set(id, performance.now()); }
+  updateBroken() {
+    const B = this.broken; if (!B || B.map !== this.map || !B.due.size) return;
+    const now = performance.now(); let left = 2;
+    for (const [bid, at] of B.due) {
+      if (at > now) continue;
+      B.due.delete(bid);
+      const b = this.map.buildings.find((q) => q.id === bid); let wait = 0;
+      const data = brokenOf(this.map, b, this.staticVis, (id) => { const t = B.gone.get(id); if (t === undefined) return false; if (now - t < RUBBLE_AFTER) { wait = Math.max(wait, t + RUBBLE_AFTER + 20); return true; } B.gone.delete(id); return false; });
+      if (wait) B.due.set(bid, wait);
+      if (!data) { if (B.by.delete(bid)) this.staticDirtyCull = true; continue; }
+      const S = BOX_STRIDE, n = data.length / S, size = new Float32Array(n), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+      for (let i = 0; i < n; i++) { size[i] = shownSize(data, i * S); for (let k = 0; k < 3; k++) { const v = data[i * S + 12 + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; } }
+      B.by.set(bid, { data, n, size, x: (lo[0] + hi[0]) / 2, y: (lo[1] + hi[1]) / 2, z: (lo[2] + hi[2]) / 2, r: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + 0.5 });
+      this.staticDirtyCull = true;
+      if (--left === 0 && wait) break;
+      if (left <= 0) break;
+    }
+  }
+  cullBroken(cp, pxk, minPx) {
+    const B = this.broken, set = this.brokenView ||= { ...this.makeBoxSet(256), max: Infinity }, S = BOX_STRIDE; let k = 0;
+    if (B && B.map === this.map && !this.skip?.broken) for (const h of B.by.values()) {
+      const near = Math.max(0, Math.hypot(h.x - cp[0], h.y - cp[1], h.z - cp[2]) - h.r);
+      if (near > BROKEN_DIST || !this.sphereVisible(h.x, h.y, h.z, h.r)) continue;
+      if (!this.brokenOut || this.brokenOut.length < (k + h.n) * S) { const was = this.brokenOut; this.brokenOut = new Float32Array(Math.ceil((k + h.n) * 1.3) * S); if (was) this.brokenOut.set(was.subarray(0, k * S)); }
+      const out = this.brokenOut, d = h.data;
+      for (let i = 0; i < h.n; i++) {
+        const o = i * S, dist = Math.hypot(d[o + 12] - cp[0], d[o + 13] - cp[1], d[o + 14] - cp[2]);
+        if (dist > BROKEN_DIST || (pxk && h.size[i] * pxk < minPx * 1.6 * dist)) continue;
+        copy20(out, k * S, d, o); k++;
+      }
+    }
+    if (k) this.uploadInstances(set, this.brokenOut, k); else set.count = 0;
+  }
   // A group's slots put in such an order that each of its items comes to one among the cells of the program that draws it (parted: a cell
   // is one program's alone); false where there's none left
   matchSlots(slots, items) {
@@ -2899,6 +2952,7 @@ export class Renderer {
       if (b.chimney) data.set(b.cap ? [0.5, 0.48, 0.44, MAT.CONCRETE] : [0.5, 0.25, 0.16, MAT.STONE], o);   // brick stack, cast cap
       else if (b.kind === KIND.WALL && b.surface === 'fort') data.set([0.62, 0.48, 0.33, MAT.ADOBE], o);   // the fort's adobe
       else if (b.surface && BASE_LOOK[b.surface]) { const L = BASE_LOOK[b.surface]; data.set(L, o); if (L[3] === MAT.PAINT) data[n * BOX_STRIDE + 11] = 0.35; }   // a strike round's base (shared/gen/base.js)
+      else if (b.kind === KIND.WALL && bld && fine(map)) { data.set(wallColour(bld, true), o); data[o + 3] = MAT.PLASTER; wallsOf(map, bld); }   // (a house in more detail: masonry.js)
       else if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
       else if (b.kind === KIND.LANDMARK) {
         const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL], pylon: [0.7, 0.48, 0.08, MAT.METAL], bull: [0.5, 0.09, 0.07, MAT.METAL], derrick: [0.5, 0.16, 0.08, MAT.METAL], pipe: [0.36, 0.34, 0.3, MAT.METAL], tank: [0.7, 0.68, 0.62, MAT.METAL], fort: [0.56, 0.44, 0.31, MAT.STONE], fortstep: [0.6, 0.48, 0.34, MAT.STONE], post: [0.27, 0.2, 0.14, MAT.TIMBER] };   // post: a jetty's piles and bollards   // fort: the ruined fortress's rubble and steps   // derrick / pipe: the oil field's   // pylon / bull: the cable car's painted steel
@@ -2937,7 +2991,7 @@ export class Renderer {
     return v;
   }
   // whether a prop is there to be drawn: not once its collider is gone (unless it was knocked over) or what it stood on
-  propStands(p, visible) { return !((p.boxId >= 0 && !visible[p.boxId] && p.fallYaw === undefined) || (p.support >= 0 && !visible[p.support])); }
+  propStands(p, visible) { return !(p.dress && this.map.fine === false) && !((p.boxId >= 0 && !visible[p.boxId] && p.fallYaw === undefined) || (p.support >= 0 && !visible[p.support])); }
   writeProps(visible) {
     this.propsDue = false;
     const m = this.propM || (this.propM = mat4.create());
@@ -3198,6 +3252,7 @@ export class Renderer {
     return (L.hid = at < 0);
   }
   cullStatic() {
+    this.updateBroken();
     if (this.skip?.recull) this.staticDirtyCull = true;   // BF.bench 'recull': culled and uploaded again every frame, as when the camera moves
     const cp = this.camPos, S = BOX_STRIDE, AROUND = 1.5;   // only what the view frustum sees (the cached shadow map has its own full lists)
     const moved = !this.cullAt || (cp[0] - this.cullAt[0]) ** 2 + (cp[1] - this.cullAt[1]) ** 2 + (cp[2] - this.cullAt[2]) ** 2 > 0.5625 ||
@@ -3253,6 +3308,7 @@ export class Renderer {
       if (this.parted && !this.lodView && !this.skip?.ownLists) this.splitStatic(cells, cull);
       else { const got = cull(cells, this.staticView); this.prepassN = got.big; this.uploadInstances(this.staticBoxesView, this.staticView, got.n); this.staticSplit = null; }
     }
+    this.cullBroken(cp, pxk, minPx);
     this.cullGlass(cp, pxk);
     // the house the camera is in (its furniture is always drawn); furniture in a whole house more than INTERIOR_DIST
     // off isn't: from outside it shows at most through a window
@@ -5197,7 +5253,7 @@ export class Renderer {
     if (this.maskTex && !(this.bothMasks ||= this.shown && this.calm && (this.shownFor = (this.shownFor || 0) + 1) > 20)) { this.mask(true); P.box.v2('uMask', 0, 0); }
     if (sk.staticShade) {   // BF.bench 'staticShade': the same boxes with a trivial shader (what their pixel shading costs)
       this.mask(false); P.boxD.use().m4('uViewProj', this.viewProj); this.drawStatic(P.boxD); P.box.use(); this.mask(!this.bothMasks);
-    } else if (!sk.static) { this.drawStatic(P.box); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); this.drawBoxes(P.box, this.staticBagBoxes); }
+    } else if (!sk.static) { this.drawStatic(P.box); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); this.drawBoxes(P.box, this.staticBagBoxes); if (this.brokenView?.count) this.drawBoxes(P.box, this.brokenView); }
     if (!sk.props) {
       for (const name in this.propSets) {
         const set = this.propSets[name];

@@ -1393,6 +1393,7 @@ void main(){
   if (turn != 0.0) gTurn = vec2(cos(turn), sin(turn));
   vec3 pn = toFrame(n), pw = toFrame(wp);   // the face and position its patterns are laid on (the world, but for a turned building)
   vec3 alb = vColor.rgb;
+  float torn = 0.0; if (mat == 0) { torn = floor(alb.r * 0.5); alb.r -= torn * 2.0; }   // (a wall's torn sides: masonry.js TORN)
   float spec = 0.05, gloss = 24.0, ao = 1.0, wetK = 1.0;
   vec3 an = abs(pn);
   vec2 fuv = an.x > 0.5 ? pw.zy : an.y > 0.5 ? pw.xz : pw.xy;
@@ -1414,6 +1415,7 @@ void main(){
   // a second there): two looks at the noise and one pattern of courses for all of them, in their own colours, lit as ever
   float nz = vnoise(fuv * 1.4), fz = vnoise(fuv * 8.0), dark = 0.0, stagger = 0.5, wide = 0.05; vec2 cell = vec2(0.0);
   if (mat == 0) {
+    if (torn > 31.5) alb = vec3(0.46, 0.25, 0.16);
     float vi = vInfo > 50000.0 ? vInfo - 100000.0 : vInfo, cnd = vi > 500.0 ? floor((vi + 300.0) / 1000.0) - 1.0 : 1.0, hf = vi > 500.0 ? wp.y - (vi - (cnd + 1.0) * 1000.0) : 1.5;
     if (vInfo > 50000.0 && an.y < 0.5) { cell = vec2(0.22, 40.0); dark = 0.6; wide = 0.07; }   // a barn's boards
     else alb = mix(alb, cnd < 0.5 ? vec3(0.86, 0.8, 0.68) : vec3(0.62, 0.57, 0.48), 0.42) * (cnd > 1.5 ? 0.84 : 0.97);
@@ -1454,6 +1456,18 @@ void main(){
     float nice = 1.0 - step(0.5, cnd), ruin = step(1.5, cnd);
     float extra = smoothstep(0.6, 0.0, hf) * 0.18 * (1.0 - nice * 0.7) - nice * 0.16 + ruin * (0.1 + smoothstep(1.5, 4.0, hf) * 0.08);   // block edges are internal seams: no edge wear on walls
     vec3 chips = chipsAt(fuv, extra); float chip = chips.x;
+    float tear = 0.0;
+    if (torn > 0.5) {   // a block knocked out beside this one: the render broken away along it, the brick inside bare (by side: 1 back along the wall, 2 on, 4 under, 8 over; 16 the wall runs along z, 32 bare brick)
+      vec3 far = vScale - ls; bool alongZ = mod(floor(torn / 16.0), 2.0) > 0.5; float d = 9.0;
+      float a = alongZ ? ls.z : ls.x, z = alongZ ? far.z : far.x;
+      if (mod(torn, 2.0) > 0.5) d = min(d, a);
+      if (mod(floor(torn / 2.0), 2.0) > 0.5) d = min(d, z);
+      if (mod(floor(torn / 4.0), 2.0) > 0.5) d = min(d, ls.y);
+      if (mod(floor(torn / 8.0), 2.0) > 0.5) d = min(d, far.y);
+      float w = 0.06 + 0.5 * vnoise(fuv * 1.9 + 5.0) * vnoise(fuv * 4.3 + 1.7) + 0.07 * vnoise(fuv * 17.0);
+      tear = torn > 31.5 || d < 0.004 ? 1.0 : 1.0 - smoothstep(w, w + 0.012, d);
+      chip = max(chip, tear); chips = vec3(chip, chips.yz * (1.0 - tear));
+    }
     vec4 bc = brickCell(fuv);
     vec2 slope = wallSlope(fuv, chips, bc);
     float soft = vnoise(fuv * 3.0);
@@ -1462,6 +1476,11 @@ void main(){
     plaster = mix(plaster, plaster * vec3(0.78, 0.72, 0.64), smoothstep(0.5, 0.85, vnoise(fuv * 0.55 + 4.0)) * 0.55);
     vec3 brick = vec3(0.0);
     if (chip > 0.0) brick = mix(mix(vec3(0.42, 0.2, 0.13), vec3(0.56, 0.3, 0.19), bc.y) * (0.8 + 0.3 * vnoise(fuv * 25.0)), vec3(0.5, 0.48, 0.44) * (0.85 + 0.2 * vnoise(fuv * 60.0)), bc.x);     // and mortar
+    if (tear > 0.0) {   // (the wall's inside: each brick its own burning, mortar dust over them, soot)
+      float bk = fract(bc.y * 7.13);
+      brick *= bk < 0.16 ? 0.62 : bk > 0.84 ? 1.16 : 0.9;
+      brick = mix(brick, vec3(0.47, 0.4, 0.33) * (0.8 + 0.3 * bc.y), tear * (0.18 + 0.45 * smoothstep(0.4, 0.75, vnoise(fuv * 2.7 + 31.0))));
+    }
     plaster = mix(plaster, mix(alb, vec3(0.86, 0.8, 0.68), 0.35) * (0.94 + 0.08 * soft), nice * 0.75);   // kept-up houses: fresh limewash
     plaster *= 1.0 - ruin * 0.12;
     alb = mix(plaster, brick, chip);
@@ -1520,7 +1539,8 @@ void main(){
       alb = mix(vec3(0.34, 0.15, 0.1), vec3(0.47, 0.22, 0.14), th) * (0.7 + 0.3 * vnoise(fuv * 8.0)) * (0.85 + 0.25 * hash12(tid + 9.0));
       alb *= 0.65 + 0.35 * curve;
       alb *= mix(0.55, 1.0, smoothstep(0.0, 0.12, tf.y));                // shadow under the lap
-      float rNice = 1.0 - step(0.5, vInfo);
+      float rNice = 1.0 - step(0.5, mod(vInfo, 10.0));
+      if (vInfo > 9.5) alb = vColor.rgb * (0.74 + 0.34 * th) * (0.7 + 0.3 * vnoise(fuv * 8.0)) * (0.85 + 0.25 * hash12(tid + 9.0)) * (0.65 + 0.35 * curve) * mix(0.55, 1.0, smoothstep(0.0, 0.12, tf.y)); // (a roof's own colour: trim.js TILE_COLS)
       alb *= 1.0 + rNice * 0.12;
       alb = mix(alb, vec3(0.18, 0.2, 0.11), smoothstep(0.5, 0.8, fbm2(fuv * 0.8 + 2.0)) * (0.6 - rNice * 0.4));    // moss & lichen
       alb = mix(alb, vec3(0.08, 0.07, 0.06), smoothstep(0.55, 0.9, vnoise(fuv * 1.5 + 9.0)) * (0.55 - rNice * 0.35)); // soot, grime
@@ -1856,7 +1876,7 @@ void main(){
 #if HAS(36)
   else if (mat == 36) { // a ruin's walls (ruins.js): random rubble brought to courses - stones of every size, some courses split in two, in pale
     // lime mortar washed back from the face - with putlog holes, rain streaks, lichen, moss; turf on what faces up. vInfo 1: a single stone
-    float px = max(length(dWx), length(dWy)), flat1 = step(0.5, an.y), solo = step(0.5, vInfo);
+    float px = max(length(dWx), length(dWy)), flat1 = step(0.5, an.y), solo = step(0.5, vInfo), old = 1.0 - step(1.5, vInfo);   // (old: 0 a brick or stone fallen not long since, vInfo 2: nothing grows on it yet)
     float nA = vnoise(fuv * 0.8 + 3.0), nB = vnoise(fuv * 2.3 + 41.0), nC = 0.5, nD = 0.5;
     if (px < 0.06) nC = mix(vnoise(fuv * 9.0), 0.5, smoothstep(0.03, 0.06, px));   // (the grain only where it's to be seen)
     if (px < 0.018) nD = mix(vnoise(fuv * 31.0), 0.5, smoothstep(0.009, 0.018, px));
@@ -1871,20 +1891,21 @@ void main(){
     float in1 = 0.075 - length(r) + (nC - 0.5) * 0.02, far = smoothstep(0.03, 0.12, px);   // m inside the stone's rounded outline
     float joint = (1.0 - smoothstep(0.014, 0.014 + max(0.014, px * 1.5), in1)) * (1.0 - far) * (1.0 - solo) + far * 0.12 * (1.0 - solo);
     vec3 stone = alb * mix(vec3(0.8, 0.82, 0.84), vec3(1.06, 1.0, 0.9), k) * (0.74 + 0.32 * k2) * (0.82 + 0.2 * nC + 0.14 * nD) * (1.0 - solo * (0.1 + 0.3 * smoothstep(0.45, 0.7, nB)));
+    if (vInfo > 2.5) stone = alb * (0.86 + 0.16 * nC + 0.12 * nD) * (1.0 - 0.2 * smoothstep(0.45, 0.8, nB)) * mix(1.0, 0.8, edge * smoothstep(0.35, 0.7, nC));   // (3: cut stone on a house, cleaner, its arrises worn: trim.js)
     alb = mix(stone, alb * vec3(0.8, 0.77, 0.7) * (0.8 + 0.3 * nD), joint);
     float hole = (1.0 - flat1) * (1.0 - solo) * (1.0 - smoothstep(0.0, 0.02 + px, max(abs(fract(fuv.x / 2.9 + 0.31) - 0.5) * 2.9, abs(fract(fuv.y / 2.2) - 0.5) * 2.2) - 0.08)) * step(0.3, hash12(floor(vec2(fuv.x / 2.9 + 0.31, fuv.y / 2.2))));
     float streak = (1.0 - flat1) * smoothstep(0.5, 0.8, vnoise(vec2(fuv.x * 1.9, fuv.y * 0.16) + 7.0));
     alb *= 1.0 - 0.3 * streak - 0.12 * smoothstep(0.45, 0.75, nA);
-    alb = mix(alb, vec3(0.58, 0.55, 0.4), smoothstep(0.74, 0.82, nC * 0.5 + nB * 0.5) * 0.5);   // lichen
+    alb = mix(alb, vec3(0.58, 0.55, 0.4), smoothstep(0.74, 0.82, nC * 0.5 + nB * 0.5) * 0.5 * old);   // lichen
     float moss = smoothstep(0.52, 0.72, nA * 0.6 + nB * 0.4) * (0.55 + 0.45 * joint + 0.2 * (nD - 0.5));
     float turf = flat1 * step(0.0, pn.y) * smoothstep(0.36, 0.5, nA * 0.45 + nB * 0.35 + nC * 0.2) * (1.0 - 0.55 * solo);
-    alb = mix(alb, vec3(0.17, 0.19, 0.085) * (0.7 + 0.6 * nD), clamp(moss * (1.0 - flat1) * 0.62, 0.0, 1.0));
-    alb = mix(alb, mix(vec3(0.15, 0.18, 0.065), vec3(0.3, 0.27, 0.14), nB) * (0.6 + 0.8 * nD), turf);
+    alb = mix(alb, vec3(0.17, 0.19, 0.085) * (0.7 + 0.6 * nD), clamp(moss * (1.0 - flat1) * 0.62, 0.0, 1.0) * old);
+    alb = mix(alb, mix(vec3(0.15, 0.18, 0.065), vec3(0.3, 0.27, 0.14), nB) * (0.6 + 0.8 * nD), turf * old);
     alb = mix(alb, vec3(0.02), hole);
     vec3 T, B; faceFrame(an, T, B);
-    vec2 tilt = (r / 0.075) * sign(f - s * 0.5) * (1.0 - far) * (1.0 - solo) * 0.55 + (vec2(k, k2) - 0.5) * 0.2 * (1.0 - solo) + (vec2(nC, nD) - 0.5) * 0.3 * (1.0 - far);
+    vec2 tilt = (r / 0.075) * sign(f - s * 0.5) * (1.0 - far) * (1.0 - solo) * 0.55 + (vec2(k, k2) - 0.5) * 0.2 * (1.0 - solo) + (vec2(nC, nD) - 0.5) * (vInfo > 2.5 ? 0.025 : 0.3) * (1.0 - far);
     float faces = dot(n, uSunDir);
-    n = normalize(n + (T * tilt.x + B * tilt.y) * (1.0 - turf * 0.7));
+    n = normalize(n + (T * tilt.x + B * tilt.y) * (1.0 - turf * old * 0.7));
     n = normalize(n - uSunDir * max(dot(n, uSunDir) - max(faces, 0.0) * 4.0, 0.0));   // (no stone's edge catches the sun on a wall turned from it: they stood in thin lit rims)
     ao = mix(1.0, 0.62, joint) * (1.0 - 0.8 * hole);
     spec = 0.03; gloss = 10.0;
@@ -2049,6 +2070,11 @@ void main(){
     alb = mix(alb, alb * 0.55, smoothstep(0.82, 0.9, vnoise(vec2(g.x * 6.0, g.y * 6.0))));          // knots
     alb = mix(alb, vec3(0.1, 0.085, 0.07), smoothstep(0.6, 0.9, vnoise(tp.xz * 1.1 + 5.0)) * 0.35);   // grime
     spec = 0.05; gloss = 14.0;
+    if (vInfo > 4.5 && vInfo < 5.5 && lsz.y > 0.2) {   // a shutter's louvres (trim.js): slats leaning out, dark under each
+      float sf = fract(ls.y / 0.058), fine1 = 1.0 - smoothstep(0.15, 0.6, max(length(dWx), length(dWy)) / 0.058);
+      alb *= mix(0.72, mix(0.22, 1.12, smoothstep(0.0, 0.45, sf)), fine1);
+      n = normalize(n + vec3(0.0, 0.75, 0.0) * fine1 * step(0.3, sf));
+    }
     if (vInfo > 2.5 && vInfo < 3.5) {   // bridge timber: creosoted, rain-streaked, green and slick where the river reaches
       alb = mix(alb, alb * vec3(0.82, 0.78, 0.72), 0.5);
       float side = 1.0 - smoothstep(0.4, 0.8, abs(n.y));

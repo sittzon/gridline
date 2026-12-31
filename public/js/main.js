@@ -14,6 +14,8 @@ import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail, houseDetailWork } from './houses.js';
+import { FINE, fine, wallColour, weedsOf } from './masonry.js';
+import { TILE_COLS, stoneOf } from './trim.js';
 import { dressRuins } from './ruins.js';
 import { CONES } from './beams.js';
 import { selectLights } from './lights.js';
@@ -3614,6 +3616,7 @@ function initWorld(level, file = null, createMap = null) {
   // (never a bomb on a hospital)
   bmb.F = bomberField(map, sky, (x, z) => med.S.some((M) => M && (M.sea ? Math.abs(x - M.ship.x) < 60 && Math.abs(z - M.ship.z) < 110
     : Math.hypot(x - M.pad.x, z - M.pad.z) < 110 || Math.hypot(x - M.lz.x, z - M.lz.z) < 50))); bmb.prev = null; bmb.flak = 0;
+  if (fine(map) && !map._weeds) { map._weeds = true; map.props.push(...weedsOf(map)); }
   try {
     if (renderer) renderer.setMap(map);
     else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; if (renderer.noTaa) withoutTaa(); renderer.setPostFx(settings.post); renderer.stageMark = pm; hdtex.attach(renderer); boot('renderer created (shaders compiled)'); if (renderer.light && renderer.beside) { if (!gov) startGovernor(); renderer.moreShaders(false, true); }   /* (the next programs begun while the world is made: the driver had stood idle) */ requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
@@ -4002,10 +4005,11 @@ function defineExtraSources(src, A, push) {
   // pitched roofs: each 2 m section is a roof prism (a box tapered to the ridge) over its two invisible colliders,
   // overhanging the walls a little, with plastered gable triangles at the ends. A section that lost its upper course
   // shows the lower half as a truncated prism; one that lost the lower course has fallen in.
-  const ROOF_COLS = [[0.47, 0.22, 0.15], [0.25, 0.26, 0.29], [0.36, 0.26, 0.19]];
+  const more = fine(map);   // (the houses in more detail: masonry.js, trim.js)
+  const ROOF_COLS = more ? TILE_COLS : [[0.47, 0.22, 0.15], [0.25, 0.26, 0.29], [0.36, 0.26, 0.19]], roofInfo = (b) => (more ? 10 : 0) + (b.cond ?? 1);
   for (const b of map.buildings) if (b.gable) src(turned(b.fr, () => {
     const g = b.gable;
-    const yaw = g.alongX ? Math.PI / 2 : 0, col = ROOF_COLS[g.colour], wallCol = b.tint || [0.75, 0.72, 0.66];
+    const yaw = g.alongX ? Math.PI / 2 : 0, col = ROOF_COLS[g.colour], wallCol = more && !b.barn ? wallColour(b, true).map((c) => c / 0.8) : b.tint || [0.75, 0.72, 0.66];
     const at = (u, v) => (g.alongX ? [u, v] : [v, u]);
     const prism = (u, len, y, width, h, taper, colour, mat, info) => {
       const [x, z] = at(u, g.c), a2 = new Float32Array(BOX_STRIDE);
@@ -4020,14 +4024,14 @@ function defineExtraSources(src, A, push) {
       if (!under.every((s) => A(s.lo))) continue;
       const full = under.every((s) => A(s.hi)), h = full ? g.rise : g.rise / 2, [x, z] = at(uc, g.c), a2 = new Float32Array(BOX_STRIDE);
       mat4.compose(m, x, g.y - 0.02 + (h + 0.12) / 2, z, yaw, -Math.PI / 2, 0, g.span + 0.7, g.span + 0.7, h + 0.12);
-      a2.set(m); a2[3] = full ? 1 : 0.5; a2[7] = full ? 1 : 0.5; a2[11] = b.cond ?? 1; a2.set([...col, MAT.ROOF], 16); push(a2);
+      a2.set(m); a2[3] = full ? 1 : 0.5; a2[7] = full ? 1 : 0.5; a2[11] = roofInfo(b); a2.set([...col, MAT.ROOF], 16); push(a2);
     }
     for (const s of b.gables) {
       if (!A(s.lo)) continue;
       const full = A(s.hi), over = s.end && !g.hip ? 0.3 : 0;
       const u0 = Math.max(hipLo, s.u0 - (s.end < 0 ? over : 0)), u1 = Math.min(hipHi, s.u1 + (s.end > 0 ? over : 0));
       const h = full ? g.rise : g.rise / 2;
-      if (u1 - u0 > 0.01) prism((u0 + u1) / 2, u1 - u0 + 0.02, g.y - 0.02, g.span + 0.7, h + 0.12, full ? 1 : 0.5, col, MAT.ROOF, b.cond ?? 1);
+      if (u1 - u0 > 0.01) prism((u0 + u1) / 2, u1 - u0 + 0.02, g.y - 0.02, g.span + 0.7, h + 0.12, full ? 1 : 0.5, col, MAT.ROOF, roofInfo(b));
       if (s.end && !g.hip) {   // gable end wall, flush with the wall face below
         const u = s.end < 0 ? g.a0 + 0.2 : g.a1 - 0.2;
         prism(u, 0.4, g.y - 0.02, g.span - 0.02, h, full ? 1 : 0.5, wallCol.map((c) => c * 0.8), MAT.PLASTER, ((b.cond ?? 1) + 1) * 1000 + b.y0);
@@ -4049,7 +4053,7 @@ function defineExtraSources(src, A, push) {
     if (!arched) { bar(0, H / 2 - T / 2, L, T); bar(-L / 2 + T / 2, 0, T, H); bar(L / 2 - T / 2, 0, T, H); }
     else {
       const bld = map.buildings[b.building], tint = bld?.tint || [0.75, 0.72, 0.66], l = (tint[0] + tint[1] + tint[2]) / 3;
-      const wallCol = [(tint[0] * 0.6 + l * 0.4) * 0.8, (tint[1] * 0.6 + l * 0.4) * 0.78, (tint[2] * 0.6 + l * 0.4) * 0.74], info = ((bld?.cond ?? 0) + 1) * 1000 + (bld?.y0 ?? 0);
+      const wallCol = more && bld ? wallColour(bld, true) : [(tint[0] * 0.6 + l * 0.4) * 0.8, (tint[1] * 0.6 + l * 0.4) * 0.78, (tint[2] * 0.6 + l * 0.4) * 0.74], info = ((bld?.cond ?? 0) + 1) * 1000 + (bld?.y0 ?? 0);
       const N = 14;   // courses spaced by angle round the arch, so the steps stay small at the crown too
       for (let i = 0; i < N; i++) {
         const t0 = (i / N) * Math.PI / 2, t1 = ((i + 1) / N) * Math.PI / 2, h0 = ra * Math.sin(t0), h1 = ra * Math.sin(t1);
@@ -4066,7 +4070,16 @@ function defineExtraSources(src, A, push) {
       // springing: a shade lighter than the wall, like a painted architrave (not a brick arch on a plaster house)
       const nrm = along ? [0, 0, 1] : [1, 0, 0], arc = (u, sd) => { const ang = Math.PI * u, x = -Math.cos(ang) * (L / 2 + 0.05), y = spring + Math.sin(ang) * (ra + 0.05);
         return [cx + (along ? x : 0) + nrm[0] * sd * 0.215, cy + y, cz + (along ? 0 : x) + nrm[2] * sd * 0.215]; };
-      for (const sd of [-1, 1]) for (let i = 0; i < 28; i++) {
+      const outer = more && bld ? (along ? (cz < (bld.z0 + bld.z1) / 2 ? -1 : 1) : (cx < (bld.x0 + bld.x1) / 2 ? -1 : 1)) : 0;
+      if (outer) {   // (in more detail: the arch in cut stones on the face outside, its keystone proud; trim.js the jambs)
+        const st = stoneOf(bld), K = 9;
+        for (let i = 0; i < K; i++) {
+          const key = i === (K >> 1), deep = key ? 0.3 : i % 2 ? 0.2 : 0.25, o = key ? 0.1 : 0.05, am = Math.PI * (i + 0.5) / K, e = 0.47 / K * Math.PI;
+          const p = (a) => { const r1 = L / 2 + deep / 2 - 0.01, r2 = ra + deep / 2 - 0.01, x = -Math.cos(a) * r1, y = spring + Math.sin(a) * r2; return [cx + (along ? x : 0) + nrm[0] * outer * (0.18 + o / 2), cy + y, cz + (along ? 0 : x) + nrm[2] * outer * (0.18 + o / 2)]; };
+          const a2 = new Float32Array(BOX_STRIDE), s0 = 0.86 + 0.22 * ((i * 7 + b.id * 3) % 5) / 5; mat4.between(segM, p(am - e), p(am + e), o + 0.04, deep, nrm); a2.set(segM); a2[3] = a2[7] = 0; a2[11] = 3; a2.set([st[0] * s0, st[1] * s0, st[2] * s0, MAT.RUIN], 16); push(a2);
+        }
+      }
+      for (const sd of outer ? [-outer] : [-1, 1]) for (let i = 0; i < 28; i++) {
         const a2 = new Float32Array(BOX_STRIDE); mat4.between(segM, arc(i / 28, sd), arc((i + 1) / 28, sd), 0.05, 0.16, nrm); a2.set(segM); a2[3] = a2[7] = 0;
         a2[11] = 1000 + (bld?.y0 ?? 0); a2.set([Math.min(1, wallCol[0] * 1.18), Math.min(1, wallCol[1] * 1.18), Math.min(1, wallCol[2] * 1.18), MAT.PLASTER], 16); push(a2);
       }
@@ -4080,7 +4093,7 @@ function defineExtraSources(src, A, push) {
     if (!d.jambs.every(A)) return;
     const ax = d.axis === 'x', m0 = (d.a0 + d.a1) / 2, top = d.y - 0.05 + DOOR_H, col = [0.78, 0.75, 0.68];
     const put = (u, v, y, lu, lv, ly) => add(ax ? u : v, y, ax ? v : u, ax ? lu : lv, ly, ax ? lv : lu, col, MAT.TIMBER);
-    for (const sd of [-1, 1]) {
+    for (const sd of more ? [Math.sign(d.inward)] : [-1, 1]) {   // (in more detail its outside is stone: trim.js)
       const v = d.c + sd * 0.215;
       put(m0, v, top + 0.05, DOOR_W + 0.24, 0.03, 0.1);                                  // head
       for (const e of [d.a0 - 0.05, d.a1 + 0.05]) put(e, v, d.y - 0.05 + DOOR_H / 2, 0.1, 0.03, DOOR_H);   // sides
@@ -7724,20 +7737,24 @@ addressTest('phonetest', 'PHONE TEST', (played) => {
     return Object.entries(r.parts).map(([c, v]) => `${c} ${v.mean}`).join(' · ');
   }, 25);
 });
-// ---------------- the wood test (BF.woodTest(), or ?woodtest in the address: once, 6 s after deploying) -----------
-// What the detailed wood (wood.js) costs this device: the wood as it is and as it was (renderer.showWood) in turn, from three places in it,
+// ---------------- the wood's and the houses' tests (BF.woodTest() / BF.houseTest(), or ?woodtest / ?housetest in the address: once, 6 s after deploying) -----------
+// What the detailed wood (wood.js) or the detailed houses (masonry.js) cost this device: as it is and as it was in turn, from three places,
 // at each of WOOD_STEPS - a phone's 60 fps picture and its 30 fps one. First frames running free, as in play; then each frame drawn four
 // times back to back and waited for once: what it costs where the screen's refresh hides it. Sent as telemetry (kind 'wood').
-const WOOD_VIEWS = { inside: [-85, 48, 20], through: [-95, 30, 200], edge: [-60, 60, 60] };
+const OLD_NEW = {   // (views: x, z, degrees; show(on): as it is, or as it was)
+  wood: { views: { inside: [-85, 48, 20], through: [-95, 30, 200], edge: [-60, 60, 60] }, ready: () => renderer.wood && renderer.woodland, show: (on) => renderer.showWood(on) },
+  houses: { views: { street: [-46, -74, 61], square: [-76, -62, 48], ruin: [-29, -57, 45] }, ready: () => FINE.has(map.level), show: (on) => { if ((map.fine !== false) !== on) window.BF.fineHouses(on); } },
+};
 const WOOD_STEPS = { fast: PHONE_60.steps[0], full: [0.8625, 'medium', 0] };
-async function runWoodTest({ secs = 2.5, warm = 1, rounds = 2, rest = 0.1, progress = null } = {}) {
+async function runOldNew(kind, { secs = 2.5, warm = 1, rounds = 2, rest = 0.1, progress = null } = {}) {
   testReady();
-  for (let t = 0; t < 120 && !(renderer.wood && renderer.woodland); t++) await sleep(250);
-  if (!renderer.wood || !renderer.woodland) throw new Error('no detailed wood on this map');
-  const A = drawAhead, keys = Object.keys(WOOD_STEPS).flatMap((s) => Object.keys(WOOD_VIEWS).flatMap((v) => [`${s} ${v} old`, `${s} ${v} new`])), got = noFrames(keys), ms = noFrames(keys), cpu = {}, sizes = {};
-  const cam = (v) => { const [x, z, deg] = WOOD_VIEWS[v]; return { pos: [x, map.heightAt(x, z) + 1.62, z], yaw: deg * Math.PI / 180, pitch: -0.05 }; };
-  const unstage = stageTest({ cam: cam('inside') });
-  const at = (k) => { const [, v, w] = k.split(' '), c = cam(v); Object.assign(window.BF.camOverride, c); renderer.showWood(w === 'new'); };
+  const { views, ready, show } = OLD_NEW[kind], names = Object.keys(views);
+  for (let t = 0; t < (kind === 'wood' ? 120 : 1) && !ready(); t++) await sleep(250);
+  if (!ready()) throw new Error(`no detailed ${kind} on this map`);
+  const A = drawAhead, keys = Object.keys(WOOD_STEPS).flatMap((s) => ['old', 'new'].flatMap((w) => names.map((v) => `${s} ${v} ${w}`))), got = noFrames(keys), ms = noFrames(keys), cpu = {}, sizes = {};
+  const cam = (v) => { const [x, z, deg] = views[v]; return { pos: [x, map.heightAt(x, z) + 1.62, z], yaw: deg * Math.PI / 180, pitch: -0.05 }; };
+  const unstage = stageTest({ cam: cam(names[0]) });
+  const at = (k) => { const [, v, w] = k.split(' '), c = cam(v); Object.assign(window.BF.camOverride, c); show(w === 'new'); };
   shotTest = { part: null, free: true };   // (Auto stands by from here on)
   try {
     let n = 0; const all = keys.length * rounds + keys.length * 3;
@@ -7757,16 +7774,16 @@ async function runWoodTest({ secs = 2.5, warm = 1, rounds = 2, rest = 0.1, progr
       }
     }
   } finally {
-    G.benchHook = null; renderer.benchSync = false; renderer.benchRepeat = 1; A.test = null; renderer.showWood(true); unstage(); shotTest = null;
+    G.benchHook = null; renderer.benchSync = false; renderer.benchRepeat = 1; A.test = null; show(true); unstage(); shotTest = null;
     if (gov) { renderer.maxScale = targetScale(gpuPolicy()); gov.apply(gov.state); } renderer.resize();
   }
   const mid = (a) => Math.round([...a].sort((x, y) => x - y)[a.length >> 1] * 100) / 100;
   return { sizes, css: [innerWidth, innerHeight], dpr: devicePixelRatio, parts: Object.fromEntries(keys.map((k) => [k, { ...frameStat(got[k]), ms: mid(ms[k]), cpu: cpu[k] }])) };
 }
-addressTest('woodtest', 'WOOD TEST', (played) => {
-  shotTestBox('WOOD TEST: ABOUT 2 MIN · THE CAMERA GOES TO THE WOOD');
-  return testDone('WOOD TEST', runWoodTest({ progress: (i, n, k) => shotTestBox(`WOOD TEST ${i}/${n} · ${k}`) }), (r) => {
-    telemetry?.bench({ source: 'woodtest', kind: 'wood', result: { ...r, played } });
+for (const [flag, kind, title, where] of [['woodtest', 'wood', 'WOOD TEST', 'WOOD'], ['housetest', 'houses', 'HOUSE TEST', 'TOWN']]) addressTest(flag, title, (played) => {
+  shotTestBox(`${title}: ABOUT 2 MIN · THE CAMERA GOES TO THE ${where}`);
+  return testDone(title, runOldNew(kind, { progress: (i, n, k) => shotTestBox(`${title} ${i}/${n} · ${k}`) }), (r) => {
+    telemetry?.bench({ source: flag, kind, result: { ...r, played } });
     return Object.keys(r.parts).filter((k) => k.endsWith('new')).map((k) => { const o = r.parts[k.replace(/new$/, 'old')], v = r.parts[k]; return `${k.slice(0, -4)} ${o.mean} > ${v.mean} ms (${o.ms} > ${v.ms})`; }).join(' · ');
   }, 60);
 });
@@ -12640,8 +12657,11 @@ window.BF = { watchLocal(local) { net.local = local; startSpectating(); }, guard
   // BF.vehicleKeys(): each vehicle's cache key now (vehicleKey: what draws it; dev, to see what changes frame to frame)
   vehicleKeys() { return [...G.vehicles.values()].map((v) => ({ id: v.id, occ: v.occ, lod: v.lod, key: vehicleKey(v) })); },
   // BF.phoneTest(opts): why a phone's frames take longer than their steps do (runPhoneTest; sent as telemetry)
-  // BF.woodTest(opts): what the detailed wood costs this device (runWoodTest; sent as telemetry)
-  woodTest(opts) { return runWoodTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'wood', result: r }); return r; }); },
+  // BF.fineHouses(false): the houses as they were (true: in more detail, masonry.js), to compare; everything of them laid out again
+  fineHouses(on = true) { map.fine = on; map._houseDetail = null; renderer.boxLooks = null; extras.map = null; G.staticFull = 'fine houses'; G.staticDirty = true; return fine(map); },
+  // BF.woodTest(opts), BF.houseTest(opts): what the detailed wood, the detailed houses cost this device (runOldNew; sent as telemetry)
+  woodTest(opts) { return runOldNew('wood', opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'wood', result: r }); return r; }); },
+  houseTest(opts) { return runOldNew('houses', opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'houses', result: r }); return r; }); },
   phoneTest(opts) { return runPhoneTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'phone', result: r }); return r; }); },
   // BF.frameTest(opts): free-running frames with the HUD's layers and the 3D drawing taken away in turn (runFrameTest; sent as telemetry)
   frameTest(opts) { return runFrameTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'frames', result: r }); return r; }); },

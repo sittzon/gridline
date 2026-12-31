@@ -11,6 +11,8 @@ import { mat4 } from '/fieldkit/core/math.js';
 import { DOOR_W, DOOR_H } from '/shared/map.js';
 import { inverse, buildingTo, doorTo, boxTo, matrixTo } from '/shared/placed.js';
 import { turnInstance } from '/shared/frames.js';
+import { fine, wallColour } from './masonry.js';
+import { fineTrim, stoneOf } from './trim.js';
 
 const ROWS = [[0, 1.0], [1.0, 2.2], [2.2, 3.2], [3.2, 4.2], [4.2, 5.4], [5.4, 6.4], [6.4, 7.4], [7.4, 8.6], [8.6, 9.6]];
 const SHUTTER_COLS = [[0.17, 0.3, 0.2], [0.17, 0.26, 0.38], [0.36, 0.23, 0.13], [0.36, 0.4, 0.34], [0.45, 0.15, 0.1]];
@@ -27,9 +29,9 @@ function houseDetailAt(map) {
   // axis-aligned box from corner to corner
   const boxAt = (deps, x0, y0, z0, x1, y1, z1, col, mat, info = 0) => put(deps, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0), col, mat, info);
   // a beam from p0 to p1 with a tx x tz section, its x side facing `face`
-  const beam = (deps, p0, p1, tx, tz, col, mat, face = null) => {
+  const beam = (deps, p0, p1, tx, tz, col, mat, face = null, info = 0) => {
     mat4.between(seg, p0, p1, tx, tz, face);
-    const a = new Float32Array(BOX_STRIDE); a.set(seg); a.set([...col, mat], 16); out.push({ deps, a });
+    const a = new Float32Array(BOX_STRIDE); a.set(seg); a[3] = a[7] = 0; a[11] = info; a.set([...col, mat], 16); out.push({ deps, a });
   };
 
   for (const b of map.buildings) {
@@ -56,7 +58,8 @@ function houseDetailAt(map) {
       return f;
     };
     const tint = b.tint || [0.75, 0.72, 0.66], l = (tint[0] + tint[1] + tint[2]) / 3;
-    const wallCol = [(tint[0] * 0.6 + l * 0.4) * 0.8, (tint[1] * 0.6 + l * 0.4) * 0.78, (tint[2] * 0.6 + l * 0.4) * 0.74];
+    const more = !!map.fine && !b.barn;   // (in more detail: trim.js draws the stonework, the windows' and the roof's edges)
+    const wallCol = more ? wallColour(b, true) : [(tint[0] * 0.6 + l * 0.4) * 0.8, (tint[1] * 0.6 + l * 0.4) * 0.78, (tint[2] * 0.6 + l * 0.4) * 0.74];
     const trim = wallCol.map((c) => Math.min(1, c * 1.22 + 0.04));   // mouldings: a lighter shade of the render
     const ab = look.annex;   // an annex is lower and plainer
 
@@ -67,13 +70,13 @@ function houseDetailAt(map) {
       for (const [wi, a0, a1] of faces(w, 0.06)) {
         if (w.min[1] <= y0 + EPS) slab(deps, wi, a0, a1, y0 - 0.45, y0 + 0.5, -0.02, 0.06, STONE, MAT.STONE);   // plinth
         if (ruin) continue;
-        if (Math.abs(w.max[1] - (y0 + H)) < EPS) {   // cornice: a deep top member over a small bed moulding
+        if (!more && Math.abs(w.max[1] - (y0 + H)) < EPS) {   // cornice: a deep top member over a small bed moulding
           const [b0, b1] = faces(w, 0.12).find((f) => f[0] === wi).slice(1);
           slab(deps, wi, b0, b1, y0 + H - 0.16, y0 + H, -0.02, 0.12, trim, MAT.CONCRETE);
           const [c0, c1] = faces(w, 0.07).find((f) => f[0] === wi).slice(1);
           slab(deps, wi, c0, c1, y0 + H - 0.26, y0 + H - 0.16, -0.02, 0.07, trim, MAT.CONCRETE);
         }
-        for (let fl = 1; fl < (b.storeys || 1); fl++) if (!look.timber && !b.barn && Math.abs(w.max[1] - (y0 + 3.2 * fl)) < EPS) {   // string course at each upper floor
+        for (let fl = 1; fl < (b.storeys || 1); fl++) if (!more && !look.timber && !b.barn && Math.abs(w.max[1] - (y0 + 3.2 * fl)) < EPS) {   // string course at each upper floor
           const [c0, c1] = faces(w, 0.05).find((f) => f[0] === wi).slice(1);
           slab(deps, wi, c0, c1, y0 + 3.2 * fl - 0.12, y0 + 3.2 * fl, -0.02, 0.05, trim, MAT.CONCRETE);
         }
@@ -94,7 +97,7 @@ function houseDetailAt(map) {
       for (const w of walls) if (!w.inner && Math.abs(w.max[1] - (y0 + H)) < EPS) for (const [wi, a0, a1] of faces(w, 0.04)) slab([w.id], wi, a0, a1, y0 + H - 0.4, y0 + H - 0.26, -0.02, 0.04, TIMBER_DARK, MAT.TIMBER);
     }
     // quoins: dressed stones up each corner, long and short faces alternating
-    if (look.quoins && !ruin && !ab) {
+    if (look.quoins && !ruin && !ab && !more) {
       for (const [cx, cz, wa, wb] of [[x0, z0, 0, 2], [x1, z0, 0, 3], [x0, z1, 1, 2], [x1, z1, 1, 3]]) {
         let k = 0;
         for (let y = y0 + 0.5; y + 0.3 <= y0 + H - 0.28; y += 0.34, k++) {
@@ -136,7 +139,8 @@ function houseDetailAt(map) {
         }
       }
     }
-    for (const [wi, a0, a1, row] of b.winSpans || []) {
+    if (more) fineTrim(out, map, b, { slab, beam, boxAt, inside, faces, facePt, walls, blockAt, nice, ruin, look, shutter: sh, caps: map.caps?.get(b.id), ground: map.ground });
+    else for (const [wi, a0, a1, row] of b.winSpans || []) {
       if (wi === b.shop && row === 1) continue;   // the shop window: under its awning, no sills or shutters
       if (b.barn && row === 4) continue;           // the hay door has its own leaf
       const ya = y0 + ROWS[row][0], yb = y0 + ROWS[row][1], am = (a0 + a1) / 2;
@@ -179,7 +183,7 @@ function houseDetailAt(map) {
       if (d.building !== b.id) continue;
       const wi = d.axis === 'x' ? (d.inward > 0 ? 0 : 1) : (d.inward > 0 ? 2 : 3), am = (d.a0 + d.a1) / 2;
       const jamb = d.jambs[0];
-      slab([jamb], wi, am - DOOR_W / 2 - 0.2, am + DOOR_W / 2 + 0.2, y0 - 0.5, y0 + 0.04, -0.02, 0.42, DRESSED.map((c) => c * 0.85), MAT.CONCRETE);
+      slab([jamb], wi, am - DOOR_W / 2 - 0.2, am + DOOR_W / 2 + 0.2, y0 - 0.5, y0 + 0.04, -0.02, 0.42, (more ? stoneOf(b) : DRESSED).map((c) => c * 0.85), more ? MAT.RUIN : MAT.CONCRETE, more ? 3 : 0);
       if (!look.canopy || ruin) continue;
       const lintel = inside(wi, am, y0 + 2.7);
       if (lintel < 0) continue;
@@ -200,7 +204,7 @@ function houseDetailAt(map) {
         const yr = r.max[1];
         for (const [wi, a0, a1] of faces(r, 0.0)) {
           slab([id], wi, a0 - (Math.abs(a0 - (wi < 2 ? x0 : z0)) < EPS ? 0.04 : 0), a1 + (Math.abs(a1 - (wi < 2 ? x1 : z1)) < EPS ? 0.04 : 0), r.min[1] - 0.02, yr + 0.42, -0.24, 0.04, wallCol, MAT.PLASTER, ((b.cond ?? 1) + 1) * 1000 + y0);
-          slab([id], wi, a0 - (Math.abs(a0 - (wi < 2 ? x0 : z0)) < EPS ? 0.1 : 0), a1 + (Math.abs(a1 - (wi < 2 ? x1 : z1)) < EPS ? 0.1 : 0), yr + 0.42, yr + 0.5, -0.28, 0.1, DRESSED, MAT.CONCRETE);
+          slab([id], wi, a0 - (Math.abs(a0 - (wi < 2 ? x0 : z0)) < EPS ? 0.1 : 0), a1 + (Math.abs(a1 - (wi < 2 ? x1 : z1)) < EPS ? 0.1 : 0), yr + 0.42, yr + 0.5, -0.28, 0.1, more ? stoneOf(b) : DRESSED, more ? MAT.RUIN : MAT.CONCRETE, more ? 3 : 0);
         }
       }
     }
@@ -319,15 +323,17 @@ export function houseDetail(map) {
 // the same a house at a time, for a caller that has other things to do in between (main.js layStatic)
 export function* houseDetailWork(map) {
   if (map._houseDetail) return;
+  const more = fine(map), caps = more ? new Map() : null;
+  if (more) for (const c of map.boxes) if (c.chimney && c.cap) { const l = caps.get(c.building); if (l) l.push(c); else caps.set(c.building, [c]); }
   const out = [], own = new Map();   // (each carried house's boxes: looked for among all of the map's, house by house, they were a third of it)
   for (const b of map.buildings) if (b.fr !== undefined || b.placed) own.set(b.id, []);
   for (const box of map.boxes) own.get(box.building)?.push(box);
-  for (const b of map.buildings) if (!b.placed && b.fr === undefined) { for (const d of houseDetailAt({ buildings: [b], doors: map.doors, boxes: map.boxes })) out.push(d); yield; }
+  for (const b of map.buildings) if (!b.placed && b.fr === undefined) { for (const d of houseDetailAt({ buildings: [b], doors: map.doors, boxes: map.boxes, fine: more, caps, ground: map.heightAt })) out.push(d); yield; }
   for (const b of map.buildings) {
     if (b.fr !== undefined) {   // turned to any angle (shared/frames.js): built in its own frame from its local boxes, then carried out
       const f = map.frames[b.fr], boxes = {};
       for (const box of own.get(b.id)) boxes[box.id] = { ...box, min: box.lmin, max: box.lmax };
-      const local = { buildings: [b], doors: map.doors.filter((d) => d.building === b.id), boxes };
+      const local = { buildings: [b], doors: map.doors.filter((d) => d.building === b.id), boxes, fine: more, ground: (x, z) => map.heightAt(f.ox + f.c * x - f.s * z, f.oz + f.s * x + f.c * z), caps: more ? new Map([[b.id, (caps.get(b.id) || []).map((c) => boxes[c.id])]]) : null };
       for (const d of houseDetailAt(local)) out.push({ deps: d.deps, a: turnInstance(Float32Array.from(d.a), f) });
     } else if (b.placed) {
       const back = inverse(b.placed), boxes = {};
