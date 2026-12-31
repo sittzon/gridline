@@ -67,6 +67,26 @@
       "port": 8080
     },
     {
+      "name": "gridline-wood",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "PORT": "8082",
+        "DEV": "1",
+        "LEVEL": "map:opus-crossing",
+        "MAP_ROTATION": "0",
+        "START_HOUR": "12",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "BOT_FILL": "0",
+        "BOTS": "12",
+        "ADMIN_TOKEN": "local-wood-test-1"
+      },
+      "port": 8082
+    },
+    {
       "name": "gridline-opus",
       "runtimeExecutable": "npm",
       "runtimeArgs": [

@@ -122,7 +122,7 @@ float shadowTap(highp sampler2DShadow S, mat4 M, vec3 wp, vec3 n){
   if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
   float s = 0.0;
   float spread = 1.2 + uCloud * 2.5;
-#ifdef T_LITE   // (the simple ground: four looks, each the mean of four texels, over about the same width)
+#if defined(T_LITE) || defined(WOOD)   // (the simple ground, a detailed wood's leaves: four looks, each the mean of four texels, over about the same width)
   for (int k = 0; k < 4; k++) s += textureLod(S, vec3(p.xy + (vec2(k & 1, k >> 1) - 0.5) * (uShadowTexel * spread * 1.6), p.z - 0.0006), 0.0);
   s *= 0.25;
 #else
@@ -232,6 +232,24 @@ vec3 snowLitSh(vec3 lit, vec3 albedo, vec3 n, vec3 wp, float amt, vec2 p, float 
 }
 vec3 snowLit(vec3 lit, vec3 albedo, vec3 n, vec3 wp, float amt, vec2 p){ return amt <= 0.01 ? lit : snowLitSh(lit, albedo, n, wp, amt, p, shadowAt(wp, n)); }
 vec3 underFogColor(){ return vec3(0.03, 0.09, 0.08) * (uAmbSky * 1.4 + uSunColor * 0.18 + uFlashAmb); }
+// The mist lying in a wood (wood.js mistNow): a low round bank of it, thickest in the middle and thinning to nothing at its edge, so
+// what the eye looks through is worked out without a step: along the way through the bank, 1 - r^2 summed exactly
+uniform vec4 uMist;    // its middle x, z, 1 / its radius, how much a metre of it scatters (0: none here)
+uniform vec4 uMistY;   // its floor, 1 / its height, the most it may hide
+vec3 woodMist(vec3 col, vec3 dir, float dist){
+  vec2 p = (uCamPos.xz - uMist.xy) * uMist.z, v = dir.xz * uMist.z;
+  float A = max(dot(v, v), 1e-9), B = dot(p, v), C = dot(p, p) - 1.0, q = B * B - A * C;
+  if (q <= 0.0) return col;
+  q = sqrt(q);
+  float t0 = max((-B - q) / A, 0.0), t1 = min((q - B) / A, dist);
+  if (t1 <= t0) return col;
+  float I = (C + (B + A * t0 / 3.0) * t0) * t0 - (C + (B + A * t1 / 3.0) * t1) * t1;
+  float y = max(uCamPos.y + dir.y * 0.5 * (t0 + t1) - uMistY.x, 0.0) * uMistY.y, x = I * uMist.w / (uMistY.z * (1.0 + y + y * y));   // (as high as the middle of the way; no exponentials: every pixel in the wood comes by here)
+  float a = uMistY.z * x * inversesqrt(1.0 + x * x);
+  float g = max(dot(dir, uSunDir), 0.0);   // (brighter toward the sun)
+  vec3 mc = mix(uSkyHor, uAmbSky * 1.6, 0.5) * 0.8 + uSunColor * (0.035 + 0.2 * g * g * g * g);
+  return mix(col, mc, a);
+}
 vec3 fog(vec3 col, vec3 wp){
   vec3 dv = wp - uCamPos; float d = length(dv);
   if (uUnder > 0.5) {            // murky river water: light is absorbed within a few metres
@@ -244,7 +262,8 @@ vec3 fog(vec3 col, vec3 wp){
   vec3 fc = skyColor(normalize(vec3(dv.x, max(dv.y, 0.0) * 0.4, dv.z)));
   float fl = dot(fc, vec3(0.3, 0.55, 0.15));
   fc = mix(fc, vec3(fl) * vec3(1.0, 0.94, 0.82) * 0.82, 0.5);   // smoke & dust haze
-  return mix(col, fc, clamp(f, 0.0, 1.0));
+  col = mix(col, fc, clamp(f, 0.0, 1.0));
+  return uMist.w > 0.0 ? woodMist(col, dv / max(d, 1e-3), d) : col;
 }
 // the level editor's LOD view: the colour of the level drawn and how much of it, brightness kept (a = 0 in the game)
 uniform vec4 uLodTint;
@@ -744,6 +763,7 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
   // forest floor where the trees really stand: needles under conifers, leaf litter under broadleaves, scrub under bushes
   needles = vec3(0.2, 0.13, 0.075) * (0.75 + 0.5 * n3);
   leaves = mix(vec3(0.17, 0.12, 0.06), vec3(0.29, 0.21, 0.09), n3) * (0.8 + 0.3 * n2);
+  leaves = mix(leaves, mix(vec3(0.085, 0.062, 0.038), vec3(0.07, 0.085, 0.028), smoothstep(0.52, 0.7, n3)) * (0.75 + 0.5 * n2), 0.8 * (1.0 - veg.a));   // (a detailed wood's, wood.js woodFloor: dark humus, moss in patches)
   }
   if (hd) {   // the meadow's ground (the desert's: its gravel), and under the trees their litter
     vec4 t = hdGround(uSand > 0.5 ? HD_HARDPAN : HD_GRASS, p); grass *= hdK(t); gHh = t.a; gHp = gHq;
@@ -821,7 +841,7 @@ export const TERRAIN_FS = TERRAIN_DEFS + /* glsl */ `void main(){
       float m = smoothstep(-laa, laa, hw - abs(lo.x)) * step(abs(yy), 1.0) * (1.0 - smoothstep(0.06, 0.12, laa));
       float ci = fract(lh * 7.31 + hr.y * 3.7);
       vec3 lcol = ci < 0.3 ? vec3(0.36, 0.22, 0.09) : ci < 0.55 ? vec3(0.55, 0.4, 0.12) : ci < 0.75 ? vec3(0.5, 0.2, 0.07) : ci < 0.88 ? vec3(0.3, 0.2, 0.1) : vec3(0.24, 0.27, 0.08);
-      lcol *= (0.8 + 0.5 * hr.y) * (1.0 - 0.25 * smoothstep(0.03, 0.0, abs(lo.x)));   // darker midrib
+      lcol *= mix(0.45, 1.0, veg.a) * (0.8 + 0.5 * hr.y) * (1.0 - 0.25 * smoothstep(0.03, 0.0, abs(lo.x)));   // darker midrib
       col = mix(col, lcol, m * smoothstep(0.0, 0.25, lz));
     }
   }
@@ -2518,7 +2538,19 @@ uniform float uCut;        // (SHADOW: the leaf mask's cut, shadow map or depth 
 uniform sampler2D uLeafTex; // baked atlas (renderer.bakeLeafAtlas): 4 sprays (row 0) + 4 needle sprays (row 1); r tint, g shade, b wood, a coverage
 // a card's tile: its u runs over [2 sel, 2 sel + 1] (foliageGeometry) - sel 0 a broadleaf spray by the tree's seed (or
 // any needle spray), 1 the birch's, 2 the acacia's
+#ifdef WOOD
+uniform highp sampler2DArray uBarkT;   // (woodfield.js) bark, a layer a kind: its colour, its height
+uniform vec3 uBark;   // the layer, how steep its relief is across and up
+uniform vec4 uCover[32];   // (wood-files.js) by tile and mip level: what its coverage is multiplied by, so as much of a spray shows as close by
+float coverAt(int i){ return uCover[i >> 2][i & 3]; }
+#endif
 float foliageMask(vec2 uv, float row, out float tint, out float shade, out float wood, out float sel){
+#ifdef WOOD   // (the wood's own atlas: a card's uv is its place in it, the wood's share not times the coverage)
+  vec4 w = texture(uLeafTex, uv); sel = 0.0; tint = w.r; shade = w.g; wood = w.b;
+  vec2 wp = uv * 2048.0; ivec2 tile = ivec2(clamp(uv, 0.0, 0.9999) * 4.0);
+  float l = clamp(0.5 * log2(max(dot(dFdx(wp), dFdx(wp)), dot(dFdy(wp), dFdy(wp)))), 0.0, 6.99); int k = (tile.y * 4 + tile.x) * 8 + int(l);
+  return w.a * mix(coverAt(k), coverAt(k + 1), fract(l));
+#else
   sel = floor(uv.x * 0.5 + 0.25);
   uv.x -= sel * 2.0;
   float variant = sel > 0.5 ? sel + 1.0 : floor(fract(vSeed * 7.31) * (row > 0.5 ? 4.0 : 2.0));
@@ -2529,12 +2561,29 @@ float foliageMask(vec2 uv, float row, out float tint, out float shade, out float
   vec2 px = tuv * vec2(textureSize(uLeafTex, 0));
   float lod = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
   return m.a * (1.0 + lod * 0.28);
+#endif
 }
 void main(){
   vec3 n = normalize(gl_FrontFacing ? vNormal : vNormal);
   float alpha = 1.0, tint = 0.5, shade = 0.55, wood = 0.0, sel = 0.0, open = vAO;   // (open: how far out in the crown)
   vec3 alb;
   float barkH = 0.0, rough = 0.0;
+#ifdef WOOD
+  vec2 bx = dFdx(vUV), by = dFdy(vUV); vec3 wx = dFdx(vWorld), wy = dFdy(vWorld);
+  float barkAt = 1.0;
+  if (vPart < 0.5 || vPart > 2.5 && vPart < 3.5) {   // bark out of a picture, moss on it low down and on the side away from the sun's
+    vec4 a = textureGrad(uBarkT, vec3(vUV, uBark.x), bx, by);
+    alb = a.rgb * (0.85 + 0.3 * vSeed); barkAt = a.a;
+    float moss = smoothstep(2.6, 0.2, vUV.y * 2.0 + n.z * 0.9) * smoothstep(0.35, 0.65, vnoise(vUV * vec2(6.0, 9.0) + vSeed * 9.0) * 0.6 + a.a * 0.5);
+    alb = mix(alb, vec3(0.07, 0.1, 0.03) * (0.7 + 0.6 * a.a), moss * 0.8);
+    float nigh = 1.0 - smoothstep(10.0, 18.0, distance(vWorld, uCamPos));
+    if (nigh > 0.0) {   // its relief, out of the height a texel on
+      vec3 T = wx * by.y - wy * bx.y, V = wy * bx.x - wx * by.x; float k = inversesqrt(max(max(dot(T, T), dot(V, V)), 1e-20)) * sign(bx.x * by.y - bx.y * by.x);
+      vec2 q = clamp((a.a - vec2(textureGrad(uBarkT, vec3(vUV.x + 1.0 / 512.0, vUV.y, uBark.x), bx, by).a, textureGrad(uBarkT, vec3(vUV.x, vUV.y + 1.0 / 1024.0, uBark.x), bx, by).a)) * uBark.yz * nigh, -0.65, 0.65);
+      n = normalize(n * sqrt(1.0 - dot(q, q)) + (T * q.x + V * q.y) * k);
+    }
+  } else
+#endif
   if (vPart < 0.5) {
     // furrowed bark: long plates split by dark fissures, moss low on the trunk, pale lichen
     vec2 q = vec2(vUV.x * 13.0, vUV.y * 7.0);
@@ -2589,8 +2638,13 @@ void main(){
     alb = mix(alb, alb * vec3(1.25, 1.05, 0.55), smoothstep(0.75, 1.0, tint) * 0.5); // sun-bleached leaves
     if (vPart > 1.5) {
       // needles: brown and thin near the trunk, fresh pale growth at the tips of the spray
-      alb = mix(vec3(0.15, 0.1, 0.05), alb, smoothstep(0.02, 0.3, vUV.y));
-      alb *= mix(vec3(1.0), vec3(1.25, 1.35, 0.95), smoothstep(0.72, 1.0, vUV.y) * 0.6);
+#ifdef WOOD
+      float up = fract(vUV.y * 4.0);
+#else
+      float up = vUV.y;
+#endif
+      alb = mix(vec3(0.15, 0.1, 0.05), alb, smoothstep(0.02, 0.3, up));
+      alb *= mix(vec3(1.0), vec3(1.25, 1.35, 0.95), smoothstep(0.72, 1.0, up) * 0.6);
     } else {
       // leaves: every card its own shade, a few turned yellow, darker deep in the crown
       float cardH = fract(sin(dot(floor(vNormal * 7.0), vec3(12.9, 78.2, 37.7)) + vSeed * 40.0) * 43758.5);
@@ -2621,6 +2675,9 @@ void main(){
   if (uSnow > 0.0 && vPart > 0.5) alb = mix(alb, vec3(0.5, 0.52, 0.56), uSnow * smoothstep(0.25, 0.85, n.y) * 0.6);   // snow on the boughs
   wetten(alb, spec, gloss, uWet * 0.6);
   float ao = vPart > 0.5 ? mix(0.45, 1.0, open) : 1.0;
+#ifdef WOOD
+  if (vPart < 0.5 || vPart > 2.5 && vPart < 3.5) { ao = 0.6 + 0.4 * barkAt; spec *= 0.4 + 0.6 * barkAt; }
+#endif
   if (rough > 0.0) {   // bark relief: tilt the normal by the slope of the bark's height across the screen
     vec3 dpx = dFdx(vWorld), dpy = dFdy(vWorld);
     vec3 r1 = cross(dpy, n), r2 = cross(n, dpx);
@@ -3417,6 +3474,7 @@ void main(){
     c = c * (1.0 - cov) + (cl.rgb + uFlashAmb * 1.5 * cl.a) * smoothstep(0.0, 0.1, d.y);
     sky = 1.0 - cov * 0.8;
   }
+  if (uMist.w > 0.0) c = woodMist(c, d, 500.0);   // (between the trees' tops as over the trees)
   // alpha marks open sky for the light-shaft pass (geometry writes 1): thick cloud and the ground below the horizon
   // block the sun, so shafts break through cloud gaps as well as between trees and buildings
   outColor = vec4(c, d.y > 0.0 ? 1.0 - sky : 1.0);

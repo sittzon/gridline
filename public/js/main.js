@@ -64,6 +64,7 @@ import { levelLabel, isOwnMap } from '/shared/levels.js';
 import { devFlag, hasDevFlag } from './devflags.js';
 import { passPath, jumpTime, dropLine } from '/shared/flyover.js';
 import { writeCanopy, canopyMeshes, CANOPY_DOWN } from './canopy.js';
+import { loadWood } from './woodfield.js';
 import { carrierAt, carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
 import { DAM } from '/shared/dam.js';
 import { ROCKET } from '/shared/rocket.js';
@@ -389,7 +390,7 @@ function endStill() {
 // craters so far (x, z, radius), for the keys of what lies on the ground: cratersNear counts those that reach within
 // r of a point, so a crater elsewhere on the map doesn't redo it
 const craterPts = [];
-function noteCrater(x, z, r) { craterPts.push(x, z, r); G.craterSeq = (G.craterSeq || 0) + 1; bloodCrater(x, z, r + 0.5); }
+function noteCrater(x, z, r) { renderer?.woodCrater(x, z, r); craterPts.push(x, z, r); G.craterSeq = (G.craterSeq || 0) + 1; bloodCrater(x, z, r + 0.5); }
 function cratersNear(x, z, r) {
   let n = 0;
   for (let i = 0; i < craterPts.length; i += 3) { const R = r + craterPts[i + 2]; if ((craterPts[i] - x) ** 2 + (craterPts[i + 1] - z) ** 2 < R * R) n++; }
@@ -580,8 +581,9 @@ const showMeshes = { manifest: null, far: false, asked: new Set(), all: document
 function loadShowMeshes() {
   const M = showMeshes.manifest;
   if (map) for (const [name, has] of Object.entries(LAND_SHEET)) if (has(map)) askSheet(name);
+  askWood();
   if (!M || !showMeshes.far || !map || !renderer) return;
-  const want = showMeshes.all ? Object.values(SHOW_PACKS).flat().concat('wreck') : (SHOW_PACKS[map.biome] || SHOW_PACKS.countryside).concat(map.cableLines?.length ? 'alpine' : [], map.radars?.length || map.oils?.length ? 'desert' : [], map.wreck ? 'wreck' : []);   // (a cable car's in the Alps' pack, a radar station's and an oil field's in the desert's, wherever a map has one; the crashed airliner's alone)
+  const want = showMeshes.all ? Object.values(SHOW_PACKS).flat().concat('wreck', 'wood') : (SHOW_PACKS[map.biome] || SHOW_PACKS.countryside).concat(map.cableLines?.length ? 'alpine' : [], map.radars?.length || map.oils?.length ? 'desert' : [], map.wreck ? 'wreck' : [], renderer.woodland ? 'wood' : []);   // (a cable car's in the Alps' pack, a radar station's and an oil field's in the desert's, wherever a map has one; the crashed airliner's alone)
   for (const g of want) {
     const name = 'show-' + g;
     if (showMeshes.asked.has(name) || !M.packs?.some((p) => p.name === name)) continue;
@@ -611,7 +613,15 @@ let sheets = null;
 // those few rounds need are fetched once one of their vehicles is there (askSheet: the snapshots hold every vehicle on the
 // map, wherever it stands): 2.5 of a phone's 16 MB in most rounds. The rest are on nearly every map
 const OWN_SHEET = { [VT.BOAT]: 'pb', [VT.BOMBER]: 'sb', [VT.HFLAK]: 'sb', [VT.TRAIN_LOCO]: 'atr', [VT.TRAIN_CAR]: 'atr' }, sheetsAsked = new Set();
-const LAND_SHEET = { cable: (m) => m.cableLines?.length, radar: (m) => m.radars?.length, aw: (m) => m.wreck, oil: (m) => m.oils?.length };   // (and a landmark's, on the maps that have it: loadShowMeshes)
+const LAND_SHEET = { wd: () => renderer?.woodland, cable: (m) => m.cableLines?.length, radar: (m) => m.radars?.length, aw: (m) => m.wreck, oil: (m) => m.oils?.length };   // (and a landmark's, on the maps that have it: loadShowMeshes)
+// the detailed wood's trees, on a map that has one (wood.js WOODS), once the far levels are in; without its files it's a wood as any other.
+// `made`: the renderer that has them (graphics made again after a lost context want them again)
+const wood = { made: null };
+function askWood() {
+  if (!showMeshes.far || !renderer?.woodland || wood.made === renderer) return;
+  const R = wood.made = renderer;
+  loadWood(smallMaps()).then((D) => renderer === R && R.takeWood(D)).then((ok) => ok && boot('wood in'), (e) => console.warn('the wood\'s files unavailable:', e?.message || e));
+}
 function askSheet(name) {
   if (!name || sheetsAsked.has(name)) return;
   sheetsAsked.add(name);
@@ -7714,6 +7724,52 @@ addressTest('phonetest', 'PHONE TEST', (played) => {
     return Object.entries(r.parts).map(([c, v]) => `${c} ${v.mean}`).join(' · ');
   }, 25);
 });
+// ---------------- the wood test (BF.woodTest(), or ?woodtest in the address: once, 6 s after deploying) -----------
+// What the detailed wood (wood.js) costs this device: the wood as it is and as it was (renderer.showWood) in turn, from three places in it,
+// at each of WOOD_STEPS - a phone's 60 fps picture and its 30 fps one. First frames running free, as in play; then each frame drawn four
+// times back to back and waited for once: what it costs where the screen's refresh hides it. Sent as telemetry (kind 'wood').
+const WOOD_VIEWS = { inside: [-85, 48, 20], through: [-95, 30, 200], edge: [-60, 60, 60] };
+const WOOD_STEPS = { fast: PHONE_60.steps[0], full: [0.8625, 'medium', 0] };
+async function runWoodTest({ secs = 2.5, warm = 1, rounds = 2, rest = 0.1, progress = null } = {}) {
+  testReady();
+  for (let t = 0; t < 120 && !(renderer.wood && renderer.woodland); t++) await sleep(250);
+  if (!renderer.wood || !renderer.woodland) throw new Error('no detailed wood on this map');
+  const A = drawAhead, keys = Object.keys(WOOD_STEPS).flatMap((s) => Object.keys(WOOD_VIEWS).flatMap((v) => [`${s} ${v} old`, `${s} ${v} new`])), got = noFrames(keys), ms = noFrames(keys), cpu = {}, sizes = {};
+  const cam = (v) => { const [x, z, deg] = WOOD_VIEWS[v]; return { pos: [x, map.heightAt(x, z) + 1.62, z], yaw: deg * Math.PI / 180, pitch: -0.05 }; };
+  const unstage = stageTest({ cam: cam('inside') });
+  const at = (k) => { const [, v, w] = k.split(' '), c = cam(v); Object.assign(window.BF.camOverride, c); renderer.showWood(w === 'new'); };
+  shotTest = { part: null, free: true };   // (Auto stands by from here on)
+  try {
+    let n = 0; const all = keys.length * rounds + keys.length * 3;
+    for (const [step, [scale, preset, relief]] of Object.entries(WOOD_STEPS)) {
+      const mine = keys.filter((k) => k.startsWith(`${step} `));
+      renderer.absScale = scale; renderer.maxScale = Math.max(renderer.maxScale || 0, scale); renderer.setStep(preset, relief); renderer.resize(); sizes[step] = `${renderer.w}x${renderer.h}`;
+      for (let t = 0; t < 40 && renderer.q.lean && !(renderer.ground?.whole && !renderer.ground.todo.length); t++) await sleep(150);   // (the ground's pictures)
+      await sleep(1500);
+      A.test = { ahead: step === 'fast', early: step === 'fast' };
+      await runParts(mine, got, { secs, warm, rounds, rest, progress: (i, m, k) => progress?.(++n, all, k), before: at });
+      A.test = { ahead: false, early: false }; shotTest = { part: null, free: true };
+      for (let r = 0; r < 3; r++) for (const k of r % 2 ? [...mine].reverse() : mine) {
+        progress?.(++n, all, k); at(k); await sleep(750);
+        renderer.benchSync = true; renderer.benchRepeat = 4;
+        await new Promise((res) => { let i = -2; const a = []; G.benchHook = (t) => { if (i >= 0) a.push(t); if (++i >= 6) { G.benchHook = null; a.sort((x, y) => x - y); ms[k].push((a[1] + a[2] + a[3]) / 3); cpu[k] = r1(renderer.benchCpuMs); res(); } }; });
+        renderer.benchSync = false; renderer.benchRepeat = 1;
+      }
+    }
+  } finally {
+    G.benchHook = null; renderer.benchSync = false; renderer.benchRepeat = 1; A.test = null; renderer.showWood(true); unstage(); shotTest = null;
+    if (gov) { renderer.maxScale = targetScale(gpuPolicy()); gov.apply(gov.state); } renderer.resize();
+  }
+  const mid = (a) => Math.round([...a].sort((x, y) => x - y)[a.length >> 1] * 100) / 100;
+  return { sizes, css: [innerWidth, innerHeight], dpr: devicePixelRatio, parts: Object.fromEntries(keys.map((k) => [k, { ...frameStat(got[k]), ms: mid(ms[k]), cpu: cpu[k] }])) };
+}
+addressTest('woodtest', 'WOOD TEST', (played) => {
+  shotTestBox('WOOD TEST: ABOUT 2 MIN · THE CAMERA GOES TO THE WOOD');
+  return testDone('WOOD TEST', runWoodTest({ progress: (i, n, k) => shotTestBox(`WOOD TEST ${i}/${n} · ${k}`) }), (r) => {
+    telemetry?.bench({ source: 'woodtest', kind: 'wood', result: { ...r, played } });
+    return Object.keys(r.parts).filter((k) => k.endsWith('new')).map((k) => { const o = r.parts[k.replace(/new$/, 'old')], v = r.parts[k]; return `${k.slice(0, -4)} ${o.mean} > ${v.mean} ms (${o.ms} > ${v.ms})`; }).join(' · ');
+  }, 60);
+});
 // ---------------- the trace test (?tracetest in the address: once, 6 s after deploying) ----------------------------
 // For a GPU trace taken from outside the page (Instruments' Metal System Trace on an iPhone): the same switches as the
 // frame test - groups of passes off, fewer pixels, the floor - and then the HUD's parts hidden one at a time (the
@@ -12584,6 +12640,8 @@ window.BF = { watchLocal(local) { net.local = local; startSpectating(); }, guard
   // BF.vehicleKeys(): each vehicle's cache key now (vehicleKey: what draws it; dev, to see what changes frame to frame)
   vehicleKeys() { return [...G.vehicles.values()].map((v) => ({ id: v.id, occ: v.occ, lod: v.lod, key: vehicleKey(v) })); },
   // BF.phoneTest(opts): why a phone's frames take longer than their steps do (runPhoneTest; sent as telemetry)
+  // BF.woodTest(opts): what the detailed wood costs this device (runWoodTest; sent as telemetry)
+  woodTest(opts) { return runWoodTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'wood', result: r }); return r; }); },
   phoneTest(opts) { return runPhoneTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'phone', result: r }); return r; }); },
   // BF.frameTest(opts): free-running frames with the HUD's layers and the 3D drawing taken away in turn (runFrameTest; sent as telemetry)
   frameTest(opts) { return runFrameTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'frames', result: r }); return r; }); },
