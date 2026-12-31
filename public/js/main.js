@@ -10853,7 +10853,7 @@ const phone60 = () => {
   if (deviceClass() !== 'phone' || settings.gfx !== 'auto' || settings.resMode !== 'auto') return false;
   if (settings.fpsCap !== 'auto') return settings.fpsCap === 60;
   if (settings.prefer !== 'smooth' && !(settings.prefer === 'balanced' && /apple/i.test(qualityGpuName))) return false;
-  sixty ||= new Sixty(localStorage, `${qualityGpuName}|1`);
+  sixty ||= new Sixty(localStorage, `${qualityGpuName}|2`);   // (2: the rests in minutes; one of a day from before is forgotten)
   return !sixty.off && !gov?.pacer.limit;
 };
 // (another list from here on: 60 fps given up, the browser's limit met or lifted; at a moment that may take a while, the sizes and programs being others)
@@ -10930,7 +10930,7 @@ function startGovernor() {
     device, policy, cpuLevels: 5, maxFps: 60, fractionalCap: device === 'desktop',
     safe: () => !G.inGame || calmNow(),   // (not while the killcam is watched)
     gpuFrame: gpuFrameHere,
-    pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : phone60() ? 60 : null }),
+    pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : phone60() && gov?.P.sixty !== false ? 60 : null }),   // (60 taken up again: with its own list, at a calm moment, sixtyChanged)
     profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}|steps${{ desktop: 4, phone: 5 }[device] || 2}${phone60() ? 'ahead' : ''}` }),   // (a number for each list: the desktop's got TAA at 3 and its middle at 4, the phone's medium at 1218x563 at 4)
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
     // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
@@ -10993,7 +10993,7 @@ function adaptResolution(dt, workMs) {
 function autoSummary() {
   if (!gov || !renderer) return '';
   const w = gov.why, limit = gov.pacer.limit ? `the browser limits it to ${Math.round(1000 / gov.pacer.limit)} fps (power saving)` : /cpu/.test(w) ? 'limited by the CPU' : /gpu|floor/.test(w) ? 'limited by the GPU' : gov.g === 0 && gov.k === 0 ? 'nothing holds it back' : 'settling';
-  if (sixty?.off && !gov.P.sixty && settings.fpsCap === 'auto' && ['balanced', 'smooth'].includes(settings.prefer) && settings.gfx === 'auto' && settings.resMode === 'auto') return `Auto: ${Math.round(gov.fps)} fps · ${renderer.w}×${renderer.h} · this phone didn't hold 60`;
+  if (sixty?.off && !gov.P.sixty && gov.fps < 59 && settings.fpsCap === 'auto' && ['balanced', 'smooth'].includes(settings.prefer) && settings.gfx === 'auto' && settings.resMode === 'auto') return `Auto: ${Math.round(gov.fps)} fps · ${renderer.w}×${renderer.h} · too slow for 60 just now (a hot phone is)${sixty.minutes ? `, tried again in ${sixty.minutes} min` : ''}`;
   return `Auto: ${Math.round(gov.fps)} fps · ${renderer.taa && renderer.ow > renderer.w ? `${renderer.ow}×${renderer.oh} from ${renderer.w}×${renderer.h}` : `${renderer.w}×${renderer.h}`} · ${limit}`;
 }
 

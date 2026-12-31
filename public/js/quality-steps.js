@@ -31,27 +31,35 @@ export const SHARP_MORE = { phone: [[1.35, 'medium', 0], [1.2, 'medium', 0]] };
 // Safari has taken the last (main.js frame): 19 ms a frame -> 16.7, held, in the phone test of 30 December
 export const PHONE_60 = { steps: [[0.8625, 'low', 9], [0.72, 'low', 9], [0.6, 'low', 9]], keep: 2, trial: 1, start: 1, cpuAtGpuFloor: 3, cpuIfLate: 3, inTurn: true, ahead: true };
 // Whether 60 fps is worth aiming for on this phone when nobody asked for it by hand (Auto, main.js phone60): what its lightest step gives in play.
-// Two of the last three stretches of 20 s there under 50 fps on average and it's given up, for 30 and a fuller picture: until tomorrow the first
-// time, twice as long each time after (the phone may have been hot), 16 days at most; five minutes held clear that
-export const SIXTY = { secs: 20, least: 50, held: 300, day: 86400000, most: 16 };
+// Two of the last three stretches of 20 s there under 50 fps on average and it rests, at 30 and a fuller picture, `wait` minutes the first
+// time, twice as long each time after, a day at most. A phone that has held it for a minute (`proven`, kept) can: slow now it's hot, and it's
+// tried again within `hot` minutes (an iPhone 12 mini held 58 fps, slowed to 44 as it heated up, and held 60 the next morning - when it had
+// been given up for a day). Five minutes held clear the count
+export const SIXTY = { secs: 20, least: 50, proven: 60, held: 300, wait: 5, hot: 10, most: 1440 };
 export class Sixty {
   constructor(storage = null, id = '', now = Date.now) {
-    this.storage = storage; this.id = id; this.now = now; this.n = 0; this.until = 0; this.ms = 0; this.frames = 0; this.good = 0; this.last = [];
-    try { const v = JSON.parse(storage?.getItem('gl.sixty') || 'null'); if (v?.id === id) { this.n = v.n || 0; this.until = v.until || 0; } } catch {}
+    this.storage = storage; this.id = id; this.now = now; this.n = 0; this.until = 0; this.proven = false; this.ms = 0; this.frames = 0; this.good = 0; this.last = [];
+    try { const v = JSON.parse(storage?.getItem('gl.sixty') || 'null'); if (v?.id === id) { this.n = v.n || 0; this.until = v.until || 0; this.proven = !!v.proven; } } catch {}
   }
   get off() { return this.now() < this.until; }
-  save() { try { this.storage?.setItem('gl.sixty', JSON.stringify({ id: this.id, n: this.n, until: this.until })); } catch {} }
+  get minutes() { return Math.max(0, Math.ceil((this.until - this.now()) / 60000)); }   // till it's tried again
+  save() { try { this.storage?.setItem('gl.sixty', JSON.stringify({ id: this.id, n: this.n, until: this.until, proven: this.proven })); } catch {} }
+  held(ms) {
+    this.good += ms;
+    if (this.good >= SIXTY.proven * 1000 && !this.proven) { this.proven = true; this.save(); }
+    if (this.good > SIXTY.held * 1000 && this.n) { this.n = 0; this.save(); }
+  }
   // a frame of play, ms after the last; least: drawn at the lightest step, nothing being tried. True: just given up
   frame(ms, least) {
     if (this.off || !(ms < 1000)) return false;
-    if (!least) { if ((this.good += ms) > SIXTY.held * 1000 && this.n) { this.n = 0; this.save(); } return false; }
+    if (!least) { this.held(ms); return false; }
     this.ms += ms; this.frames++;
     if (this.ms < SIXTY.secs * 1000) return false;
     const slow = this.frames * 1000 / this.ms < SIXTY.least;
-    this.good = slow ? 0 : this.good + this.ms; this.ms = this.frames = 0; this.last = [...this.last.slice(-2), slow];
-    if (this.good > SIXTY.held * 1000 && this.n) { this.n = 0; this.save(); }
+    if (slow) this.good = 0; else this.held(this.ms);
+    this.ms = this.frames = 0; this.last = [...this.last.slice(-2), slow];
     if (this.last.filter(Boolean).length < 2) return false;
-    this.until = this.now() + SIXTY.day * Math.min(SIXTY.most, 2 ** this.n++); this.last = []; this.save();
+    this.until = this.now() + 60000 * Math.min(this.proven ? SIXTY.hot : SIXTY.most, SIXTY.wait * 2 ** this.n++); this.last = []; this.save();
     return true;
   }
 }
