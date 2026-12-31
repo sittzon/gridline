@@ -82,6 +82,7 @@ export function renderLevel(key, stamp = '', { dir } = {}) {
     for (let o = -w; o <= w; o += k * 0.5) line(ax + ux * o, az + uz * o, bx + ux * o, bz + uz * o, r.infantry ? mix(P.road, P.lo, 0.45) : P.road);
   }
   const fill = (b, c) => { for (let x = b.min[0]; x <= b.max[0]; x += k * 0.5) for (let z = b.min[2]; z <= b.max[2]; z += k * 0.5) set(I(x), I(z), c); };
+  for (const b of map.boxes) if (b.outcrop !== undefined) fill(b, [122, 120, 112]);
   for (const b of map.boxes) if (b.building >= 0 && map.alive[b.id] !== 0 && b.max[1] - b.min[1] > 1.5) fill(b, [70, 58, 52]);
   for (const br of map.bridges || []) for (const id of br.deck) fill(map.boxes[id], [120, 90, 62]);
   // the railway along the front (shared/map.js RAIL) and its line on out: a dark line with ties every few metres

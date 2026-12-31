@@ -1,5 +1,6 @@
 // What of a map can be worked out off the main thread, on its file as it arrived, decoded here too: what the ground is drawn from
-// (groundwork.js), then the road texture (roadtex.js), then the ground under the minimap (mapimage.js), each sent back as it's done
+// (groundwork.js), then the road texture (roadtex.js), then the ground under the minimap (mapimage.js), then the outcrops' rock
+// (crags.js), each sent back as it's done
 // (transferred). main.js starts it the moment the file is in.
 import { decodeMap } from '/shared/mapfile.js';
 import { groundOf, pastSkirt, ringLoops } from '/shared/ground.js';
@@ -7,6 +8,8 @@ import { canopy, canopyTexels, terrainVerts, buildRing } from './groundwork.js';
 import { paintRoads, roadTexSize } from './roadtex.js';
 import { groundPixels, imageSize } from './mapimage.js';
 import { grassCells } from './grasscells.js';
+import { outcropsOn, turnOf } from '/shared/outcrops.js';
+import { cragsOf } from './crags.js';
 
 function groundwork(map, islands) {
   const { heights, size, res, half, skirt = null, coast } = map, G = { heights, size, res, half, skirt, coast, heightAt: groundOf(heights, size, res, null, [], skirt).heightAt };
@@ -43,4 +46,6 @@ self.onmessage = ({ data }) => {
     return { S, v };
   }, (v) => [v.v.buffer]);
   send('picture', () => groundPixels(map, imageSize(map.size), { water, ...looks[map.biome] }), (v) => [v.buffer]);
+  send('crags', () => { const { heightAt } = groundOf(map.heights, map.size, map.res, null, [], map.skirt); return cragsOf(outcropsOn(map.level, heightAt), heightAt, turnOf); },
+    (v) => v.flatMap((c) => [...c.levels, c.scree]).flatMap((m) => [m.v.buffer, m.idx.buffer]));
 };

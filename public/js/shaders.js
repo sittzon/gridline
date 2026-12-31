@@ -2446,6 +2446,69 @@ void main(){
   outColor = vec4(fog(base, wp), 1.0);
 }`;
 
+// ---------------- Outcrops: bare rock (cragfield.js) ----------------
+// A mesh an outcrop, in the world as it is. aLook: occlusion, its block's own shade, height over the ground (/ 4 m), 1 a stone of the scree
+export const CRAG_VS = /* glsl */ `
+layout(location=0) in vec3 aPos; layout(location=1) in vec4 aNormal; layout(location=2) in vec4 aLook;
+uniform mat4 uViewProj;
+out vec3 vWorld; out vec3 vNormal; out vec4 vLook;
+void main(){ vWorld = aPos; vNormal = aNormal.xyz; vLook = aLook; gl_Position = uViewProj * vec4(aPos, 1.0); }`;
+// The scan is laid on from the three sides (its hue mostly taken out: it's brown, this land's rock is grey), and once more much larger
+// for its light and dark alone; over it what the weather does by where a place lies: beds, water stains down the steep faces, moss on
+// what faces up and in the hollows, earth splashed up at the foot. **It's pale on purpose:** soldiers are dark, and stand in its shade: at half this
+// they all but vanished against it (measured: CLAUDE.md, Outcrops)
+export const CRAG_FS = /* glsl */ `
+${COMMON}
+in vec3 vWorld; in vec3 vNormal; in vec4 vLook;
+uniform sampler2D uRockA, uRockN;
+layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 oMask;
+uniform vec2 uMask;
+const vec3 MEAN = vec3(0.2235, 0.1416, 0.0811);   // (the scan's mean colour, linear: textures/hd/manifest.json)
+void main(){
+  oMask = vec4(uMask.x, 0.0, 0.0, -uMask.y);
+  vec3 wp = vWorld, n0 = normalize(vNormal);
+  float stone = vLook.a, over = vLook.b * 4.0;
+  vec3 w = n0 * n0; w *= w; w *= w; w /= w.x + w.y + w.z;
+  vec3 q = wp * mix(0.42, 1.3, stone);
+  vec2 ux = q.zy, uy = q.xz + 0.37, uz = q.xy + 0.71;
+  vec3 A = texture(uRockA, ux).rgb * w.x + texture(uRockA, uy).rgb * w.y + texture(uRockA, uz).rgb * w.z;
+  vec3 Nx = texture(uRockN, ux).rgb, Ny = texture(uRockN, uy).rgb, Nz = texture(uRockN, uz).rgb;
+  vec2 far2 = (abs(n0.x) > abs(n0.z) ? wp.zy : wp.xy) * 0.097 + 0.21;
+  float big = dot(textureLod(uRockA, far2, 3.0).rgb, vec3(0.3, 0.55, 0.15)) / dot(MEAN, vec3(0.3, 0.55, 0.15));
+  float h = Nx.b * w.x + Ny.b * w.y + Nz.b * w.z;   // (how far out of the scan's face a place stands)
+  vec2 tx = Nx.rg * 2.0 - 1.0, ty = Ny.rg * 2.0 - 1.0, tz = Nz.rg * 2.0 - 1.0;
+  vec3 g = vec3(0.0, tx.y, tx.x) * w.x + vec3(ty.x, 0.0, ty.y) * w.y + vec3(tz.x, tz.y, 0.0) * w.z;
+  vec3 n = normalize(n0 + (g - n0 * dot(g, n0)) * 0.72);
+  float k = dot(A, vec3(0.3, 0.55, 0.15)) / dot(MEAN, vec3(0.3, 0.55, 0.15));
+  float m1 = vnoise(wp.xz * 0.33 + wp.y * vec2(0.41, -0.29) + 5.0), m2 = vnoise(wp.xz * 1.7 + wp.y * vec2(1.3, 0.9)), m3 = vnoise(wp.xy * 6.1 + wp.z * vec2(4.3, 5.1));
+  vec3 alb = mix(vec3(0.5, 0.49, 0.46), vec3(0.565, 0.53, 0.46), smoothstep(0.3, 0.7, m1)) * mix(vec3(1.0), mix(vec3(k), A / MEAN, 0.35), 0.62);   // (the scan's own shadows, whole, were black blotches on rock this pale)
+  alb *= mix(1.0, big, 0.3) * mix(0.84, 1.14, vLook.g);
+  float steep = 1.0 - smoothstep(0.35, 0.75, abs(n0.y)), rock = 1.0 - stone;
+  float bed = vnoise(vec2((wp.y + wp.x * 0.07 - wp.z * 0.05) * 2.1 + m2 * 0.5, dot(wp.xz, vec2(0.13, 0.17))));   // (the beds, as crags.js dips them)
+  alb *= mix(1.0, 0.84 + 0.32 * bed, steep * rock);
+  float run = vnoise(vec2(dot(wp.xz, vec2(1.31, 1.73)) + m2 * 0.35, wp.y * 0.24 + 7.0));
+  alb *= 1.0 - steep * rock * smoothstep(0.5, 0.78, run) * 0.32;   // stains where the water runs down
+  alb = mix(alb, vec3(0.62, 0.62, 0.54) * (0.7 + 0.5 * m3), smoothstep(0.68, 0.76, m3 * 0.55 + m2 * 0.45) * 0.45 * (1.0 - uSand) * rock);   // pale lichen
+  float ao = mix(0.45, 1.3, vLook.r) * mix(0.85, 1.0, smoothstep(0.15, 0.55, h)), spec = 0.05, gloss = 12.0;
+  // moss: thick on what faces up, thinning over the edges and down the damp ones, its rim ragged by the scan's own relief
+  float moss = smoothstep(0.0, 0.3, n0.y * 0.85 + (m1 - 0.5) * 0.95 + (m2 - 0.5) * 0.75 + (m3 - 0.5) * 0.55 + (0.5 - h) * 0.6 + (1.0 - vLook.r) * 0.25 - smoothstep(0.0, 3.6, over) * 0.12 - 0.6) * smoothstep(0.12, 0.5, n0.y) * (1.0 - uSand) * (1.0 - uSnow * 0.6);
+  moss *= mix(1.0, 0.5, stone);
+  vec3 tuft = texture(uRockN, (w.y > 0.4 ? wp.xz : abs(n0.x) > abs(n0.z) ? wp.zy : wp.xy) * 1.9).rgb;   // (its tufts: the scan's relief again, small, laid on from the side it faces: from above alone they ran down it as fur)
+  alb = mix(alb, mix(vec3(0.045, 0.062, 0.016), vec3(0.135, 0.14, 0.036), smoothstep(0.2, 0.75, tuft.b * 0.6 + m3 * 0.4)) * (0.75 + 0.5 * m2), moss * 0.92);
+  n = normalize(mix(n, n0 + vec3(tuft.r - 0.5, 0.0, tuft.g - 0.5) * 1.3, moss * 0.65));
+  // earth at its foot
+  float foot = rock * smoothstep(0.55, 0.0, over + (m2 - 0.5) * 0.5 + (h - 0.5) * 0.2);
+  alb = mix(alb, mix(vec3(0.115, 0.088, 0.055), vec3(0.42, 0.33, 0.21), uSand) * (0.75 + 0.5 * m3), foot * 0.75);
+  ao *= mix(1.0, 0.72, foot);
+  if (uSnow > 0.0) {   // snow lying on what faces up
+    float cap = uSnow * smoothstep(0.3, 0.55, smoothstep(0.5, 0.85, n0.y + (m2 - 0.5) * 0.3)) * smoothstep(0.3, 0.6, vLook.r);
+    alb = mix(alb, vec3(0.6, 0.62, 0.65), cap); n = normalize(mix(n, vec3(0.0, 1.0, 0.0), cap * 0.5)); ao = mix(ao, 1.0, cap * 0.5);
+  }
+  wetten(alb, spec, gloss, uWet * (0.55 + 0.45 * clamp(n.y, 0.0, 1.0)));
+  outColor = vec4(fog(lodTint(shadeSh(alb * (0.8 + 0.2 * ao), n, wp, spec, gloss, ao, shadowAt(wp + n0 * 0.16 + uSunDir * 0.3, n0))), wp), 1.0);   // (the sun's shadow asked for a little off the face: what casts it is the coarser middle level, up to 0.3 m proud of this one here and there, and the face lay blotched in its own shadow)
+}`;
+
 // ---------------- Foliage: trees & bushes with procedural leaf cards ----------------
 // aPart: 0 bark, 1 broad leaves, 2 needles, 3 birch bark
 // What sways carries its own motion for TAA (the VEL variants of the tree and grass programs, treeV / grassV, used only

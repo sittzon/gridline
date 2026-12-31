@@ -67,6 +67,9 @@ import { devFlag, hasDevFlag } from './devflags.js';
 import { passPath, jumpTime, dropLine } from '/shared/flyover.js';
 import { writeCanopy, canopyMeshes, CANOPY_DOWN } from './canopy.js';
 import { loadWood } from './woodfield.js';
+import { loadRock } from './cragfield.js';
+import { cragField, cragsOf, onRock, plantsOf } from './crags.js';
+import { SIZES, turnOf } from '/shared/outcrops.js';
 import { carrierAt, carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
 import { DAM } from '/shared/dam.js';
 import { ROCKET } from '/shared/rocket.js';
@@ -508,6 +511,7 @@ async function rebuildGraphics() {
   if (CHARS) await renderer.initCharacters(CHARS);
   glLoss.down = false; glLoss.rebuilding = false;   // (drawing again: what's still streaming in draws as it arrives, as at a page load)
   hud.setConn('');
+  askCrags();
   await packs.catch((e) => console.warn('meshes after a context loss:', e?.message || e));
   telemetry?.event('contextRestored', { ms: Math.round(performance.now() - t0), lostMs: Math.round(t0 - glLoss.at) });
 }
@@ -616,6 +620,14 @@ let sheets = null;
 // map, wherever it stands): 2.5 of a phone's 16 MB in most rounds. The rest are on nearly every map
 const OWN_SHEET = { [VT.BOAT]: 'pb', [VT.BOMBER]: 'sb', [VT.HFLAK]: 'sb', [VT.TRAIN_LOCO]: 'atr', [VT.TRAIN_CAR]: 'atr' }, sheetsAsked = new Set();
 const LAND_SHEET = { wd: () => renderer?.woodland, cable: (m) => m.cableLines?.length, radar: (m) => m.radars?.length, aw: (m) => m.wreck, oil: (m) => m.oils?.length };   // (and a landmark's, on the maps that have it: loadShowMeshes)
+// the outcrops' rock, on a map that has them (cragfield.js), as soon as it's in: its meshes the worker's, or worked out here
+function askCrags() {
+  const R = renderer, m = map, job = mapJobs.get(m.hash);
+  if (!R?.crags || R.crags.asked) return;
+  R.crags.asked = true;
+  const rock = Promise.resolve(job?.crags).then((v) => { if (job) job.crags = null; return v || cragsOf(m.outcrops, m.heightAt, turnOf); });
+  R.takeCrags(rock, loadRock(smallMaps())).then((ok) => ok && boot('outcrops in'), (e) => console.warn('the outcrops\' rock unavailable:', e?.message || e));
+}
 // the detailed wood's trees, on a map that has one (wood.js WOODS), once the far levels are in; without its files it's a wood as any other.
 // `made`: the renderer that has them (graphics made again after a lost context want them again)
 const wood = { made: null };
@@ -1503,8 +1515,8 @@ function startMapJobs(hash, bytes) {
   try { roadWorker ||= new Worker(pinned('/js/roadtex-worker.js'), { type: 'module' }); } catch { return; }
   while (mapJobs.size >= 2) mapJobs.delete(mapJobs.keys().next().value);
   const job = {}, done = {};
-  for (const k of ['kind', 'land', 'roads', 'picture']) job[k] = new Promise((r) => { done[k] = r; });
-  const take = ({ data }) => { if (data.id !== hash) return; done[data.key](data.v); if (data.key === 'picture') roadWorker.removeEventListener('message', take); };
+  for (const k of ['kind', 'land', 'roads', 'picture', 'crags']) job[k] = new Promise((r) => { done[k] = r; });
+  const take = ({ data }) => { if (data.id !== hash) return; done[data.key](data.v); if (data.key === 'crags') roadWorker.removeEventListener('message', take); };
   roadWorker.addEventListener('message', take);
   roadWorker.addEventListener('error', () => { for (const k in done) done[k](null); }, { once: true });   // (no module workers: all of it on the page)
   job.land.then((v) => { job.landed = v; });
@@ -1712,6 +1724,12 @@ function depotPads() {
   }
   for (const sp of map.vehicleSpawns) if (sp.type !== VT.GONDOLA && !sp.field) renderer.splat(sp.x, sp.z, PAD_KIND[sp.type] === 2 ? 5.8 : PAD_KIND[sp.type] === 0 ? 5.5 : 4.1, PAD_KIND[sp.type] === 2 ? 5.8 : PAD_KIND[sp.type] === 0 ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
   for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
+  // the outcrops: broken ground under the face, where the scree lies, and no grass up through the rock
+  for (const o of map.outcrops) {
+    const [C, S] = turnOf(o.turn), Z = SIZES[o.size], ang = Math.atan2(S, C), v = Z.deep / 2 + 1.2;
+    renderer.splat(o.x - S * v, o.z + C * v, Z.long / 2 + 1.5, 3.2, ang, 0, 0, 0.5);
+    for (const b of o.blocks) if (b.y0 < map.heightAt(b.x, b.z)) renderer.splat(b.x, b.z, Math.max(0.2, b.hx - 0.12), Math.max(0.2, b.hz - 0.12), Math.atan2(b.s, b.c), 1.85, 0, 0);
+  }
   for (const w of map.wires || []) renderer.splat(w.x, w.z, 2.9, 1.8, Math.atan2(w.uz, w.ux), 0, 0, 0.8);   // trampled strip: wire you can see before you walk into it
   // no grass growing up through building floors (rectangular rut-channel splat covers the footprint), nor on the trodden earth of the
   // houses without one (one in seven); a ruin without a floor stands open to the sky, and grass grows in it
@@ -3617,6 +3635,7 @@ function initWorld(level, file = null, createMap = null) {
   bmb.F = bomberField(map, sky, (x, z) => med.S.some((M) => M && (M.sea ? Math.abs(x - M.ship.x) < 60 && Math.abs(z - M.ship.z) < 110
     : Math.hypot(x - M.pad.x, z - M.pad.z) < 110 || Math.hypot(x - M.lz.x, z - M.lz.z) < 50))); bmb.prev = null; bmb.flak = 0;
   if (fine(map) && !map._weeds) { map._weeds = true; map.props.push(...weedsOf(map)); }
+  if (map.outcrops.length && !map._ferns) { map._ferns = true; map.props.push(...plantsOf(map.outcrops, map.heightAt)); }
   try {
     if (renderer) renderer.setMap(map);
     else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; if (renderer.noTaa) withoutTaa(); renderer.setPostFx(settings.post); renderer.stageMark = pm; hdtex.attach(renderer); boot('renderer created (shaders compiled)'); if (renderer.light && renderer.beside) { if (!gov) startGovernor(); renderer.moreShaders(false, true); }   /* (the next programs begun while the world is made: the driver had stood idle) */ requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
@@ -3629,6 +3648,7 @@ function initWorld(level, file = null, createMap = null) {
   hud.initFlags(map);
   drawContours();
   loadShowMeshes();   // (the new biome's scenery, if not here yet)
+  askCrags();
   if (first) boot('world ready');
 }
 
@@ -7737,19 +7757,21 @@ addressTest('phonetest', 'PHONE TEST', (played) => {
     return Object.entries(r.parts).map(([c, v]) => `${c} ${v.mean}`).join(' · ');
   }, 25);
 });
-// ---------------- the wood's and the houses' tests (BF.woodTest() / BF.houseTest(), or ?woodtest / ?housetest in the address: once, 6 s after deploying) -----------
-// What the detailed wood (wood.js) or the detailed houses (masonry.js) cost this device: as it is and as it was in turn, from three places,
+// ---------------- the wood's, the houses' and the outcrops' tests (BF.woodTest() / BF.houseTest() / BF.rockTest(), or ?woodtest / ?housetest / ?rocktest in the address: once, 6 s after deploying) -----------
+// What the detailed wood (wood.js), the detailed houses (masonry.js) or the outcrops (cragfield.js) cost this device: as it is and as it was in turn, from three places,
 // at each of WOOD_STEPS - a phone's 60 fps picture and its 30 fps one. First frames running free, as in play; then each frame drawn four
 // times back to back and waited for once: what it costs where the screen's refresh hides it. Sent as telemetry (kind 'wood').
 const OLD_NEW = {   // (views: x, z, degrees; show(on): as it is, or as it was)
   wood: { views: { inside: [-85, 48, 20], through: [-95, 30, 200], edge: [-60, 60, 60] }, ready: () => renderer.wood && renderer.woodland, show: (on) => renderer.showWood(on) },
+  // (the rock drawn or not: its blocks stop shots and soldiers either way)
+  rocks: { views: { face: [131, 59, -118], back: [158, 52, 62], hill: [-88, -138, 183] }, ready: () => renderer.crags?.up, show: (on) => renderer.showCrags(on) },
   houses: { views: { street: [-46, -74, 61], square: [-76, -62, 48], ruin: [-29, -57, 45] }, ready: () => FINE.has(map.level), show: (on) => { if ((map.fine !== false) !== on) window.BF.fineHouses(on); } },
 };
 const WOOD_STEPS = { fast: PHONE_60.steps[0], full: [0.8625, 'medium', 0] };
 async function runOldNew(kind, { secs = 2.5, warm = 1, rounds = 2, rest = 0.1, progress = null } = {}) {
   testReady();
   const { views, ready, show } = OLD_NEW[kind], names = Object.keys(views);
-  for (let t = 0; t < (kind === 'wood' ? 120 : 1) && !ready(); t++) await sleep(250);
+  for (let t = 0; t < (kind === 'houses' ? 1 : 120) && !ready(); t++) await sleep(250);
   if (!ready()) throw new Error(`no detailed ${kind} on this map`);
   const A = drawAhead, keys = Object.keys(WOOD_STEPS).flatMap((s) => ['old', 'new'].flatMap((w) => names.map((v) => `${s} ${v} ${w}`))), got = noFrames(keys), ms = noFrames(keys), cpu = {}, sizes = {};
   const cam = (v) => { const [x, z, deg] = views[v]; return { pos: [x, map.heightAt(x, z) + 1.62, z], yaw: deg * Math.PI / 180, pitch: -0.05 }; };
@@ -7780,7 +7802,7 @@ async function runOldNew(kind, { secs = 2.5, warm = 1, rounds = 2, rest = 0.1, p
   const mid = (a) => Math.round([...a].sort((x, y) => x - y)[a.length >> 1] * 100) / 100;
   return { sizes, css: [innerWidth, innerHeight], dpr: devicePixelRatio, parts: Object.fromEntries(keys.map((k) => [k, { ...frameStat(got[k]), ms: mid(ms[k]), cpu: cpu[k] }])) };
 }
-for (const [flag, kind, title, where] of [['woodtest', 'wood', 'WOOD TEST', 'WOOD'], ['housetest', 'houses', 'HOUSE TEST', 'TOWN']]) addressTest(flag, title, (played) => {
+for (const [flag, kind, title, where] of [['woodtest', 'wood', 'WOOD TEST', 'WOOD'], ['housetest', 'houses', 'HOUSE TEST', 'TOWN'], ['rocktest', 'rocks', 'ROCK TEST', 'OUTCROPS']]) addressTest(flag, title, (played) => {
   shotTestBox(`${title}: ABOUT 2 MIN · THE CAMERA GOES TO THE ${where}`);
   return testDone(title, runOldNew(kind, { progress: (i, n, k) => shotTestBox(`${title} ${i}/${n} · ${k}`) }), (r) => {
     telemetry?.bench({ source: flag, kind, result: { ...r, played } });
@@ -7861,7 +7883,9 @@ if (hasDevFlag('tracetest')) {
 }
 function addHitDecal(x, y, z, nx, ny, nz) {
   const b = boxUnder(x, y, z, nx, ny, nz);
-  if (b) addDecal(x, y, z, nx, ny, nz, 0.07 + Math.random() * 0.03, 0, b.id);
+  if (!b) return;
+  if (b.outcrop !== undefined) { const F = (map._cragFields ||= [])[b.outcrop] ||= cragField(map.outcrops[b.outcrop]), q = onRock(F, x, y, z, nx, ny, nz); if (!q) return; [x, y, z, nx, ny, nz] = q; }   // (on the rock as it's drawn, not the block in it)
+  addDecal(x, y, z, nx, ny, nz, 0.07 + Math.random() * 0.03, 0, b.id);
 }
 // where a round from m struck (e: an E.SHOT): dust and chips, the hole, or blood and the face of whoever it hit
 function roundStruck(m, e, blood = 1, wince = 0.8) {
@@ -7882,7 +7906,7 @@ function scorchAround(x, y, z, R) {
     const a = (i / 10) * Math.PI * 2 + Math.random() * 0.3, dy = i % 3 === 0 ? -0.5 : 0.05;
     const l = Math.hypot(1, dy), dx = Math.cos(a) / l, dz = Math.sin(a) / l;
     const r = map.raycast(x, y + 0.3, z, dx, dy / l, dz, R * 1.2);
-    if (r.kind !== 'box' || !r.box || DECAL_SKIP.has(r.box.kind)) continue;
+    if (r.kind !== 'box' || !r.box || r.box.outcrop !== undefined || DECAL_SKIP.has(r.box.kind)) continue;   // (nor on an outcrop: a flat metre of soot on broken rock)
     const px = x + dx * r.t, py = y + 0.3 + (dy / l) * r.t, pz = z + dz * r.t;
     addDecal(px, py, pz, r.n[0], r.n[1], r.n[2], R * (0.35 + 0.25 * (1 - r.t / (R * 1.2))), 1, r.box.id);
   }
@@ -12659,8 +12683,9 @@ window.BF = { watchLocal(local) { net.local = local; startSpectating(); }, guard
   // BF.phoneTest(opts): why a phone's frames take longer than their steps do (runPhoneTest; sent as telemetry)
   // BF.fineHouses(false): the houses as they were (true: in more detail, masonry.js), to compare; everything of them laid out again
   fineHouses(on = true) { map.fine = on; map._houseDetail = null; renderer.boxLooks = null; extras.map = null; G.staticFull = 'fine houses'; G.staticDirty = true; return fine(map); },
-  // BF.woodTest(opts), BF.houseTest(opts): what the detailed wood, the detailed houses cost this device (runOldNew; sent as telemetry)
+  // BF.woodTest(opts), BF.houseTest(opts), BF.rockTest(opts): what the detailed wood, the detailed houses, the outcrops cost this device (runOldNew; sent as telemetry)
   woodTest(opts) { return runOldNew('wood', opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'wood', result: r }); return r; }); },
+  rockTest(opts) { return runOldNew('rocks', opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'rocks', result: r }); return r; }); },
   houseTest(opts) { return runOldNew('houses', opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'houses', result: r }); return r; }); },
   phoneTest(opts) { return runPhoneTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'phone', result: r }); return r; }); },
   // BF.frameTest(opts): free-running frames with the HUD's layers and the 3D drawing taken away in turn (runFrameTest; sent as telemetry)

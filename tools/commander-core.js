@@ -185,6 +185,7 @@ export function buildBackground(map, N, trees = true) {
       for (let q = 0; q <= n; q++) put(ax + (bx - ax) * q / n, az + (bz - az) * q / n, [58, 50, 44]);
     }
   }
+  for (const o of map.outcrops || []) for (const b of o.blocks) for (let u = -b.hx; u <= b.hx; u += k * 0.5) for (let v = -b.hz; v <= b.hz; v += k * 0.5) put(b.x + b.c * u - b.s * v, b.z + b.s * u + b.c * v, [122, 120, 112]);
   for (const b of map.buildings) {   // (a turned house: its footprint stepped through in its own frame, shared/frames.js)
     const f = b.fr === undefined ? null : map.frames[b.fr];
     for (let x = b.x0; x <= b.x1; x += k * 0.5) for (let z = b.z0; z <= b.z1; z += k * 0.5) put(f ? toWorldX(f, x, z) : x, f ? toWorldZ(f, x, z) : z, b.cond === 2 ? P.ruin : P.house);

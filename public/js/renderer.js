@@ -39,6 +39,7 @@ import { isRubble } from './ruins.js';
 import { TORN, brokenOf, fine, tearsOf, tornSides, wallColour, wallsOf } from './masonry.js';
 import { woodPlan, mistNow, woodFloor, cratered } from './wood.js';
 import { WoodField, WOOD_PROGRAMS } from './woodfield.js';
+import { CragField, CRAG_PROGRAMS } from './cragfield.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize, absDpr } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
@@ -685,6 +686,7 @@ export const PROGRAMS = {
   grassGust: [SH.FS_TRI_VS, SH.GRASS_GUST_FS],
   treeV: [SH.TREE_VS, SH.TREE_FS, '#define VEL\n'], grassV: [SH.GRASS_VS, SH.GRASS_FS, '#define VEL\n'],   // what sways, writing its own motion for TAA (velOn)
   // a detailed wood's trees (woodfield.js), made only on a map that has one
+  crag: [SH.CRAG_VS, SH.CRAG_FS], cragD: [SH.CRAG_VS, SH.DEPTH_FS],   // the outcrops' (cragfield.js), on a map that has them
   treeW: [SH.TREE_VS, SH.TREE_FS, WOOD], treeWD: [SH.TREE_VS, SH.TREE_FS, WOOD + SHADOW], treeWV: [SH.TREE_VS, SH.TREE_FS, WOOD + '#define VEL\n'], treeWBake: [SH.TREE_VS, SH.TREE_FS, WOOD + '#define BAKE\n'],
   grassLite: [SH.GRASS_VS, SH.GRASS_FS, '#define G_LITE\n'],   // the low preset's floor of grass (grass.js FLOOR): the cover's every rule, fewer looks
   water: [SH.WATER_VS, SH.WATER_FS],
@@ -743,13 +745,13 @@ const without = (table, names) => Object.fromEntries(Object.entries(table).filte
 // The programs that are mostly noise take it from a table on Direct3D (NOISE_T in shaders.js), whose compiler works through every hash
 // written out: on the GTX 1080 PC box took 15.5 s in place of 29.4, terrain 6.2 for 11.6, terrainLite 3.7 for 6.0, sheet 0.8 for 1.2
 const PARTS = SH.BOX_PARTS.map((_, i) => `box${i + 1}`), d3d = (gl) => /Direct3D/i.test(gpuString(gl));
-const TABLED = [...PARTS, 'boxLite', 'terrain', 'terrainLite', 'terrainPlain', 'terrainNL', 'terrainLiteNL', 'skin', 'water', 'sheet'], TABLE_DEF = '#define NOISE_T\n';
+const TABLED = [...PARTS, 'boxLite', 'terrain', 'terrainLite', 'terrainPlain', 'terrainNL', 'terrainLiteNL', 'skin', 'water', 'sheet', 'crag'], TABLE_DEF = '#define NOISE_T\n';
 // There the first ground is a plain one of its own (terrainPlain, 1 s on that PC), and the full and the simple one are made for the map's land
 // alone (landPrograms: 6.2 -> 4.2 s), any land's only for the level editor's overlays
 const TOOLS = typeof document !== 'undefined' && document.querySelector?.('meta[name="gl-music"]')?.content === 'off', ownLand = (gl) => !TOOLS && d3d(gl);
 const tabled = (gl, T) => (d3d(gl) ? Object.fromEntries(Object.entries(T).map(([k, v]) => [k, TABLED.includes(k) ? [v[0], v[1], (v[2] || '') + TABLE_DEF] : v])) : T);
 const programTable = (gl) => {
-  const own = tabled(gl, without(PROGRAMS, [...BAKED, ...WOOD_PROGRAMS, ...(hidesUnseen(gl) ? ['boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS), ...(ownLand(gl) ? ['terrain', 'terrainLite'] : ['terrainPlain'])]));
+  const own = tabled(gl, without(PROGRAMS, [...BAKED, ...WOOD_PROGRAMS, ...CRAG_PROGRAMS, ...(hidesUnseen(gl) ? ['boxLite'] : []), ...(d3d(gl) ? ['box'] : PARTS), ...(ownLand(gl) ? ['terrain', 'terrainLite'] : ['terrainPlain'])]));
   return gpuStepsFor(deviceClass(), gpuString(gl)).steps.some((st) => st[4]) ? own : without(own, SWAY);
 };
 // What the title's first picture draws with, handed over at page load; the rest once it's up (Renderer.moreShaders), so the wait for
@@ -1880,7 +1882,7 @@ export class Renderer {
     const gl = this.gl;
     this.treeByBox = new Map(this.map.trees.map((t) => [t.boxId, t]));
     for (const group of this.foliage) group.list = [];
-    this.planWood();
+    this.planWood(); this.planCrags();
     for (const t of this.map.trees) (this.wood?.groupOf(t) || this.foliage[t.type]).list.push(t);
     for (const t of this.map.skirt?.trees || []) this.foliage[t.type].list.push(t);   // (the land beyond the combat area: drawn, never hit)
     for (const b of this.map.bushes) (this.wood?.groupOf(b) || this.foliage[3]).list.push(b);
@@ -3150,6 +3152,7 @@ export class Renderer {
     this.cullStaticShadow();
     this.drawBoxes(P.boxD, this.staticShadowView);
     this.drawBoxes(P.boxD, this.staticBagsCast);
+    this.crags?.cast(this.lightVP);
     for (const name in this.propSets) { const set = this.propSets[name]; if (set.sh && !NO_SHADOW.has(name)) this.drawBoxes(P.boxD, set.sh); }
     this.drawShapesLow(P.boxD, this.stillShapes);
     if (this.q.lean && !this.skip?.leanTrees) {   // (the trees too, as they stand without wind: redrawn a part at a time, two different sways would meet at a seam)
@@ -4810,8 +4813,29 @@ export class Renderer {
     this.woodland = this.woodOff ? null : this.map.woodland;
     if (this.wood) { this.wood.plan = this.woodland; this.wood.items = null; }
   }
+  // ---------------- the outcrops (shared/outcrops.js, crags.js, cragfield.js) ----------------
+  // a field for the map's, its blocks as plain boxes till the rest is in; kept while the map is the same land
+  planCrags() {
+    if (this.crags?.map === this.map) return;
+    this.crags?.dispose(); this.crags = this.map.outcrops?.length ? new CragField(this, this.map, MAT.ROCK, BOX_STRIDE) : null; this.shadowStaticDirty = true;
+  }
+  // its meshes (a promise of cragsOf's) and pictures (loadRock's), its programs begun meanwhile
+  async takeCrags(meshes, pictures) {
+    const C = this.crags, gl = this.gl;
+    if (!C || C.list) return false;
+    const made = this.programs.crag ? null : makePrograms(gl, tabled(gl, Object.fromEntries(CRAG_PROGRAMS.map((k) => [k, PROGRAMS[k]]))), SH.withHead);
+    const [M, D] = await Promise.all([meshes, pictures]);
+    while (made && !Object.values(made).every((p) => p.ready())) { await new Promise(requestAnimationFrame); if (gl.isContextLost()) return false; }
+    if (made) Object.assign(this.programs, made);
+    if (this.crags !== C) return false;   // (another map meanwhile)
+    C.takePictures(D); C.takeMeshes(M);
+    return true;
+  }
+  showCrags(on) { if (this.crags) { this.crags.on = on; this.shadowStaticDirty = true; } }
+
   // a crater in it: what grew or lay there is gone, what lies at its rim goes down with the ground
   woodCrater(x, z, r) {
+    this.crags?.crater(x, z, r);
     const P = this.map?.woodland;
     if (!P || !cratered(P, this.map, x, z, r) || !this.wood || !this.woodland) return;
     this.wood.items = null;
@@ -5254,6 +5278,7 @@ export class Renderer {
     if (sk.staticShade) {   // BF.bench 'staticShade': the same boxes with a trivial shader (what their pixel shading costs)
       this.mask(false); P.boxD.use().m4('uViewProj', this.viewProj); this.drawStatic(P.boxD); P.box.use(); this.mask(!this.bothMasks);
     } else if (!sk.static) { this.drawStatic(P.box); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); this.drawBoxes(P.box, this.staticBagBoxes); if (this.brokenView?.count) this.drawBoxes(P.box, this.brokenView); }
+    if (!sk.crags) this.crags?.draw();
     if (!sk.props) {
       for (const name in this.propSets) {
         const set = this.propSets[name];

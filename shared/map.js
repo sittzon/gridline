@@ -10,6 +10,7 @@ import { plantSite, plantColliders } from './plant.js';
 import { refinerySite, refineryColliders } from './refinery.js';
 import { rocketSite, rocketColliders } from './rocket.js';
 import { wreckSite, wreckColliders } from './wreck.js';
+import { outcropsOn } from './outcrops.js';
 import { hardBound } from './skirt.js';
 import { groundOf } from './ground.js';
 export { groundOf };
@@ -212,6 +213,19 @@ export function liveMap(data) {
       const id = boxes.length;
       boxes.push({ id, min: [x0, y0, z0], max: [x1, y1, z1], kind: KIND.LANDMARK, hp: 0, maxHp: 0, destructible: false, building: -1, color: null, ghost: true, surface: 'stone', [tag]: true, showpiece: true });
     }
+  }
+  // the outcrops (shared/outcrops.js): each block a box in a frame of its own, on a copy as the showpieces' are
+  const outcrops = outcropsOn(data.level, heightAt);
+  if (outcrops.length) {
+    if (boxes === data.boxes) boxes = boxes.slice();
+    frames = frames.slice();
+    outcrops.forEach((o, k) => {
+      for (const q of o.blocks) {
+        const f = { ox: q.x, oz: q.z, c: q.c, s: q.s, yaw: Math.atan2(-q.s, q.c) }, lmin = [-q.hx, q.y0, -q.hz], lmax = [q.hx, q.y1, q.hz], [min, max] = worldBounds(f, lmin, lmax);   // (yaw: for drawing alone)
+        boxes.push({ id: boxes.length, min, max, kind: KIND.LANDMARK, hp: 0, maxHp: 0, destructible: false, building: -1, color: null, ghost: true, surface: 'stone', fr: frames.length, lmin, lmax, outcrop: k, showpiece: true });
+        frames.push(f);
+      }
+    });
   }
   const roadGrid = new Map();
   for (const p of data.roadPts) {
@@ -425,8 +439,8 @@ export function liveMap(data) {
     // the landmarks as lists, which is how everything reads them (landmarks(): the data's field is one or a list)
     oils: landmarks(data.oil), forts: landmarks(data.fort), radars: landmarks(data.radar),
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
-    frames: data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
-    boxes, dam, plant, refinery, rocket, wreck, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    frames: outcrops.length ? frames : data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
+    boxes, dam, plant, refinery, rocket, wreck, outcrops, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
     roadPts: data.roadPts,
     base: data.base || null,   // (a strike round's defenders' base: shared/gen/base.js, laid out on the server)
   };

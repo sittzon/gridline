@@ -251,6 +251,12 @@ export class Hud {
       for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const x = p.x + a * p.hx * p.ux - b * p.hz * p.uz, z = p.z + a * p.hx * p.uz + b * p.hz * p.ux; g.lineTo(X(x), X(z)); }
       g.closePath(); g.fill();
     }
+    // the outcrops, block by block (shared/outcrops.js)
+    g.fillStyle = 'rgba(120,118,110,0.95)';
+    for (const o of map.outcrops || []) for (const b of o.blocks) {
+      const X = (v) => (v / MAP_SIZE + 0.5) * S;
+      g.beginPath(); for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.lineTo(X(b.x + b.c * b.hx * u - b.s * b.hz * v), X(b.z + b.s * b.hx * u + b.c * b.hz * v)); g.closePath(); g.fill();
+    }
     // buildings
     g.fillStyle = 'rgba(30,28,26,0.9)';
     for (const b of map.buildings) {
