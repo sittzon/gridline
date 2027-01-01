@@ -239,10 +239,8 @@ uniform vec4 uMistY;   // its floor, 1 / its height, the most it may hide
 vec3 woodMist(vec3 col, vec3 dir, float dist){
   vec2 p = (uCamPos.xz - uMist.xy) * uMist.z, v = dir.xz * uMist.z;
   float A = max(dot(v, v), 1e-9), B = dot(p, v), C = dot(p, p) - 1.0, q = B * B - A * C;
-  if (q <= 0.0) return col;
-  q = sqrt(q);
-  float t0 = max((-B - q) / A, 0.0), t1 = min((q - B) / A, dist);
-  if (t1 <= t0) return col;
+  q = sqrt(max(q, 0.0));   // (one way through, no early returns: written into every program that has fog, and Direct3D's compiler is slow with them)
+  float t0 = max((-B - q) / A, 0.0), t1 = max(min((q - B) / A, dist), t0);   // (past it, or not there yet: no way at all, nothing hidden)
   float I = (C + (B + A * t0 / 3.0) * t0) * t0 - (C + (B + A * t1 / 3.0) * t1) * t1;
   float y = max(uCamPos.y + dir.y * 0.5 * (t0 + t1) - uMistY.x, 0.0) * uMistY.y, x = I * uMist.w / (uMistY.z * (1.0 + y + y * y));   // (as high as the middle of the way; no exponentials: every pixel in the wood comes by here)
   float a = uMistY.z * x * inversesqrt(1.0 + x * x);
@@ -1426,7 +1424,7 @@ void main(){
     alb = mix(alb, cnd < 0.5 ? vec3(0.3, 0.2, 0.15) : vec3(0.17, 0.16, 0.14), (1.0 - smoothstep(0.42, 0.46, hf)) * 0.85);
     alb *= 1.0 - 0.3 * smoothstep(0.55, 0.85, nz) * step(0.5, cnd);
   } else if (mat == 1) {
-    if (an.y > 0.5) { alb = vec3(0.4, 0.18, 0.115) * (0.72 + 0.28 * sin(fract(fuv.x * 4.6 + floor(fuv.y * 3.4) * 0.5) * 3.14159)); cell = vec2(0.217, 0.294); dark = 0.3; } else alb = vec3(0.21, 0.175, 0.13);
+    if (an.y > 0.5) { alb = (vInfo > 9.5 ? vColor.rgb * 0.91 : vec3(0.4, 0.18, 0.115)) * (0.72 + 0.28 * sin(fract(fuv.x * 4.6 + floor(fuv.y * 3.4) * 0.5) * 3.14159)); cell = vec2(0.217, 0.294); dark = 0.3; } else alb = vec3(0.21, 0.175, 0.13);
   } else if (mat == 2) { alb = vec3(0.41, 0.3, 0.165); cell = vec2(40.0, max(lsz.y, 0.01) * 0.25); dark = 0.5; }
   else if (mat == 3) { if (uRound < 0.5) { cell = an.y > 0.5 ? vec2(0.62, 0.36) : vec2(0.62, 0.19); dark = 0.5; wide = 0.2; } alb = mix(vec3(0.44, 0.39, 0.28), vec3(0.3, 0.31, 0.22), step(0.7, nz)); spec = 0.012; gloss = 6.0; }
   else if (mat == 7) { outC = alb * 3.0; outA = 1.0; }

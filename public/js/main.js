@@ -1534,6 +1534,8 @@ function earlyLine() {
   setTimeout(earlyLine, 100);
 }
 let roadWorker;
+const jobsHeld = [];
+function restOfJobs() { for (const id of jobsHeld.splice(0)) roadWorker.postMessage({ op: 'rest', id }); }
 function startMapJobs(hash, bytes) {
   if (!hash || !bytes || mapJobs.has(hash) || typeof Worker === 'undefined') return;
   try { roadWorker ||= new Worker(pinned('/js/roadtex-worker.js'), { type: 'module' }); } catch { return; }
@@ -1546,7 +1548,10 @@ function startMapJobs(hash, bytes) {
   job.land.then((v) => { job.landed = v; });
   job.kind.then((v) => { if (v && renderer && !renderer.light && renderer.map) renderer.landAhead(v); });
   mapJobs.set(hash, job);
-  roadWorker.postMessage({ id: hash, bytes, base: fxBase(), water: WATER_LEVEL, looks: groundLooks(), edit: EDITOR || TOOL_PAGE });
+  // (the first picture's: the earth and the rock, which it's drawn without, wait till it's up - askCrags. A second and more of a core on a
+  // PC, which the browser wants for the shaders meanwhile)
+  const hold = !G.firstFrame && !TOOL_PAGE && !EDITOR; if (hold) jobsHeld.push(hash);
+  roadWorker.postMessage({ hold, id: hash, bytes, base: fxBase(), water: WATER_LEVEL, looks: groundLooks(), edit: EDITOR || TOOL_PAGE });
 }
 // (the grass's clumps: grass.js. Not in the tools: their maps' ground is brushed and built on)
 let grassJob = null, grassNo = 0;
@@ -9325,7 +9330,7 @@ function frameBody(now) {
   pm('render');
   if (G.firstStep?.over && !G.posterGone) posterOut();   // (the live picture is under it)
   if (!G.firstFrame) {
-    G.firstFrame = true; boot('first frame rendered');
+    G.firstFrame = true; boot('first frame rendered'); restOfJobs();
     askCrags(); askMud();
     if (G.firstStep) menuIn(); else posterOut();   // (restBehindPoster: the poster stays)
     if (G.firstProf === 1) {

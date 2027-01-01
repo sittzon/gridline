@@ -1,7 +1,7 @@
 // What of a map can be worked out off the main thread, on its file as it arrived, decoded here too: what the ground is drawn from
 // (groundwork.js), then the road texture (roadtex.js), then the ground under the minimap (mapimage.js), then the outcrops' rock
 // (crags.js), each sent back as it's done
-// (transferred). main.js starts it the moment the file is in.
+// (transferred). main.js starts it the moment the file is in. `hold`: the trenches' earth and the rock not before it's told (op 'rest')
 import { decodeMap } from '/shared/mapfile.js';
 import { fineGround, groundOf, pastSkirt, ringLoops } from '/shared/ground.js';
 import { CELL, TRENCH, trenchesOn } from '/shared/trenches.js';
@@ -34,7 +34,7 @@ function cragsKept(list, heightAt, map, edit) {
 // looks: each biome's snow, sand and islands (from the page: what a worker imports may import nothing more, fieldkit/server/static.js)
 // And after them, for as long as the map is played, which of the grass's cells have a clump (grass.js ask): what it needs of the last two maps
 // is kept. { id, op: 'grass', no, key, flags, plots, dens, want, T } -> { id, no, grass: { n, v } }, null for a map it doesn't have
-const kept = new Map();
+const kept = new Map(), held = new Map();
 let cells = null, cellsOf = null, room = new Float32Array(0);
 function grass({ id, key, flags, plots, dens, want, T }) {
   const M = kept.get(id); if (!M?.roads) return null;
@@ -46,6 +46,7 @@ function grass({ id, key, flags, plots, dens, want, T }) {
 }
 self.onmessage = ({ data }) => {
   const { id, bytes, base, water, looks } = data;
+  if (data.op === 'rest') { const rest = held.get(id); held.delete(id); rest?.(); return; }
   if (data.op === 'grass') { let g = null; try { g = grass(data); } catch { /* every cell drawn */ } self.postMessage({ id, no: data.no, grass: g }, g ? [g.v.buffer] : []); return; }
   let map = null, dug = null;
   const send = (key, make, give) => { let v = null; try { v = make(); } catch { /* the page's to do */ } self.postMessage({ id, key, v }, v ? give(v) : []); };
@@ -59,7 +60,10 @@ self.onmessage = ({ data }) => {
     return { S, v };
   }, (v) => [v.v.buffer]);
   send('picture', () => groundPixels(map, imageSize(map.size), { water, ...looks[map.biome] }), (v) => [v.buffer]);
-  send('mud', () => (dug ? mudOf(dug, fineGround(map.heights, map.size, map.res), CELL, TRENCH.deep, DRY[map.biome]) : null), (v) => [...v.lines, v.pools].flatMap((m) => [m.v.buffer, m.idx.buffer]));
-  send('crags', () => { const { heightAt } = groundOf(map.heights, map.size, map.res, null, [], map.skirt); return cragsKept(outcropsOn(map.outcrops, heightAt), heightAt, map, data.edit); },
-    (v) => v.flatMap((c) => [...c.levels, c.scree]).flatMap((m) => [m.v.buffer, m.idx.buffer]));
+  const rest = () => {
+    send('mud', () => (dug ? mudOf(dug, fineGround(map.heights, map.size, map.res), CELL, TRENCH.deep, DRY[map.biome]) : null), (v) => [...v.lines, v.pools].flatMap((m) => [m.v.buffer, m.idx.buffer]));
+    send('crags', () => { const { heightAt } = groundOf(map.heights, map.size, map.res, null, [], map.skirt); return cragsKept(outcropsOn(map.outcrops, heightAt), heightAt, map, data.edit); },
+      (v) => v.flatMap((c) => [...c.levels, c.scree]).flatMap((m) => [m.v.buffer, m.idx.buffer]));
+  };
+  if (data.hold) held.set(id, rest); else rest();
 };

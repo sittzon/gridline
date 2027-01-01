@@ -45,6 +45,13 @@ test('the worker’s ground is the live map’s, to the bit, on land and islands
     // (and the ground let down for its trenches, and their earth: shared/trenches.js)
     assert.deepEqual(land.verts, terrainVerts(map)); assert.deepEqual(mud, mudOf({ list: map.trenches, holes: map.shellHoles }, map.heightAt, CELL, TRENCH.deep));
   }
+  {   // (the first picture's map: the trenches' earth and the rock only once the page says so, and the same then)
+    const bytes = readSavedMap('map:opus-crossing').bytes, looks = { countryside: { snow: false, sand: false, islands: false } }, whole = work(bytes, looks), keys = () => sent.map((m) => m.key);
+    sent.length = 0; globalThis.self.onmessage({ data: { id: 'y', hold: true, bytes, base: 1024, water: 0, looks } });
+    assert.deepEqual(keys(), ['kind', 'land', 'roads', 'picture']);
+    sent.length = 0; for (const id of ['another', 'y', 'y']) globalThis.self.onmessage({ data: { op: 'rest', id } });
+    assert.deepEqual(keys(), ['mud', 'crags'], 'asked twice: made once'); for (const m of sent) { assert.equal(m.id, 'y'); assert.deepEqual(m.v, whole[m.key]); }
+  }
   const none = work(new Uint8Array(8), {});
   assert.deepEqual(none, { kind: null, land: null, roads: null, picture: null, mud: null, crags: null }, 'a file it can’t read: all of it left to the page');
 });

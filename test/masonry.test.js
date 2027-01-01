@@ -127,3 +127,8 @@ test("what lies against a house's wall blocks: every pair of them compared, by t
   }
   assert.ok(n > 5000, `${n} neighbours`);
 });
+
+test("a roof's own colour is known to both of Windows' box shaders: the first picture's simple one and the full one", async () => {
+  const { BOX_FS } = await import('../public/js/shaders.js'), at = BOX_FS.indexOf('#ifdef B_LITE'), lite = BOX_FS.slice(at, BOX_FS.indexOf('#else', at)), full = BOX_FS.slice(BOX_FS.indexOf('#else', at));
+  for (const [name, src] of [['simple', lite], ['full', full]]) assert.match(src, /vInfo > 9\.5[^;]*vColor\.rgb/, `the ${name} one: every roof the same red`);   // (they turned grey 40 s in)
+});
