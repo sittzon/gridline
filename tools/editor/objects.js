@@ -25,13 +25,14 @@ export function objectsOf(D, fixed) {
   const houseOf = new Int32Array(D.buildings.length).fill(-1);
   let house = null;
   for (const b of D.buildings) {
-    if (b.link) {   // (two houses joined up, shared/gen/joined.js: one thing with what joins them)
-      const [p, q] = b.link.map((i) => list[houseOf[i]]);
-      if (p !== q) { for (const i of q.lists.buildings) houseOf[i] = list.indexOf(p); p.lists.buildings.push(...q.lists.buildings); q.lists.buildings = []; p.label = 'Houses joined up'; }
+    if (b.link) {   // (two houses joined up, shared/gen/joined.js: one thing with what joins them - if they have one frame between them)
+      const same = b.link.every((i) => D.buildings[i].fr === b.fr), [p, q] = b.link.map((i) => list[houseOf[i]]);
+      if (p !== q && same) { for (const i of q.lists.buildings) houseOf[i] = list.indexOf(p); p.lists.buildings.push(...q.lists.buildings); q.lists.buildings = []; p.label = 'Houses joined up'; }
       houseOf[b.id] = list.indexOf(p); p.lists.buildings.push(b.id);
       continue;
     }
-    if (!b.look?.annex || !house) house = make('house', b.barn ? 'Barn' : b.lodge ? 'Lodge' : b.look?.hall ? 'Hall' : b.shop !== undefined ? 'Shop' : `${b.storeys}-storey house`);
+    if (b.row !== undefined && b.row !== b.id) { houseOf[b.id] = houseOf[b.row]; list[houseOf[b.row]].lists.buildings.push(b.id); continue; }   // (the row it's one of)
+    if (!b.look?.annex || !house) house = make('house', b.sort ? { row: 'Row of houses', inn: 'Inn', works: 'Workshop' }[b.sort] : b.barn ? 'Barn' : b.lodge ? 'Lodge' : b.look?.hall ? 'Hall' : b.shop !== undefined ? 'Shop' : `${b.storeys}-storey house`);
     houseOf[b.id] = list.indexOf(house);
     (house.lists.buildings ||= []).push(b.id);
   }
@@ -171,7 +172,7 @@ export function takeAway(D, objects, gone, keep = {}) {
         D.buildings = D.buildings.filter((b, i) => {
           if (to[i] < 0) return false;
           if (to[i] !== i && b.tiles === undefined) b.tiles = !b.barn && (i * 7919 % 3) === 0;   // its floor as it was
-          b.id = to[i]; if (b.link) b.link = b.link.map((h) => to[h]);
+          b.id = to[i]; if (b.link) b.link = b.link.map((h) => to[h]); if (b.row !== undefined) b.row = to[b.row];
           return true;
         });
         for (const b of D.boxes) if (b.building >= 0) b.building = to[b.building];

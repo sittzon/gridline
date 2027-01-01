@@ -2,6 +2,7 @@
 // context (ctx: the terrain, the roads and their spatial grid, placement checks, house builder, and the lists they
 // add to); they must stay deterministic and engine-independent like the rest of map generation.
 import { mulberry32, smoothstep, lerp, clamp, fbm } from '../../fieldkit/core/math.js';
+import { pickKinds } from './kinds.js';
 
 // The town: a village grown along its lanes rather than laid out: a paved square of overlapping round patches round
 // the flag, lanes winding out of it between the roads into town (themselves paved inside it), a back lane or two
@@ -10,7 +11,7 @@ import { mulberry32, smoothstep, lerp, clamp, fbm } from '../../fieldkit/core/ma
 // as old villages do; a seeded level's turn to face it (ctx.placeTurned). Fills ctx.streets ({ pts, half } paved polylines; a single point is a round patch of the square); returns the
 // town ({ flag, x, z, r, lamps, streets }). Own stream.
 export function buildTown(ctx, f, salt = 0) {   // (salt: a second or third settlement's own stream; the first's is as it always was)
-  const { seed, roads, heightAt, contourRoute, MAP_SIZE, PLAY_BOUND, ROAD_HALF, rgKey, roadGrid, roadDist, overlaps, placeHouse, pavedDist, streets, townKind, placeTurned } = ctx;
+  const { seed, roads, heightAt, contourRoute, MAP_SIZE, PLAY_BOUND, ROAD_HALF, rgKey, roadGrid, roadDist, overlaps, pavedDist, streets, townKind, again } = ctx;
   // a seeded shape's kind (levels.js): a village has no square and a dozen houses or so; a large town more lanes and
   // houses (its site is bigger too: placeTown); none - the town every map once had
   const village = townKind === 'village', large = townKind === 'large';
@@ -122,11 +123,17 @@ export function buildTown(ctx, f, salt = 0) {   // (salt: a second or third sett
     fronts.unshift({ pts: ring, half: 0, square: true });
   }
   const frontDist = (x, z) => Math.min(pavedDist(x, z), roadDist(x, z) - ROAD_HALF - 0.5);
+  // (every house is noted as it's laid, for the other kinds of building that take some of their places: below)
+  const laid = [], start = again?.mark(); let front = -1;
+  const note = (t, at, fn) => { if (!again) return fn(); laid.push({ t, front, ...at, ...again.record(fn) }); };
+  const QUARTER = [0, Math.PI, Math.PI / 2, -Math.PI / 2];   // (the turn that puts a door wall 0 where each of the four is)
+  const placeHouse = (x0, z0, w, d, y, plan, annex = null, fits = null) => note(plan.hall ? 'hall' : plan.shop ? 'shop' : 'house', { square: [x0, z0, w, d, y, plan, annex], cx: x0 + w / 2, cz: z0 + d / 2, yaw: QUARTER[plan.doorWall], w: plan.doorWall < 2 ? w : d, d: plan.doorWall < 2 ? d : w }, () => ctx.placeHouse(x0, z0, w, d, y, plan, annex, fits));
+  const placeTurned = ctx.placeTurned && ((hx, hz, w, d, y, plan, yaw) => note(plan.hall ? 'hall' : plan.shop ? 'shop' : 'house', { aslant: [hx, hz, w, d, y, plan, yaw], cx: hx, cz: hz, yaw, w, d }, () => ctx.placeTurned(hx, hz, w, d, y, plan, yaw)));
   // houses along every street, both sides
   let built = 0;
   const MAX = village ? 10 + Math.floor(tr() * 7) : large ? 62 : 40, YARD = village ? 3 : large ? 22 : 14;
   for (const st of fronts) for (const side of st.square ? [-1] : [-1, 1]) {
-    const P = st.pts, cum = [0];
+    const P = st.pts, cum = [0]; front++;
     for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
     const L = cum[cum.length - 1];
     for (let s = tr() * 3; s < L && built < MAX;) {
@@ -205,6 +212,7 @@ export function buildTown(ctx, f, salt = 0) {   // (salt: a second or third sett
       } else s += 1;
     }
   }
+  front = -1;
   // and behind the fronts, in the yards: cottages, sheds and workshops, wherever there's room
   for (let i = 0; i < 700 && built < MAX + YARD; i++) {
     const a = tr() * PI2, r = Math.sqrt(tr()) * (R + 1), hall = tr() < 0.3;
@@ -222,6 +230,22 @@ export function buildTown(ctx, f, salt = 0) {   // (salt: a second or third sett
     placeHouse(x0, z0, w, d, f.y, hall ? { doorWall, cond: cr < 0.4 ? 0 : cr < 0.85 ? 1 : 2, storeys: 1, hall: true, noPartition: true, chimney: false, roof: 'gable' }
       : { doorWall, cond: cr < 0.35 ? 0 : cr < 0.8 ? 1 : 2, storeys: tr() < 0.25 ? 2 : 1 });
     built++;
+  }
+  // a row of narrow houses, an inn, a workshop in the place of some of them (kinds.js): all of it taken up and laid again, the rest as it was
+  if (again) {
+    const kr = mulberry32((seed ^ 0x517cc1b7 ^ Math.imul(salt + 1, 0x2545f491)) >>> 0), had = start.buildings + laid.reduce((n, l) => n + l.nos.length, 0);
+    const picked = pickKinds(laid, { kind: village ? 'village' : large ? 'large' : 'town', R: kr, others: again.rects().slice(0, start.rects), flat: ctx.flatRoofs,
+      street: frontDist, free: (x, z) => frontDist(x, z) > 0.4 && Math.abs(heightAt(x, z) - f.y) < 0.7 && Math.hypot(x - cx, z - cz) <= R + 3 && Math.hypot(x - cx, z - cz) >= sq - 0.5 });
+    if (picked.length) {
+      again.back(start);
+      const by = new Map(picked.flatMap((p) => p.take.map((i, k) => [i, k ? null : p])));
+      laid.forEach((l, i) => {
+        const p = by.get(i);
+        if (p === undefined) again.replay(l, () => (l.square ? ctx.placeHouse(...l.square.slice(0, 6), l.got ? l.square[6] : null) : ctx.placeTurned(...l.aslant)));
+        else if (p) again.fresh(kr, 9000 + i * 8 + salt * 4000, () => { const put = () => again.placeKind(p.x0, p.z0, f.y, p.parts); if (p.yaw) again.turnedAs(p.cx, p.cz, p.yaw, put); else put(); });
+      });
+      again.done(had);
+    }
   }
   // street lamps along the lanes, on alternate sides
   town.lamps = [];

@@ -36,8 +36,9 @@ import { PassRest, reportUncaught } from './guard.js';
 import { RoomLight, STEP as ROOM_STEP, W as ROOM_W } from './roomlight.js';
 import { BEAMS, CONES, beamSteps, beamSun, openAir, houseNear, beamPlan, coneAir, conePlan, coneRect } from './beams.js';
 import { isRubble } from './ruins.js';
-import { TORN, brokenOf, fine, tearsOf, tornSides, wallColour, wallsOf } from './masonry.js';
-import { woodPlan, mistNow, woodFloor, cratered } from './wood.js';
+import { BRICK, TORN, brokenOf, fine, tearsOf, tornSides, wallColour, wallsOf } from './masonry.js';
+import { bare } from './kinds.js';
+import { woodPlan, mistNow, woodFloor, cratered, keepTrees } from './wood.js';
 import { WoodField, WOOD_PROGRAMS } from './woodfield.js';
 import { CragField, CRAG_PROGRAMS } from './cragfield.js';
 import { TrenchField, MUD_PROGRAMS } from './trenchfield.js';
@@ -892,7 +893,7 @@ function uploadMask(gl, tex, S, data) {
 }
 // a tree's instance into D at o, with `share` of its cards
 function putTree(D, o, t, share) {
-  D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15);   // (how burnt, in whole steps over the seed's fraction: TREE_VS)
+  D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15) + (t.kind || 0) * 16;   // (how burnt, in whole steps over the seed's fraction, and a detailed wood's kind over that: TREE_VS)
   D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fall > 0 ? t.fallDir : 1 - share;   // (a standing tree's last: the share of its cards left out)
 }
 export class Renderer {
@@ -1695,20 +1696,21 @@ export class Renderer {
     this.propSets = {};
 
     // each type has a near mesh, a low-card one (further off, and the shadow pass) and a picture of itself on two triangles (far off: bakeTrees)
+    // (geo: its vertices, or how many a detailed wood's has, which come out of a picture: woodfield.js)
     const foliageMesh = this.foliageMesh = (geo) => {
-        const vb = buf(geo), data = new Float32Array(TREE_STRIDE);
+        const own = typeof geo !== 'number', vb = own ? buf(geo) : null, data = new Float32Array(TREE_STRIDE), at = own ? 4 : 0;
         const over = (bytes) => {   // (a buffer of instances and the vertex array that draws them with this mesh)
           const vao = mkVAO();
-          gl.bindBuffer(gl.ARRAY_BUFFER, vb); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32);
+          if (own) { gl.bindBuffer(gl.ARRAY_BUFFER, vb); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32); }
           const ib = buf(bytes, gl.ARRAY_BUFFER, this.often);
-          attr(4, 4, TREE_STRIDE * 4, 0, 1); attr(5, 4, TREE_STRIDE * 4, 16, 1);
+          attr(at, 4, TREE_STRIDE * 4, 0, 1); attr(at + 1, 4, TREE_STRIDE * 4, 16, 1);
           gl.bindVertexArray(null);
           return { vao, ib };
         };
         // the shadow pass's instances in a buffer of their own (shadow, scount): culled into the one buffer, the
         // main pass's cull wrote over the instances the shadow pass had just drawn from - a tiled GPU's driver (Safari on
         // Metal) waits for those draws or copies the buffer, every frame
-        return { ...over(data.byteLength), over, shadow: { ...over(data.byteLength), over }, data, verts: geo.length / 10, count: 0, scount: 0 };
+        return { ...over(data.byteLength), over, shadow: { ...over(data.byteLength), over }, data, verts: own ? geo.length / 10 : geo, count: 0, scount: 0 };
     };
     // (low: a bush or a plant, drawn less far off; ref: the size its mesh is made for)
     this.foliage = [0, 1, 2, 3, 4, 5].map((type) => ({ type, low: type === 3, ref: FOLIAGE_REF[type], list: [], meshes: [0, 1, 2].map((lod) => foliageMesh(lod === 2 ? billboard(treeCard(type), type) : foliageGeometry(type, 7 + type, lod))) }));
@@ -1885,27 +1887,32 @@ export class Renderer {
     this.treeByBox = new Map(this.map.trees.map((t) => [t.boxId, t]));
     for (const group of this.foliage) group.list = [];
     this.planWood(); this.planCrags(); this.planMud();
-    for (const t of this.map.trees) (this.wood?.groupOf(t) || this.foliage[t.type]).list.push(t);
-    for (const t of this.map.skirt?.trees || []) (this.wood?.groupOf(t) || this.foliage[t.type]).list.push(t);   // (the land beyond the combat area: drawn, never hit)
-    for (const b of this.map.bushes) (this.wood?.groupOf(b) || this.foliage[3]).list.push(b);
-    for (const p of this.wood?.plan?.plants || []) this.wood.named(p.name)?.list.push(p);
-    for (const { list, meshes, ref } of this.foliage) {
+    // (a detailed wood's kind, if it's one: which, for its instance, and the size that one's made for)
+    const room = new Map(), put = (t, f, K) => {
+      const ref = K ? K.ref : f.ref; if (K) f = K.group;
+      f.list.push(t); t.kind = K ? K.i : 0;
+      t.sy = t.h / ref.h; t.sxz = t.sy * clamp(t.r / ref.r / t.sy, 0.75, 1.3);
+    };
+    for (const t of this.map.trees) put(t, this.foliage[t.type], this.wood?.kindOf(t));
+    for (const t of this.map.skirt?.trees || []) put(t, this.foliage[t.type], this.wood?.kindOf(t));   // (the land beyond the combat area: drawn, never hit)
+    for (const b of this.map.bushes) put(b, this.foliage[3], this.wood?.kindOf(b));
+    for (const p of this.wood?.plan?.plants || []) { const K = this.wood.named(p.name); if (K) put(p, null, K); }
+    for (const { list, meshes } of this.foliage) {
       for (const t of list) {
-        t.sy = t.h / ref.h;
-        t.sxz = t.sy * clamp(t.r / ref.r / t.sy, 0.75, 1.3);
         // every field the client gives a tree, in one order (knocked down: fallV, bounced; alight: fire; culled: near),
         // so each group has one or two shapes (skirt trees lack boxId) - added as they came, it had five, and
         // cullFoliageMain kept being thrown away for it ('wrong map')
         t.fallDir = 0; t.fallTarget = 0; t.fall = 0; t.burn = 0; t.fallV = 0; t.bounced = false; t.fire = null; t.near = false; t.level = 1; t.folSeen = -1; t.cell = null;
       }
-      for (const mesh of meshes) {
-        if (!mesh) continue;   // (a plant's picture: it has none)
-        mesh.count = 0; mesh.scount = 0;
-        if (mesh.data.length >= list.length * TREE_STRIDE) continue;
-        mesh.data = new Float32Array(list.length * TREE_STRIDE);
-        for (const b of [mesh.ib, mesh.shadow.ib]) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, mesh.data.byteLength, this.often); }
-      }
+      for (const m of meshes) if (m) room.set(m, (room.get(m) || 0) + list.length);   // (a plant has no picture; a detailed wood's groups share theirs)
     }
+    for (const [mesh, n] of room) {
+      mesh.count = 0; mesh.scount = 0;
+      if (mesh.data.length >= n * TREE_STRIDE) continue;
+      mesh.data = new Float32Array(n * TREE_STRIDE);
+      for (const b of [mesh.ib, mesh.shadow.ib]) { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, mesh.data.byteLength, this.often); }
+    }
+    this.folMeshes = [...room.keys()];
     this.falling.clear();
     this.bakeVegetation(); this.grassField?.dirty();
   }
@@ -2879,7 +2886,7 @@ export class Renderer {
   // Broken masonry (masonry.js: the houses in more detail). A wall block's torn sides ride in its colour's red (TORN)
   setTorn(L, id, visible) {
     const bld = this.map.buildings[this.map.boxes[id].building], w = bld && wallsOf(this.map, bld)?.byId.get(id); if (!w) return;
-    const o = id * BOX_STRIDE + 16, r = L.inst[o]; L.inst[o] = r - Math.floor(r / TORN) * TORN + TORN * tornSides(w, visible);
+    const o = id * BOX_STRIDE + 16, r = L.inst[o]; L.inst[o] = r - Math.floor(r / TORN) * TORN + TORN * (tornSides(w, visible) | (w.b.sort === 'works' ? BRICK : 0));
   }
   // What stands out from the tears and lies under them: a list a house, worked out again as its walls go, one house a frame, and once
   // more when what fell is down (RUBBLE_AFTER)
@@ -2968,7 +2975,9 @@ export class Renderer {
       if (b.chimney) data.set(b.cap ? [0.5, 0.48, 0.44, MAT.CONCRETE] : [0.5, 0.25, 0.16, MAT.STONE], o);   // brick stack, cast cap
       else if (b.kind === KIND.WALL && b.surface === 'fort') data.set([0.62, 0.48, 0.33, MAT.ADOBE], o);   // the fort's adobe
       else if (b.surface && BASE_LOOK[b.surface]) { const L = BASE_LOOK[b.surface]; data.set(L, o); if (L[3] === MAT.PAINT) data[n * BOX_STRIDE + 11] = 0.35; }   // a strike round's base (shared/gen/base.js)
-      else if (b.kind === KIND.WALL && bld && fine(map)) { data.set(wallColour(bld, true, map.biome), o); data[o + 3] = MAT.PLASTER; wallsOf(map, bld); }   // (a house in more detail: masonry.js)
+      else if (b.machine) { data.set([0.13, 0.19, 0.16, MAT.PAINT], o); data[n * BOX_STRIDE + 11] = 0.5; }   // a workshop's (kinds.js)
+      else if (b.kind === KIND.FLOOR && b.surface === 'stone') data.set([0.42, 0.4, 0.37, MAT.STONE], o);   // an inn's carriageway
+      else if (b.kind === KIND.WALL && bld && fine(map)) { data.set(bare(bld, wallColour(bld, true, map.biome)), o); data[o + 3] = MAT.PLASTER; wallsOf(map, bld); }   // (a house in more detail: masonry.js)
       else if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
       else if (b.kind === KIND.LANDMARK) {
         const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL], pylon: [0.7, 0.48, 0.08, MAT.METAL], bull: [0.5, 0.09, 0.07, MAT.METAL], derrick: [0.5, 0.16, 0.08, MAT.METAL], pipe: [0.36, 0.34, 0.3, MAT.METAL], tank: [0.7, 0.68, 0.62, MAT.METAL], fort: [0.56, 0.44, 0.31, MAT.STONE], fortstep: [0.6, 0.48, 0.34, MAT.STONE], post: [0.27, 0.2, 0.14, MAT.TIMBER] };   // post: a jetty's piles and bollards   // fort: the ruined fortress's rubble and steps   // derrick / pipe: the oil field's   // pylon / bull: the cable car's painted steel
@@ -4661,7 +4670,8 @@ export class Renderer {
     const treeCut = ring ? 1 : this.foliageCut(V, n, false, N, was[0] * 0.8), bushCut = ring ? 1 : this.foliageCut(V, n, true, Math.round(N * 0.5), was[1] * 0.8);
     if (nq && (treeCut < left[0] || bushCut < left[1])) { was[0] = treeCut; was[1] = bushCut; return this.cullFoliageMain(true); }
     was[0] = treeCut; was[1] = bushCut;
-    for (const f of this.foliage) for (const m of f.meshes) if (m) m.count = 0;
+    const meshes = this.folMeshes ||= [...new Set(this.foliage.flatMap((f) => f.meshes.filter(Boolean)))];   // (each once: groups may share them)
+    for (const m of meshes) m.count = 0;
     // (by the clock on the wall, not the game's: a benchmark holds that still; a slow frame no more than 50 ms of it. A
     // tree that wasn't in view the frame before has its mesh at once)
     const now = performance.now(), step = Math.min(50, now - (this.folAt || 0)) / TREE_SWAP;
@@ -4690,7 +4700,7 @@ export class Renderer {
       }
       m.count = o / TREE_STRIDE;
     }
-    for (const f of this.foliage) for (const m of f.meshes) if (m?.count) this.sendOver(m, m.data, m.count * TREE_STRIDE, m.data.byteLength);
+    for (const m of meshes) if (m.count) this.sendOver(m, m.data, m.count * TREE_STRIDE, m.data.byteLength);
   }
   // whether none of a cell's trees drawn in frame `at` was anything but a picture
   allFar(C, at) { for (const t of C.list) if (t.folSeen === at && t.level < 2) return false; return true; }
@@ -4712,9 +4722,10 @@ export class Renderer {
     const still = mode === 'still';   // (into the kept shadow map, lean: every tree and bush that can cast into the parts being drawn, castsNow)
     if (still) { cx = this.shadowC[0]; cz = this.shadowC[1]; R = this.shadowC[2] * 1.1; }
     const cam = this.cullPos || this.camPos;   // (cullPos: the eye culled from, which the editor's player camera parts from the one drawn from)
+    for (const m of this.folMeshes) m.scount = 0;
     for (const f of this.foliage) {
-      const [near, far] = f.meshes, D = far.data, bush = !still && f.low, reach = 45 * (1 + this.overhead * 1.5);
-      let o = 0;
+      const far = f.meshes[1], D = far.data, bush = !still && f.low, reach = 45 * (1 + this.overhead * 1.5);
+      let o = far.scount * TREE_STRIDE;   // (after another group's that shares it)
       for (const C of f.cellsOf === f.list ? f.cells : this.foliageCells(f)) {
         const ax = Math.abs(C.x - cx), az = Math.abs(C.z - cz);
         if (still ? !this.castsNow(C.x, C.y, C.z, C.r) : ax > R + C.r || az > R + C.r) continue;   // (a whole cell out of reach)
@@ -4734,9 +4745,9 @@ export class Renderer {
           o += TREE_STRIDE;
         }
       }
-      near.scount = 0; far.scount = o / TREE_STRIDE;
-      if (o) this.sendOver(far.shadow, D, o, D.byteLength);
+      far.scount = o / TREE_STRIDE;
     }
+    for (const m of this.folMeshes) if (m.scount) this.sendOver(m.shadow, m.data, m.scount * TREE_STRIDE, m.data.byteLength);
   }
   // A foliage group's trees in 32 m cells, each with a bounding sphere round its trees (a fallen tree reaches its
   // height out along the ground: the sphere takes that in), so culling tests a cell before its trees: worked out once
@@ -4816,11 +4827,11 @@ export class Renderer {
     const gl = this.gl, head = SH.withHead, made = makePrograms(gl, Object.fromEntries(WOOD_PROGRAMS.map((k) => [k, PROGRAMS[k]])), head);
     while (!Object.values(made).every((p) => p.ready())) { await new Promise(requestAnimationFrame); if (gl.isContextLost()) return false; }
     const W = new WoodField(this, D, this.foliageMesh, billboard);
-    W.pictures = this.bakePictures(made.treeWBake, W.groups.filter((g) => g.card).map((g) => ({ geo: g.near, card: g.card, row: g.row, set: (p) => W.setGroup(p, g) })), (p) => W.bind(p));
+    W.pictures = this.bakePictures(made.treeWBake, W.kinds.filter((k) => k.card).map((k) => ({ geo: k.near, card: k.card, row: k.row, set: (p) => W.setKind(p, k) })), (p) => W.bind(p));
     delete made.treeWBake; Object.assign(this.programs, made);
     W.shapes = this.woodLists();
     this.wood = W; this.foliage.push(...W.groups);
-    this.setFoliage(); this.shadowStaticDirty = true;
+    this.plantAgain();
     return true;
   }
   // which of the map's trees it takes and what lies on its floor (setFoliage); showWood(false): as it was without
@@ -4888,7 +4899,9 @@ export class Renderer {
       const list = C.list.filter((p) => !p.gone); return list.length ? [this.foliageCell(list)] : [];
     });
   }
-  showWood(on) { this.woodOff = !on; this.setFoliage(); this.shadowStaticDirty = true; }
+  showWood(on) { this.woodOff = !on; this.plantAgain(); }
+  // the trees in their groups again in the middle of a battle: those felled lie, those alight burn on
+  plantAgain() { keepTrees([...this.map.trees, ...this.map.bushes], this.falling, () => this.setFoliage()); this.shadowStaticDirty = true; }
   drawWood(p, shadow) {
     const P = this.programs, gl = this.gl, D = p === P.treeD, W = D ? P.treeWD : p === P.treeV ? P.treeWV : P.treeW;
     W.use();

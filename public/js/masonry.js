@@ -22,6 +22,7 @@ const LIMEWASH = [[0.8, 0.55, 0.3], [0.76, 0.42, 0.31], [0.82, 0.72, 0.5], [0.58
 export function wallColour(b, on, biome) {
   const t = b?.tint || [0.75, 0.72, 0.66], l = (t[0] + t[1] + t[2]) / 3;
   if (on && biome === 'desert' && !b.barn) { const k = 0.9 + 0.16 * hash(b.id, 5, 1), r = 0.97 + 0.06 * hash(b.id, 9, 2); return [(t[0] * 0.6 + l * 0.4) * 0.8 * k * r, (t[1] * 0.6 + l * 0.4) * 0.78 * k, (t[2] * 0.6 + l * 0.4) * 0.74 * k / r]; }
+  if (b?.sort === 'works') { const k = b.cond === 1 ? 0.82 : 1; return [0.52 * k, 0.33 * k, 0.24 * k]; }   // (bare brick)
   const L = WASH[biome] || (/^alpine/.test(biome) ? WASH.alpine : LIMEWASH);
   if (on && !b.barn) { const c = L[(b.id * 5 + 2) % L.length], k = b.cond === 2 ? 0.45 : b.cond === 1 ? 0.75 : 1; return c.map((v, i) => (v * k + t[i] * 0.8 * (1 - k)) * 0.95); }
   return [(t[0] * 0.6 + l * 0.4) * 0.8, (t[1] * 0.6 + l * 0.4) * 0.78, (t[2] * 0.6 + l * 0.4) * 0.74];

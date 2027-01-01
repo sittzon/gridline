@@ -2538,13 +2538,14 @@ void main(){
   float k = dot(A, vec3(0.3, 0.55, 0.15)) / dot(MEAN, vec3(0.3, 0.55, 0.15));
   float m1 = vnoise(wp.xz * 0.45 + 3.0), m2 = vnoise(wp.xz * 2.1 + wp.y * 1.3), m3 = vnoise(wp.xz * 7.3 + wp.y * 5.1);
   if (pool < 0.5 && vLook.a > 0.02 && vLook.a * 1.15 > m2 * 0.45 + m3 * 0.3 + h * 0.4) discard;   // (it runs out into the grass in patches, by its own clods)
+  if (pool + inside < 0.5 && under > 1.3 + (m2 - 0.5) * 0.6 && n0.y < 0.84 + (m1 - 0.5) * 0.08) discard;   // (nor up a steep side well out from the trench: that's the ground's own rock)
   vec3 dry = mix(vec3(0.165, 0.12, 0.078), vec3(0.235, 0.177, 0.118), smoothstep(0.25, 0.75, m1)), damp = vec3(0.115, 0.082, 0.052);
   float wet = clamp((1.0 - inside) * min(vLook.g, 0.14) * 6.0 + inside * 0.55 + under * inside * 0.25 + under * (1.0 - inside) * 0.12 + smoothstep(0.55, 0.3, h) * 0.45 + (m1 - 0.5) * 0.5 + uWet * 0.7, 0.0, 1.0);
   dry = mix(dry, vec3(0.42, 0.31, 0.19), uSand * 0.85); damp = mix(damp, vec3(0.27, 0.19, 0.115), uSand * 0.85);   // (the desert's: sand and hardpan)
   vec3 alb = mix(dry, damp, wet) * mix(1.0, clamp(k, 0.3, 1.8), 0.45) * (0.85 + 0.3 * m3);
   // trodden grass coming back over it further out
   float far = (1.0 - inside) * (1.0 - pool) * smoothstep(0.35, 0.85, under * 0.5 + (m2 - 0.5) * 0.7 + (m1 - 0.5) * 0.6);
-  alb = mix(alb, mix(vec3(0.085, 0.092, 0.035), vec3(0.15, 0.145, 0.06), m3) * mix(0.8, 1.2, h), far * 0.75 * (1.0 - uSand));
+  alb = mix(alb, mix(vec3(0.085, 0.092, 0.035), vec3(0.15, 0.145, 0.06), m3) * mix(0.8, 1.2, h), far * 0.75 * (1.0 - uSand) * (1.0 - uSnow));
   float drift = 0.0;
   if (uSand > 0.0) {   // the desert's sand blown back over it, more further out, as it lies on the ground round it (TERRAIN_FS: sandAmt, sandC)
     float n2 = vnoise(wp.xz * 0.7), sl = 1.0 - n0.y;
@@ -2556,14 +2557,21 @@ void main(){
   float ao = vLook.r, spec = mix(0.05, 0.5, wet * wet), gloss = mix(12.0, 60.0, wet);
   // wet lying in the hollows of the floor and the spoil: the scan's own low places, smooth and mirroring the sky
   float lie = max(pool, smoothstep(0.42, 0.3, h + (m2 - 0.5) * 0.25 - inside * 0.05) * smoothstep(0.8, 0.95, n0.y) * wet);
+  float snow = 0.0;
+  if (uSnow > 0.0) {   // snow as it lies on the ground round it (TERRAIN_FS: its colour, its light), over the wet too; bare earth down a shell hole's sides and crumbs of it along a trench's lip
+    float e = vLook.g + (h - 0.5) * 0.3 + (m2 - 0.5) * 0.14, side = step(vLook.g, 0.5) * smoothstep(0.1, 0.26, e) * (1.0 - smoothstep(0.33, 0.41, vLook.g) * 0.8);
+    float crumb = (1.0 - inside) * smoothstep(0.58, 0.72, h + (m3 - 0.5) * 0.3) * smoothstep(0.22, 0.0, under + (m2 - 0.5) * 0.2);
+    snow = uSnow * smoothstep(0.6, 0.85, n0.y + (m2 - 0.5) * 0.3) * (1.0 - 0.85 * side) * (1.0 - 0.75 * crumb); lie *= 1.0 - snow;
+  }
   vec3 v = normalize(uCamPos - wp);
   vec3 pn = normalize(vec3((vnoise(wp.xz * 3.0 + uDrift.xz * 0.5) - 0.5) * 0.05, 1.0, (vnoise(wp.zx * 3.0 - uDrift.xz * 0.4) - 0.5) * 0.05));
   n = normalize(mix(n, pn, lie)); alb = mix(alb, vec3(0.075, 0.056, 0.036), lie * mix(0.8, 1.0, pool)); spec *= 1.0 - lie * 0.5;
-  if (uSnow > 0.0) {   // (a shell hole's bowl is thrown-up earth on the snow, more of it bare)
-    float cap = uSnow * smoothstep(0.6, 0.85, n0.y + (m2 - 0.5) * 0.3) * (1.0 - lie) * (1.0 - 0.85 * smoothstep(0.02, 0.3, vLook.g + (m3 - 0.5) * 0.12 + (m2 - 0.5) * 0.2) * step(vLook.g, 0.5));
-    alb = mix(alb, vec3(0.5, 0.52, 0.56), cap); spec *= 1.0 - cap; n = normalize(mix(n, n0, cap * 0.6));
+  if (snow > 0.0) {
+    alb = mix(alb, mix(vec3(0.5, 0.53, 0.58), vec3(0.62, 0.635, 0.66), smoothstep(0.25, 0.8, vnoise(wp.xz * 0.035 + 11.0) * 0.6 + vnoise(wp.xz * 0.21) * 0.4)) * mix(0.9, 1.06, smoothstep(0.2, 0.6, h)), snow);
+    spec = mix(spec, 0.1, snow); gloss = mix(gloss, 30.0, snow); n = normalize(mix(n, n0, snow * 0.6)); ao = mix(ao, 1.0, snow * (1.0 - inside) * 0.8);
   }
-  vec3 c = shadeSh(alb * (0.75 + 0.25 * ao), n, wp, spec, gloss, ao, shadowAt(wp + n0 * 0.05, n0));
+  float sun = shadowAt(wp + n0 * 0.05, n0);
+  vec3 c = snowLitSh(shadeSh(alb * (0.75 + 0.25 * ao), n, wp, spec, gloss, ao, sun), alb, n, wp, snow, wp.xz, sun);
   float fr = 0.03 + 0.05 * pool + 0.92 * pow(1.0 - clamp(dot(v, n), 0.0, 1.0), 5.0);
   c = mix(c, skyColor(reflect(-v, n)) * mix(0.55, 1.0, ao), lie * fr * 0.85);
   outColor = vec4(fog(lodTint(c), wp), 1.0);
@@ -2589,12 +2597,24 @@ export const TREE_UP = 0.7;
 export const TREE_VS = /* glsl */ `
 #define SIN_UP ${Math.sin(TREE_UP).toFixed(5)}
 #define COS_UP ${Math.cos(TREE_UP).toFixed(5)}
+#if defined(WOOD) && !defined(BAKE)
+// a detailed wood's (woodfield.js): every kind in one draw, its vertices out of a picture by the kind its instance names (over how burnt, 16 a kind)
+#define KINDS
+layout(location=0) in vec4 iPos;
+layout(location=1) in vec4 iScale;
+uniform highp sampler2D uMeshT;   // three texels a vertex: place and part, normal and openness, uv
+uniform ivec2 uMesh;   // where kind 0's would begin, how many each has
+uniform vec3 uKinds[48];   // by kind: its leaves' two colours, its bark
+flat out vec3 vLeafA; flat out vec3 vLeafB; flat out vec3 vBark;
+vec3 aPos, aNormal; vec2 aUV, aPart;
+#else
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec2 aUV;
 layout(location=3) in vec2 aPart;    // part, ao
 layout(location=4) in vec4 iPos;     // x,y,z, seed (fraction) + how burnt (whole part: 0..15, wildfire in main.js)
 layout(location=5) in vec4 iScale;   // uniform scale, xz scale, fall angle, fall dir (standing, fall angle 0: the share of its cards left out)
+#endif
 uniform mat4 uViewProj;
 uniform float uTime;
 uniform vec4 uWind;
@@ -2646,6 +2666,12 @@ vec3 treeAt(float tm, vec4 wd, out vec3 n){
 }
 void main(){
   float seed = fract(iPos.w), burn = floor(iPos.w) / 15.0; vec3 n;
+#ifdef KINDS
+  int kind = int(iPos.w) >> 4, v = uMesh.x + kind * uMesh.y + gl_VertexID; ivec2 at = ivec2((v & 255) * 3, v >> 8);
+  vec4 m0 = texelFetch(uMeshT, at, 0), m1 = texelFetch(uMeshT, at + ivec2(1, 0), 0);
+  aPos = m0.xyz; aNormal = m1.xyz; aPart = vec2(m0.w, m1.w); aUV = texelFetch(uMeshT, at + ivec2(2, 0), 0).xy;
+  burn = float(int(iPos.w) & 15) / 15.0; vLeafA = uKinds[kind * 3]; vLeafB = uKinds[kind * 3 + 1]; vBark = uKinds[kind * 3 + 2];
+#endif
 #if !defined(BAKE)
   if (aPart.x > 3.5) {   // a picture of a tree (renderer.js bakeTrees, billboard), upright and turned to the camera
     vec3 mid = iPos.xyz + vec3(0.0, aNormal.y * iScale.x, 0.0), to = uCamPos - mid;
@@ -2675,8 +2701,16 @@ void main(){
 export const TREE_FS = /* glsl */ `
 ${COMMON}
 centroid in vec3 vWorld; centroid in vec3 vNormal; centroid in vec2 vUV; in float vPart; in float vSeed; centroid in float vAO; in float vBurn;
+#if defined(WOOD) && !defined(BAKE)   // (by its kind, TREE_VS)
+flat in vec3 vLeafA; flat in vec3 vLeafB; flat in vec3 vBark;
+#define uLeafColor vLeafA
+#define uLeafColor2 vLeafB
+#define uBark vBark
+#else
 uniform vec3 uLeafColor;
 uniform vec3 uLeafColor2;
+uniform vec3 uBark;   // (a detailed wood's) the layer, how steep its relief is across and up
+#endif
 #ifdef BAKE
 uniform vec3 uBakeR, uBakeU, uBakeF; uniform float uBakeN;
 #endif
@@ -2689,7 +2723,6 @@ uniform sampler2D uLeafTex; // baked atlas (renderer.bakeLeafAtlas): 4 sprays (r
 // any needle spray), 1 the birch's, 2 the acacia's
 #ifdef WOOD
 uniform highp sampler2DArray uBarkT;   // (woodfield.js) bark, a layer a kind: its colour, its height
-uniform vec3 uBark;   // the layer, how steep its relief is across and up
 uniform vec4 uCover[32];   // (wood-files.js) by tile and mip level: what its coverage is multiplied by, so as much of a spray shows as close by
 float coverAt(int i){ return uCover[i >> 2][i & 3]; }
 #endif

@@ -15,6 +15,7 @@ import { BASE_MAPS, SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, s
 import { checkMap, LIMITS } from '../../server/mapcheck.js';
 import { openBase, upToDate, applyOp, compile, readEdits, Refused, OWNER, roadFit, streetFit, baseHouse, baseWidth, baseBreadth, TIGHT } from './model.js';
 import { CATALOGUE, catalogueHouse, shapeOf, homeOf } from './houses.js';
+import { joinedTo } from './joins.js';
 import { MARKS, CELL as MARK_CELL, catalogueMark } from './marks.js';
 import { MOVES, pivotOf } from './things.js';
 import { PIECES, STEP as PIECE_STEP, pieceOf, rectOfPiece } from './pieces.js';
@@ -330,6 +331,7 @@ function ownersOf(base, edits, D) {
     const part = !base0 && added?.house && catalogueHouse(added.house, added.seed, D.biome), home = base0 ?? (added?.copy ? baseHouse(base, added.copy).shape : part && shapeOf(part.buildings, part.boxes));   // (one placed here: as the catalogue builds it, or its original stood)
     if (home) { o.pivot = [home.px, home.pz]; Object.assign(o, homeOf(home)); }
     else { o.pivot = null; }
+    const mates = joinedTo(edits.joins, o.uid); if (mates.size > 1) { mates.delete(o.uid); o.joined = [...mates]; }
     o.move = { step: 1, turns: true, free: true };   // (free: any angle, in whole degrees - the others turn by quarters)
   }
   for (const o of info) {   // a catalogue landmark: whole cells, no turning; its reach as the catalogue builds it
@@ -413,6 +415,8 @@ function describe(op) {
   if (op.kind === 'mark') return `new ${MARKS[op.mark]?.name.toLowerCase() ?? 'landmark'}`;
   if (op.do === 'firm') return op.firm ? 'unbreakable bridge' : 'breakable bridge';
   if (op.do === 'width') return op.road !== undefined ? 'road width' : 'bridge width';
+  if (op.do === 'join' || op.do === 'bring') return 'join houses';
+  if (op.do === 'apart') return 'take houses apart';
   if (op.do === 'length') return 'size';
   if (op.do === 'shape') return 'another shape';
   if (op.do === 'crates') return 'own ammo crates back';

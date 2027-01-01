@@ -13,6 +13,7 @@ import { inverse, buildingTo, doorTo, boxTo, matrixTo } from '/shared/placed.js'
 import { turnInstance } from '/shared/frames.js';
 import { fine, wallColour } from './masonry.js';
 import { fineTrim, stoneOf } from './trim.js';
+import { bare } from './kinds.js';
 
 const ROWS = [[0, 1.0], [1.0, 2.2], [2.2, 3.2], [3.2, 4.2], [4.2, 5.4], [5.4, 6.4], [6.4, 7.4], [7.4, 8.6], [8.6, 9.6]];
 const SHUTTER_COLS = [[0.17, 0.3, 0.2], [0.17, 0.26, 0.38], [0.36, 0.23, 0.13], [0.36, 0.4, 0.34], [0.45, 0.15, 0.1]];
@@ -139,7 +140,7 @@ function houseDetailAt(map) {
         }
       }
     }
-    if (more) fineTrim(out, map, b, { slab, beam, boxAt, inside, faces, facePt, walls, blockAt, nice, ruin, look, shutter: sh, caps: map.caps?.get(b.id), ground: map.ground });
+    if (more) fineTrim(out, map, b, { slab, beam, boxAt, inside, faces, facePt, walls, blockAt, nice, ruin, look, shutter: sh, caps: map.caps?.get(b.id), ground: map.ground, wallCol });
     else for (const [wi, a0, a1, row] of b.winSpans || []) {
       if (wi === b.shop && row === 1) continue;   // the shop window: under its awning, no sills or shutters
       if (b.barn && row === 4) continue;           // the hay door has its own leaf
@@ -203,17 +204,18 @@ function houseDetailAt(map) {
         if (r.ghost || r.chimney) continue;
         const yr = r.max[1];
         for (const [wi, a0, a1] of faces(r, 0.0)) {
-          slab([id], wi, a0 - (Math.abs(a0 - (wi < 2 ? x0 : z0)) < EPS ? 0.04 : 0), a1 + (Math.abs(a1 - (wi < 2 ? x1 : z1)) < EPS ? 0.04 : 0), r.min[1] - 0.02, yr + 0.42, -0.24, 0.04, wallCol, MAT.PLASTER, ((b.cond ?? 1) + 1) * 1000 + y0);
+          slab([id], wi, a0 - (Math.abs(a0 - (wi < 2 ? x0 : z0)) < EPS ? 0.04 : 0), a1 + (Math.abs(a1 - (wi < 2 ? x1 : z1)) < EPS ? 0.04 : 0), r.min[1] - 0.02, yr + 0.42, -0.24, 0.04, bare(b, wallCol), MAT.PLASTER, ((b.cond ?? 1) + 1) * 1000 + y0);
           slab([id], wi, a0 - (Math.abs(a0 - (wi < 2 ? x0 : z0)) < EPS ? 0.1 : 0), a1 + (Math.abs(a1 - (wi < 2 ? x1 : z1)) < EPS ? 0.1 : 0), yr + 0.42, yr + 0.5, -0.28, 0.1, more ? stoneOf(b) : DRESSED, more ? MAT.RUIN : MAT.CONCRETE, more ? 3 : 0);
         }
       }
     }
     // pitched roofs: gutters along the eaves (and round hipped ends), a downpipe at two corners
     if (b.gable && !ruin) {
-      const g = b.gable, at = (u, v) => (g.alongX ? [u, v] : [v, u]);
+      const g = b.gable, at = (u, v) => (g.alongX ? [u, v] : [v, u]), party = (sd) => !g.alongX && b.party?.includes(sd < 0 ? 2 : 3);
       for (const s of b.gables) {
         const u0 = s.u0 - (s.end < 0 ? 0.3 : 0), u1 = s.u1 + (s.end > 0 ? 0.3 : 0);
         for (const sd of [-1, 1]) {
+          if (party(sd)) continue;
           const v = g.c + sd * (g.span / 2 + 0.4), [xa, za] = at(u0, v - 0.06), [xb, zb] = at(u1, v + 0.06);
           boxAt([s.lo], xa, g.y - 0.14, za, xb, g.y - 0.04, zb, IRON, MAT.METAL);
         }
@@ -224,6 +226,7 @@ function houseDetailAt(map) {
         boxAt([s.lo], xa, g.y - 0.14, za, xb, g.y - 0.04, zb, IRON, MAT.METAL);
       }
       for (const [k, sd] of [[0, -1], [b.gables.length - 1, 1]]) {
+        if (party(sd)) continue;
         const s = b.gables[k], u = k === 0 ? g.a0 + 0.2 : g.a1 - 0.2;
         const corner = blockAt(...(g.alongX ? [u, y0 + 0.5, g.c + sd * (g.span / 2 - 0.1)] : [g.c + sd * (g.span / 2 - 0.1), y0 + 0.5, u]));
         const deps = corner >= 0 ? [s.lo, corner] : [s.lo];

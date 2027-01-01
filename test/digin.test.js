@@ -20,7 +20,7 @@ test('its turns are the level editor\'s, whole degrees both ways', () => { for (
 test('none on a map without a seeded shape', () => { const D = generateMap(1337); assert.equal(D.earthworks, undefined); assert.equal(D.outcrops, undefined); });
 
 for (const seed of [3, 6, 10, 24, 73]) test(`map ${seed}: dug in`, () => {
-  const D = generateMap(seed), bare = generateMap(seed, { dug: false, joined: true }), m = liveMap(decodeMap(encodeMap(D))), T = m.trenches;
+  const D = generateMap(seed), bare = generateMap(seed, { dug: false, joined: true, kinds: true }), m = liveMap(decodeMap(encodeMap(D))), T = m.trenches;
   assert.equal(checkMap(() => decodeMap(encodeMap({ ...D, level: 'map:t', name: 'T', saved: { version: SAVED_VERSION, respawn: null } })), 'map:t'), null);
   assert.deepEqual(encodeMap(D), encodeMap(generateMap(seed)));   // (the same every time)
   assert.ok(T.length >= 2 && D.outcrops.length <= DIG.rocks[D.size] && D.earthworks.holes.length <= DIG.holes[D.size]);

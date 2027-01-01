@@ -6,6 +6,7 @@ import { MAT, BOX_STRIDE } from './renderer.js';
 import { mat4 } from '/fieldkit/core/math.js';
 import { DOOR_W, DOOR_H } from '/shared/map.js';
 import { ROWS } from './masonry.js';
+import { gableFront, kindTrim } from './kinds.js';
 
 const STONES = [[0.74, 0.68, 0.56], [0.62, 0.58, 0.5], [0.7, 0.55, 0.42], [0.72, 0.7, 0.65]], CUT = 3;   // (CUT: the stone shader's cut stone, BOX_FS)
 const TIMBER = [0.2, 0.14, 0.09], IRON = [0.09, 0.09, 0.09], POT = [0.5, 0.25, 0.16], EPS = 1e-3;
@@ -22,6 +23,7 @@ function street(b, h, { slab, beam, raw, stone, facePt, inside, map, y0, x0, z0,
   const free = (wi, a, z) => !doors.some(([w, p, q]) => w === wi && z > p && a < q);
   const windowed = (wi, a, z, ya, yb) => (b.winSpans || []).some(([w, p, q, r]) => w === wi && z > p - 0.75 && a < q + 0.75 && yb > y0 + ROWS[r][0] - 0.3 && ya < y0 + ROWS[r][1] + 0.35);
   for (let wi = 0; wi < 4; wi++) {
+    if (b.party?.includes(wi)) continue;   // (the next house in the row stands against it)
     const lo = wi < 2 ? x0 : z0, hi = wi < 2 ? x1 : z1, r = (k) => rnd(b.id * 4.1 + wi, k * 1.37 + 0.5), foot = (a, o) => { const p = facePt(wi, a, 0, o); return h.ground(p[0], p[2]); };
     for (let a = lo + 0.2, k = 0; a < hi - 0.1; a += 0.35 + 1.1 * r(k), k++) {   // stones and crumbs of render
       if (!free(wi, a, a)) continue;
@@ -52,7 +54,7 @@ function street(b, h, { slab, beam, raw, stone, facePt, inside, map, y0, x0, z0,
       for (let q = 0; q < 3; q++) slab([id2], wi, t + 0.05, t + 0.39 - 0.12 * r(q + i), y + 0.15 - q * 0.045, y + 0.17 - q * 0.045, 0, 0.0075, [0.2, 0.18, 0.15], MAT.RUIN, CUT);
     }
   }
-  if (h.nice) for (const [wi, a0, a1, row] of b.winSpans || []) {   // a box of flowers on the sill, no higher than its plants are
+  if (h.nice && b.sort !== 'works') for (const [wi, a0, a1, row] of b.winSpans || []) {   // a box of flowers on the sill, no higher than its plants are
     if ((wi === b.shop && row === 1) || rnd(a0 + b.id, row + wi) > 0.38) continue;
     const y = y0 + ROWS[row][0] + 0.012, am = (a0 + a1) / 2, w = Math.min(1.1, a1 - a0) / 2 - 0.06, id = inside(wi, am, y - 0.1), c = BLOOM[(b.id + row) % 4];
     if (id < 0) continue;
@@ -66,7 +68,7 @@ function street(b, h, { slab, beam, raw, stone, facePt, inside, map, y0, x0, z0,
 const shadeOf = (c, k) => c.map((v) => v * (0.75 + 0.45 * k));
 
 export function fineTrim(out, map, b, h) {
-  const { x0, z0, x1, z1, y0 } = b, { slab, beam, boxAt, inside, faces, facePt, walls, blockAt, nice, ruin, look, shutter } = h;
+  const { x0, z0, x1, z1, y0 } = b, { slab, beam, boxAt, inside, faces, facePt, walls, blockAt, nice, ruin, look, shutter } = h, works = b.sort === 'works';
   const H = (b.storeys || 1) * 3.2, m = mat4.create(), col = stoneOf(b), S = BOX_STRIDE;
   const shade = (c, k) => c.map((v) => v * (0.84 + 0.26 * k));
   const raw = (deps, x, y, z, yaw, pitch, sx, sy, sz, c, mat, info = 0, tx = 0, ty = 0) => {
@@ -129,7 +131,7 @@ export function fineTrim(out, map, b, h) {
   };
   for (const [wi, a0, a1, row] of b.winSpans || []) {
     if (wi === b.shop && row === 1) continue;
-    const ya = y0 + ROWS[row][0], yb = y0 + ROWS[row][1], am = (a0 + a1) / 2, ow = nice ? Math.min(1.1, a1 - a0) : a1 - a0, o0 = am - ow / 2, o1 = am + ow / 2;
+    const ya = y0 + ROWS[row][0], yb = y0 + ROWS[row][1], am = (a0 + a1) / 2, ow = nice && !works ? Math.min(1.1, a1 - a0) : a1 - a0, o0 = am - ow / 2, o1 = am + ow / 2;
     const below = inside(wi, am, ya - 0.1);
     if (below >= 0 && !gone(lost * 0.6, am, ya)) {
       stone([below], wi, o0 - 0.2, o1 + 0.2, ya - 0.1, ya + 0.012, -0.03, 0.15, 0);
@@ -190,22 +192,25 @@ export function fineTrim(out, map, b, h) {
     }
   }
   if (!ruin) street(b, h, { slab, beam, raw, stone, facePt, inside, map, y0, x0, z0, x1, z1 });
+  if (b.sort) kindTrim(map, b, { slab, beam, boxAt, raw, stone, inside, facePt, jambs, boxes: map.boxes, wallCol: h.wallCol, stoneCol: col, tile: TILE_COLS[b.gable?.colour ?? 0] });
   if (!b.gable || ruin) return;
 
   // the roof's edges
   const g = b.gable, half = g.span / 2 + 0.35, rise = g.rise + 0.12, at = (u, y, v) => (g.alongX ? [u, y, g.c + v] : [g.c + v, y, u]), U = g.alongX ? [1, 0, 0] : [0, 0, 1];
   const tile = TILE_COLS[g.colour], len = Math.hypot(half, rise), cv = half / len, cy = rise / len, tiles = b.cond === 1 ? 0.1 : 0.015;
-  const lo = g.hip ? g.a0 + g.span / 2 : g.a0 - 0.3, hi = g.hip ? g.a1 - g.span / 2 : g.a1 + 0.3;
+  const lo = g.hip ? g.a0 + g.span / 2 : g.a0 - gableFront(b), hi = g.hip ? g.a1 - g.span / 2 : g.a1 + 0.3;
+  const front = gableFront(b);
   for (const s of b.gables) {
-    const u0 = s.u0 - (s.end < 0 ? 0.3 : 0), u1 = s.u1 + (s.end > 0 ? 0.3 : 0);
+    const u0 = s.u0 - (s.end < 0 ? front : 0), u1 = s.u1 + (s.end > 0 ? 0.3 : 0);
     for (const sd of [-1, 1]) {
+      if (!g.alongX && b.party?.includes(sd < 0 ? 2 : 3)) continue;   // (it runs into the next house's wall, or its roof)
       for (let u = Math.ceil(u0 / 0.27) * 0.27; u < u1 - 0.1; u += 0.27) {   // the lowest course, tile by tile
         const r = rnd(u * 2.1 + sd, b.id); if (r < tiles) continue;
         const e = 0.05 + 0.03 * rnd(u, sd) + (r < tiles * 2 ? 0.08 : 0), y = g.y + 0.012 + 0.012 * r, p = (k) => at(u + 0.13, y + cy * k, sd * (half - cv * k));
         beam([s.lo], p(-e), p(0.3), 0.245, 0.04, shade(tile, r), MAT.ROOF, U, 10 + b.cond);
       }
       for (let u = Math.ceil(u0 / 0.52) * 0.52 + 0.1; u < u1 - 0.1; u += 0.52) beam([s.lo], at(u, g.y - 0.07, sd * (g.span / 2 - 0.02)), at(u, g.y - 0.09, sd * (g.span / 2 + 0.31)), 0.09, 0.11, TIMBER, MAT.TIMBER, U);   // rafter ends
-      if (s.end && !g.hip) { const u = s.end < 0 ? g.a0 - 0.31 : g.a1 + 0.31; beam([s.lo, s.hi], at(u, g.y - 0.07, sd * half), at(u, g.y + rise - 0.07, 0), 0.045, 0.2, TIMBER, MAT.TIMBER, U); }   // barge boards
+      if (s.end && !g.hip && !(s.end < 0 && front < -0.1)) { const u = s.end < 0 ? g.a0 - Math.max(front, 0.02) - 0.01 : g.a1 + 0.31; beam([s.lo, s.hi], at(u, g.y - 0.07, sd * half), at(u, g.y + rise - 0.07, 0), 0.045, 0.2, TIMBER, MAT.TIMBER, U); }   // barge boards
     }
     for (let u = Math.max(lo, Math.ceil(u0 / 0.36) * 0.36); u < Math.min(hi, u1) - 0.08; u += 0.36) {   // ridge tiles, each over the end of the last
       const r = rnd(u, b.id + 9); if (r < tiles) continue;

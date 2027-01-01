@@ -157,6 +157,27 @@ test('trenches: the earth as it\'s drawn faces out, lies on what\'s solid, and i
   }
 });
 
+test('trenches: boards lie on the earth from end to end, no post stands in a stairway, and no water in the snow or the sand', async () => {
+  const { DRY, pools } = await import('../public/js/trenchmesh.js');
+  for (const t of map.trenches) {
+    let boards = 0; const ups = t.plan.filter((r) => r[4] === 'up');
+    writeTrench({ box: (m, x, y, z, sx, sy, sz) => {
+      const [u, v] = inTrench(t, m[12], m[14]), r = ups.find((q) => u > q[0] - 0.02 && u < q[2] + 0.02 && v > q[1] - 0.02 && v < q[3] + 0.02); if (!r) return;
+      if (sy > 0.3 && sx < 0.12 && sz < 0.12) { const out = Math.abs((r[5] ? v : u) - r[(r[6] > 0 ? 2 : 0) + r[5]]), mid = Math.abs(r[5] ? u - (r[0] + r[2]) / 2 : v - (r[1] + r[3]) / 2); assert.ok(out > 0.2 || mid > 0.3, 'a post in the middle of the top step'); }
+      if (sy !== 0.05 || sx < 0.8) return;
+      boards++; for (const k of [-0.42, 0.42]) { const [a, b] = inTrench(t, m[12] + m[0] * sx * k, m[14] + m[2] * sx * k), at = t.at(a, b); if (at !== null) assert.ok(Math.abs(m[13] + m[1] * sx * k - at) < 0.09, `an end ${(m[13] + m[1] * sx * k - at).toFixed(2)} m off the step`); }
+    } }, t, 0, { WOOD: 2, TIMBER: 2, SANDBAG: 1 }, 0);
+    assert.ok(boards >= ups.length * 4, `${boards} boards`);
+  }
+  assert.ok(DRY.alpineWinter && DRY.desert && !DRY.countryside);
+  const water = (dry) => { const P = pools(map.shellHoles, map.heightAt, dry), U = new Uint8Array(P.v.buffer); let n = 0; for (let i = 0; i < P.v.length; i += 5) n += U[i * 4 + 17] === 255; return n; };
+  assert.equal(water(true), 0); assert.ok(water(false) >= map.shellHoles.length * 21);
+  // (the holes' earth over the ground wherever a face of it lies, or the old ground shows through)
+  const P = pools(map.shellHoles, map.heightAt, true), F = new Float32Array(P.v.buffer); let under = 0, n = 0;
+  for (let i = 0; i < P.idx.length; i += 3) { const q = [0, 1, 2].map((k) => P.idx[i + k] * 5), at = (c) => (F[q[0] + c] + F[q[1] + c] + F[q[2] + c]) / 3; n++; if (at(1) < map.heightAt(at(0), at(2)) - 0.005) under++; }
+  assert.ok(under < n * 0.002, `${under} of ${n} faces under the ground`);
+});
+
 // ---- joined ----
 function facesOut(M) {
   for (const q of M.lines) { const F = new Float32Array(q.v.buffer), I = new Int8Array(q.v.buffer);

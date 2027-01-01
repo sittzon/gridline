@@ -197,3 +197,13 @@ export function mistNow(plan, E, eye, on = true, out = { a: [0, 0, 0, 0], b: [0,
   b[0] = W.floor; b[1] = 1 / MIST.high; b[2] = MIST.cap; b[3] = 0;
   return out;
 }
+
+// setFoliage stands every tree up, unburnt; the wood's files come down in the middle of a battle. What had befallen each is kept over make():
+// felled or falling (falling: the set of those on their way down, which make() empties), charred or alight. Without it the trees shot down
+// stood again on the screen, with nothing there to hit, and one alight had lost its fire, which main.js's wildfire reads every frame
+export function keepTrees(trees, falling, make) {
+  const was = trees.filter((t) => t.fallTarget || t.fall || t.burn || t.fire).map((t) => [t, { fallTarget: t.fallTarget, fall: t.fall, fallDir: t.fallDir, fallV: t.fallV, bounced: t.bounced, burn: t.burn, fire: t.fire }]), down = [...falling];
+  make();
+  for (const [t, v] of was) Object.assign(t, v);
+  for (const t of down) falling.add(t);
+}

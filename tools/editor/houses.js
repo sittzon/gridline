@@ -22,6 +22,9 @@ export const CATALOGUE = {
   shop: { name: 'Shop', w: 10, d: 8, storeys: 2, cond: 0, shop: true, doorWall: 1 },
   hall: { name: 'Hall', w: 12, d: 10, storeys: 1, cond: 1, hall: true, noPartition: true, chimney: false, roof: 'gable' },
   barn: { name: 'Barn', w: 14, d: 10, storeys: 2, cond: 0, barn: true, noPartition: true, chimney: false, roof: 'gable', ridge: 'x', doorWall: 2, tint: [0.5, 0.2, 0.15] },
+  row: { name: 'Row of houses', w: 16, d: 10.3, sort: 'row' },
+  inn: { name: 'Inn', w: 14, d: 10, sort: 'inn' },
+  works: { name: 'Workshop', w: 12, d: 10, sort: 'works' },
   ruin: { name: 'Ruin', w: 8, d: 10, storeys: 2, cond: 2 },
 };
 const FURNITURE = new Set(['bed', 'wardrobe', 'shelf', 'dresser', 'stove', 'sofa', 'armchair', 'workbench', 'crate', 'sacks', 'table', 'chair', 'rug', 'picture', 'rubble']);
@@ -39,14 +42,14 @@ export function catalogueHouse(kind, seed, biome) {
     river: { x: 0, wave: 0, ripple: 0, fords: [] }, cover: [], landmarks: [],
     buildings: [{ ...plan, flag: 'A', x: -100, z: -82 }],   // the first built, so building 0 (and its annex 1)
   });
-  const mine = new Set(D.buildings.filter((b, i) => i === 0 || (b.look?.annex && i === 1)).map((b) => b.id));
+  const mine = new Set(D.buildings.filter((b, i) => i === 0 || (b.look?.annex && i === 1) || b.row === 0).map((b) => b.id));
   const boxes = D.boxes.filter((b) => mine.has(b.building)), bid = new Map(boxes.map((b, i) => [b.id, i]));
   const inside = (p) => D.buildings.some((b) => mine.has(b.id) && p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1);
   const props = D.props.filter((p) => (p.support >= 0 && bid.has(p.support)) || (FURNITURE.has(p.t) && inside(p)));
   const ref = (id) => { if (!bid.has(id)) throw new Error(`catalogue ${kind}: a part refers outside the house (${id})`); return bid.get(id); };
   for (const p of props) if (p.boxId >= 0 && !bid.has(p.boxId)) { bid.set(p.boxId, boxes.length); boxes.push(D.boxes[p.boxId]); }
   const part = mapRefs({ boxes, buildings: D.buildings.filter((b) => mine.has(b.id)), doors: D.doors.filter((d) => mine.has(d.building)), props, lamps: D.lamps.filter((l) => l.boxId >= 0 && bid.has(l.boxId)),
-    trees: [], fences: [], posts: [], ammo: [], flags: [], towers: [], bagWalls: [], bridges: [], roads: [], jetties: [], dormant: [], vehOnly: [], powerSpans: [] }, ref, (id) => (id === 0 ? 0 : 1));
+    trees: [], fences: [], posts: [], ammo: [], flags: [], towers: [], bagWalls: [], bridges: [], roads: [], jetties: [], dormant: [], vehOnly: [], powerSpans: [] }, ref, (id) => id);
   const out = { name, boxes: part.boxes, buildings: part.buildings, doors: part.doors, props: part.props, lamps: part.lamps };
   built.set(key, out);
   return out;

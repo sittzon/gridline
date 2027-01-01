@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });
-const { WOOD, PLANTS, PIECES, LOW, woodPlan, woodAt, clearAt, mistNow, woodFloor, cratered } = await import('../public/js/wood.js');
+const { WOOD, PLANTS, PIECES, LOW, woodPlan, woodAt, clearAt, mistNow, woodFloor, cratered, keepTrees } = await import('../public/js/wood.js');
 const { readSavedMap } = await import('../server/library.js');
 const { decodeMap, encodeMap } = await import('../shared/mapfile.js');
 const { liveMap, deformCrater } = await import('../shared/map.js');
@@ -106,4 +106,39 @@ test('its models come out of their file as they went in', async () => {
   assert.equal(b.length, n * 16); assert.equal(J.cover.length, 16); assert.deepEqual(Object.keys(J.bark).sort(), ['beech', 'birch', 'oak', 'spruce']);
   const G = openFoliage(J.kinds, b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
   for (const [name, K] of Object.entries(G)) { assert.ok(PLANTS[name], name); for (const F of [K.near, K.low]) for (let i = 0; i < F.length; i += 10) assert.ok([0, 1, 2, 3].includes(F[i + 8]) && Math.abs(Math.hypot(F[i + 3], F[i + 4], F[i + 5]) - 1) < 0.02, `${name} vertex ${i / 10}`); }
+});
+test('its files come in the middle of a battle: trees felled still lie, those alight burn on', () => {
+  const tree = (o = {}) => ({ x: 0, z: 0, fallDir: 0, fallTarget: 0, fall: 0, burn: 0, fallV: 0, bounced: false, fire: null, ...o }), fire = { kind: 0, t0: 12, dur: 60, out: 0, heat: 0.7 };
+  const up = tree(), down = tree({ fall: 1.5, fallTarget: 1.5, fallDir: 2, bounced: true }), going = tree({ fall: 0.4, fallTarget: 1.5, fallDir: 1, fallV: 0.9 }), alight = tree({ burn: 0.3, fire }), all = [up, down, going, alight];
+  const falling = new Set([going]), before = all.map((t) => ({ ...t }));
+  // (as Renderer.setFoliage does to every tree)
+  keepTrees(all, falling, () => { for (const t of all) Object.assign(t, tree(), { near: false, level: 1 }); falling.clear(); });
+  all.forEach((t, i) => { for (const k of Object.keys(before[i])) assert.equal(t[k], before[i][k], `${i}: ${k}`); });
+  assert.equal(alight.fire, fire); assert.deepEqual([...falling], [going]);
+  // (and the renderer makes its groups again that way alone: everything else that calls setFoliage has a new map or puts the trees back itself)
+  const src = readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');
+  assert.match(src, /plantAgain\(\) \{ keepTrees\(/); for (const f of ['async takeWood(D)', 'showWood(on)']) assert.match(src.slice(src.indexOf(f), src.indexOf(f) + 1400), /this\.plantAgain\(\)/, f);
+  assert.equal(src.split('this.setFoliage()').length - 1, 3);
+});
+
+test('its kinds in one list a level: each vertex where the trees\' program looks for it, a smaller kind\'s room filled with nothing', async () => {
+  const { WoodField } = await import('../public/js/woodfield.js'), { openFoliage } = await import('../public/js/woodfile.js'), { TREE_VS } = await import('../public/js/shaders.js');
+  const at = `${root}/public/models/wood/`, J = JSON.parse(readFileSync(`${at}foliage.json`)), b = readFileSync(`${at}foliage.bin`);
+  const kinds = openFoliage(J.kinds, b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); let T = null, W = 0;
+  const gl = new Proxy({}, { get: (_, k) => (k === 'texSubImage2D' ? (...a) => { if (a[8] instanceof Float32Array) { T = a[8]; W = a[4]; } } : k === 'getExtension' ? () => null : /^[A-Z]/.test(k) ? k : () => ({})) });
+  const pic = { width: 2048, height: 2048 }, list = (V) => ({ verts: V, count: 0, scount: 0 });
+  const F = new WoodField({ gl }, { kinds, leaves: pic, cover: J.cover, bark: [pic, pic, pic, pic], steep: [[2, 2], [2, 2], [2, 2], [2, 2]] }, list, (c, row) => new Float32Array(60).fill(row + 0.5));
+  assert.equal(F.kinds.length, Object.keys(PLANTS).length); assert.ok(F.groups.length <= 4 && F.meshes.length === 5, `${F.groups.length} groups, ${F.meshes.length} lists`);
+  assert.ok(F.kinds.length <= 16 && F.table.length === F.kinds.length * 9); assert.match(TREE_VS, /uKinds\[48\]/); assert.match(TREE_VS, /uMesh\.x \+ kind \* uMesh\.y \+ gl_VertexID/);
+  const texel = (v, c) => { const o = ((v >> 8) * W + (v & 255) * 3 + c) * 4; return T.subarray(o, o + 4); };
+  for (const k of F.kinds) k.group.meshes.forEach((m, l) => {
+    if (!m) return assert.equal(k.flat, null);
+    const geo = [k.near, k.less, k.flat][l], n = geo.length / 10; assert.ok(n <= m.verts);
+    for (let i = 0; i < m.verts; i += i < n ? 7 : 31) {
+      const v = m.mesh[0] + k.i * m.mesh[1] + i, [p, q, u] = [0, 1, 2].map((c) => texel(v, c)), g = geo.subarray(i * 10, i * 10 + 10);
+      assert.deepEqual([...p.subarray(0, 3), ...q.subarray(0, 3), u[0], u[1], p[3], q[3]], i < n ? [...g] : Array(10).fill(0), `${k.name} ${l} ${i}`);
+    }
+    assert.deepEqual([...F.table.subarray(k.i * 9, k.i * 9 + 3)], k.col[0].map(Math.fround));
+  });
+  for (const k of F.kinds) assert.ok(k.group.low === !!PLANTS[k.name].low && k.group.far === (PLANTS[k.name].far || 0), k.name);
 });

@@ -15,6 +15,7 @@ import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail, houseDetailWork } from './houses.js';
 import { fine, wallColour, weedsOf } from './masonry.js';
+import { bare, gableFront } from './kinds.js';
 import { TILE_COLS, stoneOf } from './trim.js';
 import { dressRuins } from './ruins.js';
 import { CONES } from './beams.js';
@@ -71,7 +72,7 @@ import { loadRock } from './cragfield.js';
 import { cragField, cragsOf, onRock, plantsOf } from './crags.js';
 import { SIZES } from '/shared/outcrops.js';
 import { CELL as DUG_CELL, TRENCH } from '/shared/trenches.js';
-import { mudOf } from './trenchmesh.js';
+import { mudOf, DRY } from './trenchmesh.js';
 import { BAGS_TO, loadMud } from './trenchfield.js';
 import { writeTrench } from './trenchwork.js';
 import { carrierAt, carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
@@ -624,10 +625,11 @@ let sheets = null;
 // map, wherever it stands): 2.5 of a phone's 16 MB in most rounds. The rest are on nearly every map
 const OWN_SHEET = { [VT.BOAT]: 'pb', [VT.BOMBER]: 'sb', [VT.HFLAK]: 'sb', [VT.TRAIN_LOCO]: 'atr', [VT.TRAIN_CAR]: 'atr' }, sheetsAsked = new Set();
 const LAND_SHEET = { wd: () => renderer?.woodland, cable: (m) => m.cableLines?.length, radar: (m) => m.radars?.length, aw: (m) => m.wreck, oil: (m) => m.oils?.length };   // (and a landmark's, on the maps that have it: loadShowMeshes)
-// the outcrops' rock, on a map that has them (cragfield.js), as soon as it's in: its meshes the worker's, or worked out here
+// the outcrops' rock, on a map that has them (cragfield.js), once the first picture is up: its meshes the worker's, or worked out here.
+// (not before: its programs and the trenches' had been compiled beside those the first picture waits for, which on Windows came 0.6 s later for it)
 function askCrags() {
   const R = renderer, m = map, job = mapJobs.get(m.hash);
-  if (!R?.crags || R.crags.asked) return;
+  if (!R?.crags || R.crags.asked || !G.firstFrame) return;
   R.crags.asked = true;
   const rock = Promise.resolve(job?.crags).then((v) => { if (job) job.crags = null; return v || cragsOf(m.outcrops, m.heightAt); });
   R.takeCrags(rock, loadRock(smallMaps())).then((ok) => ok && boot('outcrops in'), (e) => console.warn('the outcrops\' rock unavailable:', e?.message || e));
@@ -635,9 +637,9 @@ function askCrags() {
 // the trenches' earth, on a map that has them (trenchfield.js), the same way
 function askMud() {
   const R = renderer, m = map, job = mapJobs.get(m.hash);
-  if (!R?.mud || R.mud.asked) return;
+  if (!R?.mud || R.mud.asked || !G.firstFrame) return;
   R.mud.asked = true;
-  const earth = Promise.resolve(job?.mud).then((v) => { if (job) job.mud = null; return v || mudOf({ list: m.trenches, holes: m.shellHoles }, m.heightAt, DUG_CELL, TRENCH.deep, m.biome === 'desert'); });
+  const earth = Promise.resolve(job?.mud).then((v) => { if (job) job.mud = null; return v || mudOf({ list: m.trenches, holes: m.shellHoles }, m.heightAt, DUG_CELL, TRENCH.deep, DRY[m.biome]); });
   R.takeMud(earth, loadMud(smallMaps())).then((ok) => ok && boot('trenches in'), (e) => console.warn('the trenches\' earth unavailable:', e?.message || e));
 }
 // and their woodwork
@@ -1764,6 +1766,10 @@ function depotPads() {
     const f = b.fr === undefined ? null : map.frames[b.fr], cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;   // (a turned house: its floor turned with it)
     const X = f ? toWorldX(f, cx, cz) : cx, Z = f ? toWorldZ(f, cx, cz) : cz, A = f ? Math.atan2(f.s, f.c) : 0;
     renderer.splat(X, Z, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, A, 0.85, 0, 0);
+    for (const [wi, a0, a1] of b.ways || []) {   // (nor where carts go in and out)
+      const a = (a0 + a1) / 2, o = wi % 2 ? 1 : -1, x = wi < 2 ? a : (wi === 3 ? b.x1 : b.x0) + o * 1.5, z = wi < 2 ? (wi ? b.z1 : b.z0) + o * 1.5 : a, h = (a1 - a0) / 2;
+      for (const k of [1.25, 0]) renderer.splat(f ? toWorldX(f, x, z) : x, f ? toWorldZ(f, x, z) : z, wi < 2 ? h + 0.3 * k : 2 + k, wi < 2 ? 2 + k : h + 0.3 * k, A, k ? 0.85 : 1.5, 0, 0);
+    }
     renderer.splat(X, Z, (b.x1 - b.x0) / 2 + 0.2, (b.z1 - b.z0) / 2 + 0.2, A, 1.85, 0, 0);   // (and the floor itself to its edges, 1 + how much: the soft one fades before the walls, and grass stood along them indoors)
   }
   for (const b of map.base?.bunkers || []) {   // nor through a strike round's bunkers' floors and pits (squares, so turned or not)
@@ -4075,7 +4081,7 @@ function defineExtraSources(src, A, push) {
     }
     for (const s of b.gables) {
       if (!A(s.lo)) continue;
-      const full = A(s.hi), over = s.end && !g.hip ? 0.3 : 0;
+      const full = A(s.hi), over = !s.end || g.hip ? 0 : s.end < 0 ? gableFront(b) : 0.3;
       const u0 = Math.max(hipLo, s.u0 - (s.end < 0 ? over : 0)), u1 = Math.min(hipHi, s.u1 + (s.end > 0 ? over : 0));
       const h = full ? g.rise : g.rise / 2;
       if (u1 - u0 > 0.01) prism((u0 + u1) / 2, u1 - u0 + 0.02, g.y - 0.02, g.span + 0.7, h + 0.12, full ? 1 : 0.5, col, MAT.ROOF, roofInfo(b));
@@ -4108,7 +4114,7 @@ function defineExtraSources(src, A, push) {
         for (const sd of [-1, 1]) {
           const ox = sd * (L / 2 - fill / 2), a2 = new Float32Array(BOX_STRIDE);
           mat4.compose(m, cx + (along ? ox : 0), cy + spring + (h0 + h1) / 2, cz + (along ? 0 : ox), 0, 0, 0, along ? fill : 0.42, h1 - h0 + 0.004, along ? 0.42 : fill);
-          a2.set(m); a2[11] = info; a2.set([...wallCol, MAT.PLASTER], 16); push(a2);
+          a2.set(m); a2[11] = info; a2.set([...bare(bld, wallCol), MAT.PLASTER], 16); push(a2);
         }
       }
       const pt = (u) => { const ang = Math.PI * u, x = -Math.cos(ang) * (L / 2 - T / 2), y = spring + Math.sin(ang) * (ra - T / 2); return [cx + (along ? x : 0), cy + y, cz + (along ? 0 : x)]; };
@@ -7804,7 +7810,7 @@ async function runOldNew(kind, { secs = 2.5, warm = 1, rounds = 2, rest = 0.1, p
   let views = OLD_NEW[kind].views; const names = Object.keys(views);
   for (let t = 0; t < (kind === 'houses' ? 1 : 120) && !ready(); t++) await sleep(250);
   views = OLD_NEW[kind].views;   // (the wood's: known once it's there)
-  if (!ready() || (kind !== 'wood' && map.level !== 'map:opus-crossing')) throw new Error(`no detailed ${kind} on this map to look at from`);   // (the others' places are Opus Crossing's)
+  if (!ready() || (kind !== 'wood' && map.level !== 'map:opus-crossing')) throw new Error(kind !== 'wood' && map.level !== 'map:opus-crossing' ? `it looks from places on Opus Crossing: run it there` : `no detailed ${kind} on this map to look at from`);   // (the others' places are Opus Crossing's)
   const A = drawAhead, keys = Object.keys(WOOD_STEPS).flatMap((s) => ['old', 'new'].flatMap((w) => names.map((v) => `${s} ${v} ${w}`))), got = noFrames(keys), ms = noFrames(keys), cpu = {}, sizes = {};
   const cam = (v) => { const [x, z, deg] = views[v]; return { pos: [x, map.groundAt(x, z, 1e3) + 1.62, z], yaw: deg * Math.PI / 180, pitch: -0.05 }; };
   const unstage = stageTest({ cam: cam(names[0]) });
@@ -9284,6 +9290,7 @@ function frameBody(now) {
   if (G.firstStep?.over && !G.posterGone) posterOut();   // (the live picture is under it)
   if (!G.firstFrame) {
     G.firstFrame = true; boot('first frame rendered');
+    askCrags(); askMud();
     if (G.firstStep) menuIn(); else posterOut();   // (restBehindPoster: the poster stays)
     if (G.firstProf === 1) {
       pm('rest'); G.firstProf = 2; prof.on = false; renderer.prof = null;
@@ -11152,7 +11159,7 @@ function perfOverlay(dt, simMs, submitMs) {
   const fr = perf.frames.slice().sort((a, b) => a - b), avg = fr.reduce((a, b) => a + b, 0) / fr.length, p99 = fr[Math.floor(fr.length * 0.99)] || 0;
   const g = renderer.gpu, st = renderer.stats, gms = Object.entries(g.ms);
   const dynN = dyn.buckets.reduce((a, b) => a + b.n, 0);
-  const trees = renderer.foliage.reduce((a, f) => a + f.meshes.reduce((n, m) => n + m.count, 0), 0);
+  const trees = renderer.folMeshes.reduce((n, m) => n + m.count, 0);
   perf.el.textContent = [
     `${(1000 / avg).toFixed(0)} fps   avg ${avg.toFixed(1)} ms   p99 ${p99.toFixed(1)} ms   res ${Math.round(renderer.dynScale * 100)}%  ${renderer.qualityName}${renderer.relief ? ` relief ${renderer.relief}` : ''}`,
     `CPU  game+build ${perf.sim.toFixed(2)} ms   render submit ${perf.sub.toFixed(2)} ms`,

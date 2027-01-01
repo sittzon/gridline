@@ -9,6 +9,8 @@ import { Doc } from '../tools/editor/disk.js';
 import { Refused } from '../tools/editor/model.js';
 import { decodeMap } from '../shared/mapfile.js';
 import { liveMap } from '../shared/map.js';
+import { generateMap } from '../shared/mapgen.js';
+import { extraVehicleSpawns, NEWER } from '../shared/vehicle-spots.js';
 import { endNear, layTrenches, meet, mouthsOf, trenchFault } from '../shared/trenches.js';
 import { asTrench } from '../tools/editor/shore.js';
 import { checkMap } from '../server/mapcheck.js';
@@ -90,4 +92,13 @@ test('joined: a trench brought to another\'s end, and a connecting trench on to 
   assert.ok(ok, 'none could be joined'); assert.equal(doc.built.wrong, null); doc.save('earth-joined');
   const again = new Doc(dir); again.open({ slug: 'earth-joined' }); assert.equal(again.note, ''); const bare = new Doc(dir); bare.open({ bytes: Buffer.from(doc.built.bytes), name: 'x' });
   for (const d of [again, bare]) assert.deepEqual(liveMap(d.built.data).trenches.map((t) => t.joints.length), liveMap(doc.built.data).trenches.map((t) => t.joints.length));
+});
+
+test('the vehicles the server places stand where the game has them, and any edit goes through', () => {
+  for (const seed of [28, 44]) {   // (28: worked out without its shell holes, its transport had stood on one, and every edit was refused)
+    const D = generateMap(seed), doc = new Doc(dir); doc.open({ seed }); assert.ok(D.earthworks);
+    const at = (v) => `${v.type}/${v.team} ${v.x.toFixed(2)},${v.z.toFixed(2)}`;
+    assert.deepEqual(doc.edits.spawns.filter((v) => NEWER.has(v.type)).map(at), extraVehicleSpawns(liveMap(D)).map(at));
+    doc.edit({ do: 'remove', kind: 'object', uid: doc.base.objects.list.filter((o) => o.kind === 'house').at(-1).uid }); assert.equal(doc.built.wrong, null);
+  }
 });

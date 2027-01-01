@@ -51,10 +51,14 @@ export function writeTrench(w, t, lod, MAT, BOX) {
     if (lod) { put(mu + nu * 0.03, (foot + lip) / 2, mv + nv * 0.03, yaw, 0, 0, len, lip - foot, 0.05, WOOD[1], MAT.TIMBER); continue; }
     const n = Math.max(2, Math.floor((lip - foot) / 0.21)), h = (lip - foot) / n;
     for (let k = 0; k < n; k++) if (rnd() > 0.05) put(mu + nu * (0.03 + rnd() * 0.02), foot + (k + 0.5) * h, mv + nv * (0.03 + rnd() * 0.02), yaw, 0, (rnd() - 0.5) * 0.018, len + 0.02, h * (0.8 + rnd() * 0.12), 0.035, pick(WOOD), MAT.TIMBER);
-    const m = Math.max(1, Math.round(len / 1.3));
+    // (none on a stairway's top riser: its post stood up out of the middle of the step)
+    const m = t.plan.some((r) => r[4] === 'up' && Math.abs((r[5] ? mv : mu) - r[(r[6] > 0 ? 2 : 0) + r[5]]) < 0.05 && Math.abs(r[5] ? nv : nu) > 0.5) ? 0 : Math.max(1, Math.round(len / 1.3));
     for (let k = 0; k < m; k++) { const q = (k + 0.5) / m; put(a + (c - a) * q + nu * 0.09, (foot + lip) / 2 + 0.03, b + (d - b) * q + nv * 0.09, yaw, (rnd() - 0.5) * 0.04, (rnd() - 0.5) * 0.04, 0.09, lip - foot + 0.1, 0.09, pick(WOOD), MAT.TIMBER); }
   }
-  const slat = (u, v, along, y, wide, deep) => put(u, y, v, along ? 0 : Math.PI / 2, 0, (rnd() - 0.5) * 0.03, deep, 0.035, wide, pick(WOOD), MAT.TIMBER);
+  // (a board lies as the earth under it does from end to end: level, one on a slope was half in it, half in the air. How much that rises across
+  // u or v, its ends w apart)
+  const rise = (f, u, v, du, dv) => { const a = f(u - du / 2, v - dv / 2), b = f(u + du / 2, v + dv / 2); return a === null || b === null ? 0 : (b - a) / (du + dv); };
+  const slat = (u, v, along, y, wide, deep) => put(u, y, v, along ? 0 : Math.PI / 2, -Math.atan(rise(t.floor, u, v, along ? 0 : wide, along ? wide : 0)), (rnd() - 0.5) * 0.03, deep, 0.035, wide, pick(WOOD), MAT.TIMBER);
   for (const r of t.plan) {
     const du = r[2] - r[0], dv = r[3] - r[1], mu = (r[0] + r[2]) / 2, mv = (r[1] + r[3]) / 2;
     if (r[4] === 'way' && !lod) {   // duckboards down the middle
@@ -74,7 +78,7 @@ export function writeTrench(w, t, lod, MAT, BOX) {
       if (lod) for (let q = 0; q < 3; q++) for (const o of BAG_ROWS) { const u = r[0] + du * (q + 0.5) / 3, v = r[3] + o; put(u, t.earth(u, v) - 0.09, v, 0, 0, 0, du / 3, 0.25, 0.4, BAG[q], MAT.SANDBAG); }   // (near: bags of their own, bagsOf)
     } else if (r[4] === 'up' && !lod) {
       const n = Math.round((r[5] ? dv : du) / CELL);
-      for (let k = 0; k < n; k++) { const q = (r[5] ? r[1] : r[0]) + (k + 0.5) * CELL, u = r[5] ? mu : q, v = r[5] ? q : mv; put(u, t.at(u, v) + 0.012, v, r[5] ? 0 : Math.PI / 2, 0, (rnd() - 0.5) * 0.02, (r[5] ? du : dv) - 0.06, 0.05, CELL - 0.05, pick(WOOD), MAT.TIMBER); }
+      for (let k = 0; k < n; k++) { const q = (r[5] ? r[1] : r[0]) + (k + 0.5) * CELL, u = r[5] ? mu : q, v = r[5] ? q : mv, w = (r[5] ? du : dv) - 0.3, k1 = rise(t.at, u, v, r[5] ? w : 0, r[5] ? 0 : w); put(u, t.at(u, v) + 0.012, v, r[5] ? 0 : Math.PI / 2, 0, (rnd() - 0.5) * 0.01 + Math.atan(r[5] ? k1 : -k1), (r[5] ? du : dv) - 0.06, 0.05, CELL - 0.05, pick(WOOD), MAT.TIMBER); }
     }
   }
 }

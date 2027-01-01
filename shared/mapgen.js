@@ -17,6 +17,7 @@ import { buildBattery } from './gen/battery.js';
 import { biome } from './biomes.js';
 import { digIn } from './gen/digin.js';
 import { joinHouses } from './gen/joined.js';
+import { kindPlans } from './gen/kinds.js';
 import { buildSkirt, easeEdge, seatOutside } from './skirt.js';
 import { toWorldX, toWorldZ, frameAbout, worldBounds } from './frames.js';
 
@@ -153,7 +154,7 @@ export function createMap(source = 1337, more) { return liveMap(generateMap(sour
 
 // The map as data: plain values, arrays and objects only, nothing live (shared/mapfile.js refuses anything else).
 // dug false: without the trenches, shell holes and rock laid over it last (gen/digin.js); joined false: nor the houses joined up before them (gen/joined.js)
-export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
+export function generateMap(source = 1337, { dug = true, joined = dug, kinds = dug } = {}) {
   const layout = typeof source === 'object' ? source : levelDefinition(source);
   const { seed, river } = layout;
   const B = biome(layout.biome);   // what kind of land (shared/biomes.js): which settlements, trees, colours
@@ -164,7 +165,8 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
   // the play area 12 m inside the edge; MS = its size over the standard 400 (1 keeps the standard maps identical)
   const MAP_SIZE = layout.size ?? 400, MAP_RES = Math.round(MAP_SIZE / 2.5), CELL = MAP_SIZE / MAP_RES, HALF = MAP_SIZE / 2, PLAY_BOUND = HALF - 12;
   const MS = MAP_SIZE / 400, AREA = MS * MS;
-  const rng = mulberry32(seed);
+  // (the shared stream, but for what's built on another: a town's new kinds of building, and its houses laid again with the draws they had)
+  const base = mulberry32(seed); let feed = null; const rng = () => (feed ? feed() : base());
   const N = MAP_RES + 1;
   const heights = new Float32Array(N * N);
 
@@ -1159,10 +1161,12 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
     rects.push(bb); wallRect.set(w, bb);
   }
 
+  let born = 0, nos = null, nosLog = null;
   function makeBuilding(x0, z0, w, d, y0, plan = {}) {
-    const bIdx = buildings.length;
+    const bIdx = buildings.length, no = nos ? nos.shift() ?? 9000 + bIdx : bIdx + born;   // (no: the number its own streams go by, what it would have been without the new kinds)
+    nosLog?.push(no);
     // per-building variety from its own stream, so the shared rng sequence (and the rest of the map) is unchanged
-    const br = mulberry32(((seed * 2654435761) ^ ((bIdx + 1) * 0x9e3779b1)) >>> 0);
+    const br = mulberry32(((seed * 2654435761) ^ ((no + 1) * 0x9e3779b1)) >>> 0);
     const cr = br();
     let cond = plan.cond ?? (cr < 0.3 ? 0 : cr < 0.75 ? 1 : 2);     // 0 nice, 1 weathered, 2 ruin
     let storeys = plan.storeys ?? (br() < 0.35 ? 2 : 1);
@@ -1173,7 +1177,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
     // roof: most kept-up houses get a pitched (gable) roof with the ridge along the long side; most get a chimney (see
     // the hearth, placed once the rooms are known)
     let roofKind = cond === 2 ? 'none' : plan.roof ?? (br() < 0.62 ? 'gable' : 'flat');
-    if (B.houses.flat && (plan.roof === undefined || plan.hall) && roofKind !== 'none') roofKind = 'flat';   // (halls too)   // (the draw still made: the stream stays the same)
+    if (B.houses.flat && (plan.roof === undefined || plan.hall || plan.sort === 'row' || plan.sort === 'inn') && roofKind !== 'none') roofKind = 'flat';   // (halls too)   // (the draw still made: the stream stays the same)
     const ridgeX = plan.ridge ? plan.ridge === 'x' : w >= d;
     const hasChimney = cond !== 2 && !plan.annex && (plan.chimney ?? br() < (B.houses.chimney ?? 0.85));
     buildings.push(b);
@@ -1183,7 +1187,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
     if (storeys === 3) rows.push([6.4, 7.4], [7.4, 8.6], [8.6, 9.6]);
     let R = rows.length, H = rows[R - 1][1];
     let tint = plan.tint ?? wallTints[Math.floor(rng() * wallTints.length)];   // barns bring their own timber
-    if (B.houses.tints && !plan.tint) tint = B.houses.tints[(bIdx * 7 + Math.round(tint[0] * 100)) % B.houses.tints.length];   // mud brick and lime plaster
+    if (B.houses.tints && !plan.tint) tint = B.houses.tints[(no * 7 + Math.round(tint[0] * 100)) % B.houses.tints.length];   // mud brick and lime plaster
     const walls = [
       { axis: 'x', a0: x0, a1: x1, c0: z0, c1: z0 + t },
       { axis: 'x', a0: x0, a1: x1, c0: z1 - t, c1: z1 },
@@ -1193,7 +1197,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
     // plan.gap: a doorway forced into one wall (column col) where an annex joins on, opening the two into each other
     let doorWall = plan.doorWall ?? Math.floor(rng() * 4);   // town houses turn their front door to the street
     if (plan.gap && doorWall === plan.gap.wall) doorWall = (doorWall + 2) % 4;
-    const doorWall2 = plan.gap ? plan.gap.wall : plan.barn ? -1 : rng() < 0.5 ? (doorWall ^ 1) : -1;
+    const doorWall2 = plan.gap ? plan.gap.wall : plan.barn ? -1 : plan.back !== undefined ? plan.back : rng() < 0.5 ? (doorWall ^ 1) : -1;
     // a barn: two storeys tall with no loft floor (no stairs), its cart doorway 4 m wide in the door wall
     const loft = storeys >= 2 && !plan.barn;
     b.doorWalls = [doorWall, doorWall2]; b.t = t;
@@ -1206,24 +1210,25 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
         const longW = cands.filter((i) => (i < 2 ? w : d) >= 10);
         if (longW.length) cands = longW; else { storeys = 2; rows.length = 6; b.storeys = 2; }
       }
-      stairWall = cands[Math.floor(br() * cands.length)];
+      stairWall = plan.stairs ?? cands[Math.floor(br() * cands.length)];
       R = rows.length; H = rows[R - 1][1];
     }
     walls.forEach((wl, wi) => {
       const len = wl.a1 - wl.a0;
-      const n = Math.max(2, Math.round(len / 2));
-      const cw = len / n;
+      const own = plan.walls?.[wi], cuts = own?.cuts, n = cuts ? cuts.length - 1 : Math.max(2, Math.round(len / 2));   // (own: a new kind's, told column by column: kinds.js)
+      const cw = len / n, colAt = (c) => wl.a0 + (cuts ? cuts[c] : c * cw), wide = (c) => (cuts ? cuts[c + 1] - cuts[c] : cw), way = own?.open;
       const big = plan.barn && wi === doorWall;   // the barn's cart doorway: three columns (6 m), three courses high, always open
-      const door = plan.gap && wi === plan.gap.wall ? plan.gap.col : big ? Math.max(1, Math.floor((n - 3) / 2)) : (wi === doorWall || wi === doorWall2) ? 1 + Math.floor(rng() * (n - 2)) : -1;
-      const open = (c, r) => (big ? c >= door && c <= door + 2 && r < 3 : c === door && r < 2);
+      const door = plan.gap && wi === plan.gap.wall ? plan.gap.col : own ? own.door ?? -1 : big ? Math.max(1, Math.floor((n - 3) / 2)) : (wi === doorWall || wi === doorWall2) ? 1 + Math.floor(rng() * (n - 2)) : -1;
+      const open = (c, r) => (big ? c >= door && c <= door + 2 && r < 3 : (c === door && r < 2) || (way && c >= way[0] && c <= way[1] && r < 3));
       const win = [], win2 = [];
       for (let c = 0; c < n; c++) {
+        if (own) { win.push(own.win.includes(c)); win2.push(storeys >= 2 && own.win2.includes(c)); continue; }
         const isCorner = c === 0 || c === n - 1;
         win.push(!isCorner && c !== door && rng() < 0.4 && wi !== stairWall);
         win2.push(storeys >= 2 && !isCorner && br() < 0.5);   // (a third storey's windows stand over these)
       }
       // every window has solid wall on both sides: none beside another window or the door (corners never get one)
-      for (let c = 1; c < n - 1; c++) {
+      if (!own) for (let c = 1; c < n - 1; c++) {
         if (win[c] && (win[c - 1] || Math.abs(c - door) === 1)) win[c] = false;
         if (win2[c] && win2[c - 1]) win2[c] = false;
       }
@@ -1237,7 +1242,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
         b.shop = wi;
       }
       // every storey gets daylight: a wall long enough for a middle column has at least one window on each floor
-      if (n >= 3 && !(plan.shop && wi === doorWall) && !big) {
+      if (n >= 3 && !(plan.shop && wi === doorWall) && !big && !own) {
         const mids = [];
         for (let c = 1; c < n - 1; c++) mids.push(c);
         const ok = (w, c, d) => c !== d && Math.abs(c - d) !== 1 && !w[c - 1] && !w[c + 1];
@@ -1270,14 +1275,15 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
           for (const s of [c - 1, c + 1]) height[s] = Math.max(height[s], Math.min(R, r + 2));
         }
       }
-      if (door >= 0) (b.doorSpans || (b.doorSpans = [])).push([wi, wl.a0 + door * cw, wl.a0 + (door + (big ? 3 : 1)) * cw]);
+      if (door >= 0) (b.doorSpans || (b.doorSpans = [])).push([wi, colAt(door), big ? wl.a0 + (door + 3) * cw : colAt(door + 1)]);
+      if (way) { (b.doorSpans ||= []).push([wi, colAt(way[0]), colAt(way[1] + 1)]); b.ways = (b.ways || []).concat([[wi, colAt(way[0]), colAt(way[1] + 1)]]); }
       if (big) b.barnDoor = [wi, wl.a0 + door * cw, wl.a0 + (door + 3) * cw];
       // Doors: houses that aren't ruins get a real door in each outside doorway (not the opening into an annex): wall
       // piers either side narrow the 2 m column to a DOOR_W opening, and a door leaf hangs in it, hinged on one pier.
       // Shut, its box is a live collider; open, the server switches it off (map.alive) and clients swing the leaf.
-      const hasDoor = door >= 0 && cond !== 2 && !(plan.gap && wi === plan.gap.wall) && !big, side = (cw - DOOR_W) / 2;
+      const hasDoor = door >= 0 && cond !== 2 && !(plan.gap && wi === plan.gap.wall) && !big, side = door >= 0 ? (wide(door) - DOOR_W) / 2 : 0;
       if (hasDoor) {
-        const a = wl.a0 + door * cw, cm = (wl.c0 + wl.c1) / 2, jambs = [];
+        const a = colAt(door), cm = (wl.c0 + wl.c1) / 2, jambs = [], cw = wide(door);
         for (const [p0, p1] of [[a, a + side], [a + cw - side, a + cw]]) for (const r of [0, 1]) {
           const jid = wl.axis === 'x'
             ? addBox(p0, y0 + rows[r][0], wl.c0, p1, y0 + rows[r][1], wl.c1, KIND.WALL, 100, bIdx, tint)
@@ -1293,15 +1299,15 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
         doors.push({ id: doors.length, boxId: did, building: bIdx, axis: wl.axis, a0: d0, a1: d1, c: cm, y: y0 + 0.05, inward, jambs, open: false });
       }
       for (let c = 0; c < n; c++) {
-        if (win[c]) (b.winSpans || (b.winSpans = [])).push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 1]);
-        if (win2[c]) (b.winSpans || (b.winSpans = [])).push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 4]);
-        if (win2[c] && storeys === 3) b.winSpans.push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 7]);
+        if (win[c]) (b.winSpans || (b.winSpans = [])).push([wi, colAt(c), colAt(c + 1), 1]);
+        if (win2[c]) (b.winSpans || (b.winSpans = [])).push([wi, colAt(c), colAt(c + 1), 4]);
+        if (win2[c] && storeys === 3) b.winSpans.push([wi, colAt(c), colAt(c + 1), 7]);
         const colIds = [];
         for (let r = 0; r < height[c]; r++) {
           if (open(c, r)) continue;
           if (win[c] && r === 1) continue;
           if (win2[c] && (r === 4 || r === 7)) continue;
-          const a = wl.a0 + c * cw, a2 = a + cw;
+          const a = colAt(c), a2 = cuts ? colAt(c + 1) : a + cw;
           const id = wl.axis === 'x'
             ? addBox(a, y0 + rows[r][0], wl.c0, a2, y0 + rows[r][1], wl.c1, KIND.WALL, 100, bIdx, tint)
             : addBox(wl.c0, y0 + rows[r][0], a, wl.c1, y0 + rows[r][1], a2, KIND.WALL, 100, bIdx, tint);
@@ -1312,16 +1318,16 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
         // any bullet shatters it
         if (cond === 0) for (const [has, r] of [[win[c], 1], [win2[c] && !plan.barn, 4], [win2[c] && storeys === 3, 7]]) {   // a barn's hay door is an open hatch
           if (!has || r >= height[c]) continue;
-          const cm = (wl.c0 + wl.c1) / 2, side = Math.max(0, (cw - 1.1) / 2);
+          const cm = (wl.c0 + wl.c1) / 2, side = plan.sort === 'works' ? 0 : Math.max(0, (wide(c) - 1.1) / 2);   // (a workshop's are as wide as they're cut)
           // a proper window, not a hole the width of the wall course: wall piers on both sides (they stand on the
           // sill and carry the lintel like any wall block) leave a 1.1 m opening for the pane
-          if (side > 0.12) for (const [p0, p1] of [[wl.a0 + c * cw, wl.a0 + c * cw + side], [wl.a0 + (c + 1) * cw - side, wl.a0 + (c + 1) * cw]]) {
+          if (side > 0.12) for (const [p0, p1] of [[colAt(c), colAt(c) + side], [colAt(c + 1) - side, colAt(c + 1)]]) {
             const pid = wl.axis === 'x'
               ? addBox(p0, y0 + rows[r][0], wl.c0, p1, y0 + rows[r][1], wl.c1, KIND.WALL, 100, bIdx, tint)
               : addBox(wl.c0, y0 + rows[r][0], p0, wl.c1, y0 + rows[r][1], p1, KIND.WALL, 100, bIdx, tint);
             b.wallIds.push(pid);
           }
-          const a = wl.a0 + c * cw + (side > 0.12 ? side : 0), a2 = wl.a0 + (c + 1) * cw - (side > 0.12 ? side : 0);
+          const a = colAt(c) + (side > 0.12 ? side : 0), a2 = colAt(c + 1) - (side > 0.12 ? side : 0);
           const gid = wl.axis === 'x'
             ? addBox(a, y0 + rows[r][0], cm - 0.04, a2, y0 + rows[r][1], cm + 0.04, KIND.GLASS, 4, bIdx)
             : addBox(cm - 0.04, y0 + rows[r][0], a, cm + 0.04, y0 + rows[r][1], a2, KIND.GLASS, 4, bIdx);
@@ -1329,6 +1335,10 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
           boxes[gid].lintelId = colIds[r + 1] ?? -1;                                     // the arched head is drawn while the lintel stands
           b.glassIds = b.glassIds || []; b.glassIds.push(gid);
         }
+      }
+      if (way && own.head) {   // a beam over a workshop's gateway, under the roof
+        const a = colAt(way[0]), a2 = colAt(way[1] + 1), id = wl.axis === 'x' ? addBox(a, y0 + H - own.head, wl.c0, a2, y0 + H, wl.c1, KIND.WALL, 160, bIdx, tint) : addBox(wl.c0, y0 + H - own.head, a, wl.c1, y0 + H, a2, KIND.WALL, 160, bIdx, tint);
+        b.wallIds.push(id); b.topIds.push(id);
       }
     });
     if (cond !== 2) {
@@ -1360,6 +1370,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
       }
     }
     b.tint = tint;
+    if (plan.sort) { b.sort = plan.sort; if (plan.party?.length) b.party = plan.party; }
     const roofTop = y0 + H + 0.25;
     let ridgeTop = roofTop;
     if (roofKind === 'gable') {
@@ -1382,8 +1393,13 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
       b.gable = { alongX: ridgeX, c, span, rise, y: roofTop, a0, a1: a0 + len, colour: Math.floor(br() * 3) };
       ridgeTop = roofTop + rise;
     }
+    if (roofKind === 'saw') sawRoof(b, x0, z0, x1, z1, roofTop, bIdx, plan, rows, tint);
     // most buildings get a ground floor (indestructible; boards or tiles chosen by the renderer)
-    if (plan.floor || storeys >= 2 || ((bIdx + 1) * 2654435761 >>> 0) % 100 < 85) b.floorId = addBox(x0 + t, y0 - 0.3, z0 + t, x1 - t, y0 + 0.05, z1 - t, KIND.FLOOR, 0, bIdx);
+    if (plan.floor || storeys >= 2 || ((no + 1) * 2654435761 >>> 0) % 100 < 85) {
+      const W = plan.way, f0 = W && !W.side ? x0 + W.at : x0 + t, f1 = W?.side ? x0 + W.at : x1 - t;
+      b.floorId = addBox(f0, y0 - 0.3, z0 + t, f1, y0 + 0.05, z1 - t, KIND.FLOOR, 0, bIdx);
+      if (W) { b.paveId = addBox(W.side ? f1 : x0 + t, y0 - 0.3, z0, W.side ? x1 - t : f0, y0 + 0.05, z1, KIND.FLOOR, 0, bIdx); boxes[b.paveId].surface = 'stone'; }   // (an inn's carriageway, paved from the street to the yard)
+    }
     if (loft) {
       // staircases against a wall without a door, each climbing into a hole in the floor above; a third storey's flight
       // starts on the first floor past a landing beyond the head of the first, along the same wall, the same way
@@ -1442,21 +1458,23 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
       const cands = [], lo = alongX ? ix0 : iz0, hi = alongX ? ix1 : iz1;
       for (let k = 4; k <= 4 * n - 4; k++) {   // every quarter column
         const p = sideA0 + (k / 4) * cw;
+        if (plan.way) break;
         if (p - lo < 2.8 || hi - p < 2.8) continue;   // both rooms at least 2.6 m across
         if (sideWalls.some((wi) => busy(wi, p - PT - 0.02, p + PT + 0.02))) continue;
         const r = alongX ? [p - PT, iz0, p + PT, iz1] : [ix0, p - PT, ix1, p + PT];
         if (b.stairRect && r[0] < b.stairRect[2] + 0.6 && r[2] > b.stairRect[0] - 0.6 && r[1] < b.stairRect[3] + 0.6 && r[3] > b.stairRect[1] - 0.6) continue;
         cands.push(p);
       }
+      if (plan.way) cands.push(x0 + plan.way.at);   // (an inn's: between its carriageway and the rest)
       const wants = storeys === 2 || cond === 2 ? br() < 0.75 : br() < 0.9;
-      if (cands.length && wants && !plan.noPartition) {
+      if (cands.length && (wants || plan.way) && !plan.noPartition) {
         const p = cands[Math.floor(br() * cands.length)], a0 = alongX ? iz0 : ix0, a1 = alongX ? iz1 : ix1;
         // the doorway: towards one end or in the middle, clear of the stairs
         const opts = shuffle([a0 + 0.35 + DW / 2, (a0 + a1) / 2, a1 - 0.35 - DW / 2], br);
         const stairHit = (dc) => b.stairRect && (alongX
           ? p + 0.8 > b.stairRect[0] && p - 0.8 < b.stairRect[2] && dc + DW / 2 + 0.5 > b.stairRect[1] && dc - DW / 2 - 0.5 < b.stairRect[3]
           : p + 0.8 > b.stairRect[1] && p - 0.8 < b.stairRect[3] && dc + DW / 2 + 0.5 > b.stairRect[0] && dc - DW / 2 - 0.5 < b.stairRect[2]);
-        const dc = opts.find((o) => !stairHit(o)) ?? opts[0], d0 = dc - DW / 2, d1 = dc + DW / 2;
+        const dc = plan.way ? z0 + plan.way.door : opts.find((o) => !stairHit(o)) ?? opts[0], d0 = dc - DW / 2, d1 = dc + DW / 2;
         const pbox = (u0, u1, ya, yb) => {
           const id = alongX ? addBox(p - PT, y0 + ya, u0, p + PT, y0 + yb, u1, KIND.WALL, 80, bIdx, tint) : addBox(u0, y0 + ya, p - PT, u1, y0 + yb, p + PT, KIND.WALL, 80, bIdx, tint);
           boxes[id].inner = true; b.wallIds.push(id); return id;
@@ -1483,6 +1501,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
         b.rooms = alongX
           ? [{ x0: ix0, z0: iz0, x1: p - PT, z1: iz1, floor: 0 }, { x0: p + PT, z0: iz0, x1: ix1, z1: iz1, floor: 0 }]
           : [{ x0: ix0, z0: iz0, x1: ix1, z1: p - PT, floor: 0 }, { x0: ix0, z0: p + PT, x1: ix1, z1: iz1, floor: 0 }];
+        if (plan.way) b.rooms.splice(plan.way.side ? 1 : 0, 1);   // (nobody lives in the carriageway)
       } else b.rooms = [{ x0: ix0, z0: iz0, x1: ix1, z1: iz1, floor: 0 }];
       if (loft) for (let f = 1; f < storeys; f++) b.rooms.push({ x0: ix0, z0: iz0, x1: ix1, z1: iz1, floor: f });
     }
@@ -1526,7 +1545,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
           if ((b.winSpans || []).some(([ww, p0, p1]) => ww === wi && p1 > a + 0.05 && p0 < a + cw - 0.05)) continue;
           const inside = !hit(foot(wi, u, 0.75, 0, 1.6));                 // breast 0.55 deep + room to use the fireplace
           const st = foot(wi, u, 0.55, -0.65, 0);                         // the stack outside
-          const outside = !hit(foot(wi, u, 0.5, 0, 0.75)) && !overlaps(st[0], st[1], st[2], st[3], 0.2) && !rectNearRoad(st[0], st[1], st[2], st[3], 0.3);
+          const outside = !hit(foot(wi, u, 0.5, 0, 0.75)) && !plan.party?.includes(wi) && !(plan.sort && wi === plan.doorWall) && !overlaps(st[0], st[1], st[2], st[3], 0.2) && !rectNearRoad(st[0], st[1], st[2], st[3], 0.3);
           if (inside || outside) cands.push({ wi, u, inside, outside });
         }
       }
@@ -1579,15 +1598,74 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
     // exterior look (own stream, so it never shifts the layout): shutter colour, a half-timbered upper storey,
     // stone quoins on the corners, hipped instead of gabled roof ends
     {
-      const lr = mulberry32(((seed * 2246822519) ^ ((bIdx + 7) * 0x85ebca6b)) >>> 0);
+      const lr = mulberry32(((seed * 2246822519) ^ ((no + 7) * 0x85ebca6b)) >>> 0);
       b.look = { shutters: Math.floor(lr() * 5), timber: storeys >= 2 && cond !== 2 && lr() < (B.houses.timber ?? 0.45), quoins: lr() < 0.55, canopy: lr() < 0.7, annex: !!plan.annex, hall: !!plan.hall };
       if (plan.barn) { b.barn = true; Object.assign(b.look, { timber: false, quoins: false, canopy: false, shutters: -1, barn: true }); }
       if (plan.shop) { b.look.canopy = false; b.look.awning = Math.floor(lr() * 4); }   // a striped awning over the shop window instead
       if (B.houses.flat) Object.assign(b.look, { shutters: b.look.shutters % 2 ? b.look.shutters : -1, quoins: false, timber: false, mud: true });   // desert: plain walls, a few shutters
+      if (plan.sort) Object.assign(b.look, plan.sort === 'works' ? { timber: false, quoins: false, canopy: false, shutters: -1 } : plan.sort === 'inn' ? { timber: cond !== 2 && (B.houses.timber ?? 0.45) > 0, canopy: false } : { timber: false });
       if (b.gable && (plan.roof === 'hip' || (plan.roof === undefined && lr() < 0.4)) && b.gable.a1 - b.gable.a0 >= b.gable.span + 0.5) b.gable.hip = true;
     }
     rects.push([x0, z0, x1, z1]);
   }
+
+  // a workshop's: teeth across it, each climbing to a glazed face over the next, as steps of hidden blocks on the flat roof (the client draws
+  // them: b.saw); its tall chimney at a back corner; and the machines inside, one behind the other down its middle, to fight round
+  function sawRoof(b, x0, z0, x1, z1, y, bIdx, plan, rows, tint) {
+    const w = x1 - x0, n = Math.max(2, Math.round(w / 3.8)), L = w / n, rise = 1.9, up = plan.stack ? 1 : -1, t = b.t, teeth = [];
+    const block = (u0, u1, ya, yb) => { const id = addBox(Math.min(u0, u1), ya, z0, Math.max(u0, u1), yb, z1, KIND.ROOF, 140, bIdx); boxes[id].ghost = true; b.roofIds.push(id); return id; };
+    for (let k = 0; k < n; k++) {
+      const a = x0 + k * L, hi = up > 0 ? a + L : a, at = (s) => hi - up * L * (1 - s);   // (s: 0 its low edge, 1 under its glass)
+      teeth.push({ lo: block(at(0.3), at(1), y, y + rise / 2), hi: block(at(0.68), at(1), y + rise / 2, y + rise), u0: at(0), u1: at(1) });
+    }
+    b.saw = { y, rise, teeth };
+    const cu = plan.stack ? x0 + 1.3 : x1 - 1.3, st = [cu - 0.6, z1, cu + 0.6, z1 + 1.15];
+    if (!overlaps(st[0], st[1] + 0.3, st[2], st[3], 0.2) && !rectNearRoad(st[0], st[1], st[2], st[3], 0.3)) {
+      const ids = []; for (let ya = y0Of(b) - 0.6, top = b.y0 + 10.4, k = 0, m = Math.ceil((top - ya) / 1.5); k < m; k++) { const in_ = 0.05 + 0.018 * k, h = (top - ya) / m; ids.push(addBox(st[0] + in_, ya + k * h, st[1], st[2] - in_, ya + (k + 1) * h, st[3] - 2 * in_, KIND.WALL, 170, bIdx, tint)); }
+      const B0 = boxes[ids[ids.length - 1]], cap = addBox(B0.min[0] - 0.12, B0.max[1], B0.min[2] - 0.12, B0.max[0] + 0.12, B0.max[1] + 0.3, B0.max[2] + 0.12, KIND.WALL, 80, bIdx);
+      for (const id of [...ids, cap]) boxes[id].chimney = boxes[id].flue = true;
+      boxes[cap].cap = true; b.chimney = { x: (B0.min[0] + B0.max[0]) / 2, y: B0.max[1] + 0.3, z: (B0.min[2] + B0.max[2]) / 2, id: ids[ids.length - 1] }; b.stackIds = [...ids, cap]; rects.push(st);
+    }
+    // (clear of the gateway and the door behind, a soldier's width and more all round)
+    b.machineIds = []; const gate = b.ways[0], mid = z0 + (z1 - z0) * 0.5, m0 = gate[1] < (x0 + x1) / 2 ? gate[2] + 0.5 : x0 + t + 1.3, m1 = gate[1] < (x0 + x1) / 2 ? x1 - t - 1.3 : gate[1] - 0.5;
+    for (let a = m0, k = 0; a + 1.9 <= m1 + 0.01 && k < 3; a += 3.1, k++) { const id = addBox(a, b.y0, mid - 0.4, a + 1.9, b.y0 + 1.1, mid + 0.4, KIND.WALL, 220, bIdx); boxes[id].machine = true; b.machineIds.push(id); }
+  }
+  const y0Of = (b) => b.y0;
+  // one of the settlements' other kinds (shared/gen/kinds.js), its parts from (x0, z0) on: a row's houses open into each other two and two
+  function placeKind(x0, z0, y0, parts) {
+    const from = buildings.length;
+    parts.forEach(({ x, z, w, d, plan }, i) => {
+      makeBuilding(x0 + x, z0 + z, w, d, y0, plan);
+      const b = buildings[buildings.length - 1], was = buildings[buildings.length - 2];
+      if (plan.sort === 'row') b.row = from;
+      if (plan.gap?.wall === 2) {   // threshold: the floor carried through the two walls between
+        const [, a0, a1] = was.doorSpans.find(([wi]) => wi === 3), [, c0, c1] = b.doorSpans.find(([wi]) => wi === 2), lo = Math.max(a0, c0), hi = Math.min(a1, c1);
+        was.thresholdId = addBox(b.x0 - was.t, y0 - 0.3, lo, b.x0 + b.t, y0 + 0.05, hi, KIND.FLOOR, 0, was.id);
+      }
+    });
+  }
+  // the same turned about (cx, cz): see placeTurned
+  function turnedAs(cx, cz, yaw, fn) {
+    const nb = buildings.length, nr = rects.length, f = frameAbout(yaw, cx, cz);
+    fn();
+    for (let k = nr; k < rects.length; k++) {
+      const r = rects[k], [lo, hi] = worldBounds(f, [r[0], 0, r[1]], [r[2], 0, r[3]]);
+      rects[k] = [Math.min(r[0], lo[0]), Math.min(r[1], lo[2]), Math.max(r[2], hi[0]), Math.max(r[3], hi[2])];
+    }
+    for (let k = nb; k < buildings.length; k++) turnedBld.add(buildings[k]);
+    turned.push({ from: nb, to: buildings.length, f });
+  }
+  // what a settlement has built, taken up and laid again (countryside.js settle): each piece with the draws and numbers it had, or on a stream of
+  // its own; afterwards the shared stream and everything numbered go on as if it had never been
+  const again = {
+    mark: () => ({ boxes: boxes.length, buildings: buildings.length, doors: doors.length, rects: rects.length, turned: turned.length }),
+    record(fn) { const draws = []; nosLog = []; feed = () => { const v = base(); draws.push(v); return v; }; const r0 = rects.length, got = fn(), out = { draws, nos: nosLog, rects: rects.slice(r0).map((r) => r.slice()), got }; feed = null; nosLog = null; return out; },
+    back(m) { for (const b of buildings.slice(m.buildings)) turnedBld.delete(b); boxes.length = m.boxes; buildings.length = m.buildings; doors.length = m.doors; rects.length = m.rects; turned.length = m.turned; },
+    replay({ draws, nos: mine }, fn) { let k = 0; nos = mine.slice(); feed = () => draws[k++] ?? 0.5; fn(); feed = null; nos = null; },
+    fresh(stream, n, fn) { nos = Array.from({ length: 8 }, (_, k) => n + k); feed = stream; fn(); feed = null; nos = null; },
+    done(had) { born += had - buildings.length; },
+    placeKind, turnedAs, rects: () => rects,
+  };
 
   // L- and T-shaped houses: a one-storey annex against the north or south wall of a building, on the same 2 m wall
   // grid, with a doorway straight through both walls. annex: { side: 'n' | 's', ox (even offset along x), w (>= 6, even),
@@ -1731,7 +1809,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
   function genCtx() {
     return {
       seed, roads, heightAt, contourRoute, MAP_SIZE, PLAY_BOUND, ROAD_HALF, rgKey, roadGrid, roadDist, overlaps, rectNearRoad, placeHouse, pavedDist, streets,
-      townKind: mainKind, placeTurned: layout.shape ? placeTurned : null, settlements,
+      townKind: mainKind, placeTurned: layout.shape ? placeTurned : null, settlements, again: layout.shape && !CO && kinds ? again : null, flatRoofs: !!B.houses.flat,
       heights, N, CELL, HALF, MAP_RES, rects, sites, buildings, farms, farmR, farmsWanted,
       get plots() { return plots; }, get inPlot() { return inPlot; }, get chaikin() { return chaikin; }, get BARN_TINTS() { return BARN_TINTS; }, get town() { return town; },
     };
@@ -2087,7 +2165,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
   const crateStacks = [];   // { f, ids: the crate's box and the one on it, rect: its own in rects }
   const lowered = [];
   for (const f of flags) {
-    for (const b of layout.buildings || []) if (b.flag === f.name) placeHouse(b.x, b.z, b.w, b.d, f.y, b, b.annex);
+    for (const b of layout.buildings || []) if (b.flag === f.name && b.sort) placeKind(b.x, b.z, f.y, kindPlans(b.sort, b.w, b.d, seed)); else if (b.flag === f.name) placeHouse(b.x, b.z, b.w, b.d, f.y, b, b.annex);
     if (f.town) {   // (shared/gen/countryside.js) - the first the main one (map.town), the rest settlements of their own
       const ctx = genCtx(); ctx.townKind = townKinds.get(f) ?? mainKind;
       const t = buildTown(ctx, f, settlements.length);
@@ -2660,7 +2738,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
       const hb = mulberry32(((seed ^ 0x1b873593) + b.id * 2246822519) >>> 0);
       const door = b.doorSpans?.[0];
       if (door) {
-        const [wi, a0, a1] = door, along = a1 + 0.35, yy = b.y0 + 2.35;
+        const [wi, a0, a1] = door, along = b.sort === 'works' && (a0 + a1) / 2 < (b.x0 + b.x1) / 2 ? a0 - 0.35 : a1 + 0.35, yy = b.y0 + 2.35;
         const out = wi === 0 ? [0, -1] : wi === 1 ? [0, 1] : wi === 2 ? [-1, 0] : [1, 0];
         const face = wi === 0 ? b.z0 : wi === 1 ? b.z1 : wi === 2 ? b.x0 : b.x1;
         const [x, z] = wi < 2 ? [along, face] : [face, along];
@@ -3382,7 +3460,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
   for (const b of buildings) {
     furnishingB = b.id;
     if (b.barn) continue;   // a barn stands empty: boards underfoot, stalls along the sides
-    const t = b.t, ix0 = b.x0 + t, iz0 = b.z0 + t, ix1 = b.x1 - t, iz1 = b.z1 - t;
+    const t = b.t, ix0 = b.x0 + t, iz0 = b.z0 + t, ix1 = b.x1 - t, iz1 = b.z1 - t, sort = b.cond === 2 ? null : b.sort;
     const gy = b.y0 + (b.floorId !== undefined ? 0.05 : 0);
     let slabY = b.y0 + 3.2;   // the floor being furnished (set per room below)
     const under = (x, z) => b.slabIds.find((id) => { const s2 = boxes[id]; return Math.abs(s2.min[1] - slabY) < 0.05 && x > s2.min[0] && x < s2.max[0] && z > s2.min[2] && z < s2.max[2]; });
@@ -3407,6 +3485,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
       const W = R.x1 - R.x0, D = R.z1 - R.z0;
       const occ = [], tallOn = [[], [], [], []];   // footprints; per side, the spans tall pieces cover
       occ.push(...stairZones[R.floor]);
+      for (const id of b.machineIds || []) { const q = boxes[id]; occ.push([q.min[0] - 0.7, q.min[2] - 0.7, q.max[0] + 0.7, q.max[2] + 0.7]); }
       const hit = (r, m = 0.12) => occ.some((o) => r[0] < o[2] + m && r[2] > o[0] - m && r[1] < o[3] + m && r[3] > o[1] - m);
       const inRoom = (r, m = 0.04) => r[0] >= R.x0 + m - 1e-6 && r[2] <= R.x1 - m + 1e-6 && r[1] >= R.z0 + m - 1e-6 && r[3] <= R.z1 - m + 1e-6;
       const onFloor = (r) => !up || [[r[0] + 0.05, r[1] + 0.05], [r[2] - 0.05, r[1] + 0.05], [r[0] + 0.05, r[3] - 0.05], [r[2] - 0.05, r[3] - 0.05], [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]].every(([x, z]) => under(x, z) !== undefined);
@@ -3532,6 +3611,12 @@ export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
       }
       const picked = b.cond === 1 ? 0.25 : 0;   // chance a piece has gone
       const maybe = (fn) => (prng() >= picked ? fn() : null);
+      if (sort === 'works' || (sort === 'inn' && !up)) {   // a workshop's benches and stock; an inn's tables, its dresser and a keg or two
+        R.kind = sort === 'works' ? 'store' : 'kitchen';
+        if (sort === 'works') for (const what of ['workbench', 'workbench', 'workbench', 'crate', 'crate', 'sacks', 'crate']) maybe(() => place(what, shuffle([0, 1, 2, 3], prng), what === 'crate' ? 'corner' : 'mid'));
+        else { maybe(() => place('dresser', sides)); maybe(() => place('shelf', sides)); for (let k = 0; k < 4; k++) maybe(() => table(4)); maybe(() => place('crate', sides, 'corner')); maybe(() => place('sacks', sides, 'corner')); picture(); picture(); }
+        continue;
+      }
       const kind = look.annex || look.hall || look.barn ? 'store' : up ? (R.floor === 1 && b.storeys === 3 ? 'living' : 'bed') : ground.length === 1 ? (b.storeys >= 2 ? 'kitchen' : 'cottage') : R === doorRoom ? 'kitchen' : b.storeys >= 2 ? 'living' : 'bed';
       R.kind = kind;
       if (kind === 'kitchen' || kind === 'cottage') {

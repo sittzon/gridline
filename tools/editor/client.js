@@ -624,6 +624,7 @@ for (const [k, v] of [['Click', 'pick anything · Shift-click: several'], ['Drag
   ['H', 'send home'], ['Del', 'take it away'], ['Esc', 'cancel, or drop the pick'], ['Ctrl/Cmd Z', 'undo · with Shift, redo'], ['Ctrl/Cmd S', 'save'], ['1 – 6', 'the tool tabs'],
   ['T', 'trees and foliage shown or not'], ['G', 'mark every asset'],
   ['Brushes', 'hold still to keep going · Shift: lower for raise and back · [ ] or Alt-wheel: size'],
+  ['Two houses', 'Shift-click the second: Join together'],
   ['Drag on nothing', 'a band: picks every object in it (Shift: adds)'], ['Ctrl/Cmd C V D', 'copy, put down under the pointer, a copy beside it'],
   ['Roads', 'click points, Enter to finish, Backspace takes one off']]) el('div', { className: 'key' }, help, [el('b', { textContent: k }), el('span', { textContent: v })]);
 openTab(sessionStorage.getItem('gl.editor.tab') ?? (LOCAL ? 'map' : 'battle'));
@@ -734,7 +735,7 @@ function fillPicked() {
       catalog.looks.forEach((t, v) => el('option', { value: v, textContent: t }, sel)); sel.value = o.look;
       acts.before(sel);
     }
-    if (o.move?.free) {   // turned by the number
+    if (o.move?.free && !o.joined) {   // turned by the number
       const deg = el('input', { id: 'ed-deg', type: 'number', min: 0, max: 359, step: 1, value: degOf(o.at), onchange() { this.blur(); const v = round(Number(this.value)); if (Number.isFinite(v)) edit({ do: 'move', kind: 'object', uid: o.uid, ...o.at, deg: ((v % 360) + 360) % 360 }); } });
       acts.before(el('label', { className: 'degrees', title: 'turned by so many degrees (its white knob: Shift for whole degrees)' }, null, [el('span', { textContent: 'Turned' }), deg, el('span', { textContent: '°' })]));
     }
@@ -744,7 +745,19 @@ function fillPicked() {
       acts.before(w.parentElement);
       w.onchange = () => { w.blur(); edit({ do: 'length', kind: 'object', uid: o.uid, len: Number(w.value) }).then(() => { const now = itemOf(picked)?.len; if (now && w.isConnected) { w.value = now; w.oninput(); } }); };
     }
-    if (o.move?.turns) button('Turn', () => turn(1), acts, 'ed-turn');
+    // two houses picked: joined together · one that is: what it's joined to, and taken apart
+    const two = group.length === 2 && group.map((uid) => itemOf({ kind: 'object', uid })), both = two && two.every((q) => q?.kind === 'house') && two;
+    if (both && !both[0].joined?.includes(both[1].uid)) {
+      const [to, one] = o.uid === both[0].uid ? [both[1], both[0]] : both, join = (how) => edit({ do: how, kind: 'object', uid: one.uid, to: to.uid }, (out) => { group = []; return { kind: 'object', uid: one.uid }; });
+      const line = el('div', { className: 'grid' }); acts.before(el('div', { className: 'info', textContent: 'two houses picked' }), line);
+      button('Join together', () => join('join'), line, 'ed-join', 'wide').title = 'walls, a floor and a roof between them, and a doorway into each: their walls in line, 8 m apart at the most';
+      button('Bring beside it and join', () => join('bring'), line, 'ed-bring', 'wide').title = 'moves and turns the one picked last to stand beside the other, then joins them';
+    }
+    if (o.joined) {
+      acts.before(el('div', { className: 'info', textContent: `joined to ${o.joined.length === 1 ? 'another house: they move' : `${o.joined.length} other houses: they move`} as one` }));
+      button('Take apart', () => edit({ do: 'apart', kind: 'object', uid: o.uid }), acts, 'ed-apart');
+    } else if (o.kind === 'house' && !both) acts.after(el('p', { className: 'hint', textContent: 'Shift-click another house to join the two.' }));
+    if (o.move?.turns && !o.joined) button('Turn', () => turn(1), acts, 'ed-turn');
     if (!o.added && !o.of && o.at && (o.at.dx || o.at.dz || o.at.turns || o.at.deg)) button('Send home', goHome, acts, 'ed-home');
     if (!o.move) el('div', { className: 'info', textContent: 'stays where it is: it can be taken away' }, pickBox);
     button('Frame', () => view.frame(posOf(picked), 30 + (o.b[3] - o.b[0])), acts, 'ed-frame');
@@ -1001,7 +1014,7 @@ function camInfo() {
   const h = P.pos[1] - groundY(P.pos[0], P.pos[2]), at = `${P.pos.map((v) => v.toFixed(1)).join(', ')} · ${h.toFixed(2)} m up · facing ${((((-P.yaw * 180) / PI) % 360 + 360) % 360).toFixed(0)}°`;
   if (!P.mode) { camOut.replaceChildren(el('div', { textContent: at }), ...(lod ? [lod] : [])); return; }
   let trees = 0;
-  for (const f of r.foliage || []) for (const m of f.meshes) trees += m.count || 0;
+  for (const m of r.folMeshes || []) trees += m.count;
   const tris = r.stats.tris >= 1e6 ? `${(r.stats.tris / 1e6).toFixed(2)} M` : `${Math.round(r.stats.tris / 1000)} k`;
   camOut.replaceChildren(el('div', { textContent: at }),
     el('div', { textContent: `${r.stats.draws} draws · ${tris} triangles (every pass) · ${r.staticBoxesView?.count ?? 0} static boxes · ${trees} trees and bushes · ${r.numLights} lights` }),
@@ -1476,7 +1489,7 @@ function draw() {
   syncGround();
   const rings = [], lines = [], knobs = [];
   gizmo = [];
-  for (const uid of group) { const k = objIndex(uid); if (k >= 0 && !same({ kind: 'object', uid }, picked)) rings.push([objectPath(objs.info[k]), 'pick']); }
+  for (const uid of [...group, ...(picked?.kind === 'object' && itemOf(picked)?.joined || [])]) { const k = objIndex(uid); if (k >= 0 && !same({ kind: 'object', uid }, picked)) rings.push([objectPath(objs.info[k]), 'pick']); }
   if (hover && hover.kind !== 'road' && hover.kind !== 'drop' && !drag && !placing && has(hover) && !same(hover, picked)) {
     const o = itemOf(hover);
     rings.push([shapeOf(hover.kind, o.x, o.z, o), 'hover']);

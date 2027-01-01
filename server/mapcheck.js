@@ -116,7 +116,7 @@ function schemaFor(D) {
       u: P2, alongX: bool, k: int(0, 2000), span: int(0, 250), rail: bool, rails: Bs(2, 2), pier: bool, carries: Bs(0, 4), strut: tuple(C, Y, C, C, Y, C), strutTop: bool, strutFoot: bool,
       ramp: obj({ alongX: bool, ua: C, ub: C, ya: Y, yb: Y }),
       rocketOnly: bool, tower: int(0, count('towers') - 1), foot: int(0, 3), ghost: bool, surface: oneOf(SURFACES), frameAxis: AXIS, sillId: B_, lintelId: B_,
-      stair: bool, inner: bool, flue: bool, chimney: bool, cap: bool, breast: bool, post: bool, divider: bool, bagWall: int(0, count('bagWalls') - 1),
+      stair: bool, inner: bool, flue: bool, chimney: bool, cap: bool, breast: bool, post: bool, divider: bool, machine: bool, bagWall: int(0, count('bagWalls') - 1),
       prop: oneOf(PROPS), propObj, barrel: bool, shove: bool, sign: bool, hay: bool, fr: FR, lmin: P3, lmax: P3,
     }), 1, LIMITS.boxes),
     buildings: list(obj({
@@ -127,6 +127,8 @@ function schemaFor(D) {
     }, {
       tiles: bool, placed: obj({ turns: int(0, 3), px: C, pz: C, dx: num(-2000, 2000), dy: num(-500, 500), dz: num(-2000, 2000) }),
       winSpans: list(tuple(WALL, C, C, oneOf([1, 4, 7])), 0, 200), doorSpans: list(tuple(WALL, C, C), 0, 16), barnDoor: tuple(WALL, C, C),
+      sort: oneOf(['row', 'inn', 'works']), row: int(0, count('buildings') - 1), party: list(WALL, 1, 2), ways: list(tuple(WALL, C, C), 1, 4), paveId: B, machineIds: Bs(0, 8),
+      saw: obj({ y: Y, rise: num(0.2, 6), teeth: list(obj({ lo: B, hi: B, u0: C, u1: C }), 1, 12) }),
       glassIds: Bs(0, 200), breastIds: Bs(0, 32), link: tuple(int(0, count('buildings') - 1), int(0, count('buildings') - 1)), sills: Bs(0, 2), stackIds: Bs(0, 32), postIds: Bs(0, 64), dividerIds: Bs(0, 64), floorId: B, thresholdId: B,
       gables: list(obj({ lo: B, hi: B, u0: C, u1: C, end: int(-1, 1) }), 1, 64),
       gable: obj({ alongX: bool, c: C, span: num(1, 60), rise: num(0.2, 12), y: Y, a0: C, a1: C, colour: int(0, 2) }, { hip: bool }),

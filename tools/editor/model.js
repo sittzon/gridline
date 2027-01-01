@@ -25,6 +25,7 @@ import { objectsOf, takeAway } from './objects.js';
 import { placeHouses, catalogueHouse, shapeOf, footprints, clearing, quadsMeet, CATALOGUE } from './houses.js';
 import { MARKS, CELL as MARK_CELL, catalogueMark, placeMarks } from './marks.js';
 import { mapRefs } from './refs.js';
+import { beside, joinedTo, placeJoins } from './joins.js';
 import { moveThings, MOVES } from './things.js';
 import { applyPaint, paintable } from './paint.js';
 import { BARREL, lookOf } from '../../shared/barrels.js';
@@ -99,13 +100,14 @@ export function openBase(bytes, stood = null) {
     if (fr !== undefined) o.flat = shapeOf(blds, boxes);
   }
   const edits = Object.freeze({
-    ver: VER, gone: [], at: {}, looks: {}, added: earthPieces(D), strokes: [], roads: [], cut: [], paint: [], streets: [], unpave: [], wide: {}, broad: {}, firm: {}, aside: {},   // (firm: by a road's uid, whether its bridges stand whatever hits them, firmBridges)  (aside: what each house pushed out of its way, makeRoom)  (looks: a barrel's look, by its uid; by a road's uid, in metres - wide: how wide its bridges are, broad: how wide it is itself)
+    ver: VER, gone: [], at: {}, looks: {}, joins: [], added: earthPieces(D), strokes: [], roads: [], cut: [], paint: [], streets: [], unpave: [], wide: {}, broad: {}, firm: {}, aside: {},   // (firm: by a road's uid, whether its bridges stand whatever hits them, firmBridges)  (aside: what each house pushed out of its way, makeRoom)  (looks: a barrel's look, by its uid; by a road's uid, in metres - wide: how wide its bridges are, broad: how wide it is itself)
     flags: D.flags.map((f, i) => ({ from: i, x: f.x, z: f.z, title: f.title, level: false })),
     hqs: D.hqs.map((h) => ({ x: h.x, z: h.z })),
-    spawns: [...D.vehicleSpawns, ...extraVehicleSpawns(live)].map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field || NEWER.has(v.type) })),
+    spawns: [...D.vehicleSpawns, ...extraVehicleSpawns(D.earthworks || D.outcrops ? liveMap(decodeMap(bytes)) : live)].map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field || NEWER.has(v.type) })),
   });
   // The newer vehicles the server places itself (shared/vehicle-spots.js) are edited as the map's own: a map that's
   // been edited at all carries every one of them, where they stand now, and the server then places none of its own.
+  // (on the map as it's played, its trenches and shell holes dug: without them one had stood on a hole's place, and no edit went through)
   return { bytes, stood: stood && new Set(stood.map(vehicleKey)), hq, flag, edits, objects, roadCount: D.roads.length, streetCount: D.town?.streets.length ?? 0, live, ownSpawns: D.vehicleSpawns.length, biome: D.biome, seed: D.seed, boxCount: D.boxes.length, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
 }
 
@@ -197,6 +199,17 @@ export function upToDate(base, edits) {
   return { ...edits, ver: VER, ...(kept.length && { kept }) };
 }
 function applyOne(base, edits, op) {
+  if (op?.kind === 'object' && edits.joins?.length && ['move', 'remove'].includes(op.do) && !op.as && !op.alone) {
+    const all = joinedTo(edits.joins, op.uid);
+    if (all.size > 1 && op.do === 'remove') return applyOp(base, apart(edits, op.uid), { ...op, alone: true });
+    if (all.size > 1) {   // what it's joined to goes along, by as much
+      const was = poseIn(edits, op.uid) ?? pose(0, 0, 0), to = pose(op.dx, op.dz, degOf(op)), mates = new Set([...(op.mates instanceof Set ? op.mates : []), ...all]);
+      if (degOf(to) !== degOf(was)) refuse('it’s joined to another house: take them apart to turn it');
+      if (to.dx === was.dx && to.dz === was.dz) return edits;
+      const go = [op.uid, ...[...all].filter((u) => u !== op.uid && !op.mates?.has?.(u))].map((uid) => { const p = poseIn(edits, uid) ?? pose(0, 0, 0); return { do: 'move', kind: 'object', uid, dx: p.dx + to.dx - was.dx, dz: p.dz + to.dz - was.dz, deg: degOf(p), mates, alone: true }; });
+      return go.reduce((e, o) => applyOp(base, e, o), edits);
+    }
+  }
   if (!op?.as && ((op?.kind === 'house' && op.do === 'add') || (op?.kind === 'object' && op.do === 'move' && isHouse(base, edits, op.uid)))) {
     const next = applyOp(base, edits, { ...op, as: 'put' });
     return makeRoom(base, next, op.kind === 'house' ? next.added.at(-1).uid : op.uid, op.mates instanceof Set ? op.mates : undefined);
@@ -341,6 +354,23 @@ function applyOne(base, edits, op) {
   if (kind === 'object') {   // remove: taken away whole · restore: put back as it was · move: a house, in whole metres and degrees
     const added = edits.added.findIndex((a) => a.uid === op.uid), o = base.objects.byUid.get(op.uid), at = list.indexOf(op.uid);
     if (!o && added < 0) refuse('no such object');
+    if (op.do === 'join' || op.do === 'bring') {   // two houses joined together (joins.js) · brought beside the other and joined
+      const there = (uid) => isHouse(base, edits, uid) && !edits.gone.includes(uid);
+      if (!there(op.uid) || !there(op.to) || op.uid === op.to) refuse('it takes two houses to join');
+      if (edits.joins.some((j) => j.includes(op.uid) && j.includes(op.to))) refuse('they’re joined already');
+      if (edits.joins.length >= JOINS) refuse(`${JOINS} joins is all a map takes`);
+      if (op.do === 'join') return { ...edits, joins: [...edits.joins, [op.uid, op.to]] };
+      if (joinedTo(edits.joins, op.uid).size > 1) refuse('the one to bring is joined to another already: pick the other one last');
+      const at = (uid) => poseIn(edits, uid) ?? pose(0, 0, 0), to = { o: shapeIn(base, edits, op.to), at: at(op.to) }; let why = null;
+      for (const p of beside(shapeIn(base, edits, op.uid), at(op.uid), to)) {
+        try {
+          const out = applyOp(base, applyOp(base, edits, { do: 'move', kind: 'object', uid: op.uid, ...p }), { do: 'join', kind: 'object', uid: op.uid, to: op.to });
+          compile(base, out); return out;
+        } catch (e) { if (!(e instanceof Refused)) throw e; why ??= e.message; }
+      }
+      refuse(`no room beside it${why ? ` (${why})` : ''}`);
+    }
+    if (op.do === 'apart') { if (!edits.joins.some((j) => j.includes(op.uid))) refuse('it isn’t joined to anything'); return apart(edits, op.uid); }
     if (op.do === 'move') {
       if (added < 0 && o.kind !== 'house' && !MOVES[o.kind]) refuse(`a ${o.label.toLowerCase()} stays where it is (it can be taken away)`);
       if (at >= 0) refuse('it’s gone');
@@ -611,7 +641,8 @@ export function compile(base, edits) {
   groundAndRoads(D, base, edits, away);
   paving(D, base, edits, away);
   const live = liveRoads(D, base);
-  houses(D, base, edits, away, live);
+  const put = houses(D, base, edits, away, live);   // (by uid, which buildings each moved or new one is)
+  const homes = new Map([...new Set((edits.joins ?? []).flat())].map((uid) => [uid, (put.get(uid) ?? base.objects.byUid.get(uid)?.lists.buildings ?? []).map((i) => D.buildings[i])]));
   placeMarks(D, base, edits, { away, refuse, own: (t, uid) => { t[OWNER] = uid; return t; }, sample: G.at, openBase });
   const changed = { flags: [], hqs: [] };
   edits.hqs.forEach((h, i) => { const o = base.at.hq[i]; if (h.x !== o.x || h.z !== o.z) changed.hqs.push({ ...h, i, old: D.hqs[i] }); });
@@ -876,7 +907,9 @@ export function compile(base, edits) {
   for (const i of away.drop.ammo) lostAmmo.add(i);
   away.apply();
   if (lostAmmo.size) D.ammo = D.ammo.filter((_, i) => !lostAmmo.has(i));
-  const G1 = ground(D).at, roadNow = liveRoads(D, base).roadDist;
+  const roadsNow = liveRoads(D, base);
+  if (edits.joins?.length) placeJoins(D, edits.joins, { homes, bury, dead, roadDist: roadsNow.roadDist, pavedDist: roadsNow.pavedDist, refuse, named: (b) => blocker(D, b, base.objects), own: (b, uid) => { b[OWNER] = uid; } });
+  const G1 = ground(D).at, roadNow = roadsNow.roadDist;
   if (edits.ver >= 2) rehang(D, new Map(base.live.props.filter((p) => p.t === 'tpole').map((p) => [p.boxId, p])), G1);
   const pieces = edits.added.filter((a) => a.piece);
   for (const k of ['earthworks', 'outcrops']) if (k in D) D[k] = undefined;   // (the base's own: pieces too, those that are left)
@@ -1188,6 +1221,13 @@ function widenBridges(D, base, edits, away, standing, sites) {
 const FITS = new WeakMap();
 
 // ---- room for a house ----
+// a house joined to no other any more; its shape as it's built
+const JOINS = 200, apart = (edits, uid) => ({ ...edits, joins: edits.joins.filter((j) => !j.includes(uid)) });
+function shapeIn(base, edits, uid) {
+  const a = edits.added.find((q) => q.uid === uid); if (!a) return base.objects.byUid.get(uid).shape;
+  if (!a.house) return baseHouse(base, a.copy).shape;
+  const part = catalogueHouse(a.house, a.seed, base.biome); return shapeOf(part.buildings, part.boxes);
+}
 const isHouse = (base, edits, uid) => base.objects.byUid.get(uid)?.kind === 'house' || edits.added.some((a) => a.uid === uid && !a.mark && !a.piece);
 // every house the edits have moved or put down: { uid, shape, at }
 const housesOf = (base, edits) => [
@@ -1606,6 +1646,7 @@ function houses(D, base, edits, away, live) {   // live: the roads and streets a
   placeHouses(D, moves, { away, live, spawns: edits.spawns, refuse, deep, isHouseBox: (id) => id >= base.boxCount || base.objects.list[base.objects.ofBox[id]]?.kind === 'house' });
   const things = Object.entries(edits.at).map(([uid, at]) => ({ o: base.objects.byUid.get(uid), at })).filter(({ o }) => o.kind !== 'house');
   moveThings(D, things, { away, live: liveRoads(D, base), refuse, H0: D.heights.slice(), hung: edits.ver >= 2, ...(now && { from: (o, x, z) => base.live.heightAt(x, z) + liftOf(D, base, o) }) });
+  return new Map(moves.map((m) => [m.uid, m.buildings]));
 }
 // how far a thing still at home has gone up with the ground so far (a tree on a stroke)
 function liftOf(D, base, o) {
@@ -1746,6 +1787,12 @@ export function readEdits(base, v) {
       }
       return out;
     })(),
+    joins: v?.joins === undefined ? [] : list('joins', 0, JOINS, (j) => {
+      const there = (uid) => typeof uid === 'string' && !v.gone?.includes(uid) && (base.objects.byUid.get(uid)?.kind === 'house' || v.added?.some((a) => a?.uid === uid && a.piece === undefined && a.mark === undefined));
+      if (!Array.isArray(j) || j.length !== 2 || j[0] === j[1] || !there(j[0]) || !there(j[1]) || named.has(`join${[...j].sort()}`)) refuse('joins: not two houses, or twice');
+      named.add(`join${[...j].sort()}`);
+      return [j[0], j[1]];
+    }),
     ver: Number.isInteger(v?.ver) && v.ver >= 1 && v.ver <= VER ? v.ver : 1,
     wide: Object.fromEntries(Object.entries(v?.wide ?? {}).map(([uid, w]) => {
       const k = /^base:(\d+)$/.exec(uid)?.[1], cut = new Set(v?.cut);

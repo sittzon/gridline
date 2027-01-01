@@ -82,13 +82,22 @@ export function earthMesh(t, CELL, deep) {
 // the shell holes: the mud thrown up in and round each, a hair over the ground, and the water standing in it, a disc the ground cuts
 // off at its shore -> { v, idx }
 const bowl = (h, q) => h.was + (q < 1 ? -h.deep * (1 - q * q) * (1 - q * q) : q < 1.4 ? h.deep * 0.8 * ((q - 1) / 0.4) * (1 - (q - 1) / 0.4) : 0);   // (as shared/trenches.js digs it, without its triangles)
-export function pools(holes, ground, dry = false) {   // (dry: the desert's, no water in them)
+export const DRY = { desert: true, alpineWinter: true };   // the biomes whose shell holes have no water in them: none there, or snow lies over it
+export function pools(holes, ground, dry = false) {
   const P = packer(), idx = [];
   for (const h of holes) {
-    const N = 28, rings = [0, 0.2, 0.4, 0.6, 0.78, 0.92, 1.06, 1.22, 1.42, 1.7], a0 = P.n, e = 0.4;
+    const N = 32, rings = [0, 0.2, 0.4, 0.6, 0.78, 0.92, 1.04, 1.16, 1.28, 1.46, 1.7], a0 = P.n, e = 0.4, K = rings.length;
+    const px = (q, s) => h.x + Math.cos(s / N * Math.PI * 2) * q * h.r, pz = (q, s) => h.z + Math.sin(s / N * Math.PI * 2) * q * h.r;
+    const Y = rings.map((q) => Array.from({ length: N }, (_, s) => { const g = ground(px(q, s), pz(q, s)), low = 0.045 - 0.03 * ease(1.3, 1.7, q); return Math.max(g + low, Math.min(g + 0.12, bowl(h, q))); })), up = Y.map((l) => l.map(() => 0));
+    // where the ground between its corners stands over the face they'd make (along the rim, mostly), those corners go up by as much
+    for (let k = 1; k < K; k++) for (let s = 0; s < N; s++) { const n = (s + 1) % N; for (const [f, g] of [[0, 0.5], [0.5, 0], [0.5, 0.5], [1, 0.5], [0.25, 0.25], [0.75, 0.75]]) {
+      const q = rings[k - 1] + (rings[k] - rings[k - 1]) * f, y = (Y[k - 1][s] * (1 - g) + Y[k - 1][n] * g) * (1 - f) + (Y[k][s] * (1 - g) + Y[k][n] * g) * f, over = ground(px(q, s + g), pz(q, s + g)) + 0.015 - y;
+      if (over > 0) for (const [a, b] of [[k - 1, s], [k - 1, n], [k, s], [k, n]]) up[a][b] = Math.max(up[a][b], Math.min(0.25, over));
+    } }
+    up[0].fill(Math.max(...up[0]));   // (one point, the middle)
     rings.forEach((q, k) => { for (let s = 0; s < N; s++) {
-      const a = s / N * Math.PI * 2, x = h.x + Math.cos(a) * q * h.r, z = h.z + Math.sin(a) * q * h.r, sx = ground(x - e, z) - ground(x + e, z), sz = ground(x, z - e) - ground(x, z + e), l = Math.hypot(sx, 2 * e, sz);
-      P.push(x, Math.max(ground(x, z) + 0.04, Math.min(ground(x, z) + 0.12, bowl(h, q))), z, sx / l, 2 * e / l, sz / l, 0.85 + 0.15 * Math.min(1, q), 0.42 * (1 - ease(0.5, 1.2, q)), 1.8 * ease(0.95, 1.6, q), ease(0.95, 1.68, q));
+      const x = px(q, s), z = pz(q, s), sx = ground(x - e, z) - ground(x + e, z), sz = ground(x, z - e) - ground(x, z + e), l = Math.hypot(sx, 2 * e, sz);
+      P.push(x, Y[k][s] + up[k][s], z, sx / l, 2 * e / l, sz / l, 0.85 + 0.15 * Math.min(1, q), 0.42 * (1 - ease(0.5, 1.2, q)), 1.8 * ease(0.95, 1.6, q), ease(0.95, 1.68, q));
     } if (k) for (let s = 0; s < N; s++) { const n = (s + 1) % N, i0 = a0 + (k - 1) * N, i1 = a0 + k * N; idx.push(i0 + s, i0 + n, i1 + n, i0 + s, i1 + n, i1 + s); } });
     if (dry) continue;
     const m = P.push(h.x, h.y, h.z, 0, 1, 0, 1, 3, 0, 0), r = h.r * 0.95;

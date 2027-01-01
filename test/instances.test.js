@@ -144,6 +144,21 @@ if (some(q) > 1) { swaps++; assert.equal(some(q), 2); if (d < 340) assert.ok(all
   } finally { performance.now = real; }
 });
 
+test('groups of trees that share their lists (a detailed wood\'s): every tree in them once with its kind, each list sent once', () => {
+  const mk = (n, kind, x0) => [...Array(n)].map((_, i) => ({ x: x0 + (i % 10) * 3, y: 0, z: -10 - Math.floor(i / 10) * 6, h: 11, r: 3, seed: 0.25, sy: 1, sxz: 1, fall: 0, fallDir: 0, burn: 0, kind, level: 1, folSeen: -1 }));
+  const mesh = () => ({ data: new Float32Array(200 * 8), count: 0, scount: 0, shadow: {} }), L = [mesh(), mesh(), mesh()], sent = [];
+  const a = { type: 1, wood: true, list: mk(60, 3, -20), meshes: L }, b = { type: 1, wood: true, far: 75, list: mk(40, 12, 15), meshes: L }; b.list[5].burn = 1;
+  const r = Object.assign(Object.create(Renderer.prototype), { gl: {}, h: 800, cam: { fov: 1.1 }, camPos: [0, 1.7, 0], overhead: 0, foliage: [a, b], planes: Array(24).fill(0),
+    q: { lodDist: 65, treeDist: 440, bushDist: 190, treeTiny: 80 }, landHides: () => false, sphereInside: () => true, sphereVisible: () => true, sendOver(o, D, n) { sent.push([o, n]); } });
+  r.cullFoliageMain();
+  const got = new Map(); for (const m of L) for (let i = 0; i < m.count; i++) { const w = m.data[i * 8 + 3], k = `${Math.floor(w) >> 4} ${m.data[i * 8]} ${m.data[i * 8 + 2]}`; assert.ok(Math.abs(w % 1 - 0.25) < 1e-4); got.set(k, (got.get(k) || 0) + 1); }
+  assert.equal(got.size, 60 + b.list.filter((t) => Math.hypot(t.x, t.z) < 75).length); assert.ok([...got.values()].every((n) => n === 1));
+  assert.deepEqual(sent, L.filter((m) => m.count).map((m) => [m, m.count * 8]));
+  sent.length = 0; r.cullFoliage('shadow', 0, 0, 500);
+  assert.equal(L[1].scount, 100); assert.deepEqual(sent, [[L[1].shadow, 800]]); assert.equal(L[0].scount, 0);
+  const burnt = [...Array(100)].map((_, i) => L[1].data[i * 8 + 3]).filter((w) => (Math.floor(w) & 15) === 15); assert.deepEqual(burnt.map((w) => Math.floor(w) >> 4), [12]);
+});
+
 test('far trees reach as far on every preset and quality step, and are pictures there', () => {
   const far = Object.values(QUALITY).map((q) => q.treeDist);
   assert.ok(far.every((d) => d === far[0] && d >= 400), `${far}: a wood stood up out of nothing where a light preset's ended nearer`);
