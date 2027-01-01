@@ -47,14 +47,18 @@ export function wallsOf(map, b) {
     w.next = [[], [], [], []]; w.gap = [[], [], [], []];
   }
   const roofs = (b.roofIds || []).map(box).filter((r) => !map.boxes[r.id].ghost && !map.boxes[r.id].chimney);
-  const over = (p, q, k) => [Math.max(p.lo[k], q.lo[k]), Math.min(p.hi[k], q.hi[k])];
-  for (const w of W) for (const n of [...W, ...roofs]) {
-    if (n === w) continue;
-    const u = w.x, v = 2 - u, [v0, v1] = over(w, n, v);
-    if (v1 - v0 < EPS) continue;
-    const [y0, y1] = over(w, n, 1), [u0, u1] = over(w, n, u);
-    if (y1 - y0 > EPS) { if (Math.abs(n.hi[u] - w.lo[u]) < EPS) w.next[0].push({ id: n.id, a: y0, z: y1 }); else if (Math.abs(n.lo[u] - w.hi[u]) < EPS) w.next[1].push({ id: n.id, a: y0, z: y1 }); }
-    else if (u1 - u0 > EPS) { if (Math.abs(n.hi[1] - w.lo[1]) < EPS) w.next[2].push({ id: n.id, a: u0, z: u1 }); else if (Math.abs(n.lo[1] - w.hi[1]) < EPS) w.next[3].push({ id: n.id, a: u0, z: u1 }); }
+  // (every pair of a house's blocks: numbers alone, most pairs out at the first test)
+  const all = [...W, ...roofs];
+  for (const w of W) {
+    const u = w.x, v = 2 - u, { lo, hi } = w, lv = lo[v], hv = hi[v], lu = lo[u], hu = hi[u], ly = lo[1], hy = hi[1];
+    for (const n of all) {
+      const nl = n.lo, nh = n.hi;
+      if (Math.min(hv, nh[v]) - Math.max(lv, nl[v]) < EPS || n === w) continue;
+      const y0 = Math.max(ly, nl[1]), y1 = Math.min(hy, nh[1]);
+      if (y1 - y0 > EPS) { if (Math.abs(nh[u] - lu) < EPS) w.next[0].push({ id: n.id, a: y0, z: y1 }); else if (Math.abs(nl[u] - hu) < EPS) w.next[1].push({ id: n.id, a: y0, z: y1 }); continue; }
+      const u0 = Math.max(lu, nl[u]), u1 = Math.min(hu, nh[u]);
+      if (u1 - u0 > EPS) { if (Math.abs(nh[1] - ly) < EPS) w.next[2].push({ id: n.id, a: u0, z: u1 }); else if (Math.abs(nl[1] - hy) < EPS) w.next[3].push({ id: n.id, a: u0, z: u1 }); }
+    }
   }
   if (b.cond === 2) {
     const open = (w, u, y) => (w.wall === 4 ? !!b.partition && u > b.partition.d0 - EPS && u < b.partition.d1 + EPS && y < b.y0 + 2.2

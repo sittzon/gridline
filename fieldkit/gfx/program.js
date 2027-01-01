@@ -175,6 +175,8 @@ function handOver(e, table, { head, later, L }) {
   gl.flush();
 }
 // how far the ones the page waits for have come, while they're handed over in lots: { done, all } (else null)
+// The page has just done work of its own for so long that it isn't to be taken for the driver's (Handover's `stop`)
+export const earlyBusy = () => { if (early?.hand) early.hand.seen = performance.now(); };
 export const earlyProgress = () => (early?.hand ? { done: early.hand.done, all: early.hand.first.length } : null);
 // every program of a table handed over so far ready (Program.ready): a page can hold its first frame until then rather than
 // freeze in it

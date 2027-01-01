@@ -14,7 +14,8 @@ import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail, houseDetailWork } from './houses.js';
-import { fine, wallColour, weedsOf } from './masonry.js';
+import { fine, wallColour, wallsOf, weedsOf } from './masonry.js';
+import { woodPlan } from './wood.js';
 import { bare, gableFront } from './kinds.js';
 import { TILE_COLS, stoneOf } from './trim.js';
 import { dressRuins } from './ruins.js';
@@ -35,7 +36,7 @@ import { EventTimeline } from '/fieldkit/client/timeline.js';
 import { registerWorker, reloadForUpdate, updateFirst, installPrompt, pinned } from '/fieldkit/client/pwa.js';
 import { PadMenu, VirtualCursor, SelectPicker } from '/fieldkit/input/menu.js';
 import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
-import { Program, earlyReady, earlyProgress } from '/fieldkit/gfx/program.js';
+import { Program, earlyReady, earlyProgress, earlyBusy } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd, groundLooks } from './hud.js';
 import { renderProfileCards, openCodeEntry } from './profile-card.js';
@@ -1561,11 +1562,38 @@ Renderer.groundJob = (m) => { const job = mapJobs.get(m.hash), v = job?.landed |
 const landReady = (hash) => { const job = mapJobs.get(hash); return job && Promise.race([job.land, new Promise((done) => setTimeout(done, LAND_WAIT))]); };
 // The map unpacked and made live in a turn of its own, just before the server is told it's here: a third of the stop when its world
 // comes in (~45 of 130 ms on a slow laptop). Taken once (initWorld): play digs into it
-let unpacked = null;
-async function unpackAhead(hash) {
+let unpacked = null, unpacking = null;
+function unpackAhead(hash) {
   const bytes = net.files.get(hash); if (!bytes || map?.hash === hash) return;   // (the map being played: Deploy, a reconnect - it's kept as it is)
-  await new Promise((done) => setTimeout(done));
-  try { const data = decodeMap(bytes); unpacked = { hash, data, map: liveMap(data) }; } catch { unpacked = null; }   // (initWorld says what's wrong with it)
+  if (unpacking?.hash === hash && (!unpacking.done || unpacked)) return unpacking.job;
+  const u = unpacking = { hash, done: false, job: null };
+  return (u.job = new Promise((done) => setTimeout(done)).then(() => {
+    try { const data = decodeMap(bytes); unpacked = { hash, data, map: liveMap(data) }; } catch { unpacked = null; }   // (initWorld says what's wrong with it)
+    u.done = true;
+  }));
+}
+// work in short tasks one after another, whatever the page has to do itself in between: no frame waited for
+const soon = (() => { const c = new MessageChannel(), q = []; c.port1.onmessage = () => q.shift()?.(); return (f) => { q.push(f); c.port2.postMessage(0); }; })();
+// The first map's: unpacked the moment it's in, while the page only waits for its shaders, and what its woods, walls and houses' trim
+// are drawn from worked out then, AHEAD_SLICE ms a task - of the map alone, as it was built: the same whoever does it when. What isn't
+// done by the time it's wanted is done then (planWood, extrasWork). After the shaders it had been most of a second of a Windows PC's first visit
+const AHEAD_SLICE = 8;
+const ahead = { map: null, work: null };
+function* aheadWork(m) {
+  if (m.woodland === undefined) m.woodland = woodPlan(m);
+  yield;
+  if (fine(m)) for (const b of m.buildings) { wallsOf(m, b); yield; }
+  yield* houseDetailWork(m);
+}
+function firstAhead(hash) {
+  Promise.resolve(unpackAhead(hash)).then(() => { earlyBusy(); if (renderer || unpacked?.hash !== hash) return; ahead.map = unpacked.map; ahead.work = aheadWork(ahead.map); soon(workAhead); });
+}
+function workAhead() {
+  if (!ahead.work || unpacked?.map !== ahead.map) return;
+  const t0 = performance.now();
+  try { while (performance.now() - t0 < AHEAD_SLICE) if (ahead.work.next().done) { ahead.work = null; break; } } catch { ahead.work = null; }
+  earlyBusy();
+  if (ahead.work) soon(workAhead);
 }
 const net = new Net({
   mapArrived: startMapJobs,
@@ -1574,7 +1602,7 @@ const net = new Net({
   device: () => deviceFacts({ gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass }),   // (the play history's sessions: shared/device.js)
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
   // menu stays live, and the renderer then starts without stalling behind the compiles
-  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : (earlyLine(), shadersSettled()).then((w) => { if (!bootLog.has('shaders compiled')) { boot('shaders compiled'); G.shaderWait = w; } })]).then(() => unpackAhead(hash)),
+  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : (earlyLine(), firstAhead(hash), shadersSettled()).then((w) => { if (!bootLog.has('shaders compiled')) { boot('shaders compiled'); G.shaderWait = w; } })]).then(() => unpackAhead(hash)),
   status(state, attempt) {
     if (state === 'open') { updates.check(); loadNewBuild(); hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is
@@ -3706,6 +3734,8 @@ function runExtra(s) {
 const extrasStale = () => extras.map !== map || !extras.vis || extras.vis.length !== G.visAlive.length;
 // a new map's sources, all of them, some at a time. What falls meanwhile is a difference from `vis` like any later one
 function* extrasWork() {
+  if (ahead.map === map && ahead.work) { const w = ahead.work; ahead.work = null; yield* w; }   // (begun while the shaders compiled: on from there)
+  ahead.map = null;
   yield* houseDetailWork(map);
   Object.assign(extras, { map, srcs: [], byBox: new Map(), vis: G.visAlive.slice(), lampsOn: G.lampsOn, lampSrc: [], fresh: false });
   extras.redo.clear();
@@ -3722,12 +3752,18 @@ const lay = { map: null, work: null };
 function layStatic() {
   if (!map || !renderer || renderer.map !== map || G.alive || (lay.map === map && !lay.work)) return false;
   if (lay.map !== map) { lay.map = map; lay.work = extrasStale() ? (function* () { yield* extrasWork(); yield* renderer.looksWork(G.visAlive); yield true; if (G.staticDirty) { updateStatic(true); yield true; renderer.propsNow(); } })() : null; note('map laid out'); }
-  const t0 = performance.now();
   if (!lay.work) return false;
-  try { while (lay.work && performance.now() - t0 < LAY_SLICE) { const q = lay.work.next(); if (q.done) lay.work = null; else if (q.value) break; } }   // (sorted into cells and handed to the GPU in a refresh of its own)
-  catch (e) { lay.work = null; extras.cur = null; extras.map = null; guard.fail('map laid out', e); }
+  laySlice();
+  if (lay.work && !G.firstFrame) soon(layOn);
   return true;
 }
+function laySlice() {
+  const t0 = performance.now();
+  try { while (lay.work && performance.now() - t0 < LAY_SLICE) { const q = lay.work.next(); if (q.done) lay.work = null; else if (q.value) break; } }   // (sorted into cells and handed to the GPU in a refresh of its own)
+  catch (e) { lay.work = null; extras.cur = null; extras.map = null; guard.fail('map laid out', e); }
+}
+// (before the first picture there's nothing to leave the rest of a frame to: on at once)
+function layOn() { if (!lay.work || G.firstFrame || G.alive || lay.map !== map || renderer?.map !== map) return; laySlice(); if (lay.work) soon(layOn); }
 function buildExtraStatic() {
   const changed = { full: false, boxes: [], srcs: [] };
   if (lay.work && !extras.fresh) { lay.work = null; extras.map = null; }   // (wanted now, half done: all of it at once)

@@ -108,3 +108,22 @@ test('weeds: low, outside, never in a doorway', () => {
     for (const d of map.doors) { const b = map.buildings[d.building], [x, z] = inFrame(b, p.x, p.z), [u, v] = d.axis === 'x' ? [x, z] : [z, x]; assert.ok(!(u > d.a0 - 0.3 && u < d.a1 + 0.3 && Math.abs(v - d.c) < 0.7), `in the doorway of ${b.id}`); }
   }
 });
+
+test("what lies against a house's wall blocks: every pair of them compared, by the plain rule", () => {
+  const EPS = 0.02, near = (a, b) => Math.abs(a - b) < EPS; let n = 0;
+  for (const b of homes) {
+    const W = wallsOf(map, b), box = (id) => { const w = map.boxes[id]; return { id, lo: w.lmin ?? w.min, hi: w.lmax ?? w.max }; };
+    const all = [...W, ...(b.roofIds || []).map(box).filter((r) => !map.boxes[r.id].ghost && !map.boxes[r.id].chimney)];
+    for (const w of W) {
+      const want = [[], [], [], []], u = w.x, over = (q, k) => [Math.max(w.lo[k], q.lo[k]), Math.min(w.hi[k], q.hi[k])];
+      for (const q of all) {
+        if (q === w) continue;
+        const [v0, v1] = over(q, 2 - u), [y0, y1] = over(q, 1), [u0, u1] = over(q, u); if (v1 - v0 < EPS) continue;
+        if (y1 - y0 > EPS) { if (near(q.hi[u], w.lo[u])) want[0].push({ id: q.id, a: y0, z: y1 }); else if (near(q.lo[u], w.hi[u])) want[1].push({ id: q.id, a: y0, z: y1 }); }
+        else if (u1 - u0 > EPS) { if (near(q.hi[1], w.lo[1])) want[2].push({ id: q.id, a: u0, z: u1 }); else if (near(q.lo[1], w.hi[1])) want[3].push({ id: q.id, a: u0, z: u1 }); }
+      }
+      assert.deepEqual(w.next, want, `house ${b.id}, block ${w.id}`); n += want.flat().length;
+    }
+  }
+  assert.ok(n > 5000, `${n} neighbours`);
+});

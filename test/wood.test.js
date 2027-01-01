@@ -142,3 +142,19 @@ test('its kinds in one list a level: each vertex where the trees\' program looks
   });
   for (const k of F.kinds) assert.ok(k.group.low === !!PLANTS[k.name].low && k.group.far === (PLANTS[k.name].far || 0), k.name);
 });
+
+test('worked out as the file comes in (main.js aheadWork) it is what it is once the scenery past the edge has its place', async () => {
+  const { placeScenery, settleScenery } = await import('../shared/placement.js'), { wreckCovers } = await import('../shared/wreck.js'), { generateMap } = await import('../shared/mapgen.js');
+  let cut = 0, flat = 0;
+  for (const key of ['map:opus-crossing', 'map:coast', 1]) {
+    const data = () => liveMap(typeof key === 'number' ? generateMap(key) : decodeMap(readSavedMap(key).bytes)), log = console.log; console.log = () => {}; const early = data(), late = data(); console.log = log;
+    const A = woodPlan(early);
+    settleScenery(late, placeScenery(late));
+    if (late.wreck) { const n = late.bushes.length; late.bushes = late.bushes.filter((b) => !wreckCovers(late.wreck, b.x, b.z, 1.5)); flat += n - late.bushes.length; }
+    const B = woodPlan(late); cut += early.skirt.trees.length - late.skirt.trees.length;
+    for (const k of ['field', 'plants', 'pieces', 'banks', 'tiles']) assert.deepEqual(A[k], B[k], `${key}: ${k}`);
+    const at = (t) => `${t.x},${t.z},${t.seed}`, looks = new Map([...A.look].map(([t, v]) => [at(t), v]));
+    for (const [t, v] of B.look) assert.equal(looks.get(at(t)), v, `${key}: a tree drawn as another`);
+  }
+  assert.ok(cut > 0, 'no tree made way for a showpiece: nothing tried');
+});
