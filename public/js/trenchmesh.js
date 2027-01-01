@@ -83,16 +83,19 @@ export function earthMesh(t, CELL, deep) {
 // off at its shore -> { v, idx }
 const bowl = (h, q) => h.was + (q < 1 ? -h.deep * (1 - q * q) * (1 - q * q) : q < 1.4 ? h.deep * 0.8 * ((q - 1) / 0.4) * (1 - (q - 1) / 0.4) : 0);   // (as shared/trenches.js digs it, without its triangles)
 export const DRY = { desert: true, alpineWinter: true };   // the biomes whose shell holes have no water in them: none there, or snow lies over it
+// Out past the rim it comes down onto the ground it lies on (on a slope the bowl, level all round, had stood 12 cm over it to the last
+// ring: a sheet with a torn edge)
 export function pools(holes, ground, dry = false) {
   const P = packer(), idx = [];
   for (const h of holes) {
     const N = 32, rings = [0, 0.2, 0.4, 0.6, 0.78, 0.92, 1.04, 1.16, 1.28, 1.46, 1.7], a0 = P.n, e = 0.4, K = rings.length;
     const px = (q, s) => h.x + Math.cos(s / N * Math.PI * 2) * q * h.r, pz = (q, s) => h.z + Math.sin(s / N * Math.PI * 2) * q * h.r;
-    const Y = rings.map((q) => Array.from({ length: N }, (_, s) => { const g = ground(px(q, s), pz(q, s)), low = 0.045 - 0.03 * ease(1.3, 1.7, q); return Math.max(g + low, Math.min(g + 0.12, bowl(h, q))); })), up = Y.map((l) => l.map(() => 0));
-    // where the ground between its corners stands over the face they'd make (along the rim, mostly), those corners go up by as much
+    const Y = rings.map((q) => Array.from({ length: N }, (_, s) => { const g = ground(px(q, s), pz(q, s)), out = ease(1, 1.28, q), low = 0.045 - 0.03 * out; return Math.max(g + low, Math.min(g + 0.12 - 0.1 * out, bowl(h, q) * (1 - out) + (g + low) * out)); })), up = Y.map((l) => l.map(() => 0));
+    // where the ground between its corners stands over the face they'd make (along the rim, mostly), those corners go up by as much (hardly out past it: what shows through
+    // there is the grass the earth runs out into)
     for (let k = 1; k < K; k++) for (let s = 0; s < N; s++) { const n = (s + 1) % N; for (const [f, g] of [[0, 0.5], [0.5, 0], [0.5, 0.5], [1, 0.5], [0.25, 0.25], [0.75, 0.75]]) {
       const q = rings[k - 1] + (rings[k] - rings[k - 1]) * f, y = (Y[k - 1][s] * (1 - g) + Y[k - 1][n] * g) * (1 - f) + (Y[k][s] * (1 - g) + Y[k][n] * g) * f, over = ground(px(q, s + g), pz(q, s + g)) + 0.015 - y;
-      if (over > 0) for (const [a, b] of [[k - 1, s], [k - 1, n], [k, s], [k, n]]) up[a][b] = Math.max(up[a][b], Math.min(0.25, over));
+      if (over > 0) for (const [a, b] of [[k - 1, s], [k - 1, n], [k, s], [k, n]]) up[a][b] = Math.max(up[a][b], Math.min(0.25 - 0.19 * ease(1, 1.28, rings[a]), over));
     } }
     up[0].fill(Math.max(...up[0]));   // (one point, the middle)
     rings.forEach((q, k) => { for (let s = 0; s < N; s++) {
@@ -100,8 +103,13 @@ export function pools(holes, ground, dry = false) {
       P.push(x, Y[k][s] + up[k][s], z, sx / l, 2 * e / l, sz / l, 0.85 + 0.15 * Math.min(1, q), 0.42 * (1 - ease(0.5, 1.2, q)), 1.8 * ease(0.95, 1.6, q), ease(0.95, 1.68, q));
     } if (k) for (let s = 0; s < N; s++) { const n = (s + 1) % N, i0 = a0 + (k - 1) * N, i1 = a0 + k * N; idx.push(i0 + s, i0 + n, i1 + n, i0 + s, i1 + n, i1 + s); } });
     if (dry) continue;
-    const m = P.push(h.x, h.y, h.z, 0, 1, 0, 1, 3, 0, 0), r = h.r * 0.95;
-    for (let k = 0; k < 20; k++) { const a = k / 20 * Math.PI * 2; P.push(h.x + Math.cos(a) * r, h.y, h.z + Math.sin(a) * r, 0, 1, 0, 1, 3, 0, 1); idx.push(m, m + 1 + (k + 1) % 20, m + 1 + k); }
+    // the water: under the lowest place on its rim (on a hillside it had stood out over the low side), and out each way as far as the
+    // earth comes up through it
+    let lip = Infinity, low = Infinity; for (let s = 0; s < N; s++) { let top = -Infinity; for (let q = 0; q < 1.15; q += 0.1) { const g = ground(px(q, s), pz(q, s)); top = Math.max(top, g); low = Math.min(low, g); } lip = Math.min(lip, top); }
+    const y = Math.min(h.y, lip - 0.08), shore = (s) => { for (let q = 0.1; q < 1.15; q += 0.05) if (ground(px(q, s), pz(q, s)) > y) return q + 0.03; return 0; };
+    if (y < low + 0.1) continue;
+    const m = P.push(h.x, y, h.z, 0, 1, 0, 1, 3, 0, 0);
+    for (let s = 0; s < N; s++) { const q = shore(s); P.push(px(q, s), y, pz(q, s), 0, 1, 0, 1, 3, 0, 1); idx.push(m, m + 1 + (s + 1) % N, m + 1 + s); }
   }
   return { v: P.done(), idx: new Uint16Array(idx) };
 }

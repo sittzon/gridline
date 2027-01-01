@@ -107,7 +107,7 @@ test('the shadow map: what can cast into it comes first in a list, everything st
 });
 
 test('trees change mesh and come in little by little: never more than a share of one in a frame', () => {
-  const real = performance.now, tree = (x, z) => ({ x, y: 0, z, h: 11, r: 3, seed: 0.5, sy: 1, sxz: 1, fall: 0, fallDir: 2.5, level: 1, folSeen: -1 }), many = [...Array(200)].map((_, i) => tree(((i * 37) % 160) - 80, -8 - i * 2.8));
+  const real = performance.now, tree = (x, z) => ({ x, y: 0, z, h: 11, r: 3, seed: 0.5, sy: 1, sxz: 1, fall: 0, fallDir: 2.5 }), many = [...Array(200)].map((_, i) => tree(((i * 37) % 160) - 80, -8 - i * 2.8));
   const mesh = () => ({ data: new Float32Array(many.length * 8), count: 0 }), f = { type: 0, list: many, meshes: [mesh(), mesh(), mesh()] };
   let turned = false, now = 1000;
   const r = Object.assign(Object.create(Renderer.prototype), { gl: { bindBuffer() {}, bufferSubData() {} }, h: 555, cam: { fov: 1.1 }, camPos: [0, 1.7, 0], overhead: 0, foliage: [f],
@@ -137,7 +137,7 @@ if (some(q) > 1) { swaps++; assert.equal(some(q), 2); if (d < 340) assert.ok(all
     // a cell with a burnt tree in it is gone through tree by tree, wherever it stands
     { const c = f.cells.find((q) => q.quick === r.folFrame), b = c.list[0]; b.burn = 1; r.treeTouched(b); const S = frame(); assert.notEqual(c.quick, r.folFrame); const q = S.get(`${b.x.toFixed(2)} ${b.z.toFixed(2)}`); assert.ok(q && q[1] > 0 && q[1] < 0.2, `it turns from a picture into a mesh little by little: ${q}`); last = S; }
     // a slow frame moves it no further than 50 ms of it; a felled tree is whole in the near mesh at once, with the way it falls
-    now += 5000; const t = many.find((q) => !q.near && q.folSeen === r.folFrame); t.fall = 0.1; const S = frame();
+    now += 5000; const t = many.find((q) => { const c = q.cell, j = c.list.indexOf(q); return !c.near[j] && c.seen[j] === r.folFrame; }); t.fall = 0.1; r.treeTouched(t); const S = frame();
     for (const [id, q] of S) { const w = last.get(id); if (w && id !== `${t.x.toFixed(2)} ${t.z.toFixed(2)}`) assert.ok(Math.abs(q[0] - w[0]) < 0.2); }
     const at = [...Array(f.meshes[0].count)].findIndex((_, i) => f.meshes[0].data[i * 8] === Math.fround(t.x) && f.meshes[0].data[i * 8 + 2] === Math.fround(t.z));
     assert.ok(at >= 0); assert.equal(f.meshes[0].data[at * 8 + 7], 2.5);
@@ -145,7 +145,7 @@ if (some(q) > 1) { swaps++; assert.equal(some(q), 2); if (d < 340) assert.ok(all
 });
 
 test('groups of trees that share their lists (a detailed wood\'s): every tree in them once with its kind, each list sent once', () => {
-  const mk = (n, kind, x0) => [...Array(n)].map((_, i) => ({ x: x0 + (i % 10) * 3, y: 0, z: -10 - Math.floor(i / 10) * 6, h: 11, r: 3, seed: 0.25, sy: 1, sxz: 1, fall: 0, fallDir: 0, burn: 0, kind, level: 1, folSeen: -1 }));
+  const mk = (n, kind, x0) => [...Array(n)].map((_, i) => ({ x: x0 + (i % 10) * 3, y: 0, z: -10 - Math.floor(i / 10) * 6, h: 11, r: 3, seed: 0.25, sy: 1, sxz: 1, fall: 0, fallDir: 0, burn: 0, kind }));
   const mesh = () => ({ data: new Float32Array(200 * 8), count: 0, scount: 0, shadow: {} }), L = [mesh(), mesh(), mesh()], sent = [];
   const a = { type: 1, wood: true, list: mk(60, 3, -20), meshes: L }, b = { type: 1, wood: true, far: 75, list: mk(40, 12, 15), meshes: L }; b.list[5].burn = 1;
   const r = Object.assign(Object.create(Renderer.prototype), { gl: {}, h: 800, cam: { fov: 1.1 }, camPos: [0, 1.7, 0], overhead: 0, foliage: [a, b], planes: Array(24).fill(0),
@@ -157,6 +157,24 @@ test('groups of trees that share their lists (a detailed wood\'s): every tree in
   sent.length = 0; r.cullFoliage('shadow', 0, 0, 500);
   assert.equal(L[1].scount, 100); assert.deepEqual(sent, [[L[1].shadow, 800]]); assert.equal(L[0].scount, 0);
   const burnt = [...Array(100)].map((_, i) => L[1].data[i * 8 + 3]).filter((w) => (Math.floor(w) & 15) === 15); assert.deepEqual(burnt.map((w) => Math.floor(w) >> 4), [12]);
+});
+
+test('plants without a picture (a wood\'s undergrowth): cells of them copied at their light mesh, each in view once, whole or with its share at the edge, and near again as one walks up', () => {
+  const real = performance.now, mesh = () => ({ data: new Float32Array(3000 * 8), count: 0, scount: 0, shadow: {} }), L = [mesh(), mesh(), null]; let now = 1000;
+  const list = [...Array(2400)].map((_, i) => ({ x: (i % 60) * 2 - 60, y: 0, z: -Math.floor(i / 60) * 3, h: 0.6, r: 0.5, seed: 0.5, sy: 1, sxz: 1, fall: 0, fallDir: 0, burn: 0, kind: 2 }));
+  const f = { type: 3, wood: true, low: true, far: 70, list, meshes: L }, lim = [1, 0, 0, 20, ...Array(20).fill(0)];   // (in view: what stands past x -20)
+  const r = Object.assign(Object.create(Renderer.prototype), { gl: {}, h: 900, cam: { fov: 1.1 }, camPos: [0, 1.7, 5], overhead: 0, foliage: [f], planes: lim, q: { lodDist: 65, treeDist: 440, bushDist: 190, treeTiny: 80 }, landHides: () => false,
+    sphereInside: (x, y, z, R) => x - R > -20, sphereVisible: (x, y, z, R) => x + R > -20, sendOver() {} });
+  performance.now = () => now;
+  try {
+    let whole = 0;
+    for (let i = 0; i < 120; i++) {
+      now += 33; r.camPos[2] -= 0.4; r.cullFoliageMain(); whole += f.cells.filter((c) => c.quick === r.folFrame && c.ql === 1).length;
+      const got = new Map(); for (const m of [L[0], L[1]]) for (let k = 0; k < m.count; k++) { const o = k * 8, id = `${m.data[o]} ${m.data[o + 2]}`; got.set(id, (got.get(id) || 0) + 1 - m.data[o + 7]); }
+      for (const t of list) { const d = Math.hypot(t.x - r.camPos[0], t.z - r.camPos[2]), share = got.get(`${t.x} ${t.z}`), R = t.h * 0.6 + t.r; if (t.x < -20 - R || d >= 70) assert.equal(share, undefined, 'out of view or reach'); else if (d < 70 * 0.78) assert.ok(share > 0.99, `${t.x} ${t.z}: ${share}`); else if (d < 69.9) assert.ok(share > 0, `${t.x} ${t.z}, ${d.toFixed(1)} m off: ${share}`); }
+    }
+    assert.ok(whole > 300, `${whole} cells copied`); assert.ok(L[0].count > 20, `${L[0].count} near ones in full`);
+  } finally { performance.now = real; }
 });
 
 test('far trees reach as far on every preset and quality step, and are pictures there', () => {

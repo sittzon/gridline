@@ -896,6 +896,13 @@ function putTree(D, o, t, share) {
   D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15) + (t.kind || 0) * 16;   // (how burnt, in whole steps over the seed's fraction, and a detailed wood's kind over that: TREE_VS)
   D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fall > 0 ? t.fallDir : 1 - share;   // (a standing tree's last: the share of its cards left out)
 }
+// (tree j of a cell, off its block; felled or burnt ones as they are now)
+function layTree(m, C, j, share) {
+  const D = m.data, o = m.count++ * TREE_STRIDE;
+  if (C.touched) return putTree(D, o, C.list[j], share);
+  const B = C.block, b = j * TREE_STRIDE; for (let k = 0; k < TREE_STRIDE; k++) D[o + k] = B[b + k];
+  D[o + 7] = 1 - share;
+}
 export class Renderer {
   constructor(canvas, map, qualityName = 'high', title = false) {
     this.passRest = new PassRest(PASS_OFF);
@@ -1899,10 +1906,10 @@ export class Renderer {
     for (const p of this.wood?.plan?.plants || []) { const K = this.wood.named(p.name); if (K) put(p, null, K); }
     for (const { list, meshes } of this.foliage) {
       for (const t of list) {
-        // every field the client gives a tree, in one order (knocked down: fallV, bounced; alight: fire; culled: near),
+        // every field the client gives a tree, in one order (knocked down: fallV, bounced; alight: fire),
         // so each group has one or two shapes (skirt trees lack boxId) - added as they came, it had five, and
-        // cullFoliageMain kept being thrown away for it ('wrong map')
-        t.fallDir = 0; t.fallTarget = 0; t.fall = 0; t.burn = 0; t.fallV = 0; t.bounced = false; t.fire = null; t.near = false; t.level = 1; t.folSeen = -1; t.cell = null;
+        // what goes through them kept being thrown away for it ('wrong map')
+        t.fallDir = 0; t.fallTarget = 0; t.fall = 0; t.burn = 0; t.fallV = 0; t.bounced = false; t.fire = null; t.cell = null;
       }
       for (const m of meshes) if (m) room.set(m, (room.get(m) || 0) + list.length);   // (a plant has no picture; a detailed wood's groups share theirs)
     }
@@ -4615,61 +4622,71 @@ export class Renderer {
 
   // fill foliage instance buffers; mode 'main' (frustum+distance, near/far LOD) or 'shadow' (LOD mesh around shadow centre)
   // the main pass's trees and bushes: those in view, the largest on screen at the near mesh (TREE_NEAR_K)
-  // Most of what's in view stands far off, as pictures, and stays so from frame to frame: a cell with nothing but such trees
-  // (all too small for any other mesh, none felled or burnt, none still changing) is copied whole from its block, none of
-  // them looked at (`quick`: the last frame it was; the trees are told when they're next gone through one by one, so
-  // none jumps). Well under the size last frame's near trees began at; onebyone: that has fallen past it, no such cells this frame
+  // Most of what's in view stays at one level from frame to frame, far trees as pictures, a wood's low plants as their light
+  // mesh: a cell whose trees are all sure to be at the same one (none as large as the near ones, none felled or burnt, none
+  // still changing) is copied from its block, none of them looked at (`quick`: the last frame it was, at level `ql`; its
+  // trees are told when they're next gone through one by one, so none jumps). onebyone: the near trees have come to begin
+  // smaller than such a cell's largest, no such cells this frame.
+  // All it reads of a tree is numbers in its cell (foliageCell): read off the trees themselves, which come in several shapes
+  // (the map's, the land's past the edge, bushes, a wood's plants), it took a Windows PC twice as long
   cullFoliageMain(onebyone = false) {
-    const cam = this.cullPos || this.camPos, ring = !!this.skip?.treeLodRing;
+    const cam = this.cullPos || this.camPos, ring = !!this.skip?.treeLodRing, ex = cam[0], ey = cam[1], ez = cam[2];
     const pk = this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2)), lodDist = this.q.lodDist, tiny = this.q.treeTiny || 0;
-    const V = this.folVis || (this.folVis = { t: [], g: [], s: new Float32Array(1024), e: new Float32Array(1024), far: new Uint8Array(1024), sort: new Float32Array(1024) });
+    const V = this.folVis || (this.folVis = { C: [], F: [], j: new Int32Array(1024), b: new Uint8Array(1024), s: new Float32Array(1024), e: new Float32Array(1024), far: new Uint8Array(1024), sort: new Float32Array(1024) });
     // (the frustum's planes at hand: a tree is tried where it stands, no call and no numbers boxed for it)
     const F = this.planes, a0 = F[0], a1 = F[1], a2 = F[2], a3 = F[3], b0 = F[4], b1 = F[5], b2 = F[6], b3 = F[7], c0 = F[8], c1 = F[9], c2 = F[10], c3 = F[11], d0 = F[12], d1 = F[13], d2_ = F[14], d3_ = F[15], e0 = F[16], e1 = F[17], e2_ = F[18], e3 = F[19], f0 = F[20], f1 = F[21], f2_ = F[22], f3 = F[23];
     let n = 0, nq = 0; const at = (this.folFrame || 0) + 1, was = this.folCut || (this.folCut = [0, 0]), left = [0, 0], Q = this.folQuick || (this.folQuick = []);
-    for (let g = 0; g < this.foliage.length; g++) {   // what's in view, with its size on screen
-      const f = this.foliage[g];
+    for (const f of this.foliage) {   // what's in view, with its size on screen
       const maxD = (f.far || (f.low ? this.q.bushDist : this.q.treeDist)) * (1 + this.overhead * 1.5);
       const cells = f.cellsOf === f.list ? f.cells : this.foliageCells(f);
       const bush = f.low ? 1 : 0, small = !f.meshes[2] ? 0 : bush ? tiny * 0.4 : tiny, maxD2 = maxD * maxD, whole = ring ? maxD : maxD * (1 - TREE_EDGE);   // (whole: up to where they stand with all their cards)
+      const least = f.wood && !bush ? WOOD_NEAR_PX : 0, sure = Math.max(was[bush] * 0.85, least);   // (least: a detailed wood's trees are never near ones under it, nor counted among those that could be)
       for (const C of cells) {
-        const cx = C.x - cam[0], cz = C.z - cam[2], cd = Math.sqrt(cx * cx + cz * cz);
+        const cx = C.x - ex, cz = C.z - ez, cd = Math.sqrt(cx * cx + cz * cz);
         if (cd > maxD + C.r) continue;   // (a whole cell out of reach or out of view)
         if (!this.sphereVisible(C.x, C.y, C.z, C.r) || this.landHides(C, cam, C.reach)) continue;
         // a cell wholly in the frustum and wholly in reach: none of its trees needs testing on its own (squared distances
         // where one does: Math.hypot twice and a frustum test a tree, every frame, had been most of r.foliage)
+        const inside = this.sphereInside(C.x, C.y, C.z, C.rIn), near = cd + C.rXZ < whole;
         if (!C.touched && !onebyone && !ring) {
           const d = Math.max(1, cd - C.rXZ), px = C.big * pk / d, s = px < TREE_NEAR_MIN_PX ? 0 : px;   // (the most any of them can be: none is a near one)
-          if (px < small && cam[1] - C.low < 1.7 * d && s < was[bush] * 0.85 && (C.quick === at - 1 || this.allFar(C, at - 1))) { if (s > left[bush]) left[bush] = s; Q[nq++] = f; Q[nq++] = C; Q[nq++] = cd + C.rXZ < whole ? 0 : maxD; continue; }
-        }
-        if (C.quick === at - 1) for (const t of C.list) { t.level = 2; t.near = false; t.folSeen = at - 1; }
-        const inside = this.sphereInside(C.x, C.y, C.z, C.rIn), near = cd + C.rXZ < whole;
-        for (const t of C.list) {
-          const tx = t.x - cam[0], tz = t.z - cam[2], d2 = tx * tx + tz * tz, hh = t.h * 0.55;
-          if (!near && d2 > maxD2) continue;
-          if (!inside) {
-            const x = t.x, y = t.y + hh, z = t.z, m = -(t.h * 0.6 + t.r);
-            if (a0 * x + a1 * y + a2 * z + a3 < m || b0 * x + b1 * y + b2 * z + b3 < m || c0 * x + c1 * y + c2 * z + c3 < m || d0 * x + d1 * y + d2_ * z + d3_ < m || e0 * x + e1 * y + e2_ * z + e3 < m || f0 * x + f1 * y + f2_ * z + f3 < m) continue;
+          if (s < sure) {
+            let L = 0;
+            if (!small) L = 1;
+            else if (px < small) { if (ey - C.low < 1.7 * d) L = 2; }
+            else { const q = cd + C.rXZ, dy = Math.max(Math.abs(C.low - ey), Math.abs(C.high - ey)); if (C.least * pk > small * 1.12 * Math.sqrt(q * q + dy * dy)) L = 1; }   // (the least any can be: none is a picture)
+            if (L && (C.quick === at - 1 ? C.ql === L : this.allAt(C, at - 1, L))) { if (s > left[bush] && s >= least) left[bush] = s; Q[nq++] = f; Q[nq++] = C; Q[nq++] = L; Q[nq++] = near ? 0 : maxD; Q[nq++] = inside; continue; }
           }
-          const edge = near || ring || d2 <= whole * whole ? 1 : (maxD - Math.sqrt(d2)) / (maxD - whole);
+        }
+        if (C.quick === at - 1) { C.level.fill(C.ql); C.near.fill(0); C.seen.fill(at - 1); }
+        const S = C.at, T = C.touched ? C.list : null;
+        while (n + C.list.length > V.s.length) for (const k of ['j', 'b', 's', 'e', 'far', 'sort']) { const A = new V[k].constructor(V[k].length * 2); A.set(V[k]); V[k] = A; }
+        const Vj = V.j, Vb = V.b, Vs = V.s, Ve = V.e, Vf = V.far;
+        for (let j = 0, o = 0; o < S.length; j++, o += 4) {
+          const x = S[o], y = S[o + 1], z = S[o + 2], R = S[o + 3], tx = x - ex, tz = z - ez, d2 = tx * tx + tz * tz;
+          if (!near && d2 > maxD2) continue;
+          if (!inside && (a0 * x + a1 * y + a2 * z + a3 < -R || b0 * x + b1 * y + b2 * z + b3 < -R || c0 * x + c1 * y + c2 * z + c3 < -R || d0 * x + d1 * y + d2_ * z + d3_ < -R || e0 * x + e1 * y + e2_ * z + e3 < -R || f0 * x + f1 * y + f2_ * z + f3 < -R)) continue;
+          const t = T && T[j];
           let s, far = 0;
-          if (t.fall > 0) s = Infinity;   // (falling: always the near mesh)
-          else if (ring) { const L = f.low ? lodDist * 0.5 : lodDist; s = d2 < L * L ? Infinity : 0; }
+          if (t && t.fall > 0) s = Infinity;   // (falling: always the near mesh)
+          else if (ring) { const L = bush ? lodDist * 0.5 : lodDist; s = d2 < L * L ? Infinity : 0; }
           else {
-            const ty = t.y + hh - cam[1], d3 = Math.max(1, Math.sqrt(d2 + ty * ty)), px = ((t.h * 0.6 + t.r) * 2 * pk) / d3;
-            s = px < TREE_NEAR_MIN_PX ? 0 : t.near ? px * TREE_NEAR_KEEP : px;
+            const ty = y - ey, d3 = Math.max(1, Math.sqrt(d2 + ty * ty)), px = (R * 2 * pk) / d3;
+            s = px < TREE_NEAR_MIN_PX ? 0 : C.near[j] ? px * TREE_NEAR_KEEP : px;
+            if (s < least) s = 0;
             // (not from high over it, nor one burning, whose leaves go card by card; past the size by an eighth before it
             // goes back)
-            if (px < small * (t.level > 1.5 ? 1.12 : 1) && -ty < 1.7 * Math.sqrt(d2) && !t.burn && !t.fire) far = 1;
+            if (px < small * (C.level[j] > 1.5 ? 1.12 : 1) && -ty < 1.7 * Math.sqrt(d2) && !(t && (t.burn || t.fire))) far = 1;
           }
-          if (n >= V.s.length) { const s2 = new Float32Array(V.s.length * 2), e2 = new Float32Array(s2.length), f2 = new Uint8Array(s2.length); s2.set(V.s); e2.set(V.e); f2.set(V.far); V.s = s2; V.e = e2; V.far = f2; V.sort = new Float32Array(s2.length); }
-          V.t[n] = t; V.g[n] = g; V.s[n] = s; V.e[n] = edge; V.far[n] = far; n++;
+          V.C[n] = C; V.F[n] = f; Vj[n] = j; Vb[n] = bush; Vs[n] = s; Ve[n] = near || ring || d2 <= whole * whole ? 1 : (maxD - Math.sqrt(d2)) / (maxD - whole); Vf[n] = far; n++;
         }
       }
     }
     const N = Math.max(TREE_NEAR_LEAST, Math.round(TREE_NEAR_K * lodDist * lodDist));
-    const treeCut = ring ? 1 : this.foliageCut(V, n, false, N, was[0] * 0.8), bushCut = ring ? 1 : this.foliageCut(V, n, true, Math.round(N * 0.5), was[1] * 0.8);
-    if (nq && (treeCut < left[0] || bushCut < left[1])) { was[0] = treeCut; was[1] = bushCut; return this.cullFoliageMain(true); }
+    const treeCut = ring ? 1 : this.foliageCut(V, n, 0, N, was[0] * 0.8), bushCut = ring ? 1 : this.foliageCut(V, n, 1, Math.round(N * 0.5), was[1] * 0.8);
+    const again = nq && (treeCut < left[0] || bushCut < left[1]);
     was[0] = treeCut; was[1] = bushCut;
+    if (again) return this.cullFoliageMain(true);
     const meshes = this.folMeshes ||= [...new Set(this.foliage.flatMap((f) => f.meshes.filter(Boolean)))];   // (each once: groups may share them)
     for (const m of meshes) m.count = 0;
     // (by the clock on the wall, not the game's: a benchmark holds that still; a slow frame no more than 50 ms of it. A
@@ -4677,22 +4694,27 @@ export class Renderer {
     const now = performance.now(), step = Math.min(50, now - (this.folAt || 0)) / TREE_SWAP;
     this.folAt = now; this.folFrame = at;
     for (let i = 0; i < n; i++) {
-      const t = V.t[i], f = this.foliage[V.g[i]], toNear = V.s[i] >= (f.low ? bushCut : f.wood ? Math.max(treeCut, WOOD_NEAR_PX) : treeCut) && V.s[i] > 0, want = toNear ? 0 : V.far[i] ? 2 : 1;
-      t.near = toNear;
-      if (ring || t.fall > 0 || t.folSeen !== at - 1) t.level = want;
-      else t.level = want > t.level ? Math.min(want, t.level + step) : Math.max(want, t.level - step);
-      t.folSeen = at;
-      const L = Math.floor(t.level), k = t.level - L;   // (between two meshes, k of the way from L to the next)
-      this.layTree(f.meshes[L], t, V.e[i] * Math.min(1, (1 - k) / 0.6));
-      if (k > 0) this.layTree(f.meshes[L + 1], t, V.e[i] * Math.min(1, k / 0.6));
-      V.t[i] = null;   // (no reference kept past the frame)
+      const C = V.C[i], j = V.j[i], M = V.F[i].meshes, s = V.s[i], toNear = s > 0 && s >= (V.b[i] ? bushCut : treeCut), want = toNear ? 0 : V.far[i] ? 2 : 1, was_ = C.level[j];
+      C.near[j] = toNear ? 1 : 0;
+      const level = ring || s === Infinity || C.seen[j] !== at - 1 ? want : want > was_ ? Math.min(want, was_ + step) : Math.max(want, was_ - step);
+      C.level[j] = level; C.seen[j] = at;
+      const L = Math.floor(level), k = level - L;   // (between two meshes, k of the way from L to the next)
+      layTree(M[L], C, j, V.e[i] * Math.min(1, (1 - k) / 0.6));
+      if (k > 0) layTree(M[L + 1], C, j, V.e[i] * Math.min(1, k / 0.6));
+      V.C[i] = V.F[i] = null;   // (no reference kept past the frame)
     }
-    for (let i = 0; i < nq; i += 3) {
-      const f = Q[i], C = Q[i + 1], maxD = Q[i + 2], m = f.meshes[2], D = m.data, B = C.block; C.quick = at; Q[i] = Q[i + 1] = null;
-      if (!maxD) { D.set(B, m.count * TREE_STRIDE); m.count += C.list.length; continue; }
+    for (let i = 0; i < nq; i += 5) {
+      const f = Q[i], C = Q[i + 1], L = Q[i + 2], maxD = Q[i + 3], all = L === 2 || Q[i + 4], m = f.meshes[L], D = m.data, B = C.block, S = C.at;
+      C.quick = at; C.ql = L; Q[i] = Q[i + 1] = null;
+      if (!maxD && all) { D.set(B, m.count * TREE_STRIDE); m.count += C.list.length; continue; }
       const thin = maxD * TREE_EDGE; let o = m.count * TREE_STRIDE;   // (the last of the way: each with the share of its cards its distance leaves it)
-      for (let b = 0; b < B.length; b += TREE_STRIDE) {
-        const x = B[b] - cam[0], z = B[b + 2] - cam[2], share = (maxD - Math.sqrt(x * x + z * z)) / thin;
+      for (let b = 0, q = 0; b < B.length; b += TREE_STRIDE, q += 4) {
+        const x = S[q], z = S[q + 2];
+        if (!all) {   // (meshes: those out of view left out, pictures are two triangles)
+          const y = S[q + 1], R = S[q + 3];
+          if (a0 * x + a1 * y + a2 * z + a3 < -R || b0 * x + b1 * y + b2 * z + b3 < -R || c0 * x + c1 * y + c2 * z + c3 < -R || d0 * x + d1 * y + d2_ * z + d3_ < -R || e0 * x + e1 * y + e2_ * z + e3 < -R || f0 * x + f1 * y + f2_ * z + f3 < -R) continue;
+        }
+        const share = maxD ? (maxD - Math.sqrt((x - ex) * (x - ex) + (z - ez) * (z - ez))) / thin : 1;
         if (share <= 0) continue;
         for (let k = 0; k < TREE_STRIDE; k++) D[o + k] = B[b + k];
         if (share < 1) D[o + 7] = 1 - share;
@@ -4702,19 +4724,15 @@ export class Renderer {
     }
     for (const m of meshes) if (m.count) this.sendOver(m, m.data, m.count * TREE_STRIDE, m.data.byteLength);
   }
-  // whether none of a cell's trees drawn in frame `at` was anything but a picture
-  allFar(C, at) { for (const t of C.list) if (t.folSeen === at && t.level < 2) return false; return true; }
-  // a tree's instance in a mesh's list, with `share` of its cards
-  layTree(m, t, share) {
-    putTree(m.data, m.count++ * TREE_STRIDE, t, share);
-  }
+  // whether all of a cell's trees drawn in frame `at` were whole at level L
+  allAt(C, at, L) { const { level, seen } = C; for (let j = 0; j < seen.length; j++) if (seen[j] === at && level[j] !== L) return false; return true; }
   // the size on screen a tree needs to be among the `budget` largest (trees, or bushes) in view: the cut. (Of those over
   // `floor`, a little under last frame's cut, if they're enough: a third of them to sort)
   foliageCut(V, n, bush, budget, floor = 0) {
-    let m = 0;
-    for (let i = 0; i < n; i++) if (V.s[i] > floor && !!this.foliage[V.g[i]].low === bush) V.sort[m++] = V.s[i];
+    const { s, b, sort } = V; let m = 0;
+    for (let i = 0; i < n; i++) if (s[i] > floor && b[i] === bush) sort[m++] = s[i];
     if (m <= budget) return floor > 0 ? this.foliageCut(V, n, bush, budget) : 1e-9;
-    return V.sort.subarray(0, m).sort()[m - budget];
+    return sort.subarray(0, m).sort()[m - budget];
   }
   // (shadow: every tree within R of the shadow camera's middle, by its low-card mesh; bushes only near the eye)
   cullFoliage(mode, cx, cz, R) {
@@ -4779,12 +4797,15 @@ export class Renderer {
       rIn = Math.max(rIn, Math.hypot(t.x - x, ty - y, t.z - z) + tr);
       rXZ = Math.max(rXZ, Math.hypot(t.x - x, t.z - z));
     }
-    const C = { list: c.list, x, y, z, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2, rIn, rXZ, reach: [c.x0, c.z0, c.x1, c.z1, c.y1], big: 0, tall: 0, low: Infinity, touched: false, quick: -1, block: new Float32Array(c.list.length * TREE_STRIDE) };
+    const C = { list: c.list, x, y, z, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2, rIn, rXZ, reach: [c.x0, c.z0, c.x1, c.z1, c.y1], big: 0, least: Infinity, tall: 0, low: Infinity, high: -Infinity, touched: false, quick: -1, ql: 0, block: new Float32Array(list.length * TREE_STRIDE),
+      // (for cullFoliageMain, each tree's: its culling sphere, and how it was drawn: at which level, whether among the near ones, in which frame last)
+      at: new Float32Array(list.length * 4), level: new Float32Array(list.length).fill(1), near: new Uint8Array(list.length), seen: new Int32Array(list.length).fill(-1) };
     // its trees' instances whole and standing, laid out once, with the largest's size and how low the lowest's middle is:
     // what a cell of far trees is drawn from (cullFoliageMain)
     c.list.forEach((t, i) => {
       t.cell = C; if (t.fall || t.fallTarget || t.burn || t.fire) C.touched = true;
-      putTree(C.block, i * TREE_STRIDE, t, 1); C.big = Math.max(C.big, (t.h * 0.6 + t.r) * 2); C.tall = Math.max(C.tall, t.h); C.low = Math.min(C.low, t.y + t.h * 0.55);
+      const y = t.y + t.h * 0.55, R = t.h * 0.6 + t.r; C.at.set([t.x, y, t.z, R], i * 4);
+      putTree(C.block, i * TREE_STRIDE, t, 1); C.big = Math.max(C.big, R * 2); C.least = Math.min(C.least, R * 2); C.tall = Math.max(C.tall, t.h); C.low = Math.min(C.low, y); C.high = Math.max(C.high, y);
     });
     return C;
   }
@@ -4896,7 +4917,9 @@ export class Renderer {
     // (the cells of plants it reached, worked out again: what's gone left out, those at the rim where they stand now)
     for (const g of this.wood.groups) if (g.low && g.cellsOf === g.list) g.cells = g.cells.flatMap((C) => {
       if (Math.hypot(C.x - x, C.z - z) > C.rXZ + r + 3) return [C];
-      const list = C.list.filter((p) => !p.gone); return list.length ? [this.foliageCell(list)] : [];
+      const keep = C.list.map((p, i) => i).filter((i) => !C.list[i].gone); if (!keep.length) return [];
+      const c = this.foliageCell(keep.map((i) => C.list[i])); if (C.quick >= 0) { c.quick = C.quick; c.ql = C.ql; }
+      keep.forEach((i, k) => { c.level[k] = C.level[i]; c.near[k] = C.near[i]; c.seen[k] = C.seen[i]; }); return [c];
     });
   }
   showWood(on) { this.woodOff = !on; this.plantAgain(); }

@@ -464,13 +464,13 @@ export async function watchSample({ G, renderer, gov, fx, profile, quality }, se
   // out into showMs and summed back into 'showpieces', as it reads without them
   const showMs = {};
   for (const k of Object.keys(p.msPerFrame)) if (k.startsWith('sp.')) { const v = p.msPerFrame[k]; delete p.msPerFrame[k]; if (v >= 0.005) showMs[k.slice(3)] = r2(v); p.msPerFrame.showpieces = r2((p.msPerFrame.showpieces || 0) + v); }
-  const cpu = Object.entries(p.msPerFrame).sort((a, b) => b[1] - a[1]);
+  const cpu = Object.entries(p.msPerFrame).sort((a, b) => b[1] - a[1]);   // (r.*: render's own passes, in its time already: in no sum beside it)
   const gpu = Object.entries(renderer.gpu.ms || {}).sort((a, b) => b[1] - a[1]), per = renderer.gpu.take?.();
   const perFrame = per?.frames ? Object.entries(per.perFrame).sort((a, b) => b[1] - a[1]) : [];
   return {
     fps: r2(p.frames / seconds), inGame: !!G.inGame, alive: !!G.alive,
     round: G.round, tickets: [...G.tickets], hour: r2(G.env.time), rain: r2(G.env.rain),
-    cpuMs: r2(cpu.reduce((a, [, v]) => a + v, 0)), cpuTop: cpu.slice(0, 5).map(([k, v]) => `${k} ${v}`).join(', '), cpuWorst: p.worstFrame,
+    cpuMs: r2(cpu.reduce((a, [k, v]) => (k.startsWith('r.') ? a : a + v), 0)), cpuTop: cpu.slice(0, 5).map(([k, v]) => `${k} ${v}`).join(', '), cpuWorst: p.worstFrame,
     gpuMs: gpu.length ? r2(gpu.reduce((a, [, v]) => a + v, 0)) : null, gpuTop: gpu.slice(0, 6).map(([k, v]) => `${k} ${r2(v)}`).join(', '),
     ...(gpu.length ? { gpuPassMs: Object.fromEntries(gpu.map(([name, ms]) => [name, r2(ms)])) } : {}),
     // gpuPassMs is a pass's cost when it runs, and gpuMs their sum, as if each ran every frame; gpuFrameMs and

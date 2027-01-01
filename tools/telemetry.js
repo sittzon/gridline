@@ -78,7 +78,8 @@ const summary = [...groups.values()].map((g) => {
     // each showpiece's own CPU a frame (showMs, from the samples that carry it) and the scenery level they played at
     showTop: Object.entries(play.reduce((a, s) => { for (const [k, v] of Object.entries(s.showMs || {})) (a[k] ||= []).push(v); return a; }, {})).map(([k, v]) => [k, median(v)]).sort((a, b) => b[1] - a[1]).slice(0, 8),
     scenery: mode(play.map((s) => s.scenery).filter(Boolean)),
-    cpuMs: median(play.map((s) => s.cpuMs)), cpuTop: top(cpu, 6), renderTop: topR(cpu, 6), gpuTop: top(gpu, 6), gpuFrameTop: top(gpuF, 6),
+    // (worked out from the stages: the samples' own total, before 2027-01-02, counted render's passes a second time)
+    cpuMs: median(play.map((s) => (s.msPerFrame ? Object.entries(s.msPerFrame).reduce((a, [k, v]) => (k.startsWith('r.') ? a : a + v), 0) : s.cpuMs))), cpuTop: top(cpu, 6), renderTop: topR(cpu, 6), gpuTop: top(gpu, 6), gpuFrameTop: top(gpuF, 6),
     gpuFrameMs: median(play.map((s) => s.gpuFrameMs).filter((v) => v != null)),
     heapMB: median(play.map((s) => s.heapMB).filter((v) => v != null)), longTasksPerMin: mins ? play.reduce((a, s) => a + (s.longTasks || 0), 0) / mins : null,
     quality: [...quality].sort((a, b) => b[1] - a[1]).slice(0, 3), why: mode(play.map((s) => s.gov?.why).filter(Boolean)),

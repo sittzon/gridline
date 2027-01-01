@@ -2537,7 +2537,8 @@ void main(){
   vec3 n = normalize(n0 + (g - n0 * dot(g, n0)) * 0.9);
   float k = dot(A, vec3(0.3, 0.55, 0.15)) / dot(MEAN, vec3(0.3, 0.55, 0.15));
   float m1 = vnoise(wp.xz * 0.45 + 3.0), m2 = vnoise(wp.xz * 2.1 + wp.y * 1.3), m3 = vnoise(wp.xz * 7.3 + wp.y * 5.1);
-  if (pool < 0.5 && vLook.a > 0.02 && vLook.a * 1.15 > m2 * 0.45 + m3 * 0.3 + h * 0.4) discard;   // (it runs out into the grass in patches, by its own clods)
+  bool frayed = pool < 0.5 && vLook.a > 0.02 && vLook.a * 1.15 > m2 * 0.45 + m3 * 0.3 + h * 0.4;
+  if (frayed && uSnow < 0.5) discard;   // (it runs out into the grass in patches, by its own clods)
   if (pool + inside < 0.5 && under > 1.3 + (m2 - 0.5) * 0.6 && n0.y < 0.84 + (m1 - 0.5) * 0.08) discard;   // (nor up a steep side well out from the trench: that's the ground's own rock)
   vec3 dry = mix(vec3(0.165, 0.12, 0.078), vec3(0.235, 0.177, 0.118), smoothstep(0.25, 0.75, m1)), damp = vec3(0.115, 0.082, 0.052);
   float wet = clamp((1.0 - inside) * min(vLook.g, 0.14) * 6.0 + inside * 0.55 + under * inside * 0.25 + under * (1.0 - inside) * 0.12 + smoothstep(0.55, 0.3, h) * 0.45 + (m1 - 0.5) * 0.5 + uWet * 0.7, 0.0, 1.0);
@@ -2558,10 +2559,15 @@ void main(){
   // wet lying in the hollows of the floor and the spoil: the scan's own low places, smooth and mirroring the sky
   float lie = max(pool, smoothstep(0.42, 0.3, h + (m2 - 0.5) * 0.25 - inside * 0.05) * smoothstep(0.8, 0.95, n0.y) * wet);
   float snow = 0.0;
-  if (uSnow > 0.0) {   // snow as it lies on the ground round it (TERRAIN_FS: its colour, its light), over the wet too; bare earth down a shell hole's sides and crumbs of it along a trench's lip
-    float e = vLook.g + (h - 0.5) * 0.3 + (m2 - 0.5) * 0.14, side = step(vLook.g, 0.5) * smoothstep(0.1, 0.26, e) * (1.0 - smoothstep(0.33, 0.41, vLook.g) * 0.8);
-    float crumb = (1.0 - inside) * smoothstep(0.58, 0.72, h + (m3 - 0.5) * 0.3) * smoothstep(0.22, 0.0, under + (m2 - 0.5) * 0.2);
-    snow = uSnow * smoothstep(0.6, 0.85, n0.y + (m2 - 0.5) * 0.3) * (1.0 - 0.85 * side) * (1.0 - 0.75 * crumb); lie *= 1.0 - snow;
+  // snow as it lies on the ground round it (TERRAIN_FS: its colour, its light), over the wet too. Bare earth down a shell hole's sides,
+  // crumbs of it along a trench's lip, and where it runs out nothing but clods thrown there, the ground's own snow between them (a
+  // second sheet of snow lying on that had shown its edge, whatever its colour)
+  if (uSnow > 0.0) {
+    float z = h * 0.5 + m2 * 0.25 + m3 * 0.25, deep = clamp(vLook.g / 0.26, 0.0, 1.0) * (1.0 - inside);
+    float bare = smoothstep(-0.05, 0.05, z - mix(0.6, 0.47, deep) - smoothstep(0.33, 0.41, vLook.g) * 0.12 - vLook.a * 0.2) * step(0.01, vLook.g + vLook.a) * (1.0 - inside);
+    bare = max(bare * 0.9, (1.0 - inside) * smoothstep(0.58, 0.72, h + (m3 - 0.5) * 0.3) * smoothstep(0.22, 0.0, under + (m2 - 0.5) * 0.2) * 0.75);
+    if (vLook.g < 0.5 && n0.y > 0.4 && bare < 0.45 && vLook.g + vLook.a > 0.01) discard;
+    snow = uSnow * smoothstep(0.6, 0.85, n0.y + (m2 - 0.5) * 0.3) * (1.0 - bare); lie *= 1.0 - snow;
   }
   vec3 v = normalize(uCamPos - wp);
   vec3 pn = normalize(vec3((vnoise(wp.xz * 3.0 + uDrift.xz * 0.5) - 0.5) * 0.05, 1.0, (vnoise(wp.zx * 3.0 - uDrift.xz * 0.4) - 0.5) * 0.05));

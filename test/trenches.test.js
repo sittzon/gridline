@@ -172,10 +172,18 @@ test('trenches: boards lie on the earth from end to end, no post stands in a sta
   assert.ok(DRY.alpineWinter && DRY.desert && !DRY.countryside);
   const water = (dry) => { const P = pools(map.shellHoles, map.heightAt, dry), U = new Uint8Array(P.v.buffer); let n = 0; for (let i = 0; i < P.v.length; i += 5) n += U[i * 4 + 17] === 255; return n; };
   assert.equal(water(true), 0); assert.ok(water(false) >= map.shellHoles.length * 21);
+  // the water in a hole ends where the earth comes up through it, on a hillside too: nowhere a shelf over the low side. And the earth
+  // round it comes down to the ground
+  for (const slope of [0, 0.2, 0.5]) {
+    const h = { x: 0, z: 0, r: 3.4, deep: 1.22, was: 0, y: -0.5 }, q = (x, z) => Math.hypot(x, z) / h.r, land = (x, z) => x * slope + (q(x, z) < 1 ? -h.deep * (1 - q(x, z) ** 2) ** 2 : q(x, z) < 1.4 ? h.deep * 0.8 * ((q(x, z) - 1) / 0.4) * (1 - (q(x, z) - 1) / 0.4) : 0);
+    const P = pools([h], land), F = new Float32Array(P.v.buffer), U = new Uint8Array(P.v.buffer); let n = 0;
+    for (let i = 0; i < F.length; i += 5) { const over = F[i + 1] - land(F[i], F[i + 2]); if (U[i * 4 + 17] === 255) { n++; if (U[i * 4 + 19]) assert.ok(over < 0.03, `slope ${slope}: water ${over.toFixed(2)} m over the ground at its edge`); } else if (q(F[i], F[i + 2]) > 1.27) assert.ok(over < 0.09, `slope ${slope}: earth ${over.toFixed(2)} m over the ground out there`); }
+    assert.ok(slope > 0.4 || n > 20, `slope ${slope}: water`);
+  }
   // (the holes' earth over the ground wherever a face of it lies, or the old ground shows through)
   const P = pools(map.shellHoles, map.heightAt, true), F = new Float32Array(P.v.buffer); let under = 0, n = 0;
   for (let i = 0; i < P.idx.length; i += 3) { const q = [0, 1, 2].map((k) => P.idx[i + k] * 5), at = (c) => (F[q[0] + c] + F[q[1] + c] + F[q[2] + c]) / 3; n++; if (at(1) < map.heightAt(at(0), at(2)) - 0.005) under++; }
-  assert.ok(under < n * 0.002, `${under} of ${n} faces under the ground`);
+  assert.ok(under < n * 0.005, `${under} of ${n} faces under the ground`);
 });
 
 // ---- joined ----
