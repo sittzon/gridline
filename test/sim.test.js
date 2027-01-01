@@ -298,7 +298,7 @@ test('map rotation: a new round moves to the next seed with a fresh, fully suppo
   game.resetRound();
   assert.notEqual(game.seed, first, 'seed rotated');
   assert.equal(game.map.seed, game.seed);
-  const { extraVehicleSpawns } = await import('../server/vehicle-spots.js');
+  const { extraVehicleSpawns } = await import('../shared/vehicle-spots.js');
   assert.equal(game.vehicles.length, game.map.vehicleSpawns.length + extraVehicleSpawns(game.map).length, "vehicles respawned at the new depots (the map's own, then the server's own: vehicle-spots.js)");
   assert.ok(game.map.roads.length > 0 && game.map.props.length > 100, 'new map has roads and props');
   const cost = supportCosts(game.map);
@@ -1178,8 +1178,11 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: '987b6e36', '42@countryside': 'babe3ba2', 7: 'f57fc4f8', '99@countryside': 'a68f759c', 2024: '33c5f2b2' };   // (last for fences, foxholes, tank traps and wire kept out of the woods and off the roads, test/placing.test.js; before that refreshed for a jeep at every flag, FLAG_JEEP; 2024: a railway along the front, shared/map.js RAIL - refreshed for its bed graded clear of the land and a curve required, then for its bed filled by the shore and a deck wherever the ground still falls away under it. Refreshed for seeded shapes - 1337 kept classic - and then for the land beyond the combat area: the edge hills off the finished ground, the skirt, shared/skirt.js; then for the signature props on seeded levels; then for power lines joined to the nearest pole, ended with guy wires)
+  const GOLDEN = { 1337: '987b6e36', '42@countryside': 'b77411a1', 7: '7d7cd7eb', '99@countryside': 'e9b1ca3f', 2024: 'dc8283c2' };   // (last for fences, foxholes, tank traps and wire kept out of the woods and off the roads, test/placing.test.js; before that refreshed for a jeep at every flag, FLAG_JEEP; 2024: a railway along the front, shared/map.js RAIL - refreshed for its bed graded clear of the land and a curve required, then for its bed filled by the shore and a deck wherever the ground still falls away under it. Refreshed for seeded shapes - 1337 kept classic - and then for the land beyond the combat area: the edge hills off the finished ground, the skirt, shared/skirt.js; then for the signature props on seeded levels; then for power lines joined to the nearest pole, ended with guy wires)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
+  // the trenches, shell holes and rock are laid over the finished map (shared/gen/digin.js): without them it's as it always was
+  const BARE = { '42@countryside': 'babe3ba2', 7: 'f57fc4f8', '99@countryside': 'a68f759c', 2024: '33c5f2b2' };
+  for (const [k, v] of Object.entries(BARE)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k, { dug: false }), v, `map ${k} without them`);
 });
 
 test('biomes: every generated level has one from its seed (only built ones are picked); the map carries it', async () => {

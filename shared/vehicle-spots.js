@@ -4,10 +4,10 @@
 // clear, level, dry ground near its HQ, and a TOW launcher a little toward the enemy; an HMG nest beside each flag,
 // facing out of it (its make the nearer HQ's team; whoever mans it takes it); on a strike round's map two more round
 // each AA bunker, facing out of the base. A spot that can't be found is left out.
-// Only the server: it plays them, and clients learn of them from the snapshots.
-import { VT, VDEF } from '../shared/vehicles.js';
-import { WATER_LEVEL } from '../shared/map.js';
-import { BUNKER } from '../shared/constants.js';
+// Only the server's side (generation keeps its trenches off them, gen/digin.js): it plays them, and clients learn of them from the snapshots.
+import { VT, VDEF } from './vehicles.js';
+import { WATER_LEVEL } from './map.js';
+import { BUNKER } from './constants.js';
 
 const NEED = {   // clear radius (m), how level (m of height spread), how far from HQ (min, max: searched outward, the nearest spot taken)
   [VT.APC]: { r: 4.5, flat: 0.8, from: 18, to: 120 },

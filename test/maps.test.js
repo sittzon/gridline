@@ -23,12 +23,16 @@ test('map file: every biome round-trips exactly, and the map over it is createMa
     for (const r of back.roads) for (const br of r.bridges) assert.ok(back.bridges.includes(br), `${level}: a road's bridge is the map's own`);
     for (const b of back.boxes) if (b.propObj) assert.ok(back.props.includes(b.propObj), `${level}: a box's prop is the map's own`);
     const a = createMap(level), m = liveMap(back);
-    for (const key of Object.keys(data)) if (key !== 'boxes') assert.equal(m[key], back[key], `${level}: liveMap passes ${key} on`);
+    for (const key of Object.keys(data)) if (key === 'frames') assert.deepEqual(m.frames.slice(0, back.frames.length), back.frames);   // (its trenches' and rocks' after them)
+      else if (key === 'earthworks') { assert.equal(m.trenches.length, back.earthworks.trenches.length); assert.equal(m.shellHoles.length, back.earthworks.holes.length); }
+      else if (key === 'outcrops') assert.equal(m.outcrops.length, back.outcrops.length);
+      else if (key !== 'boxes' && !(key === 'heights' && back.earthworks)) assert.equal(m[key], back[key], `${level}: liveMap passes ${key} on`);
     // (boxes: the data's own, the same objects, then the showpieces' colliders liveMap adds - an alpine map's dam, a
     // countryside map's power station: worked out from the data alone, shared/dam.js / plant.js - and nothing else)
     back.boxes.forEach((b, i) => assert.equal(m.boxes[i], b, `${level}: liveMap passes box ${i} on`));
-    for (const b of m.boxes.slice(back.boxes.length)) assert.ok(b.showpiece && b.ghost && !b.destructible, `${level}: an added box is a showpiece's (the dam's, the power station's)`);
-    assert.equal(m.boxes.length > back.boxes.length, !!(m.dam || m.plant || m.refinery), `${level}: boxes added only for a showpiece`);
+    const dugIn = (b) => b.trench !== undefined || b.outcrop !== undefined, added = m.boxes.slice(back.boxes.length).filter((b) => !dugIn(b));   // (and its trenches' and rocks')
+    for (const b of added) assert.ok(b.showpiece && b.ghost && !b.destructible, `${level}: an added box is a showpiece's (the dam's, the power station's)`);
+    assert.equal(added.length > 0, !!(m.dam || m.plant || m.refinery), `${level}: boxes added only for a showpiece`);
     for (let x = -a.playBound; x < a.playBound; x += 17) for (let z = -a.playBound; z < a.playBound; z += 17) {
       assert.equal(m.roadDist(x, z), a.roadDist(x, z)); assert.equal(m.pavedDist(x, z), a.pavedDist(x, z)); assert.equal(m.heightAt(x, z), a.heightAt(x, z));
     }

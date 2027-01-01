@@ -59,7 +59,7 @@ self.onmessage = ({ data }) => {
     return { S, v };
   }, (v) => [v.v.buffer]);
   send('picture', () => groundPixels(map, imageSize(map.size), { water, ...looks[map.biome] }), (v) => [v.buffer]);
-  send('mud', () => (dug ? mudOf(dug, fineGround(map.heights, map.size, map.res), CELL, TRENCH.deep) : null), (v) => [...v.lines, v.pools].flatMap((m) => [m.v.buffer, m.idx.buffer]));
+  send('mud', () => (dug ? mudOf(dug, fineGround(map.heights, map.size, map.res), CELL, TRENCH.deep, map.biome === 'desert') : null), (v) => [...v.lines, v.pools].flatMap((m) => [m.v.buffer, m.idx.buffer]));
   send('crags', () => { const { heightAt } = groundOf(map.heights, map.size, map.res, null, [], map.skirt); return cragsKept(outcropsOn(map.outcrops, heightAt), heightAt, map, data.edit); },
     (v) => v.flatMap((c) => [...c.levels, c.scree]).flatMap((m) => [m.v.buffer, m.idx.buffer]));
 };

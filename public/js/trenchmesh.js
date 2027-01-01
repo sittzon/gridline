@@ -26,24 +26,24 @@ const ease = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))
 export function earthMesh(t, CELL, deep) {
   // (drawn further than what's solid: past every cell where the ground was let down, since where it climbs back it's as steep as a
   // cliff and drawn as rock; there the earth lies a hair over it, fraying into the grass at last)
-  const { u0, v0, nu, nv, way, low } = t.grid, top = Float64Array.from(t.grid.top), thin = Float32Array.from(t.grid.thin), PAST = 6;
+  const { u0, v0, nu, nv, way, low, left } = t.grid, top = Float64Array.from(t.grid.top), thin = Float32Array.from(t.grid.thin), PAST = 6;
   for (let j = 1; j < nv - 1; j++) for (let i = 1; i < nu - 1; i++) {
-    const k = j * nu + i; let d = 99; if (way[k]) continue;
+    const k = j * nu + i; let d = 99; if (way[k] || left[k]) continue;
     for (let b = Math.max(0, j - PAST); b <= Math.min(nv - 1, j + PAST); b++) for (let a = Math.max(0, i - PAST); a <= Math.min(nu - 1, i + PAST); a++) if (low[b * nu + a]) d = Math.min(d, Math.hypot(a - i, b - j));
     if (d > PAST) continue;
     const f = ease(PAST - 2.5, PAST - 0.5, d); thin[k] = top[k] > -1e9 ? Math.min(thin[k], f) : f; if (!(top[k] > -1e9)) top[k] = 0;
   }
   const P = packer(), idx = [], fr = (c, s, a, b) => [c * a - s * b, s * a + c * b];
-  const has = (i, j) => i >= 0 && j >= 0 && i < nu && j < nv && top[j * nu + i] > -1e9, trench = (i, j) => i >= 0 && j >= 0 && i < nu && j < nv && way[j * nu + i] === 1;
+  const has = (i, j) => i >= 0 && j >= 0 && i < nu && j < nv && top[j * nu + i] > -1e9, trench = (i, j) => i >= 0 && j >= 0 && i < nu && j < nv && way[j * nu + i] === 1, gone = (i, j) => i >= 0 && j >= 0 && i < nu && j < nv && left[j * nu + i] === 1;
   // the spoil: a vertex at each corner of the cells that aren't trench, sinking into the ground at its ragged edge
   const at = new Int32Array((nu + 1) * (nv + 1)).fill(-1), W = nu + 1;
   const front = (u, v) => { for (const r of t.plan) if (r[4] === 'step' && u > r[0] - 0.05 && u < r[2] + 0.05 && v > r[3] - 0.05 && v < r[3] + 0.85) return true; return false; };
-  const high = (u, v) => { const d = t.near(u, v); return t.earth(u, v, d) - (front(u, v) ? BAGS : 0); };
+  const high = (u, v) => { return t.earth(u, v) - (front(u, v) ? BAGS : 0); };
   const corner = (i, j) => {
     const k = j * W + i; if (at[k] >= 0) return at[k];
-    const u = u0 + i * CELL, v = v0 + j * CELL, d = t.near(u, v), edge = [[0, 0], [-1, 0], [0, -1], [-1, -1]].some(([a, b]) => !has(i + a, j + b));
+    const u = u0 + i * CELL, v = v0 + j * CELL, d = t.near(u, v), ours = [[0, 0], [-1, 0], [0, -1], [-1, -1]].filter(([a, b]) => !gone(i + a, j + b)), edge = ours.some(([a, b]) => !has(i + a, j + b));   // (what's left to a mate is no edge)
     const y = high(u, v), e = 0.3, a = -(high(u + e, v) - high(u - e, v)) / (2 * e), b = -(high(u, v + e) - high(u, v - e)) / (2 * e), l = Math.hypot(a, 1, b), [nx, nz] = fr(t.c, t.s, a / l, b / l);
-    return at[k] = P.push(t.X(u, v), y - (edge ? 0.06 : 0) + 0.015, t.Z(u, v), nx, 1 / l, nz, 0.75 + 0.25 * ease(0, 0.6, d), 0, ease(1.8, 5.2, d) * 2, Math.min(...[[0, 0], [-1, 0], [0, -1], [-1, -1]].map(([a, b]) => (has(i + a, j + b) ? thin[(j + b) * nu + i + a] : 1))));   // (never frayed over ground let down: it'd show the hole)
+    return at[k] = P.push(t.X(u, v), y - (edge ? 0.06 : 0) + 0.015, t.Z(u, v), nx, 1 / l, nz, 0.75 + 0.25 * ease(0, 0.6, d), 0, ease(1.8, 5.2, d) * 2, Math.min(...ours.map(([a, b]) => (has(i + a, j + b) ? thin[(j + b) * nu + i + a] : 1))));   // (never frayed over ground let down: it'd show the hole)
   };
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) if (has(i, j) && !trench(i, j)) { const a = corner(i, j), b = corner(i + 1, j), c = corner(i + 1, j + 1), d = corner(i, j + 1); idx.push(a, d, c, a, c, b); }
   // clods lying on it: a squashed lump of six sides each
@@ -64,10 +64,17 @@ export function earthMesh(t, CELL, deep) {
     const under = Math.max(0, g - m);
     quad([[a, y(a, b), b], [a, y(a, B), B], [A, y(A, B), B], [A, y(A, b), b]], [0, 1, 0], [dark(a, b), dark(a, B), dark(A, B), dark(A, b)], 2, [under, under, under, under]);
     for (const [di, dj, p, q, nu1, nv1] of [[1, 0, [A, b], [A, B], -1, 0], [-1, 0, [a, B], [a, b], 1, 0], [0, 1, [A, B], [a, B], 0, -1], [0, -1, [a, b], [A, b], 0, 1]]) {
-      const out = !trench(i + di, j + dj), k = (j + dj) * nu + i + di, up = out ? null : top[k] - m; if (!out && up < 0.03) continue;
+      const out = !trench(i + di, j + dj); if (out && gone(i + di, j + dj)) continue;   // (on into a mate's; strips there, with sides of their own)
+      const k = (j + dj) * nu + i + di, up = out ? null : top[k] - m; if (!out && up < 0.03) continue;
       const h1 = out ? high(...p) + 0.015 : y(...p) + up, h2 = out ? high(...q) + 0.015 : y(...q) + up, [nx, nz] = fr(t.c, t.s, nu1, nv1), y1 = y(...p) - 0.02, y2 = y(...q) - 0.02;
       quad([[p[0], y1, p[1]], [q[0], y2, q[1]], [q[0], h2, q[1]], [p[0], h1, p[1]]], [nx, 0, nz], [0.42, 0.42, 0.8, 0.8], 1, [under, under, Math.max(0, g - h2), Math.max(0, g - h1)]);
     }
+  }
+  for (const [a, b, A, B, floor] of t.grid.strips) {   // the earth's edge where a mate's way cuts through it at an angle: strips, their tops and sides
+    const y = (u, v) => high(u, v) + 0.015, low = t.floor((a + A) / 2, (b + B) / 2) - 0.02, [ux, uz] = fr(t.c, t.s, 1, 0), [vx, vz] = fr(t.c, t.s, 0, 1), top = Math.max(0, t.ground(a, b) - low);
+    if (floor) { quad([[a, low + 0.02, b], [a, low + 0.02, B], [A, low + 0.02, B], [A, low + 0.02, b]], [0, 1, 0], [0.55, 0.55, 0.55, 0.55], 2, [top, top, top, top]); continue; }
+    quad([[a, y(a, b), b], [a, y(a, B), B], [A, y(A, B), B], [A, y(A, b), b]], [0, 1, 0], [0.8, 0.8, 0.8, 0.8], 0, [0, 0, 0, 0]);
+    for (const [p, q, nx, nz] of [[[A, B], [A, b], ux, uz], [[a, b], [a, B], -ux, -uz], [[a, B], [A, B], vx, vz], [[A, b], [a, b], -vx, -vz]]) quad([[p[0], low, p[1]], [q[0], low, q[1]], [q[0], y(...q), q[1]], [p[0], y(...p), p[1]]], [nx, 0, nz], [0.42, 0.42, 0.8, 0.8], 1, [top, top, 0, 0]);
   }
   return { v: P.done(), idx: P.n > 65535 ? new Uint32Array(idx) : new Uint16Array(idx) };
 }
@@ -75,7 +82,7 @@ export function earthMesh(t, CELL, deep) {
 // the shell holes: the mud thrown up in and round each, a hair over the ground, and the water standing in it, a disc the ground cuts
 // off at its shore -> { v, idx }
 const bowl = (h, q) => h.was + (q < 1 ? -h.deep * (1 - q * q) * (1 - q * q) : q < 1.4 ? h.deep * 0.8 * ((q - 1) / 0.4) * (1 - (q - 1) / 0.4) : 0);   // (as shared/trenches.js digs it, without its triangles)
-export function pools(holes, ground) {
+export function pools(holes, ground, dry = false) {   // (dry: the desert's, no water in them)
   const P = packer(), idx = [];
   for (const h of holes) {
     const N = 28, rings = [0, 0.2, 0.4, 0.6, 0.78, 0.92, 1.06, 1.22, 1.42, 1.7], a0 = P.n, e = 0.4;
@@ -83,9 +90,10 @@ export function pools(holes, ground) {
       const a = s / N * Math.PI * 2, x = h.x + Math.cos(a) * q * h.r, z = h.z + Math.sin(a) * q * h.r, sx = ground(x - e, z) - ground(x + e, z), sz = ground(x, z - e) - ground(x, z + e), l = Math.hypot(sx, 2 * e, sz);
       P.push(x, Math.max(ground(x, z) + 0.04, Math.min(ground(x, z) + 0.12, bowl(h, q))), z, sx / l, 2 * e / l, sz / l, 0.85 + 0.15 * Math.min(1, q), 0.42 * (1 - ease(0.5, 1.2, q)), 1.8 * ease(0.95, 1.6, q), ease(0.95, 1.68, q));
     } if (k) for (let s = 0; s < N; s++) { const n = (s + 1) % N, i0 = a0 + (k - 1) * N, i1 = a0 + k * N; idx.push(i0 + s, i0 + n, i1 + n, i0 + s, i1 + n, i1 + s); } });
+    if (dry) continue;
     const m = P.push(h.x, h.y, h.z, 0, 1, 0, 1, 3, 0, 0), r = h.r * 0.95;
     for (let k = 0; k < 20; k++) { const a = k / 20 * Math.PI * 2; P.push(h.x + Math.cos(a) * r, h.y, h.z + Math.sin(a) * r, 0, 1, 0, 1, 3, 0, 1); idx.push(m, m + 1 + (k + 1) % 20, m + 1 + k); }
   }
   return { v: P.done(), idx: new Uint16Array(idx) };
 }
-export const mudOf = (dug, ground, CELL, deep) => ({ lines: dug.list.map((t) => earthMesh(t, CELL, deep)), pools: pools(dug.holes, ground) });
+export const mudOf = (dug, ground, CELL, deep, dry = false) => ({ lines: dug.list.map((t) => earthMesh(t, CELL, deep)), pools: pools(dug.holes, ground, dry) });

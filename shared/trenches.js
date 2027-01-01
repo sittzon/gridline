@@ -19,9 +19,10 @@ export const TRENCH = {
   under: 0.4,      // m the ground is let down under the floor
 };
 // A map says where its own are (its data's `earthworks`, put down in the level editor: tools/editor/pieces.js):
-//   trenches: [{ x, z: its middle, c, s: its u axis, a unit way worked out once by whoever made the map, bays: how many fire bays }]
+//   trenches: [{ x, z: its middle, c, s: its u axis, a unit way worked out once by whoever made the map, bays: how many fire bays,
+//     or 0 and len: a connecting trench, m from mouth to mouth }]
 //   holes: [{ x, z, r }]
-export const MOST = { trenches: 10, bays: 5, holes: 40, r: [2.5, 4.5] };
+export const MOST = { trenches: 24, bays: 5, holes: 40, r: [2.5, 4.5] };
 export const holeDeep = (r) => Math.floor((0.72 + 0.148 * r) * 100 + 0.5) / 100;   // m a shell hole of radius r goes down
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -49,28 +50,44 @@ export function planOf(bays) {
   out.push([last + 2.8, 0, last + 5.2, 1.2, 'up', 0, 1], [c0 - 5.2, 0, c0 - 2.8, 1.2, 'up', 0, -1]);
   return out;
 }
+// a connecting trench: a plain way `len` m long from mouth to mouth (LINK.step at a time), steps up at both ends
+export const LINK = { len: [4.8, 24], step: 0.8 };
+export function linkOf(len) { const h = Math.floor(len / LINK.step + 0.5) * LINK.step / 2; return [[2.4 - h, -0.8, h - 2.4, 0.8, 'way'], [h - 2.4, -0.8, h, 0.8, 'up', 0, 1], [-h, -0.8, 2.4 - h, 0.8, 'up', 0, -1]].filter((r) => r[2] > r[0]); }
 const distTo = (r, u, v) => { const a = Math.max(r[0] - u, 0, u - r[2]), b = Math.max(r[1] - v, 0, v - r[3]); return Math.sqrt(a * a + b * b); };
 
-// One trench on the ground g(x, z) as it was: its frame, and the heights of the earth and the floor in the world
+// One trench on the ground g(x, z) as it was: its frame, and the heights of the earth and the floor in the world. Several near each other
+// (layTrenches) share their earth, and one's end may open into another
 export function trenchOn(o, g) {
-  const { c, s } = o, plan = planOf(o.bays), T = TRENCH;
+  const { c, s } = o, plan = o.bays ? planOf(o.bays) : linkOf(o.len), T = TRENCH;
   const X = (u, v) => o.x + c * u - s * v, Z = (u, v) => o.z + s * u + c * v;
   const ground = (u, v) => g(X(u, v), Z(u, v));
-  const near = (u, v) => { let d = 99; for (const r of plan) { const q = distTo(r, u, v); if (q < d) d = q; } return d; };
-  const mouths = plan.filter((r) => r[4] === 'up').map((r) => (r[5] ? [(r[0] + r[2]) / 2, r[6] > 0 ? r[3] : r[1]] : [r[6] > 0 ? r[2] : r[0], (r[1] + r[3]) / 2]));
-  // the spoil over the ground: a bank round the edge, higher toward the enemy, lumpy, let down where the steps come out
-  const spoil = (u, v, d = near(u, v)) => {
-    let k = 1; for (const [mu, mv] of mouths) k = Math.min(k, ease(0.7, 3.2, Math.sqrt((u - mu) * (u - mu) + (v - mv) * (v - mv))));
-    // (as high over the trench's own floor all along, so it hides a man standing on the floor and he sees over it from the step,
-    // whether the ground before it rises or falls away)
-    const high = T.parados + (T.parapet - T.parados) * ease(-0.5, 1.5, v), core = d < T.slope + 1 ? Math.max(0.08, floor(u, Math.min(v, 0.6)) + T.deep + high - ground(u, v)) : high;
-    return Math.max(0, (core * (1 - ease(0.9, T.slope + clamp((core - high) * 2, 0, 1), d)) + ((lumps(X(u, v) * 0.9 + 31, Z(u, v) * 0.9 + 17) - 0.5) * 0.24 + (lumps(X(u, v) * 0.37 + 5, Z(u, v) * 0.37 + 43) - 0.5) * 0.2) * ease(0.1, 0.9, d) * (1 - ease(2.5, 5, d))) * k);
-  };
-  const earth = (u, v, d) => ground(u, v) + spoil(u, v, d);
+  const turns = [];   // (where an end is joined on: a round place as wide as its way, [u, v, r], so it opens at any angle)
+  const own = (u, v) => { let d = 99; for (const r of plan) { const q = distTo(r, u, v); if (q < d) d = q; } for (const r of turns) d = Math.min(d, Math.max(0, Math.sqrt((u - r[0]) * (u - r[0]) + (v - r[1]) * (v - r[1])) - r[2])); return d; };
   // the floor: the ground's mean about the place, so it runs evenly whatever the ground's bumps
   const floor = (u, v) => { let t = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) t += ground(u + i * 1.6, v + j * 1.6); return t / 9 - T.deep; };
-  // what's underfoot at (u, v) in the trench, or null outside it
-  const at = (u, v) => {
+  const t = { ...o, c, s, plan, turns, X, Z, ground, own, floor, mates: [] };   // (mates: the others near enough that their earth meets)
+  const there = (m, u, v) => inTrench(m, X(u, v), Z(u, v));
+  // m to the nearest of it or its mates
+  t.near = (u, v) => { let d = own(u, v); for (const m of t.mates) { const [a, b] = there(m, u, v), q = m.own(a, b); if (q < d) d = q; } return d; };
+  // its own spoil over the ground: a bank round the edge, higher toward the enemy, lumpy
+  t.bank = (u, v, d = own(u, v)) => {
+    if (d > T.slope + 2) return 0;
+    // (as high over the trench's own floor all along, so it hides a man standing on the floor and he sees over it from the step,
+    // whether the ground before it rises or falls away)
+    const high = T.parados + (T.parapet - T.parados) * (o.bays ? ease(-0.5, 1.5, v) : 1), core = d < T.slope + 1 ? Math.max(0.08, floor(u, Math.min(v, 0.6)) + T.deep + high - ground(u, v)) : high;
+    return core * (1 - ease(0.9, T.slope + clamp((core - high) * 2, 0, 1), d)) + ((lumps(X(u, v) * 0.9 + 31, Z(u, v) * 0.9 + 17) - 0.5) * 0.24 + (lumps(X(u, v) * 0.37 + 5, Z(u, v) * 0.37 + 43) - 0.5) * 0.2) * ease(0.1, 0.9, d) * (1 - ease(2.5, 5, d));
+  };
+  // (let down where its steps come out)
+  t.gate = (u, v) => { let k = 1; for (const [mu, mv] of mouthsOf(t)) k = Math.min(k, ease(0.7, 3.2, Math.sqrt((u - mu) * (u - mu) + (v - mv) * (v - mv)))); return k; };
+  // all the spoil there, its mates' too: the same whichever of them is asked
+  t.spoil = (u, v) => {
+    let h = t.bank(u, v), k = t.gate(u, v);
+    for (const m of t.mates) { const [a, b] = there(m, u, v); h = Math.max(h, m.bank(a, b)); k = Math.min(k, m.gate(a, b)); }
+    return Math.max(0, h * k);
+  };
+  t.earth = (u, v) => ground(u, v) + t.spoil(u, v);
+  // what's underfoot at (u, v) in this one, or null outside it
+  t.mine = (u, v) => {
     for (const r of plan) {
       if (u < r[0] || u >= r[2] || v < r[1] || v >= r[3]) continue;
       if (r[4] === 'way') return floor(u, v);
@@ -80,7 +97,41 @@ export function trenchOn(o, g) {
     }
     return null;
   };
-  return { ...o, c, s, plan, X, Z, ground, near, spoil, earth, floor, at };
+  t.at = (u, v) => { let y = t.mine(u, v); for (let k = 0; y === null && k < t.mates.length; k++) { const [a, b] = there(t.mates[k], u, v); y = t.mates[k].mine(a, b); }
+    if (y === null && (t.round(u, v) || t.theirs(u, v))) y = floor(u, v); return y; };
+  t.round = (u, v) => { for (const r of turns) if ((u - r[0]) * (u - r[0]) + (v - r[1]) * (v - r[1]) < r[2] * r[2]) return true; return false; };
+  // whether a mate's way is there (by at least `by` m)
+  t.theirs = (u, v, by = 0) => { for (const m of t.mates) { const [a, b] = there(m, u, v); for (const r of m.plan) if (a > r[0] + by && a < r[2] - by && b > r[1] + by && b < r[3] - by) return true; if (m.turns.length && m.round(a, b)) return true; } return false; };
+  return t;
+}
+// where one comes out: the middle of the far edge of each of its steps, [u, v, the rectangle]
+export const mouthsOf = (t) => t.plan.filter((r) => r[4] === 'up').map((r) => (r[5] ? [(r[0] + r[2]) / 2, r[6] > 0 ? r[3] : r[1], r] : [r[6] > 0 ? r[2] : r[0], (r[1] + r[3]) / 2, r]));
+
+// All of them together. Where one's end comes to another's end, or anywhere into another, it's joined on: no steps there, its way opens
+// into the other's. joints: [x, z] of each in the world, on both
+export const JOIN = 0.5;
+export function layTrenches(list, g) {
+  const T = list.map((o) => trenchOn(o, g)), ends = T.map((t) => mouthsOf(t).map(([u, v, r]) => [t.X(u, v), t.Z(u, v), r])), open = [];
+  T.forEach((t, k) => { t.joints = []; });
+  T.forEach((t, k) => ends[k].forEach(([x, z, r]) => T.forEach((o, n) => {
+    if (n === k) return;
+    if (!ends[n].some(([a, b]) => (a - x) * (a - x) + (b - z) * (b - z) < JOIN * JOIN)) { const [u, v] = inTrench(o, x, z); if (!o.plan.some((q) => q[4] !== 'up' && distTo(q, u, v) < JOIN)) return; }
+    for (const p of [t, o]) if (!p.joints.some(([a, b]) => (a - x) * (a - x) + (b - z) * (b - z) < JOIN * JOIN)) p.joints.push([x, z]);
+    if (!open.some((q) => q[1] === r)) open.push([t, r]);
+  })));
+  for (const [t, r] of open) { r[4] = 'way'; t.turns.push(r[5] ? [(r[0] + r[2]) / 2, r[6] > 0 ? r[3] : r[1], (r[2] - r[0]) / 2] : [r[6] > 0 ? r[2] : r[0], (r[1] + r[3]) / 2, (r[3] - r[1]) / 2]); }
+  T.forEach((t) => { t.mates = T.filter((m) => m !== t && (m.x - t.x) * (m.x - t.x) + (m.z - t.z) * (m.z - t.z) < (reach(t) + reach(m) + 14) * (reach(t) + reach(m) + 14)); });
+  return T;
+}
+const reach = (t) => (t.bays ? PITCH * t.bays / 2 + 6 : t.len / 2 + 1);
+// how near two of them come away from where they're joined: enough earth must be left standing between
+export const BETWEEN = 1.6;
+export function tooNear(t, o) {
+  for (const r of t.plan) for (let v = r[1]; v <= r[3] + 0.01; v += CELL) for (let u = r[0]; u <= r[2] + 0.01; u += CELL) {
+    const x = t.X(u, v), z = t.Z(u, v); if (t.joints.some(([a, b]) => (a - x) * (a - x) + (b - z) * (b - z) < 9 && o.joints.some(([p, q]) => (a - p) * (a - p) + (b - q) * (b - q) < 0.6))) continue;
+    const [a, b] = inTrench(o, x, z); if (o.own(a, b) < BETWEEN) return true;
+  }
+  return false;
 }
 
 // why one can't be dug on this ground, or null: a man standing on its floor is to be hidden, and to see over it from the fire step
@@ -116,7 +167,7 @@ export function trenchesOn(D, heights, size, res, fineGround) {
     });
     holes.push({ x, z, r, deep, was });
   }
-  const was = new heights.constructor(H), g = fineGround(was, size, res), list = D.trenches.map((o) => trenchOn(o, g));
+  const was = new heights.constructor(H), g = fineGround(was, size, res), list = layTrenches(D.trenches, g);
   // (water in each, to over half-way up from its lowest place - on so coarse a grid not always its middle)
   const round = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]];
   for (const q of holes) { const at = (r) => Math.min(...round.map(([a, b]) => g(q.x + a * q.r * r, q.z + b * q.r * r))), low = Math.min(g(q.x, q.z), at(0.25), at(0.5)), lip = at(0.85); q.y = low + Math.max(0.2, (lip - low) * 0.6); }
@@ -127,7 +178,7 @@ export function trenchesOn(D, heights, size, res, fineGround) {
   }
   // (nodes a shell's crater leaves alone: those let down, and under the spoil)
   const firm = new Uint8Array(N * N);
-  for (const t of list) nodes(t.x, t.z, PITCH * t.bays / 2 + 18, (k, x, z) => { const [u, v] = inTrench(t, x, z); if (H[k] !== was[k] || t.near(u, v) < TRENCH.slope + 1.2) firm[k] = 1; });
+  for (const t of list) nodes(t.x, t.z, reach(t) + 12, (k, x, z) => { const [u, v] = inTrench(t, x, z); if (H[k] !== was[k] || t.near(u, v) < TRENCH.slope + 1.2) firm[k] = 1; });
   const dug = fineGround(H, size, res);
   for (const t of list) Object.assign(t, blocksOf(t, dug));
   return { list, holes, heights: H, firm };
@@ -139,17 +190,27 @@ const EVEN = 0.1, LONG = 9;
 function blocksOf(t, dug) {
   let u0 = 99, v0 = 99, u1 = -99, v1 = -99; for (const r of t.plan) { u0 = Math.min(u0, r[0]); v0 = Math.min(v0, r[1]); u1 = Math.max(u1, r[2]); v1 = Math.max(v1, r[3]); }
   const M = 8.4, nu = Math.floor((u1 - u0 + 2 * M) / CELL + 0.5), nv = Math.floor((v1 - v0 + 2 * M) / CELL + 0.5), top = new Float64Array(nu * nv).fill(NaN), thin = new Float32Array(nu * nv), low0 = new Uint8Array(nu * nv),   // (low0: the ground is let down there)
-     way = new Uint8Array(nu * nv);
+     way = new Uint8Array(nu * nv), left = new Uint8Array(nu * nv), strips = [];   // (left: to a mate, whose own columns stand there)
   u0 -= M; v0 -= M;
   let low = Infinity, r2 = 0;
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
-    const u = u0 + (i + 0.5) * CELL, v = v0 + (j + 0.5) * CELL, k = j * nu + i, y = t.at(u, v);
+    const u = u0 + (i + 0.5) * CELL, v = v0 + (j + 0.5) * CELL, k = j * nu + i, y = t.mine(u, v);
     if (y !== null) { top[k] = y; way[k] = low0[k] = 1; low = Math.min(low, y); continue; }
-    const d = t.near(u, v), e = t.earth(u, v, d);
+    if (t.mates.length) {   // (nothing of its earth in a mate's way, nor where the mate is well the nearer)
+      const own = t.own(u, v), h = CELL / 2;
+      if (t.theirs(u, v) || t.round(u, v) || [[-h, -h], [h, -h], [h, h], [-h, h]].some(([a, b]) => t.theirs(u + a, v + b, 0.02) || t.round(u + a, v + b))) {   // (partly in it: the rest of the cell in strips STRIP wide, so the two walls meet)
+        left[k] = 1; const n = 4, w = CELL / n;
+        for (let b = 0; b < n; b++) { let a0 = 0, was = -1; for (let a = 0; a <= n; a++) { const x = u - h + (a + 0.5) * w, z = v - h + (b + 0.5) * w, is = a === n ? -1 : t.round(x, z) ? 1 : t.theirs(x, z) ? -1 : 0; if (is === was) continue; if (was >= 0) strips.push([u - h + a0 * w, v - h + b * w, u - h + a * w, v - h + (b + 1) * w, was]); a0 = a; was = is; } }   // (0 earth, 1 the round place's floor)
+        continue;
+      }
+      if (t.mates.some((m) => { const [a, b] = inTrench(m, t.X(u, v), t.Z(u, v)); return m.own(a, b) < own - 0.7; })) { left[k] = 1; continue; }
+    }
+    const d = t.near(u, v), e = t.earth(u, v);
     const over = dug(t.X(u, v), t.Z(u, v)); if (t.ground(u, v) - over > 0.02) low0[k] = 1;
     if (d < M && e - over > 0.04) { top[k] = e; thin[k] = t.ground(u, v) - over < 0.02 ? 1 - ease(0.05, 0.3, e - over) : 0; r2 = Math.max(r2, u * u + v * v); }
   }
   const done = new Uint8Array(nu * nv), blocks = [];
+  for (const [a, b, c, d, way] of strips) blocks.push([a, b, c, d, low - 1.2, (way ? t.floor : t.earth)((a + c) / 2, (b + d) / 2), way]);
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
     const k = j * nu + i; if (done[k] || !(top[k] > -1e9)) continue;
     let lo = top[k], hi = top[k], w = 1, h = 1;
@@ -159,7 +220,7 @@ function blocksOf(t, dug) {
     for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) done[k + b * nu + a] = 1;
     blocks.push([u0 + i * CELL, v0 + j * CELL, u0 + (i + w) * CELL, v0 + (j + h) * CELL, low - 1.2, (lo + hi) / 2, way[k]]);
   }
-  return { blocks, r: Math.sqrt(r2), grid: { u0, v0, nu, nv, top, way, thin, low: low0 } };
+  return { blocks, r: Math.sqrt(r2), grid: { u0, v0, nu, nv, top, way, thin, low: low0, left, strips } };
 }
 
 // where a soldier or a vehicle is against one: its own (u, v)
@@ -189,4 +250,22 @@ export function atEdge(list, x, z, r, out) {
     if (best < r) { out[0] = t.c * du - t.s * dv; out[1] = t.s * du + t.c * dv; out[2] = r - best; return out; }
   }
   return null;
+}
+
+// The place on one of `all` (layTrenches) that an end at (x, z) would join: the nearest end not joined yet, or the nearest along
+// one's side (an end before a side), within `by` m -> [x, z, how far], or null
+export function endNear(x, z, all, by = 3) {
+  let best = null, near = by;
+  const to = (X, Z, less) => { const d = Math.sqrt((X - x) * (X - x) + (Z - z) * (Z - z)); if (d < by && d * less < near) { near = d * less; best = [X, Z, near]; } };
+  for (const t of all) {
+    for (const [a, b] of mouthsOf(t)) to(t.X(a, b), t.Z(a, b), 0.6);
+    const [a, b] = inTrench(t, x, z); for (const r of t.plan) if (r[4] !== 'up') { const p = clamp(a, r[0], r[2]), q = clamp(b, r[1], r[3]); to(t.X(p, q), t.Z(p, q), 1); }
+  }
+  return best;
+}
+// and where to put one so that one of its own ends does -> [x, z], or null
+export function meet(o, all, by = 3) {
+  const me = trenchOn(o, () => 0); let best = null;
+  for (const [u, v] of mouthsOf(me)) { const x = me.X(u, v), z = me.Z(u, v), to = endNear(x, z, all, by); if (to && (!best || to[2] < best[2])) best = [o.x + to[0] - x, o.z + to[1] - z, to[2]]; }
+  return best && [best[0], best[1]];
 }

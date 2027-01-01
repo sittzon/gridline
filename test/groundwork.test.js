@@ -32,7 +32,7 @@ test('the worker’s ground is the live map’s, to the bit, on land and islands
     const bytes = encodeMap(generateMap(levelDefinition(lv))), map = liveMap(decodeMap(bytes)), B = biome(map.biome);
     const { kind, land, roads, picture, crags } = work(bytes, { [map.biome]: { snow: B.snow > 0, sand: B.sand > 0, islands: !!B.terrain?.islands } });
     assert.ok(roads.v.length && picture.length, 'the roads and the picture after it'); assert.deepEqual(kind, { biome: map.biome, coast: !!map.coast });
-    assert.deepEqual(crags, [], 'no outcrops here');
+    assert.equal(crags.length, map.outcrops.length);
     assert.deepEqual(land.verts, terrainVerts(map), `${lv}: the mesh`);
     const S = canopyTexels(map.size), veg = canopy(S, map.size, map.trees, map.bushes);
     assert.ok(veg.reduce((n, v, i) => n + (i % 4 < 3 && v > 0), 0) > S * S * 0.02, 'trees stand on it');

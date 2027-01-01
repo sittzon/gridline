@@ -59,7 +59,7 @@ function houseDetailAt(map) {
     };
     const tint = b.tint || [0.75, 0.72, 0.66], l = (tint[0] + tint[1] + tint[2]) / 3;
     const more = !!map.fine && !b.barn;   // (in more detail: trim.js draws the stonework, the windows' and the roof's edges)
-    const wallCol = more ? wallColour(b, true) : [(tint[0] * 0.6 + l * 0.4) * 0.8, (tint[1] * 0.6 + l * 0.4) * 0.78, (tint[2] * 0.6 + l * 0.4) * 0.74];
+    const wallCol = more ? wallColour(b, true, map.biome) : [(tint[0] * 0.6 + l * 0.4) * 0.8, (tint[1] * 0.6 + l * 0.4) * 0.78, (tint[2] * 0.6 + l * 0.4) * 0.74];
     const trim = wallCol.map((c) => Math.min(1, c * 1.22 + 0.04));   // mouldings: a lighter shade of the render
     const ab = look.annex;   // an annex is lower and plainer
 

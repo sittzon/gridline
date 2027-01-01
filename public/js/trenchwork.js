@@ -14,7 +14,7 @@ export function wallsOf(t) {
   for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let a = 0; a < (di ? nu : nv); a++) {
     let from = -1; const n = di ? nv : nu;
     for (let b = 0; b <= n; b++) {
-      const i = di ? a : b, j = di ? b : a, edge = b < n && is(i, j) && !is(i + di, j + dj);
+      const i = di ? a : b, j = di ? b : a, edge = b < n && is(i, j) && !is(i + di, j + dj) && !t.theirs(u0 + (i + di + 0.5) * CELL, v0 + (j + dj + 0.5) * CELL) && !t.round(u0 + (i + di + 0.5) * CELL, v0 + (j + dj + 0.5) * CELL) && !t.theirs(u0 + (i + 0.5) * CELL, v0 + (j + 0.5) * CELL);   // (open into a mate's)
       if (edge && from < 0) from = b;
       if (!edge && from >= 0) {
         const line = (di ? u0 : v0) + (a + (di + dj > 0 ? 1 : 0)) * CELL, p = (di ? v0 : u0) + from * CELL, q = (di ? v0 : u0) + b * CELL, k = Math.max(1, Math.ceil((q - p) / 2.8));

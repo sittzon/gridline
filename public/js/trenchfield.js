@@ -69,7 +69,7 @@ export class TrenchField {
     for (const q of this.list) {
       if (!q.water && Math.hypot(q.x - e[0], q.z - e[2]) > q.r + 4 && !R.sphereVisible(q.x, q.y, q.z, q.r)) continue;
       if (!used) {
-        used = true; const p = P.mud.use(); R.setCommon(p, R.viewProj); p.i('uRockA', 7).i('uRockN', 8).v2('uMask', 0, 0);
+        used = true; const p = P.mud.use(); R.setCommon(p, R.viewProj); p.i('uRockA', 7).i('uRockN', 8).v2('uMask', 0, 0).v3('uSandCol', R.biomePal().ground.slice(15, 18));
         gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.tex.a); gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.tex.n); gl.activeTexture(gl.TEXTURE0);
       }
       this.mesh(q);

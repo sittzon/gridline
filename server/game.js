@@ -19,7 +19,7 @@ import {
   rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
   entryOf
 } from '../shared/vehicles.js';
-import { extraVehicleSpawns } from './vehicle-spots.js';
+import { extraVehicleSpawns } from '../shared/vehicle-spots.js';
 import { attackerFor, placeholderTargets, integrityOf, bombPoint, stickPoints, boxVolume, strikeLevel } from './strike.js';
 import { trainStart, trainStep, trainPlace, trainSolid, standsOnCar, railCut, TRAIN_CARS, TRAIN } from '../shared/train.js';
 import { SLING, liftY, stepFall, containerUnder } from '../shared/sling.js';

@@ -66,7 +66,7 @@ test("every module worker the page starts is pinned to the page's build, and wha
     started.add(m[1]);
   }
   assert.deepEqual([...started].sort(), [...STATIC_SW.workers].sort());
-  const imports = (src) => [...src.matchAll(/^\s*(?:import|export)\b[^'"\n]*?(?:from\s*)?['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+  const imports = (src) => [...src.matchAll(/^\s*(?:import|export)\b[^'"\n]*?(?:from\s*)?['"]([^'"]*\/[^'"]*)['"]/gm)].map((m) => m[1]);
   for (const w of started) for (const spec of imports(read(w))) {
     const at = new URL(spec, 'http://x' + w).pathname, src = at.startsWith('/shared/') || at.startsWith('/fieldkit/') ? readFileSync(new URL('..' + at, import.meta.url), 'utf8') : read(at);
     assert.deepEqual(imports(src), [], `${at}, imported by ${w}: its own imports would be asked for without a tag`);

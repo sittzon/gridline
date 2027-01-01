@@ -40,7 +40,7 @@ import { wrapAngle, clamp } from '../fieldkit/core/math.js';
 import { routeToFlag, parkFor } from './routes.js';
 import { footPath, FOOT } from './footpath.js';
 import { inTrench } from '../shared/trenches.js';
-import { TACTICS, flagScore, flankSpot, threatTo, postAt, moveFacing } from './tactics.js';
+import { TACTICS, flagScore, flankSpot, stepNear, threatTo, trenchPost, postAt, moveFacing, walkable } from './tactics.js';
 import { railCut, railPieceAt, railMendGoal, onRail, TRAIN } from '../shared/train.js';
 
 // how far bots fight (m): on foot foot + skill * footSkill, at vehicles veh + skill * vehSkill; whoever shot them they
@@ -263,6 +263,7 @@ export class BotBrain {
   pickGoal() {
     const g = this.g, p = this.p, flags = g.map.flags;
     if (this.mast && this.flagUnderAttack() >= 0) this.dropMast();   // a flag of ours being taken comes before a mast
+    this.trench = null;
     if (this.mast || (this.flagUnderAttack() < 0 && this.tryMast())) return;
     // the flag that needs him most (tactics.js: how many of ours go there already, how many of theirs are known there); a bot
     // leading its squad looks for one with room for all four, and the others keep to its flag unless another needs them more
@@ -313,6 +314,9 @@ export class BotBrain {
       if (crate && cd < 120) { this.goalFlag = -1; this.goal = [crate.x + 1.2, crate.z + 1.2]; this.nextGoalTick = g.tick + TICK_RATE * 12; return; }
     }
     const f = flags[this.goalFlag];
+    // a quiet flag of ours a trench covers: to its fire step (tactics.js trenchPost)
+    this.trench = p.s.veh < 0 ? trenchPost(g, this, this.goalFlag) : null;
+    if (this.trench) { this.goal = this.trench.at; this.post = { flag: this.goalFlag, at: this.goal }; this.look = threatTo(g, p.team, this.goalFlag); this.nextGoalTick = this.trench.until; return; }
     // on foot: somewhere in its circle to stand with cover toward the enemy, kept to once he's there
     const near = p.s.veh < 0 && Math.hypot(f.x - p.s.x, f.z - p.s.z) < 60, had = near && this.post?.flag === this.goalFlag && Math.hypot(this.post.at[0] - p.s.x, this.post.at[1] - p.s.z) < 3 && Math.random() < 0.7;
     const at = had ? this.post.at : near ? postAt(g, this, this.goalFlag) : null;
@@ -322,6 +326,17 @@ export class BotBrain {
     this.goal = at || [f.x + Math.cos(a) * r, f.z + Math.sin(a) * r];
     this.nextGoalTick = g.tick + TICK_RATE * (6 + Math.random() * 6);
   }
+
+  // in the trench he holds? There, he stays a while (once), unless the flag is lost or an enemy is on it
+  manning() {
+    const h = this.trench, s = this.p.s; if (!h || s.veh >= 0) return false;
+    if (Math.hypot(h.at[0] - s.x, h.at[1] - s.z) > 2.2) return false;
+    if (!h.there && !h.quick) { const [a, b] = TACTICS.trench.secs; h.there = true; this.nextGoalTick = h.until = this.g.tick + TICK_RATE * (a + Math.random() * (b - a)); }
+    return true;
+  }
+  holds() { const g = this.g; return !!this.trench && !this.trench.quick && g.tick < this.trench.until && g.flags[this.goalFlag]?.owner === this.p.team && !g.contested(this.goalFlag); }
+  // on the fire step: back to his place on it, never out over the top
+  onStep() { const s = this.p.s, [x, z] = this.trench.at, d = Math.hypot(x - s.x, z - s.z); if (d < 0.35) return [0, 0]; const m = moveFacing(Math.atan2(-(x - s.x), -(z - s.z)), this.yaw), k = Math.min(1, d); return [m[0] * k, m[1] * k]; }
 
   // on the way to a flag that isn't ours: some come in from the side, off the road, half a squad one way and half the other
   // (tactics.js flankSpot). The point to walk to first, or null
@@ -349,6 +364,12 @@ export class BotBrain {
   nextPoint(x, z, driving) {
     const map = this.g.map, flag = map.flags[this.goalFlag];
     if (!flag || Math.hypot(x - flag.x, z - flag.z) < FLAG.radius) return this.goal;
+    // to a trench: straight across to it from where that can be walked (looked at every other second)
+    const h = driving ? null : this.trench;
+    if (h && this.goal === h.at) {
+      if (this.g.tick >= (h.look || 0)) { h.look = this.g.tick + TICK_RATE * 2; h.straight = Math.hypot(h.at[0] - x, h.at[1] - z) < 30 || walkable(map, x, z, ...h.at); }
+      if (h.straight) return this.goal;
+    }
     let route = this.route;
     if (!route || route.map !== map || route.version !== map.routeVersion || route.flag !== flag || route.driving !== driving) {
       const points = routeToFlag(map, x, z, flag, driving);
@@ -574,10 +595,12 @@ export class BotBrain {
   }
   findCover() {
     const g = this.g, s = this.p.s, map = g.map, T = this.threat;
+    if (this.manning()) return this.trench.at;   // (down behind his parapet)
     let best = null, bestScore = Infinity;
     const R = 14, tmp = [];
+    const step = stepNear(g, this.p, T[0], T[2], R); if (step) return step;   // (a trench close by that faces the shooter: down into it)
     for (const b of map.queryBoxes(s.x - R, s.y - 2, s.z - R, s.x + R, s.y + 3, s.z + R, [])) {
-      if (b.kind === KIND.ROOF || b.max[1] - Math.max(b.min[1], map.heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2)) < 0.85) continue;
+      if (b.kind === KIND.ROOF || b.trench !== undefined || b.max[1] - Math.max(b.min[1], map.heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2)) < 0.85) continue;
       const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
       let dx = cx - T[0], dz = cz - T[2]; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
       // just past its far face from the shooter: how far the box reaches that way (its half extents along the way out),
@@ -625,7 +648,7 @@ export class BotBrain {
     const g = this.g, p = this.p, s = p.s;
     if (!p.alive) { if (p.spawnChoice < 0 || g.tick % 30 === 0) this.chooseSpawn(); return; }
     if (g.tick % 10 === p.id % 10) this.scan();
-    if (!this.goal || g.tick > this.nextGoalTick || (this.goalFlag >= 0 && g.flags[this.goalFlag]?.owner === p.team && !g.contested(this.goalFlag) && Math.random() < 0.01)) this.pickGoal();
+    if (!this.goal || g.tick > this.nextGoalTick || (this.goalFlag >= 0 && g.flags[this.goalFlag]?.owner === p.team && !g.contested(this.goalFlag) && Math.random() < 0.01 && !this.holds())) this.pickGoal();
     else if (g.tick % TICK_RATE === p.id % TICK_RATE) {   // once a second: a flag of ours nearby being taken? go now, not at the next re-think
       const f = this.flagUnderAttack();
       if (f >= 0 && f !== this.goalFlag) this.pickGoal();
@@ -721,6 +744,7 @@ export class BotBrain {
       if (this.weapon === 1 && a.dist > reach - 5) { mz = 1; mx = 0; }
       else mx = this.strafe * 0.6;
       if (g.tick > this.nextStrafe) { this.strafe = -this.strafe; this.nextStrafe = g.tick + TICK_RATE * (0.8 + Math.random()); }
+      if (this.manning()) { [mx, mz] = this.onStep(); if (s.weapon === 1 && s.mag[1] === 0) buttons |= BTN.CROUCH; }
     } else if (t && t.alive) {
       this.weapon = 0;
       // a target down in the grass is a guess: the aim keeps wandering (a little under a degree to ~4 degrees)
@@ -759,9 +783,15 @@ export class BotBrain {
         buttons |= BTN.GRENADE; this.nextNade = g.tick + TICK_RATE * 8;
       }
       if (s.weapon !== this.weapon) buttons &= ~BTN.FIRE;
+      // on a fire step: he keeps his place, and is down behind the parapet between bursts when he's been hit
+      // (or makes for one close by, with somebody to shoot at beyond it)
+      if ((!this.trench || this.trench.quick) && dist > 22 && g.tick % 20 === p.id % 20) { const at = stepNear(g, p, t.s.x, t.s.z, this.trench ? 3 : TACTICS.trench.step); this.trench = at && { at, quick: true }; }
+      if (this.trench?.quick && dist > 14 && !this.manning()) { [mx, mz] = moveFacing(Math.atan2(-(this.trench.at[0] - s.x), -(this.trench.at[1] - s.z)), this.yaw); buttons &= ~BTN.CROUCH; }
+      if (this.manning() && dist > 5) { [mx, mz] = this.onStep(); buttons &= ~BTN.CROUCH; if (g.tick < this.pauseUntil && (p.health < 70 || (g.tick + p.id * 31) % 240 < 90)) buttons |= BTN.CROUCH; }
     } else if (this.mast && this.thinkMast(turnRate)) {
       return;
     } else {
+      if (this.trench?.quick) this.trench = null;   // (nobody left to shoot: on his way again)
       this.weapon = 0;
       const side = this.comeRound(), [gx, gz] = side ? pastRock(g.map, s.x, s.z, side[0], side[1], 0.9) || side : this.waypoint(s.x, s.z, false);
       const dx = gx - s.x, dz = gz - s.z, dist = Math.hypot(dx, dz);
@@ -777,7 +807,8 @@ export class BotBrain {
         mz = 1;
         if (L) [mx, mz] = moveFacing(wantYaw, this.yaw);
         else if (Math.hypot(this.goal[0] - s.x, this.goal[1] - s.z) > 18) buttons |= BTN.SPRINT;
-      } else if (post && this.skill > 0.25 && !L) buttons |= BTN.CROUCH;
+      } else if (this.manning()) { [mx, mz] = this.onStep(); if (!L && (g.tick + p.id * 97) % 420 < 100) buttons |= BTN.CROUCH; }   // (up on the step, looking over; down now and then)
+      else if (post && this.skill > 0.25 && !L) buttons |= BTN.CROUCH;
       // a grenade over whatever he went behind
       if (L && s.grenades > 0 && g.tick > this.nextNade && Math.abs(wrapAngle(face - this.yaw)) < 0.12) {
         const d = Math.hypot(L.x - s.x, L.z - s.z);
@@ -808,7 +839,7 @@ export class BotBrain {
         const hq = g.map.hqs?.[p.team];
         if (!hq || Math.hypot(hq.x - s.x, hq.z - s.z) > 70) buttons |= BTN.GADGET;
       }
-      else if (Math.random() < 0.01) this.pickGoal();
+      else if (!this.holds() && Math.random() < 0.01) this.pickGoal();
       if (s.mag[0] < weaponIn(s, 0).mag * 0.4 && s.reserve[0] > 0) buttons |= BTN.RELOAD;
       if (g.tick > this.stuckCheck) {
         if ((mz > 0 || mx) && this.stuckOnFoot()) { buttons |= this.sidestep(wantYaw); this.flank = this.lost = null; }

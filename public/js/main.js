@@ -14,7 +14,7 @@ import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail, houseDetailWork } from './houses.js';
-import { FINE, fine, wallColour, weedsOf } from './masonry.js';
+import { fine, wallColour, weedsOf } from './masonry.js';
 import { TILE_COLS, stoneOf } from './trim.js';
 import { dressRuins } from './ruins.js';
 import { CONES } from './beams.js';
@@ -637,7 +637,7 @@ function askMud() {
   const R = renderer, m = map, job = mapJobs.get(m.hash);
   if (!R?.mud || R.mud.asked) return;
   R.mud.asked = true;
-  const earth = Promise.resolve(job?.mud).then((v) => { if (job) job.mud = null; return v || mudOf({ list: m.trenches, holes: m.shellHoles }, m.heightAt, DUG_CELL, TRENCH.deep); });
+  const earth = Promise.resolve(job?.mud).then((v) => { if (job) job.mud = null; return v || mudOf({ list: m.trenches, holes: m.shellHoles }, m.heightAt, DUG_CELL, TRENCH.deep, m.biome === 'desert'); });
   R.takeMud(earth, loadMud(smallMaps())).then((ok) => ok && boot('trenches in'), (e) => console.warn('the trenches\' earth unavailable:', e?.message || e));
 }
 // and their woodwork
@@ -4056,7 +4056,7 @@ function defineExtraSources(src, A, push) {
   const ROOF_COLS = more ? TILE_COLS : [[0.47, 0.22, 0.15], [0.25, 0.26, 0.29], [0.36, 0.26, 0.19]], roofInfo = (b) => (more ? 10 : 0) + (b.cond ?? 1);
   for (const b of map.buildings) if (b.gable) src(turned(b.fr, () => {
     const g = b.gable;
-    const yaw = g.alongX ? Math.PI / 2 : 0, col = ROOF_COLS[g.colour], wallCol = more && !b.barn ? wallColour(b, true).map((c) => c / 0.8) : b.tint || [0.75, 0.72, 0.66];
+    const yaw = g.alongX ? Math.PI / 2 : 0, col = ROOF_COLS[g.colour], wallCol = more && !b.barn ? wallColour(b, true, map.biome).map((c) => c / 0.8) : b.tint || [0.75, 0.72, 0.66];
     const at = (u, v) => (g.alongX ? [u, v] : [v, u]);
     const prism = (u, len, y, width, h, taper, colour, mat, info) => {
       const [x, z] = at(u, g.c), a2 = new Float32Array(BOX_STRIDE);
@@ -4100,7 +4100,7 @@ function defineExtraSources(src, A, push) {
     if (!arched) { bar(0, H / 2 - T / 2, L, T); bar(-L / 2 + T / 2, 0, T, H); bar(L / 2 - T / 2, 0, T, H); }
     else {
       const bld = map.buildings[b.building], tint = bld?.tint || [0.75, 0.72, 0.66], l = (tint[0] + tint[1] + tint[2]) / 3;
-      const wallCol = more && bld ? wallColour(bld, true) : [(tint[0] * 0.6 + l * 0.4) * 0.8, (tint[1] * 0.6 + l * 0.4) * 0.78, (tint[2] * 0.6 + l * 0.4) * 0.74], info = ((bld?.cond ?? 0) + 1) * 1000 + (bld?.y0 ?? 0);
+      const wallCol = more && bld ? wallColour(bld, true, map.biome) : [(tint[0] * 0.6 + l * 0.4) * 0.8, (tint[1] * 0.6 + l * 0.4) * 0.78, (tint[2] * 0.6 + l * 0.4) * 0.74], info = ((bld?.cond ?? 0) + 1) * 1000 + (bld?.y0 ?? 0);
       const N = 14;   // courses spaced by angle round the arch, so the steps stay small at the crown too
       for (let i = 0; i < N; i++) {
         const t0 = (i / N) * Math.PI / 2, t1 = ((i + 1) / N) * Math.PI / 2, h0 = ra * Math.sin(t0), h1 = ra * Math.sin(t1);
@@ -7789,19 +7789,21 @@ addressTest('phonetest', 'PHONE TEST', (played) => {
 // at each of WOOD_STEPS - a phone's 60 fps picture and its 30 fps one. First frames running free, as in play; then each frame drawn four
 // times back to back and waited for once: what it costs where the screen's refresh hides it. Sent as telemetry (kind 'wood').
 const OLD_NEW = {   // (views: x, z, degrees; show(on): as it is, or as it was)
-  wood: { views: { inside: [-85, 48, 20], through: [-95, 30, 200], edge: [-60, 60, 60] }, ready: () => renderer.wood && renderer.woodland, show: (on) => renderer.showWood(on) },
+  wood: { get views() { const { x, z } = renderer.woodland?.W || { x: 0, z: 0 }; return { inside: [x, z + 13, 20], through: [x - 10, z - 5, 200], edge: [x + 25, z + 25, 60] }; }, ready: () => renderer.wood && renderer.woodland, show: (on) => renderer.showWood(on) },
   // (the rock drawn or not: its blocks stop shots and soldiers either way)
   rocks: { views: { face: [131, 59, -118], back: [158, 52, 62], hill: [-88, -138, 183] }, ready: () => renderer.crags?.up, show: (on) => renderer.showCrags(on) },
   // (the earth, water and woodwork drawn or not: over the ground let down for them, so 'old' shows holes)
   mud: { views: { bay: [-139.5, 104.3, -3], over: [-149, 108, -36], front: [94, -116, -81] }, ready: () => renderer.mud?.up, show: (on) => { if (renderer.mud) { renderer.mud.on = on; renderer.shadowStaticDirty = true; } } },
-  houses: { views: { street: [-46, -74, 61], square: [-76, -62, 48], ruin: [-29, -57, 45] }, ready: () => FINE.has(map.level), show: (on) => { if ((map.fine !== false) !== on) window.BF.fineHouses(on); } },
+  houses: { views: { street: [-46, -74, 61], square: [-76, -62, 48], ruin: [-29, -57, 45] }, ready: () => map.buildings.length > 0, show: (on) => { if ((map.fine !== false) !== on) window.BF.fineHouses(on); } },
 };
 const WOOD_STEPS = { fast: PHONE_60.steps[0], full: [0.8625, 'medium', 0] };
 async function runOldNew(kind, { secs = 2.5, warm = 1, rounds = 2, rest = 0.1, progress = null } = {}) {
   testReady();
-  const { views, ready, show } = OLD_NEW[kind], names = Object.keys(views);
+  const { ready, show } = OLD_NEW[kind];
+  let views = OLD_NEW[kind].views; const names = Object.keys(views);
   for (let t = 0; t < (kind === 'houses' ? 1 : 120) && !ready(); t++) await sleep(250);
-  if (!ready()) throw new Error(`no detailed ${kind} on this map`);
+  views = OLD_NEW[kind].views;   // (the wood's: known once it's there)
+  if (!ready() || (kind !== 'wood' && map.level !== 'map:opus-crossing')) throw new Error(`no detailed ${kind} on this map to look at from`);   // (the others' places are Opus Crossing's)
   const A = drawAhead, keys = Object.keys(WOOD_STEPS).flatMap((s) => ['old', 'new'].flatMap((w) => names.map((v) => `${s} ${v} ${w}`))), got = noFrames(keys), ms = noFrames(keys), cpu = {}, sizes = {};
   const cam = (v) => { const [x, z, deg] = views[v]; return { pos: [x, map.groundAt(x, z, 1e3) + 1.62, z], yaw: deg * Math.PI / 180, pitch: -0.05 }; };
   const unstage = stageTest({ cam: cam(names[0]) });

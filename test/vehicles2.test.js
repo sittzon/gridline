@@ -1,11 +1,11 @@
 // The newer vehicles (docs/aaa-plan.md Stage 3; VT APC, AA, TRANSPORT, HMG, ATGUN in shared/vehicles.js; placed by
-// server/vehicle-spots.js): each is placed on clear, dry ground; the APC carries six and its turret fires 30 mm
+// shared/vehicle-spots.js): each is placed on clear, dry ground; the APC carries six and its turret fires 30 mm
 // rounds; flak bursts beside an enemy helicopter; the TOW follows its gunner's aim; an emplacement stays put and its
 // gun keeps to its arc; the transport flies as a helicopter.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
-import { extraVehicleSpawns } from '../server/vehicle-spots.js';
+import { extraVehicleSpawns } from '../shared/vehicle-spots.js';
 import { VT, VW, VDEF, SEATS_MAX, stepVehicle, isHeli, createVehicle } from '../shared/vehicles.js';
 import { BTN, TICK_RATE, PROJ, DT } from '../shared/constants.js';
 import { WATER_LEVEL } from '../shared/map.js';

@@ -24,12 +24,12 @@ for (const key of [18, 42, 20, 3, 'coast-base']) test(`placing: loose things on 
   for (const p of of('wire')) assert.ok(treesRound(m, p.x, p.z) < 6, `${at(p)} not in a wood`);
   const deep = [...walls, ...of('hedgehog').filter((p) => near(m, p.x, p.z) > 9)].filter((p) => treesRound(m, p.x, p.z) > 6);
   assert.ok(deep.length <= 1, `in a wood: ${deep.map(at)}`);
-  for (const { x, z, w } of walls) for (const u of [0, 0.5, 1]) { const q = bagWallPoint(w, u * w.L, 0); assert.ok(w.y - m.heightAt(q[0], q[1]) < 0.35, `${at({ x, z })} on the ground`); }
-  for (const p of [...of('barrel'), ...of('container')]) assert.ok(Math.abs(p.y - m.heightAt(p.x, p.z)) < 0.6, `${at(p)} on the ground`);
+  for (const { x, z, w } of walls) for (const u of [0, 0.5, 1]) { const q = bagWallPoint(w, u * w.L, 0); assert.ok(w.y - m.footing(q[0], q[1]) < 0.35, `${at({ x, z })} on the ground`); }
+  for (const p of [...of('barrel'), ...of('container')]) assert.ok(Math.abs(p.y - m.footing(p.x, p.z)) < 0.6, `${at(p)} on the ground`);
   for (const b of m.boxes) if (b.kind === KIND.CRATE && b.building === -1 && b.fr === undefined) {
     const x = (b.min[0] + b.max[0]) / 2, z = (b.min[2] + b.max[2]) / 2;
     if (m.buildings.some((q) => Math.hypot((q.x0 + q.x1) / 2 - x, (q.z0 + q.z1) / 2 - z) < 14) || m.boxes.some((q) => q !== b && q.kind === KIND.CRATE && Math.abs(q.max[1] - b.min[1]) < 0.05 && x > q.min[0] && x < q.max[0] && z > q.min[2] && z < q.max[2])) continue;   // (in a house, or on another)
-    assert.ok(b.min[1] - m.heightAt(x, z) < 0.5, `${key}: a crate at (${x.toFixed(0)}, ${z.toFixed(0)}) on the ground`);
+    assert.ok(b.min[1] - m.footing(x, z) < 0.5, `${key}: a crate at (${x.toFixed(0)}, ${z.toFixed(0)}) on the ground`);
   }
 });
 

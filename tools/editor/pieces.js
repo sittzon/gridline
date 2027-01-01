@@ -5,9 +5,9 @@
 // and on to one the other way: worked out afresh each time, so its wires follow it wherever it's put.
 import { KIND, ROAD_HALF } from '../../shared/map.js';
 import { fineGround } from '../../shared/ground.js';
-import { CELL, MOST, holeDeep, inTrench, trenchFault, trenchOn, trenchesOn } from '../../shared/trenches.js';
+import { CELL, LINK, MOST, holeDeep, inTrench, layTrenches, tooNear, trenchFault, trenchesOn } from '../../shared/trenches.js';
 import { MOST_OUTCROPS, SIZES, blocksOn } from '../../shared/outcrops.js';
-import { pieceRect } from './shore.js';
+import { asTrench, isTrench, pieceRect, turnTo } from './shore.js';
 import { toLocalX, toLocalZ, toWorldX, toWorldZ, frameAbout, worldBounds, framedOverlaps } from '../../shared/frames.js';
 
 export const STEP = 0.05;   // (metres: panels laid in a line meet end to end)
@@ -24,6 +24,7 @@ export const PIECES = {
   // what's dug into the ground and what stands out of it, its front toward the enemy, or downhill. len: its size, in what unit and steps,
   // and as it's put down (usual); big: it stays where it's put, nothing pushes it aside; shapes: a rock's own, from its seed
   trench: { name: 'Trench', rect: [-9.2, -2, 9.2, 9.2], len: [1, MOST.bays], step: 1, usual: 2, sized: 'Fire bays', unit: '', faces: 'enemy', big: true, tab: 'earth' },
+  link: { name: 'Connecting trench', rect: [-4.8, -1.6, 4.8, 1.6], len: LINK.len, step: LINK.step, usual: 9.6, sized: 'Length', unit: ' m', faces: 'enemy', big: true, tab: 'earth' },   // (a plain way, to join others with)
   hole: { name: 'Shell hole', rect: [-3.2, -3.2, 3.2, 3.2], len: MOST.r, step: 0.1, usual: 3.2, sized: 'Radius', unit: ' m', big: true, tab: 'earth' },
   tor: { name: 'Crag', rect: [-5.5, -3.1, 5.5, 3.1], faces: 'downhill', big: true, shapes: true, tab: 'earth' },
   ledge: { name: 'Rock ledge', rect: [-6.5, -2.3, 6.5, 2.3], faces: 'downhill', big: true, shapes: true, tab: 'earth' },
@@ -92,15 +93,15 @@ function placeJetty(D, a, { own, g, solid, soft, parked, named, bury, refuse }) 
 // bush or stone out of the way
 // Trenches, shell holes and outcrops go into the map as what they are (D.earthworks, D.outcrops: shared/trenches.js, shared/outcrops.js), and
 // every map is dug and built from that as it's made live. Here: whether one can be where it's put, and what's loose in its way taken away.
-export const turnTo = (deg) => { const y = rad(deg), to0 = (v) => (Math.abs(v) < 1e-12 ? 0 : v); return [to0(-Math.cos(y)), to0(Math.sin(y))]; };   // (its u axis, its front on +v)
+export { turnTo };
 export const degOfTurn = (c, s) => ((Math.round(Math.atan2(s, -c) * 180 / Math.PI) % 360) + 360) % 360;
 // the pieces a map's own are, for the edits to start with (model.js openBase)
 export function earthPieces(D) {
   const W = D.earthworks ?? { trenches: [], holes: [] }, at = (q, deg = 0) => ({ dx: q.x, dz: q.z, deg });
-  return [...W.trenches.map((q) => ({ piece: 'trench', at: at(q, degOfTurn(q.c, q.s)), len: q.bays })), ...W.holes.map((q) => ({ piece: 'hole', at: at(q), len: q.r })),
+  return [...W.trenches.map((q) => ({ piece: q.bays ? 'trench' : 'link', at: at(q, degOfTurn(q.c, q.s)), len: q.bays || q.len })), ...W.holes.map((q) => ({ piece: 'hole', at: at(q), len: q.r })),
     ...(D.outcrops ?? []).map((q) => ({ piece: q.size, at: at(q, degOfTurn(q.c, q.s)), seed: q.seed }))].map((a, i) => ({ uid: `added:${i}`, ...a }));
 }
-const APART = 8.8, EDGE = 3.6, NEAR = 1.3;   // m from a trench's own cells: to another's (each fills in what was let down round it), to a road (the ground's let down that far), to anything that stands
+const EDGE = 3.6, NEAR = 1.3;   // m from a trench's own cells: to a road (the ground's let down that far), to anything that stands
 function placeEarth(D, added, { own, g, roadDist, standing, soft, parked, named, bury, refuse }) {
   const trenches = [], holes = [], rocks = [], P = D.playBound - 2, inside = (x, z) => Math.abs(x) < P && Math.abs(z) < P;
   const paved = (x, z, m) => (D.town?.streets ?? []).some((st) => st.pts.some(([a, b], i) => { const [p, q] = st.pts[Math.max(0, i - 1)], dx = a - p, dz = b - q, l = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - p) * dx + (z - q) * dz) / l)); return Math.hypot(p + dx * t - x, q + dz * t - z) < st.half + m; }));
@@ -131,9 +132,10 @@ function placeEarth(D, added, { own, g, roadDist, standing, soft, parked, named,
   }
   const works = { trenches, holes }, dugNow = () => trenchesOn(works, D.heights, D.size, D.res, fineGround);
   const pocked = holes.length ? fineGround(dugNow().heights, D.size, D.res) : g;   // (the ground with its shell holes: what a trench is dug in)
-  const lines = [];
-  for (const a of added) if (a.piece === 'trench') {
-    const { x, z } = at(a), [c, s] = turnTo(a.at.deg), what = 'Trench', q = { x, z, c, s, bays: a.len }, t = trenchOn(q, pocked), R = 4 * a.len + 11; most(trenches, MOST.trenches, 'trenches');
+  // (all of them laid at once: joined where one's end meets another)
+  const lines = [], dig = added.filter((a) => isTrench(a.piece)), plans = dig.map((a) => asTrench(a.piece, a.at.dx, a.at.dz, a.at.deg, a.len)), laid = layTrenches(plans, pocked);
+  for (const [k, a] of dig.entries()) {
+    const { x, z } = at(a), q = plans[k], { c, s } = q, what = PIECES[a.piece].name, t = laid[k], half = q.bays ? 4 * a.len : a.len / 2, R = half + 11; most(trenches, MOST.trenches, 'trenches');
     const cells = t.plan.flatMap((r) => { const out = []; for (let v = r[1]; v <= r[3] + 0.01; v += CELL * 2) for (let u = r[0]; u <= r[2] + 0.01; u += CELL * 2) out.push([t.X(u, v), t.Z(u, v)]); return out; });
     if (!cells.every(([px, pz]) => inside(px, pz))) refuse(`${what}: outside the battlefield`);
     if (cells.some(([px, pz]) => pocked(px, pz) < 1.9)) refuse(`${what}: too near the water, it would flood`);
@@ -141,10 +143,10 @@ function placeEarth(D, added, { own, g, roadDist, standing, soft, parked, named,
     // (nor under a building where the ground's let down: the nodes round its cells)
     const down = new Map(); for (const [px, pz] of cells) { const i = Math.floor((px + D.half) / D.cell), j = Math.floor((pz + D.half) / D.cell); for (const [p, q] of [[0, 0], [1, 0], [0, 1], [1, 1]]) down.set(`${i + p},${j + q}`, [(i + p) * D.cell - D.half, (j + q) * D.cell - D.half]); }
     const nodes = [...down.values()], hit = about(x, z, R + EDGE).find((b) => !soft(b) && (cells.some(([px, pz]) => boxGap(b, px, pz) < NEAR) || (firm(b) && nodes.some(([px, pz]) => boxGap(b, px, pz) < 0.2)))); if (hit) refuse(`${what}: ${named(hit)} in the way`);
-    if (lines.some((o) => cells.some(([px, pz]) => o.near(...inTrench(o, px, pz)) < APART))) refuse(`${what}: too near another (${Math.round(APART)} m between them)`);
+    if (lines.some((o) => Math.hypot(o.x - x, o.z - z) < 60 && (tooNear(t, o) || tooNear(o, t)))) refuse(`${what}: it runs into another: join them at an end, or leave 2 m between`);
     if (holes.some((h) => t.near(...inTrench(t, h.x, h.z)) < h.r + 2.05)) refuse(`${what}: a shell hole in the way`);
     const lie = trenchFault(t); if (lie) refuse(`${what}: ${lie} (the ground brushes level it)`);
-    const v = parked([t.X(0, -3.6), t.Z(0, -3.6)], 4 * a.len + 3.7, 8, Math.atan2(-s, c)); if (v) refuse(`${what}: a ${v} is parked in its way`);
+    const v = parked(q.bays ? [t.X(0, -3.6), t.Z(0, -3.6)] : [x, z], half + 3.7, q.bays ? 8 : 4, Math.atan2(-s, c)); if (v) refuse(`${what}: a ${v} is parked in its way`);
     clear(what, (px, pz) => t.near(...inTrench(t, px, pz)), x, z, R, 2.6);   // (no bush on its earth)
     trenches.push(own(q, a.uid)); lines.push(t);
   }
@@ -163,9 +165,9 @@ function placeEarth(D, added, { own, g, roadDist, standing, soft, parked, named,
     clear(what, (px, pz) => gap(px, pz) + 0.6, x, z, 12);
     rocks.push(own(q, a.uid)); rocks.at(-1)[BLOCKS] = B;
   }
-  delete D.earthworks; delete D.outcrops;
-  if (trenches.length || holes.length) D.earthworks = works;
-  if (rocks.length) D.outcrops = rocks;
+  // (a land that had its own keeps them where they stood in the file: untouched, it's that file to the byte)
+  if (trenches.length || holes.length) D.earthworks = works; else delete D.earthworks;
+  if (rocks.length) D.outcrops = rocks; else delete D.outcrops;
   // soldiers can still deploy at every flag and HQ near it (server/game.js spawnSpot's rings)
   const rock = rocks.flatMap((r) => r[BLOCKS]), taken = (x, z) => lines.some((t) => t.near(...inTrench(t, x, z)) < 4.6) || rock.some((b) => Math.hypot(b.x - x, b.z - z) < 0.6 + Math.hypot(b.hx, b.hz));
   for (const [p, r0, r1, what] of [...D.hqs.map((h) => [h, 3, 14, 'the HQ']), ...D.flags.map((f) => [f, 5, 20, `flag ${f.name}`])]) {

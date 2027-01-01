@@ -2521,7 +2521,7 @@ in vec3 vWorld; in vec3 vNormal; in vec4 vLook;
 uniform sampler2D uRockA, uRockN;
 layout(location=0) out vec4 outColor;
 layout(location=1) out vec4 oMask;
-uniform vec2 uMask;
+uniform vec2 uMask; uniform vec3 uSandCol;
 const vec3 MEAN = vec3(0.041, 0.0216, 0.0078);   // (the scan's mean colour, linear: textures/hd/manifest.json)
 void main(){
   oMask = vec4(uMask.x, 0.0, 0.0, -uMask.y);
@@ -2545,13 +2545,24 @@ void main(){
   // trodden grass coming back over it further out
   float far = (1.0 - inside) * (1.0 - pool) * smoothstep(0.35, 0.85, under * 0.5 + (m2 - 0.5) * 0.7 + (m1 - 0.5) * 0.6);
   alb = mix(alb, mix(vec3(0.085, 0.092, 0.035), vec3(0.15, 0.145, 0.06), m3) * mix(0.8, 1.2, h), far * 0.75 * (1.0 - uSand));
+  float drift = 0.0;
+  if (uSand > 0.0) {   // the desert's sand blown back over it, more further out, as it lies on the ground round it (TERRAIN_FS: sandAmt, sandC)
+    float n2 = vnoise(wp.xz * 0.7), sl = 1.0 - n0.y;
+    float hold = (1.0 - smoothstep(0.17, 0.32, sl + (n2 - 0.5) * 0.1)) * (1.0 - smoothstep(0.55, 0.78, vnoise(wp.xz * 0.017 + 21.0) + n2 * 0.12) * 0.7);
+    drift = uSand * (1.0 - inside) * (1.0 - pool) * mix(0.3, 1.0, smoothstep(0.05, 0.4, under * 0.5 + (m2 - 0.5) * 0.25)) * hold;
+    alb = mix(alb, mix(uSandCol * 0.9, uSandCol * vec3(1.12, 1.08, 1.0), smoothstep(0.3, 0.8, vnoise(wp.xz * 0.045 + 7.0))) * (0.87 + 0.14 * n2 + 0.1 * m3), drift);
+    wet *= 1.0 - drift; n = normalize(mix(n, n0, drift * 0.7));
+  }
   float ao = vLook.r, spec = mix(0.05, 0.5, wet * wet), gloss = mix(12.0, 60.0, wet);
   // wet lying in the hollows of the floor and the spoil: the scan's own low places, smooth and mirroring the sky
   float lie = max(pool, smoothstep(0.42, 0.3, h + (m2 - 0.5) * 0.25 - inside * 0.05) * smoothstep(0.8, 0.95, n0.y) * wet);
   vec3 v = normalize(uCamPos - wp);
   vec3 pn = normalize(vec3((vnoise(wp.xz * 3.0 + uDrift.xz * 0.5) - 0.5) * 0.05, 1.0, (vnoise(wp.zx * 3.0 - uDrift.xz * 0.4) - 0.5) * 0.05));
   n = normalize(mix(n, pn, lie)); alb = mix(alb, vec3(0.075, 0.056, 0.036), lie * mix(0.8, 1.0, pool)); spec *= 1.0 - lie * 0.5;
-  if (uSnow > 0.0) { float cap = uSnow * smoothstep(0.6, 0.85, n0.y + (m2 - 0.5) * 0.3) * (1.0 - lie); alb = mix(alb, vec3(0.6, 0.62, 0.65), cap); }
+  if (uSnow > 0.0) {   // (a shell hole's bowl is thrown-up earth on the snow, more of it bare)
+    float cap = uSnow * smoothstep(0.6, 0.85, n0.y + (m2 - 0.5) * 0.3) * (1.0 - lie) * (1.0 - 0.85 * smoothstep(0.02, 0.3, vLook.g + (m3 - 0.5) * 0.12 + (m2 - 0.5) * 0.2) * step(vLook.g, 0.5));
+    alb = mix(alb, vec3(0.5, 0.52, 0.56), cap); spec *= 1.0 - cap; n = normalize(mix(n, n0, cap * 0.6));
+  }
   vec3 c = shadeSh(alb * (0.75 + 0.25 * ao), n, wp, spec, gloss, ao, shadowAt(wp + n0 * 0.05, n0));
   float fr = 0.03 + 0.05 * pool + 0.92 * pow(1.0 - clamp(dot(v, n), 0.0, 1.0), 5.0);
   c = mix(c, skyColor(reflect(-v, n)) * mix(0.55, 1.0, ao), lie * fr * 0.85);

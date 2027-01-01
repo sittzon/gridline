@@ -1,5 +1,5 @@
-// The detailed wood (public/js/wood.js, a trial on Opus Crossing): it's worked out alike every time, adds nothing anyone could collide
-// with or hide behind unfairly, keeps off roads, houses and flags, and leaves every other map alone
+// The detailed wood (public/js/wood.js, one a map): it's worked out alike every time, adds nothing anyone could collide
+// with or hide behind unfairly, and keeps off roads, houses and flags
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -7,18 +7,25 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 registerHooks({ resolve: (s, c, next) => next(/^\/(fieldkit|shared)\//.test(s) ? pathToFileURL(root + s).href : s, c) });
-const { WOODS, PLANTS, PIECES, LOW, woodPlan, woodAt, clearAt, mistNow, woodFloor, cratered } = await import('../public/js/wood.js');
+const { WOODS, pickWood, PLANTS, PIECES, LOW, woodPlan, woodAt, clearAt, mistNow, woodFloor, cratered } = await import('../public/js/wood.js');
 const { readSavedMap } = await import('../server/library.js');
-const { decodeMap } = await import('../shared/mapfile.js');
+const { decodeMap, encodeMap } = await import('../shared/mapfile.js');
 const { liveMap, deformCrater } = await import('../shared/map.js');
 const log = console.log; console.log = () => {};
 const opus = () => liveMap(decodeMap(readSavedMap('map:opus-crossing').bytes)), map = opus(), P = woodPlan(map); console.log = log;
 const W = WOODS['map:opus-crossing'];
 
-test('only the maps named have one', () => {
-  assert.equal(woodPlan(map, 'map:twin-outlet'), null);
-  assert.equal(woodPlan({ ...map, level: 18 }), null);
-  assert.equal(mistNow(null, { fog: 0.01 }).a[3], 0);
+test('every map with trees for one has one: where people come by, no more trees than a phone can draw, the same on every client', async () => {
+  const { generateMap } = await import('../shared/mapgen.js');
+  for (const key of [3, 10, 24, 'map:coast', 'map:twin-outlet', 'map:hillside']) {
+    const data = typeof key === 'number' ? generateMap(key) : decodeMap(readSavedMap(key).bytes), m = liveMap(data), V = pickWood(m); assert.ok(V, `${key}: none`);
+    const n = m.trees.filter((t) => t.type < 3 && Math.hypot(t.x - V.x, t.z - V.z) < V.r).length;
+    assert.ok(n >= 55 && n <= 150, `${key}: ${n} trees`); assert.ok(m.hqs.every((h) => Math.hypot(h.x - V.x, h.z - V.z) > V.r + 20), `${key}: on an HQ`);
+    assert.ok(m.flags.some((f) => Math.hypot(f.x - V.x, f.z - V.z) < 100), `${key}: out of the way`);
+    const Q = liveMap(decodeMap(encodeMap(data))); deformCrater(Q, V.x, V.z, 4, 1.4); assert.deepEqual(pickWood(Q), V);   // (somebody who joins later, the ground dug since)
+  }
+  for (const biome of ['desert', 'alpineWinter']) assert.equal(pickWood({ ...map, biome }), null);
+  assert.deepEqual(woodPlan(map).W, W); assert.equal(mistNow(null, { fog: 0.01 }).a[3], 0);
 });
 
 test('the same wood each time, on the map\'s own trees', () => {

@@ -20,7 +20,7 @@ import { worldBounds } from '../../shared/frames.js';
 import { VT, VDEF } from '../../shared/vehicles.js';
 import { LIMITS, TITLE } from '../../server/mapcheck.js';
 import { LEVEL_RULES, STRIKE_RULES } from '../../shared/levels.js';
-import { extraVehicleSpawns, NEWER } from '../../server/vehicle-spots.js';
+import { extraVehicleSpawns, NEWER } from '../../shared/vehicle-spots.js';
 import { objectsOf, takeAway } from './objects.js';
 import { placeHouses, catalogueHouse, shapeOf, footprints, clearing, quadsMeet, CATALOGUE } from './houses.js';
 import { MARKS, CELL as MARK_CELL, catalogueMark, placeMarks } from './marks.js';
@@ -104,7 +104,7 @@ export function openBase(bytes, stood = null) {
     hqs: D.hqs.map((h) => ({ x: h.x, z: h.z })),
     spawns: [...D.vehicleSpawns, ...extraVehicleSpawns(live)].map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field || NEWER.has(v.type) })),
   });
-  // The newer vehicles the server places itself (server/vehicle-spots.js) are edited as the map's own: a map that's
+  // The newer vehicles the server places itself (shared/vehicle-spots.js) are edited as the map's own: a map that's
   // been edited at all carries every one of them, where they stand now, and the server then places none of its own.
   return { bytes, stood: stood && new Set(stood.map(vehicleKey)), hq, flag, edits, objects, roadCount: D.roads.length, streetCount: D.town?.streets.length ?? 0, live, ownSpawns: D.vehicleSpawns.length, biome: D.biome, seed: D.seed, boxCount: D.boxes.length, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
 }
@@ -879,13 +879,14 @@ export function compile(base, edits) {
   const G1 = ground(D).at, roadNow = liveRoads(D, base).roadDist;
   if (edits.ver >= 2) rehang(D, new Map(base.live.props.filter((p) => p.t === 'tpole').map((p) => [p.boxId, p])), G1);
   const pieces = edits.added.filter((a) => a.piece);
-  delete D.earthworks; delete D.outcrops;   // (the base's own: pieces too, those that are left)
+  for (const k of ['earthworks', 'outcrops']) if (k in D) D[k] = undefined;   // (the base's own: pieces too, those that are left)
   let earth = null;
   if (pieces.length) {
     const loose = new Set([...D.trees, ...D.props.filter((p) => p.support < 0 && SCATTER.has(p.t))].map((e) => e.boxId));
     earth = placePieces(D, pieces, { own: (e, uid) => { e[OWNER] = uid; return e; }, g: G1, roadDist: roadNow, standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)), soft: (b) => loose.has(b.id), bury, refuse, named: (b) => blocker(D, b, base.objects),
       parked: ([x, z], hw, hl, yaw) => { const r = rectOf(x, z, hw, hl, yaw), v = D.vehicleSpawns.find((q) => q.type !== VT.GONDOLA && overlap(r, hull(q))); return v ? VDEF[v.type].name.toLowerCase() : null; } });
   }
+  for (const k of ['earthworks', 'outcrops']) if (!D[k]) delete D[k];   // (all of them taken away)
   if (edits.ver >= 2) D.wires = wiresOf(D);
   applyPaint(D, edits.paint, { bury, roadDist: roadNow, ground: earth?.g ?? G1, over: earth?.over, standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)) });
   // a box knows its prop as that very object, whatever was copied on the way

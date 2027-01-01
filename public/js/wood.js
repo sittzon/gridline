@@ -1,4 +1,4 @@
-// A wood drawn in more detail than the rest of the map (a trial: one wood on Opus Crossing). Where it lies, what each of its trees is
+// A wood drawn in more detail than the rest of the map, one on every map with trees for it. Where it lies, what each of its trees is
 // drawn as, and what lies about on its floor, worked out here from the map alone and apart from the GPU so it can be tested;
 // woodfield.js draws it.
 //
@@ -10,10 +10,34 @@ import { clamp, smoothstep } from '/fieldkit/core/math.js';
 
 export const LOW = 0.35;   // m over the ground: the most anything solid lying about may stand
 
-// by level key. x, z: its middle, r: how far out it reaches (its edge wanders); mist: how thick, how high over the ground, the most it may hide
+// by level key, where it was chosen by hand. x, z: its middle, r: how far out it reaches (its edge wanders); mist: how thick, how high over the ground, the most it may hide
 export const WOODS = {
   'map:opus-crossing': { x: -85, z: 35, r: 50, mist: { k: 0.016, high: 5, cap: 0.3 } },
 };
+
+// Every other map's own: the 20-50 m round where a wood of the map's trees stands, people come by, and there aren't more of them than a phone can
+// draw. From the map's data alone, with + - * and Math.sqrt: every client must find the same one (its undergrowth hides soldiers). None in the
+// desert, nor in the winter (these trees have no snow on their boughs)
+const PICK = { r: [50, 42, 35, 28], least: 55, most: 150, near: [22, 95], step: 10, mist: { k: 0.016, high: 5, cap: 0.3 } };
+export function pickWood(map) {
+  if (map.biome === 'desert' || map.biome === 'alpineWinter') return null;
+  const T = map.trees.filter((t) => LOOKS[t.type]), L = map.playBound, C = PICK.step, cells = new Map(), key = (i, j) => i * 4096 + j, at = (v) => Math.floor((v + 2048) / C);
+  for (const t of T) { const k = key(at(t.x), at(t.z)); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(t); }
+  const count = (x, z, r) => { let n = 0; for (let i = at(x - r); i <= at(x + r); i++) for (let j = at(z - r); j <= at(z + r); j++) for (const t of cells.get(key(i, j)) || []) if ((t.x - x) * (t.x - x) + (t.z - z) * (t.z - z) < r * r) n++; return n; };
+  const far = (list, x, z) => list.reduce((d, q) => Math.min(d, Math.sqrt((q[0] - x) * (q[0] - x) + (q[1] - z) * (q[1] - z))), 1e9);
+  const flags = map.flags.map((f) => [f.x, f.z]), hqs = (map.hqs || []).map((h) => [h.x ?? h[0], h.z ?? h[1]]), homes = map.buildings.map((b) => { const f = b.fr === undefined ? null : map.frames[b.fr], x = (b.x0 + b.x1) / 2, z = (b.z0 + b.z1) / 2; return f ? [f.ox + f.c * x - f.s * z, f.oz + f.s * x + f.c * z] : [x, z]; });
+  let best = null, most = 0;
+  for (const r of PICK.r) {
+    for (let x = -Math.floor((L - r) / C) * C; x <= L - r; x += C) for (let z = -Math.floor((L - r) / C) * C; z <= L - r; z += C) {
+      const n = count(x, z, r); if (n < PICK.least || n > PICK.most) continue;
+      const f = far(flags, x, z); if (f < PICK.near[0] || f > PICK.near[1] || far(hqs, x, z) < r + 25) continue;
+      const score = n - homes.filter((h) => (h[0] - x) * (h[0] - x) + (h[1] - z) * (h[1] - z) < r * r).length * 12 - f * 0.4;
+      if (score > most) { most = score; best = { x, z, r, mist: PICK.mist }; }
+    }
+    if (best) return best;   // (the widest there's room for)
+  }
+  return null;
+}
 
 // what a tree of the map's is drawn as here, by its type (0 pine, 1 broadleaf, 2 birch): the first of the pair or the second by its seed; a few
 // of the pines and broadleaves stand dead
@@ -61,7 +85,7 @@ export function clearAt(map, x, z, r) {
 // The wood of this level, or null: { W, look: Map(tree or bush -> a name of PLANTS), plants: [{ name, x, y, z, h, r, seed }], pieces: [{ name, x, y, z,
 // yaw, s, n: the slope's normal or null, rank: 0..1, d }], mist }. rank: a light preset draws those under its share
 export function woodPlan(map, level = map.level) {
-  const W = WOODS[level];
+  const W = WOODS[level] || pickWood(map);
   if (!W) return null;
   const rnd = stream(map.seed || 1, 9127), look = new Map(), plants = [], pieces = [], trunks = [];
   for (const t of map.trees) {

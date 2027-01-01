@@ -984,7 +984,7 @@ test('signature props: put down, checked, and drawn from meshes that exist', asy
 });
 
 test('the newer vehicles the server places are edited as the map’s own', async () => {
-  const { extraVehicleSpawns, NEWER } = await import('../server/vehicle-spots.js');
+  const { extraVehicleSpawns, NEWER } = await import('../shared/vehicle-spots.js');
   const { liveMap } = await import('../shared/map.js');
   const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes);
   const i = base.edits.spawns.findIndex((v) => v.type === VT.APC);

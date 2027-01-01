@@ -9,7 +9,7 @@ import { BRIDGE_WIDEST } from '../shared/gen/roads.js';
 import { BIOMES } from '../shared/biomes.js';
 import { FLAG, TEAM_NAMES, PASS } from '../shared/constants.js';
 import { dropFault } from '../shared/flyover.js';
-import { MOST } from '../shared/trenches.js';
+import { LINK, MOST } from '../shared/trenches.js';
 import { MOST_OUTCROPS, SIZES } from '../shared/outcrops.js';
 import { VT, VDEF } from '../shared/vehicles.js';
 import { SAVED_VERSION, LEVEL_RULES, STRIKE_RULES, savedMapName } from '../shared/levels.js';
@@ -192,7 +192,7 @@ function schemaFor(D) {
     frames: list(obj({ ox: num(-2 * D.size, 2 * D.size), oz: num(-2 * D.size, 2 * D.size), c: UNIT, s: UNIT, yaw: num(-7, 7) }), 0, 600),
     battery: obj({ team: int(0, 1), guns: list(obj({ ...spot, yaw: ANG, elev: num(-0.5, 0.8), bombed: bool }), 1, 8), posts: list(obj({ ...spot, yaw: ANG }), 0, 4) }),   // a base map's coastal battery (shared/gen/battery.js; the client's drawBattery)
     earthworks: obj({   // trenches and shell holes (shared/trenches.js), and outcrops of rock (shared/outcrops.js), put down in the level editor
-      trenches: list(obj({ x: C, z: C, c: UNIT, s: UNIT, bays: int(1, MOST.bays) }), 0, MOST.trenches),
+      trenches: list(obj({ x: C, z: C, c: UNIT, s: UNIT, bays: int(0, MOST.bays) }, { len: num(...LINK.len) }), 0, MOST.trenches),
       holes: list(obj({ x: C, z: C, r: num(...MOST.r) }), 0, MOST.holes),
     }),
     outcrops: list(obj({ x: C, z: C, c: UNIT, s: UNIT, size: oneOf(Object.keys(SIZES)), seed: int(0, 99999) }), 1, MOST_OUTCROPS),
@@ -225,6 +225,7 @@ function agree(D, key) {
   if (D.name !== savedMapName(key)) no(`name: "${savedMapName(key)}" is the name that goes with ${key}`);
   (D.saved.airdrop ?? []).forEach((v, i) => { const why = v && dropFault(v, D.playBound); if (why) no(`saved.airdrop[${i}]: ${why}`); });
   for (const [k, q] of [...(D.earthworks?.trenches ?? []).map((q) => ['earthworks.trenches', q]), ...(D.outcrops ?? []).map((q) => ['outcrops', q])]) if (Math.abs(q.c * q.c + q.s * q.s - 1) > 1e-9) no(`${k}: c and s aren’t a turn`);
+  if ((D.earthworks?.trenches ?? []).some((q) => (q.bays === 0) !== (q.len !== undefined))) no('earthworks.trenches: a length is a connecting trench’s, and that has one');
   let bags = 0, entries = 0;
   const cells = new Map(), half = D.half;
   for (let i = 0; i < D.boxes.length; i++) {

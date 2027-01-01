@@ -27,7 +27,9 @@ export const HFLAK_AT = [6, 4];   // (a hill bunker's heavy flak: its turret's m
 export const BASE = { r0: 30, r1: 240, step: 6, margin: 4, slope: 5, minTargets: 4, keep: 60 };   // (keep: every target this much nearer its own HQ than the enemy's)
 
 export function strikeLayout(data, team) {
-  const map = liveMap(data), hq = data.hqs[team], foe = data.hqs[1 - team], rnd = mulberry32((data.seed ^ 0x5bd1e995 ^ (team * 0x9e3779b9)) >>> 0);
+  // (the ground as it is without its trenches and rock: the base has the better sites, and those in its way go, below)
+  const bare = { ...data }; delete bare.earthworks; delete bare.outcrops;
+  const map = liveMap(bare), hq = data.hqs[team], foe = data.hqs[1 - team], rnd = mulberry32((data.seed ^ 0x5bd1e995 ^ (team * 0x9e3779b9)) >>> 0);
   const placed = [], targets = [], tmp = [];
   // what grows and stands loose where something is built taken away: the trees and bushes `on` says are in its way (a tree's trunk
   // collider kept dead, dormant: no id moves) and the loose props
@@ -585,5 +587,9 @@ export function strikeLayout(data, team) {
   if (flags.length) { for (const f of oldFlags) for (const id of [f.baseId, f.poleId]) if (id >= 0) data.dormant.push(id); data.flags = flags; }
   else data.flags = oldFlags;
   data.base = { team, x: hq.x, z: hq.z, targets, bunkers };
+  // the map's own trenches, shell holes and rock in its way go, and those by the bunkers: their gun nests, tank and jeep want that ground (vehicle-spots.js)
+  const off = (q, r) => bunkers.every((b) => Math.hypot(q.x - b.cx, q.z - b.cz) > 30 + r) && targets.every((t) => Math.hypot(q.x - t.x, q.z - t.z) > Math.hypot(t.w, t.d) / 2 + 6 + r), W = data.earthworks;
+  if (W) { W.trenches = W.trenches.filter((t) => off(t, t.bays ? 4 * t.bays + 4 : t.len / 2)); W.holes = W.holes.filter((h) => off(h, h.r)); if (!W.trenches.length && !W.holes.length) delete data.earthworks; }
+  if (data.outcrops) { data.outcrops = data.outcrops.filter((o) => off(o, 8)); if (!data.outcrops.length) delete data.outcrops; }
   return data;
 }

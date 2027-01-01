@@ -14,9 +14,15 @@ import { clamp } from '../fieldkit/core/math.js';
 // squad   what the flag his squad's bot leader goes to gains, so they come as four and not one by one
 // flank   from the side: m out from the flag, how far round (rad), the chance (more with skill), from how far off
 // lost    s the gun stays on where an enemy went out of sight
+// trench  a flag of ours with a trench near it (within `from` m) that faces the trouble (its front within acos(front) of the way there):
+//         while it's quiet `sentries` stand on its fire step in place of the flag's guard, for secs (from, to), within `walk` m of it; with an
+//         enemy known within `fight` m before it, whoever is within `close`. (More of them in quiet times lost their side the battle: 5
+//         rounds won of 16.) step: m to a fire step from which he'd rather fight someone far off than in the open. side: only that side
+//         does any of it (a trial of old against new; null both)
 export const TACTICS = {
   want: FLAG.maxMul + 1, most: 7, spare: 2.2, far: 0.02, thin: 2, stay: 1.5, near: 40, squad: 2.5,
   flank: { out: 42, turn: [0.9, 1.5], chance: 0.15, skill: 0.5, from: [60, 170], secs: 25 }, lost: 3,
+  trench: { from: 85, walk: 70, front: 0.35, sentries: 1, fight: 80, close: 45, secs: [25, 45], get: 25, step: 12, side: null },
 };
 
 // ---- the flags as a side sees them, worked out twice a second for each side ----
@@ -121,6 +127,41 @@ export function threatTo(g, team, i) {
   g.map.flags.forEach((q, k) => { if (k === i || g.flags[k].owner === team) return; const d = Math.hypot(q.x - f.x, q.z - f.z); if (d < bd) { bd = d; best = [q.x, q.z]; } });
   const hq = g.map.hqs[1 - team];
   return best || [hq.x, hq.z];
+}
+// the trenches (shared/trenches.js) that cover flag i for `team`: near it, their fire steps toward where the trouble comes from
+export function trenchesFor(g, team, i) {
+  const T = TACTICS.trench, all = g.map.trenches; if (!all?.length || (T.side !== null && T.side !== team)) return [];
+  const v = sideView(g, team); if (v.trenches?.[i]) return v.trenches[i];
+  const f = g.map.flags[i], [tx, tz] = threatTo(g, team, i);
+  return (v.trenches ||= [])[i] = all.filter((t) => t.bays && Math.hypot(t.x - f.x, t.z - f.z) < T.from && facing(t, tx, tz) > T.front);
+}
+// how squarely a trench's front lies toward a place: 1 straight at it, -1 with its back to it
+export const facing = (t, x, z) => { const dx = x - t.x, dz = z - t.z; return (dz * t.c - dx * t.s) / (Math.hypot(dx, dz) || 1); };
+// the places on its fire steps, [x, z] each, two a bay
+export const stepsOf = (t) => (t.posts ||= t.plan.filter((r) => r[4] === 'step').flatMap((r) => [r[0] + 1.5, r[2] - 1.5].map((u) => [t.X(u, 1.6), t.Z(u, 1.6)])));
+// one of them for him, near and nobody's yet, or null: { at, trench, until }
+export function trenchPost(g, brain, i) {
+  const T = TACTICS.trench, p = brain.p, s = p.s; let best = null, bd = T.walk;
+  const v = sideView(g, p.team), others = [...g.players.values()].filter((o) => o !== p && o.team === p.team && o.alive), quiet = others.filter((o) => o.bot?.trench && !o.bot.trench.quick && o.bot.goalFlag === i).length < T.sentries;
+  if (g.flags[i].owner !== p.team || g.contested(i)) return null;
+  for (const t of trenchesFor(g, p.team, i)) {
+   const foe = [...v.known].some((o) => o.alive && Math.hypot(o.s.x - t.x, o.s.z - t.z) < T.fight && facing(t, o.s.x, o.s.z) > T.front); if (!foe && !quiet) continue;
+   for (const at of stepsOf(t)) {
+    const d = Math.hypot(at[0] - s.x, at[1] - s.z); if (d >= bd || (!quiet && d > T.close)) continue;
+    if (others.some((o) => (Math.hypot(o.s.x - at[0], o.s.z - at[1]) < 1.6 || o.bot?.trench?.at === at))) continue;
+    bd = d; best = { at, trench: t };
+   }
+  }
+  return best && { ...best, until: g.tick + TICK_RATE * (T.get + bd / 5) };
+}
+// the nearest free place on a fire step within `r` m of him that faces (x, z), or null
+export function stepNear(g, p, x, z, r) {
+  const T = TACTICS.trench, s = p.s; if (!g.map.trenches?.length || (T.side !== null && T.side !== p.team)) return null;
+  let best = null, bd = r;
+  for (const t of g.map.trenches) if (t.bays && Math.hypot(t.x - s.x, t.z - s.z) < t.r + r && facing(t, x, z) > T.front) for (const at of stepsOf(t)) {
+    const d = Math.hypot(at[0] - s.x, at[1] - s.z); if (d < bd && ![...g.players.values()].some((o) => o !== p && o.alive && Math.hypot(o.s.x - at[0], o.s.z - at[1]) < 1.4)) { bd = d; best = at; }
+  }
+  return best;
 }
 // a place in flag i's circle to stand: of a few tried at random, one with something to crouch behind toward the trouble and a
 // view over it, away from the others of ours there

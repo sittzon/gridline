@@ -1,4 +1,4 @@
-// Houses in more detail (a trial: Opus Crossing). Here what follows from how a house stands and what's been knocked out of it, worked
+// Houses in more detail, on every map. Here what follows from how a house stands and what's been knocked out of it, worked
 // out apart from the GPU so it can be tested: each house's limewash, which sides of its wall blocks are torn open (the plaster shader
 // lets the render break away along them and shows the brick inside, BOX_FS), the courses of brick left standing out from a torn side and
 // the rubble at the wall's foot. The trim is houses.js's (`fine`), the drawing renderer.js's (broken...).
@@ -8,17 +8,22 @@
 import { mat4 } from '/fieldkit/core/math.js';
 import { turnInstance } from '/shared/frames.js';
 
-export const FINE = new Set(['map:opus-crossing']);
 export const OUT = 0.28, HEAP = 0.32;
 const EPS = 0.02, S = 20, PLASTER = 0, RUIN = 36;
 export const ROWS = [[0, 1.0], [1.0, 2.2], [2.2, 3.2], [3.2, 4.2], [4.2, 5.4], [5.4, 6.4], [6.4, 7.4], [7.4, 8.6], [8.6, 9.6]];   // the heights a house's openings lie between
-export const fine = (map) => !!map && map.fine !== false && FINE.has(map.level);
+export const fine = (map) => !!map && map.fine !== false;   // (every map's; false: drawn as they were, to compare)
 
-// a wall's colour as the game has always had it, or a house's own limewash
+// a wall's colour as the game has always had it, or a house's own: limewash in the colours of its land (the desert's is mud, each a shade of it)
+const WASH = {
+  islands: [[0.86, 0.85, 0.8], [0.84, 0.8, 0.7], [0.62, 0.72, 0.78], [0.86, 0.72, 0.6], [0.85, 0.78, 0.56], [0.88, 0.87, 0.84], [0.72, 0.8, 0.76], [0.84, 0.66, 0.6]],
+  alpine: [[0.82, 0.78, 0.68], [0.8, 0.7, 0.5], [0.84, 0.81, 0.74], [0.78, 0.66, 0.52], [0.72, 0.72, 0.64], [0.83, 0.74, 0.58]],
+};
 const LIMEWASH = [[0.8, 0.55, 0.3], [0.76, 0.42, 0.31], [0.82, 0.72, 0.5], [0.58, 0.63, 0.48], [0.84, 0.8, 0.7], [0.52, 0.6, 0.66], [0.8, 0.62, 0.42], [0.78, 0.52, 0.44]];
-export function wallColour(b, on) {
+export function wallColour(b, on, biome) {
   const t = b?.tint || [0.75, 0.72, 0.66], l = (t[0] + t[1] + t[2]) / 3;
-  if (on && !b.barn) { const c = LIMEWASH[(b.id * 5 + 2) % LIMEWASH.length], k = b.cond === 2 ? 0.45 : b.cond === 1 ? 0.75 : 1; return c.map((v, i) => (v * k + t[i] * 0.8 * (1 - k)) * 0.95); }
+  if (on && biome === 'desert' && !b.barn) { const k = 0.9 + 0.16 * hash(b.id, 5, 1), r = 0.97 + 0.06 * hash(b.id, 9, 2); return [(t[0] * 0.6 + l * 0.4) * 0.8 * k * r, (t[1] * 0.6 + l * 0.4) * 0.78 * k, (t[2] * 0.6 + l * 0.4) * 0.74 * k / r]; }
+  const L = WASH[biome] || (/^alpine/.test(biome) ? WASH.alpine : LIMEWASH);
+  if (on && !b.barn) { const c = L[(b.id * 5 + 2) % L.length], k = b.cond === 2 ? 0.45 : b.cond === 1 ? 0.75 : 1; return c.map((v, i) => (v * k + t[i] * 0.8 * (1 - k)) * 0.95); }
   return [(t[0] * 0.6 + l * 0.4) * 0.8, (t[1] * 0.6 + l * 0.4) * 0.78, (t[2] * 0.6 + l * 0.4) * 0.74];
 }
 
@@ -88,7 +93,7 @@ const BRICK_COL = [[0.44, 0.22, 0.14], [0.52, 0.29, 0.19], [0.38, 0.19, 0.13], [
 export function brokenOf(map, b, vis, fresh = () => false) {
   const W = wallsOf(map, b);
   if (!W || (b.cond !== 2 && W.every((w) => vis[w.id]))) return null;
-  const out = [], m = mat4.create(), f = b.fr === undefined ? null : map.frames[b.fr], y0 = b.y0, info = ((b.cond ?? 1) + 1) * 1000 + y0, col = wallColour(b, true);
+  const out = [], m = mat4.create(), f = b.fr === undefined ? null : map.frames[b.fr], y0 = b.y0, info = ((b.cond ?? 1) + 1) * 1000 + y0, col = wallColour(b, true, map.biome);
   // (where the shader's brick pattern starts, along x and z: a turned house's is the world's turned back)
   const offX = f ? f.c * f.ox + f.s * f.oz : 0, offZ = f ? -f.s * f.ox + f.c * f.oz : 0;
   const put = (x, y, z, sx, sy, sz, c, mat, inf, yaw = 0, pitch = 0, roll = 0, taper = 0) => {
@@ -162,6 +167,7 @@ export function brokenOf(map, b, vis, fresh = () => false) {
 
 // Weeds at the foot of the walls, more by a house nobody keeps up: ferns, small, as the map's own are (props of the page's alone, `dress`)
 export function weedsOf(map) {
+  if (map.biome === 'desert' || map.biome === 'alpineWinter') return [];   // (nothing grows there)
   const out = [], own = (b, X, Z) => { const f = b.fr === undefined ? null : map.frames[b.fr]; return f ? [f.c * (X - f.ox) + f.s * (Z - f.oz), f.c * (Z - f.oz) - f.s * (X - f.ox)] : [X, Z]; };
   const mid = (b) => { const f = b.fr === undefined ? null : map.frames[b.fr], x = (b.x0 + b.x1) / 2, z = (b.z0 + b.z1) / 2; return f ? [f.ox + f.c * x - f.s * z, f.oz + f.s * x + f.c * z] : [x, z]; };
   // (in another house, or anybody's doorway: near, doors - the houses close by and theirs)

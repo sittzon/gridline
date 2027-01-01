@@ -9,7 +9,7 @@ import { parseRules } from '../server/rules.js';
 import { runCommand } from '../server/commands.js';
 import { attackerFor, integrityOf } from '../server/strike.js';
 import { STRIKE, START_TICKETS, CLASS, TICK_RATE, BOMBER_SPAWN, AIRDROP_SPAWN, BTN, DT, KW, BUNKER, PLAYER, moundAt } from '../shared/constants.js';
-import { extraVehicleSpawns } from '../server/vehicle-spots.js';
+import { extraVehicleSpawns } from '../shared/vehicle-spots.js';
 import { VT, VW, VDEF, PLANE, bombFall, stepVehicle, copyVehicle, newVehEvent } from '../shared/vehicles.js';
 import { liveMap, KIND } from '../shared/map.js';
 import { generateMap } from '../shared/mapgen.js';

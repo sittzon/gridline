@@ -156,3 +156,60 @@ test('trenches: the earth as it\'s drawn faces out, lies on what\'s solid, and i
     assert.ok(lod ? n < 200 : n > 250 && n < 1200, `${n} pieces`); assert.ok(wallsOf(t).length > 10);
   }
 });
+
+// ---- joined ----
+function facesOut(M) {
+  for (const q of M.lines) { const F = new Float32Array(q.v.buffer), I = new Int8Array(q.v.buffer);
+    for (let i = 0; i < q.idx.length; i += 3) { const [A, B, C] = [0, 1, 2].map((n) => q.idx[i + n] * 5), u = [0, 1, 2].map((n) => F[B + n] - F[A + n]), v = [0, 1, 2].map((n) => F[C + n] - F[A + n]), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      assert.ok(n[0] * I[A * 4 + 12] + n[1] * I[A * 4 + 13] + n[2] * I[A * 4 + 14] >= -1e-4, 'a face turned in'); } }
+}
+const flat = (trenches, h = () => 10) => {   // a map of nothing but these
+  const D = decodeMap(readSavedMap('map:opus-crossing').bytes), N = D.res + 1; for (let k = 0; k < D.heights.length; k++) D.heights[k] = h((k % N) * D.cell - D.half, Math.floor(k / N) * D.cell - D.half);
+  for (const k of ['boxes', 'buildings', 'props', 'trees', 'bushes', 'doors', 'lamps', 'dormant', 'fences', 'wires', 'posts', 'powerSpans', 'bagWalls', 'ammo', 'towers', 'jetties', 'vehicleSpawns', 'viaducts', 'plots', 'farms', 'roads', 'roadPts']) if (D[k]) D[k] = [];
+  delete D.outcrops; delete D.frames; D.town = null; D.earthworks = { trenches, holes: [] }; return liveMap(D);
+};
+const PI = Math.PI, on = (o, u, v) => [o.x + o.c * u - o.s * v, o.z + o.s * u + o.c * v];
+// one whose end `e` (u, v in it) lies at a place, turned by a
+const from = ([x, z], a, o, [u, v]) => { const c = Math.cos(a), s = Math.sin(a); return { x: x - c * u + s * v, z: z - s * u - c * v, c, s, ...o }; };
+const walk = (m, pts, secs = 6) => {
+  const s = Object.assign(createPlayerState(), { alive: 1, x: pts[0][0], z: pts[0][1], y: m.footing(...pts[0]), onGround: 1 }); let top = -99;
+  for (const [x, z] of pts.slice(1)) { let k = 0; for (; k < 60 * secs && Math.hypot(x - s.x, z - s.z) > 0.35; k++) { stepPlayer(s, input(Math.atan2(-(x - s.x), -(z - s.z))), m, DT); top = Math.max(top, s.y); } if (k === 60 * secs) return null; }
+  return top;
+};
+test('trenches: joined end to end at any angle, and by connecting trenches: walked through without a step up, open to nothing, no earth in the way', () => {
+  const A = { x: 0, z: 0, c: 1, s: 0, bays: 2 }, E = 4 + 5.2, end = on(A, E, 0.6);
+  for (let q = -6; q <= 6; q++) {
+    const a = q * PI / 12, B = from(end, a, { bays: 2 }, [-E, 0.6]), m = flat([A, B]), [t, o] = m.trenches;
+    assert.equal(t.joints.length, 1); assert.equal(t.plan.filter((r) => r[4] === 'up').length, 2);
+    const top = walk(m, [on(A, 4, 0.6), end, on(B, -4, 0.6)]), back = walk(m, [on(B, -4, 0.6), end, on(A, 4, 0.6)]);
+    assert.ok(top !== null && back !== null, `stuck at a joint of ${q * 15} degrees`); assert.ok(top < 10 - TRENCH.deep + 0.35, `up to ${top}`);
+    for (const p of [t, o]) assert.equal(trenchFault(p), null);
+    facesOut(mudOf({ list: m.trenches, holes: [] }, m.heightAt, CELL, TRENCH.deep));
+    // hidden there from the enemy's side, and nothing let down left open
+    for (const p of [t, o]) for (let v = -14; v < 14; v += 0.23) for (let u = -14; u < 14; u += 0.23) { const x = p.X(u, v), z = p.Z(u, v), y = m.footing(x, z); if (t.at(...inTrench(t, x, z)) === null) assert.ok(y > 9.7 && y < 11.2, `a hole of ${(y - 10).toFixed(2)} at a joint of ${q * 15}`); }
+  }
+  // two lines, one behind the other, and a connecting trench from the first's back into the second's front
+  const back = on(A, 0, -9.2), L = from(back, -PI / 2, { bays: 0, len: 9.6 }, [-4.8, 0]), F = on(L, 4.8, 0), B = { x: F[0] - 2, z: F[1] - 2, c: 1, s: 0, bays: 2 };
+  L.c = 0; L.s = -1; const C = { ...B, x: back[0] - 4, z: back[1] - 9.6 - 2 }, m = flat([A, L, C]); assert.equal(m.trenches[1].joints.length, 2);
+  assert.ok(walk(m, [on(A, 0, -2), back, [back[0], back[1] - 9.6], [back[0], back[1] - 11]], 8) !== null);
+  const M = mudOf({ list: m.trenches, holes: [] }, m.heightAt, CELL, TRENCH.deep); assert.ok(M.lines.every((l) => l.idx.length > 300)); facesOut(M);
+});
+
+test('trenches: bots stand sentry in one, go down into one when shot at, and use one to fight from', async () => {
+  const { Game } = await import('../server/game.js'), { TACTICS, stepNear, stepsOf, trenchPost, trenchesFor } = await import('../server/tactics.js');
+  const key = 'map:opus-crossing', f = readSavedMap(key), g = new Game({ levels: [key], savedMaps: new Map([[key, { key, name: data.name, seed: data.seed, biome: data.biome, bytes: f.bytes, hash: f.hash }]]), bots: 8, log() {} });
+  for (let i = 0; i < 900 && [...g.players.values()].some((p) => !p.alive); i++) g.update();
+  g.map.flags.forEach((q, i) => { g.flags[i].owner = q.x < 0 ? 0 : 1; }); g._tactics = null;
+  const i = g.map.flags.findIndex((q, k) => q.x < 0 && trenchesFor(g, 0, k).length); assert.ok(i >= 0, 'no trench covers a flag');
+  const t = trenchesFor(g, 0, i)[0], ours = [...g.players.values()].filter((p) => p.team === 0), [p, q] = ours, away = (o, u, v) => Object.assign(o.s, { x: t.X(u, v), z: t.Z(u, v), y: g.map.footing(t.X(u, v), t.Z(u, v)), vx: 0, vy: 0, vz: 0, veh: -1 });
+  assert.equal(stepsOf(t).length, 2 * t.bays);
+  for (const o of g.players.values()) if (o !== p) o.bot.think = () => {};
+  for (const o of ours) away(o, 40, -40); away(p, 0, -14); p.bot.goalFlag = i;
+  const h = trenchPost(g, p.bot, i); assert.ok(h, 'no post for him'); p.bot.trench = h; q.bot.goalFlag = i; assert.equal(trenchPost(g, q.bot, i), null, 'one sentry is enough while it is quiet');
+  Object.assign(p.bot, { goal: h.at, post: { flag: i, at: h.at }, look: [t.X(0, 90), t.Z(0, 90)], nextGoalTick: h.until, wantVeh: null, target: null, targetVeh: null }); p.bot.pickJob = p.bot.scan = () => {};
+  let k = 0; for (; k < 60 * 15 && !h.there; k++) g.update(); assert.ok(h.there, 'never got to it');
+  for (let n = 0; n < 60 * 12; n++) g.update(); assert.ok(p.alive && p.bot.trench === h && Math.hypot(p.s.x - h.at[0], p.s.z - h.at[1]) < 1.2, 'he left it'); assert.ok(p.s.y > t.floor(0, 0.6) + 0.2 && p.s.y < t.ground(0, 1), 'on its step');
+  // shot at from before it: into it; from behind it: not
+  away(p, 0, -4); p.bot.trench = null; p.bot.threat = [t.X(0, 40), 12, t.Z(0, 40)]; assert.ok(stepsOf(t).includes(p.bot.findCover())); assert.equal(stepNear(g, p, t.X(0, -40), t.Z(0, -40), 14), null);
+  TACTICS.trench.side = 1; assert.equal(stepNear(g, p, t.X(0, 40), t.Z(0, 40), 14), null); TACTICS.trench.side = null;
+});

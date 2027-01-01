@@ -4,8 +4,8 @@ import { createMap } from '../shared/mapgen.js';
 
 function fnv(h, s) { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
 const r = (v) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);
-export function fingerprint(source) {
-  const m = createMap(source);
+export function fingerprint(source, more) {
+  const m = createMap(source, more);
   let h = 2166136261;
   const add = (tag, list, f) => { h = fnv(h, tag + list.length); for (const it of list) h = fnv(h, JSON.stringify(f(it), (k, v) => r(v))); };
   { let s = 0; for (let i = 0; i < m.heights.length; i += 7) s = (s * 31 + Math.round(m.heights[i] * 1000)) | 0; h = fnv(h, 'H' + s); }

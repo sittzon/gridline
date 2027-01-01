@@ -1,5 +1,5 @@
-// The houses in more detail (public/js/masonry.js, trim.js, a trial on Opus Crossing): torn walls where blocks are gone and only there,
-// nothing drawn that a soldier could hide behind (a bullet passes through all of it), the same every time, every other map left alone
+// The houses in more detail (public/js/masonry.js, trim.js, every map's): torn walls where blocks are gone and only there,
+// nothing drawn that a soldier could hide behind (a bullet passes through all of it), the same every time
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -26,8 +26,15 @@ function reach(b, a, o = 0) {
   return [lo, hi];
 }
 
-test('only the map named has them', () => {
-  assert.ok(fine(map)); assert.ok(!fine({ level: 'map:twin-outlet' })); assert.ok(!fine({ level: 18 })); assert.ok(!fine(null)); assert.ok(!fine({ level: map.level, fine: false }));
+test('each land its own colours, and no weeds where nothing grows', () => {
+  const b = map.buildings.find((q) => !q.barn);
+  for (const biome of ['countryside', 'alpineSummer', 'alpineWinter', 'islands', 'desert']) for (const h of map.buildings) for (const c of wallColour(h, true, biome)) assert.ok(c > 0 && c < 1, biome);
+  const mud = wallColour({ ...b, tint: [0.74, 0.6, 0.44] }, true, 'desert'); assert.ok(mud[0] > mud[1] && mud[1] > mud[2], 'mud brick'); assert.notDeepEqual(wallColour(b, true, 'islands'), wallColour(b, true, 'alpineWinter'));
+  assert.equal(weedsOf({ ...map, biome: 'desert' }).length, 0); assert.ok(weedsOf(map).length > 50);
+});
+
+test('every map has them, but where they are switched off', () => {
+  assert.ok(fine(map)); assert.ok(fine({ level: 18 })); assert.ok(!fine(null)); assert.ok(!fine({ level: map.level, fine: false }));
   const b = map.buildings[0]; assert.deepEqual(wallColour(b, false).length, 3);
   for (const h of map.buildings) for (const c of wallColour(h, true)) assert.ok(c > 0 && c < 1, 'under 1: the torn sides ride over it');
 });

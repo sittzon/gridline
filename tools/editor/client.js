@@ -3,7 +3,8 @@
 import { View } from './view.js';
 import { spline } from './spline.js';
 import { strokeOn, pins } from './brush.js';
-import { jettyAt, pieceRect } from './shore.js';
+import { asTrench, isTrench, jettyAt, pieceRect } from './shore.js';
+import { LINK, endNear, inTrench, layTrenches, meet } from '/shared/trenches.js';
 import { frameAbout, toWorldX, toWorldZ } from '/shared/frames.js';
 import { towerLay } from '/shared/map.js';
 import { passPath, dropFault, dropLine, dropPoint } from '/shared/flyover.js';
@@ -572,7 +573,7 @@ el('h3', { textContent: 'Trenches, shell holes and rock' }, paintBox);
 const earthShelf = el('div', { className: 'tiles' }, paintBox);
 const wireIn = el('input', { id: 'ed-trench-wire', type: 'checkbox', checked: true, onchange() { this.blur(); } });
 el('label', { className: 'check', title: 'coils of barbed wire 8 m before it, with a gap to go out by' }, paintBox, [wireIn, 'New trenches with wire in front']);
-el('p', { className: 'hint', textContent: 'Click to put one down, or press and drag the way it faces; R turns it. Left alone a trench faces the enemy and rock faces downhill. Click one that’s there for its size, or another shape of rock.' }, paintBox);
+el('p', { className: 'hint', textContent: 'Click to put one down, or press and drag the way it faces; R turns it. Left alone a trench faces the enemy and rock faces downhill. Bring a trench’s end within 3 m of another and they join (Shift: they don’t); drag a connecting trench from one to the other. Click one that’s there for its size, or another shape of rock.' }, paintBox);
 el('h3', { textContent: 'Trees, stones and props' }, paintBox);
 const paintIn = el('select', { id: 'ed-paint', hidden: true });
 const paintRow = el('div', { className: 'tiles tools' }, paintBox);
@@ -793,7 +794,7 @@ function turn(by) {
   if (placing?.kind === 'paint') { placing.turns = (placing.turns + (by > 0 ? 1 : 3)) % 4; return aimPlacing(); }
   if (picked?.kind === 'object') {
     const p = picked;
-    return edit(() => { const o = itemOf(p); if (!o?.move?.turns) return null; return o.move.free ? { do: 'move', kind: 'object', uid: p.uid, ...o.at, deg: quarter(degOf(o.at), by) } : { do: 'move', kind: 'object', uid: p.uid, ...o.at, turns: (o.at.turns + (by > 0 ? 1 : 3)) % 4 }; });
+    return edit(() => { const o = itemOf(p); if (!o?.move?.turns) return null; return o.move.free ? { do: 'move', kind: 'object', uid: p.uid, ...joined(o, { ...o.at, deg: quarter(degOf(o.at), by) }) } : { do: 'move', kind: 'object', uid: p.uid, ...o.at, turns: (o.at.turns + (by > 0 ? 1 : 3)) % 4 }; });
   }
   if (placing?.kind === 'spawn') { placing.yaw = (placing.yaw ?? yawFor(team)) + by * TURN; return aimPlacing(); }
   if (picked?.kind === 'drop') return setDrop(picked.i, dropBack);
@@ -882,11 +883,27 @@ function pieceDeg(key, x, z) {
   const to = pieceType(key).aim ? nearest(m.roads.flatMap((r) => (r.path ? [] : r.pts)), 16) : key === 'tpole' ? nearest(m.props.filter((p) => p.t === 'tpole').map((p) => [p.x, p.z]), 40) : null;
   return to ? front(to[0] - x, to[1] - z) : 0;
 }
+// the trenches there are, but for one (moved now): what one's end is brought to, within 3 m (Shift: left where it is)
+const trenchesBut = (uid) => layTrenches(objs.info.filter((o) => isTrench(o.piece) && o.uid !== uid && o.at && o.len)
+  .map((o) => asTrench(o.piece, o.at.dx, o.at.dz, o.at.deg, o.len)), () => 0);
+const endBy = ([x, z]) => (!shiftDown && endNear(x, z, trenchesBut())) || [x, z];
+function joined(o, at) {
+  if (!isTrench(o?.piece) || shiftDown) return at;
+  const to = meet(asTrench(o.piece, at.dx, at.dz, at.deg, o.len), trenchesBut(o.uid)), q = (v) => round(v * 20) / 20;
+  return to ? { ...at, dx: q(to[0]), dz: q(to[1]) } : at;
+}
 // where they'd stand: one, or a line of them from where the pointer went down to where it is (a fence left open where a road crosses)
 function pieceSpots() {
   const { piece, at, from } = placing, P = pieceType(piece), [x, z] = from ?? at, L = from ? hypot(at[0] - x, at[1] - z) : 0;
   if (piece === 'jetty') return [jettyAt((px, pz) => view.map.heightAt(px, pz), [x, z], L >= 2 ? at : null, L >= 2 ? null : placing.deg, P.len) ?? [x, z, placing.deg ?? 0, 12]];   // (no shore near: the server says so)
-  if (!from || L < 1 || !P.line) return [[x, z, from && L >= 1 ? front(at[0] - x, at[1] - z) : pieceDeg(piece, x, z), P.usual]];
+  if (piece === 'link' && from && L >= 2) {   // dragged from one end to the other, each to the trench it's by
+    const p = endBy(from), q = endBy(at), dx = q[0] - p[0], dz = q[1] - p[1], d = hypot(dx, dz) || 1, deg = (front(dx, dz) + 90) % 360, len = Math.max(LINK.len[0], Math.min(LINK.len[1], round(d / LINK.step) * LINK.step)), k = d > LINK.len[1] + 0.8 || d < LINK.len[0] - 0.8 ? len / d / 2 : 0.5;
+    return [[p[0] + dx * k, p[1] + dz * k, deg, len]];
+  }
+  if (!from || L < 1 || !P.line) {
+    const deg = from && L >= 1 && piece !== 'link' ? front(at[0] - x, at[1] - z) : pieceDeg(piece, x, z), to = isTrench(piece) && !shiftDown && meet(asTrench(piece, x, z, deg, P.usual), trenchesBut());
+    return [[...(to || [x, z]), deg, P.usual]];
+  }
   const ux = (at[0] - x) / L, uz = (at[1] - z) / L, deg = front(ux, uz), pole = P.line > 10, out = [];
   const n = pole ? Math.max(1, Math.ceil(L / 32)) : Math.max(1, round(L / P.line)), gap = pole ? L / n : P.line;
   for (let i = 0; i < n + (pole ? 1 : 0) && i < 200; i++) {
@@ -898,8 +915,8 @@ function pieceSpots() {
 function pieceOp() {
   const ops = pieceSpots().map(([x, z, deg, len]) => ({ do: 'add', kind: 'piece', piece: placing.piece, x, z, deg, ...(len && { len }) }));
   if (placing.piece === 'trench' && wireIn.checked) {   // its wire: a coil every 4 m along the front, a gap about its middle
-    const { x, z, deg, len } = ops[0], a = deg * PI / 180, fx = -sin(a), fz = -cos(a), n = 2 * len + 1;
-    for (let i = 0; i < n; i++) { if (i === (n >> 1) + 1) continue; const u = (i - (n - 1) / 2) * 4, v = 8.4 + 0.5 * sin(i * 2.4 + x); ops.push({ do: 'add', kind: 'piece', piece: 'wire', x: x + fz * u + fx * v, z: z - fx * u + fz * v, deg: front(fz, -fx) }); }
+    const { x, z, deg, len } = ops[0], others = trenchesBut(), a = deg * PI / 180, fx = -sin(a), fz = -cos(a), n = 2 * len + 1;
+    for (let i = 0; i < n; i++) { if (i === (n >> 1) + 1) continue; const u = (i - (n - 1) / 2) * 4, v = 8.4 + 0.5 * sin(i * 2.4 + x), wx = x + fz * u + fx * v, wz = z - fx * u + fz * v; if (others.some((t) => t.own(...inTrench(t, wx, wz)) < 3.2)) continue; ops.push({ do: 'add', kind: 'piece', piece: 'wire', x: wx, z: wz, deg: front(fz, -fx) }); }
   }
   return ops.length === 1 ? ops[0] : ops.length ? { do: 'batch', kind: 'batch', ops } : null;
 }
@@ -1830,7 +1847,7 @@ function pointerMoved(e) {
       const free = itemOf(drag.p).move.free, step = free ? (e.shiftKey ? 1 : 15) : 90, knob = itemOf(drag.p).knob ?? 0;   // (knob: how far its front is turned at home)
       const deg = ((round((atan2(-dx, -dz) * 180 / PI - knob) / step) * step) % 360 + 360) % 360, next = free ? { deg } : { turns: deg / 90 };
       if (drag.moved && (free ? deg === degOf(drag.house) : next.turns === drag.house.turns)) return;
-      drag.moved = true; drag.house = { ...drag.house, ...next };
+      drag.moved = true; drag.house = joined(itemOf(drag.p), { ...itemOf(drag.p).at, ...next });
       return ask(drag, { do: 'move', kind: 'object', uid: drag.p.uid, ...drag.house });
     }
     const by = wrap(atan2(-dx, -dz) - drag.yaw0), yaw = e.shiftKey ? wrap(drag.yaw0 + by) : wrap(drag.yaw0 + round(by / TURN) * TURN);
@@ -1847,6 +1864,7 @@ function pointerMoved(e) {
     const o = itemOf(drag.p);
     const k = o.move.step, q = (v) => round(v / k) * k;
     drag.house = { ...o.at, dx: q(o.at.dx + snap(at[0] - drag.from[0])), dz: q(o.at.dz + snap(at[1] - drag.from[1])) };
+    if (group.length < 2) drag.house = joined(o, drag.house);
     return ask(drag, group.length > 1 && group.includes(drag.p.uid) ? groupMove(drag, o) : { do: 'move', kind: 'object', uid: drag.p.uid, ...drag.house });
   }
   ask(drag, { do: 'move', kind, i, x: at[0], z: at[1] });
