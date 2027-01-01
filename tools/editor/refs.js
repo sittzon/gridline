@@ -15,8 +15,9 @@ export function mapRefs(D, box, house) {
   });
   out.buildings = D.buildings.map((b) => {
     const o = { ...b, id: H(b.id) };
-    for (const k of ['topIds', 'roofIds', 'wallIds', 'slabIds', 'stairIds', 'glassIds', 'stackIds', 'breastIds', 'postIds', 'dividerIds']) opt(o, k, L);
+    for (const k of ['topIds', 'roofIds', 'wallIds', 'slabIds', 'stairIds', 'glassIds', 'stackIds', 'breastIds', 'postIds', 'dividerIds', 'sills']) opt(o, k, L);
     opt(o, 'floorId', B); opt(o, 'thresholdId', B);
+    opt(o, 'link', (l) => l.map(H));
     if (b.gables) o.gables = b.gables.map((g) => ({ ...g, lo: B(g.lo), hi: B(g.hi) }));
     if (b.stair) o.stair = { ...b.stair, ids: L(b.stair.ids) };
     if (b.stair2) o.stair2 = { ...b.stair2, ids: L(b.stair2.ids) };

@@ -1886,7 +1886,7 @@ export class Renderer {
     for (const group of this.foliage) group.list = [];
     this.planWood(); this.planCrags(); this.planMud();
     for (const t of this.map.trees) (this.wood?.groupOf(t) || this.foliage[t.type]).list.push(t);
-    for (const t of this.map.skirt?.trees || []) this.foliage[t.type].list.push(t);   // (the land beyond the combat area: drawn, never hit)
+    for (const t of this.map.skirt?.trees || []) (this.wood?.groupOf(t) || this.foliage[t.type]).list.push(t);   // (the land beyond the combat area: drawn, never hit)
     for (const b of this.map.bushes) (this.wood?.groupOf(b) || this.foliage[3]).list.push(b);
     for (const p of this.wood?.plan?.plants || []) this.wood.named(p.name)?.list.push(p);
     for (const { list, meshes, ref } of this.foliage) {
@@ -4745,33 +4745,37 @@ export class Renderer {
     const byKey = new Map();
     for (const t of f.list) {
       const k = Math.floor(t.z / 32) * 4096 + Math.floor(t.x / 32);
-      let c = byKey.get(k); if (!c) byKey.set(k, c = { list: [], x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z0: Infinity, z1: -Infinity });
+      let c = byKey.get(k); if (!c) byKey.set(k, c = []);
+      c.push(t);
+    }
+    f.cells = [...byKey.values()].map((list) => this.foliageCell(list));
+    f.cellsOf = f.list;
+    return f.cells;
+  }
+  foliageCell(list) {
+    const c = { list, x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z0: Infinity, z1: -Infinity };
+    for (const t of list) {
       const e = t.h + t.r;
-      c.list.push(t);
       c.x0 = Math.min(c.x0, t.x - e); c.x1 = Math.max(c.x1, t.x + e); c.z0 = Math.min(c.z0, t.z - e); c.z1 = Math.max(c.z1, t.z + e);
       c.y0 = Math.min(c.y0, t.y - 1); c.y1 = Math.max(c.y1, t.y + t.h + t.r);
     }
-    f.cells = [...byKey.values()].map((c) => {
-      const x = (c.x0 + c.x1) / 2, y = (c.y0 + c.y1) / 2, z = (c.z0 + c.z1) / 2;
-      // rIn: the sphere round the cell holding every tree's own culling sphere (cullFoliageMain: a cell wholly in the
-      // frustum by it needs no test of its trees), and rXZ: how far out its trees stand across the ground
-      let rIn = 0, rXZ = 0;
-      for (const t of c.list) {
-        const ty = t.y + t.h * 0.55, tr = t.h * 0.6 + t.r;
-        rIn = Math.max(rIn, Math.hypot(t.x - x, ty - y, t.z - z) + tr);
-        rXZ = Math.max(rXZ, Math.hypot(t.x - x, t.z - z));
-      }
-      const C = { list: c.list, x, y, z, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2, rIn, rXZ, reach: [c.x0, c.z0, c.x1, c.z1, c.y1], big: 0, tall: 0, low: Infinity, touched: false, quick: -1, block: new Float32Array(c.list.length * TREE_STRIDE) };
-      // its trees' instances whole and standing, laid out once, with the largest's size and how low the lowest's middle is:
-      // what a cell of far trees is drawn from (cullFoliageMain)
-      c.list.forEach((t, i) => {
-        t.cell = C; if (t.fall || t.fallTarget || t.burn || t.fire) C.touched = true;
-        putTree(C.block, i * TREE_STRIDE, t, 1); C.big = Math.max(C.big, (t.h * 0.6 + t.r) * 2); C.tall = Math.max(C.tall, t.h); C.low = Math.min(C.low, t.y + t.h * 0.55);
-      });
-      return C;
+    const x = (c.x0 + c.x1) / 2, y = (c.y0 + c.y1) / 2, z = (c.z0 + c.z1) / 2;
+    // rIn: the sphere round the cell holding every tree's own culling sphere (cullFoliageMain: a cell wholly in the
+    // frustum by it needs no test of its trees), and rXZ: how far out its trees stand across the ground
+    let rIn = 0, rXZ = 0;
+    for (const t of c.list) {
+      const ty = t.y + t.h * 0.55, tr = t.h * 0.6 + t.r;
+      rIn = Math.max(rIn, Math.hypot(t.x - x, ty - y, t.z - z) + tr);
+      rXZ = Math.max(rXZ, Math.hypot(t.x - x, t.z - z));
+    }
+    const C = { list: c.list, x, y, z, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2, rIn, rXZ, reach: [c.x0, c.z0, c.x1, c.z1, c.y1], big: 0, tall: 0, low: Infinity, touched: false, quick: -1, block: new Float32Array(c.list.length * TREE_STRIDE) };
+    // its trees' instances whole and standing, laid out once, with the largest's size and how low the lowest's middle is:
+    // what a cell of far trees is drawn from (cullFoliageMain)
+    c.list.forEach((t, i) => {
+      t.cell = C; if (t.fall || t.fallTarget || t.burn || t.fire) C.touched = true;
+      putTree(C.block, i * TREE_STRIDE, t, 1); C.big = Math.max(C.big, (t.h * 0.6 + t.r) * 2); C.tall = Math.max(C.tall, t.h); C.low = Math.min(C.low, t.y + t.h * 0.55);
     });
-    f.cellsOf = f.list;
-    return f.cells;
+    return C;
   }
   // (noFoliage: the level editor's view without trees, bushes, ferns and grass)
   showFoliage(on) { if (!!this.noFoliage === !on) return; this.noFoliage = !on; this.shadowStaticDirty = true; }
@@ -4875,9 +4879,14 @@ export class Renderer {
   woodCrater(x, z, r) {
     this.crags?.crater(x, z, r);
     const P = this.map?.woodland;
-    if (!P || !cratered(P, this.map, x, z, r) || !this.wood || !this.woodland) return;
-    this.wood.items = null;
-    for (const g of this.wood.groups) if (g.low) g.list = g.list.filter((p) => !p.gone);   // (a list made anew has its cells worked out again, those at the rim where they stand now)
+    const hit = P && cratered(P, this.map, x, z, r);
+    if (!hit || !this.wood || !this.woodland) return;
+    this.wood.crater(hit);
+    // (the cells of plants it reached, worked out again: what's gone left out, those at the rim where they stand now)
+    for (const g of this.wood.groups) if (g.low && g.cellsOf === g.list) g.cells = g.cells.flatMap((C) => {
+      if (Math.hypot(C.x - x, C.z - z) > C.rXZ + r + 3) return [C];
+      const list = C.list.filter((p) => !p.gone); return list.length ? [this.foliageCell(list)] : [];
+    });
   }
   showWood(on) { this.woodOff = !on; this.setFoliage(); this.shadowStaticDirty = true; }
   drawWood(p, shadow) {
@@ -4951,7 +4960,7 @@ export class Renderer {
     this.time = f.time;
     this.under = f.post && f.post.underwater ? 1 : 0;
     this.E = computeEnv(f.env, f.lightning || 0, this.map ? this.biomePal().sand : 0);
-    mistNow(this.woodland, this.E, !this.mistOff, this.mist); this.mist.a[3] *= 1 - Math.min(1, (this.overhead || 0) * 3);
+    mistNow(this.woodland, this.E, f.cam?.pos || this.camPos || [0, 0, 0], !this.mistOff, this.mist); this.mist.a[3] *= 1 - Math.min(1, (this.overhead || 0) * 3);
     const E = this.E;
     { // grass wind: speed eased (the server's gusts arrive in steps), phase integrated so a new speed never jumps it
       const dt = Math.min(Math.max(f.time - (this.lastTime ?? f.time), 0), 0.1), ws = this.E.wind[2];

@@ -107,9 +107,24 @@ export class WoodField {
   // ---------------- the pieces on the floor ----------------
   // each one's instance, laid out once a map (shapes: name -> its three meshes' shape ids, or null where they aren't here)
   layPieces(stride, shapes, mat) {
-    this.items = [];
-    const m = this.matrix, r = this.R.shapeRadius;
-    for (const p of this.plan?.pieces || []) {
+    this.lay = [stride, shapes, mat];
+    this.items = new Map(); this.buckets = [];
+    for (const t of this.plan?.tiles.values() || []) this.layTile(t);
+  }
+  // (a tile's as a cell: its pieces, and a sphere round them)
+  layTile(t) {
+    const list = this.itemsOf(t.pieces);
+    if (!list.length) { this.items.delete(t); return; }
+    let x = 0, y = 0, z = 0, r = 0, d = 0;
+    for (const q of list) { x += q.x; y += q.y; z += q.z; d = Math.max(d, q.d); }
+    x /= list.length; y /= list.length; z /= list.length;
+    for (const q of list) r = Math.max(r, Math.hypot(q.x - x, q.y - y, q.z - z) + q.r);
+    this.items.set(t, { list, x, y, z, r, d });
+  }
+  crater(tiles) { if (this.items) for (const t of tiles) this.layTile(t); }
+  itemsOf(pieces) {
+    const [stride, shapes, mat] = this.lay, out = [], m = this.matrix, r = this.R.shapeRadius;
+    for (const p of pieces) {
       const ids = shapes(p.name);
       if (!ids) continue;
       const D = new Float32Array(stride), cy = Math.cos(p.yaw), sy = Math.sin(p.yaw), n = p.n || [0, 1, 0], s = p.s;
@@ -119,15 +134,18 @@ export class WoodField {
       for (let i = 0; i < 3; i++) { m[i] = x[i] * s; m[4 + i] = n[i] * s; m[8 + i] = z[i] * s; }
       m[3] = m[7] = m[11] = 0; m[12] = p.x; m[13] = p.y; m[14] = p.z; m[15] = 1;
       D.set(m); D[16] = D[17] = D[18] = 1; D[19] = mat;
-      this.items.push({ D, ids, x: p.x, y: p.y, z: p.z, r: (r[ids[0]] || 1) * s, d: p.d, rank: p.rank });
+      out.push({ D, ids, x: p.x, y: p.y, z: p.z, r: (r[ids[0]] || 1) * s, d: p.d, rank: p.rank });
     }
-    this.buckets = [];
+    return out;
   }
   // those in view and big enough to see, each at the level its size on screen calls for, into lists by mesh
   cullPieces(stride, preset, pk) {
     const R = this.R, e = R.cullPos || R.camPos, share = SHARE[preset] ?? 1, B = this.buckets;
     for (const b of B) if (b) b.n = 0;
-    for (const q of this.items) {
+    for (const C of this.items.values()) {
+     const D = Math.hypot(C.x - e[0], C.y - e[1], C.z - e[2]);
+     if (D > C.d + C.r || (D > C.r && !R.sphereVisible(C.x, C.y, C.z, C.r))) continue;
+     for (const q of C.list) {
       if (q.rank > share) continue;
       const d2 = (q.x - e[0]) ** 2 + (q.y - e[1]) ** 2 + (q.z - e[2]) ** 2;
       if (d2 > q.d * q.d || (d2 > 9 && !R.sphereVisible(q.x, q.y, q.z, q.r))) continue;
@@ -136,6 +154,7 @@ export class WoodField {
       const id = q.ids[px > PIECE_PX[0] ? 0 : px > PIECE_PX[1] ? 1 : 2], b = B[id] ||= { data: new Float32Array(stride * 16), n: 0 };
       if ((b.n + 1) * stride > b.data.length) { const a = new Float32Array(b.data.length * 2); a.set(b.data); b.data = a; }
       b.data.set(q.D, b.n++ * stride);
+     }
     }
     return B;
   }

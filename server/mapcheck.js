@@ -127,7 +127,7 @@ function schemaFor(D) {
     }, {
       tiles: bool, placed: obj({ turns: int(0, 3), px: C, pz: C, dx: num(-2000, 2000), dy: num(-500, 500), dz: num(-2000, 2000) }),
       winSpans: list(tuple(WALL, C, C, oneOf([1, 4, 7])), 0, 200), doorSpans: list(tuple(WALL, C, C), 0, 16), barnDoor: tuple(WALL, C, C),
-      glassIds: Bs(0, 200), breastIds: Bs(0, 32), stackIds: Bs(0, 32), postIds: Bs(0, 64), dividerIds: Bs(0, 64), floorId: B, thresholdId: B,
+      glassIds: Bs(0, 200), breastIds: Bs(0, 32), link: tuple(int(0, count('buildings') - 1), int(0, count('buildings') - 1)), sills: Bs(0, 2), stackIds: Bs(0, 32), postIds: Bs(0, 64), dividerIds: Bs(0, 64), floorId: B, thresholdId: B,
       gables: list(obj({ lo: B, hi: B, u0: C, u1: C, end: int(-1, 1) }), 1, 64),
       gable: obj({ alongX: bool, c: C, span: num(1, 60), rise: num(0.2, 12), y: Y, a0: C, a1: C, colour: int(0, 2) }, { hip: bool }),
       stair, stair2: maybe(stair), stairRect: RECT, stairRect2: maybe(RECT), stairWall: WALL,

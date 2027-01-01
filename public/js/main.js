@@ -649,7 +649,7 @@ function drawTrenches(eye) {
     cachedDraw('trench' + k, `${map.hash}|${lod}`, dyn, (w) => writeTrench(w, t, lod, MAT, SHAPE.BOX), true);
   });
 }
-// the detailed wood's trees, on a map that has one (wood.js WOODS), once the far levels are in; without its files it's a wood as any other.
+// the detailed woods' trees (wood.js), once the far levels are in; without its files it's a wood as any other.
 // `made`: the renderer that has them (graphics made again after a lost context want them again)
 const wood = { made: null };
 function askWood() {
@@ -7789,7 +7789,8 @@ addressTest('phonetest', 'PHONE TEST', (played) => {
 // at each of WOOD_STEPS - a phone's 60 fps picture and its 30 fps one. First frames running free, as in play; then each frame drawn four
 // times back to back and waited for once: what it costs where the screen's refresh hides it. Sent as telemetry (kind 'wood').
 const OLD_NEW = {   // (views: x, z, degrees; show(on): as it is, or as it was)
-  wood: { get views() { const { x, z } = renderer.woodland?.W || { x: 0, z: 0 }; return { inside: [x, z + 13, 20], through: [x - 10, z - 5, 200], edge: [x + 25, z + 25, 60] }; }, ready: () => renderer.wood && renderer.woodland, show: (on) => renderer.showWood(on) },
+  wood: { get views() { const { x, z } = renderer.woodland?.banks[0] || { x: 0, z: 0 };   // (the thick of the largest)
+    return { inside: [x, z + 13, 20], through: [x - 10, z - 5, 200], edge: [x + 25, z + 25, 60] }; }, ready: () => renderer.wood && renderer.woodland, show: (on) => renderer.showWood(on) },
   // (the rock drawn or not: its blocks stop shots and soldiers either way)
   rocks: { views: { face: [131, 59, -118], back: [158, 52, 62], hill: [-88, -138, 183] }, ready: () => renderer.crags?.up, show: (on) => renderer.showCrags(on) },
   // (the earth, water and woodwork drawn or not: over the ground let down for them, so 'old' shows holes)

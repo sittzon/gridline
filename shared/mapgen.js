@@ -16,6 +16,7 @@ import { contourRoute as routeOver, gradeRoads as gradeOver, buildBridges as bri
 import { buildBattery } from './gen/battery.js';
 import { biome } from './biomes.js';
 import { digIn } from './gen/digin.js';
+import { joinHouses } from './gen/joined.js';
 import { buildSkirt, easeEdge, seatOutside } from './skirt.js';
 import { toWorldX, toWorldZ, frameAbout, worldBounds } from './frames.js';
 
@@ -151,8 +152,8 @@ function planRoads(flags, hqs) {
 export function createMap(source = 1337, more) { return liveMap(generateMap(source, more)); }
 
 // The map as data: plain values, arrays and objects only, nothing live (shared/mapfile.js refuses anything else).
-// dug false: without the trenches, shell holes and rock laid over it last (gen/digin.js)
-export function generateMap(source = 1337, { dug = true } = {}) {
+// dug false: without the trenches, shell holes and rock laid over it last (gen/digin.js); joined false: nor the houses joined up before them (gen/joined.js)
+export function generateMap(source = 1337, { dug = true, joined = dug } = {}) {
   const layout = typeof source === 'object' ? source : levelDefinition(source);
   const { seed, river } = layout;
   const B = biome(layout.biome);   // what kind of land (shared/biomes.js): which settlements, trees, colours
@@ -4021,7 +4022,9 @@ export function generateMap(source = 1337, { dug = true } = {}) {
     roadPts: [...roadGrid.values()].flat(),
     boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, jetties, viaducts: viaducts.map((v) => v.slice(0, 4)), roads, props, powerSpans, bridges, vehOnly,
   }, rawHeight, edgeHill);
-  if (layout.shape && !CO && dug) digIn(data, liveMap({ ...data, boxes: data.boxes.map((b) => ({ ...b })), railways: data.railways?.map((r) => ({ ...r })) }));   // (trenches, shell holes and rock, last of all: nothing else moves for them)
+  const live = () => liveMap({ ...data, boxes: data.boxes.map((b) => ({ ...b })), railways: data.railways?.map((r) => ({ ...r })) });
+  if (layout.shape && !CO && joined) joinHouses(data, live());
+  if (layout.shape && !CO && dug) digIn(data, live());   // (trenches, shell holes and rock, last of all: nothing else moves for them)
   return data;
 }
 // the railway's boxes and the heights they're set to once the edge hills are off ({ y0, y1 }, or a pier's { at, y1 }:
