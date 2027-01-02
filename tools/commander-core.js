@@ -186,6 +186,7 @@ export function buildBackground(map, N, trees = true) {
     }
   }
   for (const o of map.outcrops || []) for (const b of o.blocks) for (let u = -b.hx; u <= b.hx; u += k * 0.5) for (let v = -b.hz; v <= b.hz; v += k * 0.5) put(b.x + b.c * u - b.s * v, b.z + b.s * u + b.c * v, [122, 120, 112]);
+  for (const w of map.walls || []) for (let u = -w.len / 2; u <= w.len / 2; u += k * 0.5) put(w.x + w.c * u, w.z + w.s * u, [104, 100, 90]);
   for (const t of map.trenches || []) for (const r of t.plan) for (let u = r[0]; u <= r[2]; u += k * 0.5) for (let v = r[1]; v <= r[3]; v += k * 0.5) put(t.X(u, v), t.Z(u, v), [66, 50, 36]);
   for (const b of map.buildings) {   // (a turned house: its footprint stepped through in its own frame, shared/frames.js)
     const f = b.fr === undefined ? null : map.frames[b.fr];

@@ -38,6 +38,8 @@ import { BEAMS, CONES, beamSteps, beamSun, openAir, houseNear, beamPlan, coneAir
 import { isRubble } from './ruins.js';
 import { BRICK, TORN, brokenOf, fine, tearsOf, tornSides, wallColour, wallsOf } from './masonry.js';
 import { bare } from './kinds.js';
+import { ChurnField, tornBy, TORN_MOST, craterBits, stumpBits, batterWalls, BATTER } from './scars.js';
+import { roomBits } from './rooms.js';
 import { woodPlan, mistNow, woodFloor, cratered, keepTrees } from './wood.js';
 import { WoodField, WOOD_PROGRAMS } from './woodfield.js';
 import { CragField, CRAG_PROGRAMS } from './cragfield.js';
@@ -84,6 +86,7 @@ export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 
 const BASE_LOOK = {
   bunker: [0.46, 0.45, 0.42, 8], base: [0.6, 0.58, 0.53, 8], hangar: [0.33, 0.36, 0.27, 26], hangarRoof: [0.3, 0.32, 0.26, 26],
   fuelTank: [0.72, 0.7, 0.62, 26], mast: [0.62, 0.14, 0.1, 26], mastWhite: [0.82, 0.8, 0.76, 26], ammo: [0.28, 0.31, 0.2, 2],
+  garden: [0.64, 0.61, 0.54, 36],   // a garden wall (shared/walls.js)
   castle: [0.56, 0.54, 0.5, 36],   // the coast's ruined castle (shared/gen/castle.js): weathered fieldstone
 };
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
@@ -227,8 +230,10 @@ const TREE_NEAR_LEAST = 28, TREE_SWAP = 550, TREE_EDGE = 0.22;
 const SAME_MOST = 256;    // (uploadInstances)
 const SPLAT_WAIT = 200;   // (flushSplats)
 const MARKS_MOST = 5;   // the parts of the cached shadow map drawn again in one go (shadowMark), before they're joined into fewer
+const BITS_DIST = 60, BITS_AFTER = 220;   // m what the shelling threw about is drawn to; ms after a crater is dug (its blast is shown a moment later than it's told)
 const RUBBLE_AFTER = 900, BROKEN_DIST = 110;   // ms till what fell is down; m the broken masonry is drawn to
 const THIN_CAST = 0.5;   // a static box whose middle side is under this share of a shadow texel casts nothing (cullStaticShadow): at best a line of dots. 7 cm at the low preset's 1024, 3.5 at 2048
+const ROOM_DIST = 22;   // what lies and hangs in the rooms (rooms.js)
 const INTERIOR_DIST = 30;   // furniture inside a whole house is drawn within this of the camera (or with the camera in that house)
 // The water plane's tiles (m): one drawn only where water can show. Drawn whole, the plane was rasterized under all
 // the land in view (half a street-level frame), every pixel depth-tested and thrown away (seen with the editor's
@@ -894,7 +899,39 @@ function uploadMask(gl, tex, S, data) {
 // a tree's instance into D at o, with `share` of its cards
 function putTree(D, o, t, share) {
   D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15) + (t.kind || 0) * 16;   // (how burnt, in whole steps over the seed's fraction, and a detailed wood's kind over that: TREE_VS)
-  D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fall > 0 ? t.fallDir : 1 - share;   // (a standing tree's last: the share of its cards left out)
+  D[o + 4] = t.sy; D[o + 5] = t.sxz; const keep = 1 - (t.torn || 0); D[o + 6] = t.fall > 0 ? t.fall + 4 * Math.round((t.torn || 0) * 10) : 0; D[o + 7] = t.fall > 0 ? t.fallDir : 1 - share * keep;   // (a standing tree's last: the share of its cards left out, shot away (scars.js) or coming in; a felled one's rides over its angle, in tenths)
+}
+// boxes (instances) as a list with what culling it needs: each one's size, a sphere round them all
+function boxList(data) {
+  const S = BOX_STRIDE, n = data.length / S, size = new Float32Array(n), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let i = 0; i < n; i++) { size[i] = shownSize(data, i * S); for (let k = 0; k < 3; k++) { const v = data[i * S + 12 + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; } }
+  return { data, n, size, x: (lo[0] + hi[0]) / 2, y: (lo[1] + hi[1]) / 2, z: (lo[2] + hi[2]) / 2, r: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + 0.5 };
+}
+// What the shelling threw about on this map (scars.js): a list of boxes a crater and a felled tree, each worked out the first time the eye
+// comes near it, and again when a later crater reaches it
+class ScarBits {
+  constructor(map) { this.map = map; this.n = 0; this.seen = []; this.field = new ChurnField(map.size); this.at = []; this.trees = new Map(); this.out = []; }
+  // (at: what there is to lay, [x, z, how far it lies, its list or null where there's nothing, undefined till it's worked out, make])
+  crater(i) {
+    const C = this.map.craters, [x, z, r] = C[i];
+    for (const q of this.at) if (q.list !== undefined && (q.x - x) ** 2 + (q.z - z) ** 2 < (q.r + r * 1.25 + 3) ** 2) q.list = undefined;
+    this.at.push({ x, z, r: r * 2.6 + 3, list: undefined, make: () => craterBits(this.map, C, i) });
+  }
+  stump(t, instant) { if (t.boxId === undefined || this.trees.has(t)) return; const q = { x: t.x, z: t.z, r: 3, list: undefined, from: instant ? 0 : performance.now() + 150, make: () => stumpBits(this.map, t) }; this.trees.set(t, q); this.at.push(q); }
+  near(cp) {
+    const out = this.out; out.length = 0;
+    for (const q of this.at) if (q.list && (q.x - cp[0]) ** 2 + (q.z - cp[2]) ** 2 < (BITS_DIST + q.r) ** 2) out.push(q.list);
+    return out;
+  }
+  // up to `most` near ones worked out now; whether any was
+  work(cp, now, most) {
+    let did = 0;
+    for (const q of this.at) {
+      if (q.list !== undefined || q.from > now || (q.x - cp[0]) ** 2 + (q.z - cp[2]) ** 2 > (BITS_DIST + q.r + 8) ** 2) continue;
+      const d = q.make(); q.list = d ? boxList(d) : null; if (++did >= most) break;
+    }
+    return did > 0;
+  }
 }
 // (tree j of a cell, off its block; felled or burnt ones as they are now)
 function layTree(m, C, j, share) {
@@ -1900,7 +1937,7 @@ export class Renderer {
       f.list.push(t); t.kind = K ? K.i : 0;
       t.sy = t.h / ref.h; t.sxz = t.sy * clamp(t.r / ref.r / t.sy, 0.75, 1.3);
     };
-    for (const t of this.map.trees) put(t, this.foliage[t.type], this.wood?.kindOf(t));
+    for (const t of this.map.trees) put(t, this.foliage[t.type], this.wood?.kindOf(t));   // (t.torn, shot away: kept)
     for (const t of this.map.skirt?.trees || []) put(t, this.foliage[t.type], this.wood?.kindOf(t));   // (the land beyond the combat area: drawn, never hit)
     for (const b of this.map.bushes) put(b, this.foliage[3], this.wood?.kindOf(b));
     for (const p of this.wood?.plan?.plants || []) { const K = this.wood.named(p.name); if (K) put(p, null, K); }
@@ -2696,11 +2733,11 @@ export class Renderer {
   fellTree(boxId, dir, instant = false, push = 1.2) {
     const t = this.treeByBox.get(boxId);
     if (!t || t.fallTarget) return false;
-    t.fallTarget = 1.48 + (t.seed - 0.5) * 0.1; t.fallDir = dir; t.fallV = push; t.bounced = false; this.treeTouched(t);
+    this.scars?.stump(t, instant); t.fallTarget = 1.48 + (t.seed - 0.5) * 0.1; t.fallDir = dir; t.fallV = push; t.bounced = false; this.treeTouched(t);
     if (instant) t.fall = t.fallTarget; else this.falling.add(t);
     return true;
   }
-  resetTrees() { for (const f of this.foliage) for (const t of f.list) { t.fall = 0; t.fallTarget = 0; t.burn = 0; t.fire = null; } for (const f of this.foliage) if (f.cellsOf === f.list) for (const C of f.cells) if (C.touched) { C.touched = false; C.list.forEach((t, i) => putTree(C.block, i * TREE_STRIDE, t, 1)); } this.falling.clear(); }
+  resetTrees() { for (const f of this.foliage) for (const t of f.list) { t.fall = 0; t.fallTarget = 0; t.burn = 0; t.fire = null; t.torn = 0; } for (const f of this.foliage) if (f.cellsOf === f.list) for (const C of f.cells) if (C.touched) { C.touched = false; C.list.forEach((t, i) => putTree(C.block, i * TREE_STRIDE, t, 1)); } this.falling.clear(); }
   // Felled, alight or burnt: its cell's trees are gone through one by one from then on (cullFoliageMain). To be told of any
   // change to a tree that shows
   treeTouched(t) { if (t.cell) t.cell.touched = true; if (this.q?.lean) this.shadowMark(t.x, t.y + t.h * 0.5, t.z, t.h + t.r); }   // (lean: its shadow is in the kept map)
@@ -2752,6 +2789,7 @@ export class Renderer {
     const walls = this.bagWalls = [];   // the sandbag walls' boxes, in bagData order (cullStatic: bags near, the box far)
     this.staticVis = visible;
     const torn = fine(map); this.brokenAll(torn);
+    if (torn) for (const b of map.buildings) if (map._walls?.get(b.id) && (map.craters.length || b.wallIds.some((id) => !visible[id]))) this.batter(b, false);   // (battered: setTorn has it)
     for (const b of map.boxes) {
       if (!visible[b.id]) continue;
       let k = L.kind[b.id];
@@ -2833,6 +2871,7 @@ export class Renderer {
       this.setTorn(L, w.id, visible); const s = sl.box[w.id]; if (s >= 0) sorted[s * S + 16] = L.inst[w.id * S + 16];
       this.brokenDue(w.b.id, visible[id] ? -1 : id);
     }
+    if (fine(map)) { const hit = new Set(); for (const id of ids) { const k = map.boxes[id], b = k.building; if (b >= 0 && (k.kind === KIND.WALL || k.kind === KIND.ROOF || k.kind === KIND.SLAB)) { hit.add(b); this.brokenDue(b, visible[id] ? -1 : id); } } for (const b of hit) this.batter(map.buildings[b]); }
     for (const id of ids) {
       const on = !!visible[id], k = L.kind[id]; markBox(id, sl.propRef[id] ? 3 : 0.2);   // (and the props on it)
       if (k === 255) { if (on) return fail('unseen box back'); continue; }   // (never looked at: it wasn't in view at the last full rebuild)
@@ -2893,7 +2932,14 @@ export class Renderer {
   // Broken masonry (masonry.js: the houses in more detail). A wall block's torn sides ride in its colour's red (TORN)
   setTorn(L, id, visible) {
     const bld = this.map.buildings[this.map.boxes[id].building], w = bld && wallsOf(this.map, bld)?.byId.get(id); if (!w) return;
-    const o = id * BOX_STRIDE + 16, r = L.inst[o]; L.inst[o] = r - Math.floor(r / TORN) * TORN + TORN * (tornSides(w, visible) | (w.b.sort === 'works' ? BRICK : 0));
+    const o = id * BOX_STRIDE + 16, r = L.inst[o]; L.inst[o] = r - Math.floor(r / TORN) * TORN + TORN * ((tornSides(w, visible) | (w.b.sort === 'works' ? BRICK : 0)) + BATTER * (w.bat || 0));
+  }
+  // a house's walls, battered by what's gone round them and the craters before it (scars.js): those that changed, into their slots
+  batter(b, slots = true) {
+    const L = this.boxLooks, sl = this.slots, vis = this.staticVis, W = this.map._walls?.get(b.id); if (!W || !vis) return;
+    if (!batterWalls(this.map, b, W, vis, this.scarsOff ? [] : this.map.craters) || !slots || !L || !sl || sl.L !== L || sl.map !== this.map) return;
+    for (const w of W) { if (L.kind[w.id] !== 1) continue; this.setTorn(L, w.id, vis); const s = sl.box[w.id]; if (s >= 0 && vis[w.id]) this.staticSorted[s * BOX_STRIDE + 16] = L.inst[w.id * BOX_STRIDE + 16]; }
+    this.staticDirtyCull = true;
   }
   // What stands out from the tears and lies under them: a list a house, worked out again as its walls go, one house a frame, and once
   // more when what fell is down (RUBBLE_AFTER)
@@ -2901,7 +2947,20 @@ export class Renderer {
     const B = this.broken = { map: this.map, by: new Map(), due: new Map(), gone: new Map() };
     if (on) for (const b of this.map.buildings) B.due.set(b.id, 0);
   }
-  brokenDue(bid, id) { const B = this.broken; if (!B || B.map !== this.map) return; B.due.set(bid, 0); if (id >= 0) B.gone.set(id, performance.now()); }
+  // What's in the rooms (rooms.js): a list a house, made as the eye comes near it, one a frame, and again as a block of it goes
+  roomsNear(cp) {
+    const map = this.map, out = this.roomOut ||= []; out.length = 0; if (!fine(map) || !this.staticVis || !map.buildings) return out;
+    const C = this.roomBits?.map === map ? this.roomBits : (this.roomBits = { map, by: new Map(), at: map.buildings.map((b) => { const f = b.fr === undefined ? null : map.frames[b.fr], X = (b.x0 + b.x1) / 2, Z = (b.z0 + b.z1) / 2; return [f ? f.ox + f.c * X - f.s * Z : X, f ? f.oz + f.s * X + f.c * Z : Z, Math.hypot(b.x1 - b.x0, b.z1 - b.z0) / 2]; }) });
+    const far = this.q.lean ? 8 : this.qualityName === 'low' ? 12 : ROOM_DIST; let made = false; this.roomsLeft = false;
+    map.buildings.forEach((b, i) => {
+      const a = C.at[i], d = Math.hypot(a[0] - cp[0], a[1] - cp[2]) - a[2]; if (d > far) return;
+      let l = C.by.get(b.id);
+      if (l === undefined) { if (made) { this.roomsLeft = true; return; } made = true; const D = roomBits(map, b, this.staticVis, (map.props || []).filter((p) => this.propBuilding(p) === i)); C.by.set(b.id, l = D ? boxList(D) : null); }
+      if (l) out.push(l);
+    });
+    return out;
+  }
+  brokenDue(bid, id) { this.roomBits?.by.delete(bid); const B = this.broken; if (!B || B.map !== this.map) return; B.due.set(bid, 0); if (id >= 0) B.gone.set(id, performance.now()); }
   updateBroken() {
     const B = this.broken; if (!B || B.map !== this.map || !B.due.size) return;
     const now = performance.now(); let left = 2;
@@ -2912,28 +2971,57 @@ export class Renderer {
       const data = brokenOf(this.map, b, this.staticVis, (id) => { const t = B.gone.get(id); if (t === undefined) return false; if (now - t < RUBBLE_AFTER) { wait = Math.max(wait, t + RUBBLE_AFTER + 20); return true; } B.gone.delete(id); return false; });
       if (wait) B.due.set(bid, wait);
       if (!data) { if (B.by.delete(bid)) this.staticDirtyCull = true; continue; }
-      const S = BOX_STRIDE, n = data.length / S, size = new Float32Array(n), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-      for (let i = 0; i < n; i++) { size[i] = shownSize(data, i * S); for (let k = 0; k < 3; k++) { const v = data[i * S + 12 + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; } }
-      B.by.set(bid, { data, n, size, x: (lo[0] + hi[0]) / 2, y: (lo[1] + hi[1]) / 2, z: (lo[2] + hi[2]) / 2, r: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + 0.5 });
+      B.by.set(bid, boxList(data));
       this.staticDirtyCull = true;
       if (--left === 0 && wait) break;
       if (left <= 0) break;
     }
   }
+  // The battle's marks kept up with the map's craters (scars.js): the ground between them, the trees round them, the houses before them, what
+  // they threw about. From map.craters itself, so a round begun again, a late joiner's and a picture made anew after a lost context come right
+  // by themselves
+  updateScars() {
+    const map = this.map, C = map.craters; if (!C || this.scarsOff) return;
+    let K = this.scars; const now = performance.now();
+    if (!K || K.map !== map || K.n > C.length) {
+      const had = K && K.map === map; K = this.scars = new ScarBits(map);
+      for (const t of map.trees) { if (t.torn) { t.torn = 0; this.treeTouched(t); } if (t.fallTarget) K.stump(t, true); }
+      if (had) { for (const b of map.buildings) this.batter(b); this.staticDirtyCull = true; }
+    }
+    if (C.length > K.n && K.seen.at(-1)?.[0] !== C.length) K.seen.push([C.length, now + BITS_AFTER]);
+    let to = K.n; while (K.seen.length && K.seen[0][1] <= now) to = Math.min(C.length, K.seen.shift()[0]);
+    if (to > K.n) {
+      const from = K.n; K.n = to;
+      for (let i = from; i < to; i++) {
+        const [x, z, r] = C[i]; K.field.add(x, z, r); K.crater(i);
+        for (const t of map.trees) { const v = tornBy(t, x, z, r); if (v > 0.02) { t.torn = Math.min(TORN_MOST, (t.torn || 0) + v); this.treeTouched(t); } }
+      }
+      if (fine(map)) for (const b of map.buildings) { const bx = b.fr === undefined ? null : map.frames[b.fr], X = (b.x0 + b.x1) / 2, Z = (b.z0 + b.z1) / 2, x = bx ? bx.ox + bx.c * X - bx.s * Z : X, z = bx ? bx.oz + bx.s * X + bx.c * Z : Z, R = Math.hypot(b.x1 - b.x0, b.z1 - b.z0) / 2 + 9; for (let i = from; i < to; i++) if ((C[i][0] - x) ** 2 + (C[i][1] - z) ** 2 < R * R) { this.batter(b); break; } }
+      this.staticDirtyCull = true;
+    }
+    if (K.field.due.size && !this.splatCount) K.field.lay((x, z, b) => this.splat(x, z, 2.9, 2.9, 0, 0, 0, b * 0.95));
+    if (K.work(this.camPos, now, 2)) this.staticDirtyCull = true;
+  }
   cullBroken(cp, pxk, minPx) {
-    const B = this.broken, set = this.brokenView ||= { ...this.makeBoxSet(256), max: Infinity }, S = BOX_STRIDE; let k = 0;
-    if (B && B.map === this.map && !this.skip?.broken) for (const h of B.by.values()) {
+    const B = this.broken, set = this.brokenView ||= { ...this.makeBoxSet(256), max: Infinity }; this.brokenN = 0;
+    if (!this.skip?.broken) { if (B && B.map === this.map) this.takeLists(B.by.values(), BROKEN_DIST, cp, pxk, minPx); if (!this.skip?.scars) this.takeLists(this.scars?.near(cp) || [], BITS_DIST, cp, pxk, minPx); if (!this.skip?.roomBits) this.takeLists(this.roomsNear(cp), ROOM_DIST, cp, pxk, minPx); }
+    if (this.brokenN) this.uploadInstances(set, this.brokenOut, this.brokenN); else set.count = 0;
+  }
+  // (what's near enough, in view and big enough to see of some lists of boxes ({ data, n, size, x, y, z, r }), onto brokenOut)
+  takeLists(lists, far, cp, pxk, minPx) {
+    const S = BOX_STRIDE; let k = this.brokenN;
+    for (const h of lists) {
       const near = Math.max(0, Math.hypot(h.x - cp[0], h.y - cp[1], h.z - cp[2]) - h.r);
-      if (near > BROKEN_DIST || !this.sphereVisible(h.x, h.y, h.z, h.r)) continue;
+      if (near > far || !this.sphereVisible(h.x, h.y, h.z, h.r)) continue;
       if (!this.brokenOut || this.brokenOut.length < (k + h.n) * S) { const was = this.brokenOut; this.brokenOut = new Float32Array(Math.ceil((k + h.n) * 1.3) * S); if (was) this.brokenOut.set(was.subarray(0, k * S)); }
       const out = this.brokenOut, d = h.data;
       for (let i = 0; i < h.n; i++) {
         const o = i * S, dist = Math.hypot(d[o + 12] - cp[0], d[o + 13] - cp[1], d[o + 14] - cp[2]);
-        if (dist > BROKEN_DIST || (pxk && h.size[i] * pxk < minPx * 1.6 * dist)) continue;
+        if (dist > far || (pxk && h.size[i] * pxk < minPx * 1.6 * dist)) continue;
         copy20(out, k * S, d, o); k++;
       }
     }
-    if (k) this.uploadInstances(set, this.brokenOut, k); else set.count = 0;
+    this.brokenN = k;
   }
   // A group's slots put in such an order that each of its items comes to one among the cells of the program that draws it (parted: a cell
   // is one program's alone); false where there's none left
@@ -2981,7 +3069,7 @@ export class Renderer {
       if (b.kind === KIND.ROOF && bld) data[n * BOX_STRIDE + 11] = bld.cond ?? 1;
       if (b.chimney) data.set(b.cap ? [0.5, 0.48, 0.44, MAT.CONCRETE] : [0.5, 0.25, 0.16, MAT.STONE], o);   // brick stack, cast cap
       else if (b.kind === KIND.WALL && b.surface === 'fort') data.set([0.62, 0.48, 0.33, MAT.ADOBE], o);   // the fort's adobe
-      else if (b.surface && BASE_LOOK[b.surface]) { const L = BASE_LOOK[b.surface]; data.set(L, o); if (L[3] === MAT.PAINT) data[n * BOX_STRIDE + 11] = 0.35; }   // a strike round's base (shared/gen/base.js)
+      else if (b.surface && BASE_LOOK[b.surface]) { const L = BASE_LOOK[b.surface]; data.set(L, o); if (L[3] === MAT.PAINT) data[n * BOX_STRIDE + 11] = 0.35; else if (b.garden !== undefined) data[n * BOX_STRIDE + 11] = 0.25; }   // a strike round's base (shared/gen/base.js)
       else if (b.machine) { data.set([0.13, 0.19, 0.16, MAT.PAINT], o); data[n * BOX_STRIDE + 11] = 0.5; }   // a workshop's (kinds.js)
       else if (b.kind === KIND.FLOOR && b.surface === 'stone') data.set([0.42, 0.4, 0.37, MAT.STONE], o);   // an inn's carriageway
       else if (b.kind === KIND.WALL && bld && fine(map)) { const C = L.walls ||= new Map(); let c = C.get(bld.id); if (!c) C.set(bld.id, c = bare(bld, wallColour(bld, true, map.biome))); data.set(c, o); data[o + 3] = MAT.PLASTER; wallsOf(map, bld); }   // (a house in more detail: masonry.js)
@@ -3285,14 +3373,14 @@ export class Renderer {
     return (L.hid = at < 0);
   }
   cullStatic() {
-    this.updateBroken();
+    this.updateBroken(); this.updateScars();
     if (this.skip?.recull) this.staticDirtyCull = true;   // BF.bench 'recull': culled and uploaded again every frame, as when the camera moves
     const cp = this.camPos, S = BOX_STRIDE, AROUND = 1.5;   // only what the view frustum sees (the cached shadow map has its own full lists)
     const moved = !this.cullAt || (cp[0] - this.cullAt[0]) ** 2 + (cp[1] - this.cullAt[1]) ** 2 + (cp[2] - this.cullAt[2]) ** 2 > 0.5625 ||
       Math.abs(this.view[2] - this.cullAt[3]) + Math.abs(this.view[6] - this.cullAt[4]) + Math.abs(this.view[10] - this.cullAt[5]) > 0.03 ||
       this.h !== this.cullAt[6];   // (the render size: what's too small to see)
     const skipKey = (this.skip?.cellOrder ? 1 : 0) | (this.skip?.interiors ? 2 : 0) | (this.skip?.smallCull ? 4 : 0) | (this.skip?.propLod ? 8 : 0) | (this.skip?.bagBoxes ? 16 : 0) | (this.skip?.behindLand ? 32 : 0);   // (BF.bench switches that change the cull)
-    if (!moved && !this.staticDirtyCull && skipKey === this.cullSkip) return;
+    if (!moved && !this.staticDirtyCull && !this.roomsLeft && skipKey === this.cullSkip) return;
     this.cullSkip = skipKey;
     const ca = this.cullAt || (this.cullAt = new Float64Array(7));   // (filled in place: a new array each recull)
     ca[0] = cp[0]; ca[1] = cp[1]; ca[2] = cp[2]; ca[3] = this.view[2]; ca[4] = this.view[6]; ca[5] = this.view[10]; ca[6] = this.h;
@@ -4803,7 +4891,7 @@ export class Renderer {
     // its trees' instances whole and standing, laid out once, with the largest's size and how low the lowest's middle is:
     // what a cell of far trees is drawn from (cullFoliageMain)
     c.list.forEach((t, i) => {
-      t.cell = C; if (t.fall || t.fallTarget || t.burn || t.fire) C.touched = true;
+      t.cell = C; if (t.fall || t.fallTarget || t.burn || t.fire || t.torn) C.touched = true;
       const y = t.y + t.h * 0.55, R = t.h * 0.6 + t.r; C.at.set([t.x, y, t.z, R], i * 4);
       putTree(C.block, i * TREE_STRIDE, t, 1); C.big = Math.max(C.big, R * 2); C.least = Math.min(C.least, R * 2); C.tall = Math.max(C.tall, t.h); C.low = Math.min(C.low, y); C.high = Math.max(C.high, y);
     });

@@ -72,6 +72,7 @@ import { loadWood } from './woodfield.js';
 import { loadRock } from './cragfield.js';
 import { cragField, cragsOf, onRock, plantsOf } from './crags.js';
 import { SIZES } from '/shared/outcrops.js';
+import { hashOf } from '/shared/walls.js';
 import { CELL as DUG_CELL, TRENCH } from '/shared/trenches.js';
 import { mudOf, DRY } from './trenchmesh.js';
 import { BAGS_TO, loadMud } from './trenchfield.js';
@@ -3958,6 +3959,18 @@ function defineExtraSources(src, A, push) {
   if (map.coast) dressRuins(map, MAT, (fr, fn) => src(turned(fr, fn)), A, (x, y, z, sx, sy, sz, col, mat, o) => {
     const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, o.yaw ?? 0, o.pitch ?? 0, o.roll ?? 0, sx, sy, sz); a.set(m); a[3] = a[7] = o.taper ?? 0; a[11] = o.info ?? 0; a.set([...col, mat], 16); push(a);
   });
+  // garden walls (shared/walls.js): coping stones set on edge along the top, a few stones rolled off at the foot, each with the length it's on
+  for (const w of map.walls) w.blocks.forEach(([u0, u1, y0, y1], i) => src(() => {
+    if (!A(w.ids[i])) return;
+    const yaw = Math.atan2(-w.s, w.c), put = (u, y, v, sx, sy, sz, k, tilt = 0, taper = 0) => { const a = new Float32Array(BOX_STRIDE), q = 0.8 + 0.4 * hashOf(k, 5); mat4.compose(m, w.x + w.c * u - w.s * v, y, w.z + w.s * u + w.c * v, yaw + (hashOf(k, 1) - 0.5) * 0.12, 0, tilt, sx, sy, sz); a.set(m); a[3] = a[7] = taper; a[11] = 1; a.set([0.66 * q, 0.62 * q, 0.55 * q, MAT.RUIN], 16); push(a); };
+    const id = w.seed * 64 + i * 31;
+    for (let u = u0 + 0.02, k = 0; u < u1 - 0.08; k++) { const l = Math.min(u1 - u, 0.13 + 0.15 * hashOf(id, k)), h = 0.13 + 0.1 * hashOf(id + 1, k); if (hashOf(id + 2, k) > 0.06) put(u + l / 2, y1 + h / 2 - 0.05, (hashOf(id + 3, k) - 0.5) * 0.05, l * 0.94, h, 0.4 + 0.1 * hashOf(id + 4, k), id + k, (hashOf(id + 5, k) - 0.5) * 0.3); u += l; }
+    for (let k = 0; k < 7; k++) {   // stones standing proud of its faces, and some at its foot
+      const u = u0 + (u1 - u0) * (0.1 + 0.8 * hashOf(id + 6, k)), sd = k % 2 ? 1 : -1, l = 0.2 + 0.25 * hashOf(id + 7, k), h = 0.12 + 0.12 * hashOf(id + 8, k);
+      if (k < 5) put(u, y0 + 0.45 + (y1 - y0 - 0.65) * hashOf(id + 9, k), sd * 0.215, l, h, 0.07, id + 40 + k);
+      else { const v = sd * (0.35 + 0.35 * hashOf(id + 10, k)), x = w.x + w.c * u - w.s * v, z = w.z + w.s * u + w.c * v; put(u, map.heightAt(x, z) + h * 0.3, v, l * 0.8, h, 0.2, id + 50 + k, (hashOf(id + 11, k) - 0.5) * 0.5); }
+    }
+  }));
   // the houses without a floor (one in seven): trodden earth, a hair over the ground, which lies level under a house whatever falls on it.
   // The ground itself knows no daylight indoors (roomLight) and grass grew on it (depotPads clears it); a ruin's is left to the weather
   for (const b of map.buildings) if (b.floorId === undefined && b.cond !== 2) src(turned(b.fr, () => {
@@ -12766,6 +12779,8 @@ window.BF = { watchLocal(local) { net.local = local; startSpectating(); }, guard
   // BF.phoneTest(opts): why a phone's frames take longer than their steps do (runPhoneTest; sent as telemetry)
   // BF.fineHouses(false): the houses as they were (true: in more detail, masonry.js), to compare; everything of them laid out again
   fineHouses(on = true) { map.fine = on; map._houseDetail = null; renderer.boxLooks = null; extras.map = null; G.staticFull = 'fine houses'; G.staticDirty = true; return fine(map); },
+  // BF.scars(false): the battle's damage as it was, without what adds up (scars.js), to compare
+  scars(on = true) { renderer.scarsOff = !on; if (!on) { const K = renderer.scars; renderer.scars = null; for (const t of map.trees) if (t.torn) { t.torn = 0; renderer.treeTouched(t); } for (const b of map.buildings) renderer.batter(b); if (K) renderer.staticDirtyCull = true; } return on; },
   // BF.woodTest(opts), BF.houseTest(opts), BF.rockTest(opts): what the detailed wood, the detailed houses, the outcrops cost this device (runOldNew; sent as telemetry)
   woodTest(opts) { return runOldNew('wood', opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'wood', result: r }); return r; }); },
   trenchTest(opts) { return runOldNew('mud', opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'mud', result: r }); return r; }); },

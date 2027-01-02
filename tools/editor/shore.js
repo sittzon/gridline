@@ -33,7 +33,7 @@ export function jettyAt(h, at, to = null, deg = null, range = [4, 60]) {
 
 // a piece's outline seen from above about where it's put, its front at -z (pieces.js PIECES: rect, or by its size; here since the page
 // is given this file and not that one)
-export const pieceRect = (piece, rect, len) => (piece === 'trench' ? [-4 * len - 1.2, -2, 4 * len + 1.2, 9.2] : piece === 'link' ? [-len / 2, -1.6, len / 2, 1.6] : piece === 'hole' ? [-len, -len, len, len] : len ? [rect[0], -len, rect[2], 0] : rect);
+export const pieceRect = (piece, rect, len) => (piece === 'trench' ? [-4 * len - 1.2, -2, 4 * len + 1.2, 9.2] : piece === 'link' ? [-len / 2, -1.6, len / 2, 1.6] : piece === 'wall' ? [-len / 2, -0.25, len / 2, 0.25] : piece === 'hole' ? [-len, -len, len, len] : len ? [rect[0], -len, rect[2], 0] : rect);
 
 // a turned piece's u axis, its front (-z) on +v; and a trench as the map keeps it (shared/trenches.js), from a piece
 export const turnTo = (deg) => { const a = deg * Math.PI / 180, y = Math.atan2(Math.sin(a), Math.cos(a)), to0 = (v) => (Math.abs(v) < 1e-12 ? 0 : v); return [to0(-Math.cos(y)), to0(Math.sin(y))]; };   // (shared/gen/digin.js has the same)

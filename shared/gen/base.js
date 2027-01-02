@@ -28,7 +28,7 @@ export const BASE = { r0: 30, r1: 240, step: 6, margin: 4, slope: 5, minTargets:
 
 export function strikeLayout(data, team) {
   // (the ground as it is without its trenches and rock: the base has the better sites, and those in its way go, below)
-  const bare = { ...data }; delete bare.earthworks; delete bare.outcrops;
+  const bare = { ...data }; delete bare.earthworks; delete bare.outcrops; delete bare.walls;
   const map = liveMap(bare), hq = data.hqs[team], foe = data.hqs[1 - team], rnd = mulberry32((data.seed ^ 0x5bd1e995 ^ (team * 0x9e3779b9)) >>> 0);
   const placed = [], targets = [], tmp = [];
   // what grows and stands loose where something is built taken away: the trees and bushes `on` says are in its way (a tree's trunk
@@ -591,5 +591,6 @@ export function strikeLayout(data, team) {
   const off = (q, r) => bunkers.every((b) => Math.hypot(q.x - b.cx, q.z - b.cz) > 30 + r) && targets.every((t) => Math.hypot(q.x - t.x, q.z - t.z) > Math.hypot(t.w, t.d) / 2 + 6 + r), W = data.earthworks;
   if (W) { W.trenches = W.trenches.filter((t) => off(t, t.bays ? 4 * t.bays + 4 : t.len / 2)); W.holes = W.holes.filter((h) => off(h, h.r)); if (!W.trenches.length && !W.holes.length) delete data.earthworks; }
   if (data.outcrops) { data.outcrops = data.outcrops.filter((o) => off(o, 8)); if (!data.outcrops.length) delete data.outcrops; }
+  if (data.walls) { data.walls = data.walls.filter((w) => off(w, w.len / 2)); if (!data.walls.length) delete data.walls; }
   return data;
 }

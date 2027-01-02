@@ -318,9 +318,9 @@ function ownersOf(base, edits, D) {
   }
   // trenches, shell holes and outcrops: which each of the live map's is (map.trenches, .shellHoles, .outcrops), and the land each is on
   const land = ground(D).at;
-  for (const [name, list] of [['trenches', D.earthworks?.trenches], ['shellHoles', D.earthworks?.holes], ['outcrops', D.outcrops]]) lists[name] = (list ?? []).map((e) => {
+  for (const [name, list] of [['trenches', D.earthworks?.trenches], ['shellHoles', D.earthworks?.holes], ['outcrops', D.outcrops], ['walls', D.walls]]) lists[name] = (list ?? []).map((e) => {
     const k = idOf(e[OWNER]), a = edits.added.find((q) => q.uid === e[OWNER]), [x0, z0, x1, z1] = rectOfPiece(a), f = frameAbout(a.at.deg * Math.PI / 180, 0, 0, a.at.dx, a.at.dz);
-    for (const [u, v] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [0, 0]]) { const x = toWorldX(f, u, v), z = toWorldZ(f, u, v), y = land(x, z); grow(k, x, y, z, x, y + (SIZES[a.piece]?.high ?? 0.5), z); }
+    for (const [u, v] of [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [0, 0]]) { const x = toWorldX(f, u, v), z = toWorldZ(f, u, v), y = land(x, z); grow(k, x, y, z, x, y + (SIZES[a.piece]?.high ?? (a.piece === 'wall' ? 1.1 : 0.5)), z); }
     return k;
   });
   // a house's pivot and pose, for an outline that follows a drag before the server has the move

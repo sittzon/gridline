@@ -72,7 +72,7 @@ const inCircle = (b, x, z, r) => d2(Math.max(b.min[0], Math.min(x, b.max[0])), M
 export const vehicleKey = (v) => `${v.type}/${v.team}:${v.x},${v.z},${v.yaw}`;
 export function openBase(bytes, stood = null) {
   // (its trenches, shell holes and outcrops are pieces from the start, and the land the one they're put on: pieces.js earthPieces)
-  const plain = decodeMap(bytes); delete plain.earthworks; delete plain.outcrops;
+  const plain = decodeMap(bytes); delete plain.earthworks; delete plain.outcrops; delete plain.walls;
   const D = decodeMap(bytes), taken = new Set(), live = liveMap(plain);
   const crates = (p, reach) => {
     const mine = D.ammo.map((a, i) => [i, dist(a.x, a.z, p.x, p.z)])
@@ -103,7 +103,7 @@ export function openBase(bytes, stood = null) {
     ver: VER, gone: [], at: {}, looks: {}, joins: [], added: earthPieces(D), strokes: [], roads: [], cut: [], paint: [], streets: [], unpave: [], wide: {}, broad: {}, firm: {}, aside: {},   // (firm: by a road's uid, whether its bridges stand whatever hits them, firmBridges)  (aside: what each house pushed out of its way, makeRoom)  (looks: a barrel's look, by its uid; by a road's uid, in metres - wide: how wide its bridges are, broad: how wide it is itself)
     flags: D.flags.map((f, i) => ({ from: i, x: f.x, z: f.z, title: f.title, level: false })),
     hqs: D.hqs.map((h) => ({ x: h.x, z: h.z })),
-    spawns: [...D.vehicleSpawns, ...extraVehicleSpawns(D.earthworks || D.outcrops ? liveMap(decodeMap(bytes)) : live)].map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field || NEWER.has(v.type) })),
+    spawns: [...D.vehicleSpawns, ...extraVehicleSpawns(D.earthworks || D.outcrops || D.walls ? liveMap(decodeMap(bytes)) : live)].map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field || NEWER.has(v.type) })),
   });
   // The newer vehicles the server places itself (shared/vehicle-spots.js) are edited as the map's own: a map that's
   // been edited at all carries every one of them, where they stand now, and the server then places none of its own.
@@ -388,7 +388,7 @@ function applyOne(base, edits, op) {
       return { ...edits, looks: withLook(edits, op.uid, b, readLook(op.look), !!edits.at[op.uid]) };
     }
     if (added >= 0 && op.do === 'length') { const a = edits.added[added]; if (!a.piece || !PIECES[a.piece].len) refuse('it has no size to set'); return { ...edits, added: edits.added.map((q, i) => (i === added ? { ...q, ...pieceLen(q.piece, op.len) } : q)) }; }
-    if (added >= 0 && op.do === 'shape') { const a = edits.added[added]; if (!PIECES[a.piece]?.shapes) refuse('only an outcrop has shapes to pick from'); return { ...edits, added: edits.added.map((q, i) => (i === added ? { ...q, ...pieceSeed(q.piece, op.seed) } : q)) }; }
+    if (added >= 0 && op.do === 'shape') { const a = edits.added[added]; if (!PIECES[a.piece]?.shapes) refuse('only an outcrop and a garden wall have shapes to pick from'); return { ...edits, added: edits.added.map((q, i) => (i === added ? { ...q, ...pieceSeed(q.piece, op.seed) } : q)) }; }
     if (added >= 0) { if (op.do !== 'remove') refuse('no such operation'); return { ...edits, added: edits.added.filter((_, i) => i !== added) }; }
     if (op.do === 'remove') { if (at >= 0) refuse('it’s gone already'); list.push(op.uid); const moved = { ...edits.at }; delete moved[op.uid]; next.at = moved; return next; }
     if (op.do === 'restore') { if (at < 0) refuse('it’s still there'); list.splice(at, 1); return next; }
@@ -912,14 +912,14 @@ export function compile(base, edits) {
   const G1 = ground(D).at, roadNow = roadsNow.roadDist;
   if (edits.ver >= 2) rehang(D, new Map(base.live.props.filter((p) => p.t === 'tpole').map((p) => [p.boxId, p])), G1);
   const pieces = edits.added.filter((a) => a.piece);
-  for (const k of ['earthworks', 'outcrops']) if (k in D) D[k] = undefined;   // (the base's own: pieces too, those that are left)
+  for (const k of ['earthworks', 'outcrops', 'walls']) if (k in D) D[k] = undefined;   // (the base's own: pieces too, those that are left)
   let earth = null;
   if (pieces.length) {
     const loose = new Set([...D.trees, ...D.props.filter((p) => p.support < 0 && SCATTER.has(p.t))].map((e) => e.boxId));
     earth = placePieces(D, pieces, { own: (e, uid) => { e[OWNER] = uid; return e; }, g: G1, roadDist: roadNow, standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)), soft: (b) => loose.has(b.id), bury, refuse, named: (b) => blocker(D, b, base.objects),
       parked: ([x, z], hw, hl, yaw) => { const r = rectOf(x, z, hw, hl, yaw), v = D.vehicleSpawns.find((q) => q.type !== VT.GONDOLA && overlap(r, hull(q))); return v ? VDEF[v.type].name.toLowerCase() : null; } });
   }
-  for (const k of ['earthworks', 'outcrops']) if (!D[k]) delete D[k];   // (all of them taken away)
+  for (const k of ['earthworks', 'outcrops', 'walls']) if (!D[k]) delete D[k];   // (all of them taken away)
   if (edits.ver >= 2) D.wires = wiresOf(D);
   applyPaint(D, edits.paint, { bury, roadDist: roadNow, ground: earth?.g ?? G1, over: earth?.over, standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)) });
   // a box knows its prop as that very object, whatever was copied on the way

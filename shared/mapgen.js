@@ -17,6 +17,7 @@ import { buildBattery } from './gen/battery.js';
 import { biome } from './biomes.js';
 import { digIn } from './gen/digin.js';
 import { joinHouses } from './gen/joined.js';
+import { wallYards } from './gen/yards.js';
 import { kindPlans } from './gen/kinds.js';
 import { buildSkirt, easeEdge, seatOutside } from './skirt.js';
 import { toWorldX, toWorldZ, frameAbout, worldBounds } from './frames.js';
@@ -154,7 +155,7 @@ export function createMap(source = 1337, more) { return liveMap(generateMap(sour
 
 // The map as data: plain values, arrays and objects only, nothing live (shared/mapfile.js refuses anything else).
 // dug false: without the trenches, shell holes and rock laid over it last (gen/digin.js); joined false: nor the houses joined up before them (gen/joined.js)
-export function generateMap(source = 1337, { dug = true, joined = dug, kinds = dug } = {}) {
+export function generateMap(source = 1337, { dug = true, joined = dug, kinds = dug, walled = dug } = {}) {
   const layout = typeof source === 'object' ? source : levelDefinition(source);
   const { seed, river } = layout;
   const B = biome(layout.biome);   // what kind of land (shared/biomes.js): which settlements, trees, colours
@@ -4110,6 +4111,7 @@ export function generateMap(source = 1337, { dug = true, joined = dug, kinds = d
   const live = () => liveMap({ ...data, boxes: data.boxes.map((b) => ({ ...b })), railways: data.railways?.map((r) => ({ ...r })) });
   if (layout.shape && !CO && joined) joinHouses(data, live());
   if (layout.shape && !CO && dug) digIn(data, live());   // (trenches, shell holes and rock, last of all: nothing else moves for them)
+  if (layout.shape && !CO && walled) wallYards(data, live());   // (and garden walls, where there's room left)
   return data;
 }
 // the railway's boxes and the heights they're set to once the edge hills are off ({ y0, y1 }, or a pier's { at, y1 }:

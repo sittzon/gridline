@@ -11,6 +11,7 @@ import { refinerySite, refineryColliders } from './refinery.js';
 import { rocketSite, rocketColliders } from './rocket.js';
 import { wreckSite, wreckColliders } from './wreck.js';
 import { outcropsOn } from './outcrops.js';
+import { GARDEN, wallsOn } from './walls.js';
 import { hardBound } from './skirt.js';
 import { fineGround, groundOf } from './ground.js';
 import { earthAt, trenchesOn } from './trenches.js';
@@ -242,6 +243,20 @@ export function liveMap(data) {
       frames.push(f);
     });
   }
+  // the garden walls (shared/walls.js), last, so no other id moves for them: each length a box that blasts and tanks knock down
+  const walls = wallsOn(data.walls, heightAt);
+  if (walls.length) {
+    if (boxes === data.boxes) boxes = boxes.slice();
+    if (frames === data.frames || frames === NO_FRAMES) frames = frames.slice();
+    for (const w of walls) {
+      const f = { ox: w.x, oz: w.z, c: w.c, s: w.s, yaw: Math.atan2(-w.s, w.c) }; w.ids = [];
+      for (const [u0, u1, y0, y1] of w.blocks) {
+        const lmin = [u0, y0, -GARDEN.half], lmax = [u1, y1, GARDEN.half], [min, max] = worldBounds(f, lmin, lmax); w.ids.push(boxes.length);
+        boxes.push({ id: boxes.length, min, max, kind: KIND.WALL, hp: GARDEN.hp, maxHp: GARDEN.hp, destructible: true, building: -1, color: null, surface: 'garden', fr: frames.length, lmin, lmax, garden: w.k, showpiece: true });
+      }
+      frames.push(f);
+    }
+  }
   const roadGrid = new Map();
   for (const p of data.roadPts) {
     const k = (Math.floor(p[0] / 8) + 64) * 256 + Math.floor(p[1] / 8) + 64;
@@ -466,8 +481,8 @@ export function liveMap(data) {
     // the landmarks as lists, which is how everything reads them (landmarks(): the data's field is one or a list)
     oils: landmarks(data.oil), forts: landmarks(data.fort), radars: landmarks(data.radar),
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
-    frames: outcrops.length || trenches.length ? frames : data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
-    boxes, dam, plant, refinery, rocket, wreck, outcrops, trenches, footing, shellHoles: dug ? dug.holes : [], firm: dug ? dug.firm : null, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    frames: outcrops.length || trenches.length || walls.length ? frames : data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
+    boxes, dam, plant, refinery, rocket, wreck, outcrops, trenches, walls, footing, shellHoles: dug ? dug.holes : [], firm: dug ? dug.firm : null, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
     roadPts: data.roadPts,
     base: data.base || null,   // (a strike round's defenders' base: shared/gen/base.js, laid out on the server)
   };

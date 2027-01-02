@@ -6,6 +6,7 @@
 import { smoothstep, clamp } from '../fieldkit/core/math.js';
 import { biome } from './biomes.js';
 import { toLocalX, toLocalZ } from './frames.js';
+import { churnAt } from './scars.js';
 
 const f = Math.fround;
 const fract = (v) => f(v - Math.floor(v));
@@ -63,6 +64,7 @@ export function grassCover(map, x, z) {
     for (let i = Math.max(0, lo - 2); i <= Math.min(P.length - 1, hi + 2); i++) if (Math.hypot(P[i][0] - x, P[i][2] - z) < 2.3) return 0;
   }
   for (const c of map.craters || []) if (Math.hypot(c[0] - x, c[1] - z) < c[2] * 1.2) return 0;   // churned earth
+  if (map.craters?.length > 1) { k *= 1 - smoothstep(0.45, 0.7, churnAt(map.craters, x, z)); if (k <= 0.01) return 0; }   // and between craters that lie close (as it's drawn: public/js/scars.js)
   for (const t of map.trees || []) {                                                  // the forest floor under a canopy
     const dx = t.x - x, dz = t.z - z;
     if (Math.abs(dx) < t.r && Math.abs(dz) < t.r && dx * dx + dz * dz < t.r * t.r) { k *= 0.3; break; }

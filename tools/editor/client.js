@@ -909,6 +909,9 @@ function joined(o, at) {
 function pieceSpots() {
   const { piece, at, from } = placing, P = pieceType(piece), [x, z] = from ?? at, L = from ? hypot(at[0] - x, at[1] - z) : 0;
   if (piece === 'jetty') return [jettyAt((px, pz) => view.map.heightAt(px, pz), [x, z], L >= 2 ? at : null, L >= 2 ? null : placing.deg, P.len) ?? [x, z, placing.deg ?? 0, 12]];   // (no shore near: the server says so)
+  if (piece === 'wall' && from && L >= 2) {   // (from end to end)
+    const len = Math.max(P.len[0], Math.min(P.len[1], round(L * 2) / 2)), k = len / L / 2; return [[x + (at[0] - x) * k, z + (at[1] - z) * k, (front(at[0] - x, at[1] - z) + 90) % 360, len]];
+  }
   if (piece === 'link' && from && L >= 2) {   // dragged from one end to the other, each to the trench it's by
     const p = endBy(from), q = endBy(at), dx = q[0] - p[0], dz = q[1] - p[1], d = hypot(dx, dz) || 1, deg = (front(dx, dz) + 90) % 360, len = Math.max(LINK.len[0], Math.min(LINK.len[1], round(d / LINK.step) * LINK.step)), k = d > LINK.len[1] + 0.8 || d < LINK.len[0] - 0.8 ? len / d / 2 : 0.5;
     return [[p[0] + dx * k, p[1] + dz * k, deg, len]];
@@ -1636,7 +1639,7 @@ function pickAt(x, y) {
     if (i >= 0 && i < S.flags.length) return { kind: 'flag', i };
   }
   // what's dug, and the rock: their boxes are the live map's alone; a shell hole has none
-  const earth = !objs || !hit ? -1 : hit.box?.trench !== undefined ? objs.trenches[hit.box.trench] : hit.box?.outcrop !== undefined ? objs.outcrops[hit.box.outcrop] : hit.box ? -1 : objs.shellHoles[view.map.shellHoles.findIndex((h) => hypot(h.x - hit.at[0], h.z - hit.at[2]) < h.r)] ?? -1;
+  const earth = !objs || !hit ? -1 : hit.box?.trench !== undefined ? objs.trenches[hit.box.trench] : hit.box?.outcrop !== undefined ? objs.outcrops[hit.box.outcrop] : hit.box?.garden !== undefined ? objs.walls[hit.box.garden] : hit.box ? -1 : objs.shellHoles[view.map.shellHoles.findIndex((h) => hypot(h.x - hit.at[0], h.z - hit.at[2]) < h.r)] ?? -1;
   if (earth >= 0) return { kind: 'object', uid: objs.uids[earth] };
   if (hit?.box && objs && objs.boxes[hit.box.id] >= 0) {
     const k = objs.boxes[hit.box.id];

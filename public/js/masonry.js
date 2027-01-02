@@ -97,7 +97,8 @@ export const TORN = 2;     // how it rides in the instance: its colour's red plu
 const BRICK_COL = [[0.44, 0.22, 0.14], [0.52, 0.29, 0.19], [0.38, 0.19, 0.13], [0.5, 0.36, 0.27]], DUST = [0.47, 0.42, 0.35];
 export function brokenOf(map, b, vis, fresh = () => false) {
   const W = wallsOf(map, b);
-  if (!W || (b.cond !== 2 && W.every((w) => vis[w.id]))) return null;
+  const lost = [...(b.roofIds || []), ...(b.slabIds || [])].filter((id) => !vis[id] && !map.boxes[id].ghost && !map.boxes[id].chimney && !map.boxes[id].flue && !fresh(id));   // (its roof's and floors')
+  if (!W || (b.cond !== 2 && !lost.length && W.every((w) => vis[w.id]))) return null;
   const out = [], m = mat4.create(), f = b.fr === undefined ? null : map.frames[b.fr], y0 = b.y0, info = ((b.cond ?? 1) + 1) * 1000 + y0, col = wallColour(b, true, map.biome);
   // (where the shader's brick pattern starts, along x and z: a turned house's is the world's turned back)
   const offX = f ? f.c * f.ox + f.s * f.oz : 0, offZ = f ? -f.s * f.ox + f.c * f.oz : 0;
@@ -166,8 +167,23 @@ export function brokenOf(map, b, vis, fresh = () => false) {
       }
     }
   }
+  // what came down of its roof and floors, on whatever of the house is left under it: shards of tile, boards, a beam here and there, plaster
+  const lay = (id) => { const k = map.boxes[id]; return [k.lmin ?? k.min, k.lmax ?? k.max]; }, kept = (b.slabIds || []).filter((id) => vis[id]).map(lay);
+  for (const id of lost) {
+    const [lo, hi] = lay(id), roof = map.boxes[id].kind === 1, r = (k) => hash(id, k, b.id);
+    for (let i = 0; i < (roof ? 5 : 4); i++) {
+      const q = i * 9, beam = i === 0 && r(1) < 0.4, l = beam ? 1.1 + 1.1 * r(2) : roof ? 0.28 : 0.4 + 0.8 * r(q + 3), e = t + 0.1 + (beam ? l / 2 : 0.3), keep = (v, a, z) => (a + e < z - e ? Math.min(z - e, Math.max(a + e, v)) : (a + z) / 2);
+      const x = keep(lo[0] + (hi[0] - lo[0]) * r(q + 4), b.x0, b.x1), z = keep(lo[2] + (hi[2] - lo[2]) * r(q + 5), b.z0, b.z1); let g = fl;
+      for (const [a, c] of kept) if (c[1] < lo[1] && c[1] > g && x > a[0] && x < c[0] && z > a[2] && z < c[2]) g = c[1];
+      const yaw = r(q + 6) * 6.28, c = 0.75 + 0.45 * r(q + 7);
+      if (beam) put(x, g + 0.09, z, 0.11, 0.13, l, [0.2 * c, 0.145 * c, 0.1 * c], 18, 0, yaw, (r(3) - 0.5) * 0.1, 0);
+      else if (i === 1) put(x, g + 0.04, z, 0.2 + 0.25 * r(q + 3), 0.05 + 0.06 * r(q + 8), 0.16 + 0.2 * r(q + 2), DUST.map((v) => v * c), RUIN, 2, yaw, (r(q + 2) - 0.5) * 0.3, (r(q + 8) - 0.5) * 0.3, 0.2);
+      else if (roof) put(x, g + 0.03 + 0.05 * r(q + 2), z, 0.2, 0.025, l * (0.5 + 0.5 * r(q + 3)), [0.42 * c, 0.2 * c, 0.13 * c], RUIN, 2, yaw, (r(q + 2) - 0.5) * 0.7, (r(q + 8) - 0.5) * 0.6);
+      else put(x, g + 0.035 + 0.05 * r(q + 2), z, 0.13, 0.028, l, [0.34 * c, 0.25 * c, 0.16 * c], 18, 0, yaw, (r(q + 2) - 0.5) * 0.18, (r(q + 8) - 0.5) * 0.3);
+    }
+  }
   const D = new Float32Array(out.length * S); out.forEach((a, i) => D.set(a, i * S));
-  return D;
+  return out.length ? D : null;
 }
 
 // Weeds at the foot of the walls, more by a house nobody keeps up: ferns, small, as the map's own are (props of the page's alone, `dress`)

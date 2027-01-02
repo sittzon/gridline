@@ -257,6 +257,8 @@ export class Hud {
       const X = (v) => (v / MAP_SIZE + 0.5) * S;
       g.beginPath(); for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.lineTo(X(b.x + b.c * b.hx * u - b.s * b.hz * v), X(b.z + b.s * b.hx * u + b.c * b.hz * v)); g.closePath(); g.fill();
     }
+    g.strokeStyle = 'rgba(96,92,82,0.95)'; g.lineWidth = Math.max(1, 0.55 / MAP_SIZE * S);   // (garden walls: shared/walls.js)
+    for (const w of map.walls || []) { const X = (v) => (v / MAP_SIZE + 0.5) * S; g.beginPath(); g.moveTo(X(w.x - w.c * w.len / 2), X(w.z - w.s * w.len / 2)); g.lineTo(X(w.x + w.c * w.len / 2), X(w.z + w.s * w.len / 2)); g.stroke(); }
     // the trenches: the way through them, dark, on their spoil (shared/trenches.js)
     for (const [style, more] of [['rgba(122,98,68,0.9)', 1.6], ['rgba(38,30,22,0.95)', 0]]) {
       g.fillStyle = style;
