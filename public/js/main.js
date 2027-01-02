@@ -1542,14 +1542,15 @@ function startMapJobs(hash, bytes) {
   while (mapJobs.size >= 2) mapJobs.delete(mapJobs.keys().next().value);
   const job = {}, done = {};
   for (const k of ['kind', 'land', 'roads', 'picture', 'mud', 'crags']) job[k] = new Promise((r) => { done[k] = r; });
-  const take = ({ data }) => { if (data.id !== hash) return; done[data.key](data.v); if (data.key === 'crags') roadWorker.removeEventListener('message', take); };
+  const take = ({ data }) => { if (data.id !== hash || !done[data.key]) return; done[data.key](data.v);   // (no key: an answer about the grass, grassJob's)
+    if (data.key === 'crags') roadWorker.removeEventListener('message', take); };
   roadWorker.addEventListener('message', take);
   roadWorker.addEventListener('error', () => { for (const k in done) done[k](null); }, { once: true });   // (no module workers: all of it on the page)
   job.land.then((v) => { job.landed = v; });
   job.kind.then((v) => { if (v && renderer && !renderer.light && renderer.map) renderer.landAhead(v); });
   mapJobs.set(hash, job);
-  // (the first picture's: the earth and the rock, which it's drawn without, wait till it's up - askCrags. A second and more of a core on a
-  // PC, which the browser wants for the shaders meanwhile)
+  // (the first picture's: the earth and the rock, which it's drawn without, wait till its shaders are compiled: a second and more of a core on
+  // a PC, which the browser wants for those. Not till it's up: who joined at once had grey blocks for rock in the first seconds of play)
   const hold = !G.firstFrame && !TOOL_PAGE && !EDITOR; if (hold) jobsHeld.push(hash);
   roadWorker.postMessage({ hold, id: hash, bytes, base: fxBase(), water: WATER_LEVEL, looks: groundLooks(), edit: EDITOR || TOOL_PAGE });
 }
@@ -1607,7 +1608,7 @@ const net = new Net({
   device: () => deviceFacts({ gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass }),   // (the play history's sessions: shared/device.js)
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
   // menu stays live, and the renderer then starts without stalling behind the compiles
-  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : (earlyLine(), firstAhead(hash), shadersSettled()).then((w) => { if (!bootLog.has('shaders compiled')) { boot('shaders compiled'); G.shaderWait = w; } })]).then(() => unpackAhead(hash)),
+  mapHold: (hash) => Promise.all([landReady(hash), renderer ? lobbyMapHold(hash) : (earlyLine(), firstAhead(hash), shadersSettled()).then((w) => { restOfJobs(); if (!bootLog.has('shaders compiled')) { boot('shaders compiled'); G.shaderWait = w; } })]).then(() => unpackAhead(hash)),
   status(state, attempt) {
     if (state === 'open') { updates.check(); loadNewBuild(); hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is

@@ -1417,9 +1417,9 @@ void main(){
   // a second there): two looks at the noise and one pattern of courses for all of them, in their own colours, lit as ever
   float nz = vnoise(fuv * 1.4), fz = vnoise(fuv * 8.0), dark = 0.0, stagger = 0.5, wide = 0.05; vec2 cell = vec2(0.0);
   if (mat == 0) {
-    if (torn > 31.5) alb = vec3(0.46, 0.25, 0.16);
     float vi = vInfo > 50000.0 ? vInfo - 100000.0 : vInfo, cnd = vi > 500.0 ? floor((vi + 300.0) / 1000.0) - 1.0 : 1.0, hf = vi > 500.0 ? wp.y - (vi - (cnd + 1.0) * 1000.0) : 1.5;
-    if (vInfo > 50000.0 && an.y < 0.5) { cell = vec2(0.22, 40.0); dark = 0.6; wide = 0.07; }   // a barn's boards
+    if (torn > 31.5) alb = vec3(0.46, 0.25, 0.16);   // (bare brick)
+    else if (vInfo > 50000.0 && an.y < 0.5) { cell = vec2(0.22, 40.0); dark = 0.6; wide = 0.07; }   // a barn's boards
     else alb = mix(alb, cnd < 0.5 ? vec3(0.86, 0.8, 0.68) : vec3(0.62, 0.57, 0.48), 0.42) * (cnd > 1.5 ? 0.84 : 0.97);
     alb = mix(alb, cnd < 0.5 ? vec3(0.3, 0.2, 0.15) : vec3(0.17, 0.16, 0.14), (1.0 - smoothstep(0.42, 0.46, hf)) * 0.85);
     alb *= 1.0 - 0.3 * smoothstep(0.55, 0.85, nz) * step(0.5, cnd);

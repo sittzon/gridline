@@ -94,3 +94,19 @@ test('a crater at the edge: only the part of the ring it reaches is worked out a
     }
   }
 });
+
+test("the page's end of it: the worker's answer about the grass, which may come before the rock that was told to wait, is left to who asked", () => {
+  const src = readFileSync(new URL('../public/js/main.js', import.meta.url), 'utf8'), at = src.indexOf('let roadWorker;'), code = src.slice(at, src.indexOf('\n}\n', src.indexOf('function startMapJobs(')) + 3);
+  const asked = [], heard = new Set(), G = { firstFrame: false };
+  class Worker { addEventListener(kind, f) { if (kind === 'message') heard.add(f); } removeEventListener(kind, f) { heard.delete(f); } postMessage(m) { asked.push(m); } }
+  const say = (data) => { for (const f of [...heard]) f({ data }); };
+  const P = new Function('Worker', 'G', `const mapJobs = new Map(), pinned = (p) => p, fxBase = () => 1024, WATER_LEVEL = 0, groundLooks = () => ({}), EDITOR = false, TOOL_PAGE = false, renderer = null;\n${code}\nreturn { mapJobs, startMapJobs, restOfJobs };`)(Worker, G);
+  P.startMapJobs('a', new Uint8Array(1)); assert.equal(asked[0].hold, true);
+  for (const key of ['kind', 'land', 'roads', 'picture']) say({ id: 'a', key, v: null });
+  say({ id: 'a', no: 1, grass: null });   // (it threw here, once a first visit)
+  assert.equal(heard.size, 1, 'still waiting for the rock');
+  P.restOfJobs(); P.restOfJobs(); assert.deepEqual(asked.slice(1), [{ op: 'rest', id: 'a' }]);
+  say({ id: 'a', key: 'mud', v: null }); say({ id: 'a', key: 'crags', v: ['rock'] }); assert.equal(heard.size, 0);
+  G.firstFrame = true; P.startMapJobs('b', new Uint8Array(1)); assert.equal(asked.at(-1).hold, false, 'a later map: all of it at once');
+  return P.mapJobs.get('a').crags.then((v) => assert.deepEqual(v, ['rock']));
+});
